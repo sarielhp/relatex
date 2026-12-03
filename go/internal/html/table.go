@@ -1,6 +1,7 @@
 package html
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -10,73 +11,111 @@ import (
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/mathexport"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/rubynum"
-	"github.com/sarielhp/relatex/internal/tablelayout"
 	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
-// TableGridSpan is PaperTableHTML#table_grid_span: a classic grid as positioned cells, a
-// rich grid by its layout.
-func (p *Paper) TableGridSpan(span rec.Map) string {
-	grid := rec.FetchMap(span, "grid")
+// TableGridSpanTyped is PaperTableHTML#table_grid_span on a typed span: a classic grid as positioned
+// cells, a rich grid by its layout.
+func (p *Paper) TableGridSpanTyped(span *paperdoc.Span) string {
+	if span == nil || span.Grid == nil {
+		failLookup(rubyInspect("grid"))
+	}
+	grid := span.Grid.Map()
+	rawNodes := p.rawNodesMap()
 	// A projected classic grid's horizontal borders are built in the order
 	// ClassicTableProjection writes their keys; a published grid's are read sorted.
-	projected := false
-	headers := tablelayout.NewLayout(tablelayout.NewTable(grid, p.nodes))
-	if grid["schema_version"] == tablemodel.Version {
-		classic := tablelayout.ClassicProjection(grid)
-		if classic == nil {
-			return p.richTableSpan(span)
-		}
-		grid, projected = classic, true
+	projected := span.Grid.Rich()
+	headers, _ := tableLayout(p.root, grid, rawNodes)
+	classic, err := tablemodel.ReadClassicGrid(p.root, grid)
+	if err != nil {
+		panic(err)
+	}
+	if projected && classic == nil {
+		return p.richTableSpan(span)
 	}
 	color := ""
 	if paint := p.tablePaint(span); paint != nil {
-		color = ";color:" + p.inkColor(toS(rec.Fetch(paint, "color")))
+		color = ";color:" + p.tablePaintColor(paint)
 	}
+	anchors := p.classicCellAnchors(span.Grid)
 	var rows strings.Builder
-	for index, row := range rec.FetchList(grid, "rows") {
-		rows.WriteString(p.tableRow(grid, rec.AsList(row), index, projected, classicScopes(headers, index)))
+	for index, row := range classic.Rows {
+		rows.WriteString(p.tableRow(classic, row, index, projected, anchors, classicScopes(headers, index)))
 	}
-	return "<table" + layoutTableRole(rec.FetchMap(span, "grid"), p.nodes) + " id=\"" + toS(rec.Fetch(span, "id")) + "\"" + p.tableName(span) + " data-kind=\"table_grid\" data-preamble=\"" + toS(rec.Fetch(grid, "preamble")) +
-		"\" data-width-sp=\"" + toS(rec.Fetch(grid, "width_sp")) + "\" style=\"border-collapse:collapse;border-spacing:0;table-layout:fixed;" +
-		"width:" + tablePixels(rec.Fetch(grid, "width_sp")) + "px" + color + "\"><tbody>" + rows.String() + "</tbody></table>"
+	return "<table" + layoutTableRole(p.root, span.Grid, rawNodes) + " id=\"" + mustString(span.ID, "id") + "\"" + p.tableName(span) + " data-kind=\"table_grid\" data-preamble=\"" + classic.Preamble +
+		"\" data-width-sp=\"" + toS(classic.WidthSP) + "\" style=\"border-collapse:collapse;border-spacing:0;table-layout:fixed;" +
+		"width:" + tablePixels(classic.WidthSP) + "px" + color + "\"><tbody>" + rows.String() + "</tbody></table>"
 }
 
-func (p *Paper) tablePaint(span rec.Map) rec.Map {
-	paint, ok := p.document["table_paint"].(rec.Map)
+func (p *Paper) tablePaint(span *paperdoc.Span) map[string]any {
+	if p.doc == nil {
+		return nil
+	}
+	paint, ok := p.doc.Extra["table_paint"].(map[string]any)
 	if !ok {
 		return nil
 	}
+	id := mustString(span.ID, "id")
 	tablesList, _ := paint["tables"].([]any)
 	for _, entry := range tablesList {
-		if item := rec.AsMap(entry); rec.Equal(rec.Fetch(item, "id"), rec.Fetch(span, "id")) {
+		if item := asMap(entry); equalValues(fetch(item, "id"), id) {
 			return item
 		}
 	}
 	return nil
 }
 
-func (p *Paper) richTableSpan(span rec.Map) string {
-	model := tablelayout.NewTable(rec.FetchMap(span, "grid"), p.nodes)
-	grid := model.Data
-	layout := tablelayout.NewLayout(model)
+// tablePaintColor is a verified table paint's colour as CSS: black is the page's ink, a table ink
+// (paintmodel.TableColor, "rgb(r, g, b)") the document's declared ink of that #rrggbb.
+func (p *Paper) tablePaintColor(paint map[string]any) string {
+	color := toS(fetch(paint, "color"))
+	var red, green, blue int
+	if color != textPaintColor {
+		if _, err := fmt.Sscanf(color, "rgb(%d, %d, %d)", &red, &green, &blue); err == nil {
+			color = fmt.Sprintf("#%02x%02x%02x", red, green, blue)
+		}
+	}
+	return p.inkColor(color)
+}
+
+func tableLayout(root string, grid, nodes map[string]any) (*tablemodel.Layout, *tablemodel.TableRecords) {
+	return htmlkit.MustTableLayout(tablemodel.ReadTable(root, grid, nodes))
+}
+
+func (p *Paper) richTableSpan(span *paperdoc.Span) string {
+	rawNodes := p.rawNodesMap()
+	cellsByID := map[string]*paperdoc.Cell{}
+	for _, cell := range span.Grid.Cells {
+		if cell != nil && cell.ID != nil {
+			cellsByID[*cell.ID] = cell
+		}
+	}
+	layout, records := htmlkit.MustTableLayout(tablemodel.ReadDisplayedTable(p.root, span.Grid.Map(), rawNodes))
 	width := "width:" + tablePixels(rubynum.Sum(layout.ColumnWidths)) + "px;"
-	headerRows := rec.ListOf(grid["header_rows"])
+	headerRows := listOf(records.Grid["header_rows"])
 	var rows strings.Builder
-	for _, entry := range layout.DisplayRows() {
+	outer := p.repeatCopy
+	defer func() { p.repeatCopy = outer }()
+	display, err := layout.DisplayRows()
+	if err != nil {
+		panic(err)
+	}
+	for _, entry := range display {
+		p.repeatCopy = outer || entry.Occurrence > 0
 		var cells strings.Builder
 		for _, cell := range entry.Cells {
-			cells.WriteString(p.richTableCell(cell, layout))
+			cells.WriteString(p.richTableCell(cell, cellsByID[cell.ID], records, layout))
 		}
 		role := ""
-		if slices.ContainsFunc(headerRows, func(value any) bool { return rec.Equal(value, int64(entry.Row)) }) {
+		if slices.ContainsFunc(headerRows, func(value any) bool { return equalValues(value, int64(entry.Row)) }) {
 			role = ` data-header-row="true"`
 		}
 		rows.WriteString("<tr data-row=\"" + itoa(entry.Row) + "\" data-page=\"" + toS(entry.Page) + "\" data-occurrence=\"" +
 			itoa(entry.Occurrence) + "\" data-role=\"" + htmlkit.Escape(toS(entry.Role)) + "\" style=\"height:" +
-			tablePixels(layout.RowHeights[entry.Row]) + "px\"" + role + ">" + cells.String() + "</tr>")
+			tableDistance(rubynum.Sum(layout.RowHeights[:entry.Row]), layout.RowHeights[entry.Row]) + "px\"" + role + ">" + cells.String() + "</tr>")
 	}
 	var columns strings.Builder
 	for column, value := range layout.ColumnWidths {
@@ -87,85 +126,105 @@ func (p *Paper) richTableSpan(span rec.Map) string {
 	if columnGroup != "" {
 		columnGroup = "<colgroup>" + columnGroup + "</colgroup>"
 	}
-	metadata, err := canonjson.Marshal(layout.BrowserGrid())
+	metadata, err := canonjson.Marshal(records.BrowserGridRecord(layout))
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	color := "inherit"
 	if paint := p.tablePaint(span); paint != nil {
-		color = p.inkColor(toS(rec.Fetch(paint, "color")))
+		color = p.tablePaintColor(paint)
 	}
-	return "<table" + layoutTableRole(rec.FetchMap(span, "grid"), p.nodes) + " id=\"" + htmlkit.Escape(rec.FetchString(span, "id")) + "\"" + p.tableName(span) + " data-kind=\"table_grid\" data-schema=\"" + tablemodel.Version + "\" " +
+	return "<table" + layoutTableRole(p.root, span.Grid, rawNodes) + " id=\"" + htmlkit.Escape(mustString(span.ID, "id")) + "\"" + p.tableName(span) + " data-kind=\"table_grid\" data-schema=\"" + tablemodel.Version + "\" " +
 		"data-grid-meta=\"" + htmlkit.Escape(string(metadata)) + "\" " +
 		"style=\"" + width + "border-collapse:collapse;border-spacing:0;table-layout:fixed;color:" + color + "\">" +
 		columnGroup + "<tbody>" + rows.String() + "</tbody></table>"
 }
 
 var (
-	horizontalAlignments = map[string]string{"l": "left", "c": "center", "r": "right"}
+	horizontalAlignments = map[string]string{"l": "left", "c": "center", "r": "right", "d": "right"}
 	verticalAlignments   = map[string]string{"middle": "middle", "top": "top", "bottom": "bottom"}
 )
 
-func (p *Paper) richTableCell(cell rec.Map, layout *tablelayout.Layout) string {
-	horizontal := tablelayout.HorizontalAlignment(cell)
-	vertical, ok := verticalAlignments[toS(rec.FetchOr(cell, "vertical_align", "top"))]
+func (p *Paper) richTableCell(placed *tablemodel.Cell, typed *paperdoc.Cell, records *tablemodel.TableRecords, layout *tablemodel.Layout) string {
+	cell := records.CellRecord(placed.ID)
+	recordCell := records.RecordCell(placed.ID)
+	horizontal := tablemodel.HorizontalAlignment(recordCell)
+	vertical, ok := verticalAlignments[toS(fetchOr(cell, "vertical_align", "top"))]
 	if !ok {
-		panic(rec.Failure{Message: "key not found: " + rubyInspect(toS(cell["vertical_align"])), Lookup: true})
+		failLookup(rubyInspect(toS(cell["vertical_align"])))
 	}
 	if !slices.Contains([]string{"left", "center", "right"}, horizontal) {
-		rec.Fail("Unknown rich table alignment")
+		fail("Unknown rich table alignment")
 	}
-	padding := tablePixels(rec.FetchOr(cell, "padding_sp", int64(0)))
+	padding := tablePixels(fetchOr(cell, "padding_sp", int64(0)))
 	wrapping := "nowrap"
-	if truthy(rec.FetchOr(cell, "wrap", true)) {
+	if truthy(fetchOr(cell, "wrap", true)) {
 		wrapping = "normal"
+	}
+	if typed == nil {
+		typed = paperdoc.CellFromMap(cell)
 	}
 	// The cell's padding is its content's margin: Chromium widens spanning columns by fractions
 	// of a pixel to distribute a spanning cell's own padding.
 	style := "position:relative;box-sizing:border-box;border:0;min-width:0;width:0;padding:0;" +
 		"vertical-align:" + vertical + ";text-align:" + horizontal + ";white-space:" + wrapping + ";line-height:normal;"
-	content, fillBox := p.cellContent(cell)
-	rect := layout.CellRect(cell)
-	available := tableCoordinate(rect[2]) - tableCoordinate(rect[0]) - 2*parseFloat(padding)
-	contentStyle := "width:" + fixed(max(available, 0)) + "px;min-width:0;margin:0 " + padding + "px" + targetHeight(content)
-	metadata, err := canonjson.Marshal(layout.BrowserCell(cell))
+	content, fillBox := p.cellContent(typed)
+	rect := layout.CellRect(placed)
+	available := tableCoordinate(rect.Right) - tableCoordinate(rect.Left) - 2*parseFloat(padding)
+	contentStyle := "width:" + fixed(max(available, 0)) + "px;min-width:0;margin:0 " + padding + "px" + decimalPad(layout, placed) + targetHeight(content)
+	metadata, err := canonjson.Marshal(records.BrowserCellRecord(placed))
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	var rules strings.Builder
-	for _, rule := range layout.RulesFor(cell) {
-		rules.WriteString(richTableRule(rule))
+	for _, rule := range layout.RulesFor(placed) {
+		record := rule.BrowserRecord()
+		rules.WriteString(richTableRule(record, p.ruleInk(record)))
 	}
 	tag, scope, named := "td", "", ""
-	if header := layout.CellScope(cell); header != "" {
+	if header := layout.CellScope(placed); header != "" {
 		tag, scope = "th", headerScope(header)+" "
-		if name := p.formulaCellName(cell); name != "" {
-			scope += "aria-label=\"" + htmlkit.Escape(name) + "\" "
+		if name := p.formulaCellName(recordCell, typed); name != "" {
 			named = formulaNameSpan(name)
 		}
 	}
-	return "<" + tag + " " + scope + fillBox + "data-rich-cell=\"" + htmlkit.Escape(rec.FetchString(cell, "id")) + "\" rowspan=\"" + toS(rec.Fetch(cell, "rowspan")) + "\" " +
-		"colspan=\"" + toS(rec.Fetch(cell, "colspan")) + "\" data-cell-meta=\"" + htmlkit.Escape(string(metadata)) + "\" " +
+	return "<" + tag + " " + p.cellAnchor(placed.ID) + scope + fillBox + "data-rich-cell=\"" + htmlkit.Escape(fetchString(cell, "id")) + "\" rowspan=\"" + toS(fetch(cell, "rowspan")) + "\" " +
+		"colspan=\"" + toS(fetch(cell, "colspan")) + "\" data-cell-meta=\"" + htmlkit.Escape(string(metadata)) + "\" " +
 		"style=\"" + style + "\"><div data-cell-content style=\"" + contentStyle + "\">" + content + "</div>" + rules.String() + named + "</" + tag + ">"
+}
+
+// decimalPad is the right padding that sets a decimal-aligned cell's marker on its column's (siunitx S columns).
+func decimalPad(layout *tablemodel.Layout, cell *tablemodel.Cell) string {
+	pad := layout.DecimalPad(cell)
+	if pad <= 0 {
+		return ""
+	}
+	return ";box-sizing:border-box;padding-right:" + strconv.FormatFloat(pad, 'f', 2, 64) + "ch"
 }
 
 // formulaCellName is the name of a header cell holding formulas alone (decision 095, amendment 2): the
 // formulas' alttext (the linear form of decision 088, which the tagged PDF's Formula /Alt holds too),
 // else the characters they show. Not the TeX annotation: it exists only where author math ran.
-func (p *Paper) formulaCellName(cell rec.Map) string {
-	if !tablelayout.FormulaCell(cell) {
-		return ""
+// Formulas stacked in nested grids with nothing written beside them (\diagbox{$r$}{$s$}, a
+// one-column tabular of formulas) are formulas alone too.
+func (p *Paper) formulaCellName(modelCell *tablemodel.Cell, cell *paperdoc.Cell) string {
+	var formulas []*paperdoc.Span
+	if tablemodel.FormulaCell(modelCell) {
+		for _, span := range cell.Content {
+			if span.Type == "math" {
+				formulas = append(formulas, span)
+			}
+		}
+	} else if stacked, written := stackedFormulas(cell.Content, 0); !written {
+		formulas = stacked
 	}
 	names := []string{}
-	for _, value := range rec.FetchList(cell, "content") {
-		span := rec.AsMap(value)
-		if span["type"] != "math" {
-			continue
-		}
-		node := p.node(rec.FetchString(span, "node"))
-		name := mathexport.AltText(mathexport.ParsePaper(rec.FetchString(node, "mathml")))
+	for _, span := range formulas {
+		mathID := mustString(span.Node, "node")
+		node := p.node(mathID)
+		name := mathexport.AltText(mathexport.ParsePaper(mustString(node.MathML, "mathml")))
 		if name == "" {
-			name = visibleText(p.renderMath(rec.FetchString(span, "node")))
+			name = visibleText(p.renderMath(mathID))
 		}
 		if name != "" {
 			names = append(names, name)
@@ -174,8 +233,41 @@ func (p *Paper) formulaCellName(cell rec.Map) string {
 	return strings.Join(names, " ")
 }
 
+// stackedFormulas are the math spans of spans in order, descending into nested grids' cells; written
+// when anything else is there (text that is not blank, an image, any other span).
+func stackedFormulas(spans []*paperdoc.Span, depth int) (formulas []*paperdoc.Span, written bool) {
+	if depth > maxStackDepth {
+		return nil, true
+	}
+	for _, span := range spans {
+		switch {
+		case span == nil:
+		case span.Type == "math":
+			formulas = append(formulas, span)
+		case span.Type == "text" && span.Text != nil && strings.TrimFunc(*span.Text, unicode.IsSpace) == "":
+		case span.Type == "table_grid" && span.Grid != nil:
+			for _, inner := range span.Grid.Cells {
+				if inner == nil {
+					continue
+				}
+				found, other := stackedFormulas(inner.Content, depth+1)
+				if other {
+					return nil, true
+				}
+				formulas = append(formulas, found...)
+			}
+		default:
+			return nil, true
+		}
+	}
+	return formulas, false
+}
+
+// maxStackDepth bounds the nesting stackedFormulas descends.
+const maxStackDepth = 20
+
 // formulaNameSpan is the header's name as clipped text, the visible text Ace's empty-table-header
-// rule needs (it reads no text from MathML and none from aria-label).
+// rule needs (it reads no text from MathML); the cell has no aria-label copy, so its name comes from this content (decision 196, item 11).
 func formulaNameSpan(name string) string {
 	return "<span data-header-name style=\"position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;" +
 		"clip:rect(0 0 0 0);white-space:nowrap\">" + htmlkit.Escape(name) + "</span>"
@@ -195,12 +287,22 @@ func targetHeight(content string) string {
 	return ";min-height:" + minimumTarget
 }
 
-func richTableRule(rule rec.Map) string {
-	start := rubynum.Mul(rec.Fetch(rule, "start"), int64(100))
-	length := rubynum.Mul(rubynum.Sub(rec.Fetch(rule, "end"), rec.Fetch(rule, "start")), int64(100))
-	thickness := rubynum.Float(rec.Fetch(rule, "thickness_sp")) * 96.0 / (65_536 * texPoints())
-	offset := rubynum.Float(rec.Fetch(rule, "offset_sp")) * 96.0 / (65_536 * texPoints())
-	side := rec.FetchString(rule, "side")
+// ruleInk is the CSS ink a rule paints in, "" for the table's own (a black rule is the table's colour): the
+// rule's recorded fill (rule_paint, carried into the grid's rule records) as any text ink is spelled.
+func (p *Paper) ruleInk(rule map[string]any) string {
+	ink, _ := rule["color"].(string)
+	if ink == "" {
+		return ""
+	}
+	return p.inkColor(ink)
+}
+
+func richTableRule(rule map[string]any, ink string) string {
+	start := rubynum.Mul(fetch(rule, "start"), int64(100))
+	length := rubynum.Mul(rubynum.Sub(fetch(rule, "end"), fetch(rule, "start")), int64(100))
+	thickness := rubynum.Float(fetch(rule, "thickness_sp")) * 96.0 / (65_536 * texPoints())
+	offset := rubynum.Float(fetch(rule, "offset_sp")) * 96.0 / (65_536 * texPoints())
+	side := fetchString(rule, "side")
 	if side == "bottom" || side == "right" {
 		offset = -offset
 	}
@@ -209,44 +311,84 @@ func richTableRule(rule rec.Map) string {
 	if rule["axis"] == "horizontal" {
 		size = "left:" + toS(start) + "%;width:" + toS(length) + "%;height:" + toS(thickness) + "px"
 	}
-	style := "position:absolute;display:block;background:currentColor;pointer-events:none;" + size + ";" + side + ":" + toS(offset) + "px"
+	paint, marker := "background:currentColor", ""
+	if image := ruleImage(rule, thickness); image != "" {
+		paint = "--rule-image:" + image + ";background-image:var(--rule-image);background-color:transparent"
+		marker = "data-rule-style=\"" + fetchString(rule, "style") + "\" "
+	}
+	if ink != "" {
+		paint += ";color:" + ink
+	}
+	style := "position:absolute;display:block;" + paint + ";pointer-events:none;" + size + ";" + side + ":" + toS(offset) + "px"
 	encoded, err := canonjson.Marshal(rule)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
-	return "<span data-rich-rule=\"" + htmlkit.Escape(string(encoded)) + "\" aria-hidden=\"true\" style=\"" + style + "\"></span>"
+	return "<span data-rich-rule=\"" + htmlkit.Escape(string(encoded)) + "\" " + marker + "aria-hidden=\"true\" style=\"" + style + "\"></span>"
 }
 
-func (p *Paper) tableRow(grid rec.Map, row []any, index int, projected bool, scope func(column int) string) string {
+// ruleImage is the gradient that paints a dashed, dotted or double rule on its box, which keeps the
+// solid rule's size and place (a CSS border would snap the rule's thickness to a whole pixel): dashes
+// of the length the PDF's leader repeats, or the two lines of a double rule with the true gap
+// between them. The empty string for a solid rule.
+func ruleImage(rule map[string]any, thickness float64) string {
+	toward := "90deg"
+	if rule["axis"] != "horizontal" {
+		toward = "180deg"
+	}
+	switch fetchOr(rule, "style", "") {
+	case "double":
+		line := rubynum.Float(fetch(rule, "line_sp")) * 96.0 / (65_536 * texPoints())
+		return "linear-gradient(" + doubleDirection(rule) + ",currentColor 0," + "currentColor " + toS(line) + "px,transparent " + toS(line) + "px," +
+			"transparent " + toS(thickness-line) + "px,currentColor " + toS(thickness-line) + "px,currentColor " + toS(thickness) + "px)"
+	case "dashed", "dotted":
+		dash := rubynum.Float(fetchOr(rule, "dash_sp", int64(0))) * 96.0 / (65_536 * texPoints())
+		gap := rubynum.Float(fetchOr(rule, "gap_sp", int64(0))) * 96.0 / (65_536 * texPoints())
+		if dash <= 0 {
+			return ""
+		}
+		return "repeating-linear-gradient(" + toward + ",currentColor 0," + "currentColor " + toS(dash) + "px,transparent " + toS(dash) + "px,transparent " + toS(dash+gap) + "px)"
+	}
+	return ""
+}
+
+// doubleDirection is the direction across a double rule: from its top to its bottom, or from its left
+// to its right.
+func doubleDirection(rule map[string]any) string {
+	if rule["axis"] == "horizontal" {
+		return "180deg"
+	}
+	return "90deg"
+}
+
+func (p *Paper) tableRow(grid *tablemodel.ClassicGrid, row []*tablemodel.ClassicCell, index int, projected bool, anchors map[[2]int]string, scope func(column int) string) string {
 	gap := tableRowGap(grid, index)
 	originY := tableRowOrigin(grid, index)
 	var cells strings.Builder
 	widths := []any{}
-	for column, value := range row {
-		cell := rec.AsMap(value)
+	for column, cell := range row {
 		originX := rubynum.Sum(widths)
-		cells.WriteString(p.tableCell(grid, cell, cellPlace{index, column, gap, originX, originY, projected, scope(column)}))
-		widths = append(widths, rec.Fetch(cell, "width_sp"))
+		cells.WriteString(p.tableCell(grid, cell, cellPlace{index, column, gap, originX, originY, projected, scope(column), anchors[[2]int{index, column}]}))
+		widths = append(widths, cell.WidthSP)
 	}
 	return "<tr>" + cells.String() + "</tr>"
 }
 
-func tableRowGap(grid rec.Map, index int) any {
+func tableRowGap(grid *tablemodel.ClassicGrid, index int) any {
 	heights := []any{}
-	for _, value := range rec.ListOf(grid["horizontal_borders"]) {
-		border := rec.AsMap(value)
-		if rec.Equal(rec.Fetch(border, "after_row"), int64(index+1)) {
-			heights = append(heights, rec.Fetch(border, "height"))
+	for _, border := range grid.HorizontalBorders {
+		if equalValues(border.AfterRow, int64(index+1)) {
+			heights = append(heights, border.Height)
 		}
 	}
 	return rubynum.Sum(heights)
 }
 
-func tableRowOrigin(grid rec.Map, index int) any {
+func tableRowOrigin(grid *tablemodel.ClassicGrid, index int) any {
 	values := []any{}
-	for ordinal, value := range rec.FetchList(grid, "rows")[:index] {
-		first := rec.AsMap(rec.AsList(value)[0])
-		values = append(values, rubynum.Add(rubynum.Add(rec.Fetch(first, "height_sp"), rec.Fetch(first, "depth_sp")), tableRowGap(grid, ordinal)))
+	for ordinal, row := range grid.Rows[:index] {
+		first := row[0]
+		values = append(values, rubynum.Add(rubynum.Add(first.HeightSP, first.DepthSP), tableRowGap(grid, ordinal)))
 	}
 	return rubynum.Sum(values)
 }
@@ -259,7 +401,7 @@ type cellPlace struct {
 	row, column           int
 	gap, originX, originY any
 	projected             bool
-	scope                 string // the header scope its place gives a written cell (decisions 088, 131)
+	scope, anchor         string
 }
 
 // headerScope is a header cell's scope attribute: col for a column header (decision 088), row for
@@ -267,106 +409,107 @@ type cellPlace struct {
 func headerScope(scope string) string { return `scope="` + scope + `"` }
 
 // classicScopes is the header scope of each column of a classic row: col throughout a header row,
-// row in a header column below them (tablelayout.CellScope, which the projection's one-column text
+// row in a header column below them (tablemodel.CellScope, which the projection's one-column text
 // cells meet when they hold text).
-func classicScopes(layout *tablelayout.Layout, row int) func(column int) string {
+func classicScopes(layout *tablemodel.Layout, row int) func(column int) string {
 	if slices.Contains(layout.HeaderRows(), row) {
-		return func(int) string { return tablelayout.ScopeColumn }
+		return func(int) string { return tablemodel.ScopeColumn }
 	}
 	columns := layout.HeaderColumns()
 	return func(column int) string {
 		if slices.Contains(columns, column) {
-			return tablelayout.ScopeRow
+			return tablemodel.ScopeRow
 		}
 		return ""
 	}
 }
 
-func (p *Paper) tableCell(grid, cell rec.Map, place cellPlace) string {
+func (p *Paper) tableCell(grid *tablemodel.ClassicGrid, cell *tablemodel.ClassicCell, place cellPlace) string {
 	row, column, gap, originX, originY := place.row, place.column, place.gap, place.originX, place.originY
-	height := rubynum.Add(rec.Fetch(cell, "height_sp"), rec.Fetch(cell, "depth_sp"))
-	alignments := letters.FindAllString(rec.FetchString(grid, "preamble"), -1)
+	height := rubynum.Add(cell.HeightSP, cell.DepthSP)
+	alignments := letters.FindAllString(grid.Preamble, -1)
 	if column >= len(alignments) {
-		panic(rec.Failure{Message: "index outside of array bounds", Lookup: true})
+		failIndex()
 	}
 	style := "position:relative;box-sizing:border-box;padding:0;border:0;vertical-align:top;white-space:nowrap;" +
-		"width:" + tableDistance(originX, rec.Fetch(cell, "width_sp")) + "px;height:" + tableDistance(originY, rubynum.Add(height, gap)) +
+		"width:" + tableDistance(originX, cell.WidthSP) + "px;height:" + tableDistance(originY, rubynum.Add(height, gap)) +
 		"px;text-align:" + horizontalAlignments[alignments[column]]
 	textStyle := "display:block;height:" + tableDistance(originY, height) + "px;line-height:" + tableDistance(originY, height) + "px;" +
-		"font-size:" + tablePixels(rec.Fetch(cell, "font_size_sp")) + "px"
-	attributes := []string{}
-	for _, key := range []string{"width_sp", "height_sp", "depth_sp", "font_size_sp"} {
-		attributes = append(attributes, "data-"+strings.ReplaceAll(key, "_", "-")+"=\""+toS(rec.Fetch(cell, key))+"\"")
+		"font-size:" + tablePixels(cell.FontSizeSP) + "px"
+	attributes := []string{
+		"data-width-sp=\"" + toS(cell.WidthSP) + "\"",
+		"data-height-sp=\"" + toS(cell.HeightSP) + "\"",
+		"data-depth-sp=\"" + toS(cell.DepthSP) + "\"",
+		"data-font-size-sp=\"" + toS(cell.FontSizeSP) + "\"",
 	}
 	var borders strings.Builder
-	for _, value := range rec.FetchList(cell, "borders") {
-		border := rec.AsMap(value)
-		borders.WriteString(tableRule("vertical", border, sortedNames(border), ruleBox{rec.Fetch(border, "x"), int64(0), height, originX, originY}))
+	for _, border := range cell.Borders {
+		fields := ojson.Object{{"depth", border.Depth}, {"height", border.Height}, {"width", border.Width}, {"x", border.X}}
+		borders.WriteString(tableRule("vertical", fields, border.Width, ruleBox{border.X, int64(0), height, originX, originY}))
 	}
 	if column == 0 {
 		borders.WriteString(horizontalTableRules(grid, row, height, originY, place.projected))
 	}
 	text := ""
-	if runs, ok := cell["runs"]; ok {
+	if cell.HasRuns {
 		// The projection is TeX pixels throughout: its runs keep their TeX size.
 		p.absolute = true
-		for _, run := range rec.AsList(runs) {
-			text += p.renderSpan(rec.Merge(rec.AsMap(run), rec.Map{"type": "text"}))
+		var textSb457 strings.Builder
+		for _, run := range cell.Runs {
+			span := &paperdoc.Span{Type: "text", Text: &run.Text}
+			if fields, ok := run.Style.(map[string]any); ok {
+				span.Style = paperdoc.StyleFromMap(fields)
+			}
+			textSb457.WriteString(p.renderSpan(span))
 		}
+		text += textSb457.String()
 		p.absolute = false
 	} else {
-		text = htmlkit.Escape(rec.FetchString(cell, "text"))
+		text = htmlkit.Escape(cell.Text)
 	}
 	tag := "td"
-	if place.scope != "" && strings.TrimFunc(rec.FetchString(cell, "text"), unicode.IsSpace) != "" {
+	if place.scope != "" && strings.TrimFunc(cell.Text, unicode.IsSpace) != "" {
 		tag, attributes = "th", append(attributes, headerScope(place.scope))
 	}
-	return "<" + tag + " " + strings.Join(attributes, " ") + " style=\"" + style + "\"><span data-cell-text style=\"" + textStyle + "\">" +
+	return "<" + tag + " " + place.anchor + strings.Join(attributes, " ") + " style=\"" + style + "\"><span data-cell-text style=\"" + textStyle + "\">" +
 		text + "</span>" + borders.String() + "</" + tag + ">"
 }
 
-func horizontalTableRules(grid rec.Map, row int, height, originY any, projected bool) string {
+func horizontalTableRules(grid *tablemodel.ClassicGrid, row int, height, originY any, projected bool) string {
 	var builder strings.Builder
-	for _, value := range rec.ListOf(grid["horizontal_borders"]) {
-		border := rec.AsMap(value)
-		after := rec.FetchInt(border, "after_row")
+	for _, border := range grid.HorizontalBorders {
+		after, ok := border.AfterRow.(int64)
+		if !ok {
+			fail("expected an integer, got %T", border.AfterRow)
+		}
 		if !(after == 0 && row == 0) && after != int64(row+1) {
 			continue
 		}
 		top := height
 		if after == 0 {
-			top = rubynum.Mul(rec.Fetch(border, "height"), int64(-1))
+			top = rubynum.Mul(border.Height, int64(-1))
 		}
-		names := sortedNames(border)
+		fields := ojson.Object{{"after_row", border.AfterRow}, {"depth", border.Depth}, {"height", border.Height}, {"width", border.Width}}
 		if projected {
-			names = []string{"after_row", "width", "height", "depth"}
+			fields = ojson.Object{{"after_row", border.AfterRow}, {"width", border.Width}, {"height", border.Height}, {"depth", border.Depth}}
 		}
-		builder.WriteString(tableRule("horizontal", border, names, ruleBox{int64(0), top, rec.Fetch(border, "height"), int64(0), originY}))
+		builder.WriteString(tableRule("horizontal", fields, border.Width, ruleBox{int64(0), top, border.Height, int64(0), originY}))
 	}
 	return builder.String()
-}
-
-func sortedNames(border rec.Map) []string {
-	keys := make([]string, 0, len(border))
-	for key := range border {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
 }
 
 // ruleBox is a rule's position and height, and the origin it is measured from.
 type ruleBox struct{ left, top, height, originX, originY any }
 
-func tableRule(kind string, border rec.Map, keys []string, box ruleBox) string {
+func tableRule(kind string, fields ojson.Object, width any, box ruleBox) string {
 	left, top, height, originX, originY := box.left, box.top, box.height, box.originX, box.originY
 	attributes := []string{}
-	for _, key := range keys {
-		attributes = append(attributes, "data-"+strings.ReplaceAll(key, "_", "-")+"=\""+toS(border[key])+"\"")
+	for _, field := range fields {
+		attributes = append(attributes, "data-"+strings.ReplaceAll(field.Key(), "_", "-")+"=\""+toS(field.Value())+"\"")
 	}
 	style := "position:absolute;display:block;background:currentColor;pointer-events:none;" +
 		"left:" + tableDistance(originX, left) + "px;top:" + tableDistance(originY, top) + "px;" +
-		"width:" + tableDistance(rubynum.Add(originX, left), rec.Fetch(border, "width")) + "px;height:" + tableDistance(rubynum.Add(originY, top), height) + "px"
+		"width:" + tableDistance(rubynum.Add(originX, left), width) + "px;height:" + tableDistance(rubynum.Add(originY, top), height) + "px"
 	return "<span data-rule=\"" + kind + "\" " + strings.Join(attributes, " ") + " aria-hidden=\"true\" style=\"" + style + "\"></span>"
 }
 
@@ -385,7 +528,7 @@ func tableCoordinate(value any) float64 {
 func parseFloat(text string) float64 {
 	value, err := strconv.ParseFloat(text, 64)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return value
 }

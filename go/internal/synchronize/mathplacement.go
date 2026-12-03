@@ -1,21 +1,42 @@
 package synchronize
 
 import (
+	"errors"
 	stdpath "path"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/mathsource"
 	"github.com/sarielhp/relatex/internal/mathtokens"
-
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
-// formulaSource is one shipped formula and the source location the collector recorded for it.
+// FormulaLocation is the typed source location recorded on a math record.
+type FormulaLocation struct {
+	File       string
+	Line       int64
+	EndLine    int64
+	HasLine    bool
+	HasEndLine bool
+}
+
+// Origin is a typed source origin entry attached to a word, letter, or logical word.
+type Origin struct {
+	File         string
+	Line         int64
+	EndLine      int64
+	HasEndLine   bool
+	Precision    string
+	SourceSHA256 string
+	Characters   [2]int64
+	HasChars     bool
+	ByteOffsets  [2]int64
+	HasBytes     bool
+}
+
 type formulaSource struct {
 	formula int64
-	source  rec.Map
+	source  FormulaLocation
 }
 
 type formulaSpan struct {
@@ -23,38 +44,22 @@ type formulaSpan struct {
 	span *mathsource.Span
 }
 
-// mathPlacement is MathPlacement (decision 066): the source span of each typeset formula,
-// from the location the collector recorded for it (064) and the formula spans MathSourceText
-// finds in the file.
-//  1. Shipped formulas sharing a recorded location take the spans on exactly those lines in
-//     reading order; formulas sharing a single span are the rows or parts of one display.
-//  2. A location matching no span exactly (a display recorded from the line after
-//     \begin{equation}) takes the innermost span that contains it.
-//  3. A formula without a location (nested, or typeset from a macro) takes the one span that
-//     overlaps the lines TeX bracketed its glyphs with, when there is exactly one.
-//
-// Anything else keeps its lines only.
 type mathPlacement struct {
-	texts *omap.Map[string, *source]
-	files map[string]string
-	spans map[int64]formulaSpan
-	rows  map[int64]rowSpan
-	// words are the source ranges of the tokens a math word's glyphs spell.
-	words map[string]rowSpan
-	// letters are the source ranges of each glyph of a math word whose glyphs the tokens spell one
-	// by one.
+	texts   *omap.Map[string, *source]
+	files   map[string]string
+	spans   map[int64]formulaSpan
+	rows    map[int64]rowSpan
+	words   map[string]rowSpan
 	letters map[string][]rowSpan
 	runs    map[string][]rune
 }
 
-// rowSpan is the source range of one row of a multi-row display (align, gather, ...).
 type rowSpan struct {
 	file          string
 	line, endLine int64
 	start, stop   int
 }
 
-// formulaSight is a shipped formula with the file and the lines TeX bracketed its glyphs with.
 type formulaSight struct {
 	formula       int64
 	file          string
@@ -62,35 +67,54 @@ type formulaSight struct {
 }
 
 type locationKey struct {
-	file, line, endLine string
+	file       string
+	line       int64
+	endLine    int64
+	hasLine    bool
+	hasEndLine bool
 }
 
-func newMathPlacement(texts *omap.Map[string, *source], sources []formulaSource, files map[string]string) *mathPlacement {
-	m := &mathPlacement{texts: texts, files: files, spans: map[int64]formulaSpan{}, rows: map[int64]rowSpan{}, words: map[string]rowSpan{}, letters: map[string][]rowSpan{}, runs: map[string][]rune{}}
+func newMathPlacement(texts *omap.Map[string, *source], sources []formulaSource, files map[string]string) (*mathPlacement, error) {
+	m := &mathPlacement{
+		texts: texts, files: files,
+		spans: map[int64]formulaSpan{}, rows: map[int64]rowSpan{},
+		words: map[string]rowSpan{}, letters: map[string][]rowSpan{},
+		runs: map[string][]rune{},
+	}
 	groups := omap.New[locationKey, []formulaSource]()
 	for _, entry := range sources {
-		key := locationKey{rec.Inspect(entry.source["file"]), rec.Inspect(entry.source["line"]), rec.Inspect(entry.source["end_line"])}
+		key := locationKey{
+			file: entry.source.File, line: entry.source.Line, endLine: entry.source.EndLine,
+			hasLine: entry.source.HasLine, hasEndLine: entry.source.HasEndLine,
+		}
 		group, _ := groups.Get(key)
 		groups.Set(key, append(group, entry))
 	}
+	var assignErr error
 	groups.Each(func(_ locationKey, group []formulaSource) {
+		if assignErr != nil {
+			return
+		}
 		location := group[0].source
-		file := expandRoot(rec.ToS(location["file"]))
+		file := expandRoot(location.File)
 		for _, name := range texts.Keys() {
 			if expandRoot(name) == file {
+				if !location.HasLine || !location.HasEndLine {
+					assignErr = errors.New("comparison of Integer with nil failed")
+					return
+				}
 				formulas := make([]int64, len(group))
 				for index, entry := range group {
 					formulas[index] = entry.formula
 				}
-				m.assign(name, lineNumber(location["line"]), lineNumber(location["end_line"]), formulas)
+				m.assign(name, location.Line, location.EndLine, formulas)
 				return
 			}
 		}
 	})
-	return m
+	return m, assignErr
 }
 
-// expandRoot is File.expand_path(path, '/').
 func expandRoot(path string) string {
 	return expandRootWith(path, fspath.Slash)
 }
@@ -106,14 +130,6 @@ func expandRootWith(path string, slash func(string) string) string {
 func windowsAbsPath(path string) bool {
 	return len(path) >= 3 && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
 		path[1] == ':' && path[2] == '/'
-}
-
-func lineNumber(value any) int64 {
-	number, ok := value.(int64)
-	if !ok {
-		rec.Fail("comparison of Integer with %s failed", rec.Inspect(value))
-	}
-	return number
 }
 
 func (m *mathPlacement) assign(name string, line, endLine int64, formulas []int64) {
@@ -149,8 +165,7 @@ func (m *mathPlacement) assign(name string, line, endLine int64, formulas []int6
 	}
 }
 
-// origin is the formula's origin, or nil when it cannot be placed.
-func (m *mathPlacement) origin(formula int64, file string, before, after int64) rec.Map {
+func (m *mathPlacement) origin(formula int64, file string, before, after int64) (*Origin, error) {
 	m.resolve(formula, file, before, after)
 	if row, ok := m.rows[formula]; ok {
 		entry, _ := m.texts.Get(row.file)
@@ -158,7 +173,7 @@ func (m *mathPlacement) origin(formula int64, file string, before, after int64) 
 	}
 	found := m.spans[formula]
 	if found.span == nil {
-		return nil
+		return nil, nil
 	}
 	entry, _ := m.texts.Get(found.file)
 	span := found.span
@@ -180,8 +195,6 @@ func (m *mathPlacement) bracketed(file string, before, after int64) formulaSpan 
 			}
 		}
 	}
-	// TeX brackets a formula's glyphs with the lines around it, which can reach into the display
-	// before it; the one span that lies entirely inside the bracket is then the formula's.
 	if len(overlapping) > 1 && len(within) == 1 {
 		overlapping = within
 	}
@@ -191,16 +204,12 @@ func (m *mathPlacement) bracketed(file string, before, after int64) formulaSpan 
 	return formulaSpan{file, overlapping[0]}
 }
 
-// resolve places a formula that has no recorded location by the lines TeX bracketed it with.
 func (m *mathPlacement) resolve(formula int64, file string, before, after int64) {
 	if found, ok := m.spans[formula]; (!ok || found.span == nil) && file != "" && m.texts.Has(file) {
 		m.spans[formula] = m.bracketed(file, before, after)
 	}
 }
 
-// prepare gives each row of a multi-row display its own source range. Formulas that resolve
-// to the same display span are its rows in reading order; when their number equals the
-// number of source rows, formula i takes row i, otherwise the whole display stays the origin.
 func (m *mathPlacement) prepare(sights []formulaSight) {
 	order := []*mathsource.Span{}
 	groups := map[*mathsource.Span][]int64{}
@@ -233,7 +242,6 @@ func (m *mathPlacement) prepare(sights []formulaSight) {
 	}
 }
 
-// displayRows are the source ranges of the rows of a display span, nil when it has none.
 func (m *mathPlacement) displayRows(file string, span *mathsource.Span) []rowSpan {
 	entry, ok := m.texts.Get(file)
 	if !ok {
@@ -247,7 +255,6 @@ func (m *mathPlacement) displayRows(file string, span *mathsource.Span) []rowSpa
 	return rows
 }
 
-// textOf is a file's text, "" for an unknown file.
 func (m *mathPlacement) textOf(file string) string {
 	if entry, ok := m.texts.Get(file); ok {
 		return entry.text
@@ -255,7 +262,6 @@ func (m *mathPlacement) textOf(file string) string {
 	return ""
 }
 
-// bodyOf is the source range of the formula's math: its row of a display, else its span's body.
 func (m *mathPlacement) bodyOf(formula int64) (file string, start, stop int, ok bool) {
 	if row, found := m.rows[formula]; found {
 		return row.file, row.start, row.stop, true
@@ -277,9 +283,6 @@ type bodyKey struct {
 	start, stop int
 }
 
-// alignWords gives each math word the source range of the tokens its glyphs spell. The words
-// of formulas that share one body are aligned together, in reading order, so that a token is
-// claimed once; a word no tokens spell keeps the formula's (or row's) range.
 func (m *mathPlacement) alignWords(words []*word) {
 	order := []bodyKey{}
 	groups := map[bodyKey][]*word{}
@@ -310,25 +313,25 @@ func (m *mathPlacement) alignWords(words []*word) {
 		}
 		for index, match := range mathtokens.Align(clusters, tokens) {
 			if match.OK {
-				m.words[groups[key][index].id] = rowSpan{file: key.file, line: int64(entry.visible.LineOf(match.Start)),
-					endLine: int64(entry.visible.LineOf(match.Stop - 1)), start: match.Start, stop: match.Stop}
+				m.words[groups[key][index].id] = rowSpan{
+					file: key.file, line: int64(entry.visible.LineOf(match.Start)),
+					endLine: int64(entry.visible.LineOf(match.Stop - 1)), start: match.Start, stop: match.Stop,
+				}
 				m.splitLetters(groups[key][index], entry, key.file, tokens, match)
 			}
 		}
 	}
 }
 
-// wordOrigin is the origin of a math word whose glyphs spell tokens of its formula, or nil.
-func (m *mathPlacement) wordOrigin(id string) rec.Map {
+func (m *mathPlacement) wordOrigin(id string) (*Origin, error) {
 	found, ok := m.words[id]
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	entry, _ := m.texts.Get(found.file)
 	return spanOrigin(entry, m.files, found.file, int(found.line), int(found.endLine), found.start, found.stop, "math")
 }
 
-// splitLetters records the range of each glyph of a word the tokens spell glyph by glyph.
 func (m *mathPlacement) splitLetters(w *word, entry *source, file string, tokens []mathtokens.Token, whole mathtokens.Match) {
 	if len(w.glyphs) < 2 {
 		return
@@ -343,22 +346,27 @@ func (m *mathPlacement) splitLetters(w *word, entry *source, file string, tokens
 	}
 	spans := make([]rowSpan, len(parts))
 	for index, part := range parts {
-		spans[index] = rowSpan{file: file, line: int64(entry.visible.LineOf(part.Start)),
-			endLine: int64(entry.visible.LineOf(part.Stop - 1)), start: part.Start, stop: part.Stop}
+		spans[index] = rowSpan{
+			file: file, line: int64(entry.visible.LineOf(part.Start)),
+			endLine: int64(entry.visible.LineOf(part.Stop - 1)), start: part.Start, stop: part.Stop,
+		}
 	}
 	m.letters[w.id] = spans
 }
 
-// letterOrigins are the origins of a word's glyphs, one per glyph, or nil.
-func (m *mathPlacement) letterOrigins(id string) []rec.Map {
+func (m *mathPlacement) letterOrigins(id string) ([]Origin, error) {
 	spans, ok := m.letters[id]
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	origins := make([]rec.Map, len(spans))
+	origins := make([]Origin, len(spans))
 	for index, found := range spans {
 		entry, _ := m.texts.Get(found.file)
-		origins[index] = spanOrigin(entry, m.files, found.file, int(found.line), int(found.endLine), found.start, found.stop, "math")
+		orig, err := spanOrigin(entry, m.files, found.file, int(found.line), int(found.endLine), found.start, found.stop, "math")
+		if err != nil {
+			return nil, err
+		}
+		origins[index] = *orig
 	}
-	return origins
+	return origins, nil
 }

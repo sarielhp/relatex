@@ -5,12 +5,25 @@
 package rubynum
 
 import (
+	"errors"
 	"fmt"
 	"math"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
+
+// Number returns a JSON numeric value as a float64 and whether it is numeric.
+func Number(value any) (float64, bool) {
+	switch typed := value.(type) {
+	case int64:
+		return float64(typed), true
+	case canonjson.Float:
+		return float64(typed), true
+	case float64:
+		return typed, true
+	}
+	return 0, false
+}
 
 // Num normalizes a JSON number to int64 or float64.
 func Num(value any) any {
@@ -29,7 +42,7 @@ func Num(value any) any {
 
 // Float is a number as a float64.
 func Float(value any) float64 {
-	number, ok := rec.Number(Num(value))
+	number, ok := Number(Num(value))
 	if !ok {
 		panic(fmt.Errorf("expected a number, got %T", value))
 	}
@@ -70,7 +83,7 @@ func Mul(a, b any) any {
 func Div(a, b any) any {
 	if x, y, ok := ints(a, b); ok {
 		if y == 0 {
-			panic(fmt.Errorf("divided by 0"))
+			panic(errors.New("divided by 0"))
 		}
 		quotient := x / y
 		if (x%y != 0) && ((x < 0) != (y < 0)) {
@@ -179,5 +192,5 @@ func RoundDigits(value any, digits int) any {
 	if number == 0 || math.IsInf(number, 0) || math.IsNaN(number) {
 		return number
 	}
-	return rec.Round(number, digits)
+	return Round(number, digits)
 }

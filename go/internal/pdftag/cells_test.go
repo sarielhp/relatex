@@ -21,7 +21,7 @@ func cellGrid() *tableGrid {
 
 // fragmentAt lists the grid's glyphs: "a" "b" in cell 7, "c" in 8, then a body row whose figures
 // are given (cells 9 and 10), in the table's own box, its top-left corner at TeX's reference point.
-func fragmentAt(page int, body [2]string) nativeFragment {
+func fragmentAt(page int, body [2]string) nativeFragment { //nolint:unparam // the page is part of the native fragment; rotation_test.go also passes 1
 	glyph := func(x, y float64, text string, cell int) nativeGlyph {
 		return nativeGlyph{Baseline: [2]float64{x * spPerBP, y * spPerBP}, Text: text, Cell: &cell}
 	}

@@ -1,10 +1,6 @@
 package svgoutline
 
-import (
-	"math"
-
-	"github.com/sarielhp/relatex/internal/rec"
-)
+import "math"
 
 // MuPDF 1.28.2's structured text drops a glyph it reads as a copy of a character it already has
 // (source/fitz/stext-device.c, fz_add_stext_char_imp); the paint trace and the page SVG keep the
@@ -30,10 +26,10 @@ import (
 const fakeBoldDistance = 0.1
 
 // mergedCopies is the unbound uses MuPDF merged into a bound character.
-func (v *validator) mergedCopies(unbound []rec.Map) map[int64]bool {
-	byCharacter := map[string][]rec.Map{}
-	for _, entry := range v.svg.Uses {
-		if v.used[rec.FetchInt(entry, "use")] {
+func (v *validator) mergedCopies(unbound []Use) map[int64]bool {
+	byCharacter := map[string][]Use{}
+	for _, entry := range v.svg.TypedUses {
+		if v.used[entry.Use] {
 			key := characterKey(entry)
 			byCharacter[key] = append(byCharacter[key], entry)
 		}
@@ -41,31 +37,29 @@ func (v *validator) mergedCopies(unbound []rec.Map) map[int64]bool {
 	continued := v.continuations()
 	merged := map[int64]bool{}
 	for _, entry := range unbound {
-		use := rec.FetchInt(entry, "use")
-		if fakeBold(entry, byCharacter[characterKey(entry)]) || fakeBoldOfContinuation(entry, continued[characterKey(entry)]) ||
+		if fakeBold(entry, byCharacter[characterKey(entry)]) ||
+			fakeBoldOfContinuation(entry, continued[characterKey(entry)]) ||
 			v.repeatedCharacter(entry) {
-			merged[use] = true
+			merged[entry.Use] = true
 		}
 	}
 	return merged
 }
 
 // characterKey is a use's font (its outline's prefix) and character.
-func characterKey(entry rec.Map) string {
-	return prefix(rec.FetchString(entry, "path")) + "\x00" + spaceText(rec.FetchString(entry, "text"))
+func characterKey(entry Use) string {
+	return prefix(entry.Path) + "\x00" + spaceText(entry.Text)
 }
 
 // fakeBold: entry copies an earlier bound use of its font and character at its origin.
-func fakeBold(entry rec.Map, bound []rec.Map) bool {
-	use := rec.FetchInt(entry, "use")
-	matrix := matrixValues(entry)
-	size := expansion(matrix)
+func fakeBold(entry Use, bound []Use) bool {
+	size := expansion(entry.Matrix)
 	for _, other := range bound {
-		if rec.FetchInt(other, "use") >= use || Close(rec.FetchList(other, "matrix"), rec.FetchList(entry, "matrix")) {
+		if other.Use >= entry.Use || closeMatrix(other.Matrix, entry.Matrix) {
 			continue
 		}
-		origin := matrixValues(other)
-		if math.Abs(origin[4]-matrix[4])/fakeBoldDistance < size && math.Abs(origin[5]-matrix[5])/fakeBoldDistance < size {
+		if math.Abs(other.Matrix[4]-entry.Matrix[4])/fakeBoldDistance < size &&
+			math.Abs(other.Matrix[5]-entry.Matrix[5])/fakeBoldDistance < size {
 			return true
 		}
 	}
@@ -78,35 +72,33 @@ func fakeBold(entry rec.Map, bound []rec.Map) bool {
 // glyph read as "𝑝𝑝" puts its second 𝑝 0.011 pt from the next glyph's origin, which reads 𝑝𝑝
 // too, and that glyph is dropped (papers5/1289).
 type continuation struct {
-	use    int64
-	origin []any
+	use         int64
+	origin      [2]float64
+	hasBaseline bool
 }
 
 // continuations is, by characterKey, the continuation characters of the bound uses' glyphs.
 func (v *validator) continuations() map[string][]continuation {
 	result := map[string][]continuation{}
 	for use, glyph := range v.useGlyph {
-		parts, _ := glyph["unicode_components"].([]any)
-		for _, value := range parts[min(1, len(parts)):] {
-			part := rec.AsMap(value)
-			key := prefix(rec.FetchString(v.svg.Uses[use], "path")) + "\x00" + spaceText(text(rec.Fetch(part, "text")))
-			result[key] = append(result[key], continuation{use, rec.FetchList(part, "baseline")})
+		parts := glyph.UnicodeComponents
+		for _, part := range parts[min(1, len(parts)):] {
+			key := prefix(v.svg.TypedUses[use].Path) + "\x00" + spaceText(part.Text)
+			result[key] = append(result[key], continuation{use: use, origin: part.Baseline, hasBaseline: part.HasBaseline})
 		}
 	}
 	return result
 }
 
 // fakeBoldOfContinuation: entry copies, in fakeBold's sense, a continuation character added before it.
-func fakeBoldOfContinuation(entry rec.Map, characters []continuation) bool {
-	matrix := matrixValues(entry)
-	size := expansion(matrix)
+func fakeBoldOfContinuation(entry Use, characters []continuation) bool {
+	size := expansion(entry.Matrix)
 	for _, character := range characters {
-		if character.use >= rec.FetchInt(entry, "use") || len(character.origin) != 2 {
+		if character.use >= entry.Use || !character.hasBaseline {
 			continue
 		}
-		x, xok := rec.Number(character.origin[0])
-		y, yok := rec.Number(character.origin[1])
-		if xok && yok && math.Abs(x-matrix[4])/fakeBoldDistance < size && math.Abs(y-matrix[5])/fakeBoldDistance < size {
+		if math.Abs(character.origin[0]-entry.Matrix[4])/fakeBoldDistance < size &&
+			math.Abs(character.origin[1]-entry.Matrix[5])/fakeBoldDistance < size {
 			return true
 		}
 	}
@@ -115,52 +107,36 @@ func fakeBoldOfContinuation(entry rec.Map, characters []continuation) bool {
 
 // repeatedCharacter: entry repeats the last character added before it, the nearest earlier bound
 // use, along that one's direction and at its origin.
-func (v *validator) repeatedCharacter(entry rec.Map) bool {
-	var last rec.Map
-	for index := rec.FetchInt(entry, "use") - 1; index >= 0; index-- {
+func (v *validator) repeatedCharacter(entry Use) bool {
+	var last Use
+	found := false
+	for index := entry.Use - 1; index >= 0; index-- {
 		if v.used[index] {
-			last = v.svg.Uses[index]
+			last = v.svg.TypedUses[index]
+			found = true
 			break
 		}
 	}
-	if last == nil || Close(rec.FetchList(last, "matrix"), rec.FetchList(entry, "matrix")) ||
-		spaceText(rec.FetchString(last, "text")) != spaceText(rec.FetchString(entry, "text")) {
+	if !found || closeMatrix(last.Matrix, entry.Matrix) || spaceText(last.Text) != spaceText(entry.Text) {
 		return false
 	}
-	matrix, previous := matrixValues(entry), matrixValues(last)
-	size := expansion(matrix)
-	if size <= 0 || direction(matrix, previous) < 0.999 {
+	size := expansion(entry.Matrix)
+	if size <= 0 || direction(entry.Matrix, last.Matrix) < 0.999 {
 		return false
 	}
-	return math.Hypot(matrix[4]-previous[4], matrix[5]-previous[5])/size < fakeBoldDistance
+	return math.Hypot(entry.Matrix[4]-last.Matrix[4], entry.Matrix[5]-last.Matrix[5])/size < fakeBoldDistance
 }
 
 // direction is the cosine between two text matrices' baselines.
-func direction(matrix, other []float64) float64 {
+func direction(matrix, other [6]float64) float64 {
 	length, otherLength := math.Hypot(matrix[0], matrix[1]), math.Hypot(other[0], other[1])
 	if length == 0 || otherLength == 0 {
 		return 0
 	}
-	return (float64(matrix[0]*other[0]) + float64(matrix[1]*other[1])) / (length * otherLength)
+	return (matrix[0]*other[0] + matrix[1]*other[1]) / (length * otherLength)
 }
 
 // expansion is fz_matrix_expansion: the square root of the matrix's area scale.
-func expansion(matrix []float64) float64 {
-	return math.Sqrt(math.Abs(float64(matrix[0]*matrix[3]) - float64(matrix[1]*matrix[2])))
-}
-
-func matrixValues(entry rec.Map) []float64 {
-	list := rec.FetchList(entry, "matrix")
-	values := make([]float64, len(list))
-	for index, value := range list {
-		number, ok := rec.Number(value)
-		if !ok {
-			rec.Fail("Invalid SVG glyph matrix")
-		}
-		values[index] = number
-	}
-	if len(values) != 6 {
-		rec.Fail("Invalid SVG glyph matrix")
-	}
-	return values
+func expansion(matrix [6]float64) float64 {
+	return math.Sqrt(math.Abs(matrix[0]*matrix[3] - matrix[1]*matrix[2]))
 }

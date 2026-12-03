@@ -2,7 +2,9 @@ package pdftag
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"strings"
 )
 
 // tokenKind classifies a content-stream token.
@@ -43,7 +45,7 @@ func isWhite(c byte) bool {
 }
 
 func isDelimiter(c byte) bool {
-	return bytes.IndexByte([]byte("()<>[]{}/%"), c) >= 0
+	return strings.IndexByte("()<>[]{}/%", c) >= 0
 }
 
 // skipSpace skips white space and comments.
@@ -88,7 +90,7 @@ func (l *lexer) literal() error {
 			}
 		}
 	}
-	return fmt.Errorf("unterminated string")
+	return errors.New("unterminated string")
 }
 
 // until reads to and including the closing byte.
@@ -169,7 +171,7 @@ func (l *lexer) scan(c byte) (tokenKind, error) {
 	return tokOperator, nil
 }
 
-var errEnd = fmt.Errorf("end of content")
+var errEnd = errors.New("end of content")
 
 // parseContent splits a content stream into operations.
 func parseContent(data []byte) ([]operation, error) {
@@ -180,7 +182,7 @@ func parseContent(data []byte) ([]operation, error) {
 	for {
 		before := l.pos
 		item, err := l.next()
-		if err == errEnd {
+		if errors.Is(err, errEnd) {
 			break
 		}
 		if err != nil {
@@ -203,7 +205,7 @@ func parseContent(data []byte) ([]operation, error) {
 		operands, start = nil, -1
 	}
 	if len(operands) > 0 {
-		return nil, fmt.Errorf("content stream ends with operands and no operator")
+		return nil, errors.New("content stream ends with operands and no operator")
 	}
 	return operations, nil
 }
@@ -217,13 +219,13 @@ func isKeyword(raw []byte) bool {
 func (l *lexer) inlineImage(op *operation, data []byte, start int) error {
 	marker := bytes.Index(data[l.pos:], []byte("ID"))
 	if marker < 0 {
-		return fmt.Errorf("inline image without ID")
+		return errors.New("inline image without ID")
 	}
 	search := l.pos + marker + 3
 	for {
 		end := bytes.Index(data[search:], []byte("EI"))
 		if end < 0 {
-			return fmt.Errorf("inline image without EI")
+			return errors.New("inline image without EI")
 		}
 		at := search + end
 		after := at + 2

@@ -6,18 +6,20 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/ojson"
 )
 
 func TestRewriteSocketURL(t *testing.T) {
@@ -52,16 +54,16 @@ func TestEnvironmentEndpointOverridesConfiguration(t *testing.T) {
 	Configure(Settings{Endpoint: "http://10.0.0.1:9223/", Sessions: 3})
 	defer Configure(Settings{})
 	t.Setenv(EndpointVariable, "")
-	if settings := current(); settings.Endpoint != "http://10.0.0.1:9223" || settings.sessions() != 3 || settings.kind() != "remote" {
+	if settings, _ := current(); settings.Endpoint != "http://10.0.0.1:9223" || settings.sessions() != 3 || settings.kind() != "remote" {
 		t.Errorf("configured settings = %+v", settings)
 	}
 	t.Setenv(EndpointVariable, "http://192.0.2.10:9223")
-	if settings := current(); settings.Endpoint != "http://192.0.2.10:9223" {
+	if settings, _ := current(); settings.Endpoint != "http://192.0.2.10:9223" {
 		t.Errorf("the environment's endpoint must win: %+v", settings)
 	}
 	Configure(Settings{})
 	t.Setenv(EndpointVariable, "")
-	if settings := current(); settings.remote() || settings.kind() != "local" || settings.sessions() < 2 {
+	if settings, _ := current(); settings.remote() || settings.kind() != "local" || settings.sessions() < 2 {
 		t.Errorf("default settings = %+v", settings)
 	}
 	if (Settings{Endpoint: "http://x:1"}).sessions() != remoteSessions {
@@ -89,18 +91,16 @@ func TestFetchReplyAnswersFromTheDirectory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("<p>x</p>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	paused := func(address string) rec.Map {
-		return rec.Map{"requestId": "r", "request": map[string]any{"url": address}}
-	}
-	method, params := fetchReply(root, paused(Origin+"index.html"))
-	if method != "Fetch.fulfillRequest" || params["responseCode"] != int64(200) ||
-		params["body"] != base64.StdEncoding.EncodeToString([]byte("<p>x</p>")) {
+	paused := func(address string) pausedRequest { return pausedRequest{"r", address} }
+	method, params := fetchReply(root, paused(Origin+"index.html"), nil)
+	if method != "Fetch.fulfillRequest" || params.Get("responseCode") != int64(200) ||
+		params.Get("body") != base64.StdEncoding.EncodeToString([]byte("<p>x</p>")) {
 		t.Errorf("served file: %s %v", method, params)
 	}
-	if method, params = fetchReply(root, paused(Origin+"missing.png")); params["responseCode"] != int64(404) {
+	if method, params = fetchReply(root, paused(Origin+"missing.png"), nil); params.Get("responseCode") != int64(404) {
 		t.Errorf("missing file: %s %v", method, params)
 	}
-	if method, _ = fetchReply(root, paused("https://example.com/")); method != "Fetch.failRequest" {
+	if method, _ = fetchReply(root, paused("https://example.com/"), nil); method != "Fetch.failRequest" {
 		t.Errorf("another origin must fail, got %s", method)
 	}
 }
@@ -135,12 +135,24 @@ func TestSessionSlotsCapConcurrentPages(t *testing.T) {
 // a websocket that answers the commands a page needs and pauses two requests on navigation.
 type fakeCDP struct {
 	mu       sync.Mutex
-	answers  map[string]rec.Map
+	answers  map[string]map[string]any
 	versions int
 	dropOn   string // a method on which the connection ends unanswered, as a proxy or a crashed browser ends it
+	hangOn   string // a method after which the endpoint neither answers nor reads, the connection left open
+}
+
+func (f *fakeCDP) start(t *testing.T) *fakeCDP {
+	t.Helper()
+	f.answers = map[string]map[string]any{}
+	server := httptest.NewServer(f.handler(t))
+	t.Cleanup(server.Close)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv(EndpointVariable, server.URL)
+	return f
 }
 
 func (f *fakeCDP) handler(t *testing.T) http.Handler {
+	t.Helper()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/json/version" {
 			f.mu.Lock()
@@ -158,7 +170,7 @@ func (f *fakeCDP) handler(t *testing.T) http.Handler {
 			t.Error(err)
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + handshakeGUID)) //nolint:gosec // RFC 6455.
 		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
 			"Sec-WebSocket-Accept: "+base64.StdEncoding.EncodeToString(sum[:])+"\r\n\r\n")
@@ -177,12 +189,15 @@ func (f *fakeCDP) serve(conn net.Conn, reader *bufio.Reader) {
 			return
 		}
 		var message struct {
-			ID     int64   `json:"id"`
-			Method string  `json:"method"`
-			Params rec.Map `json:"params"`
+			ID     int64          `json:"id"`
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
 		}
 		if json.Unmarshal(payload, &message) != nil || message.Method == f.dropOn {
 			return
+		}
+		if message.Method == f.hangOn {
+			<-make(chan struct{}) // until the client closes the connection, which ends the test server
 		}
 		result, ok := fakeResults[message.Method]
 		if !ok {
@@ -199,7 +214,7 @@ func (f *fakeCDP) serve(conn net.Conn, reader *bufio.Reader) {
 	}
 }
 
-func jsonNumber(value int64) string { bytes, _ := json.Marshal(value); return string(bytes) }
+func jsonNumber(value int64) string { return strconv.FormatInt(value, 10) }
 
 func readClientFrame(reader *bufio.Reader) ([]byte, error) {
 	head := make([]byte, 2)
@@ -252,21 +267,20 @@ func writeServerFrame(conn net.Conn, text string) {
 // handshake's ws://localhost is rewritten, the page gets a context of its own and the viewport, and
 // the paused requests are answered from the served directory or failed.
 func TestRemotePageIsServedThroughInterception(t *testing.T) {
-	fake := &fakeCDP{answers: map[string]rec.Map{}}
-	server := httptest.NewServer(fake.handler(t))
-	defer server.Close()
+	fake := (&fakeCDP{}).start(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("<p>served</p>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	browser, err := open(Settings{Endpoint: server.URL})
+	settings, _ := current()
+	browser, err := open(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	browser.Serve(root)
-	browser.Page("Page.navigate", rec.Map{"url": pageURL("index.html")})
+	browser.serve(root)
+	browser.page("Page.navigate", ojson.Object{{"url", pageURL("index.html")}})
 	fulfilled, failed := waitFor(fake, "Fetch.fulfillRequest"), waitFor(fake, "Fetch.failRequest")
-	browser.Close()
+	browser.close()
 	if fulfilled["body"] != base64.StdEncoding.EncodeToString([]byte("<p>served</p>")) || fulfilled["requestId"] != "1" {
 		t.Errorf("index.html answered with %v", fulfilled)
 	}
@@ -284,7 +298,7 @@ func TestRemotePageIsServedThroughInterception(t *testing.T) {
 	}
 }
 
-func waitFor(fake *fakeCDP, method string) rec.Map {
+func waitFor(fake *fakeCDP, method string) map[string]any {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		fake.mu.Lock()
@@ -306,14 +320,17 @@ func TestUnreachableEndpointIsRetriedThenReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	address := listener.Addr().String()
-	listener.Close()
+	if closeErr := listener.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv(EndpointVariable, "http://"+address)
 	saved := backoff
 	backoff = []time.Duration{time.Millisecond, time.Millisecond}
 	defer func() { backoff = saved }()
-	_, session, err := withPage(t.TempDir(), func(*Browser) int { return 1 })
-	unavailable, ok := err.(*Unavailable)
+	_, session, err := withPage(t.TempDir(), func(*connection) int { return 1 })
+	var unavailable *Unavailable
+	ok := errors.As(err, &unavailable)
 	if !ok || session.Attempts != attempts || unavailable.Endpoint != "remote" ||
 		!strings.Contains(unavailable.Error(), "browser endpoint unavailable") {
 		t.Errorf("err = %v, session = %+v", err, session)

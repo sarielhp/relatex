@@ -33,6 +33,27 @@
         },
         "source_hint": {
           "const": "unavailable"
+        },
+        "flow": {
+          "description": "The flow items of the reading block this node was made from (plan step F5), by the TeX-time ids the glyph map stamps on each shipped glyph: runs [owner, first slot, last slot]. The checks bind the node to its glyphs by them; pages, text and order are judged from the glyph map and the PDF (decisions 196, 200).",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "entity": {
+          "description": "The print-tree entity of the context of the reading block this node was made from (plan step F5; decision 200): the tree entity whose info.context the block context is. A TeX-time id the checks bind a float or caption block to its glyphs by.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "formula": {
+          "description": "A math node: its formula, the TeX-time id of the glyph map formula column (plan step F5).",
+          "type": "integer",
+          "minimum": 1
         }
       }
     },

@@ -3,27 +3,26 @@ package textstyle
 import (
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/stylemodel"
 )
 
-func style(size int64) rec.Map {
-	return rec.Map{"source": "nfss-font-id", "font_id": int64(17), "font_name": "LMRoman10-Regular", "size_sp": size,
+func style(size int64) map[string]any {
+	return map[string]any{"source": "nfss-font-id", "font_id": int64(17), "font_name": "LMRoman10-Regular", "size_sp": size,
 		"encoding": "TU", "family": "lmr", "series": "m", "shape": "n", "generic": "serif"}
 }
 
-func document(spans ...rec.Map) rec.Map {
+func document(spans ...map[string]any) map[string]any {
 	content := []any{}
 	for _, span := range spans {
 		content = append(content, span)
 	}
-	return rec.Map{"nodes": rec.Map{"p1": rec.Map{"content": content}}}
+	return map[string]any{"nodes": map[string]any{"p1": map[string]any{"content": content}}}
 }
 
 func TestBaseSizeIsTheSizeOfMostCharacters(t *testing.T) {
-	body := rec.Map{"type": "text", "text": "the body of the paragraph", "style": style(720_896)}
-	title := rec.Map{"type": "text", "text": "Title", "style": style(943_718)}
-	math := rec.Map{"type": "math", "style": style(1_000_000)}
+	body := map[string]any{"type": "text", "text": "the body of the paragraph", "style": style(720_896)}
+	title := map[string]any{"type": "text", "text": "Title", "style": style(943_718)}
+	math := map[string]any{"type": "math", "style": style(1_000_000)}
 	if base := stylemodel.BaseSize(document(title, body, math)); base != 720_896 {
 		t.Fatalf("base %d", base)
 	}
@@ -31,7 +30,7 @@ func TestBaseSizeIsTheSizeOfMostCharacters(t *testing.T) {
 		t.Fatalf("default base %d", base)
 	}
 	// A tie goes to the smaller size.
-	tie := document(rec.Map{"type": "text", "text": "abc", "style": style(786_432)}, rec.Map{"type": "text", "text": "xyz", "style": style(655_360)})
+	tie := document(map[string]any{"type": "text", "text": "abc", "style": style(786_432)}, map[string]any{"type": "text", "text": "xyz", "style": style(655_360)})
 	if base := stylemodel.BaseSize(tie); base != 655_360 {
 		t.Fatalf("tie base %d", base)
 	}

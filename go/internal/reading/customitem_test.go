@@ -2,8 +2,6 @@ package reading
 
 import (
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A class's own algorithm item (\refstepcounter{MYitem}\textbf{\theMYitem)}) records its counter's
@@ -22,15 +20,32 @@ func TestCustomItemLabelNamesTheLinePrintingItsMarker(t *testing.T) {
 	}
 	for name, test := range cases {
 		line := textBlock("line", "paragraph", int64(99), test.text)
-		line["owner"] = int64(8348)
-		e := &Evidence{blocks: []rec.Map{line}, records: []rec.Map{
+		line.Owner = int64(8348)
+		e := testEvidence([]map[string]any{
 			{"kind": "flow_candidate", "seq": int64(20), "entity": int64(99), "group": "paragraph", "owner": int64(8348)},
-		}}
-		e.owners = e.inventory("flow_candidate", "owner")
-		label := rec.Map{"name": "subalg", "counter": "MYitem", "number": "3", "anchor": "MYitem.1.3",
-			"entity": int64(99), "target_entity": int64(0), "seq": int64(10)}
-		if got := blockIDs(e.targetBlocks(label)); len(got) != test.want {
+		}, []*Block{line})
+		label := &LabelRecord{Name: "subalg", Counter: "MYitem", Number: "3", Anchor: "MYitem.1.3",
+			Entity: int64(99), TargetEntity: int64(0), Seq: int64(10)}
+		if got := blockIDs(testTargetBlocks(t, e, label)); len(got) != test.want {
 			t.Errorf("%s: item label targets %v, want %d blocks", name, got, test.want)
+		}
+	}
+}
+
+// A class's own list (siamltex's remunerate: items printing "1.") without hyperref records an empty
+// anchor: the label still names the next paragraph of its context that opens with its marker, and never
+// one that opens with another (1212.1200 cond:2pos).
+func TestCustomItemLabelWithoutAnchorNamesTheLinePrintingItsMarker(t *testing.T) {
+	for text, want := range map[string]int{" 1. Delta(P) is positive": 1, " 2. Delta(P) is zero": 0, "(i) Delta(P)": 0} {
+		line := textBlock("line", "paragraph", int64(99), text)
+		line.Owner = int64(8348)
+		e := testEvidence([]map[string]any{
+			{"kind": "flow_candidate", "seq": int64(20), "entity": int64(99), "group": "paragraph", "owner": int64(8348)},
+		}, []*Block{line})
+		label := &LabelRecord{Name: "cond:2pos", Counter: "muni", Number: "1", Anchor: "",
+			Entity: int64(99), TargetEntity: int64(0), Seq: int64(10)}
+		if got := blockIDs(testTargetBlocks(t, e, label)); len(got) != want {
+			t.Errorf("%q: label targets %v, want %d blocks", text, got, want)
 		}
 	}
 }
@@ -40,11 +55,10 @@ func TestCustomItemLabelNamesTheLinePrintingItsMarker(t *testing.T) {
 func TestCustomAlgorithmLabelNamesItsCaption(t *testing.T) {
 	caption := textBlock("caption", "paragraph", int64(99), "Algorithm 1. Road-traffic-aware allocation")
 	stage := textBlock("stage", "paragraph", int64(99), "Stage 1: Long-term allocation")
-	e := &Evidence{blocks: []rec.Map{caption, stage}}
-	e.owners = e.inventory("flow_candidate", "owner")
-	label := rec.Map{"name": "alg1", "counter": "MYalgorithmic", "number": "1", "anchor": "MYalgorithmic.1",
-		"entity": int64(99), "target_entity": int64(0), "seq": int64(10)}
-	if got := blockIDs(e.targetBlocks(label)); len(got) != 1 || got[0] != "caption" {
+	e := testEvidence(nil, []*Block{caption, stage})
+	label := &LabelRecord{Name: "alg1", Counter: "MYalgorithmic", Number: "1", Anchor: "MYalgorithmic.1",
+		Entity: int64(99), TargetEntity: int64(0), Seq: int64(10)}
+	if got := blockIDs(testTargetBlocks(t, e, label)); len(got) != 1 || got[0] != "caption" {
 		t.Fatalf("algorithm label targets %v, want its caption", got)
 	}
 }

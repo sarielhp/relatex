@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A crop of a landscape page keeps its region's width and height (second cohort 0469, slides
@@ -32,7 +31,7 @@ func TestCropOfALandscapePageKeepsItsSize(t *testing.T) {
 	if !sizes[1].landscape() {
 		t.Fatalf("page sizes %v, want a landscape page 1", sizes)
 	}
-	data := crop(path, rec.Map{"page": int64(1), "id": "r1"}, [4]int64{10, 20, 300, 100}, sizes[1].landscape(), directory)
+	data := crop(path, 1, "r1", [4]int64{10, 20, 300, 100}, sizes[1].landscape(), directory)
 	output := filepath.Join(directory, "out.pdf")
 	if err := os.WriteFile(output, data, 0o600); err != nil {
 		t.Fatal(err)

@@ -29,7 +29,7 @@ func readIpe(source []byte, pdfPage, pdfPages int, box Box) (*Figure, error) {
 	reader := &ipeReader{styles: readStyles(root), visible: visibleLayers(place), layers: pageLayers(place.page),
 		colorMap: viewColorMap(place.view), symbols: readSymbols(root)}
 	reader.toBox = box.normalizer()
-	figure := &Figure{Source: SourceIpe, Page: pdfPage, box: box,
+	figure := &Figure{Source: SourceIpe, Page: pdfPage, box: box, palette: reader.styles,
 		Detail: fmt.Sprintf("Ipe %s (%s)", root.attr("version"), root.attr("creator")),
 		View:   describeView(place), Layers: shownLayers(place)}
 	figure.Nodes = reader.objects(place.page.Children, identity, firstLayer(place.page))
@@ -228,10 +228,15 @@ func (r *ipeReader) image(e *element, own matrix) *Node {
 
 // extent is the rounded bounding box of points.
 func extent(points []Point) [4]float64 {
+	box := rawExtent(points)
+	return [4]float64{round1(box[0]), round1(box[1]), round1(box[2]), round1(box[3])}
+}
+
+func rawExtent(points []Point) [4]float64 {
 	box := [4]float64{points[0][0], points[0][1], points[0][0], points[0][1]}
 	for _, p := range points[1:] {
 		box[0], box[1] = min(box[0], p[0]), min(box[1], p[1])
 		box[2], box[3] = max(box[2], p[0]), max(box[3], p[1])
 	}
-	return [4]float64{round1(box[0]), round1(box[1]), round1(box[2]), round1(box[3])}
+	return box
 }

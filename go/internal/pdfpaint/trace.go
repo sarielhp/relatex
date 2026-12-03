@@ -7,10 +7,10 @@ package pdfpaint
 
 import (
 	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/nativetrace"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The trace reader and its Ruby conversions are shared with the layout capture
@@ -27,26 +27,11 @@ func eachElement(data []byte, visit func(name string, attrs map[string]string, o
 	nativetrace.EachElement(data, visit)
 }
 
-// rescueArgument turns an ArgumentError into a Failure with prefix; others continue.
-func rescueArgument(prefix string) {
-	recovered := recover()
-	if recovered == nil {
-		return
-	}
-	if failure, ok := recovered.(rec.ArgumentError); ok {
-		panic(rec.Failure{Message: prefix + failure.Message})
-	}
-	if failure, ok := recovered.(rec.Failure); ok && failure.Lookup {
-		panic(rec.Failure{Message: prefix + failure.Message})
-	}
-	panic(recovered)
-}
-
 // opaque is Rational(alpha) == 1.
 func opaque(alpha string) bool {
 	value, ok := new(big.Rat).SetString(strings.TrimSpace(alpha))
 	if !ok {
-		rec.RaiseArgument("invalid value for convert(): %q", alpha)
+		raiseArgument("invalid value for convert(): %q", alpha)
 	}
 	return value.Cmp(big.NewRat(1, 1)) == 0
 }
@@ -56,13 +41,5 @@ func identityPrefix(matrix []float64) bool {
 }
 
 func floatsEqual(left, right []float64) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
+	return slices.Equal(left, right)
 }

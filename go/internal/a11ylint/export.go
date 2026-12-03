@@ -1,14 +1,18 @@
 package a11ylint
 
 import (
+	"cmp"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/authorhints"
 	"github.com/sarielhp/relatex/internal/gaplocate"
-	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablelayout"
+	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/sourcemap"
 )
 
 // The export's open structural items (decision 184). An export's accessibility.json lists the tables
@@ -17,9 +21,50 @@ import (
 // scan has for the same place, so an author who does what the lint lists knows whether the export
 // earns the claim, or why not.
 
+// ExportReport is the typed view of an export's accessibility.json used by the lint.
+type ExportReport struct {
+	Claimed    bool
+	OpenItems  []ExportOpenItem
+	Structural []ExportStructuralRow
+	// Stale: the report describes an earlier conversion than the source, so its claim cannot be
+	// trusted (WithExportFile sets it from the files' modification times).
+	Stale bool
+}
+
+// ExportOpenItem is one entry in accessibility.json's open_items list.
+type ExportOpenItem struct {
+	ID    string
+	Count int64
+}
+
+// ExportStructuralRow is one structural row of accessibility.json.
+type ExportStructuralRow struct {
+	Check  string
+	Status string
+	Count  int64
+	Items  []ExportStructuralItem
+}
+
+// ExportStructuralItem is one table_headers or use_of_color finding in a structural row.
+type ExportStructuralItem struct {
+	ID                   string
+	Block, Problem       string
+	Cells                int
+	Colours              []string
+	SHA                  string
+	Attestation          string
+	File                 string
+	Line                 int
+	Caption              string
+	Text                 string
+	Float, Label, Number string
+	Table, Of            int
+}
+
 // ExportGap is one open structural item of an export, located in the source when the conversion's
 // source map knows it.
 type ExportGap struct {
+	Block string // export caption block, for use_of_color
 	Check string // table_headers or use_of_color
 	// File and Line: the caption of the float holding the item (the first figure of a table when the
 	// caption is not found); File is "" when the item has no place.
@@ -45,45 +90,153 @@ type Export struct {
 	Claimed bool
 	// Unlisted counts open table_headers and use_of_color items the report holds beyond the ones it lists.
 	Unlisted int
-	// Other lists the open items no source edit of the lint closes, "id (count)" (axe's rules, other checks).
-	Other []string
+	// Other holds open checks other than the two with located export gaps.
+	Other []ExportOpenItem
+	// Stale: a source file or author hint is newer than the saved accessibility.json, so the report
+	// describes an earlier conversion and its claim cannot be trusted.
+	Stale    bool
+	tables   []exportTableFloat
+	findings map[string][]ExportStructuralItem
 }
 
-// WithExportFile reads the export's accessibility.json, when path holds one, and places its open
-// items with the conversion's document (WithConversion's) and source map.
-func (paper Paper) WithExportFile(path string, document rec.Map) Paper {
-	value, err := ojson.ReadFile(path)
+// exportStale says whether a paper source file or an author hint is newer than the saved report.
+func (paper Paper) exportStale(path string) bool {
+	saved, err := os.Stat(path)
 	if err != nil {
-		return paper
+		return false
 	}
-	report, ok := ojson.Plain(value).(rec.Map)
-	if !ok {
-		return paper
-	}
-	return paper.WithExport(report, document)
-}
-
-// WithExport reads an accessibility report: its structural gaps, placed from the item's own file and
-// line when the product wrote them, else by looking its node up in the document and the source map.
-func (paper Paper) WithExport(report, document rec.Map) Paper {
-	export := &Export{Claimed: report["claim"] != nil}
-	places := gaplocate.New(document, paper.SourceMap)
-	for _, value := range rec.SliceOf(report["open_items"]) {
-		item := rec.MapOf(value)
-		if id := rec.StringOf(item["id"]); id != "table_headers" && id != "use_of_color" {
-			export.Other = append(export.Other, fmt.Sprintf("%s (%d)", id, rec.IntOf(item["count"])))
-		}
-	}
-	for _, value := range rec.SliceOf(report["structural"]) {
-		row := rec.MapOf(value)
-		check := rec.StringOf(row["check"])
-		if check != "table_headers" && check != "use_of_color" || row["status"] != "gap" {
+	for _, name := range paper.stalenessInputs() {
+		info, err := os.Stat(filepath.Join(paper.Directory, name))
+		if err != nil {
 			continue
 		}
-		listed := rec.SliceOf(row["items"])
-		export.Unlisted += max(int(rec.IntOf(row["count"]))-len(listed), 0)
-		for _, entry := range listed {
-			export.Gaps = append(export.Gaps, exportGap(check, rec.MapOf(entry), places))
+		if info.ModTime().After(saved.ModTime()) {
+			return true
+		}
+	}
+	return false
+}
+
+// stalenessInputs are the files the report depends on: the source files and the author hints.
+func (paper Paper) stalenessInputs() []string {
+	if paper.Directory == "" {
+		return nil
+	}
+	names := make([]string, 0, len(paper.Files)+2)
+	for _, file := range paper.Files {
+		names = append(names, file.Path)
+	}
+	return append(names, authorhints.FileName, filepath.Join("relatex", "alt.toml"))
+}
+
+// WithExportTyped reads a typed accessibility report and places its structural gaps using the typed
+// document and source map.
+func (paper Paper) WithExportTyped(report *ExportReport, document *paperdoc.Document) Paper {
+	return paper.withExport(report, document, gaplocate.NewTyped(gapDocument(document), gapWords(paper.TypedSourceMap)))
+}
+
+func gapWords(sm *sourcemap.Map) []gaplocate.Word {
+	if sm == nil {
+		return nil
+	}
+	words := make([]gaplocate.Word, 0, len(sm.Words))
+	for _, word := range sm.Words {
+		file, line := wordOrigin(word.Origins)
+		words = append(words, gaplocate.Word{Text: word.Text, File: file, Line: line})
+	}
+	return words
+}
+
+func wordOrigin(origins []sourcemap.Origin) (string, int) {
+	for _, origin := range origins {
+		if origin.File != "" && origin.Line > 0 {
+			return origin.File, int(origin.Line)
+		}
+	}
+	return "", 0
+}
+
+func gapDocument(doc *paperdoc.Document) *gaplocate.Document {
+	if doc == nil {
+		return nil
+	}
+	nodes := make(map[string]*gaplocate.Node, len(doc.Nodes))
+	for id, node := range doc.Nodes {
+		if node == nil {
+			continue
+		}
+		nodes[id] = &gaplocate.Node{Type: node.Type, Children: node.Children, Content: gapSpans(node.Content)}
+	}
+	labels := make(map[string]string, len(doc.Labels))
+	for name, entry := range doc.Labels {
+		if entry != nil {
+			labels[name] = entry.Target
+		}
+	}
+	return &gaplocate.Document{Nodes: nodes, Labels: labels}
+}
+
+func gapSpans(content []*paperdoc.Span) []gaplocate.Span {
+	if len(content) == 0 {
+		return nil
+	}
+	spans := make([]gaplocate.Span, len(content))
+	for index, span := range content {
+		if span == nil {
+			continue
+		}
+		line := 0
+		if span.SourceLine != nil {
+			line = int(*span.SourceLine)
+		}
+		out := gaplocate.Span{
+			Type: span.Type, ID: ptrString(span.ID), Text: ptrString(span.Text),
+			SourceFile: ptrString(span.SourceFile), SourceLine: line,
+		}
+		if span.Type == "table_grid" && span.Grid != nil {
+			out.Grid = span.Grid
+			out.Cells = make([][]gaplocate.Span, len(span.Grid.Cells))
+			for at, cell := range span.Grid.Cells {
+				if cell != nil {
+					out.Cells[at] = gapSpans(cell.Content)
+				}
+			}
+		}
+		spans[index] = out
+	}
+	return spans
+}
+
+func ptrString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func (paper Paper) withExport(report *ExportReport, document *paperdoc.Document, places *gaplocate.Locator) Paper {
+	if report == nil {
+		return paper
+	}
+	export := &Export{Claimed: report.Claimed, Stale: report.Stale, findings: map[string][]ExportStructuralItem{}}
+	for _, item := range report.OpenItems {
+		if item.ID != "table_headers" && item.ID != "use_of_color" {
+			export.Other = append(export.Other, item)
+		}
+	}
+	for _, row := range report.Structural {
+		if row.Status == "gap" {
+			export.findings[row.Check] = row.Items
+		}
+		if row.Check == "table_headers" {
+			export.tables = measuredTableFloats(row, document, places)
+		}
+		if row.Check != "table_headers" && row.Check != "use_of_color" || row.Status != "gap" {
+			continue
+		}
+		export.Unlisted += max(int(row.Count)-len(row.Items), 0)
+		for _, entry := range row.Items {
+			export.Gaps = append(export.Gaps, exportGap(row.Check, entry, places))
 		}
 	}
 	paper.Export = export
@@ -91,37 +244,29 @@ func (paper Paper) WithExport(report, document rec.Map) Paper {
 }
 
 // exportGap is one structural item of the report, with the place it gives or the document finds.
-func exportGap(check string, item rec.Map, places *gaplocate.Locator) ExportGap {
-	gap := ExportGap{Check: check, Cells: int(rec.IntOf(item["cells"]))}
+func exportGap(check string, item ExportStructuralItem, places *gaplocate.Locator) ExportGap {
+	gap := ExportGap{Check: check, Block: item.Block, Cells: item.Cells}
 	var place gaplocate.Place
 	switch check {
 	case "table_headers":
-		id := rec.StringOf(item["id"])
-		place = places.Table(id)
-		if grid := places.Grid(id); grid != nil {
-			gap.Panel = tablelayout.PanelReason(grid)
+		place = places.Table(item.ID)
+		if grid := places.GridValue(item.ID); grid != nil {
+			gap.Panel = panelReason(grid)
 		}
 	default:
-		place = places.Caption(rec.StringOf(item["block"]))
-		for _, colour := range rec.SliceOf(item["colours"]) {
-			gap.Colours = append(gap.Colours, rec.StringOf(colour))
+		place = places.Caption(item.Block)
+		if len(item.Colours) > 0 {
+			gap.Colours = append([]string{}, item.Colours...)
 		}
-		if len(gap.Colours) == 0 {
-			gap.Colours = nil
-		}
-		gap.SHA, gap.Voided = rec.StringOf(item["sha256"]), rec.StringOf(item["attestation"]) != ""
+		gap.SHA, gap.Voided = item.SHA, item.Attestation != ""
 	}
-	if file := rec.StringOf(item["file"]); file != "" {
-		place.File, place.Line = file, int(rec.IntOf(item["line"]))
+	if item.File != "" {
+		place.File, place.Line = item.File, item.Line
 	}
-	gap.File, gap.Line, gap.Float, gap.Caption, gap.Number, gap.Label = place.File, place.Line, place.Float, place.Caption, place.Number, place.Label
-	gap.Table, gap.Of = place.Index, place.Of
-	if gap.Caption == "" {
-		gap.Caption = rec.StringOf(item["caption"])
-		if gap.Caption == "" {
-			gap.Caption = rec.StringOf(item["text"])
-		}
-	}
+	gap.File, gap.Line = place.File, place.Line
+	gap.Float, gap.Label, gap.Number = cmp.Or(item.Float, place.Float), cmp.Or(item.Label, place.Label), cmp.Or(item.Number, place.Number)
+	gap.Caption = cmp.Or(place.Caption, item.Caption, item.Text)
+	gap.Table, gap.Of = cmp.Or(item.Table, place.Index), cmp.Or(item.Of, place.Of)
 	return gap
 }
 
@@ -160,14 +305,19 @@ func colourReword(gap ExportGap) string {
 
 // mergeExport adds the export's gaps to the source items: a gap at the place of an item of the same
 // kind marks it; any other becomes an item of its own.
-func mergeExport(items []Item, paper Paper) []Item {
+func mergeExport(items []Item, paper Paper, hints *authorhints.Hints) []Item {
 	if paper.Export == nil {
 		return items
 	}
+	sourceItems := items
+	mergedCaptions := map[int]bool{}
 	for _, gap := range paper.Export.Gaps {
-		item := gapItem(gap, paper.Files)
+		item := gapItem(gap, paper.Files, hints)
 		found := -1
-		for index, other := range items {
+		for index, other := range sourceItems {
+			if item.Kind == "colour" && (item.Offset < 0 || item.Offset != other.Offset || mergedCaptions[index]) {
+				continue
+			}
 			if other.Kind == item.Kind && other.File == item.File && other.Line == item.Line {
 				found = index
 				break
@@ -183,22 +333,24 @@ func mergeExport(items []Item, paper Paper) []Item {
 		}
 		switch gap.Check {
 		case "use_of_color":
-			items[found].Fix = colourReword(gap)
+			mergedCaptions[found] = true
+			items[found].ExportBlock = gap.Block
+			items[found].Fix = item.Fix
 		case "table_headers":
 			items[found].CropLine = max(items[found].CropLine, item.CropLine)
-			items[found].Fix += fmt.Sprintf(" (for the export, %s: %s)", tablePosition(gap), tableGapFix(gap))
+			items[found].Fix += fmt.Sprintf(" (for the export, %s: %s)", tablePosition(gap), item.Fix)
 		}
 	}
 	return items
 }
 
 // gapItem is the lint item of a gap: where it is in the source and how to close it.
-func gapItem(gap ExportGap, files []*File) Item {
+func gapItem(gap ExportGap, files []*File, hints *authorhints.Hints) Item {
 	file := fileNamed(files, gap.File)
 	if gap.Check == "use_of_color" {
 		return colourGapItem(gap, file, files)
 	}
-	return tableGapItem(gap, file, files)
+	return tableGapItem(gap, file, files, hints)
 }
 
 func fileNamed(files []*File, name string) *File {
@@ -212,13 +364,21 @@ func fileNamed(files []*File, name string) *File {
 
 // colourGapItem: the \caption command whose argument holds the caption's first words.
 func colourGapItem(gap ExportGap, file *File, files []*File) Item {
-	item := Item{Kind: "colour", Fix: colourReword(gap),
+	item := Item{Kind: "colour", ExportBlock: gap.Block, Offset: -1, Fix: colourRewordText,
 		Message: fmt.Sprintf("the caption names colours (%s); colour may be the only thing that tells them apart"+exportMark,
 			strings.Join(gap.Colours, ", "), gap.Check)}
 	if file == nil {
 		return unplaced(item, gap, files)
 	}
-	item.File, item.Line = file.Path, captionLine(file, gap.Line)
+	item.File, item.Line = file.Path, gap.Line
+	offset, verified := captionOffset(file, gap)
+	item.Offset = offset
+	if item.Offset >= 0 {
+		item.Line = file.Line(item.Offset)
+	}
+	if verified {
+		item.Fix = colourReword(gap)
+	}
 	return item
 }
 
@@ -227,19 +387,54 @@ func unplaced(item Item, gap ExportGap, files []*File) Item {
 	if len(files) > 0 {
 		item.File = files[0].Path
 	}
-	item.Message += fmt.Sprintf(" (%s, not found in the source: search for its caption %q)", floatName(gap), clip(gap.Caption, 60))
+	if caption := strings.TrimSpace(clip(gap.Caption, 60)); caption != "" {
+		item.Message += fmt.Sprintf(" (%s, not found in the source: search for its caption %q)", floatName(gap), caption)
+	} else {
+		item.Message += fmt.Sprintf(" (%s, not found in the source)", floatName(gap))
+	}
 	return item
 }
 
-// captionLine is the line of the \caption command whose argument covers line, else line itself.
-func captionLine(file *File, line int) int {
+// Prefer captions on the reported line, then captions in the enclosing float.
+// A unique location can place the finding. Only matching text can verify its attestation.
+func captionOffset(file *File, gap ExportGap) (int, bool) {
+	if gap.Line < 1 || gap.Line > len(file.lines) {
+		return -1, false
+	}
+	float := enclosingFloat(file.Text, file.lines[gap.Line-1])
+	var onLine, inFloat []int
 	for _, match := range caption.FindAllStringIndex(file.Text, -1) {
 		_, end, ok := argument(file.Text, match[1], '{', '}')
-		if ok && file.Line(match[0]) <= line && line <= file.Line(end) {
-			return file.Line(match[0])
+		if !ok {
+			continue
+		}
+		if file.Line(match[0]) <= gap.Line && gap.Line <= file.Line(end-1) {
+			onLine = append(onLine, match[0])
+		} else if float != nil && float.start <= match[0] && match[0] < float.end {
+			inFloat = append(inFloat, match[0])
 		}
 	}
-	return line
+	if len(onLine) == 0 {
+		onLine = inFloat
+	}
+	found := -1
+	printed := strings.Join(strings.Fields(gap.Caption), " ")
+	for _, at := range onLine {
+		match := caption.FindStringIndex(file.Text[at:])
+		raw, _, _ := argument(file.Text, at+match[1], '{', '}')
+		body := strings.Join(strings.Fields(captionText(raw)), " ")
+		if body == "" || printed != body && printed != floatName(gap)+": "+body && printed != floatName(gap)+". "+body {
+			continue
+		}
+		if found >= 0 {
+			return -1, false
+		}
+		found = at
+	}
+	if found < 0 && len(onLine) == 1 {
+		return onLine[0], false
+	}
+	return found, found >= 0
 }
 
 func floatName(gap ExportGap) string {
@@ -258,11 +453,17 @@ func floatName(gap ExportGap) string {
 }
 
 // tableGapItem: the \begin of the table among the tabulars of the float's environment.
-func tableGapItem(gap ExportGap, file *File, files []*File) Item {
+func tableGapItem(gap ExportGap, file *File, files []*File, hints *authorhints.Hints) Item {
 	item := Item{Kind: "table"}
 	item.Message = fmt.Sprintf("a table of the export has no header cells (table_headers; %d cells, %s)"+exportMark,
 		gap.Cells, tablePosition(gap), gap.Check)
 	item.Fix = tableGapFix(gap)
+	for _, key := range []string{gap.Label, gap.Number} {
+		if hasTableHint(hints, key, gap.Table, gap.Float == "table_float") {
+			item.Fix = "check the declared header counts and convert again to verify the exported header cells"
+			break
+		}
+	}
 	if file == nil {
 		return unplaced(item, gap, files)
 	}
@@ -331,26 +532,15 @@ func tableLine(file *File, gap ExportGap) int {
 		return gap.Line
 	}
 	at := file.lines[gap.Line-1]
-	start, end := -1, -1
-	for _, match := range floatEnvironment.FindAllStringSubmatchIndex(file.Text, -1) {
-		length := matchingEnd(file.Text[match[1]:], file.Text[match[2]:match[3]])
-		if length >= 0 && match[0] <= at && at <= match[1]+length && (start < 0 || match[0] > start) {
-			start, end = match[0], match[1]+length
-		}
-	}
-	if start < 0 {
+	float := enclosingFloat(file.Text, at)
+	if float == nil {
 		return gap.Line
 	}
-	starts := []int{}
-	for _, match := range tabular.FindAllStringIndex(file.Text[start:end], -1) {
-		if !insideDefinition(file.Text, start+match[0]) {
-			starts = append(starts, start+match[0])
-		}
-	}
+	starts := float.tableOffsets(file.Text)
 	switch {
 	case len(starts) == 0:
 		return gap.Line
-	case gap.Table > 0 && gap.Of == len(starts):
+	case gap.Table > 0 && gap.Table <= len(starts) && gap.Of == len(starts):
 		return file.Line(starts[gap.Table-1])
 	}
 	return file.Line(starts[0])
@@ -358,26 +548,207 @@ func tableLine(file *File, gap ExportGap) int {
 
 // ExportSummary says, after the items, whether the export would earn the WCAG claim or what is left;
 // "" when the lint read no export.
-func ExportSummary(paper Paper) string {
+func ExportSummary(paper Paper, items []Item) string {
 	export := paper.Export
 	if export == nil {
 		return ""
 	}
 	if export.Claimed {
+		switch {
+		case export.Stale:
+			return "Export: the saved export is older than the source; convert again to recheck the WCAG claim."
+		case len(items) > 0:
+			return "Export: it already holds the WCAG claim; these source items did not block it, and converting again after editing the source will apply them."
+		}
 		return "Export: it holds the WCAG claim already."
 	}
-	left := append([]string{}, export.Other...)
+	var left []string
+	for _, open := range export.Other {
+		if count := paper.unmatched(open, items); count > 0 {
+			left = append(left, fmt.Sprintf("%s (%d)", open.ID, count))
+		}
+	}
 	if export.Unlisted > 0 {
 		left = append(left, fmt.Sprintf("%d more table_headers or use_of_color items the export's report does not list", export.Unlisted))
 	}
 	for _, gap := range export.Gaps {
 		if gap.File == "" {
-			left = append(left, "an item the source map could not place ("+gap.Check+": "+clip(gap.Caption, 40)+")")
+			left = append(left, unplacedGapLabel(gap))
 		}
 	}
 	if len(left) > 0 {
 		return "Export: the claim stays withdrawn after these items; also open, with no source item here: " + strings.Join(left, ", ") + "."
 	}
-	return fmt.Sprintf("Export: its open items are the %d table_headers and use_of_color items listed here; "+
-		"when each is fixed as its fix says, the export earns the WCAG claim.", len(export.Gaps))
+	if len(export.Other) > 0 || len(export.Gaps) == 0 {
+		return "Export: convert again after the source edits to recheck the WCAG claim."
+	}
+	checks := gapChecks(export.Gaps)
+	if len(export.Gaps) == 1 {
+		return fmt.Sprintf("Export: its open item is the 1 %s item listed here; "+
+			"when it is fixed as its fix says, the export earns the WCAG claim.", checks[0])
+	}
+	return fmt.Sprintf("Export: its open items are the %d %s items listed here; "+
+		"when each is fixed as its fix says, the export earns the WCAG claim.", len(export.Gaps), strings.Join(checks, " and "))
+}
+
+// unplacedGapLabel formats an unplaced export gap without a dangling colon when its caption is empty.
+func unplacedGapLabel(gap ExportGap) string {
+	detail := gap.Check
+	if caption := strings.TrimSpace(clip(gap.Caption, 40)); caption != "" {
+		detail += ": " + caption
+	}
+	return "an item the source map could not place (" + detail + ")"
+}
+
+// gapChecks is the distinct checks of the gaps, table_headers and use_of_color first, then any other
+// in name order.
+func gapChecks(gaps []ExportGap) []string {
+	seen := map[string]bool{}
+	for _, gap := range gaps {
+		seen[gap.Check] = true
+	}
+	checks := make([]string, 0, len(seen))
+	for _, name := range []string{"table_headers", "use_of_color"} {
+		if seen[name] {
+			checks = append(checks, name)
+			delete(seen, name)
+		}
+	}
+	other := make([]string, 0, len(seen))
+	for name := range seen {
+		other = append(other, name)
+	}
+	slices.Sort(other)
+	return append(checks, other...)
+}
+
+type exportImage struct {
+	key, source string
+}
+
+func (im exportImage) coveredBy(items []Item) bool {
+	for _, item := range items {
+		if item.recordedSource != "" {
+			if item.recordedSource == im.source {
+				return true
+			}
+			continue
+		}
+		if im.source == "" && item.Target == "" || sameFile(item.Target, im.source) ||
+			item.convertedEPS && convertedEPS(item.Target, im.source) {
+			return true
+		}
+	}
+	return false
+}
+
+// Each reported image span counts once, even if several source findings share its key.
+func (paper Paper) unmatched(open ExportOpenItem, items []Item) int64 {
+	byKey := map[string][]Item{}
+	for _, item := range items {
+		if sourceCheck(item.Kind) == open.ID {
+			byKey[item.Key] = append(byKey[item.Key], item)
+		}
+	}
+	matched := map[string]bool{}
+	for _, finding := range paper.Export.findings[open.ID] {
+		switch open.ID {
+		case "language_declared":
+			if finding.Problem == "undeclared" && len(byKey[""]) > 0 {
+				matched[finding.Problem] = true
+			}
+		case "image_alternatives", "image_drafts_reviewed":
+			if image := paper.images[finding.ID]; finding.ID != "" && image.key != "" && image.coveredBy(byKey[image.key]) {
+				matched[finding.ID] = true
+			}
+		}
+	}
+	return open.Count - int64(len(matched))
+}
+
+func sourceCheck(kind string) string {
+	switch kind {
+	case "language":
+		return "language_declared"
+	case "figure", "drawing":
+		return "image_alternatives"
+	case "draft":
+		return "image_drafts_reviewed"
+	}
+	return ""
+}
+
+// A source float ends at its matching end, including when multiple floats share a line.
+type sourceFloat struct {
+	start, end int
+	name       string
+}
+
+func enclosingFloat(text string, at int) *sourceFloat {
+	matches := floatEnvironment.FindAllStringSubmatchIndex(text, -1)
+	for _, match := range slices.Backward(matches) {
+		if match[0] > at {
+			continue
+		}
+		if float := floatFromMatch(text, match); float != nil && at <= float.end {
+			return float
+		}
+	}
+	return nil
+}
+
+func floatFromMatch(text string, match []int) *sourceFloat {
+	name := text[match[2]:match[3]]
+	length := matchingEnd(text[match[1]:], name)
+	if length < 0 {
+		return nil
+	}
+	return &sourceFloat{match[0], match[1] + length, name}
+}
+
+func (f sourceFloat) tableOffsets(text string) []int {
+	var starts []int
+	for _, match := range tabular.FindAllStringIndex(text[f.start:f.end], -1) {
+		at := f.start + match[0]
+		if !insideDefinition(text, at) {
+			starts = append(starts, at)
+		}
+	}
+	return starts
+}
+
+// A complete table_headers row identifies both the passing and the open grids. Keep their
+// positions so a neighbouring table or a table added since conversion retains its own finding.
+type exportTableFloat struct {
+	place  gaplocate.Place
+	passed []bool
+}
+
+func measuredTableFloats(row ExportStructuralRow, doc *paperdoc.Document, places *gaplocate.Locator) []exportTableFloat {
+	if doc == nil || row.Status != "pass" && row.Status != "gap" || int64(len(row.Items)) != row.Count {
+		return nil
+	}
+	open := map[string]bool{}
+	for _, item := range row.Items {
+		if item.ID == "" {
+			return nil
+		}
+		open[item.ID] = true
+	}
+	var floats []exportTableFloat
+	for id, node := range doc.Nodes {
+		if node == nil || node.Type != "table_float" && node.Type != "figure_float" {
+			continue
+		}
+		ids := places.FloatTables(id)
+		if len(ids) == 0 {
+			continue
+		}
+		measured := exportTableFloat{place: places.Float(id)}
+		for _, grid := range ids {
+			measured.passed = append(measured.passed, !open[grid])
+		}
+		floats = append(floats, measured)
+	}
+	return floats
 }

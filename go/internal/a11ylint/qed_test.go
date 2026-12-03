@@ -43,7 +43,7 @@ func qedPaper(t *testing.T, body string) Paper {
 // an ordinary figure of the same file still is one.
 func TestQEDImageMacroIsNoFigureItem(t *testing.T) {
 	paper := qedPaper(t, "\\includegraphics{figs/plot}\n")
-	got := strings.Join(figureTargets(Lint(paper, Options{})), ",")
+	got := strings.Join(figureTargets(Lint(paper, Options{Root: testRepoRoot})), ",")
 	if got != "figs/plot" {
 		t.Errorf("figure items = %q, want only figs/plot", got)
 	}
@@ -54,7 +54,7 @@ func TestImageMacroOutsideQEDKeepsItem(t *testing.T) {
 	paper := hintPaper(t, "\\documentclass{article}\n\\usepackage{graphicx}\n"+
 		"\\newcommand{\\logo}{\\includegraphics{styles/logo.pdf}}\n\\def\\qedsymbol{\\blacksquare}\n\\begin{document}\\logo\\end{document}\n")
 	paper.Sidecar = &figdesc.Sidecar{Entries: map[string]*figdesc.Entry{}}
-	if got := figureTargets(Lint(paper, Options{})); len(got) != 1 || got[0] != "styles/logo.pdf" {
+	if got := figureTargets(Lint(paper, Options{Root: testRepoRoot})); len(got) != 1 || got[0] != "styles/logo.pdf" {
 		t.Errorf("figure items = %v", got)
 	}
 }
@@ -65,7 +65,7 @@ func TestConversionQEDKeysDropFigureItem(t *testing.T) {
 		"\\newcommand{\\mark}{\\includegraphics{styles/duck.pdf}}\n\\begin{document}\\mark\\includegraphics{figs/plot}\\end{document}\n")
 	paper.Sidecar = &figdesc.Sidecar{Entries: map[string]*figdesc.Entry{}}
 	paper.QEDKeys = map[string]bool{"duck": true}
-	if got := figureTargets(Lint(paper, Options{})); len(got) != 1 || got[0] != "figs/plot" {
+	if got := figureTargets(Lint(paper, Options{Root: testRepoRoot})); len(got) != 1 || got[0] != "figs/plot" {
 		t.Errorf("figure items = %v", got)
 	}
 }

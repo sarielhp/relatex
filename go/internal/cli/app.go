@@ -27,6 +27,7 @@ type commandSpec struct {
 
 // session is one run of the program: the streams, and what the command that ran produced.
 type session struct {
+	root           string
 	stdout, stderr io.Writer
 	convert        *convertFlags
 	// parseOnly reads the command line without running a command (the tests' view of the parse):
@@ -41,17 +42,17 @@ type session struct {
 	human    func(result ojson.Object) string
 }
 
-func newSession(stdout, stderr io.Writer) *session {
-	return &session{stdout: stdout, stderr: stderr, convert: newConvertFlags()}
+func newSession(root string, stdout, stderr io.Writer) *session {
+	return &session{root: root, stdout: stdout, stderr: stderr, convert: newConvertFlags(root)}
 }
 
 // specs are the commands of the program, in the order the help lists them.
 func (s *session) specs() []commandSpec {
 	convert := s.convert.spec(false)
-	return []commandSpec{convert, s.convert.replaySpec(), s.withReport(exportSpec("export")), s.withReport(exportSpec("reconstruct")),
-		s.withReport(validateSpec()), s.withReport(inspectSpec()), s.withReport(syncSpec()), s.withReport(capabilitiesSpec()),
-		s.withReport(layersSpec()), s.withReport(configSpec()), s.withReport(altSpec()), lintSpec(), synctexSpec(), s.withReport(demoSyncSpec()),
-		s.withReport(tagPDFSpec()), doctorSpec(), bibcleanSpec()}
+	return []commandSpec{convert, s.convert.replaySpec(), s.withReport(exportSpec(s.root, "export")), s.withReport(exportSpec(s.root, "reconstruct")),
+		s.withReport(validateSpec(s.root)), s.withReport(inspectSpec(s.root)), s.withReport(syncSpec(s.root)), s.withReport(capabilitiesSpec(s.root)),
+		s.withReport(layersSpec()), s.withReport(configSpec()), s.withReport(altSpec(s.root)), reviewSpec(s.root), lintSpec(s.root), synctexSpec(s.root), s.withReport(demoSyncSpec()),
+		s.withReport(tagPDFSpec(s.root)), doctorSpec(s.root), bibcleanSpec()}
 }
 
 // app is the program as clihelp reads it: the root converts (`relatex paper.tex`), every other
@@ -66,7 +67,7 @@ func (s *session) app() *clihelp.App {
 	root := specs[0]
 	return &clihelp.App{
 		Name: Name, Description: root.description, GlobalNote: root.long + "\n\nRun as rlx (a link to relatex) it works like latexmk: `rlx paper.tex` writes the PDF and its SyncTeX file beside paper.tex.", UsageLine: Name + " [convert] [ZIP_OR_DIRECTORY] [options]",
-		Version: programVersion(), Stdout: s.stdout, Stderr: s.stderr,
+		Version: programVersion(s.root), Stdout: s.stdout, Stderr: s.stderr,
 		Options: root.options, Args: clihelp.MaximumNArgs(1), PositionalFilter: inputWord, Commands: commands,
 		Run: s.runner(root, nil), Examples: rootExamples(), EnableExamplesFlag: true,
 	}
@@ -114,8 +115,8 @@ func inputWord(word string) bool {
 }
 
 // programVersion is the version the program reports, empty when its VERSION file is unreadable.
-func programVersion() string {
-	bytes, err := os.ReadFile(versionPath())
+func programVersion(root string) string {
+	bytes, err := os.ReadFile(versionPath(root))
 	if err != nil {
 		return ""
 	}

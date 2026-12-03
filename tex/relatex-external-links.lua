@@ -13,7 +13,7 @@ function M.begin_link(href)
   serial = serial + 1
   stack[#stack + 1] = tex.getattribute(attribute) or -2147483647
   tex.setattribute(attribute, serial)
-  writer('diagnostic', {code='external_link', source='hyperref-execution', link=serial, href=href})
+  writer('external_link', {type='definition', source='hyperref-execution', link=serial, href=href})
 end
 function M.end_link()
   if not writer then return end

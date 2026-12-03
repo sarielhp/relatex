@@ -48,6 +48,11 @@
      {\directlua{ltd.float_begin('\str_if_eq:nnTF{#1}{figure*}{figure}{\str_if_eq:nnTF{#1}{table*}{table}{#1}}')}}
    \AddToHook{env/#1/after}{\directlua{ltd.float_end()}}}
 \RequirePackage{relatex-other-floats}
+% algorithm2e swaps \@makecaption for its own style formatter when an algorithm's \caption runs, which the public caption
+% hooks do not see (papers4/1086's acmart sigconf algorithms).
+\ltd@formattercaption{algocf@makecaption@plain}%
+\ltd@formattercaption{algocf@makecaption@boxed}%
+\ltd@formattercaption{algocf@makecaption@ruled}%
 \endinput
 
 

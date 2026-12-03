@@ -1,6 +1,7 @@
 package assets
 
 import (
+	"errors"
 	"math"
 	"os"
 	"os/exec"
@@ -11,8 +12,6 @@ import (
 	"github.com/sarielhp/relatex/internal/diagnostics"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/nativetrace"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/sourcefonts"
 )
 
 const repositoryRoot = "../../.."
@@ -37,13 +36,13 @@ func pictureGlyphs() []tracedGlyph {
 	return glyphs
 }
 
-func pictureDocumentFonts() rec.Map {
-	return rec.Map{"fonts": rec.Map{"items": []any{rec.Map{"postscript_name": "URWPalladioL-Bold", "generic": "serif",
+func pictureDocumentFonts() []documentFontItem {
+	return decodeDocumentFonts(map[string]any{"fonts": map[string]any{"items": []any{map[string]any{"postscript_name": "URWPalladioL-Bold", "generic": "serif",
 		"families": []any{"TeX Gyre Pagella", "Palatino"}},
-		rec.Map{"postscript_name": "Roboto-Light", "generic": "sans-serif", "families": []any{"Roboto"}},
-		rec.Map{"postscript_name": "Roboto-LightItalic", "generic": "sans-serif", "families": []any{"Roboto"}},
-		rec.Map{"postscript_name": "Roboto-SemiBold", "generic": "sans-serif", "families": []any{"Roboto"}},
-		rec.Map{"postscript_name": "SFTI0900", "generic": "serif", "families": []any{"Latin Modern Roman"}}}}}
+		map[string]any{"postscript_name": "Roboto-Light", "generic": "sans-serif", "families": []any{"Roboto"}},
+		map[string]any{"postscript_name": "Roboto-LightItalic", "generic": "sans-serif", "families": []any{"Roboto"}},
+		map[string]any{"postscript_name": "Roboto-SemiBold", "generic": "sans-serif", "families": []any{"Roboto"}},
+		map[string]any{"postscript_name": "SFTI0900", "generic": "serif", "families": []any{"Latin Modern Roman"}}}}})
 }
 
 // An outline's ink centre is read from MuPDF's absolute path data; other commands are not guessed.
@@ -68,8 +67,7 @@ func TestInkCentre(t *testing.T) {
 }
 
 func TestTextPictureWritesLabelsAsText(t *testing.T) {
-	sourcefonts.Root = repositoryRoot
-	svg, err := textPicture([]byte(pictureSVG), pictureGlyphs(), newPictureFonts(pictureDocumentFonts()))
+	svg, err := textPicture([]byte(pictureSVG), pictureGlyphs(), newPictureFonts(repositoryRoot, pictureDocumentFonts()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,8 +92,7 @@ func TestTextPictureWritesLabelsAsText(t *testing.T) {
 }
 
 func TestTextPictureReportsWhatItCannotWrite(t *testing.T) {
-	sourcefonts.Root = repositoryRoot
-	fonts := newPictureFonts(pictureDocumentFonts())
+	fonts := newPictureFonts(repositoryRoot, pictureDocumentFonts())
 	cases := []struct {
 		name   string
 		glyphs func([]tracedGlyph) []tracedGlyph
@@ -151,7 +148,6 @@ func TestTracedGlyphsJoinContinuations(t *testing.T) {
 // j′ and i′′) is written at its size over the font's script scale, at its own position, its ink centred
 // on TeX's (the outline's points run 0 to 0.7 em: centre 0.35); a prime on the line keeps its size and place.
 func TestTextPictureRaisesPrimesToTheirBase(t *testing.T) {
-	sourcefonts.Root = repositoryRoot
 	svg := `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40pt" height="20pt" viewBox="0 0 40 20">` +
 		`<defs><path id="g" d="M0 0H.5V.7H0Z"/></defs>` +
 		`<use data-text="j" xlink:href="#g" transform="matrix(8,0,0,-8,2,15)"/>` +
@@ -160,7 +156,7 @@ func TestTextPictureRaisesPrimesToTheirBase(t *testing.T) {
 		`<use data-text="&#x2032;" xlink:href="#g" transform="matrix(6,0,0,-6,20,15)"/></svg>`
 	traced := []tracedGlyph{{font: "AAAAAA+CMMI8", text: "j", first: "j", adv: 0.43}, {font: "BBBBBB+CMSY6", text: "′", first: "′", adv: 0.37},
 		{font: "BBBBBB+CMSY6", text: "′", first: "′", adv: 0.37}, {font: "BBBBBB+CMSY6", text: "′", first: "′", adv: 0.37}}
-	got, err := textPicture([]byte(svg), traced, newPictureFonts(rec.Map{}))
+	got, err := textPicture([]byte(svg), traced, newPictureFonts(repositoryRoot, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,24 +172,22 @@ func TestTextPictureRaisesPrimesToTheirBase(t *testing.T) {
 
 // A line font's glyph is a piece of the drawing: it stays an outline, the labels around it convert.
 func TestTextPictureKeepsDrawingGlyphs(t *testing.T) {
-	sourcefonts.Root = repositoryRoot
 	glyphs := pictureGlyphs()
 	glyphs[3].font = "ABCDEF+LINE10"
-	svg, err := textPicture([]byte(pictureSVG), glyphs, newPictureFonts(pictureDocumentFonts()))
+	svg, err := textPicture([]byte(pictureSVG), glyphs, newPictureFonts(repositoryRoot, pictureDocumentFonts()))
 	if err != nil || !strings.Contains(string(svg), "<use data-text='x'") || !strings.Contains(string(svg), "<tspan x='2'>a</tspan>") {
 		t.Errorf("%v %s", err, svg)
 	}
 	for index := range glyphs {
 		glyphs[index].font = "LCIRCLE10"
 	}
-	if _, err := textPicture([]byte(pictureSVG), glyphs, newPictureFonts(pictureDocumentFonts())); err != errNoText {
+	if _, err := textPicture([]byte(pictureSVG), glyphs, newPictureFonts(repositoryRoot, pictureDocumentFonts())); !errors.Is(err, errNoText) {
 		t.Errorf("a picture of drawing glyphs only: %v", err)
 	}
 }
 
 func TestPictureFontFaces(t *testing.T) {
-	sourcefonts.Root = repositoryRoot
-	fonts := newPictureFonts(pictureDocumentFonts())
+	fonts := newPictureFonts(repositoryRoot, pictureDocumentFonts())
 	cases := []struct{ font, family, weight, style string }{
 		{"ABCDEF+SFRM0800", `"LM Roman 8", "Latin Modern Roman", "CMU Serif", "Computer Modern Serif", serif`, "", ""},
 		{"SFBX1440", `"Latin Modern Roman", "CMU Serif", "Computer Modern Serif", serif`, "bold", ""},
@@ -234,7 +228,6 @@ func TestTextPicturesOnACrop(t *testing.T) {
 			t.Skipf("%s not installed", tool)
 		}
 	}
-	sourcefonts.Root = repositoryRoot
 	directory := t.TempDir()
 	source := filepath.Join(directory, "page.txt")
 	if err := os.WriteFile(source, []byte(labelPage), 0o644); err != nil {
@@ -266,20 +259,20 @@ func TestTextPicturesOnACrop(t *testing.T) {
 func textPicturesOnce(t *testing.T, crop []byte, families []any) (string, string) {
 	t.Helper()
 	sha := hexDigest(crop)
-	asset := NewDerivatives(crop, rec.Map{"bytes": int64(len(crop)), "sha256": sha, "mime_type": "application/pdf"}).
+	asset := NewDerivatives(crop, map[string]any{"bytes": int64(len(crop)), "sha256": sha, "mime_type": "application/pdf"}).
 		Add(renderedPlacement(120, 40, 0))
-	document := rec.Map{"assets": rec.Map{"items": rec.Map{sha: asset}}, "fonts": rec.Map{"items": []any{
-		rec.Map{"postscript_name": "Helvetica", "generic": "sans-serif", "families": families}}}}
+	document := map[string]any{"assets": map[string]any{"items": map[string]any{sha: asset}}, "fonts": map[string]any{"items": []any{
+		map[string]any{"postscript_name": "Helvetica", "generic": "sans-serif", "families": families}}}}
 	profile, err := diagnostics.LoadProfile(repositoryRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	diags := diagnostics.New(profile, nil, false)
-	TextPictures(document, map[string][]byte{"rendered/" + sha + ".pdf": crop}, diags)
-	for key, value := range rec.FetchMap(asset, "representations") {
+	TextPictures(repositoryRoot, document, map[string][]byte{"rendered/" + sha + ".pdf": crop}, diags)
+	for key, value := range asset["representations"].(map[string]any) {
 		if strings.HasPrefix(key, "display:") {
-			code := rec.FetchString(rec.AsMap(diags.Entries()[0]), "code")
-			return string(mediamodel.DataURIBytes(rec.FetchString(rec.AsMap(value), "data_uri"))), code
+			code := diags.Entries()[0].(map[string]any)["code"].(string)
+			return string(mediamodel.DataURIBytes(value.(map[string]any)["data_uri"].(string))), code
 		}
 	}
 	t.Fatal("no display representation")

@@ -120,7 +120,7 @@ func alphabetRun(text, variant string) string {
 
 // isPlain: only ASCII letters and digits.
 func isPlain(text string) bool {
-	for index := 0; index < len(text); index++ {
+	for index := range len(text) {
 		character := text[index]
 		if !isASCIILetter(character) && (character < '0' || character > '9') {
 			return false

@@ -8,11 +8,10 @@ import (
 	"github.com/sarielhp/relatex/internal/authorhints"
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/figdesc"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // hintContract reads the hints schema the parser validates relatex/hints.json against.
-func hintContract(t *testing.T) rec.Map {
+func hintContract(t *testing.T) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile("../../../schemas/relatex-hints.schema.json")
 	if err != nil {
@@ -22,39 +21,39 @@ func hintContract(t *testing.T) rec.Map {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rec.AsMap(value)
+	return value.(map[string]any)
 }
 
 // hintDocument holds two figures: fig:disk names the first, whose images one the source describes
 // and one it marks decorative; fig:plain names the second.
-func hintDocument() rec.Map {
-	nodes := rec.Map{
-		"n-root":    rec.Map{"type": "document", "children": []any{"n-figure", "n-figure2"}},
-		"n-figure":  rec.Map{"type": "figure_float", "children": []any{"n-body", "n-caption"}},
-		"n-body":    rec.Map{"type": "paragraph", "content": []any{rec.Map{"type": "image", "id": "n-image", "alt": "source text", "alt_provenance": "source"}}},
-		"n-caption": rec.Map{"type": "float_caption", "children": []any{"n-text"}},
-		"n-text":    rec.Map{"type": "paragraph", "content": []any{}},
-		"n-figure2": rec.Map{"type": "figure_float", "children": []any{"n-body2", "n-caption2"}},
-		"n-body2": rec.Map{"type": "paragraph", "content": []any{
-			rec.Map{"type": "image", "id": "n-image2", "alt": "keep me", "alt_provenance": "source"},
-			rec.Map{"type": "image", "id": "n-mark", "decorative": true, "alt_provenance": "source"},
+func hintDocument() map[string]any {
+	nodes := map[string]any{
+		"n-root":    map[string]any{"type": "document", "children": []any{"n-figure", "n-figure2"}},
+		"n-figure":  map[string]any{"type": "figure_float", "children": []any{"n-body", "n-caption"}},
+		"n-body":    map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "image", "id": "n-image", "alt": "source text", "alt_provenance": "source"}}},
+		"n-caption": map[string]any{"type": "float_caption", "children": []any{"n-text"}},
+		"n-text":    map[string]any{"type": "paragraph", "content": []any{}},
+		"n-figure2": map[string]any{"type": "figure_float", "children": []any{"n-body2", "n-caption2"}},
+		"n-body2": map[string]any{"type": "paragraph", "content": []any{
+			map[string]any{"type": "image", "id": "n-image2", "alt": "keep me", "alt_provenance": "source"},
+			map[string]any{"type": "image", "id": "n-mark", "decorative": true, "alt_provenance": "source"},
 		}},
-		"n-caption2": rec.Map{"type": "float_caption", "children": []any{"n-text2"}},
-		"n-text2":    rec.Map{"type": "paragraph", "content": []any{}},
+		"n-caption2": map[string]any{"type": "float_caption", "children": []any{"n-text2"}},
+		"n-text2":    map[string]any{"type": "paragraph", "content": []any{}},
 	}
-	return rec.Map{"root": "n-root", "nodes": nodes, "labels": rec.Map{
-		"fig:disk":  rec.Map{"target": "n-text", "number": "1", "status": "verified"},
-		"fig:plain": rec.Map{"target": "n-text2", "number": "2", "status": "verified"},
+	return map[string]any{"root": "n-root", "nodes": nodes, "labels": map[string]any{
+		"fig:disk":  map[string]any{"target": "n-text", "number": "1", "status": "verified"},
+		"fig:plain": map[string]any{"target": "n-text2", "number": "2", "status": "verified"},
 	}}
 }
 
 // hintImage finds an image span by its id.
-func hintImage(t *testing.T, document rec.Map, id string) rec.Map {
+func hintImage(t *testing.T, document map[string]any, id string) map[string]any {
 	t.Helper()
-	for _, value := range rec.FetchMap(document, "nodes") {
-		content, _ := rec.AsMap(value)["content"].([]any)
+	for _, value := range document["nodes"].(map[string]any) {
+		content, _ := value.(map[string]any)["content"].([]any)
 		for _, item := range content {
-			if image, ok := item.(rec.Map); ok && image["id"] == id {
+			if image, ok := item.(map[string]any); ok && image["id"] == id {
 				return image
 			}
 		}

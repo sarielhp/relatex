@@ -34,3 +34,16 @@ func TestHyperrefLinkTextWithoutANumberIsTheAuthorsName(t *testing.T) {
 		t.Error(`\ref prints the number, never a name`)
 	}
 }
+
+// TestCleverefLinkTextIsTheNumberAfterItsTypeName: nameinlink puts "Theorem 3" or "eqs. (1)" in the
+// link; the words carry no digit, and the number is a whole word.
+func TestCleverefLinkTextIsTheNumberAfterItsTypeName(t *testing.T) {
+	for printed, want := range map[string]bool{
+		"3": true, "(3)": true, "Theorem 3": true, "eqs. (3)": true, "thm. 3": true,
+		"Theorem 13": false, "Theorem 4": false, "Step 2 3": false, "Theorem(3)": false, "": false, " 3": false,
+	} {
+		if got := printedUse(`\cref`, printed, "3"); got != want {
+			t.Errorf("%q: %v, want %v", printed, got, want)
+		}
+	}
+}

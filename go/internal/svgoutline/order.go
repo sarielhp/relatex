@@ -1,10 +1,6 @@
 package svgoutline
 
-import (
-	"sort"
-
-	"github.com/sarielhp/relatex/internal/rec"
-)
+import "sort"
 
 // Stacked fonts are glyphs of different fonts painted at one placement with the same text: xy-pic
 // draws an arrow tip as one glyph of xyatip10 and one of xybtip10 at one point, both read as
@@ -15,75 +11,78 @@ import (
 // distinct fonts drawn by distinct SVG fonts; the validator's font identity (bindFont) then checks
 // it against every other glyph of those fonts on the page.
 
-// stackedFontUse is the use a paint binds to among several matches by paint order, or nil.
-func (b *binder) stackedFontUse(paint rec.Map, first string) rec.Map {
+// stackedFontUse is the use a paint binds to among several matches by paint order, or false.
+func (b *binder) stackedFontUse(paint *Paint, first string) (Use, bool) {
 	if first == "" {
-		return nil
+		return Use{}, false
 	}
-	matrix := rec.FetchList(paint, "matrix")
-	paints := b.placementPaints(first, matrix)
-	uses := []rec.Map{}
-	for _, entry := range b.candidates[first].near(lastTwo(matrix)) {
-		if Close(rec.FetchList(entry, "matrix"), matrix) {
+	paints := b.placementPaints(first, paint.Matrix)
+	uses := []Use{}
+	for _, entry := range b.candidates[first].near(matrixOrigin(paint.Matrix)) {
+		if closeMatrix(entry.Matrix, paint.Matrix) {
 			uses = append(uses, entry)
 		}
 	}
-	if len(paints) != len(uses) || len(uses) < 2 || !distinct(paints, func(entry rec.Map) string { return paintFont(rec.Fetch(entry, "font")) }) ||
-		!distinct(uses, func(entry rec.Map) string { return prefix(rec.FetchString(entry, "path")) }) {
-		return nil
+	if len(paints) != len(uses) || len(uses) < 2 {
+		return Use{}, false
 	}
-	sort.Slice(paints, func(a, c int) bool { return rec.FetchInt(paints[a], "index") < rec.FetchInt(paints[c], "index") })
-	sort.Slice(uses, func(a, c int) bool { return rec.FetchInt(uses[a], "use") < rec.FetchInt(uses[c], "use") })
+	sort.Slice(paints, func(a, c int) bool { return paints[a].Index < paints[c].Index })
+	sort.Slice(uses, func(a, c int) bool { return uses[a].Use < uses[c].Use })
+	if !sameFontPattern(paints, uses) {
+		return Use{}, false
+	}
 	for rank, entry := range paints {
-		if rec.FetchInt(entry, "index") == rec.FetchInt(paint, "index") && !b.used[rec.FetchInt(uses[rank], "use")] {
-			return uses[rank]
+		if entry.Index == paint.Index && !b.used[uses[rank].Use] {
+			return uses[rank], true
 		}
 	}
-	return nil
+	return Use{}, false
 }
 
 // placementPaints are the page's text paints whose text starts with first, at the matrix.
-func (b *binder) placementPaints(first string, matrix []any) []rec.Map {
-	found := []rec.Map{}
+func (b *binder) placementPaints(first string, matrix [6]float64) []*Paint {
+	found := []*Paint{}
 	for _, entry := range b.all {
-		operation := rec.Fetch(entry, "operation")
-		if operation != "fill_text" && operation != "clip_text" {
+		if entry.Operation != "fill_text" && entry.Operation != "clip_text" {
 			continue
 		}
-		entryText := spaceText(text(rec.Fetch(entry, "text")))
+		entryText := spaceText(requirePaintText(entry))
 		if entryText == "" || []rune(entryText)[0] != []rune(first)[0] {
 			continue
 		}
-		if Close(rec.FetchList(entry, "matrix"), matrix) {
+		if closeMatrix(entry.Matrix, matrix) {
 			found = append(found, entry)
 		}
 	}
 	return found
 }
 
-// distinct: no two entries share a key.
-func distinct(entries []rec.Map, key func(rec.Map) string) bool {
-	seen := map[string]bool{}
-	for _, entry := range entries {
-		name := key(entry)
-		if seen[name] {
-			return false
+// sameFontPattern: the paints, in paint order, come from at least two fonts, and the uses, in use
+// order, from SVG fonts that repeat in the same places: paint i and paint j are one font exactly
+// when use i and use j are one SVG font. An arrow tip drawn twice at one point (xy-pic, a double
+// arrow: xyatip, xybtip, xyatip, xybtip) has this pattern; all-distinct fonts are its simplest form.
+func sameFontPattern(paints []*Paint, uses []Use) bool {
+	distinct := map[string]bool{}
+	for index, entry := range paints {
+		distinct[paintFont(entry.Font)] = true
+		for other := range index {
+			if (paintFont(entry.Font) == paintFont(paints[other].Font)) != (prefix(uses[index].Path) == prefix(uses[other].Path)) {
+				return false
+			}
 		}
-		seen[name] = true
 	}
-	return true
+	return len(distinct) >= 2
 }
 
 // stackedFontCompanion: entry is an unbound use stacked on a bound use of another SVG font, with
 // the same text at one placement. MuPDF's structured text keeps one character for the stacked
 // zero-advance glyphs (the xyatip half of the arrow tip, not the xybtip half), so the other has
 // no text glyph to bind to; the page SVG still draws it, as for stacked pieces (stack.go).
-func stackedFontCompanion(entry rec.Map, bound []rec.Map) bool {
-	matrix := rec.FetchList(entry, "matrix")
-	font := prefix(rec.FetchString(entry, "path"))
+func stackedFontCompanion(entry Use, bound []Use) bool {
+	font := prefix(entry.Path)
 	for _, other := range bound {
-		if other["text"] == entry["text"] && (prefix(rec.FetchString(other, "path")) != font || other["path"] != entry["path"]) &&
-			Close(rec.FetchList(other, "matrix"), matrix) {
+		if other.Text == entry.Text && (prefix(other.Path) != font || other.Path != entry.Path) &&
+			closeMatrix(other.Matrix, entry.Matrix) {
 			return true
 		}
 	}

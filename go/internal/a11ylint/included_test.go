@@ -119,7 +119,7 @@ func bookPaper(t *testing.T, directory string) Paper {
 func TestLintFindsEveryFigureTheConversionIncludedAtItsCall(t *testing.T) {
 	directory := writeTree(t, bookFiles)
 	got := []string{}
-	for _, item := range Lint(bookPaper(t, directory), Options{}) {
+	for _, item := range Lint(bookPaper(t, directory), Options{Root: testRepoRoot}) {
 		if item.Kind == "figure" {
 			got = append(got, item.File+":"+strconv.Itoa(item.Line)+" "+item.Key)
 		}
@@ -137,7 +137,7 @@ func TestLintFindsEveryFigureTheConversionIncludedAtItsCall(t *testing.T) {
 func TestAnnotatePutsThePlaceholderIntoACommandThatPassesItsOptionsOn(t *testing.T) {
 	directory := writeTree(t, bookFiles)
 	paper := bookPaper(t, directory)
-	items := Lint(paper, Options{})
+	items := Lint(paper, Options{Root: testRepoRoot})
 	destination := filepath.Join(t.TempDir(), "copy")
 	if _, err := Annotate(paper, items, directory, destination, nil); err != nil {
 		t.Fatal(err)
@@ -162,12 +162,90 @@ func TestADrawingIsListedWhereItsPictureBegins(t *testing.T) {
 	paper := bookPaper(t, directory)
 	paper.Drawings = []Drawing{{Key: "rendered-1", Places: []figdesc.Place{{File: "00_intro/intro.tex", Line: 2}}}, {Key: "rendered-2"}}
 	got := []string{}
-	for _, item := range Lint(paper, Options{}) {
+	for _, item := range Lint(paper, Options{Root: testRepoRoot}) {
 		if item.Kind == "drawing" {
 			got = append(got, item.File+":"+strconv.Itoa(item.Line))
 		}
 	}
 	if want := []string{"00_intro/intro.tex:2", "book.tex:0"}; !slices.Equal(got, want) {
 		t.Fatalf("drawings at %v, want %v", got, want)
+	}
+}
+
+func TestDirectEPSUsesConvertedSidecarKey(t *testing.T) {
+	var source strings.Builder
+	paper := Paper{Sidecar: &figdesc.Sidecar{Entries: map[string]*figdesc.Entry{}}}
+	for i := 1; i <= 4; i++ {
+		name := "plot" + strconv.Itoa(i)
+		source.WriteString(`\includegraphics[width=2cm]{` + name + ".eps}\n")
+		paper.Included = append(paper.Included, IncludedFigure{
+			Key: name + "-eps", Source: "assets/" + name + "-eps-converted-to.pdf",
+			Places: []figdesc.Place{{File: "main.tex", Line: i}},
+		})
+	}
+	paper.Files = oneFile(t, "main.tex", source.String())
+	var count int
+	// Distinct displayed figures can share a stem. The exact key may include the extension.
+	paper.Included[3].Key += ".svg"
+
+	for _, item := range Lint(paper, Options{Root: testRepoRoot}) {
+		if item.Kind != "figure" {
+			continue
+		}
+		count++
+		name := "plot" + strconv.Itoa(item.Line)
+		if item.Key != paper.Included[item.Line-1].Key || item.Target != name+".eps" ||
+			!strings.Contains(item.Fix, figdesc.EntryHeader(item.Key)) ||
+			!strings.Contains(item.Note, `\includegraphics[width=2cm, alt={…}]{`+item.Target+"}") ||
+			strings.Contains(item.Note, "through a command") {
+			t.Fatalf("direct EPS finding: %+v", item)
+		}
+		paper.Sidecar.Entries[item.Key] = &figdesc.Entry{Alt: "Two intersecting lines."}
+	}
+	if count != 4 {
+		t.Fatalf("got %d figure findings for four EPS inclusions", count)
+	}
+	for _, item := range Lint(paper, Options{Root: testRepoRoot}) {
+		if item.Kind == "figure" {
+			t.Fatalf("described EPS still flagged: %+v", item)
+		}
+	}
+}
+
+func TestConvertedEPSMatchesOnlyItsOwnCall(t *testing.T) {
+	place := []figdesc.Place{{File: "main.tex", Line: 1}}
+	paper := Paper{Files: oneFile(t, "main.tex", `\includegraphics[alt={A}]{foo.eps}\plot{b/foo.eps}`),
+		Included: []IncludedFigure{
+			{Key: "b-foo", Source: "b/foo-eps-converted-to.pdf", Places: place},
+			{Key: "a-foo", Source: "a/foo-eps-converted-to.pdf", Places: place},
+		}}
+	if item := only(t, Lint(paper, Options{Root: testRepoRoot}), "figure"); item.Key != "b-foo" {
+		t.Errorf("wrong uncovered inclusion: %+v", item)
+	}
+	paper.Files = oneFile(t, "main.tex", `\includegraphics{foo.eps}`)
+	paper.Sidecar = &figdesc.Sidecar{Entries: map[string]*figdesc.Entry{"a-foo": {Alt: "A"}, "b-foo": {Alt: "B"}}}
+	if item := only(t, Lint(paper, Options{Root: testRepoRoot}), "figure"); item.Key != "foo" {
+		t.Errorf("ambiguous export lent its sidecar key: %+v", item)
+	}
+	paper.Files = oneFile(t, "main.tex", `\graphicspath{{new/}}\includegraphics{foo.eps}`)
+	paper.Included = paper.Included[:1]
+	if item := only(t, Lint(paper, Options{Root: testRepoRoot}), "figure"); item.Key != "foo" {
+		t.Errorf("old search path lent its sidecar key: %+v", item)
+	}
+}
+
+func TestDescribedMacroEPSStillNeedsDraftReview(t *testing.T) {
+	paper := Paper{Files: oneFile(t, "main.tex", `\newcommand{\plot}[1]{\includegraphics{#1}}
+\plot{foo.eps}`), Included: []IncludedFigure{{Key: "export-foo", Source: "foo-eps-converted-to.pdf",
+		Places: []figdesc.Place{{File: "main.tex", Line: 2, Described: true, Provenance: figdesc.Model}}}},
+		Sidecar: &figdesc.Sidecar{Entries: map[string]*figdesc.Entry{"export-foo": {Alt: "A chart.", Provenance: figdesc.Model}}}}
+	if item := only(t, Lint(paper, Options{Root: testRepoRoot}), "draft"); item.Key != "export-foo" || item.Line != 2 {
+		t.Errorf("wrong draft: %+v", item)
+	}
+	paper.Included[0].Places[0].Provenance = figdesc.Source
+	for _, item := range Lint(paper, Options{Root: testRepoRoot}) {
+		if item.Kind == "draft" {
+			t.Errorf("the macro supplied its own description: %+v", item)
+		}
 	}
 }

@@ -7,7 +7,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/pagetree"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // NavigationAttribute marks what the split adds to a file for reading (the previous, contents
@@ -74,10 +74,15 @@ type book struct {
 	title    string
 }
 
-// Write is the split of the verified page: the contents page and the units' files in reading
+// Write is WriteDocument on a raw document map.
+func Write(document map[string]any, page string) ([]File, string) {
+	return WriteDocument(paperdoc.FromMap(document), page)
+}
+
+// WriteDocument is the split of the verified page: the contents page and the units' files in reading
 // order, or nil and the reason the page stays whole.
-func Write(document rec.Map, page string) ([]File, string) {
-	b, reason := newBook(document, page)
+func WriteDocument(doc *paperdoc.Document, page string) ([]File, string) {
+	b, reason := newBook(doc, page)
 	if b == nil {
 		return nil, reason
 	}
@@ -98,7 +103,7 @@ func Write(document rec.Map, page string) ([]File, string) {
 	return files, ""
 }
 
-func newBook(document rec.Map, page string) (*book, string) {
+func newBook(doc *paperdoc.Document, page string) (*book, string) {
 	b := &book{root: pagetree.Parse(page), owner: map[string]string{}, elements: map[string]*pagetree.Node{},
 		parents: map[*pagetree.Node]*pagetree.Node{}}
 	_, b.html = pagetree.Child(b.root, "html")
@@ -114,7 +119,7 @@ func newBook(document rec.Map, page string) (*book, string) {
 	if _, title := pagetree.Child(b.head, "title"); title != nil {
 		b.title = strings.Join(strings.Fields(title.TextContent()), " ")
 	}
-	division, reason := Divide(document, body)
+	division, reason := DivideDocument(doc, body)
 	if division == nil {
 		return nil, reason
 	}
@@ -330,7 +335,7 @@ func (b *book) unitPage(unit Unit, previous, next *Unit) string {
 	if sections := b.sectionsNavigation(unit.Name); sections != nil {
 		body.Children = append(body.Children, sections)
 	}
-	body.Children = append(body.Children, unit.Main, navigation(previous, contents, next, "bottom"))
+	body.Children = append(body.Children, levelled(unit.Main, b.division.printed), navigation(previous, contents, next, "bottom"))
 	if previews := b.previews(unit); previews != nil {
 		body.Children = append(body.Children, previews)
 	}
@@ -392,25 +397,10 @@ func (b *book) previews(unit Unit) *pagetree.Node {
 	return template
 }
 
-// previewNodes are the target, and for a heading the two elements after it up to the next heading.
+// previewNodes are the target, and for a heading the two elements after it up to the next heading
+// (previewTargets).
 func (b *book) previewNodes(target *pagetree.Node) []*pagetree.Node {
-	nodes := []*pagetree.Node{target}
-	if !isHeading(target) || b.parents[target] == nil {
-		return nodes
-	}
-	following := false
-	for _, sibling := range b.parents[target].Children {
-		switch {
-		case sibling == target:
-			following = true
-		case !following || sibling.Name == "":
-		case isHeading(sibling) || len(nodes) == 3:
-			return nodes
-		default:
-			nodes = append(nodes, sibling)
-		}
-	}
-	return nodes
+	return previewTargets(target, b.parents[target])
 }
 
 func isHeading(n *pagetree.Node) bool {

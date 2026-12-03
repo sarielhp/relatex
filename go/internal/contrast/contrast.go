@@ -60,9 +60,6 @@ func gamma(channel float64) float64 {
 	return float64(1.055*math.Pow(channel, 1/2.4)) - 0.055
 }
 
-// Luminance is the WCAG relative luminance (wcag).
-func (c RGB) Luminance() float64 { return wcag.RGB(c).Luminance() }
-
 // Ratio is the WCAG contrast ratio of two colours, at least 1 (wcag.Ratio).
 func Ratio(a, b RGB) float64 { return wcag.Ratio(wcag.RGB(a), wcag.RGB(b)) }
 

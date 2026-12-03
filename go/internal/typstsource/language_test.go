@@ -14,7 +14,7 @@ func TestTypstLanguageSplitsTheRegion(t *testing.T) {
 // A foreign run is set in its language.
 func TestStyledSetsTheRunsLanguage(t *testing.T) {
 	e := &exporter{}
-	if got := e.styled("Bonjour", textStyle{lang: "fr"}, nil); got != `#text(lang: "fr")[Bonjour]` {
+	if got := e.styled("Bonjour", textStyle{lang: "fr"}, ""); got != `#text(lang: "fr")[Bonjour]` {
 		t.Errorf("styled = %s", got)
 	}
 }

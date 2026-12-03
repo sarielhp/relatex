@@ -1,0 +1,48 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-ifacconf}[2026/11/25 collector module: ifacconf]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses ifacconf.
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+\ExplSyntaxOn
+% ifacconf prints a title note's mark with \ref{label} (\thanksref{label}; the note is \thanks[label]):
+% the mark of a \footnotetext[n] body, typeset by no \@footnotemark, so no hook above sees a call.
+% Its \add@thanksref is redefined with a footnote label's \ref set between the mark hooks (a label
+% of an address, \ref{First}, is no note); the mark is keyed by the label's stored text, which is
+% what the body's \@thefnmark expands to.
+\@ifclassloaded{ifacconf}
+  {
+    \AddToHook{begindocument/end}[relatex-ifacconf-thanksref]
+      {
+        \ifdefined\add@thanksref\ifdefined\t@loc@notes\ifdefined\note@cnt\ifdefined\add@xtok
+          \def\relatex@split#1#2#3#4#5\@nil{\def\relatex@mk{#1}\def\relatex@an{#4}}%
+          \def\relatex@thanksref#1{%
+            \def\relatex@an{}\def\relatex@mk{}%
+            \@ifundefined{r@#1}{}{\expandafter\expandafter\expandafter\relatex@split\csname r@#1\endcsname{}{}{}{}\@nil}%
+            \edef\relatex@test{\noexpand\in@{footnote}{\relatex@an}}\relatex@test
+            \ifin@
+              \ltd@probe{\ref{#1}}{\directlua{ltd.probe.keep(\number\ltd@probebox, '\luaescapestring{\detokenize\expandafter{\relatex@mk}}')}}%
+              \directlua{ltd_external_notes.mark_begin('\luaescapestring{\detokenize\expandafter{\relatex@mk}}')}%
+              \ref{#1}%
+              \directlua{ltd_external_notes.mark_end()}%
+            \else\ref{#1}\fi}%
+          \def\add@thanksref#1{%
+            \global\advance\note@cnt\@ne
+            \def\@tempa{*}\def\@tempb{#1}%
+            \ifx\@tempa\@tempb
+              \ifnum\note@cnt>\@ne \add@xtok\t@loc@notes{\note@sep}\fi
+              \add@tok\t@loc@notes{*}%
+            \else
+              \ifnum\note@cnt>\@ne \add@xtok\t@loc@notes{\note@sep}\fi
+              \add@tok\t@loc@notes{\if@Elproofing#1\else\relatex@thanksref{#1}\fi}%
+            \fi}%
+        \fi\fi\fi\fi
+      }
+  }
+  {}
+\ExplSyntaxOff
+\PopDefaultHookLabel
+\endinput

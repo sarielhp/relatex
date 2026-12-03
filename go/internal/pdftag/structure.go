@@ -8,8 +8,7 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/mathexport"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablelayout"
+	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
 // The structure tree from the model's tree (decision 105 item 3), and the pieces each block binds.
@@ -25,12 +24,12 @@ type selem struct {
 	tex       string   // the formula's TeX, its second associated file (decision 141)
 	artifacts []string // a table's cells longtable repeats on each page: no elements, their glyphs are Artifacts
 	mcrs      []mcr
-	objr      map[string]any // a Link's or Annot's object reference
-	key       int            // its annotation's StructParent
-	span      [2]int         // a table cell's column and row span
-	scope     string         // a TH's /Scope (/Column or /Row)
-	first     glyphRef       // where a Link lies in its host's text
-	ref       *selem         // the element a TOCI refers to (/Ref)
+	objr      *objectReference // a Link's or Annot's object reference
+	key       int              // its annotation's StructParent
+	span      [2]int           // a table cell's column and row span
+	scope     string           // a TH's /Scope (/Column or /Row)
+	first     glyphRef         // where a Link lies in its host's text
+	ref       *selem           // the element a TOCI refers to (/Ref)
 }
 
 // mcr is a marked-content reference: a page's MCID.
@@ -61,6 +60,7 @@ var bulletChars = map[rune]bool{'▶': true, '•': true, '◆': true, '■': tr
 
 // builder makes the structure and the pieces from the document.
 type builder struct {
+	root       string
 	doc        *document
 	leaves     map[string]*selem
 	labels     map[string]bool      // math nodes that are list labels
@@ -72,6 +72,7 @@ type builder struct {
 	parents    map[string]string    // each node's parent
 	textLabels map[string]itemLabel // the paragraphs that begin with their list item's label
 	hosts      map[string]string    // each inline figure's host leaf
+	noteMarks  map[string]string    // each note mark's math node: the block it opens (labels.go)
 	textRuns   map[string][]string  // the text runs of a block cut at its tables, in order (no run-in title)
 	heading    int                  // the level of the last heading built, for a run-in title's (runin.go)
 	// splitBlocks are the blocks splitRuns has split, once each: a cut block shares its content items
@@ -202,7 +203,7 @@ func groupCaptions(float *selem) {
 	if leading && len(group) > 0 {
 		group = []*selem{{role: groupRole, kids: group}}
 	}
-	float.kids = append(kids, group...)
+	float.kids = slices.Concat(kids, group)
 }
 
 // captionAtEnd moves a float's caption to its nearer end when the float holds more after it (a
@@ -218,7 +219,7 @@ func captionAtEnd(float *selem) {
 		float.kids = append([]*selem{caption}, kids...)
 		return
 	}
-	float.kids = append(kids, caption)
+	float.kids = slices.Concat(kids, []*selem{caption})
 }
 
 // runs splits a block's content at its tables: paragraphs and tables in turn.
@@ -347,18 +348,14 @@ func (b *builder) formula(id string) *selem {
 // formulaTeX is a formula's TeX as the HTML annotates it (mathexport.AnnotationTeX): the author's
 // verified TeX, else the formula TeX the round trip proved; "" for neither.
 func formulaTeX(n node) string {
-	fields := rec.Map{}
+	var status, author, formula, environment string
 	if n.TeX != nil {
-		fields["tex"] = rec.Map{"status": n.TeX.Status, "text": n.TeX.Text}
+		status, author = n.TeX.Status, n.TeX.Text
 	}
 	if n.FormulaTeX != nil {
-		formula := rec.Map{"text": n.FormulaTeX.Text}
-		if n.FormulaTeX.Environment != "" {
-			formula["environment"] = n.FormulaTeX.Environment
-		}
-		fields["formula_tex"] = formula
+		formula, environment = n.FormulaTeX.Text, n.FormulaTeX.Environment
 	}
-	return mathexport.AnnotationTeX(fields)
+	return mathexport.AnnotationOf(status, author, formula, environment)
 }
 
 // formulaAlt is a formula's linear text, as the HTML's alttext (decision 088); its characters
@@ -389,9 +386,10 @@ func imageLeaf(block string, index int, item contentItem) string {
 	return fmt.Sprintf("%s#i%d", block, index)
 }
 
-// figure is an image's Figure, nil for a decorative one (an artifact).
+// figure is an image's Figure, nil for a decorative one (an artifact) or an undescribed one inside an external link,
+// which the link names (the ORCID logo; the HTML gives it alt="").
 func (b *builder) figure(block string, index int, item contentItem) *selem {
-	if item.Decorative {
+	if item.Decorative || (item.ExternalLink != "" && strings.TrimSpace(item.Alt+item.LongDescription) == "") {
 		return nil
 	}
 	element := b.leaf("Figure", imageLeaf(block, index, item))
@@ -408,7 +406,7 @@ func (b *builder) figure(block string, index int, item contentItem) *selem {
 }
 
 // headerScopes are the PDF /Scope names of the page's header scopes.
-var headerScopes = map[string]string{tablelayout.ScopeColumn: "/Column", tablelayout.ScopeRow: "/Row"}
+var headerScopes = map[string]string{tablemodel.ScopeColumn: "/Column", tablemodel.ScopeRow: "/Row"}
 
 // table is a table grid as Table, TR and TH/TD.
 func (b *builder) table(grid *tableGrid) *selem {
@@ -423,7 +421,7 @@ func (b *builder) table(grid *tableGrid) *selem {
 		b.artifacts[id] = true
 	}
 	cells := compactRows(kept)
-	scopes := tablelayout.HeaderScopes(grid.raw, nil)
+	scopes := tablemodel.HeaderScopesJSON(b.root, grid.raw)
 	for _, cell := range cells {
 		if row == nil || cell.Row != last {
 			row, last = &selem{role: "TR"}, cell.Row
@@ -588,12 +586,17 @@ func (b *builder) itemPieces(leaf string, items []contentItem) []piece {
 		item = markImage(item)
 		switch item.Type {
 		case "text", "reference", "note_reference", "note_number":
-			text := piece{leaf: leaf, kind: pieceText, text: item.Text, caps: smallCaps(item.Style.Shape)}
+			text := piece{leaf: leaf, kind: pieceText, text: composeSpacingAccents(item.Text), caps: smallCaps(item.Style.Shape)}
 			if index == 0 {
 				pieces = append(pieces, b.labelPieces(leaf, text)...)
 				continue
 			}
 			pieces = append(pieces, text)
+		case "symbol":
+			// A text QED mark (decision 176) is glyphs its paragraph prints; a drawn mark has no text.
+			if item.Text != "" {
+				pieces = append(pieces, piece{leaf: leaf, kind: pieceText, text: item.Text})
+			}
 		case "math":
 			pieces = append(pieces, piece{leaf: item.Node, kind: pieceMath, chars: mathChars(b.doc.Nodes[item.Node].MathML)})
 		case "image":

@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // TestAxeLimitGrowsWithThePage: five minutes cover a page of up to 5000 elements, every 5000 more
@@ -31,52 +29,35 @@ func TestAxeLimitGrowsWithThePage(t *testing.T) {
 
 // axePage runs Accessibility on a page with the given body, on the local Chromium (skipped
 // without one, as the browser tests are).
-func axePage(t *testing.T, body string) rec.Map {
+func axePage(t *testing.T, body string) map[string]any {
 	t.Helper()
-	chromium := os.Getenv("RELATEX_CHROMIUM")
-	if chromium == "" {
-		chromium = DefaultBrowser()
-	}
-	if _, err := os.Stat(chromium); err != nil {
-		t.Skip("no Chromium")
-	}
-	t.Setenv(EndpointVariable, "")
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	Root = root
-	directory := t.TempDir()
+	directory := localPageDirectory(t)
 	page := `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title>
 <style>:root { color: #ddd; background: #111 } :root[data-theme="light"] { color: #222; background: #fff }</style></head>
 <body><main><h1>Fixture</h1>` + body + `</main></body></html>`
-	if err = os.WriteFile(filepath.Join(directory, "index.html"), []byte(page), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(directory, "index.html"), []byte(page), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	type outcome struct {
-		result rec.Map
-		err    error
-	}
-	got, _, err := withPage(directory, func(browser *Browser) outcome {
-		browser.GoTo(pageURL("index.html"))
-		result, axeErr := (&Checker{browser: browser}).Accessibility()
-		return outcome{result, axeErr}
+	resourceRoot := repositoryRoot(t)
+	result, _, err := withPage(directory, func(browser *connection) Measurement {
+		browser.goTo(pageURL("index.html"))
+		return (&checker{browser: browser, resourceRoot: resourceRoot}).measureAccessibility()
 	})
-	if err != nil || got.err != nil {
-		t.Fatalf("browser: %v, axe: %v", err, got.err)
+	if err != nil || result.Reason != nil {
+		t.Fatalf("browser: %v, axe: %v", err, result.Record())
 	}
-	if got.result["axe"] != AxeVersion {
-		t.Fatalf("axe version %v", got.result["axe"])
+	got := result.Record()
+	if got["axe"] != AxeVersion {
+		t.Fatalf("axe version %v", got["axe"])
 	}
-	return got.result
+	return got
 }
 
-func ruleIDs(t *testing.T, result rec.Map, theme string) []string {
+func ruleIDs(t *testing.T, result map[string]any, theme string) []string {
 	t.Helper()
 	ids := []string{}
-	for _, violation := range rec.FetchList(rec.FetchMap(result, "themes"), theme) {
-		ids = append(ids, rec.FetchString(rec.AsMap(violation), "id"))
+	for _, violation := range fetchList(fetchMap(result, "themes"), theme) {
+		ids = append(ids, fetchString(asMap(violation), "id"))
 	}
 	return ids
 }
@@ -90,9 +71,9 @@ func TestAxeReportsAnImageWithoutAlternativeInBothThemes(t *testing.T) {
 		if len(ids) != 1 || ids[0] != "image-alt" {
 			t.Fatalf("%s theme violations %v, want [image-alt]", theme, ids)
 		}
-		violation := rec.AsMap(rec.FetchList(rec.FetchMap(result, "themes"), theme)[0])
-		node := rec.AsMap(rec.FetchList(violation, "nodes")[0])
-		if target := rec.FetchList(node, "target"); len(target) != 1 || target[0] != "#bare" || rec.FetchInt(violation, "count") != 1 {
+		violation := asMap(fetchList(fetchMap(result, "themes"), theme)[0])
+		node := asMap(fetchList(violation, "nodes")[0])
+		if target := fetchList(node, "target"); len(target) != 1 || target[0] != "#bare" || fetchInt(violation, "count") != 1 {
 			t.Fatalf("%s theme node %v", theme, node)
 		}
 	}

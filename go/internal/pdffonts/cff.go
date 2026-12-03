@@ -81,7 +81,7 @@ func cffTopDict(dict []byte) (map[int][]int, bool) {
 	return ops, false
 }
 
-// cffInteger reads an integer operand at at (b0 28, 29, 32..254).
+// cffInteger reads an integer operand at `at` (b0 28, 29, 32..254).
 func cffInteger(dict []byte, at int) (int, int) {
 	b0 := int(dict[at])
 	byteAt := func(i int) int {
@@ -198,12 +198,13 @@ func (r *cffReader) readCharset(at int, names []string) {
 			gid++
 			continue
 		}
-		left := 0
-		if format == 1 && pos < len(r.data) {
+		var left int
+		switch {
+		case format == 1 && pos < len(r.data):
 			left, pos = int(r.data[pos]), pos+1
-		} else if format == 2 && pos+1 < len(r.data) {
+		case format == 2 && pos+1 < len(r.data):
 			left, pos = int(r.data[pos])<<8|int(r.data[pos+1]), pos+2
-		} else {
+		default:
 			return
 		}
 		for i := 0; i <= left && gid < len(names); i, gid = i+1, gid+1 {
@@ -245,7 +246,7 @@ func (r *cffReader) encoding(at int, names []string) map[int]string {
 // on; it returns the offset after them.
 func (r *cffReader) customCodes(format byte, count, pos int, names []string, codes map[int]string) int {
 	gid := 1
-	for i := 0; i < count; i++ {
+	for range count {
 		if format == 0 && pos < len(r.data) {
 			if gid < len(names) {
 				codes[int(r.data[pos])] = names[gid]

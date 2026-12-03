@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/a11ylint"
 )
 
 // TestLintAccessibilityReportsAndExitsNonzeroOnlyWhenStrict: the lint prints compiler-style
@@ -18,7 +20,7 @@ func TestLintAccessibilityReportsAndExitsNonzeroOnlyWhenStrict(t *testing.T) {
 	}
 	run := func(arguments ...string) (string, int) {
 		var out bytes.Buffer
-		status := Run(append([]string{"lint"}, arguments...), &out, os.Stderr)
+		status := Run(repositoryRoot(t), append([]string{"lint"}, arguments...), &out, os.Stderr)
 		return out.String(), status
 	}
 	output := filepath.Join(paper, "none")
@@ -48,7 +50,7 @@ func TestLintAnnotateWritesTheReviewCopy(t *testing.T) {
 	}
 	copied := filepath.Join(t.TempDir(), "review")
 	var out bytes.Buffer
-	status := Run([]string{"lint", "--accessibility", paper, "--output", filepath.Join(paper, "none"), "--annotate", copied}, &out, os.Stderr)
+	status := Run(repositoryRoot(t), []string{"lint", "--accessibility", paper, "--output", filepath.Join(paper, "none"), "--annotate", copied}, &out, os.Stderr)
 	if status != 0 || !strings.Contains(out.String(), "Annotated copy: "+copied+" (1 marks in the source, 0 listed only in REVIEW.md)") {
 		t.Errorf("status %d, report:\n%s", status, out.String())
 	}
@@ -68,8 +70,9 @@ func TestLintReviewPageWritesThePageAndRefusesAForeignDirectory(t *testing.T) {
 	}
 	output := filepath.Join(paper, "none")
 	page := filepath.Join(t.TempDir(), "review")
+	root := repositoryRoot(t)
 	var out bytes.Buffer
-	status := Run([]string{"lint", "--accessibility", paper, "--output", output, "--review-page", page}, &out, os.Stderr)
+	status := Run(root, []string{"lint", "--accessibility", paper, "--output", output, "--review-page", page}, &out, os.Stderr)
 	want := "Review page: " + filepath.Join(page, "index.html") + " (2 items, 1 figure groups)"
 	if status != 0 || !strings.Contains(out.String(), want) {
 		t.Errorf("status %d, report:\n%s", status, out.String())
@@ -78,7 +81,7 @@ func TestLintReviewPageWritesThePageAndRefusesAForeignDirectory(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), `name="generator" content="relatex lint review"`) {
 		t.Errorf("page %q, %v", data, err)
 	}
-	if status := Run([]string{"lint", "--accessibility", paper, "--output", output, "--review-page", page}, &out, os.Stderr); status != 0 {
+	if status := Run(root, []string{"lint", "--accessibility", paper, "--output", output, "--review-page", page}, &out, os.Stderr); status != 0 {
 		t.Errorf("an earlier review page was not replaced: status %d", status)
 	}
 	foreign := t.TempDir()
@@ -86,7 +89,7 @@ func TestLintReviewPageWritesThePageAndRefusesAForeignDirectory(t *testing.T) {
 	if err := os.WriteFile(keep, []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if status := Run([]string{"lint", "--accessibility", paper, "--output", output, "--review-page", foreign}, &out, os.Stderr); status == 0 {
+	if status := Run(root, []string{"lint", "--accessibility", paper, "--output", output, "--review-page", foreign}, &out, os.Stderr); status == 0 {
 		t.Error("a foreign directory was not refused")
 	}
 	if data, err := os.ReadFile(keep); err != nil || string(data) != "mine\n" {
@@ -101,5 +104,37 @@ func TestPatchStatsCountsSuggestionsNotReaddedLines(t *testing.T) {
 		"--- a/other.tex\n+++ b/other.tex\n@@ -1,1 +1,1 @@\n-old\n+new\n"
 	if edits, files := patchStats(diff); edits != 2 || files != 2 {
 		t.Errorf("edits %d, files %d", edits, files)
+	}
+}
+
+// TestCountTextPluralises: a count of one takes the singular, zero and more the plural.
+func TestCountTextPluralises(t *testing.T) {
+	cases := []struct {
+		count int
+		noun  string
+		want  string
+	}{
+		{0, "edit", "0 edits"}, {1, "edit", "1 edit"}, {2, "edit", "2 edits"},
+		{0, "file", "0 files"}, {1, "file", "1 file"}, {2, "file", "2 files"},
+		{1, "source file", "1 source file"}, {2, "source file", "2 source files"},
+		{1, "item", "1 item"}, {2, "item", "2 items"},
+	}
+	for _, c := range cases {
+		if got := countText(c.count, c.noun); got != c.want {
+			t.Errorf("countText(%d, %q) = %q, want %q", c.count, c.noun, got, c.want)
+		}
+	}
+}
+
+// TestLintReportPluralisesTheAuthorItems: one item is "1 item", two are "2 items".
+func TestLintReportPluralisesTheAuthorItems(t *testing.T) {
+	item := a11ylint.Item{File: "main.tex", Line: 3, Kind: "colour", Message: "m", Fix: "f"}
+	text := lintReport([]a11ylint.Item{item}, "", false)
+	if !strings.Contains(text, "1 item only the author can supply (1 colour)") {
+		t.Errorf("one item:\n%s", text)
+	}
+	text = lintReport([]a11ylint.Item{item, {File: "main.tex", Line: 4, Kind: "figure", Message: "m", Fix: "f"}}, "", false)
+	if !strings.Contains(text, "2 items only the author can supply (1 colour, 1 figure)") {
+		t.Errorf("two items:\n%s", text)
 	}
 }

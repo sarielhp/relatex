@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/mathintent"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // intentFixture is testdata/intent_fixture.json: the formulas of testdata/intent_fixture.tex as
@@ -57,7 +56,7 @@ func TestIntentFixture(t *testing.T) {
 		t.Fatalf("the fixture has %d formulas", len(fixture.Formulas))
 	}
 	for _, formula := range fixture.Formulas {
-		node := rec.Map{"tex": rec.Map(formula.TeX)}
+		node := map[string]any{"tex": map[string]any(formula.TeX)}
 		got := ProjectFormula(ParsePaper(formula.MathML), node, macros)
 		intents := []string{}
 		for _, match := range intentValue.FindAllStringSubmatch(got, -1) {
@@ -134,7 +133,7 @@ var literalIntent = regexp.MustCompile(`^[A-Za-z][A-Za-z-]*$`)
 
 func projectIntent(t *testing.T, tex, body string, macros mathintent.Macros) string {
 	t.Helper()
-	node := rec.Map{"tex": rec.Map{"status": "verified", "text": tex}}
+	node := map[string]any{"tex": map[string]any{"status": "verified", "text": tex}}
 	return ProjectFormula(ParsePaper(speechMath+body+"</math>"), node, macros)
 }
 
@@ -205,7 +204,9 @@ func TestIntentShapes(t *testing.T) {
 func TestBareBarsAndOperators(t *testing.T) {
 	fixed := func(text string) string { return `<mo lspace="0" rspace="0" stretchy="false">` + text + `</mo>` }
 	macros := mathintent.Macros{"E": {Body: `\mathbb{E}`}, "Var": {Body: `\operatorname{Var}`}, "norm": {Body: `\|#1\|`, Parameters: 1}}
-	node := func(tex string) rec.Map { return rec.Map{"tex": rec.Map{"status": "verified", "text": tex}} }
+	node := func(tex string) map[string]any {
+		return map[string]any{"tex": map[string]any{"status": "verified", "text": tex}}
+	}
 	bar := speechMath + fixed("|") + `<mi>x</mi>` + fixed("|") + `</math>`
 	if got := ProjectFormula(ParsePaper(bar), node(`|x|`), macros); strings.Contains(got, "intent") {
 		t.Errorf("bare bars: %s", got)
@@ -217,7 +218,8 @@ func TestBareBarsAndOperators(t *testing.T) {
 	}
 	double := ParsePaper(speechMath + `<mi>‖</mi><mi>𝑢</mi><mi>‖</mi></math>`)
 	if got := ProjectFormula(double, node(`\norm{u}`), macros); !strings.Contains(got,
-		"<mrow intent='norm($a1)'><mi>‖</mi><mi arg='a1'>𝑢</mi><mi>‖</mi></mrow>") {
+		"<mrow intent='norm($a1)'><mo fence='true' form='prefix' stretchy='false'>‖</mo>"+
+			"<mi arg='a1'>𝑢</mi><mo fence='true' form='postfix' stretchy='false'>‖</mo></mrow>") {
 		t.Errorf("a macro's ordinary double bar: %s", got)
 	}
 	if got := ProjectFormula(double, node(`\|u\|`), macros); strings.Contains(got, "intent") {
@@ -240,8 +242,8 @@ func TestPairedWithoutAuthorMath(t *testing.T) {
 	innerMML := speechMath + fixed("⟨") + `<mi>𝑢</mi><mo>,</mo><mi>𝑣</mi>` + fixed("⟩") + `</math>`
 	normMML := speechMath + `<mi>‖</mi><mi>𝑢</mi><mi>‖</mi></math>`
 
-	unavailable := rec.Map{"tex": rec.Map{"status": "unavailable"}}
-	emptyMacros := mathintent.MacrosOf(rec.Map{})
+	unavailable := map[string]any{"tex": map[string]any{"status": "unavailable"}}
+	emptyMacros := mathintent.MacrosOf(map[string]any{})
 	for _, sample := range []struct{ name, mml string }{
 		{"single bars", absMML},
 		{"angle brackets", innerMML},
@@ -253,13 +255,15 @@ func TestPairedWithoutAuthorMath(t *testing.T) {
 	}
 
 	// With --author-math, verified TeX and kept macros disambiguate the exact same MathML.
-	doc := rec.Map{"math_macros": rec.Map{
-		"absv":  rec.Map{"body": `\mathopen\lvert #1\mathclose\rvert`, "parameters": int64(1), "paired": rec.Map{}},
-		"inner": rec.Map{"body": `\mathopen\langle #1\mathclose\rangle`, "parameters": int64(1), "paired": rec.Map{}},
-		"vnorm": rec.Map{"body": `\mathopen\| #1\mathclose\|`, "parameters": int64(1), "paired": rec.Map{}},
+	doc := map[string]any{"math_macros": map[string]any{
+		"absv":  map[string]any{"body": `\mathopen\lvert #1\mathclose\rvert`, "parameters": int64(1), "paired": map[string]any{}},
+		"inner": map[string]any{"body": `\mathopen\langle #1\mathclose\rangle`, "parameters": int64(1), "paired": map[string]any{}},
+		"vnorm": map[string]any{"body": `\mathopen\| #1\mathclose\|`, "parameters": int64(1), "paired": map[string]any{}},
 	}}
 	macros := mathintent.MacrosOf(doc)
-	verified := func(tex string) rec.Map { return rec.Map{"tex": rec.Map{"status": "verified", "text": tex}} }
+	verified := func(tex string) map[string]any {
+		return map[string]any{"tex": map[string]any{"status": "verified", "text": tex}}
+	}
 	if got := ProjectFormula(ParsePaper(absMML), verified(`\absv{x}`), macros); !strings.Contains(got, "intent='absolute-value($a1)'") {
 		t.Errorf("verified \\absv: %s", got)
 	}
@@ -276,11 +280,11 @@ func TestPairedWithoutAuthorMath(t *testing.T) {
 func TestNewcommandNormSpeechMathCAT(t *testing.T) {
 	mathcat := "../../../tools/mathcat"
 	double := speechMath + `<mi>‖</mi><mi>u</mi><mi>‖</mi></math>`
-	macros := mathintent.MacrosOf(rec.Map{"math_macros": rec.Map{
-		"vnorm": rec.Map{"body": `\|#1\|`, "parameters": int64(1)},
+	macros := mathintent.MacrosOf(map[string]any{"math_macros": map[string]any{
+		"vnorm": map[string]any{"body": `\|#1\|`, "parameters": int64(1)},
 	}})
-	withMacro := ProjectFormula(ParsePaper(double), rec.Map{"tex": rec.Map{"status": "verified", "text": `\vnorm{u}`}}, macros)
-	bare := ProjectFormula(ParsePaper(double), rec.Map{"tex": rec.Map{"status": "verified", "text": `\|u\|`}}, macros)
+	withMacro := ProjectFormula(ParsePaper(double), map[string]any{"tex": map[string]any{"status": "verified", "text": `\vnorm{u}`}}, macros)
+	bare := ProjectFormula(ParsePaper(double), map[string]any{"tex": map[string]any{"status": "verified", "text": `\|u\|`}}, macros)
 	input, err := json.Marshal([]string{bare, withMacro})
 	if err != nil {
 		t.Fatal(err)
@@ -309,11 +313,13 @@ func TestNewcommandNormSpeechMathCAT(t *testing.T) {
 // an msup's base; the pairs cannot be told apart and the formula gets no norm intent at all, never a
 // wrong one. A \left\|#1\right\| body sets one row with the script on the whole, which keeps its intent.
 func TestScriptedClosingBar(t *testing.T) {
-	macros := mathintent.MacrosOf(rec.Map{"math_macros": rec.Map{
-		"vnorm": rec.Map{"body": `\|#1\|`, "parameters": int64(1)},
-		"lnorm": rec.Map{"body": `\left\|#1\right\|`, "parameters": int64(1)},
+	macros := mathintent.MacrosOf(map[string]any{"math_macros": map[string]any{
+		"vnorm": map[string]any{"body": `\|#1\|`, "parameters": int64(1)},
+		"lnorm": map[string]any{"body": `\left\|#1\right\|`, "parameters": int64(1)},
 	}})
-	verified := func(tex string) rec.Map { return rec.Map{"tex": rec.Map{"status": "verified", "text": tex}} }
+	verified := func(tex string) map[string]any {
+		return map[string]any{"tex": map[string]any{"status": "verified", "text": tex}}
+	}
 	scripted := speechMath + `<mi>‖</mi><mi>𝑢</mi><msup><mi>‖</mi><mn>2</mn></msup><mo>+</mo>` +
 		`<mi>‖</mi><mi>𝑣</mi><mi>‖</mi></math>`
 	if got := ProjectFormula(ParsePaper(scripted), verified(`\vnorm{u}^2 + \vnorm{v}`), macros); strings.Contains(got, "norm(") {
@@ -330,10 +336,10 @@ func TestScriptedClosingBar(t *testing.T) {
 // moves into the script's base and gets its norm intent; the second pair of the formula is unchanged.
 func TestScriptedClosingBarSetting(t *testing.T) {
 	t.Setenv("RELATEX_SCRIPTED_BAR", "1")
-	macros := mathintent.MacrosOf(rec.Map{"math_macros": rec.Map{
-		"vnorm": rec.Map{"body": `\|#1\|`, "parameters": int64(1)},
+	macros := mathintent.MacrosOf(map[string]any{"math_macros": map[string]any{
+		"vnorm": map[string]any{"body": `\|#1\|`, "parameters": int64(1)},
 	}})
-	node := rec.Map{"tex": rec.Map{"status": "verified", "text": `\vnorm{u}^2 + \vnorm{v}`}}
+	node := map[string]any{"tex": map[string]any{"status": "verified", "text": `\vnorm{u}^2 + \vnorm{v}`}}
 	scripted := speechMath + `<mi>‖</mi><mi>𝑢</mi><msup><mi>‖</mi><mn>2</mn></msup><mo>+</mo>` +
 		`<mi>‖</mi><mi>𝑣</mi><mi>‖</mi></math>`
 	got := ProjectFormula(ParsePaper(scripted), node, macros)
@@ -341,7 +347,7 @@ func TestScriptedClosingBarSetting(t *testing.T) {
 		t.Errorf("scripted closing bar: %s", got)
 	}
 	many := speechMath + `<mi>‖</mi><mi>𝑢</mi><mo>−</mo><mi>𝑣</mi><msup><mi>‖</mi><mn>2</mn></msup></math>`
-	node = rec.Map{"tex": rec.Map{"status": "verified", "text": `\vnorm{u-v}^2`}}
+	node = map[string]any{"tex": map[string]any{"status": "verified", "text": `\vnorm{u-v}^2`}}
 	got = ProjectFormula(ParsePaper(many), node, macros)
 	if !strings.Contains(got, "intent='norm($a1)'") || !strings.Contains(got, "<mrow arg='a1'><mi>𝑢</mi><mo>−</mo><mi>𝑣</mi></mrow>") {
 		t.Errorf("scripted closing bar with a multi-element argument: %s", got)

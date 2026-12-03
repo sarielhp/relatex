@@ -2,14 +2,14 @@ package html
 
 import (
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // nameTables marks the table a table_float holds as named by its caption, so table navigation
-// announces that caption instead of only the table's size (a11y-804). htmlkit.TableName has the
+// announces that caption instead of only the table's size (a11y-804). htmlkit.TableNameNode has the
 // rule the browser checks read too.
-func (p *Paper) nameTables(float rec.Map) {
-	table, caption, named := htmlkit.TableName(float, p.nodes)
+func (p *Paper) nameTables(float *paperdoc.Node) {
+	table, caption, named := htmlkit.TableNameNode(p.root, float, p.doc.Nodes)
 	if !named {
 		return
 	}
@@ -20,8 +20,8 @@ func (p *Paper) nameTables(float rec.Map) {
 }
 
 // tableName is the aria-labelledby attribute of a table_grid the float's caption names, else "".
-func (p *Paper) tableName(span rec.Map) string {
-	caption, named := p.tableNames[rec.ToS(rec.Fetch(span, "id"))]
+func (p *Paper) tableName(span *paperdoc.Span) string {
+	caption, named := p.tableNames[mustString(span.ID, "id")]
 	if !named {
 		return ""
 	}

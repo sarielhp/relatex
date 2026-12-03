@@ -3,8 +3,6 @@ package svgoutline
 import (
 	"slices"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A repaint is one glyph painted again, identically, at the same place: a figure (an Ipe or
@@ -22,14 +20,6 @@ import (
 // copies are one glyph of one font, its subsets named apart, and MuPDF writes each subset's
 // outline under its own path id. Such paints are one glyph when their font names agree but for
 // the subset tag, and such uses one outline when their plain path targets have equal geometry.
-
-// paintName and paintPlacement are the fields of a paint record that make two paints of one glyph
-// (samePaint, which also compares the font names): the names equal, the placement Close; a
-// repaint also has an equal operation.
-var (
-	paintName      = []string{"glyph", "text"}
-	paintPlacement = []string{"matrix", "baseline", "advance"}
-)
 
 // transparency are the SVG attributes under which a second identical paint changes the ink.
 var transparency = []string{"opacity", "fill-opacity", "stroke-opacity", "mask", "filter", "mix-blend-mode", "style"}
@@ -80,32 +70,53 @@ func painted(attrs map[string]string, name, fallback string) string {
 }
 
 // repaintedUse: entry is other painted again, identically and opaquely.
-func (o *Outlines) repaintedUse(entry, other rec.Map) bool {
-	left, right := rec.FetchInt(entry, "use"), rec.FetchInt(other, "use")
+func (o *Outlines) repaintedUse(entry, other Use) bool {
+	left, right := entry.Use, other.Use
 	if left == right || left < 0 || right < 0 || int(max(left, right)) >= len(o.signatures) {
 		return false
 	}
-	return o.signatures[left] != "" && o.signatures[left] == o.signatures[right] && o.outline(entry) == o.outline(other) &&
-		Close(rec.FetchList(entry, "matrix"), rec.FetchList(other, "matrix"))
+	return o.signatures[left] != "" && o.signatures[left] == o.signatures[right] &&
+		o.outline(entry) == o.outline(other) && closeMatrix(entry.Matrix, other.Matrix)
 }
 
 // outline is what a use draws: its plain path target's geometry, else the target itself.
-func (o *Outlines) outline(entry rec.Map) string {
-	path := rec.FetchString(entry, "path")
-	if geometry, plain := o.geometries[path]; plain {
+func (o *Outlines) outline(entry Use) string {
+	if geometry, plain := o.geometries[entry.Path]; plain {
 		return "d\x00" + geometry
 	}
-	return "id\x00" + path
+	return "id\x00" + entry.Path
+}
+
+// shownPaint is the paint a glyph with several matches binds to: the first one, or, when the copies
+// are drawn in different colors (plot series marking one point), the last, the one that shows; its
+// SVG use then has the earlier copies hidden under it (hiddenUse).
+func shownPaint(matches []*Paint) *Paint {
+	last := matches[len(matches)-1]
+	if len(matches) > 1 && repaints(matches) && last.Operation == matches[0].Operation &&
+		(last.HasFill != matches[0].HasFill || last.Fill != matches[0].Fill) {
+		return last
+	}
+	return matches[0]
+}
+
+// sameOperation: the copy is painted as the first, or the first fills the glyph and the copy only
+// clips with it (text render mode 4, fill then clip, which the paint trace writes as two records of
+// one glyph; Myriad numerals of an included figure, 2211.11744). A clip paints no ink of its own.
+func sameOperation(first, entry *Paint) bool {
+	return entry.Operation == first.Operation || (first.Operation == "fill_text" && entry.Operation == "clip_text")
 }
 
 // repaints: every match is the first painted again. The matches are the paints no glyph is bound
 // to yet, in paint order: each structured glyph takes the first copy, the rest are repaints.
-func repaints(matches []rec.Map) bool {
+func repaints(matches []*Paint) bool {
 	if len(matches) < 2 {
 		return false
 	}
-	for _, entry := range matches[1:] {
-		if !rec.Equal(rec.Fetch(entry, "operation"), rec.Fetch(matches[0], "operation")) || !samePaint(entry, matches[0]) {
+	// Each copy is compared with the one before it: all lie within the tolerance of one structured glyph
+	// (physicalGlyph), and a stack of three copies drawn 0.0005 pt apart spans more than that
+	// (1912.02959: three plot stars in three colors).
+	for index, entry := range matches[1:] {
+		if !sameOperation(matches[0], entry) || !samePaint(entry, matches[index]) {
 			return false
 		}
 	}

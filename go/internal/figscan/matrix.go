@@ -85,7 +85,7 @@ func parseMatrix(text string) matrix {
 // numbers reads the whitespace-separated numbers of text, skipping anything else.
 func numbers(text string) []float64 {
 	var values []float64
-	for _, field := range strings.Fields(text) {
+	for field := range strings.FieldsSeq(text) {
 		if value, err := strconv.ParseFloat(field, 64); err == nil {
 			values = append(values, value)
 		}

@@ -4,20 +4,22 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/reading"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Lines end at the line-end flag; a formula widens its line without owning it; a glyph under a
 // transform and a glyph without metrics are left out.
 func TestLineReaderGathersLinesByParagraph(t *testing.T) {
-	node := func(kind, key string) rec.Map {
-		return rec.Map{"type": kind, "provenance": rec.Map{"inspection_key": key}}
+	node := func(kind, key string) *paperdoc.Node {
+		return &paperdoc.Node{Type: kind, Provenance: paperdoc.Provenance{InspectionKey: key}}
 	}
-	document := rec.Map{"nodes": rec.Map{"n-par": node("paragraph", "b1"), "n-math": node("math", "m1")}}
-	retention := rec.Map{"occurrences": []any{rec.Map{"id": "m1", "formula": int64(7), "pages": []any{int64(1)}}}}
+	document := &paperdoc.Document{Nodes: map[string]*paperdoc.Node{
+		"n-par": node("paragraph", "b1"), "n-math": node("math", "m1"),
+	}}
+	retention := []MathOccurrence{{ID: "m1", Formula: 7, Pages: []int64{1}}}
 	slots := map[reading.SlotKey]string{{Owner: 3, Slot: 1, Page: 1}: "b1"}
-	reader := &lineReader{index: newOwnerIndex(document, retention, slots), lines: map[string][]reading.Extent{}}
+	reader := &lineReader{index: newOwnerIndex(document, retention, slots, nil), lines: map[string][]reading.Extent{}}
 	const pt = 65536
 	page := glyphMapPage{Page: 1, Metrics: map[string][]int64{"1:65": {10 * pt, 0, 0}}, Matrices: map[string]any{"5": []any{}}}
 	g := &page.Glyphs

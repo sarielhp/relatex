@@ -7,7 +7,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/diagnostics"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A layer left out is a recorded diagnostic, counted and printed with the others, not a stderr
@@ -23,10 +22,10 @@ func TestLeftOutLayersAreDiagnostics(t *testing.T) {
 	}
 	c := &conversion{degradations: []any{}, diagnostics: diagnostics.New(profile, nil, false)}
 	reason := "Missing or ambiguous native glyph paint: p375-g39 (2 matches)"
-	if !c.degrade("layout", "no layout view", func() { rec.Fail("%s", reason) }) {
+	if !c.degrade("layout", "no layout view", func() { fail("%s", reason) }) {
 		t.Fatal("the layout failure was not left out")
 	}
-	if !c.degrade("synchronize", "no source synchronization", func() { rec.Fail("no map") }) {
+	if !c.degrade("synchronize", "no source synchronization", func() { fail("no map") }) {
 		t.Fatal("the synchronization failure was not left out")
 	}
 	if c.degrade("layout", "no layout view", func() {}) {

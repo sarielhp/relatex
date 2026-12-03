@@ -184,3 +184,40 @@ func TestReferencesAreAList(t *testing.T) {
 		t.Fatalf("a marked entry's label is its number, which its text does not hold: %v", label)
 	}
 }
+
+// A note's mark set as a formula ($^{*}$) is owned by its math node, which is no leaf: the glyph
+// goes to the note's block, whose text opens with the mark (papers 0016, 0073, 0390).
+func TestNoteMarkGlyphGoesToItsBlock(t *testing.T) {
+	note := node{ID: "n", Type: "note", Children: []string{"q"}}
+	note.Labels = append(note.Labels, noteLabel{Block: "q", Math: "m", Text: "∗"})
+	b := newBuilder(&document{NoteOrder: []string{"n"}, Nodes: map[string]node{"n": note}})
+	if got := b.noteMarkLeaf("m"); got != "" {
+		t.Fatalf("a block that is no leaf took the mark: %q", got)
+	}
+	b.leaf("P", "q")
+	if got := b.noteMarkLeaf("m"); got != "q" {
+		t.Fatalf("mark leaf %q, want q", got)
+	}
+	if got := b.noteMarkLeaf("other"); got != "" {
+		t.Fatalf("another node took a mark: %q", got)
+	}
+}
+
+// The glyphs the owners give a numbered display itself (its "(13)") bind to the display's last
+// formula; any other node, and a display without a formula leaf, binds none.
+func TestEquationNumberLeaf(t *testing.T) {
+	display := node{ID: "d", Type: "display_math", Content: []contentItem{{Type: "math", Node: "m1"}, {Type: "math", Node: "m2"},
+		{Type: "text", Text: "(13)"}}}
+	b := newBuilder(&document{Nodes: map[string]node{"d": display, "p": {ID: "p", Type: "paragraph"}}})
+	if got := b.equationNumberLeaf("d"); got != "" {
+		t.Fatalf("a display without formula leaves took the number: %q", got)
+	}
+	b.leaf("Formula", "m1")
+	b.leaf("Formula", "m2")
+	if got := b.equationNumberLeaf("d"); got != "m2" {
+		t.Fatalf("number leaf %q, want m2", got)
+	}
+	if got := b.equationNumberLeaf("p"); got != "" {
+		t.Fatalf("a paragraph took a number: %q", got)
+	}
+}

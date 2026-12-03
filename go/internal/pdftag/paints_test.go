@@ -10,8 +10,8 @@ import (
 // Glyphs shown in rendering mode 2 are filled and then stroked when MuPDF flushes its text buffer
 // (here at the mode change and at ET): the trace has a paint for each stroke, after the fills.
 func TestInterpreterNumbersTracePaints(t *testing.T) {
-	file := &pdfFile{objects: map[string]any{"obj:5 0 R": map[string]any{"value": map[string]any{"/Subtype": "/Type1"}}}}
-	resources := map[string]any{"/Font": map[string]any{"/F1": "5 0 R"}}
+	file := &pdfFile{objects: qpdfObjects{"obj:5 0 R": qpdfObject{value: pdfDict{"/Subtype": pdfStringValue("/Type1")}}}}
+	resources := pdfDict{"/Font": pdfDict{"/F1": pdfStringValue("5 0 R")}}
 	operations, err := parseContent([]byte("BT /F1 10 Tf 2 Tr 1 0 0 1 10 20 Tm (ab) Tj 0 Tr (c) Tj ET " +
 		"BT 2 Tr 1 0 0 1 10 40 Tm (d) Tj 0 Tr ET BT 1 0 0 1 10 60 Tm (e) Tj ET q 2 Tr BT (f) Tj ET Q"))
 	if err != nil {
@@ -90,4 +90,44 @@ func identityPaints(glyphs int) tracePaints {
 		of[index] = index
 	}
 	return tracePaints{of: of, total: glyphs}
+}
+
+// The layout skips the paint of an xy arrow tip drawn twice; when that is the last glyph of the page
+// the layout's list ends before it, and the page maps once it is padded (papers6 1404).
+func TestMapPaintsTrailingSkippedPaint(t *testing.T) {
+	box := [4]float64{0, 0, 100, 100}
+	items := []item{
+		{kind: kindShow, first: 0, count: 1, placed: true, origin: [2]float64{10, 90}},
+		{kind: kindShow, first: 1, count: 1, placed: true, origin: [2]float64{20, 90}},
+		{kind: kindShow, first: 2, count: 1, placed: true, origin: [2]float64{20, 90}},
+	}
+	painted := []paintedGlyph{{text: "G", baseline: [2]float64{10, 10}}, {text: "t", baseline: [2]float64{20, 10}}}
+	paints := tracePaints{of: []int{0, 1, 2}, total: 3}
+	if _, err := mapPaints(items, painted, pageFrame{box: box}, paints); err == nil {
+		t.Fatal("a glyph beyond the layout's list was mapped")
+	}
+	padded := padPaints(painted, paints)
+	m, err := mapPaints(items, padded, pageFrame{box: box}, paints)
+	if err != nil || !slices.Equal(m.mapping, []int{0, 1, 2}) || !padded[2].unknown {
+		t.Fatalf("mapping %v: %v", m.mapping, err)
+	}
+}
+
+// mapPage pads the layout's list only for a page that does not map as it is: the same page with the
+// padding would be taken to end elsewhere (papers6 0899, a page ending in forms the layout lacks).
+func TestMapPagePadsOnlyWhatDoesNotMap(t *testing.T) {
+	box := [4]float64{0, 0, 100, 100}
+	items := []item{
+		{kind: kindShow, first: 0, count: 1, placed: true, origin: [2]float64{10, 90}},
+		{kind: kindShow, first: 1, count: 1, placed: true, origin: [2]float64{20, 90}},
+	}
+	painted := []paintedGlyph{{text: "G", baseline: [2]float64{10, 10}}}
+	tg := &tagger{painted: map[int][]paintedGlyph{1: painted}}
+	if _, err := tg.mapPage(1, items, pageFrame{box: box}, tracePaints{of: []int{0, 1}, total: 2}); err != nil || len(tg.painted[1]) != 2 {
+		t.Fatalf("a page ending in a skipped paint: %v, %d glyphs", err, len(tg.painted[1]))
+	}
+	tg = &tagger{painted: map[int][]paintedGlyph{1: painted}}
+	if _, err := tg.mapPage(1, items[:1], pageFrame{box: box}, tracePaints{of: []int{0}, total: 1}); err != nil || len(tg.painted[1]) != 1 {
+		t.Fatalf("a page that maps: %v, %d glyphs", err, len(tg.painted[1]))
+	}
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -23,9 +22,9 @@ import (
 type pdfFile struct {
 	qpdf       string
 	path       string
-	objects    map[string]any
+	objects    qpdfObjects
 	maxID      int
-	patch      map[string]any
+	patch      qpdfObjects
 	cache      map[string][]byte // the streams read, by object key (images excluded)
 	prefetched bool              // every non-image stream was fetched once
 }
@@ -33,8 +32,8 @@ type pdfFile struct {
 // page is one page of the document: its object, its resources and its content.
 type page struct {
 	ref       string
-	dict      map[string]any
-	resources map[string]any
+	dict      pdfDict
+	resources pdfDict
 }
 
 // readCopy reads the PDF from a copy without object streams, which the patch is applied to:
@@ -45,86 +44,74 @@ func readCopy(qpdf, path, copyPath string) (*pdfFile, error) {
 	output, err := exec.Command(qpdf, "--object-streams=disable", path, copyPath).CombinedOutput()
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 3) {
-		os.Remove(copyPath)
+		_ = os.Remove(copyPath)
 		return nil, fmt.Errorf("qpdf --object-streams=disable %s: %w: %s", path, err, bytes.TrimSpace(output))
 	}
 	file, err := readPDF(qpdf, copyPath)
 	if err != nil {
-		os.Remove(copyPath)
+		_ = os.Remove(copyPath)
 	}
 	return file, err
 }
 
 // readPDF reads the PDF through qpdf's JSON.
 func readPDF(qpdf, path string) (*pdfFile, error) {
-	output, err := exec.Command(qpdf, "--json=2", "--json-key=qpdf", "--json-stream-data=none", path).Output()
-	var exit *exec.ExitError
-	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 3) {
-		return nil, fmt.Errorf("qpdf --json %s: %w", path, err)
+	header, objects, err := readQPDF(qpdf, path, false)
+	if err != nil {
+		return nil, err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(output))
-	decoder.UseNumber()
-	var parsed struct {
-		Qpdf []json.RawMessage `json:"qpdf"`
-	}
-	if err := decoder.Decode(&parsed); err != nil || len(parsed.Qpdf) < 2 {
-		return nil, fmt.Errorf("qpdf --json %s: unreadable output", path)
-	}
-	var header struct {
-		MaxObjectID int `json:"maxobjectid"`
-	}
-	file := &pdfFile{qpdf: qpdf, path: path, patch: map[string]any{}}
-	inner := json.NewDecoder(bytes.NewReader(parsed.Qpdf[1]))
-	inner.UseNumber()
-	if json.Unmarshal(parsed.Qpdf[0], &header) != nil || inner.Decode(&file.objects) != nil {
-		return nil, fmt.Errorf("qpdf --json %s: unreadable objects", path)
-	}
-	file.maxID = header.MaxObjectID
-	return file, nil
+	return &pdfFile{qpdf: qpdf, path: path, objects: objects, maxID: header.MaxID, patch: qpdfObjects{}}, nil
 }
 
 func objectKey(ref string) string { return "obj:" + ref }
 
-// entry is an object's JSON entry, the patched one when there is one.
-func (f *pdfFile) entry(ref string) map[string]any {
-	if patched, ok := f.patch[objectKey(ref)].(map[string]any); ok {
-		return patched
-	}
-	entry, _ := f.objects[objectKey(ref)].(map[string]any)
-	return entry
+// entry returns an owned snapshot, preferring the patched object.
+func (f *pdfFile) entry(ref string) qpdfObject {
+	return f.lookup(ref).clone()
 }
 
-// isRef reports whether a value is an indirect reference.
-func isRef(value any) bool {
-	text, ok := value.(string)
-	return ok && strings.HasSuffix(text, " R") && !strings.HasPrefix(text, "/") && !strings.Contains(text, ":")
+func (f *pdfFile) lookup(ref string) qpdfObject {
+	key := objectKey(ref)
+	if patched, ok := f.patch[key]; ok {
+		return patched
+	}
+	return f.objects[key]
+}
+
+// isRef reports whether the qpdf spelling is an indirect reference.
+func isRef(text string) bool {
+	return strings.HasSuffix(text, " R") && !strings.HasPrefix(text, "/") && !strings.Contains(text, ":")
 }
 
 // resolve follows a reference to its value (a stream's dictionary for a stream).
-func (f *pdfFile) resolve(value any) any {
+func (f *pdfFile) resolve(value pdfValue) pdfValue {
 	for range 32 {
-		ref, ok := value.(string)
-		if !ok || !isRef(ref) {
-			return value
+		ref := textOf(value)
+		if !isRef(ref) {
+			return clonePDFValue(value)
 		}
-		entry := f.entry(ref)
-		if stream, isStream := entry["stream"].(map[string]any); isStream {
-			return stream["dict"]
+		entry := f.lookup(ref)
+		if entry.stream != nil {
+			return clonePDFDict(entry.stream.Dict)
 		}
-		value = entry["value"]
+		value = entry.value
 	}
 	return nil
 }
 
 // dict resolves a value to a dictionary (nil when it is none).
-func (f *pdfFile) dict(value any) map[string]any {
-	resolved, _ := f.resolve(value).(map[string]any)
+func (f *pdfFile) dict(value pdfValue) pdfDict {
+	resolved, _ := f.resolve(value).(pdfDict)
 	return resolved
 }
 
+func (f *pdfFile) refDict(ref string) pdfDict {
+	return f.dict(pdfStringValue(ref))
+}
+
 // array resolves a value to an array.
-func (f *pdfFile) array(value any) []any {
-	resolved, _ := f.resolve(value).([]any)
+func (f *pdfFile) array(value pdfValue) pdfArray {
+	resolved, _ := f.resolve(value).(pdfArray)
 	return resolved
 }
 
@@ -135,24 +122,21 @@ func (f *pdfFile) array(value any) []any {
 // whole PDF for each read (papers2 0351: 2250 runs, 270 s). An image is read alone and never
 // kept: papers4 0950's image data must not stay in memory (a11y-108).
 func (f *pdfFile) streamData(ref string) ([]byte, error) {
-	if patched, ok := f.patch[objectKey(ref)].(map[string]any); ok {
-		stream, _ := patched["stream"].(map[string]any)
-		encoded, _ := stream["data"].(string)
-		return base64.StdEncoding.DecodeString(encoded)
+	if patched, ok := f.patch[objectKey(ref)]; ok {
+		return base64.StdEncoding.DecodeString(patched.stream.encodedData())
 	}
 	if data, ok := f.cache[objectKey(ref)]; ok {
-		return data, nil
+		return slices.Clone(data), nil
 	}
-	if stream, ok := f.entry(ref)["stream"].(map[string]any); ok && stream["data"] != nil {
-		encoded, _ := stream["data"].(string)
-		return base64.StdEncoding.DecodeString(encoded)
+	if stream := f.entry(ref).stream; stream != nil && stream.Data != nil {
+		return base64.StdEncoding.DecodeString(*stream.Data)
 	}
 	if !f.prefetched {
 		f.prefetched = true
 		// A failed prefetch leaves the requested stream to be read alone below.
 		_ = f.prefetchStreams()
 		if data, ok := f.cache[objectKey(ref)]; ok {
-			return data, nil
+			return slices.Clone(data), nil
 		}
 	}
 	return f.readStream(ref)
@@ -164,17 +148,15 @@ func (f *pdfFile) readStream(ref string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	entry, _ := objects[objectKey(ref)].(map[string]any)
-	stream, ok := entry["stream"].(map[string]any)
-	if !ok || stream["data"] == nil {
+	stream := objects[objectKey(ref)].stream
+	if stream == nil || stream.Data == nil {
 		return nil, fmt.Errorf("%s is not a stream", ref)
 	}
-	encoded, _ := stream["data"].(string)
-	data, err := base64.StdEncoding.DecodeString(encoded)
+	data, err := base64.StdEncoding.DecodeString(*stream.Data)
 	if err != nil {
 		return nil, err
 	}
-	if f.dict(ref)["/Subtype"] != "/Image" {
+	if f.refDict(ref).text("/Subtype") != "/Image" {
 		f.store(ref, data)
 	}
 	return data, nil
@@ -192,13 +174,7 @@ func (f *pdfFile) prefetchStreams() error {
 		if _, patched := f.patch[key]; patched {
 			continue
 		}
-		entry, _ := value.(map[string]any)
-		stream, ok := entry["stream"].(map[string]any)
-		if !ok {
-			continue
-		}
-		dict, _ := stream["dict"].(map[string]any)
-		if dict["/Subtype"] != "/Image" {
+		if value.stream != nil && value.stream.Dict.text("/Subtype") != "/Image" {
 			keys = append(keys, key)
 		}
 	}
@@ -210,13 +186,11 @@ func (f *pdfFile) prefetchStreams() error {
 			return err
 		}
 		for _, key := range keys[start:end] {
-			entry, _ := objects[key].(map[string]any)
-			stream, _ := entry["stream"].(map[string]any)
-			encoded, ok := stream["data"].(string)
-			if !ok {
+			stream := objects[key].stream
+			if stream == nil || stream.Data == nil {
 				continue
 			}
-			data, err := base64.StdEncoding.DecodeString(encoded)
+			data, err := base64.StdEncoding.DecodeString(*stream.Data)
 			if err != nil {
 				return fmt.Errorf("%s: %w", key, err)
 			}
@@ -231,19 +205,19 @@ func (f *pdfFile) store(ref string, data []byte) {
 	if f.cache == nil {
 		f.cache = map[string][]byte{}
 	}
-	f.cache[objectKey(ref)] = data
+	f.cache[objectKey(ref)] = slices.Clone(data)
 }
 
 // add creates an object and returns its reference.
-func (f *pdfFile) add(value any) string {
+func (f *pdfFile) add(value pdfValue) string {
 	f.maxID++
 	ref := strconv.Itoa(f.maxID) + " 0 R"
-	f.patch[objectKey(ref)] = map[string]any{"value": value}
+	f.set(ref, value)
 	return ref
 }
 
 // addStream creates a stream object.
-func (f *pdfFile) addStream(dict map[string]any, data []byte) string {
+func (f *pdfFile) addStream(dict pdfDict, data []byte) string {
 	f.maxID++
 	ref := strconv.Itoa(f.maxID) + " 0 R"
 	f.setStream(ref, dict, data)
@@ -251,35 +225,33 @@ func (f *pdfFile) addStream(dict map[string]any, data []byte) string {
 }
 
 // set replaces an object's value.
-func (f *pdfFile) set(ref string, value any) {
-	f.patch[objectKey(ref)] = map[string]any{"value": value}
+func (f *pdfFile) set(ref string, value pdfValue) {
+	f.patch[objectKey(ref)] = qpdfObject{value: clonePDFValue(value)}
 }
 
 // setStream replaces a stream; its data is given unfiltered and qpdf compresses it.
-func (f *pdfFile) setStream(ref string, dict map[string]any, data []byte) {
-	clean := map[string]any{}
-	for key, value := range dict {
-		if key != "/Filter" && key != "/DecodeParms" && key != "/Length" {
-			clean[key] = value
-		}
+func (f *pdfFile) setStream(ref string, dict pdfDict, data []byte) {
+	clean := clonePDFDict(dict)
+	if clean == nil {
+		clean = pdfDict{}
 	}
-	f.patch[objectKey(ref)] = map[string]any{"stream": map[string]any{"dict": clean,
-		"data": base64.StdEncoding.EncodeToString(data)}}
+	delete(clean, "/Filter")
+	delete(clean, "/DecodeParms")
+	delete(clean, "/Length")
+	encoded := base64.StdEncoding.EncodeToString(data)
+	f.patch[objectKey(ref)] = qpdfObject{stream: &qpdfStream{Dict: clean, Data: &encoded}}
 }
 
 // root is the document catalog's reference.
 func (f *pdfFile) root() string {
-	trailer, _ := f.objects["trailer"].(map[string]any)
-	value, _ := trailer["value"].(map[string]any)
-	ref, _ := value["/Root"].(string)
-	return ref
+	return f.objects["trailer"].dictionary().text("/Root")
 }
 
 // pages lists the pages in order with their inherited resources.
 func (f *pdfFile) pages() []page {
 	var pages []page
-	var walk func(node any, resources map[string]any, depth int)
-	walk = func(node any, resources map[string]any, depth int) {
+	var walk func(node pdfValue, resources pdfDict, depth int)
+	walk = func(node pdfValue, resources pdfDict, depth int) {
 		dict := f.dict(node)
 		if dict == nil || depth > 64 {
 			return
@@ -287,8 +259,8 @@ func (f *pdfFile) pages() []page {
 		if own := f.dict(dict["/Resources"]); own != nil {
 			resources = own
 		}
-		if dict["/Type"] == "/Page" {
-			ref, _ := node.(string)
+		if dict.text("/Type") == "/Page" {
+			ref := textOf(node)
 			pages = append(pages, page{ref: ref, dict: dict, resources: resources})
 			return
 		}
@@ -296,20 +268,20 @@ func (f *pdfFile) pages() []page {
 			walk(kid, resources, depth+1)
 		}
 	}
-	walk(f.dict(f.root())["/Pages"], nil, 0)
+	walk(f.refDict(f.root())["/Pages"], nil, 0)
 	return pages
 }
 
 // contentData is a page's content, its streams joined.
 func (f *pdfFile) contentData(p page) ([]byte, error) {
 	contents := p.dict["/Contents"]
-	refs := []any{contents}
-	if list, ok := f.resolve(contents).([]any); ok {
+	refs := pdfArray{contents}
+	if list, ok := f.resolve(contents).(pdfArray); ok {
 		refs = list
 	}
 	var data []byte
 	for _, ref := range refs {
-		text, _ := ref.(string)
+		text := textOf(ref)
 		part, err := f.streamData(text)
 		if err != nil {
 			return nil, err
@@ -336,7 +308,7 @@ func (f *pdfFile) patchJSON() ([]byte, error) {
 	var out bytes.Buffer
 	out.WriteString(`{"qpdf":[{"jsonversion":2,"pushedinheritedpageresources":false,"calledgetallpages":false},{`)
 	for index, key := range keys {
-		value, err := json.Marshal(f.patch[key])
+		value, err := f.patch[key].MarshalJSON()
 		if err != nil {
 			return nil, err
 		}
@@ -351,8 +323,7 @@ func (f *pdfFile) patchJSON() ([]byte, error) {
 
 // patchRank orders the patch: 0 for a page, 1 for any other object.
 func (f *pdfFile) patchRank(key string) int {
-	entry, _ := f.patch[key].(map[string]any)
-	if value, _ := entry["value"].(map[string]any); value["/Type"] == "/Page" {
+	if f.patch[key].dictionary().text("/Type") == "/Page" {
 		return 0
 	}
 	return 1
@@ -360,7 +331,8 @@ func (f *pdfFile) patchRank(key string) int {
 
 // objectNumber is the number of an "obj:N 0 R" key.
 func objectNumber(key string) int {
-	number, _ := strconv.Atoi(strings.Fields(strings.TrimPrefix(key, "obj:"))[0])
+	text, _, _ := strings.Cut(strings.TrimPrefix(key, "obj:"), " ")
+	number, _ := strconv.Atoi(text)
 	return number
 }
 
@@ -372,7 +344,7 @@ func (f *pdfFile) write(output, scratch string) (string, error) {
 		return "", fmt.Errorf("patch: %w", err)
 	}
 	patchFile := scratch + ".patch.json"
-	defer os.Remove(patchFile)
+	defer func() { _ = os.Remove(patchFile) }()
 	if err = os.WriteFile(patchFile, data, 0o644); err != nil {
 		return "", fmt.Errorf("write %s: %w", patchFile, err)
 	}

@@ -86,4 +86,10 @@
 % A row ended by \\ before its last column; longtable ends rows with its own macro.
 \AddToHook{cmd/@xtabularcr/before}[relatex-kernel-table]{\directlua{ltd.tables.modern.core_row_end()}}
 \AddToHook{cmd/LT@tabularcr/before}[relatex-kernel-table]{\directlua{ltd.tables.modern.core_row_end()}}
+% AASTeX 5's deluxetable ends its rows with its own \@ptabularcr; its head opens with an empty spacer row (\hline\hline\relax\\[-1.7ex]),
+% which holds one cell (papers5/1245); a row ending in an empty cell has no cell open at its \\, and wraps by itself.
+\AddToHook{cmd/@ptabularcr/before}[relatex-kernel-table]{\directlua{ltd.tables.modern.core_row_end_in_cell()}}
+% A longtable chunk (\endhead, \endfirsthead, \endfoot, \endlastfoot, \kill) ends the row it left open: the cell it began
+% holds nothing (aastex deluxetable, emulateapj: \kill and \endfoot after a begun cell, papers2/0352).
+\AddToHook{cmd/LT@echunk/before}[relatex-kernel-table]{\directlua{ltd.tables.modern.core_row_end()}}
 \endinput

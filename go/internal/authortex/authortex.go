@@ -10,9 +10,21 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
+
+const rubySpace = " \t\n\v\f\r\x00"
+
+// Macro is one kept author math macro (math_macros in document.json).
+type Macro struct {
+	Parameters int
+	Body       string
+	Paired     *Paired
+}
+
+// Paired describes a mathtools paired-delimiter declaration on a kept macro.
+type Paired struct {
+	Before, Open, Close, After, Inner string
+}
 
 var labelCommand = regexp.MustCompile(`\\label[ \t\n\v\f\r]*\{[^{}]*\}`)
 
@@ -21,7 +33,20 @@ var labelCommand = regexp.MustCompile(`\\label[ \t\n\v\f\r]*\{[^{}]*\}`)
 // Markdown.
 func Shipped(text string) string {
 	text = withoutComments(strings.ReplaceAll(text, "\r", ""))
-	return rec.Strip(labelCommand.ReplaceAllString(rec.WithoutBlankLines(text), ""))
+	return strings.Trim(labelCommand.ReplaceAllString(withoutBlankLines(text), ""), rubySpace)
+}
+
+func withoutBlankLines(text string) string {
+	lines := strings.SplitAfter(text, "\n")
+	var builder strings.Builder
+	builder.Grow(len(text))
+	for i, line := range lines {
+		if i > 0 && strings.Trim(line, " \t") == "\n" {
+			continue
+		}
+		builder.WriteString(line)
+	}
+	return builder.String()
 }
 
 // withoutComments: a % starts a comment unless an odd number of backslashes escapes it: \% is
@@ -43,7 +68,7 @@ func withoutComments(text string) string {
 }
 
 func commentIndex(line string) int {
-	for index := 0; index < len(line); index++ {
+	for index := range len(line) {
 		if line[index] != '%' {
 			continue
 		}
@@ -58,10 +83,8 @@ func commentIndex(line string) int {
 	return -1
 }
 
-// Block is MathMacros.block: the definitions shipped with Markdown, read by Pandoc, MathJax
-// and KaTeX. A macro may redefine a standard command (\vec): \providecommand then
-// \renewcommand works either way.
-func Block(kept rec.Map) string {
+// BlockMacros formats typed kept author macros as a TeX definition block for Markdown readers.
+func BlockMacros(kept map[string]Macro) string {
 	names := make([]string, 0, len(kept))
 	for name := range kept {
 		names = append(names, name)
@@ -69,21 +92,26 @@ func Block(kept rec.Map) string {
 	sort.Strings(names)
 	lines := make([]string, len(names))
 	for index, name := range names {
-		macro := rec.AsMap(kept[name])
-		parameters := rec.FetchInt(macro, "parameters")
+		macro := kept[name]
 		count := ""
-		if parameters > 0 {
-			count = fmt.Sprintf("[%d]", parameters)
+		if macro.Parameters > 0 {
+			count = fmt.Sprintf("[%d]", macro.Parameters)
 		}
-		lines[index] = "\\providecommand{\\" + name + "}{}\\renewcommand{\\" + name + "}" + count + "{" + rec.FetchString(macro, "body") + "}"
+		lines[index] = "\\providecommand{\\" + name + "}{}\\renewcommand{\\" + name + "}" + count + "{" + macro.Body + "}"
 	}
 	return strings.Join(lines, "\n")
 }
 
-// PairedVariant reports whether the text uses a kept paired delimiter (decision 114) starred or
-// sized, \abs*{x} or \abs[\big]{x}.
-func PairedVariant(text string, kept rec.Map) bool {
-	decls := pairedDeclarations(kept)
+// Block is MathMacros.block: the definitions shipped with Markdown, read by Pandoc, MathJax
+// and KaTeX. A macro may redefine a standard command (\vec): \providecommand then
+// \renewcommand works either way.
+func Block(kept map[string]any) string {
+	return BlockMacros(decodeMacros(kept))
+}
+
+// PairedVariantMacros reports whether text uses any paired delimiter in kept starred or sized.
+func PairedVariantMacros(text string, kept map[string]Macro) bool {
+	decls := pairedDeclsFromMacros(kept)
 	if len(decls) == 0 {
 		return false
 	}
@@ -109,6 +137,12 @@ func PairedVariant(text string, kept rec.Map) bool {
 	return false
 }
 
+// PairedVariant reports whether the text uses a kept paired delimiter (decision 114) starred or
+// sized, \abs*{x} or \abs[\big]{x}.
+func PairedVariant(text string, kept map[string]any) bool {
+	return PairedVariantMacros(text, decodeMacros(kept))
+}
+
 const maxPairedDepth = 16
 
 type pairedDeclaration struct {
@@ -123,45 +157,70 @@ var sizeDelimiters = map[string][2]string{
 	`\Bigg`: {`\Biggl`, `\Biggr`},
 }
 
-// ExpandPairedVariants expands starred and sized uses of kept paired delimiters (\abs*{x},
-// \abs[\big]{x}) to plain TeX delimiters (\left\lvert x\right\rvert, \bigl\lvert x\bigr\rvert)
-// that Markdown's Pandoc, MathJax and KaTeX readers accept. Plain uses stay unexpanded. ok is false
-// when an expansion is not sound (non-standard sizes, sized null delimiters, or malformed calls), so
-// the caller keeps its rendered fallback.
-func ExpandPairedVariants(text string, kept rec.Map) (string, bool) {
-	decls := pairedDeclarations(kept)
+// ExpandPairedVariantMacros expands starred and sized uses of typed kept paired delimiters.
+func ExpandPairedVariantMacros(text string, kept map[string]Macro) (string, bool) {
+	decls := pairedDeclsFromMacros(kept)
 	if len(decls) == 0 {
 		return text, true
 	}
 	return expandPaired(text, decls, 0)
 }
 
-func pairedDeclarations(kept rec.Map) map[string]pairedDeclaration {
-	decls := map[string]pairedDeclaration{}
+// ExpandPairedVariants expands starred and sized uses of kept paired delimiters (\abs*{x},
+// \abs[\big]{x}) to plain TeX delimiters (\left\lvert x\right\rvert, \bigl\lvert x\bigr\rvert)
+// that Markdown's Pandoc, MathJax and KaTeX readers accept. Plain uses stay unexpanded. ok is false
+// when an expansion is not sound (non-standard sizes, sized null delimiters, or malformed calls), so
+// the caller keeps its rendered fallback.
+func ExpandPairedVariants(text string, kept map[string]any) (string, bool) {
+	return ExpandPairedVariantMacros(text, decodeMacros(kept))
+}
+
+func decodeMacros(kept map[string]any) map[string]Macro {
+	out := make(map[string]Macro, len(kept))
 	for name, value := range kept {
-		macro, _ := value.(rec.Map)
-		paired, ok := macro["paired"].(rec.Map)
-		if !ok {
+		raw, _ := value.(map[string]any)
+		m := Macro{
+			Parameters: intField(raw, "parameters"),
+			Body:       stringField(raw, "body"),
+		}
+		if paired, ok := raw["paired"].(map[string]any); ok {
+			m.Paired = &Paired{
+				Before: stringField(paired, "before"),
+				Open:   stringField(paired, "open"),
+				Close:  stringField(paired, "close"),
+				After:  stringField(paired, "after"),
+				Inner:  stringField(paired, "inner"),
+			}
+		}
+		out[name] = m
+	}
+	return out
+}
+
+func pairedDeclsFromMacros(kept map[string]Macro) map[string]pairedDeclaration {
+	decls := map[string]pairedDeclaration{}
+	for name, macro := range kept {
+		if macro.Paired == nil {
 			continue
 		}
 		decls[name] = pairedDeclaration{
-			parameters: intField(macro, "parameters"),
-			before:     stringField(paired, "before"),
-			open:       stringField(paired, "open"),
-			close:      stringField(paired, "close"),
-			after:      stringField(paired, "after"),
-			inner:      stringField(paired, "inner"),
+			parameters: macro.Parameters,
+			before:     macro.Paired.Before,
+			open:       macro.Paired.Open,
+			close:      macro.Paired.Close,
+			after:      macro.Paired.After,
+			inner:      macro.Paired.Inner,
 		}
 	}
 	return decls
 }
 
-func stringField(m rec.Map, key string) string {
+func stringField(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return v
 }
 
-func intField(m rec.Map, key string) int {
+func intField(m map[string]any, key string) int {
 	switch v := m[key].(type) {
 	case int64:
 		return int(v)
@@ -280,7 +339,7 @@ func findBracketClose(text string, start int) (int, bool) {
 func readMacroArgs(text string, start, count int) ([]string, int, bool) {
 	args := make([]string, count)
 	pos := start
-	for i := 0; i < count; i++ {
+	for i := range count {
 		arg, nextPos, ok := readOneArg(text, skipSpaces(text, pos))
 		if !ok {
 			return nil, 0, false

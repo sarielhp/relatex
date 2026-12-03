@@ -1,21 +1,17 @@
 package browser
 
-import (
-	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
-)
+import "testing"
 
 // The page's print-page markers (plan accessibility A8) are checked on their own: empty spans in
 // the main text, out of the flow, a pixel at most, named "Page " and a label, with ids of their own.
 func TestPageBreakMarkersAreChecked(t *testing.T) {
-	good := func() rec.Map {
-		return rec.Map{"id": "page-7", "label": "Page 7", "empty": true, "main": true, "flow": true, "size": 1.0}
+	good := func() map[string]any {
+		return map[string]any{"id": "page-7", "label": "Page 7", "empty": true, "main": true, "flow": true, "size": 1.0}
 	}
-	if failed := failsWith(func() { verifyPageBreaks(rec.Map{"pageBreaks": []any{good()}}, []string{"main"}) }); failed {
+	if failed := failsWith(func() { verifyPageBreaks(readDOM(map[string]any{"pageBreaks": []any{good()}}), []string{"main"}) }); failed {
 		t.Fatalf("a good marker fails")
 	}
-	for name, change := range map[string]rec.Map{
+	for name, change := range map[string]map[string]any{
 		"text":      {"empty": false},
 		"outside":   {"main": false},
 		"in flow":   {"flow": false},
@@ -25,21 +21,19 @@ func TestPageBreakMarkersAreChecked(t *testing.T) {
 		"other id":  {"id": "n-1"},
 		"no prefix": {"label": "7"},
 	} {
-		if !failsWith(func() { verifyPageBreaks(rec.Map{"pageBreaks": []any{rec.Merge(good(), change)}}, []string{"main"}) }) {
+		if !failsWith(func() {
+			verifyPageBreaks(readDOM(map[string]any{"pageBreaks": []any{mergeMaps(good(), change)}}), []string{"main"})
+		}) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if !failsWith(func() { verifyPageBreaks(rec.Map{"pageBreaks": []any{good(), good()}}, nil) }) {
+	if !failsWith(func() { verifyPageBreaks(readDOM(map[string]any{"pageBreaks": []any{good(), good()}}), nil) }) {
 		t.Errorf("a duplicated marker is accepted")
 	}
 }
 
 func failsWith(run func()) (failed bool) {
-	defer func() {
-		if recover() != nil {
-			failed = true
-		}
-	}()
+	defer func() { failed = recover() != nil }()
 	run()
 	return false
 }

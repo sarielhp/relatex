@@ -1,0 +1,14 @@
+The 14 bare CFF programs in this directory are URW's base 35 fonts (Nimbus Sans, Nimbus Roman,
+Nimbus Mono PS, Standard Symbols PS, Dingbats as D050000L) as the pinned MuPDF 1.28.2 (mutool,
+~/.local/relatex/tools/bin) draws a standard font that a PDF does not embed. They were carved out
+of that binary by tools/extract_mupdf_base14, so a tagged PDF that embeds one is rasterised by
+MuPDF exactly as the ordinary PDF was, glyph for glyph.
+
+Copyright 2015 URW Software; 2013, 2014 (URW)++ Design & Development.
+License: GNU Affero General Public License version 3 with this font exception:
+
+  As a special exception, permission is granted to include these font programs in a Postscript
+  or PDF file that consists of a document that contains text to be displayed or printed using
+  this font, regardless of the conditions or license applying to the document itself.
+
+Source: https://github.com/ArtifexSoftware/urw-base35-fonts

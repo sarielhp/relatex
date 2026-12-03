@@ -26,16 +26,15 @@ links to where it is described.
 
 ## SyncTeX and building
 
-- **Word-level SyncTeX**: a click lands on the word, not just the line ([word-level SyncTeX and rlx](rlx.md)).
+- **Word-level SyncTeX**: a click can land on the word when the viewer passes the column and the source range is known ([word-level SyncTeX and rlx](rlx.md)).
 - **`rlx`** builds the PDF and its SyncTeX file like `latexmk` ([rlx](rlx.md#rlx)).
 - `relatex synctex` gives a PDF another tool built the word-level file; `relatex sync` answers the lookups
   from the command line ([rlx](rlx.md)).
-- `relatex demo-sync` writes a page with the paper beside its LaTeX source, a click on a word finding the other ([the demo](https://sarielhp.github.io/relatex/demo/sync/), made from the author's own paper).
+- `relatex demo-sync` writes a page with the paper beside its LaTeX source, a click on a word finding the other ([the demo](https://sarielhp.github.io/relatex/demo/sync/)).
 - Sources written for pdfLaTeX or XeLaTeX build under LuaLaTeX, with fallbacks for what does not
   ([pdfLaTeX and XeLaTeX sources](engines.md)).
-- TeX runs in a sandbox without network (bubblewrap on Linux) ([troubleshooting](troubleshooting.md)).
-- A second conversion reuses the stages whose inputs did not change, so an unchanged paper converts again in
-  seconds ([converting](converting.md)); `relatex replay` continues an earlier attempt.
+- On Linux, TeX runs in a bubblewrap sandbox without network ([troubleshooting](troubleshooting.md)).
+- A second conversion reuses the stages whose inputs did not change, so an unchanged paper can skip those stages ([converting](converting.md)); `relatex replay` continues an earlier attempt.
 
 ## Diagnosing
 
@@ -51,4 +50,5 @@ links to where it is described.
 - `relatex bibclean` cleans `.bib` files for Typst's bibliography engine ([Markdown and Typst](markdown-typst.md)).
 - Shell completion (`relatex completion`) and a manual page (`relatex manpage`).
 - `try_arxiv` downloads arXiv papers and converts them, to try reLaTeX on real sources ([README](../../README.md#try-it-on-arxiv-papers)).
-- Linux is the supported platform; Windows and macOS builds exist ([Windows](windows.md)).
+- Conversion runs on Linux and [Windows](windows.md). On macOS, use a Linux virtual machine
+  ([installation](install.md#macos)).

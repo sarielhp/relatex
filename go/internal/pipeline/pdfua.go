@@ -11,7 +11,6 @@ import (
 	"github.com/sarielhp/relatex/internal/glyphowner"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/pdfua"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
@@ -20,7 +19,7 @@ import (
 // Its findings join the conversion's diagnostics (also when the result comes from the stage cache);
 // a tagging that fails is a diagnostic, never a failed conversion. The results keep the order of the
 // selected formats.
-func (c *conversion) exportTagged(writer *exportwriter.Writer, payload rec.Map, root string, results ojson.Object) ojson.Object {
+func (c *conversion) exportTagged(writer *exportwriter.Writer, payload map[string]any, root string, results ojson.Object) ojson.Object {
 	if !slices.Contains(c.options.Formats, "pdf-ua") {
 		return results
 	}
@@ -34,7 +33,7 @@ func (c *conversion) exportTagged(writer *exportwriter.Writer, payload rec.Map, 
 		}
 		c.diagnostics.Add(found.Code, found.Message, magnitude)
 	}
-	if status := rec.ToS(tagged.Get("status")); status != "conforming" {
+	if status := toS(tagged.Get("status")); status != "conforming" {
 		fmt.Fprintf(os.Stderr, "Tagged PDF: %s (see pdf-ua/export.json)\n", status)
 	}
 	ordered := ojson.Object{}
@@ -61,7 +60,7 @@ func (c *conversion) taggedInputs() ojson.Object {
 // taggedConfiguration names the programs the tagged PDF and its checks run, and the glyph spellings
 // route 2 reads.
 func (c *conversion) taggedConfiguration() ojson.Object {
-	glyphs := filepath.Join("tex", "relatex-symbol-glyphs.txt")
+	glyphs := filepath.Join("tex", "relatex-glyph-names.tsv")
 	return ojson.Object{{"toolchain", texsandbox.Current(c.options.Engine).Fingerprint()}, {"qpdf", c.helper("qpdf")},
 		{"verapdf", c.helper("verapdf")}, {"mutool", c.helper("mutool")},
 		{"files", ojson.Object{{glyphs, fileDigestOrNil(filepath.Join(c.options.Root, glyphs))}}}}

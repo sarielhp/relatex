@@ -3,28 +3,28 @@ package browser
 import (
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // Text in an ink the author hid is marked aria-hidden as the HTML writer marks it: not a rule,
 // not text on an author's fill, not text in a shown ink.
 func TestHiddenMarksFollowTheWriter(t *testing.T) {
-	fill := rec.Map{"type": "rule", "color": "#ffffff", "width_sp": int64(6_553_600), "height_sp": int64(655_360),
+	fill := map[string]any{"type": "rule", "color": "#ffffff", "width_sp": int64(6_553_600), "height_sp": int64(655_360),
 		"depth_sp": int64(0), "margin_left_sp": int64(0), "margin_right_sp": int64(-6_553_600)}
 	content := []any{
-		rec.Map{"type": "text", "text": "hidden", "color": "#ffffff"},
-		rec.Map{"type": "text", "text": "shown", "color": "#ff0000"},
-		rec.Map{"type": "rule", "color": "#ffffff", "width_sp": int64(65_536), "height_sp": int64(0), "depth_sp": int64(0)},
+		map[string]any{"type": "text", "text": "hidden", "color": "#ffffff"},
+		map[string]any{"type": "text", "text": "shown", "color": "#ff0000"},
+		map[string]any{"type": "rule", "color": "#ffffff", "width_sp": int64(65_536), "height_sp": int64(0), "depth_sp": int64(0)},
 		fill,
-		rec.Map{"type": "text", "text": "on fill", "color": "#ffffff"},
+		map[string]any{"type": "text", "text": "on fill", "color": "#ffffff"},
 	}
 	marked := hiddenMarks(content, map[string]bool{"#ffffff": true}, nil)
 	for index, want := range []bool{true, false, false, false, false} {
-		if got := rec.AsMap(marked[index])["aria_hidden"] == "true"; got != want {
+		if got := asMap(marked[index])["aria_hidden"] == "true"; got != want {
 			t.Errorf("span %d: aria_hidden %v, want %v", index, got, want)
 		}
 	}
-	if _, changed := rec.AsMap(content[0])["aria_hidden"]; changed {
+	if _, changed := asMap(content[0])["aria_hidden"]; changed {
 		t.Error("the document's span was changed")
 	}
 }
@@ -33,26 +33,28 @@ func TestHiddenMarksFollowTheWriter(t *testing.T) {
 // span's lang or with another one, reading hidden text aloud, or hiding shown text, is a changed
 // block.
 func TestBlocksCompareLanguageAndHiddenText(t *testing.T) {
-	span := rec.Map{"type": "text", "text": "English", "lang": "en"}
-	hidden := rec.Map{"type": "text", "text": "hidden", "color": "#ffffff"}
-	blocks := []rec.Map{{"id": "n-0", "type": "paragraph", "content": hiddenMarks([]any{span, hidden}, map[string]bool{"#ffffff": true}, nil)}}
-	page := func(spans ...rec.Map) rec.Map {
+	span := map[string]any{"type": "text", "text": "English", "lang": "en"}
+	hidden := map[string]any{"type": "text", "text": "hidden", "color": "#ffffff"}
+	blocks := []projectedNode{readNode(map[string]any{"id": "n-0", "type": "paragraph", "content": hiddenMarks([]any{span, hidden}, map[string]bool{"#ffffff": true}, nil)}, "content")}
+	page := func(spans ...map[string]any) map[string]any {
 		content := []any{}
 		for _, item := range spans {
 			content = append(content, item)
 		}
-		return rec.Map{"blocks": []any{rec.Map{"id": "n-0", "type": "paragraph", "content": content}},
+		return map[string]any{"blocks": []any{map[string]any{"id": "n-0", "type": "paragraph", "content": content}},
 			"structures": []any{}, "math": []any{}}
 	}
-	marked := rec.Merge(hidden, rec.Map{"aria_hidden": "true"})
-	verifyBlocksAndMath(page(span, marked), nil, blocks, nil, rec.Map{}, nil, 0)
-	for name, inventory := range map[string]rec.Map{
-		"no lang":      page(rec.Map{"type": "text", "text": "English"}, marked),
-		"other lang":   page(rec.Merge(span, rec.Map{"lang": "de"}), marked),
+	marked := mergeMaps(hidden, map[string]any{"aria_hidden": "true"})
+	verifyBlocksAndMath("../../..", readDOM(page(span, marked)), nil, blocks, nil, map[string]any{}, nil, 0)
+	for name, inventory := range map[string]map[string]any{
+		"no lang":      page(map[string]any{"type": "text", "text": "English"}, marked),
+		"other lang":   page(mergeMaps(span, map[string]any{"lang": "de"}), marked),
 		"read aloud":   page(span, hidden),
-		"hidden shown": page(rec.Merge(span, rec.Map{"aria_hidden": "true"}), marked),
+		"hidden shown": page(mergeMaps(span, map[string]any{"aria_hidden": "true"}), marked),
 	} {
-		if message := failure(func() { verifyBlocksAndMath(inventory, nil, blocks, nil, rec.Map{}, nil, 0) }); message != "Browser changed paper blocks" {
+		if message := failure(func() {
+			verifyBlocksAndMath("../../..", readDOM(inventory), nil, blocks, nil, map[string]any{}, nil, 0)
+		}); message != "Browser changed paper blocks" {
 			t.Errorf("%s: %q", name, message)
 		}
 	}
@@ -62,7 +64,7 @@ func TestBlocksCompareLanguageAndHiddenText(t *testing.T) {
 func failure(run func()) (message string) {
 	var err error
 	func() {
-		defer rec.Recover(&err)
+		defer stagefail.Recover(&err)
 		run()
 	}()
 	if err != nil {

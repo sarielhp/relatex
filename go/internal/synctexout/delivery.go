@@ -7,9 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/bundle"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/sourcemap"
 )
 
 // generatedSources is SynctexDelivery::GENERATED: build products a SyncTeX file may name.
@@ -36,15 +37,23 @@ type Sources interface {
 type Options struct {
 	PDF             string
 	SourceDirectory string
-	SourceFiles     []any
-	Layout          rec.Map
-	SourceMap       rec.Map
-	Sources         func(root string, files map[string]string) Sources
-	Directory       string
-	Mode            string
+	SourceFiles     []SourceFile
+	// Layout is nil when the conversion has none; decoded with its pages only when SourceMap has none.
+	Layout *bundle.PageGeometry
+	// SourceMap is nil when the conversion has none.
+	SourceMap *sourcemap.Map
+	Sources   func(root string, files map[string]string) Sources
+	Directory string
+	Mode      string
 	// OriginalDirectory is the author's own source directory when the input was one: the file a
 	// viewer's reverse search opens is the real source, not the packaged copy.
 	OriginalDirectory string
+}
+
+// SourceFile is one row of the archive manifest: a directory, or a file with its digest.
+type SourceFile struct {
+	Path, SHA256 string
+	Directory    bool
 }
 
 type delivery struct {
@@ -63,16 +72,14 @@ func Publish(options Options) Ordered {
 	source, err := fspath.Real(options.SourceDirectory)
 	check(err)
 	d := &delivery{pdf: pdf, source: source, original: options.OriginalDirectory, files: map[string]string{}}
-	for _, value := range options.SourceFiles {
-		row := rec.AsMap(value)
-		if truthy(rec.Fetch(row, "directory")) {
-			continue
+	for _, row := range options.SourceFiles {
+		if !row.Directory {
+			d.files[row.Path] = row.SHA256
 		}
-		d.files[rec.FetchString(row, "path")] = rec.FetchString(row, "sha256")
 	}
 	d.resolver = options.Sources(source, d.files)
 	if options.Mode != "native" && options.Mode != "word" {
-		rec.Fail("Unsupported SyncTeX delivery mode")
+		fail("Unsupported SyncTeX delivery mode")
 	}
 	d.directory, err = fspath.Real(options.Directory)
 	check(err)
@@ -84,8 +91,6 @@ func Publish(options Options) Ordered {
 	}
 	return d.write(options)
 }
-
-func truthy(value any) bool { return value != nil && value != false }
 
 func (d *delivery) write(options Options) Ordered {
 	raw := strings.TrimSuffix(d.pdf, ".pdf") + ".synctex.gz"
@@ -128,8 +133,8 @@ func (d *delivery) write(options Options) Ordered {
 }
 
 func (d *delivery) word(options Options, primary string) Ordered {
-	if options.SourceMap == nil || (options.Layout == nil && options.SourceMap["pages"] == nil) {
-		rec.Fail("Word SyncTeX requires source synchronization")
+	if options.SourceMap == nil || (options.Layout == nil && !options.SourceMap.HasPages) {
+		fail("Word SyncTeX requires source synchronization")
 	}
 	writer := newWordSynctex(options.Layout, options.SourceMap)
 	writer.inputName = d.sourceName
@@ -142,7 +147,7 @@ func (d *delivery) word(options Options, primary string) Ordered {
 func copyFile(from, to string) {
 	input, err := os.Open(from)
 	check(err)
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	output, err := os.Create(to)
 	check(err)
 	_, err = io.Copy(output, input)
@@ -152,13 +157,12 @@ func copyFile(from, to string) {
 
 // copySources copies every inventoried source under sources/, in the manifest's order, except the
 // author's own build products of the job.
-func (d *delivery) copySources(rows []any, job string) {
-	for _, value := range rows {
-		row := rec.AsMap(value)
-		if truthy(row["directory"]) {
+func (d *delivery) copySources(rows []SourceFile, job string) {
+	for _, row := range rows {
+		if row.Directory {
 			continue
 		}
-		name := rec.FetchString(row, "path")
+		name := row.Path
 		// A build product the author left beside the paper was set aside by the engine: not a source.
 		if d.resolver.AuthorBuildProduct(name, job) {
 			continue
@@ -215,7 +219,7 @@ func (d *delivery) packagedSource(tag int64, original string) string {
 		}
 	}
 	output := filepath.Dir(d.pdf)
-	if fspath.Inside(output, path) && slices.Contains(generatedSources, rec.Extname(path)) && regular(path) {
+	if fspath.Inside(output, path) && slices.Contains(generatedSources, extname(path)) && regular(path) {
 		return d.packageGenerated(tag, path)
 	}
 	d.entries = append(d.entries, externalSourceEntry(tag, original, fspath.Slash))
@@ -235,12 +239,12 @@ func (d *delivery) packageGenerated(tag int64, path string) string {
 	resolved, err := fspath.Real(path)
 	check(err)
 	if !fspath.Inside(filepath.Dir(d.pdf), resolved) {
-		rec.Fail("Generated SyncTeX source escapes the output snapshot")
+		fail("Generated SyncTeX source escapes the output snapshot")
 	}
 	info, err := os.Stat(path)
 	check(err)
 	if info.Size() > 16*1024*1024 {
-		rec.Fail("Generated SyncTeX source exceeds limit")
+		fail("Generated SyncTeX source exceeds limit")
 	}
 	hash := command.FileDigest(path)
 	relative := "sources/_generated/" + hash[:16] + "-" + filepath.Base(path)

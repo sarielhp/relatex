@@ -6,7 +6,7 @@ import (
 )
 
 // whyLuaLaTeXURL is the page that explains why relatex needs a paper that builds on LuaLaTeX.
-const whyLuaLaTeXURL = "https://github.com/sarielhp/relatex/blob/main/docs/why-lualatex.md"
+const whyLuaLaTeXURL = "https://sarielhp.github.io/relatex/why-lualatex.html"
 
 // luaLaTeXNotice is printed before the details of a failure whose cause is the paper's own
 // LaTeX build; the URL (possibly a hyperlink) follows it.

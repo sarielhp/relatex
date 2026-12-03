@@ -4,33 +4,33 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // listStyle is a list's or list item's style attribute. A list prints its markers as its items'
 // text, so it has no list style; an item whose marker a beamer theme draws (decision 127: a square,
 // a ball) has none in its text and shows it as its own list style, in the theme's colour
 // (data-marker-color, painted by itemMarkerCSS).
-func listStyle(node rec.Map) string {
-	marker, ok := node["marker"].(rec.Map)
-	if !ok {
+func listStyle(node *paperdoc.Node) string {
+	if node == nil || node.Marker == nil {
 		return ` style="list-style:none"`
 	}
-	attributes := ` style="list-style-type:` + rec.FetchString(marker, "shape") + `"`
-	if color, colored := marker["color"].(string); colored {
-		attributes += ` data-marker-color="` + color + `"`
+	attributes := ` style="list-style-type:` + node.Marker.Shape + `"`
+	if node.Marker.Color != nil {
+		attributes += ` data-marker-color="` + *node.Marker.Color + `"`
 	}
 	return attributes
 }
 
 // itemMarkerCSS paints each drawn list marker's colour: one ::marker rule per colour.
-func itemMarkerCSS(document rec.Map) string {
-	nodes, _ := document["nodes"].(rec.Map)
+func itemMarkerCSS(doc *paperdoc.Document) string {
+	if doc == nil {
+		return ""
+	}
 	colors := []string{}
-	for _, value := range nodes {
-		marker, _ := rec.AsMap(value)["marker"].(rec.Map)
-		if color, ok := marker["color"].(string); ok && !slices.Contains(colors, color) {
-			colors = append(colors, color)
+	for _, node := range doc.Nodes {
+		if node != nil && node.Marker != nil && node.Marker.Color != nil && !slices.Contains(colors, *node.Marker.Color) {
+			colors = append(colors, *node.Marker.Color)
 		}
 	}
 	slices.Sort(colors)

@@ -1,6 +1,9 @@
 package a11ylint
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A \cline under a header row above the full rule that ends the header groups its columns: the
 // header has two rows and is set apart (papers4_1014 of the night run's sample). The same table
@@ -58,4 +61,28 @@ func TestTableItemsSkipLegends(t *testing.T) {
 1 & 2 \\
 3 & 4 \\
 \end{tabular}`)
+}
+
+func TestSourceRecognisesThreeHeaderRowsBetweenRules(t *testing.T) {
+	table := `\begin{tabular}{lcc}
+\hline\hline
+ & \multicolumn{2}{c}{Measurement} \\
+Molecule & Density & Error \\
+ & Units & Units \\
+\hline
+HCN & 8 & 1 \\
+CO & 5 & 2 \\
+\end{tabular}`
+	expectNoTableItem(t, "three-row ruled header", table)
+}
+
+func TestHHLineMustCoverEveryHeaderColumn(t *testing.T) {
+	const head = `\begin{tabular}{cc}\hline
+A & B \\ C & D \\ E & F \\ \hhline`
+	const body = ` 1 & 2 \\ 3 & 4 \end{tabular}`
+	for _, partial := range []string{"{=~}", "{=}", "{=|-}"} {
+		expectTableItem(t, partial, head+partial+body)
+	}
+	expectNoTableItem(t, "full double rule", head+"{|=|=|}"+body)
+	expectNoTableItem(t, "repeated double rule", strings.Replace(head, "{cc}", "{*{2}{c}}", 1)+"{*{2}{=|}}"+body)
 }

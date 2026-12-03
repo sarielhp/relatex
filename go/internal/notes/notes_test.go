@@ -1,14 +1,11 @@
 package notes
 
-import (
-	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
-)
+import "testing"
 
 func TestBlankMark(t *testing.T) {
 	cases := map[string]bool{"": true, `\@thefnmark`: true, ` \relax `: true, `\protect $\relax $`: true,
-		`{}`: true, `\relaxed`: false, `1`: false, `\protect\dagger`: false, `$*$`: false}
+		`{}`: true, `\relaxed`: false, `1`: false, `\protect\dagger`: false, `$*$`: false,
+		`\thefootnote`: true, `\hskip -12pt`: true, `\hskip -12.1pt`: true, `\hskip 3pt 1`: false, `\hskipx`: false, `\hbox {}`: true, `\null`: true, `\mbox{\dag}`: false}
 	for number, want := range cases {
 		if got := blankMark(number); got != want {
 			t.Errorf("blankMark(%q) = %v, want %v", number, got, want)
@@ -22,7 +19,7 @@ func TestMathMLText(t *testing.T) {
 	if got := RemoveSpace(MathMLText(mathml)); got != "x∗ab&" {
 		t.Errorf("MathMLText = %q", got)
 	}
-	if got := RemoveSpace("a b c\td"); got != "abcd" {
+	if got := RemoveSpace("a\u00a0b\u2028c\td"); got != "abcd" {
 		t.Errorf("RemoveSpace = %q", got)
 	}
 }
@@ -31,13 +28,13 @@ func TestMathMLText(t *testing.T) {
 func TestPrintNumber(t *testing.T) {
 	cases := map[string]string{`\protect \mbox {{$\protect \mbox {${^{\star }}$}\relax $}}`: "⋆", "3": "3", `\@thefnmark `: ""}
 	for number, want := range cases {
-		data := rec.Map{"number": number}
-		if printNumber(data); data["number"] != want {
-			t.Errorf("printNumber(%q) = %v, want %q", number, data["number"], want)
+		v := &view{number: number, hasNumber: true}
+		if printNumber(v); v.number != want {
+			t.Errorf("printNumber(%q) = %v, want %q", number, v.number, want)
 		}
 	}
-	data := rec.Map{}
-	if printNumber(data); len(data) != 0 {
-		t.Errorf("a note without a number gained one: %v", data)
+	v := &view{}
+	if printNumber(v); v.hasNumber || v.number != "" {
+		t.Errorf("a note without a number gained one: %+v", v)
 	}
 }

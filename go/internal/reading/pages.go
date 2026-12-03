@@ -1,114 +1,122 @@
 package reading
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/stream"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 const totPagesPackage = "7979159e363fabfc2f9e9680313683de0207157c2d5f46145f18c03eaa6c78c3"
 
 var (
-	pageTotalFields = []string{"seq", "kind", "code", "source", "package_sha256", "label", "total", "cached", "shipouts", "anchor"}
+	pageTotalFields = []string{"seq", "kind", "type", "source", "package_sha256", "label", "total", "cached", "shipouts", "anchor"}
 	hexDigest       = regexp.MustCompile(`\A[0-9a-f]{64}\z`)
 )
 
 // pageEvidence is DocumentPageEvidence: the document's page total (totpages), when the
 // physical PDF page count proves it.
 type pageEvidence struct {
-	records     []rec.Map
-	proof       any
-	diagnostics []rec.Map
+	input       *StreamInput
+	proof       *PageProof
+	diagnostics []*Diagnostic
 }
 
 // target is the document page total target, or nil; an unprovable total is a diagnostic.
-func (p *pageEvidence) target() (result rec.Map) {
-	rows := []rec.Map{}
-	for _, row := range p.records {
-		if row["kind"] == "diagnostic" && row["code"] == "document_page_total" {
+func (p *pageEvidence) target() *Target {
+	rows := []*DiagnosticRecord{}
+	for _, row := range p.input.Diagnostics {
+		if row.Code == "document_page_total" {
 			rows = append(rows, row)
 		}
 	}
 	if len(rows) == 0 {
 		return nil
 	}
-	defer p.unsupported(&result)
-	if !stream.Enabled(p.records[0], "page-totals-0.1") {
-		rec.Fail("Document totals require their extension")
+	target, err := p.validateTotal(rows)
+	if err != nil {
+		p.diagnostics = append(p.diagnostics, &Diagnostic{Code: "unsupported_document_page_total", Reason: err.Error()})
+		return nil
+	}
+	return target
+}
+
+func (p *pageEvidence) validateTotal(rows []*DiagnosticRecord) (*Target, error) {
+	if !p.input.Header.PageTotals01 {
+		return nil, stagefail.Failure{Message: "Document totals require their extension"}
 	}
 	if len(rows) != 1 {
-		rec.Fail("Ambiguous document page total")
+		return nil, stagefail.Failure{Message: "Ambiguous document page total"}
 	}
 	row := rows[0]
-	p.validateSource(row)
-	p.validatePDF(row)
-	return rec.Map{"kind": "document_page_total", "label": rec.Fetch(row, "label"), "number": toS(rec.Fetch(row, "total")),
-		"count": rec.Fetch(row, "total"), "anchor": rec.Fetch(row, "anchor"), "pdf_sha256": rec.Fetch(rec.AsMap(p.proof), "pdf_sha256")}
+	if err := p.validateSource(row); err != nil {
+		return nil, err
+	}
+	if err := p.validatePDF(row); err != nil {
+		return nil, err
+	}
+	return &Target{
+		Kind: "document_page_total", Label: row.Label, Number: toS(row.Total),
+		Count: row.Total, Anchor: row.Anchor, PDFSHA256: p.proof.PDFSHA256,
+	}, nil
 }
 
-// unsupported turns a failure of the total into its diagnostic and no target.
-func (p *pageEvidence) unsupported(result *rec.Map) {
-	recovered := recover()
-	if recovered == nil {
-		return
+func (p *pageEvidence) validateSource(row *DiagnosticRecord) error {
+	text, isText := row.Anchor.(string)
+	// totpages without hyperref writes its label with no anchor; the hyperref variant always has one.
+	anchored := row.Source == "totpages-2.00-hyperref" && isText
+	plain := row.Source == "totpages-2.00" && isText && text == ""
+	if !row.ValidPageTotalKeys || !(anchored || plain) || row.PackageSHA256 != totPagesPackage ||
+		row.Label != "TotPages" {
+		return stagefail.Failure{Message: "Unknown document-total writer"}
 	}
-	failure, ok := recovered.(rec.Failure)
-	if !ok {
-		panic(recovered)
-	}
-	p.diagnostics = append(p.diagnostics, rec.Map{"code": "unsupported_document_page_total", "reason": failure.Message})
-	*result = nil
-}
-
-func (p *pageEvidence) validateSource(row rec.Map) {
-	_, anchor := row["anchor"].(string)
-	if !rec.SameKeys(row, pageTotalFields) || row["source"] != "totpages-2.00-hyperref" || row["package_sha256"] != totPagesPackage ||
-		row["label"] != "TotPages" || !anchor {
-		rec.Fail("Unknown document-total writer")
-	}
-	for _, entry := range p.records {
-		if entry["kind"] == "label" && rec.Equal(entry["name"], row["label"]) {
-			rec.Fail("Conflicting ordinary document-total label")
+	for _, entry := range p.input.Labels {
+		if equalValues(entry.Name, row.Label) {
+			return stagefail.Failure{Message: "Conflicting ordinary document-total label"}
 		}
 	}
-	count, isInt := row["total"].(int64)
-	last := p.records[len(p.records)-1]
-	if !isInt || count < 1 || count > 100_000 || !rec.Equal(row["cached"], count) || !rec.Equal(row["shipouts"], count) ||
-		!rec.Equal(rec.Fetch(last, "pages"), count) || !less(rec.Fetch(row, "seq"), rec.Fetch(last, "seq")) {
-		rec.Fail("Unstable source document page count")
+	count, isInt := row.Total.(int64)
+	end := p.input.End
+	if !isInt || count < 1 || count > 100_000 || !equalValues(row.Cached, count) || !equalValues(row.Shipouts, count) ||
+		!equalValues(end.Pages, count) {
+		return stagefail.Failure{Message: "Unstable source document page count"}
 	}
+	ordered, err := orderedNumbers(row.Seq, end.Seq)
+	if err != nil {
+		return err
+	}
+	if !ordered {
+		return stagefail.Failure{Message: "Unstable source document page count"}
+	}
+	return nil
 }
 
-func (p *pageEvidence) validatePDF(row rec.Map) {
-	p.validateHelper()
-	proof, _ := p.proof.(rec.Map)
-	digest, isString := proof["pdf_sha256"].(string)
-	stage, isMap := proof["stage"].(rec.Map)
-	valid := proof != nil && rec.SameKeys(proof, []string{"helper", "pages", "pdf_sha256", "stage"}) && isString &&
-		hexDigest.MatchString(digest) && rec.Equal(proof["pages"], rec.Fetch(row, "total")) && isMap
+func (p *pageEvidence) validatePDF(row *DiagnosticRecord) error {
+	if err := p.validateHelper(); err != nil {
+		return err
+	}
+	proof := p.proof
+	valid := proof != nil && proof.Present && proof.ValidKeys && proof.HasPDFSHA256 &&
+		hexDigest.MatchString(proof.PDFSHA256) && equalValues(proof.Pages, row.Total) && proof.HasStage
 	if valid {
-		exit, ok := rec.Number(stage["exit"])
+		exit, ok := numberOf(proof.StageExit)
 		if !ok {
-			rec.Fail("undefined method 'zero?' for %T", stage["exit"])
+			return fmt.Errorf("undefined method 'zero?' for %T", proof.StageExit)
 		}
-		valid = exit == 0 && stage["timeout"] == false
+		valid = exit == 0 && proof.StageTimeout == false
 	}
 	if !valid {
-		rec.Fail("Independent physical PDF page count is missing or differs")
+		return stagefail.Failure{Message: "Independent physical PDF page count is missing or differs"}
 	}
+	return nil
 }
 
-func (p *pageEvidence) validateHelper() {
-	proof, _ := p.proof.(rec.Map)
-	helper, ok := proof["helper"].(rec.Map)
-	valid := ok && rec.SameKeys(helper, []string{"path", "realpath", "sha256", "version"})
-	for _, value := range helper {
-		text, isString := value.(string)
-		valid = valid && isString && text != ""
+func (p *pageEvidence) validateHelper() error {
+	proof := p.proof
+	valid := proof != nil && proof.Present && proof.HasHelper && proof.HelperValidKeys && proof.HelperAllStrings
+	if !valid || !hexDigest.MatchString(proof.HelperSHA256) || !strings.HasPrefix(proof.HelperVersion, "pdfinfo version ") {
+		return stagefail.Failure{Message: "Missing independent PDF helper identity"}
 	}
-	if !valid || !hexDigest.MatchString(helper["sha256"].(string)) || !strings.HasPrefix(helper["version"].(string), "pdfinfo version ") {
-		rec.Fail("Missing independent PDF helper identity")
-	}
+	return nil
 }

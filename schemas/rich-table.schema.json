@@ -65,6 +65,7 @@
               "l",
               "c",
               "r",
+              "d",
               "left",
               "center",
               "right"
@@ -91,6 +92,38 @@
           "fill": {
             "type": "string",
             "pattern": "^#[0-9a-f]{6}$"
+          },
+          "children": {
+            "description": "The blocks TeX set in the cell (decision 198), as ids of document nodes (cell_paragraph, cell_table, cell_list), in order; each names the span range of the cell's content it covers. Present when the cell holds two blocks or more, or a list; a cell of one paragraph has only its inline spans. A nested table is a table_grid span of the content and covers a cell_table block, and holds its own cells' blocks the same way. The `lists` field below is the same lists as cell_list blocks and stays.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lists": {
+            "description": "The lists TeX set in the cell, in the order they open: the list's kind and structure entity, the cell's list item it is nested in (absent for a list the cell holds directly), and each item's structure entity and span range [start, end) of the cell's content.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["type", "entity", "items"],
+              "properties": {
+                "type": { "enum": ["ordered_list", "unordered_list"] },
+                "entity": { "type": "integer", "minimum": 1 },
+                "item": { "type": "integer", "minimum": 1 },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["entity", "start", "end"],
+                    "properties": {
+                      "entity": { "type": "integer", "minimum": 1 },
+                      "start": { "type": "integer", "minimum": 0 },
+                      "end": { "type": "integer", "minimum": 1 }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

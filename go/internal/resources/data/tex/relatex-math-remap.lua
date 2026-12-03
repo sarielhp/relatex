@@ -16,7 +16,10 @@ local ALIASES = {
   {'lor', 0x2228}, {'diamond', 0x22C4}, {'mid', 0x2223}, {'parallel', 0x2225}, {'perp', 0x27C2},
   {'emptyset', 0x2205}, {'lbrace', 0x7B}, {'rbrace', 0x7D}, {'vert', 0x7C}, {'Vert', 0x2016},
   {'doteq', 0x2250}, {'lhd', 0x22B2}, {'rhd', 0x22B3}, {'unlhd', 0x22B4}, {'unrhd', 0x22B5},
-  {'setminus', 0x2216}, {'bullet', 0x2219}, {'colon', 0x3A}, {'cdotp', 0x22C5},
+  {'setminus', 0x2216}, {'colon', 0x3A}, {'cdotp', 0x22C5},
+  -- \bullet is the glyph "bullet" (U+2022) its fonts name and the PDF's ToUnicode prints, in a foreign symbols family
+  -- as in OMS (relatex-legacy-mappings): fourier's FMS fncsy read U+2219, the bullet operator (papers5/1370).
+  {'bullet', 0x2022},
   -- \not is the symbols font's negation slash (slot "36), which unicode-math names \notaccent: in a foreign
   -- symbols font (fouriernc's fncsy) the raw slot read as the digit 6, so \ne printed "6=" (papers5/1370).
   {'not', 0x338},
@@ -57,6 +60,12 @@ local ALIASES = {
   {'nsucceq', 0x22E1}, {'npreceq', 0x22E0}, {'shortmid', 0x2223}, {'shortparallel', 0x2225},
   {'smallfrown', 0x2322}, {'smallsetminus', 0x2216}, {'smallsmile', 0x2323}, {'square', 0x25A1},
   {'varkappa', 0x3F0}, {'varpropto', 0x221D},
+  -- LaTeX's arrow shafts: \relbar is the minus sign as a relation, \Relbar the equals sign (their kernel
+  -- definitions \mathrel{\smash-} and \mathrel=). mathabx declares them as glyphs of its own (matha "DD, "F9).
+  {'relbar', 0x2212}, {'Relbar', 0x3D},
+  -- mathabx's joined primes (matha "32 to "34): its ligature program sets \prime\prime as \second and so on
+  -- (decision 149, relatex-prime-ligatures' MULTIPLE), the n-fold primes; unicode-math has no such names.
+  {'second', 0x2033}, {'third', 0x2034}, {'fourth', 0x2057},
   -- stmaryrd's white square brackets (stmary10 "4A, "4B), which unicode-math names \lBrack, \rBrack.
   {'llbracket', 0x27E6}, {'rrbracket', 0x27E7},
   -- The lower-case Greek letters: unicode-math names the italic and upright forms (\mitalpha, \mupalpha), not
@@ -92,6 +101,11 @@ local ITALIC_GREEK = {
   varepsilon = 0x1D700, vartheta = 0x1D717, varpi = 0x1D71B, varrho = 0x1D71A, varsigma = 0x1D70D,
   varphi = 0x1D711
 }
+
+-- Fonts with one rho and one sigma glyph (Euler's zeur under mathastext's eulergreek: \let\mst@varrho=\mst@rho,
+-- \let\mst@varsigma=\mst@sigma) name both commands on a slot. The glyph is the letter's own, not the variant
+-- form: the variant's vote yields to the base letter's, whatever the slant.
+local BASE_OF = {[0x3F1] = 0x3C1, [0x1D71A] = 0x1D70C, [0x3C2] = 0x3C3, [0x1D70D] = 0x1D70E}
 
 -- True when the family's text font is slanted (its TFM slant parameter is positive).
 local function slanted(family)
@@ -177,7 +191,11 @@ local function character_slots(add)
   for char = 33, 126 do
     local code = tex.getmathcode(char)
     -- Class 7 (letters, digits) takes the current family: its glyphs are the alphabet's own.
-    if type(code) == 'table' and code[1] ~= 8 and code[1] ~= 7 and code[2] and code[3] then add(code[2], code[3], char) end
+    -- A mathcode the format never set (class 0, family 0, the character's own slot: LuaTeX's initial value, as for ^
+    -- and `) is no declaration: it is passed as such, and a command declared on that slot names its glyph instead.
+    if type(code) == 'table' and code[1] ~= 8 and code[1] ~= 7 and code[2] and code[3] then
+      add(code[2], code[3], char, code[1] == 0 and code[2] == 0 and code[3] == char)
+    end
     local delimiter = tex.getdelcode(char)
     if type(delimiter) == 'table' and delimiter[1] and delimiter[1] >= 0 then
       local value = char == 60 and 0x27E8 or char == 62 and 0x27E9 or char
@@ -186,6 +204,89 @@ local function character_slots(add)
       if delimiter[3] ~= 0 or delimiter[4] ~= 0 then add(delimiter[3], delimiter[4], value) end
     end
   end
+end
+
+-- A math accent (\DeclareMathAccent) is a robust command, "\protect \widehat  ", whose inner macro (named with a
+-- trailing space) is the kernel's "\mathaccentV {widehat}3C2": family 3, slot "C2. MnSymbol sets \widehat and
+-- \widetilde in its own large-symbols font ("C2, "C7), whose raw slots read as Â and Ç (papers6/1573). Only the wide
+-- accents are read, and only on a slot nothing else settles: LuaMML spells a combining accent by its own table (U+0307
+-- as "."), so newtx's \dot keeps its glyph's name ˙ (named_layouts) and txfonts' its slot (papers3/0777).
+-- \vec is read too, but only where the slot's glyph is named the vector accent itself (U+20D7, which LuaMML spells →):
+-- fourier's and eulervm's letters fonts (futmi, zeurm: virtual, glyph "vector" at "7E) read as the raw ~
+-- (case 20261124-cov3-issue-fourier-vec).
+-- Without amsmath the inner macro is the kernel's own "\mathaccent "017E\relax" (class, family, slot).
+local WIDE_ACCENTS = {widehat = true, widetilde = true}
+local NAMED_ACCENTS = {vec = true}
+local function accent_slots(name)
+  if not (WIDE_ACCENTS[name] or NAMED_ACCENTS[name]) then return {} end
+  local command = token.create(name)
+  if command.cmdname ~= 'call' then return {} end
+  local inner = (token.get_macro(name) or ''):match('^\\protect%s*\\(%a+)%s*$')
+  local accent = inner and token.get_macro(inner .. ' ') or ''
+  local family, slot = accent:match('^\\mathaccentV%s*{%a+}(%x)(%x%x)')
+  if not family then family, slot = accent:match('^\\mathaccent%s*"%x(%x)(%x%x)') end
+  if family then return {{tonumber(family, 16), tonumber(slot, 16)}} end
+  return {}
+end
+
+-- True when the glyph at a family's slot is named the character code (vector: U+20D7).
+local function named_as(family, slot, code)
+  local ok, glyph_names = pcall(require, 'relatex-glyph-names')
+  local id = ok and tex.getfontoffamily(family, 0)
+  if not (id and id > 0) then return false end
+  local name, tfm = glyph_names.name(id, slot)
+  return name ~= nil and glyph_names.unicode(name, tfm) == utf8.char(code)
+end
+
+-- The accents' slots that no command, typed character, fixed layout or reviewed glyph name settled. A font with a fixed
+-- layout (mathabx: mathx's wide accents are Cork-named slots, "r" and "p", as its committed table and the native
+-- reading spell them, papers2/0387) is read by that layout alone.
+local function fixed_layout(family)
+  local id = tex.getfontoffamily(family, 0)
+  return id and id > 0 and M.font_layout(tex.fontname(id)) ~= nil or false
+end
+local function accent_layouts(maps)
+  local found = {}
+  for _, entry in ipairs(commands()) do
+    for _, slot in ipairs(accent_slots(entry[1])) do
+      local family, char = slot[1], slot[2]
+      if foreign(family) and not fixed_layout(family) and not (maps[family] and maps[family][char] ~= nil)
+        and (WIDE_ACCENTS[entry[1]] or named_as(family, char, entry[2])) then
+        local key = family * 256 + char
+        if found[key] == nil or found[key] == entry[2] then found[key] = entry[2] else found[key] = false end
+      end
+    end
+  end
+  for key, code in pairs(found) do
+    if code then
+      maps[key // 256] = maps[key // 256] or {}
+      maps[key // 256][key % 256] = code
+    end
+  end
+end
+
+-- A typed character votes for its own code, though TeX's math may set it from another glyph: in a foreign symbols font
+-- (fourier's FMS futsy, slot 0; stix's operators font) every typed minus read as a hyphen, "2-" (papers5/1370,
+-- papers3/0549, papers6/0886). The slot's glyph decides, as the PDF reads it: a glyph named minus (or uni2212) is
+-- U+2212; any other (a text font's hyphen) keeps the vote. stix's typed : and / (glyphs uni2236, uni2215) keep theirs:
+-- the native reading spells them : and / as the formulas do (lane A2, 5d889672), as it spells MnSymbol's "ratio" :.
+-- A typed " set from a T1 text font's slot 34 (newtxtext's math roman: $13.8"$) paints the closing double quotation
+-- mark, named quotedblright, as the PDF reads it (papers2/0390).
+local TYPED_GLYPHS = {
+  [0x2D] = {minus = 0x2212, uni2212 = 0x2212},
+  [0x22] = {quotedblright = 0x201D},
+}
+-- The name of the glyph at a family's slot (its text size), or nil.
+local function glyph_name(family, slot)
+  local ok, glyph_names = pcall(require, 'relatex-glyph-names')
+  local id = ok and tex.getfontoffamily(family, 0)
+  return id and id > 0 and glyph_names.name(id, slot) or nil
+end
+
+local function typed_glyph(family, slot, code)
+  local names = TYPED_GLYPHS[code]
+  local name = names and glyph_name(family, slot)
+  return name and names[name] or nil
 end
 
 -- The AMS symbol fonts (msam, msbm) have one fixed layout, which amssymb.sty names slot by slot.
@@ -219,7 +320,90 @@ end
 -- disagree, so the slot stayed unmapped and read as the raw letter "z" or the Latin-1 characters U+00A4 and
 -- U+00A5 (partition, separator). The first command declared on a slot is the glyph's own name (\leq,
 -- \setminus); the later ones are aliases and delimiter forms.
+-- mathabx also declares typed characters on its own slots (\DeclareMathSymbol{+}{2}{matha}{"00}, ( on "70) and
+-- its delimiters' large forms in mathx (\DeclareMathDelimiter{(}{matha}{"70}{mathx}{"00}). Its Type 1 programs
+-- name every slot by the Cork (T1) encoding's names, whatever they paint (matha's + is "grave", ( "p"), so these
+-- declarations are the only evidence of a slot's character: a typed character is itself, as TeX's math reads it
+-- (- is the minus sign, * the math asterisk).
+local TYPED_MATH = {['-'] = 0x2212, ['*'] = 0x2217}
 local mathabx_cached
+local function mathabx_declarations(line)
+  local name, font, hex = line:match('^\\DeclareMathSymbol{\\?(%S-)}%s*{%d}{(math[abx])}{"(%x+)}')
+  if name then return name, {{font, hex}} end
+  local small_font, small, large_font, large
+  name, small_font, small, large_font, large =
+    line:match('^\\DeclareMathDelimiter{\\?(%S-)}%s*[{%d}]*%s*{(math[abx])}{"(%x+)}{(math[abx])}{"(%x+)}')
+  if name then return name, {{small_font, small}, {large_font, large}} end
+  -- The radical sign, in either of mathabx's two set-ups (\sqrt on matha "3F or mathx "60, large forms from "61).
+  name, small_font, small, large_font, large =
+    line:match('^%s*\\DeclareMathRadical{\\(%a+)}%s*{(math[abx])}{"(%x+)}{(math[abx])}{"(%x+)}')
+  if name then return name, {{small_font, small}, {large_font, large}} end
+  -- mathx's wide accents (\widehat "70, \widetilde "72, \widecheck "71; their larger sizes by the charlist): Cork-named
+  -- glyphs, "p", "r", that read as those letters (papers2/0387: 85 and 162). Only an accent unicode-math names is read
+  -- (accent: true); \widebar, \widearrow and \wideparen keep their slots.
+  name, font, hex = line:match('^\\DeclareMathAccent{\\(wide%a+)}%s*{%d}{(math[abx])}{"(%x+)}')
+  if name then return name, {{font, hex}}, true end
+end
+
+-- A declared slot's larger sizes (the TFM's charlist: mathx's \int "B3 and its display size "BB, a delimiter's
+-- \big ... \Bigg forms after "00) paint the same character; a slot mathabx.dcl declares itself keeps its own.
+local function chain_successors(font_name, layout, declared)
+  local path = font and font.read_tfm and kpse.find_file(font_name .. '10', 'tfm')
+  if type(path) ~= 'string' or not path:match('%.tfm$') then return end
+  local ok, metrics = pcall(function() return path and font.read_tfm(path, 655360) end)
+  local characters = ok and type(metrics) == 'table' and metrics.characters
+  if not characters then return end
+  local found = {}
+  for slot, code in pairs(layout) do
+    local next_slot, steps = code and characters[slot] and characters[slot].next, 0
+    while next_slot and not declared[next_slot] and steps < 16 do
+      -- Two chains through one glyph with different characters leave it without one.
+      if found[next_slot] == nil or found[next_slot] == code then found[next_slot] = code else found[next_slot] = false end
+      next_slot, steps = characters[next_slot] and characters[next_slot].next, steps + 1
+    end
+  end
+  for slot, code in pairs(found) do layout[slot] = code end
+end
+
+-- The package's other names of a declared command: \mathabx@aliases\notequiv\nequiv (or {\doteqdot\Doteq}), and a
+-- macro that is the symbol with its limits (\def\int{\intop\nolimits}). { declared name => { other name, ... } }.
+local function mathabx_aliases(lines)
+  local others = {}
+  local function add(first, other)
+    others[first] = others[first] or {}
+    table.insert(others[first], other)
+  end
+  for _, line in ipairs(lines) do
+    local first, rest = line:match('^%s*\\mathabx@aliases\\(%a+)%s*(.*)$')
+    if first then
+      local group = rest:match('^{(.-)}')
+      if group then
+        for other in group:gmatch('\\(%a+)') do add(first, other) end
+      else
+        local other = rest:match('^\\(%a+)')
+        if other then add(first, other) end
+      end
+    end
+    local macro, symbol = line:match('^%s*\\def\\(%a+){\\(%a+)\\limits}')
+    if not macro then macro, symbol = line:match('^%s*\\def\\(%a+){\\(%a+)\\nolimits}') end
+    if macro then add(symbol, macro) end
+  end
+  return others
+end
+
+-- A declared name's character: its own, else the one character its package aliases agree on (\notequiv has no
+-- unicode-math name, its alias \nequiv is U+2262; \doublecap's \Cap is U+22D2), else none.
+local function mathabx_code(name, codes, others, table_codes)
+  if codes[name] then return codes[name] end
+  local found
+  for _, other in ipairs(others[name] or {}) do
+    local code = table_codes[other]
+    if code and found and code ~= found then return nil end
+    found = code or found
+  end
+  return found
+end
+
 local function mathabx_layout()
   if mathabx_cached then return mathabx_cached end
   mathabx_cached = {matha = {}, mathb = {}, mathx = {}}
@@ -230,16 +414,31 @@ local function mathabx_layout()
   for _, entry in ipairs(commands()) do
     if codes[entry[1]] == nil then codes[entry[1]] = entry[2] end
   end
+  -- An alias reads by unicode-math's table alone, as the native checks read it (lib/relatex/mathabx_declarations.rb):
+  -- \sqbullet's alias \centerdot (mathb "0D, a small black square) has no entry there, only this module's ALIASES.
+  local table_codes = {}
+  for index, entry in ipairs(commands()) do
+    if index > #ALIASES and table_codes[entry[1]] == nil then table_codes[entry[1]] = entry[2] end
+  end
+  local lines = {}
+  for line in file:lines() do lines[#lines + 1] = line end
+  file:close()
+  local others = mathabx_aliases(lines)
   local seen = {matha = {}, mathb = {}, mathx = {}}
-  for line in file:lines() do
-    local name, font, hex = line:match('^\\DeclareMathSymbol{\\(%a+)}%s*{%d}{(math[abx])}{"(%x+)}')
-    local slot = name and tonumber(hex, 16)
-    if slot and not seen[font][slot] then
-      seen[font][slot] = true
-      mathabx_cached[font][slot] = codes[name] or false
+  for _, line in ipairs(lines) do
+    local name, places, accent = mathabx_declarations(line)
+    local code = name and (#name == 1 and not name:match('%a')) and (TYPED_MATH[name] or utf8.codepoint(name))
+      or name and name:match('^%a+$') and mathabx_code(name, codes, others, table_codes)
+    if accent and not code then places = nil end
+    for _, place in ipairs(name and places or {}) do
+      local font, slot = place[1], tonumber(place[2], 16)
+      if not seen[font][slot] then
+        seen[font][slot] = true
+        mathabx_cached[font][slot] = code or false
+      end
     end
   end
-  file:close()
+  for font_name, layout in pairs(mathabx_cached) do chain_successors(font_name, layout, seen[font_name]) end
   return mathabx_cached
 end
 
@@ -296,38 +495,133 @@ local function font_layouts(maps)
   end
 end
 
+-- A virtual font's slot that sets one glyph of a font with a fixed layout paints that glyph, whatever command names the
+-- slot: eulervm's symbols font zeusm10 sets \le and \ge ("14, "15) from msam10's slanted forms ("36 and "3E, ⩽ and ⩾),
+-- which the \le vote read as ≤ (case 20261124-cov3-issue-eulervm-le). The slot reads as that font's layout does.
+local function virtual_layouts(maps)
+  local ok, glyph_names = pcall(require, 'relatex-glyph-names')
+  if not (ok and glyph_names.base) then return end
+  for family = 0, 15 do
+    local id = tex.getfontoffamily(family, 0)
+    if id and id > 0 and foreign(family) and not M.font_layout(tex.fontname(id)) then
+      for slot = 0, 255 do
+        local base_tfm, base_slot = glyph_names.base(id, slot)
+        local layout = base_tfm and M.font_layout(base_tfm)
+        local code = layout and layout[base_slot]
+        if code then
+          maps[family] = maps[family] or {}
+          maps[family][slot] = code
+        end
+      end
+    end
+  end
+end
+
 -- Symbol fonts whose glyph names are reviewed by the painted glyph (relatex-symbol-glyphs.txt): txfonts'
 -- and pxfonts' symbolsC and largesymbolsA (txsyc, pxbsyc, txexa ...), stmaryrd and wasysym. Their
 -- commands unicode-math has no name for (\strictif, \lJoin, \Wr, \lambdabar, \medcirc) gave no vote, so
 -- the slot read as its ASCII code ("J", "m", "o", ^^07); in text these glyphs already read by name.
-local NAMED_FONTS = {'^[tp]xb?syc$', '^[tp]xb?exa$', '^stmary%d+$', '^wasy%a*%d+$'}
+-- Each entry names the first slot whose glyph name may settle a slot: stix's math fonts name the combining
+-- accents and their wide variants (\widehat is letters "9A, glyph uni0302.s1) from slot "80 up, and the
+-- letters below are the alphabets LuaMML maps itself. A name with a suffix (\overbrace's pieces uni23DE.l, .r, .x, .m)
+-- names a piece of an extensible glyph, not the character: stix reads only a bare name or a size variant (.s1, .s2 ...).
+-- newtx sets the same fonts through virtual fonts of its own (ntxsyc, ntxexa: newtxmath's and newtxsf's symbolsC and
+-- largesymbolsA, whose \leadsto is a macro: slot "7B read "{", slides:0027), and newtxsf's \mathbb letters are named
+-- glyphs (bbN, bbZ) of its math italic alphabet font ntxsfmia from "C1 up, which read as Latin-1 letters (Î for ℕ).
+-- newtxmath's and newpxmath's own alphabet fonts (ntxmia, zplmia: \mathbb under vvarbb, uni211D at "D2 read Ò for ℝ,
+-- books:0005) and their symbols fonts (ntxsy, zplsy: the accents above "80, \vec's glyph "vec" at "AE read ®, books:0006,
+-- \dot's "dotacc" at "A4 read ¤, papers5:1237) are named the same way.
+local NAMED_FONTS = {{'^n?[tp]xb?syc$', 0}, {'^zplb?syc$', 0}, {'^n?[tp]xb?exa$', 0}, {'^zplb?exa$', 0},
+  {'^ntxsfb?mia$', 0x80}, {'^stmary%d+$', 0},
+  {'^txb?mia$', 0x100},
+  {'^ntxb?mia$', 0x80}, {'^zplb?mia$', 0x80}, {'^ntxb?sy%d*$', 0x80, '^[^.]*$', '%.s%d+$', 0x21}, {'^zplb?sy%d*$', 0x80, '^[^.]*$', '%.s%d+$', 0x21},
+  {'^wasy%a*%d+$', 0},
+  -- MnSymbol's symbol families (MnSymbolA..F): \emptyset, \varnothing and \diameter share one MnSyC slot, whose commands vote for
+  -- two characters; the glyph (uni2205) is the empty set the PDF prints (papers2/0480).
+  {'^MnSymbol%a%d+$', 0},
+  -- stix sets symbols at slots below "80 of its alphabet fonts too (\vdots at "34 and \setminus at "30 of the script and fraktur
+  -- fonts, papers2/0414): such a slot reads by its glyph's name when the name is no letter of an alphabet (low).
+  -- STIX Two (stix2.sty: stix2-mathit, stix2-mathrm-bold ...) has the same layout and glyph names: its \hat (letters "82,
+  -- glyph uni0302) read as the raw control U+0082 (case 20261124-cov3-issue-stix2-hat).
+  {'^stix2?%-math%a*%-?%a*$', 0x80, '^[^.]*$', '%.s%d+$', 0x21}}
 
+-- newtxmath's \vmathbb digits (bbzero ... bbnine, lettersA slots 43-52 of ntxmia) lie below the first named slot and read
+-- as their ASCII codes (\vmathbb{1} read ",", papers3/0639); the glyph names of those slots settle them.
+local LOW_SLOTS = {{'^ntxb?mia$', 43, 52}, {'^txb?mia$', 51, 51}}
+
+local function low_slots(name)
+  name = (name or ''):match('^%S*')
+  for _, entry in ipairs(LOW_SLOTS) do
+    if name:match(entry[1]) then return entry[2], entry[3] end
+  end
+  return math.huge, -1
+end
+
+-- The first slot of the font's glyph names that settle a slot, or nil for a font whose names are not reviewed.
 local function named_font(name)
   name = (name or ''):match('^%S*')
-  for _, pattern in ipairs(NAMED_FONTS) do
-    if name:match(pattern) then return true end
+  for _, entry in ipairs(NAMED_FONTS) do
+    if name:match(entry[1]) then return entry[2], entry[3], entry[4], entry[5] end
+  end
+  return nil
+end
+
+-- LuaMML spells a math accent's combining mark by its own table, and U+0307 there is a period: stix's \dot (letters "86,
+-- glyph uni0307) read "." (papers3/0549). The dot accent reads ˙, as txfonts' (papers3/0777) and newtx's dotacc do.
+local SPACING_ACCENTS = {[0x307] = 0x2D9}
+
+-- A slot of such a font that no command or typed character settles (no vote, or votes that differ)
+-- reads as the one character its glyph's reviewed name stands for. A name that stands for none reads U+FFFD (below);
+-- one for several characters leaves the slot as it was.
+-- A character that is no letter or digit of an alphabet: the ASCII and Latin letters and digits, the Greek letters, the letterlike
+-- symbols, the mathematical alphanumerics and the private use area (stix's calligraphic letters) are the alphabets.
+local function symbolic(code)
+  return not (code < 0x80 and utf8.char(code):match('%w')) and not (code >= 0xC0 and code <= 0x24F)
+    and not (code >= 0x370 and code <= 0x3FF) and not (code >= 0x2100 and code <= 0x214F)
+    and not (code >= 0x1D400 and code <= 0x1D7FF) and not (code >= 0xE000 and code <= 0xF8FF)
+end
+
+-- A base symbol followed by a combining diacritical mark (txsyc's negated relations like nlessmuch: ≪̸):
+-- LuaMML's register_family takes single code points, so these are applied to the converted tree.
+local function combining_sequence(text)
+  if utf8.len(text) < 2 then return false end
+  for _, code in utf8.codes(text) do
+    if code >= 0x300 and code <= 0x36F then return true end
   end
   return false
 end
 
--- A slot of such a font that no command or typed character settles (no vote, or votes that differ)
--- reads as the one character its glyph's reviewed name stands for. A name that stands for none, or
--- for several characters, leaves the slot as it was.
-local function named_layouts(maps)
+local function named_layouts(maps, multi_maps)
   local ok, glyph_names = pcall(require, 'relatex-glyph-names')
   if not ok then return end
   for family = 0, 15 do
     local id = tex.getfontoffamily(family, 0)
-    if id and id > 0 and named_font(tex.fontname(id)) then
-      local map = maps[family] or {}
-      for slot = 0, 255 do
-        if not map[slot] then
+    local first, bare, sized, low = nil, nil, nil, nil
+    if id and id > 0 then first, bare, sized, low = named_font(tex.fontname(id)) end
+    if first then
+      local map, multi = maps[family] or {}, multi_maps[family] or {}
+      -- stix reads from its low slot (NAMED_FONTS), newtxmath's \vmathbb digits from LOW_SLOTS.
+      local start = low or first
+      local low_first, low_last = low_slots(tex.fontname(id))
+      for slot = math.min(start, low_first), 255 do
+        if not map[slot] and (slot >= start or slot <= low_last) then
           local name, tfm = glyph_names.name(id, slot)
-          local text = name and glyph_names.unicode(name, tfm)
-          if text and utf8.len(text) == 1 then map[slot] = utf8.codepoint(text) end
+          local plain = not bare or (name and (name:match(bare) or name:match(sized)))
+          local text = name and plain and glyph_names.unicode(name, tfm)
+          local in_range = text and (slot >= first or slot <= low_last or symbolic(utf8.codepoint(text)))
+          if in_range and utf8.len(text) == 1 then
+            local code = utf8.codepoint(text)
+            map[slot] = SPACING_ACCENTS[code] or code
+          elseif in_range and combining_sequence(text) then
+            multi[slot] = text
+          -- A glyph whose name stands for no character (stmaryrd's \moo, the \mapsfrom and \Mapsto bar pieces, a
+          -- reviewed none) has none: U+FFFD, which the converter declares as math.unmapped_glyph, never its slot's
+          -- ASCII code (^^0e, "[", "Z"). stix's names below "80 and its pieces keep LuaMML's own reading.
+          elseif slot >= first and name and name ~= '.notdef' and not bare and not text then map[slot] = 0xFFFD end
         end
       end
       if next(map) then maps[family] = map end
+      if next(multi) then multi_maps[family] = multi end
     end
   end
 end
@@ -336,6 +630,12 @@ end
 -- slot a later install leaves out still reads as before), and the fonts (text, script, scriptscript)
 -- the family held at the last install.
 local registered, registrar = {}, nil
+
+-- The character this module gave a family's slot, or nil.
+function M.slot_code(family, slot)
+  local entry = registered[family]
+  return entry and entry.mapping[slot] or nil
+end
 
 -- Slots a conversion must read as the math asterisk even though a later binding withdraws the
 -- value this module gave them. relatex-external-math re-binds every declared family from its
@@ -353,16 +653,51 @@ local function same_fonts(left, right)
   return left[1] == right[1] and left[2] == right[2] and left[3] == right[3]
 end
 
+-- A family's fonts change with the math version: \boldsymbol (amsbsy) opens `\mathversion{bold}` inside its
+-- own hbox, the bold fonts get installed there, and the group's end brings the normal fonts back without a
+-- size change to install them again. Every set of fonts an install saw for the family is a set the family's
+-- map was built for (the map only grows), so the normal fonts keep reading through it.
+local function fonts_key(fonts)
+  return fonts[1] .. ',' .. fonts[2] .. ',' .. fonts[3]
+end
+
+local function remember_fonts(entry)
+  entry.known = entry.known or {}
+  entry.known[fonts_key(entry.fonts)] = true
+end
+
 -- url.sty sets a URL (\url, \path, \doi) in math as `$\fam\z@ \textfont\z@\font ...$`: family 0
 -- then holds the URL's text font (cm-super's typewriter SFTT0800 in papers2/0414), while its
 -- characters keep their own slots in family 0. LuaMML's remap is keyed by family, so under stix
 -- the operators font's slots (\pm "2C, \mp "2D, ( "2E, ) "2F) turned 10.1007/s00453-019 into
 -- 10(1007)s00453∓019. A family whose fonts are not those its map was built for reads its slots
 -- plainly while convert runs, and gets its map back afterwards.
+local function apply_multi(tree, plain_families)
+  if type(tree) ~= 'table' then return end
+  local nodes = tree[':nodes']
+  local first = nodes and nodes[1]
+  local fam = first and first.fam
+  local char = first and first.char
+  if fam and char and not plain_families[fam] then
+    local entry = registered[fam]
+    local text = entry and entry.multi and entry.multi[char]
+    if text then
+      tree[1] = text
+      if tree[0] == 'mn' or (tree[0] == 'mi' and symbolic(utf8.codepoint(text))) then
+        tree[0] = 'mo'
+        tree.mathvariant = nil
+      end
+      if tree[':actual'] then tree[':actual'] = text end
+    end
+  end
+  for _, child in ipairs(tree) do apply_multi(child, plain_families) end
+end
+
 function M.with_family_fonts(convert)
   local detached, plain_families = {}, {}
   for family, entry in pairs(registered) do
-    if not same_fonts(family_fonts(family), entry.fonts) then
+    local current = family_fonts(family)
+    if not same_fonts(current, entry.fonts) and not (entry.known and entry.known[fonts_key(current)]) then
       local plain = {}
       for char in pairs(entry.mapping) do plain[char] = char end
       registrar.register_family(family, plain)
@@ -381,21 +716,33 @@ function M.with_family_fonts(convert)
   local result = table.pack(pcall(convert))
   for _, family in ipairs(detached) do registrar.register_family(family, registered[family].mapping) end
   if not result[1] then error(result[2], 0) end
+  apply_multi(result[2], plain_families)
   return table.unpack(result, 2, result.n)
+end
+
+-- Gives a family back the slots this module has given it, after a binding from its declaration re-registered the
+-- legacy table over them (relatex-external-math, M.family).
+function M.reapply(family)
+  local entry = registered[family]
+  if entry and registrar and next(entry.mapping) then registrar.register_family(family, entry.mapping) end
 end
 
 function M.install()
   local ok, convert = pcall(require, 'luamml-convert')
   if not ok then return end
   registrar = convert
-  for family, entry in pairs(registered) do entry.fonts = family_fonts(family) end
-  local maps = {}
+  for family, entry in pairs(registered) do
+    entry.fonts = family_fonts(family)
+    remember_fonts(entry)
+  end
+  local maps, multi_maps = {}, {}
   local function add(family, char, code)
     if not foreign(family) then return end
     local map = maps[family] or {}
     maps[family] = map
     if map[char] == nil then map[char] = code
-    elseif map[char] ~= code then map[char] = false end
+    elseif BASE_OF[map[char]] == code then map[char] = code
+    elseif map[char] ~= code and BASE_OF[code] ~= map[char] then map[char] = false end
   end
   for _, entry in ipairs(commands()) do
     for _, slot in ipairs(slots(entry[1])) do
@@ -403,12 +750,26 @@ function M.install()
       add(slot[1], slot[2], italic and slanted(slot[1]) and italic or entry[2])
     end
   end
+  -- \mapstochar is the symbols font's mapsto bar (slot "37), which unicode-math does not name: in a foreign symbols
+  -- font (fourier's FMS futsy) the raw slot read as the digit 7 in every \mapsto, "7→" (papers5/1370). A bar whose
+  -- glyph is named "mapstochar" (txfonts' txsys: "uni21A6.endl", the left end of its arrow, papers/0097) is ↦, as OMS reads it, which composes with its arrow into one ↦ (relatex-math-arrows)
+  -- as the native reading composes the two glyphs (NativeArrows). Another font's bar (mathabx's "Thorn") stays a piece
+  -- without a character (decision 105).
+  for _, slot in ipairs(slots('mapstochar')) do
+    local name = glyph_name(slot[1], slot[2])
+    if name == 'mapstochar' or name == 'uni21A6.endl' then add(slot[1], slot[2], 0x21A6) end
+  end
   -- A typed character prints its slot's glyph: it settles commands sharing that glyph (\vert, \mid).
-  local typed = {}
-  character_slots(function(family, char, code)
+  local typed, initial = {}, {}
+  character_slots(function(family, char, code, unset)
     if not foreign(family) then return end
     local key = family * 256 + char
+    -- A mathcode the format never set is no declaration: a declared vote replaces it (stix declares `#` on its
+    -- operators font's "7D, the initial slot of `}`, whose vote made the slot read "}" for every \#, papers3/0549).
+    if unset and initial[key] == false then return end
+    if not unset and initial[key] then typed[key], initial[key] = nil, nil end
     if typed[key] == nil then typed[key] = code elseif typed[key] ~= code then typed[key] = false end
+    initial[key] = (unset and initial[key] ~= false) or false
   end)
   -- LaTeX's * in math is the math asterisk: plain and LaTeX give it \ast's slot
   -- (\mathcode`*="2203), and a family may declare `*` and \ast on one slot (stix.sty:239-240).
@@ -429,8 +790,15 @@ function M.install()
     local family = key // 256
     local mapped = maps[family] and maps[family][key % 256]
     maps[family] = maps[family] or {}
-    if code == 0x2A and (mapped == 0x2217 or (mapped == nil and ast[key])) then
+    local glyph = code and typed_glyph(family, key % 256, code)
+    if glyph then
+      maps[family][key % 256] = glyph
+    elseif code == 0x2A and (mapped == 0x2217 or (mapped == nil and ast[key])) then
       maps[family][key % 256] = 0x2217
+    elseif initial[key] and mapped then
+      -- stix declares \lbrace and \rbrace on its operators font's "5E and "60, the initial slots of ^ and `, which read
+      -- as those two characters in every formula (papers3:0549, a heading's \{\nabla P^N\}_{N=1}^\infty).
+      maps[family][key % 256] = mapped
     else
       maps[family][key % 256] = code
     end
@@ -440,16 +808,28 @@ function M.install()
     maps[flexisym_family][flexisym_slot] = 0x2217
   end
   font_layouts(maps)
-  named_layouts(maps)
+  virtual_layouts(maps)
+  named_layouts(maps, multi_maps)
+  accent_layouts(maps)
   for family, map in pairs(maps) do
     local mapping = {}
     for char, code in pairs(map) do
       if code then mapping[char] = code end
     end
     convert.register_family(family, mapping)
-    local entry = registered[family] or {mapping = {}}
+    local entry = registered[family] or {mapping = {}, multi = {}}
+    entry.multi = entry.multi or {}
     for char, code in pairs(mapping) do entry.mapping[char] = code end
     entry.fonts = family_fonts(family)
+    remember_fonts(entry)
+    registered[family] = entry
+  end
+  for family, multi in pairs(multi_maps) do
+    local entry = registered[family] or {mapping = {}, multi = {}}
+    entry.multi = entry.multi or {}
+    for char, text in pairs(multi) do entry.multi[char] = text end
+    entry.fonts = entry.fonts or family_fonts(family)
+    remember_fonts(entry)
     registered[family] = entry
   end
 end

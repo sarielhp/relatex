@@ -14,10 +14,7 @@ func TestProductsOnlyRootsLeaveThePaperOut(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	saved, _ := os.Getwd()
-	if err := os.Chdir(paper); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(saved) }()
+	t.Chdir(paper)
 	places := conversionPlaces(map[string]any{"work_mode": "cache", "output": "output"}, paper, true)
 	resolved, _ := filepath.EvalSymlinks(paper)
 	for _, root := range places.roots {
@@ -62,11 +59,7 @@ func TestOutputHoldsInput(t *testing.T) {
 // -o . names the paper's directory as the default does: a relative root is resolved before it is compared.
 func TestRelativeOutputRootHoldsThePaper(t *testing.T) {
 	paper := t.TempDir()
-	saved, _ := os.Getwd()
-	if err := os.Chdir(paper); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chdir(saved) }()
+	t.Chdir(paper)
 	if !outputHoldsInput(".", paper) {
 		t.Error(`-o . is not the paper's directory`)
 	}

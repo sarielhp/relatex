@@ -82,7 +82,9 @@ func Run(ctx context.Context, client *Client, options Options, out io.Writer, pi
 		}
 	}
 	for _, id := range ids {
-		fmt.Fprintln(out, Try(ctx, client, id, options.Dest, options.Relatex))
+		if _, err := fmt.Fprintln(out, Try(ctx, client, id, options.Dest, options.Relatex)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -48,21 +48,21 @@ func NewTextIndex(text string) *TextIndex {
 
 // Locate is SourceTextIndex#locate: the one literal match of text in the native line's
 // context, or nil.
-func (t *TextIndex) Locate(text string, nativeLine int) map[string]any {
+func (t *TextIndex) Locate(text string, nativeLine int) *LiteralSpan {
 	if nativeLine < 1 || nativeLine > len(t.lines) {
 		return nil
 	}
-	found := []map[string]any{}
+	found := []LiteralSpan{}
 	for _, index := range t.context(nativeLine - 1) {
 		found = append(found, t.matches(index, text)...)
 	}
 	if len(found) != 1 {
 		return nil
 	}
-	return found[0]
+	return &found[0]
 }
 
-func (t *TextIndex) matches(index int, text string) []map[string]any {
+func (t *TextIndex) matches(index int, text string) []LiteralSpan {
 	line := t.lines[index]
 	if !utf8.ValidString(line) || len(line) > maxLineBytes {
 		return nil
@@ -72,12 +72,12 @@ func (t *TextIndex) matches(index int, text string) []map[string]any {
 		excluded = excludedRanges(line)
 		t.excluded[index] = excluded
 	}
-	result := []map[string]any{}
+	result := []LiteralSpan{}
 	runes := []rune(line)
 	for _, match := range literalMatches(line, text, excluded) {
 		first, last := match[0], match[1]
-		result = append(result, map[string]any{"line": int64(index + 1), "characters": []any{int64(first), int64(last)},
-			"byte_offsets": []any{int64(len(string(runes[:first]))), int64(len(string(runes[:last])))}})
+		result = append(result, LiteralSpan{Line: int64(index + 1), Characters: [2]int64{int64(first), int64(last)},
+			ByteOffsets: [2]int64{int64(len(string(runes[:first]))), int64(len(string(runes[:last])))}})
 	}
 	return result
 }
@@ -234,4 +234,10 @@ func groupEnd(chars []rune, first int) int {
 		index++
 	}
 	return len(chars)
+}
+
+// LiteralSpan is a single literal match in a source line.
+type LiteralSpan struct {
+	Line                    int64
+	Characters, ByteOffsets [2]int64
 }

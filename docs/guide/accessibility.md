@@ -1,10 +1,10 @@
-# Accessibility
+# Accessibility (Reference)
 
-Public universities in the US must make the documents they post meet WCAG 2.1 Level AA (the ADA
-Title II rule of 2024). reLaTeX aims its HTML and EPUB at WCAG 2.2 Level AA, which includes 2.1 AA,
-and its tagged PDF at PDF/UA-2. It builds the structure itself, measures the result, and states a
-claim for each output only when every check passes. What only you can say (the language, a figure's
-meaning, a table's header row) it lists with file and line; it never edits your source.
+> **Looking for the simple step-by-step guide?** Start with the [Step-by-Step Walkthrough for Instructors](../compliant/walkthrough.md) or [Course Accessibility Compliance](../compliant/README.md). This page is the detailed technical reference for `relatex`'s accessibility checks.
+
+Digital accessibility rules for public universities in the US—such as the [ADA Title II web rule](https://www.ada.gov/resources/2024-03-08-web-rule/)—generally point to WCAG 2.1 Level AA (check your institution's official policy for exact rules; at UIUC, see the [UIUC Digital Accessibility Policy](https://access.illinois.edu/ada/digital-accessibility-policy/)). reLaTeX aims its HTML and EPUB at WCAG 2.2 Level AA (which encompasses 2.1 AA), and its tagged PDF at PDF/UA-2. It builds the structure and reports the measured claims and open
+checks. It lists what only you can supply, such as a language, figure meaning or table header,
+with a file and line where available. It leaves your source intact.
 
 Below is what reLaTeX provides, then the walk-through in the order you do it. Figure descriptions have their own page:
 [Figure descriptions](figure-descriptions.md).
@@ -49,9 +49,9 @@ relatex convert . --main M.tex --accessible --output output
 
 `--accessible` makes the HTML page, the EPUB and the tagged PDF (as `--html --epub --pdf-ua`),
 measures the page in a browser in both colour schemes (`--verify-browser`) and writes
-`html/accessibility.html`, the report to keep with the material. `--all` never builds the tagged
-PDF; only `--accessible` or `--pdf-ua` does. `--main` is needed only when the directory has several
-mains. Other inputs and options: `relatex --help`.
+`html/accessibility.html`, the report to keep with the material. The tagged PDF is opt-in. Use
+`--accessible`, `--pdf-ua`, or the `pdf-ua` format. Use `--main` if automatic selection is ambiguous.
+Run `relatex --help` for other inputs and options.
 
 - **veraPDF** validates the tagged PDF. Name its launcher once in the global configuration
   (`~/.config/relatex/config.jsonc`: `"tools": {"verapdf": "/path/to/verapdf/verapdf"}`), or put it on
@@ -59,16 +59,17 @@ mains. Other inputs and options: `relatex --help`.
   claim is withdrawn as `pdfua.unverified`: the PDF is written, never called conforming, and the report
   says veraPDF was not found. veraPDF has no distribution package; its installer is at
   https://verapdf.org/software/ (it needs Java).
-- **A failed conversion sets the earlier products aside** in `_stale/` of the project cache's record of
-  the output directory (the error message names it), with `_conversion-failed.txt` saying why, so no old `accessibility.json` or
-  `index.html` looks current for a source that no longer builds. The next good conversion removes them.
+- **A failed conversion tries to set earlier products aside** in `_stale/`. The project cache's
+  record of the output directory keeps the earlier published files and `_conversion-failed.txt`.
+  The error names that record when it can write the note. The next successful conversion clears
+  those files. See [When a conversion fails](converting.md#when-a-conversion-fails).
 
 The first conversion of a paper usually leaves items. They are the next step.
 
 ## 2. Lint: what is open in your source
 
 ```sh
-relatex lint --accessibility --main M.tex --output output
+relatex lint --accessibility --main M.tex
 ```
 
 reads your LaTeX (it follows `\input`, `\include` and `\subfile`, and reads `relatex/alt.toml`) and
@@ -82,11 +83,13 @@ styles/prefix_latex.tex:22: note: add english to the class options on this line:
 1 items only the author can supply (1 language)
 ```
 
-With `--output DIR` holding a conversion that has an `accessibility.json`, the lint also lists **every
-open `table_headers` and `use_of_color` item of the export**, located at its `FILE:LINE` (a table at
-its `\begin{tabular}`, a colour item at its caption), merged with the source scan's item at the same
-place. Its last line says whether the claim would follow once they are done, or what
-else is open that the source cannot show. Without a conversion it is the source scan alone.
+Lint reads the latest full product by default. With `--output DIR`, point it at a full product
+containing `document.json.gz`, such as the directory named by `--product`. If it also contains
+`accessibility.json`, lint merges listed `table_headers` and `use_of_color` items with source findings
+at the same place. Where it can, it locates a table at its `\begin{tabular}` and a colour item at its
+caption. Otherwise it identifies the float. The report caps the listed items but keeps their full
+count. The last line says what else is open or whether these are the report's only open items.
+Without a conversion, lint scans the source alone.
 
 | Option | What it gives |
 |---|---|
@@ -98,13 +101,11 @@ else is open that the source cannot show. Without a conversion it is the source 
 | `--math` | one document-level note on bars (`\|x\|`) that no macro gives a meaning |
 | `--strict` | exit status 1 when anything but advice is listed (otherwise 0) |
 
-**The language goes in as a class option, never as a package.** The patch writes
-`\documentclass[english,…]{memoir}`. A late `\usepackage[english]{babel}` defines commands and
-silently redefines an author macro of the same name (on the author's book, babel's `\frq` replaced
-`\newcommand{\frq}{f}`, and `f` read as `›`), and `\DocumentMetadata{lang=en}` switches on the tagging
-kernel, which clashed there with `enumitem`. A class option defines nothing, and babel, if loaded, takes
-it. When your source already has a `\DocumentMetadata`, or babel or polyglossia without a language, the
-suggestion edits that instead.
+**The language patch uses an existing declaration first.** It looks for `\DocumentMetadata`,
+then babel or polyglossia without a language. Otherwise it adds a class option such as
+`\documentclass[english,…]{memoir}`. Adding babel can redefine a command such as `\frq`. For example, it can replace
+`\newcommand{\frq}{f}` with a command that prints `›`. Adding `\DocumentMetadata{lang=en}` can enable
+tagging code that conflicts with a package such as `enumitem`. A class option defines no commands, and babel can pick it up if loaded.
 
 **The marked copy** (`--annotate DIR`): each item is a comment line `%% relatex-a11y: KIND N — what is
 missing. Fix: …` before the spot (`N` is the number in `REVIEW.md`), the note's line is written commented
@@ -132,13 +133,14 @@ relatex alt accept --all .           # or: relatex alt accept NAME...
   `alt_text.command` in `~/.config/relatex/config.jsonc`, once per figure that has no current draft,
   and sends it that figure, its caption, the text citing it, the document's language and, for a vector
   figure, its geometry. Where that goes, and which models answer, is that command's setting
-  (`alt_text.endpoint`, `alt_text.models`; the models are tried in order and the one that answered is
-  recorded). A command that uploads needs `--allow-upload` once per paper (recorded in
+  (`alt_text.endpoint`, `alt_text.models`). The command chooses how to try models and can report
+  which one answered. A command that uploads needs `--allow-upload` once per paper (recorded in
   `relatex/alt.toml`). With no command nothing is sent.
-- **Provenance.** Each entry records `provenance`: `author` (yours, the default), `model` (a draft
-  nobody read) or `reviewed` (a draft you accepted), with the model and the dates. `alt accept` makes a
+- **Provenance.** Each entry records `provenance`: `author` (yours, the default), `model` (an open draft),
+  `reviewed` (a draft you accepted), or `sampled` (AI-reviewed and closed after an author sample).
+  Records include the model and dates where applicable. `alt accept` makes a
   read draft `reviewed`; `alt import` does the same for the decisions saved on the review page.
-  **Entries that are yours or reviewed are never changed**, by a later draft or by anything else.
+  A later draft leaves author, reviewed and sampled entries intact.
 - **Drafts do not count.** A draft is used on the page so the reader gets text, but is counted apart
   (`image_drafts_reviewed`, warning `alt.unreviewed`); no claim rests on one.
 - **The QED mark is automatic.** A proof's end mark drawn as an image (the author's duck) is named
@@ -156,24 +158,27 @@ unchanged stages are reused. Then read:
   Level AA, the EPUB against EPUB Accessibility 1.1, the tagged PDF against PDF/UA-2, each *Claimed* or
   *Not claimed* with its reasons. Then the open items (yours, or reLaTeX's own), the lint's items at
   their `FILE:LINE`, where the descriptions, language and table headers came from (your source,
-  `alt.toml`, reviewed drafts, unreviewed drafts, inferred, none), and the reLaTeX version. It has no
+  `alt.toml`, reviewed or sampled drafts, open drafts, inferred or detected, and none), and the reLaTeX version. It has no
   scripts and reads well with a screen reader.
-- **`accessibility.json`** (in the product): `claim` is `null` until axe-core finds nothing in either theme and
-  every structural check passes, then `"WCAG 2.2 Level AA"`; `open_items` lists what is left, counted
+- **`accessibility.json`** (in the full product when browser verification is requested). `claim` is
+  `null` unless both axe-core measurements and the structural checks pass. It is then
+  `"WCAG 2.2 Level AA"`. `open_items` lists what is left, counted
   per check ([table below](#the-checks)).
 - **`pdf-ua/export.json`** (the tagged PDF is `pdf-ua/JOB.pdf`): `status` is `conforming` only
   when veraPDF accepts the file as PDF/UA-2 and reLaTeX's own checks pass (every glyph bound to its
   element, the structure reading back in the document's order, every page looking as the ordinary
-  PDF's), else `tagged` or `failed`. `verapdf.status` is `passed`, or says veraPDF was missing. The
-  PDF's metadata declares PDF/UA-2 only when `conforming` and the web page holds its claim;
-  `identification` says `kept`, `withdrawn` or `absent`. A conversion without HTML takes the web claim
-  from an earlier `accessibility.json` named by `--web-report FILE`.
+  PDF's), else `tagged` or `failed`. `verapdf.status` records the validation result. reLaTeX keeps
+  PDF/UA-2 identification when `conforming` and the web claim holds. `identification.pdfuaid` says
+  `kept`, `withdrawn`, `absent` or `unearned`. `unearned` means removal failed. A conversion without
+  HTML takes the web claim from an earlier `accessibility.json` named by `--web-report FILE`.
 - **The EPUB**: `dcterms:conformsTo` "EPUB Accessibility 1.1 - WCAG 2.2 Level AA" is written only when
   the web claim is made, the package has its page list and no description is a draft. Its other
-  accessibility metadata states only what the export shows. `epubcheck` and DAISY Ace validate a package.
+  accessibility metadata states only what the export shows. The HTML report derives its EPUB row from
+  the web claim. Read `dcterms:conformsTo` in the package's `EPUB/package.opf` for its declaration.
+  `epubcheck` and DAISY Ace can check the package.
 
-Run the lint again. "Nothing for the author to supply was found in the source." and claims on the
-report page mean you are done; otherwise each remaining item says what closes it.
+Run the lint again. "Nothing for the author to supply was found in the source." means the scan is clear.
+Check each output's claim. The remaining items say what still needs attention.
 
 ## 5. Item kinds and their fixes
 
@@ -181,10 +186,10 @@ Items of `relatex lint --accessibility` (`kind` in `--json`), each at its file a
 
 | Kind | Meaning | Example fix |
 |---|---|---|
-| `language` | no document language; the export says English (`language.undeclared`) | `\documentclass[english,12pt]{memoir}`; polyglossia: `\setdefaultlanguage{english}`. One line, usually in a shared prefix |
-| `table` | a data table with no marked header row (reLaTeX never guesses one, nor gives one to a layout table) | `\midrule` under the header row and none between the body rows, or a longtable head, or the hint below |
+| `language` | no declared document language. The export uses a confident detection or falls back to English (`language.undeclared`) | `\documentclass[english,12pt]{memoir}`; polyglossia: `\setdefaultlanguage{english}`. One line, usually in a shared prefix |
+| `table` | a data table without recognised headers. reLaTeX can infer data table headers. Layout tables need none | `\midrule` under the header row and none between the body rows, or a longtable head, or the hint below |
 | `caption` | a missing or uninformative caption | `\caption{Running time against n for both algorithms}` |
-| `colour` | a figure or table caption names colours ("the red line"); colour alone may carry the meaning (WCAG 1.4.1) | say it with a word or pattern: "the dashed line (Algorithm B)". The check closes only when the caption names no colour |
+| `colour` | a figure or table caption names colours ("the red line"); colour alone may carry the meaning (WCAG 1.4.1) | say it with a word or pattern: "the dashed line (Algorithm B)". Remove the colour words or attest the caption as described below |
 | `link` | link text that names nothing ("here", a bare URL) | `\href{https://example.org/notes}{the lecture notes}` |
 | `figure`, `drawing` | a graphic or TikZ drawing without a description | `\includegraphics[alt={…}]{f}`, or an entry in `relatex/alt.toml` |
 | `draft` | a description is a model draft nobody reviewed | read it, then `relatex alt accept NAME` |
@@ -222,7 +227,7 @@ ones with an author's fix are marked.
 
 | Check | WCAG | Passes when |
 |---|---|---|
-| `language_declared`, `language_parts` | 3.1.1, 3.1.2 | the source declares its language; other-language passages have a known tag |
+| `language_declared`, `language_parts` | 3.1.1, 3.1.2 | the reading page uses the declared or confidently detected language. Other-language passages have a known tag |
 | `image_alternatives` | 1.1.1 | every image has a text alternative or is marked decorative (yours) |
 | `image_drafts_reviewed` | 1.1.1 | no alternative is an unreviewed model draft (yours) |
 | `formula_alternatives` | 1.1.1 | every `<math>` has a text alternative (reLaTeX writes it) |
@@ -237,10 +242,10 @@ The tagged PDF's diagnostics (`pdfua.invalid`, `pdfua.undescribed`, `pdfua.unver
 
 ## 6. Timings
 
-From the night run of 2026-11-16 (one machine, nice 19). Author time is reading and editing; the rest
-is compute.
+These measurements come from one machine on 2026-11-16 at nice 19. Actual times vary.
+Author time covers reading and editing. The other times measure computation.
 
-**The author's book** (411 figure descriptions, reviewed by the author earlier):
+**A book** (411 figure descriptions, reviewed by the author earlier):
 
 | Step | Time |
 |---|---|
@@ -251,25 +256,25 @@ is compute.
 
 The lint listed 24 items (language 1, caption 8, colour 11, link 3, table 1; no figure). The patch had two
 hunks (the language as a class option in the shared prefix, a `\midrule` in one chapter): 24 items became
-22. The export still withheld the web claim, on 6 `table_headers` and 3 `use_of_color` items; the lint now
-lists those 9 export items, each at its file and line, and says whether the claim follows. Five of the six
-tables sit in figure floats, which no hint can name. veraPDF was not yet on `PATH` that run, so PDF/UA-2
-was withdrawn as `pdfua.unverified`.
+22. In that run the web claim was withheld on 6 `table_headers` and 3 `use_of_color` items.
+Five of the six tables were in figure floats. The current hint syntax can name them by float and
+position, as shown above. That run had no veraPDF on `PATH` and reported `pdfua.unverified`.
 
-**The CS 574 homeworks** (8 documents sharing one prefix): one item each, the same one in the shared
+**A set of homework papers** (8 documents sharing one prefix): one item each, the same one in the shared
 prefix (the language, line 22). Author time about 1.5 minutes in all (reading the report, one edit or the
 patch). Conversion took 46 to 108 s of compute per document, reconversion 50 to 93 s. After the one-line
 patch: WCAG 2.2 AA and PDF/UA-2 conforming, veraPDF passed, axe-core clean in both themes, and the lint
-had nothing left. A tagged PDF takes seconds for a paper and minutes for a book.
+had nothing left in that run.
 
 ## 7. What reLaTeX does without you
 
-Structure, reading order and MathML come from what TeX typeset; prose, tables and formulas are never
-pictures, only real drawings are images.
+Structure, reading order and MathML come from what TeX typeset. The export aims to keep prose as
+text, tables as cells and formulas as MathML. The report flags pictures used in place of text.
 
 - **Headings** take their level from the nesting and never skip. **Table headers** are set where the
-  typesetting marks them (a longtable head, booktabs rules, a full-width rule under the first rows) and
-  never guessed; a header cell holding only a formula stays plain.
+  typesetting marks them (a longtable head, booktabs rules, a full-width rule under the first rows).
+  reLaTeX can also infer headers from cell contents and bold text. A formula-only header can
+  carry the formula's text alternative as its accessible name.
 - **Skip link**, **landmarks** (banner, `main`, contents, a bibliography section as `doc-bibliography`),
   every theorem-like environment and proof as a named group, footnotes as `doc-footnote`.
 - **Keyboard focus** (a 2 px outline at 3:1 on every background), **reduced motion**, **forced colours**
@@ -281,21 +286,22 @@ pictures, only real drawings are images.
   brackets) with an `alttext` for software without MathML, and the author's TeX as an annotation when
   proved. A display formula wider than the screen scrolls in a named, keyboard-reachable box.
 - **Language** from babel, polyglossia, `\DocumentMetadata{lang=…}` or a class option; passages in
-  another language (`\foreignlanguage`, `otherlanguage`) carry their own. Undeclared: English with
-  `language.undeclared`; unmappable: `und` with `language.unknown`.
+  another language (`\foreignlanguage`, `otherlanguage`) carry their own tags when known. With no
+  declaration, reLaTeX uses a confident detection or falls back to English with
+  `language.undeclared`. It reports unknown language names as `language.unknown`.
 - **Link names**: a link with no readable text gets one (the formula's text, the target, "Reference: …");
   links back from footnotes are at least 24 × 24 px.
-- **EPUB**: each PDF page is a `doc-pagebreak` marker named by its printed number, with a page list in the
-  navigation document (a package exported from a saved bundle has none; convert to get one).
+- **HTML and EPUB** mark PDF page breaks that can be mapped into the reading order. In EPUB each
+  marker uses `doc-pagebreak` and the printed page number. The navigation document lists the pages.
+  A package exported from a saved bundle has no page list. Convert to get one.
 - **Tagged PDF**: the ordinary PDF with a structure tree (headings, paragraphs, lists, tables, notes,
   captions, links, contents), the language, the title (front matter, else the first heading), each figure's
   description as `/Alt` and its long description as an associated file, each formula's MathML as an
   associated file. The pages are not typeset again; it needs the layout (not `--no-layout`). A figure
-  without a description gets its file name as alternative text (`pdfua.undescribed`), which passes
-  veraPDF and not WCAG 1.1.1.
+  without a description gets its file name as alternative text (`pdfua.undescribed`). A validator
+  can accept that placeholder. The figure still needs a meaningful alternative.
 
-Not done: page-break markers in the web page (the EPUB has them), and confirming the output with real
-screen readers, Acrobat and PAC.
+Check the result in a screen reader and PDF viewer. See [Listen to the result](accessible-document.md#7-listen-to-the-result).
 
 The reasons are in the [design FAQ](../design-faq.md): [what the accessibility claim is](../design-faq.md#accessibility-claim),
 [the tagged PDF](../design-faq.md#tagged-pdf), [how table headers are decided](../design-faq.md#tables),

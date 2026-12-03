@@ -11,6 +11,44 @@ import (
 
 var unixStyle = style{separator: '/'}
 
+func TestRelativeLogicalArtifactNames(t *testing.T) {
+	for _, name := range []string{"a", "figures/café.pdf", "a b", "a/.../b", "C:/file", "a\x7f"} {
+		if got := Relative(name); got != name {
+			t.Errorf("Relative(%q) = %q", name, got)
+		}
+	}
+	for _, name := range []string{"", "/a", "a/", "a//b", ".", "..", "a/./b", "a/../b", "a\\b", "a\x00", "a\x1f"} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				err, ok := recover().(error)
+				if !ok || err.Error() != "Unsafe logical artifact name" {
+					t.Errorf("Relative(%q) panicked with %v", name, err)
+				}
+			}()
+			Relative(name)
+		})
+	}
+}
+
+func TestExpandPath(t *testing.T) {
+	base := t.TempDir()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative := "figures/../paper.tex"
+	for _, test := range []struct{ path, base, want string }{
+		{relative, base, filepath.Join(base, "paper.tex")},
+		{relative, "", filepath.Join(cwd, "paper.tex")},
+		{relative, "project", filepath.Join("project", "paper.tex")},
+		{base + string(filepath.Separator) + relative, "ignored", filepath.Join(base, "paper.tex")},
+	} {
+		if got := ExpandPath(test.path, test.base); got != test.want {
+			t.Errorf("ExpandPath(%q, %q) = %q, want %q", test.path, test.base, got, test.want)
+		}
+	}
+}
+
 // The Unix rules are the byte comparison the callers made before (strings.HasPrefix(path,
 // root+"/"), strings.TrimPrefix).
 func TestUnixRulesAreThePlainPrefix(t *testing.T) {

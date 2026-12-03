@@ -2,59 +2,145 @@ package pdfpaint
 
 import (
 	"math"
+	"slices"
 
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/omap"
 	"github.com/sarielhp/relatex/internal/paintmodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
+
+// NativeRuleInput is one native rule of a rich table fragment.
+type NativeRuleInput struct {
+	RectSP   [4]float64
+	Color    string
+	HasOwner bool
+	HasSlot  bool
+}
+
+// NativeCellBox is one cell's horizontal span in a rich table row.
+type NativeCellBox struct {
+	Left, Width float64
+}
+
+// NativeRowInput is one row of a rich table fragment for exclusive coverage checks.
+type NativeRowInput struct {
+	OriginSP      [2]float64
+	Height, Depth float64
+	Cells         []NativeCellBox
+}
+
+// NativeFragment is one page fragment of a rich table grid.
+type NativeFragment struct {
+	Page   int64
+	Glyphs []paintmodel.NativeGlyphInput
+	Rules  []NativeRuleInput
+	Rows   []NativeRowInput
+}
+
+type richFragmentEntry struct {
+	id       string
+	fragment NativeFragment
+}
+
+type expectedRichGlyph struct {
+	glyph paintmodel.ExpectedGlyph
+	table string
+	ink   string
+}
+
+type expectedRichRule struct {
+	table string
+	rect  [4]float64
+	ink   string
+}
+
+// GlyphBinding is one native glyph's index and its observed PDF glyph.
+type GlyphBinding struct {
+	Native int64
+	PDF    paintmodel.ObservedGlyph
+}
+
+// RuleBinding is one native rule's index and its observed PDF rule.
+type RuleBinding struct {
+	Native int64
+	PDF    ObservedRule
+}
+
+// FragmentMatch is the verified geometry result for one rich table fragment on a page.
+type FragmentMatch struct {
+	Glyphs            int64          `json:"glyphs"`
+	Rules             int64          `json:"rules"`
+	OriginBP          [2]float64     `json:"origin_bp"`
+	PositionModel     string         `json:"position_model"`
+	MaximumErrorBP    float64        `json:"maximum_error_bp"`
+	MaximumResidualBP float64        `json:"maximum_residual_bp"`
+	GlyphBindings     []GlyphBinding `json:"glyph_bindings"`
+	RuleBindings      []RuleBinding  `json:"rule_bindings"`
+}
 
 // richGeometry is PDFRichTableGeometry with the luatex-horizontal-tj-1 position model (the
 // only one the capture uses): a single translation binds all table fragments on a page to
 // independent PDF glyphs and rules. Repeated or identical neighboring tables cannot borrow
 // ink.
 type richGeometry struct {
-	fragments []rec.Map
+	fragments []richFragmentEntry
 	inventory *inventory
-	byText    *omap.Map[[2]any, []rec.Map]
-	glyphs    []rec.Map
-	rules     []rec.Map
+	byText    *omap.Map[[2]string, []paintmodel.ObservedGlyph]
+	glyphs    []expectedRichGlyph
+	rules     []expectedRichRule
+	// inks are each table's inks (paintmodel.Inks): every atom bound to the table paints the ink its cell or rule has.
+	inks map[string]*paintmodel.Inks
 }
 
-func newRichGeometry(fragments []rec.Map, paint *inventory, encodings, names rec.Map) *richGeometry {
-	g := &richGeometry{fragments: fragments, inventory: paint, byText: omap.New[[2]any, []rec.Map]()}
+func newRichGeometry(fragments []richFragmentEntry, paint *inventory, fonts paintmodel.FontProof, inks map[string]*paintmodel.Inks) (*richGeometry, error) {
+	g := &richGeometry{
+		fragments: fragments,
+		inventory: paint,
+		byText:    omap.New[[2]string, []paintmodel.ObservedGlyph](),
+		inks:      inks,
+	}
 	for _, glyph := range paint.glyphs {
-		key := [2]any{glyph["text"], glyph["font"]}
+		key := [2]string{glyph.Text, glyph.Font}
 		list, _ := g.byText.Get(key)
 		g.byText.Set(key, append(list, glyph))
 	}
 	for _, entry := range fragments {
-		fragment := rec.FetchMap(entry, "fragment")
-		for _, glyph := range rec.FetchList(fragment, "glyphs") {
-			native := paintmodel.NativeGlyph(rec.AsMap(glyph), encodings, names)
-			native["table"] = rec.Fetch(entry, "id")
-			g.glyphs = append(g.glyphs, native)
+		tableInk := g.inks[entry.id]
+		for _, glyph := range entry.fragment.Glyphs {
+			native, err := paintmodel.ProjectGlyph(glyph, fonts)
+			if err != nil {
+				return nil, err
+			}
+			g.glyphs = append(g.glyphs, expectedRichGlyph{
+				glyph: native,
+				table: entry.id,
+				ink:   tableInk.Glyph(glyph),
+			})
 		}
 	}
 	for _, entry := range fragments {
-		for _, rule := range rec.FetchList(rec.FetchMap(entry, "fragment"), "rules") {
-			rect := paintmodel.NativeRect(rec.AsMap(rule))
-			g.rules = append(g.rules, rec.Map{"table": rec.Fetch(entry, "id"), "rect": rect})
+		tableInk := g.inks[entry.id]
+		for _, rule := range entry.fragment.Rules {
+			g.rules = append(g.rules, expectedRichRule{
+				table: entry.id,
+				rect:  paintmodel.NativeRect(rule.RectSP),
+				ink:   tableInk.Rule(rule.Color, rule.HasOwner, rule.HasSlot),
+			})
 		}
 	}
-	return g
+	return g, nil
 }
 
-func (g *richGeometry) paintFor(glyph rec.Map) []rec.Map {
-	list, _ := g.byText.Get([2]any{glyph["text"], glyph["font"]})
+func (g *richGeometry) paintFor(glyph paintmodel.ExpectedGlyph) []paintmodel.ObservedGlyph {
+	list, _ := g.byText.Get([2]string{glyph.Text, glyph.Font})
 	return list
 }
 
-func (g *richGeometry) verify() rec.Map {
+func (g *richGeometry) verify() map[string]FragmentMatch {
 	if len(g.glyphs) == 0 && len(g.rules) == 0 {
-		rec.Fail("Native table fragments contain no visible paint")
+		fail("Native table fragments contain no visible paint")
 	}
-	var found rec.Map
+	var found map[string]FragmentMatch
 	matches := 0
 	for _, origin := range g.origins() {
 		if result, ok := g.tryMatch(origin); ok {
@@ -63,70 +149,46 @@ func (g *richGeometry) verify() rec.Map {
 		}
 	}
 	if matches != 1 {
-		rec.Fail("PDF table paint has missing or ambiguous native geometry")
+		fail("PDF table paint has missing or ambiguous native geometry")
 	}
 	return found
 }
 
 // tryMatch is match(origin) rescue Failure nil.
-func (g *richGeometry) tryMatch(origin [2]float64) (result rec.Map, ok bool) {
+func (g *richGeometry) tryMatch(origin [2]float64) (result map[string]FragmentMatch, ok bool) {
 	defer rescueFailure(&ok)
 	return g.match(origin), true
-}
-
-// rescueFailure turns a rec.Failure panic into ok = false.
-func rescueFailure(ok *bool) {
-	recovered := recover()
-	if recovered == nil {
-		return
-	}
-	if _, isFailure := recovered.(rec.Failure); !isFailure {
-		panic(recovered)
-	}
-	*ok = false
 }
 
 func (g *richGeometry) origins() [][2]float64 {
 	result := [][2]float64{}
 	add := func(origin [2]float64) {
-		for _, seen := range result {
-			if seen == origin {
-				return
-			}
+		if slices.Contains(result, origin) {
+			return
 		}
 		result = append(result, origin)
 	}
 	if len(g.glyphs) > 0 {
-		anchor := g.glyphs[0]
-		for _, glyph := range g.glyphs[1:] {
-			if len(g.paintFor(glyph)) < len(g.paintFor(anchor)) {
-				anchor = glyph
+		anchor := g.glyphs[0].glyph
+		for _, item := range g.glyphs[1:] {
+			if len(g.paintFor(item.glyph)) < len(g.paintFor(anchor)) {
+				anchor = item.glyph
 			}
 		}
-		base := paintmodel.Pair(anchor, "baseline")
 		for _, glyph := range g.paintFor(anchor) {
 			if paintmodel.PrecisionIdentity(anchor, glyph) {
-				seen := paintmodel.Pair(glyph, "baseline")
-				add([2]float64{seen[0] - base[0], seen[1] - base[1]})
+				add([2]float64{glyph.Baseline[0] - anchor.Baseline[0], glyph.Baseline[1] - anchor.Baseline[1]})
 			}
 		}
 		return result
 	}
-	anchor := g.rules[0]["rect"].([]float64)
+	anchor := g.rules[0].rect
 	for _, rule := range g.inventory.rules {
-		rect := floatList(rule["rect"])
-		if sameExtent(anchor, rect) {
-			add([2]float64{rect[0] - anchor[0], rect[1] - anchor[1]})
+		if sameExtent(anchor[:], rule.Rect[:]) {
+			add([2]float64{rule.Rect[0] - anchor[0], rule.Rect[1] - anchor[1]})
 		}
 	}
 	return result
-}
-
-func floatList(value any) []float64 {
-	if list, ok := value.([]float64); ok {
-		return list
-	}
-	return geometry.Numbers(rec.AsList(value), len(rec.AsList(value)))
 }
 
 func sameExtent(first, second []float64) bool {
@@ -134,46 +196,52 @@ func sameExtent(first, second []float64) bool {
 		math.Abs((first[3]-first[1])-(second[3]-second[1])) <= paintmodel.RichToleranceBP
 }
 
-type binding struct {
-	native   int
-	pdf      rec.Map
-	raw      []float64
-	residual []float64
-}
-
-func (g *richGeometry) match(origin [2]float64) rec.Map {
-	usedGlyphs, usedRules := map[any]bool{}, map[any]bool{}
-	glyphBindings, ruleBindings := map[any][]binding{}, map[any][]binding{}
+func (g *richGeometry) match(origin [2]float64) map[string]FragmentMatch {
+	usedGlyphs, usedRules := map[string]bool{}, map[string]bool{}
+	matches := make(map[string]*fragmentMeasurements, len(g.fragments))
+	for _, entry := range g.fragments {
+		matches[entry.id] = &fragmentMeasurements{}
+	}
 	for _, glyph := range g.glyphs {
-		g.matchGlyph(glyph, origin, usedGlyphs, glyphBindings)
+		g.matchGlyph(glyph, origin, usedGlyphs, matches[glyph.table])
 	}
 	for _, rule := range g.rules {
-		g.matchRule(rule, origin, usedRules, ruleBindings)
+		g.matchRule(rule, origin, usedRules, matches[rule.table])
 	}
 	g.verifyExclusiveCoverage(origin, usedGlyphs, usedRules)
-	return g.precisionGeometry(origin, glyphBindings, ruleBindings)
+	result := make(map[string]FragmentMatch, len(matches))
+	for id, match := range matches {
+		result[id] = match.proof(origin)
+	}
+	return result
 }
 
-func (g *richGeometry) matchGlyph(glyph rec.Map, origin [2]float64, used map[any]bool, bindings map[any][]binding) {
-	var matched rec.Map
+func (g *richGeometry) matchGlyph(item expectedRichGlyph, origin [2]float64, used map[string]bool, match *fragmentMeasurements) {
+	var matched paintmodel.ObservedGlyph
 	count := 0
-	for _, observed := range g.paintFor(glyph) {
-		if !used[observed["id"]] && paintmodel.PrecisionIdentity(glyph, observed) && paintmodel.PrecisionMatch(glyph, observed, origin) &&
-			math.Abs(paintmodel.Number(glyph, "width")-paintmodel.Number(observed, "width")) <= paintmodel.RichAdvanceTolerance {
+	for _, observed := range g.paintFor(item.glyph) {
+		if !used[observed.ID] && paintmodel.PrecisionIdentity(item.glyph, observed) &&
+			paintmodel.PrecisionMatch(item.glyph, observed, origin) &&
+			math.Abs(item.glyph.Width-observed.Width) <= paintmodel.RichAdvanceTolerance {
 			matched = observed
 			count++
 		}
 	}
 	if count != 1 {
-		rec.Fail("Native table glyph has no unique PDF binding")
+		fail("Native table glyph has no unique PDF binding")
 	}
-	if matched["safe"] != true {
-		rec.Fail("Unsupported table text paint or clipping")
+	if !g.inked(matched.ID, matched.Safe, item.ink) {
+		fail("Unsupported table text paint or clipping")
 	}
-	used[matched["id"]] = true
-	raw, residual := paintmodel.PrecisionErrors(glyph, matched, origin)
-	table := glyph["table"]
-	bindings[table] = append(bindings[table], binding{native: len(bindings[table]), pdf: matched, raw: raw, residual: residual})
+	used[matched.ID] = true
+	raw, residual := paintmodel.PrecisionErrors(item.glyph, matched, origin)
+	match.glyphs = append(match.glyphs, GlyphBinding{Native: int64(len(match.glyphs)), PDF: matched})
+	match.addErrors(raw, residual)
+}
+
+// inked reports whether a bound PDF atom is admissible paint in the ink its native glyph or rule has.
+func (g *richGeometry) inked(id string, safe bool, ink string) bool {
+	return safe && g.inventory.inks[id] == ink
 }
 
 func within(first, second []float64, tolerance float64) bool {
@@ -185,55 +253,53 @@ func within(first, second []float64, tolerance float64) bool {
 	return true
 }
 
-func (g *richGeometry) matchRule(rule rec.Map, origin [2]float64, used map[any]bool, bindings map[any][]binding) {
-	target := paintmodel.Translated(rule["rect"].([]float64), origin)
-	matches := []rec.Map{}
+func (g *richGeometry) matchRule(rule expectedRichRule, origin [2]float64, used map[string]bool, match *fragmentMeasurements) {
+	target := paintmodel.Translated(rule.rect[:], origin)
+	matches := []ObservedRule{}
 	for _, observed := range g.inventory.rules {
-		if !used[observed["id"]] && within(target, floatList(observed["rect"]), paintmodel.RuleToleranceBP) {
+		if !used[observed.ID] && within(target, observed.Rect[:], paintmodel.RuleToleranceBP) {
 			matches = append(matches, observed)
 		}
 	}
 	if len(matches) != 1 && !g.coincidentRules(rule, target, matches) {
-		rec.Fail("Native table rule has no unique PDF binding")
+		fail("Native table rule has no unique PDF binding")
 	}
 	matched := matches[0]
-	if matched["safe"] != true {
-		rec.Fail("Unsupported table rule paint or clipping")
+	if !g.inked(matched.ID, matched.Safe, rule.ink) {
+		fail("Unsupported table rule paint or clipping")
 	}
-	used[matched["id"]] = true
-	rect := floatList(matched["rect"])
+	used[matched.ID] = true
 	errors := make([]float64, len(target))
 	for index := range target {
-		errors[index] = math.Abs(target[index] - rect[index])
+		errors[index] = math.Abs(target[index] - matched.Rect[index])
 	}
-	table := rule["table"]
-	bindings[table] = append(bindings[table], binding{native: len(bindings[table]), pdf: matched, raw: errors, residual: errors})
+	match.rules = append(match.rules, RuleBinding{Native: int64(len(match.rules)), PDF: matched})
+	match.addErrors(errors, errors)
 }
 
 // coincidentRules: longtable deliberately paints a pair of coincident rules. Their ordered
 // occurrences can bind only when the entire equal-paint group has the same native table
 // owner and exact cardinality.
-func (g *richGeometry) coincidentRules(rule rec.Map, target []float64, remaining []rec.Map) bool {
+func (g *richGeometry) coincidentRules(rule expectedRichRule, target []float64, remaining []ObservedRule) bool {
 	if len(remaining) <= 1 {
 		return false
 	}
-	rect := rule["rect"].([]float64)
 	native := 0
 	for _, candidate := range g.rules {
-		if !within(candidate["rect"].([]float64), rect, paintmodel.RichToleranceBP) {
+		if !within(candidate.rect[:], rule.rect[:], paintmodel.RichToleranceBP) {
 			continue
 		}
 		native++
-		if candidate["table"] != rule["table"] || !floatsEqual(candidate["rect"].([]float64), rect) {
+		if candidate.table != rule.table || !floatsEqual(candidate.rect[:], rule.rect[:]) {
 			return false
 		}
 	}
 	if native <= 1 {
 		return false
 	}
-	observed := []rec.Map{}
+	observed := []ObservedRule{}
 	for _, candidate := range g.inventory.rules {
-		if within(target, floatList(candidate["rect"]), paintmodel.RuleToleranceBP) {
+		if within(target, candidate.Rect[:], paintmodel.RuleToleranceBP) {
 			observed = append(observed, candidate)
 		}
 	}
@@ -241,49 +307,42 @@ func (g *richGeometry) coincidentRules(rule rec.Map, target []float64, remaining
 		return false
 	}
 	for _, candidate := range observed[1:] {
-		if !floatsEqual(floatList(candidate["rect"]), floatList(observed[0]["rect"])) {
+		if !floatsEqual(candidate.Rect[:], observed[0].Rect[:]) {
 			return false
 		}
 	}
 	return true
 }
 
-func (g *richGeometry) precisionGeometry(origin [2]float64, glyphs, rules map[any][]binding) rec.Map {
-	result := rec.Map{}
-	for _, entry := range g.fragments {
-		id := rec.Fetch(entry, "id")
-		all := append(append([]binding{}, glyphs[id]...), rules[id]...)
-		raw, residual := []float64{}, []float64{}
-		for _, item := range all {
-			raw, residual = append(raw, item.raw...), append(residual, item.residual...)
-		}
-		result[rec.AsString(id)] = rec.Map{"glyphs": int64(len(glyphs[id])), "rules": int64(len(rules[id])),
-			"origin_bp": []any{origin[0], origin[1]}, "position_model": paintmodel.PositionModel,
-			"maximum_error_bp": paintmodel.Maximum(raw), "maximum_residual_bp": paintmodel.Maximum(residual),
-			"glyph_bindings": bindingList(glyphs[id]), "rule_bindings": bindingList(rules[id])}
-	}
-	return result
+type fragmentMeasurements struct {
+	glyphs        []GlyphBinding
+	rules         []RuleBinding
+	raw, residual []float64
 }
 
-func bindingList(items []binding) []any {
-	result := make([]any, len(items))
-	for index, item := range items {
-		result[index] = rec.Map{"native": int64(item.native), "pdf": item.pdf}
+func (m *fragmentMeasurements) addErrors(raw, residual []float64) {
+	m.raw = append(m.raw, raw...)
+	m.residual = append(m.residual, residual...)
+}
+
+func (m *fragmentMeasurements) proof(origin [2]float64) FragmentMatch {
+	return FragmentMatch{
+		Glyphs: int64(len(m.glyphs)), Rules: int64(len(m.rules)),
+		OriginBP: origin, PositionModel: paintmodel.PositionModel,
+		MaximumErrorBP: paintmodel.Maximum(m.raw), MaximumResidualBP: paintmodel.Maximum(m.residual),
+		GlyphBindings: m.glyphs, RuleBindings: m.rules,
 	}
-	return result
 }
 
 func (g *richGeometry) regions(origin [2]float64) [][]float64 {
 	result := [][]float64{}
 	for _, entry := range g.fragments {
-		for _, value := range rec.FetchList(rec.FetchMap(entry, "fragment"), "rows") {
-			row := rec.AsMap(value)
-			start := geometry.Numbers(rec.FetchList(row, "origin_sp"), 2)
-			height := paintmodel.Number(row, "height") + paintmodel.Number(row, "depth")
-			for _, item := range rec.FetchList(row, "cells") {
-				cell := rec.AsMap(item)
-				left := start[0] + paintmodel.Number(cell, "left")
-				box := geometry.Box([]any{left, start[1], left + paintmodel.Number(cell, "width"), start[1] + height})
+		for _, row := range entry.fragment.Rows {
+			start := row.OriginSP
+			height := row.Height + row.Depth
+			for _, cell := range row.Cells {
+				left := start[0] + cell.Left
+				box := geometry.Box([]any{left, start[1], left + cell.Width, start[1] + height})
 				for index := range box {
 					box[index] = geometry.SPToBP(box[index])
 				}
@@ -304,29 +363,24 @@ func intersects(first, second []float64) bool {
 		first[1] < second[3]-paintmodel.RichToleranceBP && first[3] > second[1]+paintmodel.RichToleranceBP
 }
 
-func (g *richGeometry) verifyExclusiveCoverage(origin [2]float64, glyphs, rules map[any]bool) {
+func (g *richGeometry) verifyExclusiveCoverage(origin [2]float64, glyphs, rules map[string]bool) {
 	bounds := g.regions(origin)
 	hit := func(test func([]float64) bool) bool {
-		for _, rect := range bounds {
-			if test(rect) {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(bounds, test)
 	}
 	for _, glyph := range g.inventory.glyphs {
-		if !glyphs[glyph["id"]] && hit(func(rect []float64) bool { return inside(paintmodel.Pair(glyph, "baseline"), rect) }) {
-			rec.Fail("Unmodeled PDF text in table cells")
+		if !glyphs[glyph.ID] && hit(func(rect []float64) bool { return inside(glyph.Baseline, rect) }) {
+			fail("Unmodeled PDF text in table cells")
 		}
 	}
 	for _, rule := range g.inventory.rules {
-		if !rules[rule["id"]] && hit(func(rect []float64) bool { return intersects(floatList(rule["rect"]), rect) }) {
-			rec.Fail("Unmodeled PDF rule in table cells")
+		if !rules[rule.ID] && hit(func(rect []float64) bool { return intersects(rule.Rect[:], rect) }) {
+			fail("Unmodeled PDF rule in table cells")
 		}
 	}
 	for _, paint := range g.inventory.other {
-		if hit(func(rect []float64) bool { return intersects(floatList(paint["rect"]), rect) }) {
-			rec.Fail("Unsupported PDF image/path in table cells")
+		if hit(func(rect []float64) bool { return intersects(paint.Rect[:], rect) }) {
+			fail("Unsupported PDF image/path in table cells")
 		}
 	}
 }

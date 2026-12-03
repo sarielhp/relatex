@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"strconv"
+	"strings"
 )
 
 // The outlines of a bare CFF CID program (a figure's FontFile3 subset), read as glyph shapes
@@ -241,22 +242,22 @@ func cffDict(dict []byte) map[int][]float64 {
 
 // cffReal reads a real operand's nibbles.
 func cffReal(dict []byte, at int) (float64, int) {
-	text := ""
+	var text strings.Builder
 	for ; at < len(dict); at++ {
 		for _, nibble := range []byte{dict[at] >> 4, dict[at] & 15} {
 			switch {
 			case nibble <= 9:
-				text += string(rune('0' + nibble))
+				text.WriteByte('0' + nibble)
 			case nibble == 10:
-				text += "."
+				text.WriteString(".")
 			case nibble == 11:
-				text += "E"
+				text.WriteString("E")
 			case nibble == 12:
-				text += "E-"
+				text.WriteString("E-")
 			case nibble == 14:
-				text += "-"
+				text.WriteString("-")
 			case nibble == 15:
-				value, _ := strconv.ParseFloat(text, 64) // a malformed real reads 0
+				value, _ := strconv.ParseFloat(text.String(), 64) // a malformed real reads 0
 				return value, at + 1
 			}
 		}

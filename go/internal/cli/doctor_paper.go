@@ -3,6 +3,7 @@ package cli
 import (
 	"archive/zip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -59,6 +60,7 @@ type paperProgram struct {
 	Name  string `json:"name"`
 	Path  string `json:"path,omitempty"`
 	Found bool   `json:"found"`
+	Hint  string `json:"install,omitempty"`
 }
 
 // paperReport is relatex doctor PAPER's answer.
@@ -126,7 +128,7 @@ func noteBibliography(bib *bibUse, kind, options, names string) {
 	if kind != "usepackage" && kind != "RequirePackage" && kind != "RequirePackageWithOptions" {
 		return
 	}
-	for _, name := range strings.Split(names, ",") {
+	for name := range strings.SplitSeq(names, ",") {
 		if strings.TrimSpace(name) != "biblatex" {
 			continue
 		}
@@ -141,7 +143,7 @@ func noteBibliography(bib *bibUse, kind, options, names string) {
 func namedNeeds(kind, names, where string) []paperNeed {
 	parts := needExtension[kind]
 	var needs []paperNeed
-	for _, name := range strings.Split(names, ",") {
+	for name := range strings.SplitSeq(names, ",") {
 		name = strings.Join(strings.Fields(name), "")
 		if name == "" || strings.ContainsAny(name, `#\`) {
 			continue
@@ -175,11 +177,11 @@ func lookupTeXFiles(kpsewhich string, files []string) (map[string]string, error)
 	run.Dir = os.TempDir()
 	output, err := run.Output()
 	if err != nil {
-		if _, exited := err.(*exec.ExitError); !exited {
+		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
 			return nil, err
 		}
 	}
-	for _, line := range strings.Split(string(output), "\n") {
+	for line := range strings.SplitSeq(string(output), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			found[path.Base(filepath.ToSlash(line))] = line
 		}
@@ -206,7 +208,7 @@ func inPaper(directory string, read []*a11ylint.File, file string) bool {
 // `tlmgr search --global --file /file` ("package:" lines, each followed by its indented paths).
 func parseTlmgrSearch(output, file string) string {
 	owner := ""
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		switch {
 		case strings.HasPrefix(line, "tlmgr:"), strings.TrimSpace(line) == "":
 		case line[0] != ' ' && line[0] != '\t':
@@ -259,7 +261,7 @@ func paperSource(input, requested string) (directory, main, scratch string) {
 	if info.Mode().IsRegular() {
 		scratch = command.Scratch("doctor-")
 		if err = extractSources(input, scratch); err != nil {
-			os.RemoveAll(scratch)
+			_ = os.RemoveAll(scratch)
 			fail(err.Error())
 		}
 		directory = scratch
@@ -267,7 +269,7 @@ func paperSource(input, requested string) (directory, main, scratch string) {
 	main, _ = options["main"].(string)
 	if main == "" {
 		if main, err = a11ylint.FindMain(directory, ""); err != nil {
-			os.RemoveAll(scratch)
+			_ = os.RemoveAll(scratch)
 			fail(err.Error())
 		}
 	}
@@ -281,7 +283,7 @@ func extractSources(archive, directory string) error {
 	if err != nil {
 		return fmt.Errorf("%s is neither a directory, a .tex file nor a ZIP: %w", archive, err)
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	prefix := commonFolder(reader.File)
 	for _, entry := range reader.File {
 		name := path.Clean(strings.TrimPrefix(entry.Name, prefix))
@@ -327,21 +329,23 @@ func extractEntry(entry *zip.File, target string) error {
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 	out, err := os.Create(target)
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-	_, err = io.Copy(out, io.LimitReader(source, 64<<20))
-	return err
+	if _, err = io.Copy(out, io.LimitReader(source, 64<<20)); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // diagnosePaper reads the paper's sources and checks each file they ask for.
 func diagnosePaper(input, requested string, withTlmgr bool) paperReport {
 	directory, main, scratch := paperSource(input, requested)
 	if scratch != "" {
-		defer os.RemoveAll(scratch)
+		defer func() { _ = os.RemoveAll(scratch) }()
 	}
 	files, err := a11ylint.Load(directory, main)
 	if err != nil {
@@ -377,6 +381,9 @@ func (r *paperReport) checkNeeds(needs []paperNeed, directory string, files []*a
 	kpsewhich := kpsewhichFor(engine)
 	if kpsewhich == "" && len(wanted) > 0 {
 		r.LookupError = "kpsewhich was not found: TeX Live is missing (relatex doctor)"
+		if runtime.GOOS == "linux" {
+			r.LookupError += "; install: " + doctorInstallHint("kpsewhich")
+		}
 		r.Ready = false
 		return
 	}
@@ -424,15 +431,18 @@ func (r *paperReport) checkBibliography(bib bibUse, engine string) {
 	program := &paperProgram{Name: name}
 	program.Path, _ = beside(name)(engine)
 	program.Found = program.Path != ""
+	if !program.Found {
+		program.Hint = doctorInstallHint(name)
+	}
 	r.Program = program
 	r.Ready = r.Ready && program.Found
 }
 
 // text is the report as doctor PAPER prints it.
-func (r paperReport) text() string {
+func (r *paperReport) text() string {
 	var out strings.Builder
-	fmt.Fprintf(&out, "Paper     %s (%d source files read)\n", r.Main, len(r.FilesRead))
-	fmt.Fprintf(&out, "Checked   %d classes, packages and styles: %d in the paper, %d missing\n", r.Checked, r.InPaper, len(r.Missing))
+	fmt.Fprintf(&out, "Paper     %s (%s read)\n", r.Main, countText(len(r.FilesRead), "source file"))
+	fmt.Fprintf(&out, "Checked   %d classes, packages and styles: %d bundled in the paper, %d missing\n", r.Checked, r.InPaper, len(r.Missing))
 	if r.LookupError != "" {
 		fmt.Fprintf(&out, "  MISSING  %s\n", r.LookupError)
 	}
@@ -450,7 +460,7 @@ func (r paperReport) text() string {
 	return out.String()
 }
 
-func (r paperReport) bibliographyText(out *strings.Builder) {
+func (r *paperReport) bibliographyText(out *strings.Builder) {
 	if r.Bibliography == nil {
 		out.WriteString("Bibliography  none needs a program\n")
 		return
@@ -459,16 +469,16 @@ func (r paperReport) bibliographyText(out *strings.Builder) {
 	if r.Bibliography.Biblatex {
 		style = "biblatex, backend " + map[bool]string{true: r.Bibliography.Backend, false: "biber (default)"}[r.Bibliography.Backend != ""]
 	}
-	status := fmt.Sprintf("ok %s", r.Program.Path)
+	status := "ok " + r.Program.Path
 	if !r.Program.Found {
-		status = "MISSING " + r.Program.Name + " install: " + doctorInstallHint(r.Program.Name)
+		status = "MISSING " + r.Program.Name + " install: " + r.Program.Hint
 	}
 	fmt.Fprintf(out, "Bibliography  %s: %s\n", style, status)
 }
 
 // doctorInstallHint is the install hint of a program in the program list, for this platform.
 func doctorInstallHint(name string) string {
-	for _, spec := range doctorTools() {
+	for _, spec := range doctorTools(hostDistro()) {
 		if spec.name == name {
 			if runtime.GOOS == "windows" {
 				return spec.windows
@@ -487,7 +497,10 @@ func doctorPaper(input, requested string, withTlmgr, asJSON bool) {
 		status = 1
 	}
 	if asJSON {
-		data, _ := json.MarshalIndent(report, "", "  ")
+		data, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			failRuntime("%v", err)
+		}
 		panic(&exitRequest{stdout: string(data) + "\n", status: status})
 	}
 	panic(&exitRequest{stdout: report.text(), status: status})

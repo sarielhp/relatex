@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // page is a reading page that loads its script, a figure and two fonts, one of them only through
@@ -61,7 +61,7 @@ func TestPublicationFailsWhenAPageLoadsAMissingFile(t *testing.T) {
 	}
 	defer func() {
 		failure := recover()
-		if failure == nil || !strings.Contains(failure.(rec.Failure).Message, "chapter-01.html: fonts/gone.css") {
+		if failure == nil || !strings.Contains(failure.(stagefail.Failure).Message, "chapter-01.html: fonts/gone.css") {
 			t.Errorf("checkPublishedReferences did not fail on the missing file: %v", failure)
 		}
 	}()

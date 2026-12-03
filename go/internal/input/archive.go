@@ -26,7 +26,6 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Limits are Archive::LIMITS.
@@ -47,7 +46,7 @@ var (
 // Archive is one checked snapshot: Directory holds source.zip, files/ and inventory.json.
 type Archive struct {
 	Directory string
-	Manifest  rec.Map
+	Manifest  map[string]any
 	expanded  int64
 }
 
@@ -74,7 +73,7 @@ func NewArchive(path, directory string) *Archive {
 	check(err)
 	a := &Archive{Directory: absolute}
 	if _, statErr := os.Lstat(absolute); statErr == nil {
-		rec.Fail("Archive snapshot already exists")
+		fail("Archive snapshot already exists")
 	}
 	check(os.Mkdir(absolute, 0o700))
 	snapshot := filepath.Join(absolute, "source.zip")
@@ -82,13 +81,13 @@ func NewArchive(path, directory string) *Archive {
 	info, err := os.Stat(snapshot)
 	check(err)
 	if info.Size() > Limits["zip_bytes"] {
-		rec.Fail("ZIP byte limit exceeded")
+		fail("ZIP byte limit exceeded")
 	}
-	limits := rec.Map{}
+	limits := map[string]any{}
 	for key, value := range Limits {
 		limits[key] = value
 	}
-	a.Manifest = rec.Map{"zip_sha256": fileDigest(snapshot), "zip_bytes": info.Size(), "zip_reader": "go " + runtime.Version(),
+	a.Manifest = map[string]any{"zip_sha256": fileDigest(snapshot), "zip_bytes": info.Size(), "zip_reader": "go " + runtime.Version(),
 		"limits": limits, "files": []any{}}
 	a.extract(snapshot)
 	a.write()
@@ -102,7 +101,7 @@ func (a *Archive) write() {
 func copyLimited(from, to string, limit int64) {
 	input, err := os.Open(from)
 	check(err)
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	output, err := os.Create(to)
 	check(err)
 	_, err = io.Copy(output, io.LimitReader(input, limit))
@@ -120,14 +119,32 @@ func digest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func fail(format string, args ...any) { panic(fmt.Errorf(format, args...)) }
+
 func check(err error) {
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }
 
-func invalidZIP(format string, args ...any) {
-	rec.Fail("Invalid ZIP: "+format, args...)
+func invalidZIP(format string, args ...any) { fail("Invalid ZIP: "+format, args...) }
+
+func inspectString(text string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range text {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func (a *Archive) extract(snapshot string) {
@@ -140,13 +157,13 @@ func (a *Archive) extract(snapshot string) {
 	for _, entry := range entries {
 		key := strings.TrimSuffix(strings.ReplaceAll(entry.name, `\`, "/"), "/")
 		if names[key] {
-			rec.Fail("Duplicate or incomplete ZIP directory")
+			fail("Duplicate or incomplete ZIP directory")
 		}
 		names[key] = true
 	}
 	for _, entry := range entries {
 		if strings.Contains(entry.name, `\`) {
-			rec.Fail("ZIP filenames were normalized by the reader")
+			fail("ZIP filenames were normalized by the reader")
 		}
 	}
 	a.inventory(entries)
@@ -165,26 +182,26 @@ func centralDirectory(data []byte) []centralEntry {
 	tail := data[max(len(data)-65_557, 0):]
 	offset := bytes.LastIndex(tail, []byte("PK\x05\x06"))
 	if offset < 0 || len(tail)-offset < 22 {
-		rec.Fail("Truncated or missing ZIP end record")
+		fail("Truncated or missing ZIP end record")
 	}
 	record := tail[offset : offset+22]
 	if offset+22+int(binary.LittleEndian.Uint16(record[20:])) != len(tail) {
-		rec.Fail("Truncated ZIP comment or trailing data")
+		fail("Truncated ZIP comment or trailing data")
 	}
 	disk, startDisk := binary.LittleEndian.Uint16(record[4:]), binary.LittleEndian.Uint16(record[6:])
 	onDisk, count := binary.LittleEndian.Uint16(record[8:]), binary.LittleEndian.Uint16(record[10:])
 	size, start := binary.LittleEndian.Uint32(record[12:]), binary.LittleEndian.Uint32(record[16:])
 	if disk != 0 || startDisk != 0 || onDisk != count {
-		rec.Fail("Multi-volume ZIP is unsupported")
+		fail("Multi-volume ZIP is unsupported")
 	}
 	if count == 0xffff || size == 0xffffffff || start == 0xffffffff {
-		rec.Fail("ZIP64 central directory is outside the initial archive profile")
+		fail("ZIP64 central directory is outside the initial archive profile")
 	}
 	if int64(count) > Limits["entries"] {
-		rec.Fail("ZIP entry limit exceeded")
+		fail("ZIP entry limit exceeded")
 	}
 	if int64(start)+int64(size) > int64(len(data)) {
-		rec.Fail("ZIP central directory exceeds archive")
+		fail("ZIP central directory exceeds archive")
 	}
 	return centralEntries(data, int(start), int(size), int(count))
 }
@@ -194,13 +211,13 @@ func centralEntries(data []byte, start, size, count int) []centralEntry {
 	entries := make([]centralEntry, 0, count)
 	for range count {
 		if position+46 > len(data) || !bytes.HasPrefix(data[position:], []byte("PK\x01\x02")) {
-			rec.Fail("Invalid ZIP central directory header")
+			fail("Invalid ZIP central directory header")
 		}
 		header := data[position : position+46]
 		nameSize := int(binary.LittleEndian.Uint16(header[28:]))
 		extraSize, commentSize := int(binary.LittleEndian.Uint16(header[30:])), int(binary.LittleEndian.Uint16(header[32:]))
 		if nameSize > 4096 {
-			rec.Fail("ZIP filename size limit")
+			fail("ZIP filename size limit")
 		}
 		nameEnd := min(position+46+nameSize, len(data))
 		entry := newCentralEntry(header, string(data[position+46:nameEnd]))
@@ -209,7 +226,7 @@ func centralEntries(data []byte, start, size, count int) []centralEntry {
 		position += 46 + nameSize + extraSize + commentSize
 	}
 	if position != start+size {
-		rec.Fail("ZIP central directory size/count mismatch")
+		fail("ZIP central directory size/count mismatch")
 	}
 	return entries
 }
@@ -274,7 +291,7 @@ func zip64Fields(entry centralEntry, header, field []byte) centralEntry {
 func checkedName(entry centralEntry) string {
 	name := entry.name
 	if !utf8.ValidString(name) {
-		rec.Fail("Invalid ZIP filename encoding")
+		fail("Invalid ZIP filename encoding")
 	}
 	path := strings.TrimSuffix(name, "/")
 	parts := []string{}
@@ -282,29 +299,29 @@ func checkedName(entry centralEntry) string {
 		parts = strings.Split(path, "/")
 	}
 	if unsafeName.MatchString(name) || slices.ContainsFunc(parts, func(part string) bool { return part == "" || part == "." || part == ".." }) {
-		rec.Fail("Unsafe ZIP path: %s", rec.InspectString(name))
+		fail("Unsafe ZIP path: %s", inspectString(name))
 	}
 	refuseUnstorable(name, parts)
 	if len(name) > 4096 || int64(len(parts)) > Limits["depth"] {
-		rec.Fail("ZIP path limit exceeded")
+		fail("ZIP path limit exceeded")
 	}
 	if entry.symlink || !entry.regularFileType {
-		rec.Fail("ZIP symlinks and special files are forbidden")
+		fail("ZIP symlinks and special files are forbidden")
 	}
 	if entry.flags&1 != 0 {
-		rec.Fail("Encrypted ZIP entries are unsupported")
+		fail("Encrypted ZIP entries are unsupported")
 	}
 	if entry.method != 0 && entry.method != 8 {
-		rec.Fail("Unsupported ZIP compression")
+		fail("Unsupported ZIP compression")
 	}
 	if entry.size > Limits["entry_bytes"] {
-		rec.Fail("ZIP entry byte limit exceeded")
+		fail("ZIP entry byte limit exceeded")
 	}
 	if entry.directory && entry.size > 0 {
-		rec.Fail("ZIP directory contains data")
+		fail("ZIP directory contains data")
 	}
 	if entry.directory != strings.HasSuffix(name, "/") {
-		rec.Fail("ZIP directory type/name mismatch")
+		fail("ZIP directory type/name mismatch")
 	}
 	return path
 }
@@ -319,7 +336,7 @@ func (a *Archive) inventory(entries []centralEntry) {
 		path := checkedName(entry)
 		key := norm.NFC.String(path)
 		if _, seen := paths[key]; seen {
-			rec.Fail("Colliding ZIP path: %s", path)
+			fail("Colliding ZIP path: %s", path)
 		}
 		paths[key] = entry.directory
 		keys = append(keys, key)
@@ -329,25 +346,25 @@ func (a *Archive) inventory(entries []centralEntry) {
 		parts := strings.Split(key, "/")
 		for length := 1; length < len(parts); length++ {
 			if directory, ok := paths[strings.Join(parts[:length], "/")]; ok && !directory {
-				rec.Fail("ZIP file/directory collision: %s", key)
+				fail("ZIP file/directory collision: %s", key)
 			}
 		}
 	}
 	if total > Limits["expanded_bytes"] {
-		rec.Fail("Expanded ZIP byte limit exceeded")
+		fail("Expanded ZIP byte limit exceeded")
 	}
 }
 
 func verifyLocalHeader(data []byte, entry centralEntry) {
 	offset := entry.localOffset
 	if offset+30 > int64(len(data)) || !bytes.HasPrefix(data[offset:], []byte("PK\x03\x04")) {
-		rec.Fail("Truncated ZIP local header")
+		fail("Truncated ZIP local header")
 	}
 	header := data[offset : offset+30]
 	nameSize := int64(binary.LittleEndian.Uint16(header[26:]))
 	name := data[offset+30 : min(offset+30+nameSize, int64(len(data)))]
 	if string(name) != entry.name || binary.LittleEndian.Uint16(header[8:]) != entry.method {
-		rec.Fail("ZIP local/central header mismatch or normalized filename")
+		fail("ZIP local/central header mismatch or normalized filename")
 	}
 }
 
@@ -370,10 +387,10 @@ func entryData(data []byte, entry centralEntry) io.Reader {
 func (a *Archive) extractEntry(data []byte, entry centralEntry) {
 	path := checkedName(entry)
 	target := filepath.Join(a.Directory, "files", path)
-	files := rec.FetchList(a.Manifest, "files")
+	files, _ := a.Manifest["files"].([]any)
 	if entry.directory {
 		check(os.MkdirAll(target, 0o755))
-		a.Manifest["files"] = append(files, rec.Map{"path": path, "directory": true, "bytes": int64(0)})
+		a.Manifest["files"] = append(files, map[string]any{"path": path, "directory": true, "bytes": int64(0)})
 		return
 	}
 	check(os.MkdirAll(filepath.Dir(target), 0o755))
@@ -383,7 +400,7 @@ func (a *Archive) extractEntry(data []byte, entry centralEntry) {
 	check(output.Close())
 	content, err := os.ReadFile(target)
 	check(err)
-	a.Manifest["files"] = append(files, rec.Map{"path": path, "directory": false, "bytes": written, "sha256": digest(content)})
+	a.Manifest["files"] = append(files, map[string]any{"path": path, "directory": false, "bytes": written, "sha256": digest(content)})
 }
 
 // copyEntry is Archive#copy_entry: the inflated bytes within the declared size and the
@@ -399,7 +416,7 @@ func (a *Archive) copyEntry(data []byte, entry centralEntry, output io.Writer) i
 			size += int64(count)
 			a.expanded += int64(count)
 			if size > entry.size || size > Limits["entry_bytes"] || a.expanded > Limits["expanded_bytes"] {
-				rec.Fail("Actual ZIP expansion exceeds declared size or limits")
+				fail("Actual ZIP expansion exceeds declared size or limits")
 			}
 			crc = crc32.Update(crc, crc32.IEEETable, buffer[:count])
 			_, writeErr := output.Write(buffer[:count])
@@ -413,7 +430,7 @@ func (a *Archive) copyEntry(data []byte, entry centralEntry, output io.Writer) i
 		}
 	}
 	if size != entry.size || crc != entry.crc {
-		rec.Fail("ZIP size or CRC mismatch")
+		fail("ZIP size or CRC mismatch")
 	}
 	return size
 }
@@ -423,32 +440,44 @@ var lower = cases.Lower(language.Und)
 // SelectMain is Archive#select_main: the requested main file; else the only top-level .tex
 // file besides the ignored ones; else the only .tex file that begins a document.
 func (a *Archive) SelectMain(requested string, ignore []string) string {
+	files := []string{}
+	rawFiles, _ := a.Manifest["files"].([]any)
+	for _, value := range rawFiles {
+		file, _ := value.(map[string]any)
+		if file["directory"] != true {
+			path, _ := file["path"].(string)
+			files = append(files, path)
+		}
+	}
+	selected, candidates, selection := sourceDirectory(filepath.Join(a.Directory, "files")).selectMain(files, requested, ignore)
+	a.Manifest["main"], a.Manifest["main_candidates"], a.Manifest["selection"] = selected, candidates, selection
+	a.write()
+	return selected
+}
+
+func (d sourceDirectory) selectMain(files []string, requested string, ignore []string) (string, []any, string) {
 	ignored := make([]string, len(ignore))
 	for index, name := range ignore {
 		ignored[index] = lower.String(name)
 	}
-	files := []string{}
-	for _, value := range rec.FetchList(a.Manifest, "files") {
-		file := rec.AsMap(value)
-		if file["directory"] != true {
-			files = append(files, rec.FetchString(file, "path"))
-		}
-	}
-	topLevel, candidates := []string{}, []any{}
+	topLevel, pool := []string{}, []string{}
 	for _, path := range files {
 		lowered := lower.String(path)
 		if !strings.Contains(path, "/") && strings.HasSuffix(lowered, ".tex") && !slices.Contains(ignored, lowered) {
 			topLevel = append(topLevel, path)
 		}
-		if strings.HasSuffix(lowered, ".tex") && !slices.Contains(ignored, lower.String(filepath.Base(path))) && a.beginsDocument(path) {
-			candidates = append(candidates, path)
+		if strings.HasSuffix(lowered, ".tex") && !slices.Contains(ignored, lower.String(filepath.Base(path))) && beginsDocument.MatchString(d.read(path)) {
+			pool = append(pool, path)
 		}
 	}
-	selected := chooseMain(requested, topLevel, candidates)
+	selected := chooseMain(requested, topLevel, pool)
+	candidates := make([]any, len(pool))
+	for index, path := range pool {
+		candidates[index] = path
+	}
 	narrowed, reason := "", ""
-	pool := anyStrings(candidates)
-	if selected == "" && len(candidates) > 1 {
-		narrowed, reason, pool = a.narrowMain(files, pool, ignored)
+	if selected == "" && len(pool) > 1 {
+		narrowed, reason, pool = d.narrowMain(files, pool, ignored)
 		selected = narrowed
 	}
 	besides := ""
@@ -460,48 +489,33 @@ func (a *Archive) SelectMain(requested string, ignore []string) string {
 		if len(candidates) > 0 {
 			listed = pool
 		}
-		rec.Fail("%s", ambiguousMain(listed, besides))
+		fail("%s", ambiguousMain(listed, besides))
 	}
 	if !slices.Contains(files, selected) || !strings.HasSuffix(lower.String(selected), ".tex") {
-		rec.Fail("Requested main is outside the archive, missing, or not a .tex file")
+		fail("Requested main is outside the archive, missing, or not a .tex file")
 	}
 	selection := "unique textual candidate; not compilation evidence"
-	if requested != "" {
+	switch {
+	case requested != "":
 		selection = "explicit"
-	} else if len(topLevel) == 1 {
+	case len(topLevel) == 1:
 		selection = "only top-level .tex file" + besides
-	} else if narrowed != "" {
+	case narrowed != "":
 		selection = reason + " (several documents); not compilation evidence"
 	}
-	a.Manifest["main"], a.Manifest["main_candidates"], a.Manifest["selection"] = selected, candidates, selection
-	a.write()
-	return selected
+	return selected, candidates, selection
 }
 
-func chooseMain(requested string, topLevel []string, candidates []any) string {
+func chooseMain(requested string, topLevel, candidates []string) string {
 	switch {
 	case requested != "":
 		return requested
 	case len(topLevel) == 1:
 		return topLevel[0]
 	case len(candidates) == 1:
-		return rec.AsString(candidates[0])
+		return candidates[0]
 	}
 	return ""
-}
-
-func anyStrings(values []any) []string {
-	result := make([]string, len(values))
-	for index, value := range values {
-		result[index] = rec.AsString(value)
-	}
-	return result
-}
-
-func (a *Archive) beginsDocument(path string) bool {
-	text, err := os.ReadFile(filepath.Join(a.Directory, "files", path))
-	check(err)
-	return beginsDocument.Match(text)
 }
 
 // ambiguousMain is Archive#ambiguous_main: which files could be the main one and how to choose.

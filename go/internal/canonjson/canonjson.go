@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -36,7 +37,7 @@ func Decode(r io.Reader) (any, error) {
 		return nil, fmt.Errorf("decode json: %w", err)
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return nil, fmt.Errorf("decode json: trailing data after the value")
+		return nil, errors.New("decode json: trailing data after the value")
 	}
 	return convert(value)
 }
@@ -159,7 +160,7 @@ func writeArray(buffer *bytes.Buffer, items []any) error {
 // written as is.
 func writeString(buffer *bytes.Buffer, text string) {
 	buffer.WriteByte('"')
-	for index := 0; index < len(text); index++ {
+	for index := range len(text) {
 		character := text[index]
 		switch character {
 		case '"':

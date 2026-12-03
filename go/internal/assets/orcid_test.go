@@ -5,20 +5,19 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/links"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // An ORCID logo span becomes the shared logo, linked and square at the picture's size; any
 // other rendered picture stays to be cropped.
 func TestApplyOrcid(t *testing.T) {
-	logo := rec.Map{"type": "rendered_graphic", "id": "r1", "graphic": int64(3), "page": int64(1),
+	logo := map[string]any{"type": "rendered_graphic", "id": "r1", "graphic": int64(3), "page": int64(1),
 		"region_sp": []any{int64(0), int64(0), int64(400_000), int64(500_000)}, "depth_sp": int64(50_000),
 		"external_link": int64(7)}
-	other := rec.Map{"type": "rendered_graphic", "id": "r2", "graphic": int64(4), "page": int64(1),
+	other := map[string]any{"type": "rendered_graphic", "id": "r2", "graphic": int64(4), "page": int64(1),
 		"region_sp": []any{int64(0), int64(0), int64(4_000_000), int64(4_000_000)}, "depth_sp": int64(0)}
 	files := map[string][]byte{}
-	crops := applyOrcid([]rec.Map{logo, other}, files)
-	if len(crops) != 1 || crops[0]["id"] != "r2" {
+	crops := applyOrcid([]renderedSpan{decodeRenderedSpan(logo), decodeRenderedSpan(other)}, files)
+	if len(crops) != 1 || crops[0].id != "r2" {
 		t.Fatalf("crops = %v, want only r2", crops)
 	}
 	if !bytes.Equal(files[links.OrcidSource], orcidLogo) || !bytes.HasPrefix(orcidLogo, []byte("%PDF-")) {

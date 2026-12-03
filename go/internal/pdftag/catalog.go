@@ -12,19 +12,30 @@ import (
 // catalog marks the document tagged, names its language and title and identifies PDF/UA-2.
 func (w *treeWriter) catalog(treeRoot string) {
 	ref := w.file.root()
-	dict := copyDict(w.file.dict(ref))
-	dict["/StructTreeRoot"] = treeRoot
-	dict["/MarkInfo"] = map[string]any{"/Marked": true}
-	dict["/Lang"] = "u:" + w.language
+	dict := copyDict(w.file.refDict(ref))
+	dict["/StructTreeRoot"] = pdfStringValue(treeRoot)
+	dict["/MarkInfo"] = w.markInfo(dict["/MarkInfo"])
+	dict["/Lang"] = pdfStringValue("u:" + w.language)
 	preferences := copyDict(w.file.dict(dict["/ViewerPreferences"]))
-	preferences["/DisplayDocTitle"] = true
+	preferences["/DisplayDocTitle"] = pdfBool(true)
 	dict["/ViewerPreferences"] = preferences
 	if properties := w.withoutAutoStates(dict["/OCProperties"]); properties != nil {
 		dict["/OCProperties"] = properties
 	}
-	dict["/Metadata"] = w.file.addStream(map[string]any{"/Type": "/Metadata", "/Subtype": "/XML"},
-		[]byte(xmp(w.title, w.language)))
+	dict["/Metadata"] = pdfStringValue(w.file.addStream(pdfDict{"/Type": pdfStringValue("/Metadata"), "/Subtype": pdfStringValue("/XML")},
+		[]byte(xmp(w.title, w.language))))
 	w.file.set(ref, dict)
+}
+
+func (w *treeWriter) markInfo(value pdfValue) pdfValue {
+	existing := w.file.dict(value)
+	marked := copyDict(existing)
+	marked["/Marked"] = pdfBool(true)
+	if ref := textOf(value); existing != nil && isRef(ref) {
+		w.file.set(ref, marked)
+		return value
+	}
+	return marked
 }
 
 // withoutAutoStates is the optional content properties without the AS key of any configuration
@@ -32,14 +43,14 @@ func (w *treeWriter) catalog(treeRoot string) {
 // when there are none to change. The View entry is folded into the configuration first: an OCG whose
 // Usage says its View state is OFF (ON) is listed OFF (taken off the list), as a viewer applies the
 // entry, so the pages show what they showed. Print and Export say nothing about the screen.
-func (w *treeWriter) withoutAutoStates(value any) map[string]any {
+func (w *treeWriter) withoutAutoStates(value pdfValue) pdfDict {
 	properties := w.file.dict(value)
 	if properties == nil {
 		return nil
 	}
 	result, changed := copyDict(properties), false
 	list := slices.Clone(w.file.array(properties["/Configs"]))
-	configs := append([]any{properties["/D"]}, list...)
+	configs := append(pdfArray{properties["/D"]}, list...)
 	for index, config := range configs {
 		dict := w.file.dict(config)
 		if dict == nil || dict["/AS"] == nil {
@@ -65,23 +76,23 @@ func (w *treeWriter) withoutAutoStates(value any) map[string]any {
 
 // foldViewState returns a copy of the configuration with its AS array's View entries applied to
 // its OFF list.
-func (w *treeWriter) foldViewState(config map[string]any) map[string]any {
+func (w *treeWriter) foldViewState(config pdfDict) pdfDict {
 	result := copyDict(config)
 	off := slices.Clone(w.file.array(config["/OFF"]))
 	for _, entry := range w.file.array(config["/AS"]) {
 		state := w.file.dict(entry)
-		if state["/Event"] != "/View" {
+		if state.text("/Event") != "/View" {
 			continue
 		}
 		for _, group := range w.file.array(state["/OCGs"]) {
 			view := w.file.dict(w.file.dict(w.file.dict(group)["/Usage"])["/View"])
-			switch view["/ViewState"] {
+			switch view.text("/ViewState") {
 			case "/OFF":
-				if !slices.Contains(off, group) {
+				if !slices.ContainsFunc(off, func(item pdfValue) bool { return pdfValueEqual(item, group) }) {
 					off = append(off, group)
 				}
 			case "/ON":
-				off = slices.DeleteFunc(off, func(item any) bool { return item == group })
+				off = slices.DeleteFunc(off, func(item pdfValue) bool { return pdfValueEqual(item, group) })
 			}
 		}
 	}
@@ -130,13 +141,13 @@ func (w *treeWriter) linkAnnotations(index int, p page, root *selem) {
 	}
 	frame := w.file.frameOf(p)
 	for _, value := range annots {
-		ref, _ := value.(string)
-		annot := w.file.dict(ref)
+		ref := textOf(value)
+		annot := w.file.refDict(ref)
 		if annot == nil || !isRef(ref) {
 			continue
 		}
 		role := "Annot"
-		switch annot["/Subtype"] {
+		switch annot.text("/Subtype") {
 		case "/Link":
 			role = "Link"
 		case "/Widget":
@@ -149,11 +160,11 @@ func (w *treeWriter) linkAnnotations(index int, p page, root *selem) {
 			element = &selem{role: role}
 			w.placeLink(element, index+1, w.file.array(annot["/Rect"]), frame, root)
 		}
-		element.key, element.objr = key, map[string]any{"/Type": "/OBJR", "/Obj": ref, "/Pg": p.ref}
+		element.key, element.objr = key, &objectReference{object: ref, page: p.ref}
 		dict := copyDict(annot)
-		dict["/StructParent"] = key
+		dict["/StructParent"] = pdfInt(key)
 		if _, has := dict["/Contents"]; !has {
-			dict["/Contents"] = "u:" + w.linkText(annot)
+			dict["/Contents"] = pdfStringValue("u:" + w.linkText(annot))
 		}
 		w.file.set(ref, dict)
 		w.links++
@@ -163,7 +174,7 @@ func (w *treeWriter) linkAnnotations(index int, p page, root *selem) {
 
 // placeLink puts the Link inside the first text leaf whose glyph lies in the annotation's
 // rectangle, else at the end of the document.
-func (w *treeWriter) placeLink(element *selem, number int, rect []any, frame pageFrame, root *selem) {
+func (w *treeWriter) placeLink(element *selem, number int, rect pdfArray, frame pageFrame, root *selem) {
 	if len(rect) == 4 {
 		left, top := frame.layout(numberOf(rect[0]), numberOf(rect[1]))
 		right, bottom := frame.layout(numberOf(rect[2]), numberOf(rect[3]))
@@ -188,9 +199,9 @@ func (w *treeWriter) placeLink(element *selem, number int, rect []any, frame pag
 }
 
 // linkText describes a link annotation that has no Contents.
-func (w *treeWriter) linkText(annot map[string]any) string {
+func (w *treeWriter) linkText(annot pdfDict) string {
 	action := w.file.dict(annot["/A"])
-	switch action["/S"] {
+	switch action.text("/S") {
 	case "/URI":
 		return "Link to " + pdfText(action["/URI"])
 	case "/Named":
@@ -205,14 +216,15 @@ func (w *treeWriter) linkText(annot map[string]any) string {
 }
 
 // pdfText is a qpdf JSON string or name as text.
-func pdfText(value any) string {
-	text, ok := value.(string)
+func pdfText(value pdfValue) string {
+	v, ok := value.(pdfStringValue)
 	if !ok {
 		return "a place in the document"
 	}
+	text := string(v)
 	for _, prefix := range []string{"u:", "/"} {
-		if strings.HasPrefix(text, prefix) {
-			return strings.TrimPrefix(text, prefix)
+		if after, ok := strings.CutPrefix(text, prefix); ok {
+			return after
 		}
 	}
 	if strings.HasPrefix(text, "b:") {

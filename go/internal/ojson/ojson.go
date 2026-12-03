@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // Object is a JSON object in its key order.
@@ -25,7 +25,13 @@ type Object []Pair
 type Pair [2]any
 
 // Key is the pair's key.
-func (p Pair) Key() string { return p[0].(string) }
+func (p Pair) Key() string {
+	key, isString := p[0].(string)
+	if !isString {
+		stagefail.Fail("expected an object key, got %T", p[0])
+	}
+	return key
+}
 
 // Value is the pair's value.
 func (p Pair) Value() any { return p[1] }
@@ -62,8 +68,8 @@ func (o Object) Set(key string, value any) Object {
 }
 
 // Plain is the object as a plain JSON map, nested objects too (for callers that compare it).
-func (o Object) Plain() rec.Map {
-	result := rec.Map{}
+func (o Object) Plain() map[string]any {
+	result := map[string]any{}
 	for _, pair := range o {
 		result[pair.Key()] = Plain(pair.Value())
 	}
@@ -94,7 +100,7 @@ func Decode(r io.Reader) (any, error) {
 		return nil, err
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("decode json: trailing data after the value")
+		return nil, errors.New("decode json: trailing data after the value")
 	}
 	return value, nil
 }
@@ -105,7 +111,7 @@ func ReadFile(path string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	return Decode(file)
 }
 
@@ -137,7 +143,11 @@ func decodeObject(decoder *json.Decoder) (Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		object = object.Set(token.(string), value)
+		key, isString := token.(string)
+		if !isString {
+			return nil, fmt.Errorf("decode json: expected an object key, got %T", token)
+		}
+		object = object.Set(key, value)
 	}
 	if _, err := decoder.Token(); err != nil {
 		return nil, fmt.Errorf("decode json: %w", err)
@@ -177,14 +187,14 @@ func write(buffer *bytes.Buffer, value any, depth int) {
 	switch typed := value.(type) {
 	case Object:
 		writeObject(buffer, typed, depth)
-	case rec.Map:
+	case map[string]any:
 		writeObject(buffer, sortedObject(typed), depth)
 	case []any:
 		writeArray(buffer, typed, depth)
 	default:
 		bytes, err := canonjson.Marshal(value)
 		if err != nil {
-			rec.Fail("%v", err)
+			stagefail.Fail("%v", err)
 		}
 		buffer.Write(bytes)
 	}
@@ -255,18 +265,18 @@ func compact(buffer *bytes.Buffer, value any) {
 			compact(buffer, item)
 		}
 		buffer.WriteByte(']')
-	case rec.Map:
+	case map[string]any:
 		compact(buffer, sortedObject(typed))
 	default:
 		bytes, err := canonjson.Marshal(value)
 		if err != nil {
-			rec.Fail("%v", err)
+			stagefail.Fail("%v", err)
 		}
 		buffer.Write(bytes)
 	}
 }
 
-func sortedObject(m rec.Map) Object {
+func sortedObject(m map[string]any) Object {
 	keys := make([]string, 0, len(m))
 	for key := range m {
 		keys = append(keys, key)

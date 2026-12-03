@@ -3,6 +3,7 @@ package mathexport
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,13 +13,8 @@ import (
 	"sync"
 
 	"github.com/sarielhp/relatex/internal/authortex"
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/mathtokens"
-	"github.com/sarielhp/relatex/internal/rec"
 )
-
-// Root is the repository root, where the math accent font is read; set it before use.
-var Root string
 
 // MathFontFamily is HTML::MATH_FONT_FAMILY.
 const MathFontFamily = `"Latin Modern Math", "STIX Two Math", math`
@@ -30,84 +26,70 @@ const AccentFamily = "L2D Math Accents"
 // paper's own fonts it is linked as a file, never embedded as data (decision 058).
 const AccentFile = "math-accents.otf"
 
+// accentResource is the accent font's bytes and its face for one repository root.
+type accentResource struct {
+	font []byte
+	face string
+}
+
 var (
-	accentFont     []byte
-	accentFace     string
-	accentFaceOnce sync.Once
-	stretchedMark  = regexp.MustCompile(`<m(?:over|under|underover)\b`)
+	accentResources = map[string]accentResource{}
+	accentLock      sync.Mutex
+	stretchedMark   = regexp.MustCompile(`<m(?:over|under|underover)\b`)
 )
 
+type accentManifest struct {
+	SHA256 string `json:"sha256"`
+}
+
 // loadAccentFont reads the fixed accent font, checked against its manifest, and its license.
-func loadAccentFont() {
-	directory := filepath.Join(Root, "lib", "relatex", "fonts", "math-accents")
+// root is the repository root the resources are read from.
+func loadAccentFont(root string) accentResource {
+	directory := filepath.Join(root, "lib", "relatex", "fonts", "math-accents")
 	bytes, err := os.ReadFile(filepath.Join(directory, "math-accents.otf"))
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
-	manifestFile, err := os.Open(filepath.Join(directory, "math-accents.json"))
+	manifestBytes, err := os.ReadFile(filepath.Join(directory, "math-accents.json"))
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
-	defer manifestFile.Close()
-	manifest, err := canonjson.Decode(manifestFile)
-	if err != nil {
-		rec.Fail("%v", err)
+	var manifest accentManifest
+	if unmarshalErr := json.Unmarshal(manifestBytes, &manifest); unmarshalErr != nil {
+		fail("%v", unmarshalErr)
 	}
 	sum := sha256.Sum256(bytes)
-	if hex.EncodeToString(sum[:]) != rec.FetchString(rec.AsMap(manifest), "sha256") {
-		rec.Fail("Math accent font resource hash mismatch")
+	if hex.EncodeToString(sum[:]) != manifest.SHA256 {
+		fail("Math accent font resource hash mismatch")
 	}
 	license, err := os.ReadFile(filepath.Join(directory, "GUST-FONT-LICENSE.txt"))
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
-	accentFont = bytes
-	accentFace = "/* Derived from Latin Modern Math; renamed L2D Math Accents.\n" + string(license) + "*/\n" +
+	return accentResource{font: bytes, face: "/* Derived from Latin Modern Math; renamed L2D Math Accents.\n" + string(license) + "*/\n" +
 		"@font-face{font-family:'" + AccentFamily + "';src:url(\"fonts/" + AccentFile +
-		"\") format('opentype');font-weight:normal;font-style:normal;font-display:block;}"
+		"\") format('opentype');font-weight:normal;font-style:normal;font-display:block;}"}
+}
+
+// accentResourceFor is the accent font read once per repository root: roots never share a face.
+func accentResourceFor(root string) accentResource {
+	accentLock.Lock()
+	defer accentLock.Unlock()
+	if resource, ok := accentResources[root]; ok {
+		return resource
+	}
+	resource := loadAccentFont(root)
+	accentResources[root] = resource
+	return resource
 }
 
 // AccentFace is MathAccentFont::FACE: the accent font's license and its face, which links
 // fonts/math-accents.otf beside the page (WriteAccentFont).
-func AccentFace() string {
-	accentFaceOnce.Do(loadAccentFont)
-	return accentFace
+func AccentFace(root string) string {
+	return accentResourceFor(root).face
 }
 
-// WriteAccentFont writes directory/fonts/math-accents.otf when the document's formulas use
-// the accent font, beside the page whose stylesheet links it.
-func WriteAccentFont(document rec.Map, directory string) {
-	if !AccentFontUsed(document) {
-		return
-	}
-	accentFaceOnce.Do(loadAccentFont)
-	folder := filepath.Join(directory, "fonts")
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		rec.Fail("%v", err)
-	}
-	if err := os.WriteFile(filepath.Join(folder, AccentFile), accentFont, 0o644); err != nil {
-		rec.Fail("%v", err)
-	}
-}
-
-// AccentFontUsed is MathAccentFont.used?: a formula stretches a mark over or under a base.
-func AccentFontUsed(document rec.Map) bool {
-	for _, value := range rec.FetchMap(document, "nodes") {
-		node := rec.AsMap(value)
-		if node["type"] == "math" && stretchedMark.MatchString(rec.FetchString(node, "mathml")) {
-			return true
-		}
-	}
-	return false
-}
-
-// AccentFontCSS is MathAccentFont.css.
-func AccentFontCSS(document rec.Map) string {
-	if AccentFontUsed(document) {
-		return AccentFace()
-	}
-	return ""
-}
+func hasStretchedMark(mathml string) bool { return stretchedMark.MatchString(mathml) }
 
 var (
 	tokens           = []string{"mi", "mn", "mo", "mtext", "ms"}
@@ -139,41 +121,29 @@ func ProjectAnnotated(root *Node, tex string) string {
 // TeXAnnotation is the encoding of the author's TeX annotation.
 const TeXAnnotation = "application/x-tex"
 
-// AuthorTeX is a math node's TeX as its author wrote it, for its annotation: only a verified
-// cut (decision 064: typeset again, it gives the same MathML), as Markdown ships it (no
-// comments, labels or blank lines); "" otherwise. Without --author-math every formula is
-// unavailable and has none.
-func AuthorTeX(node rec.Map) string {
-	tex, ok := node["tex"].(rec.Map)
-	if !ok || tex["status"] != "verified" {
+// AuthorTeXOf returns shipped author TeX when status is "verified", else "".
+func AuthorTeXOf(status, text string) string {
+	if status != "verified" {
 		return ""
 	}
-	text, _ := tex["text"].(string)
 	return authortex.Shipped(text)
 }
 
-// FormulaTeX is a math node's TeX written from its MathML, when the round trip proved it
-// (decision 141): typeset again with amsmath, amssymb and bm alone, it gives the same MathML. An
-// alignment comes with its environment; "" when the node has none.
-func FormulaTeX(node rec.Map) string {
-	field, ok := node["formula_tex"].(rec.Map)
-	if !ok {
-		return ""
-	}
-	text, _ := field["text"].(string)
-	if environment, ok := field["environment"].(string); ok && environment != "" {
+// FormulaTeXOf wraps formula TeX in its alignment environment when non-empty.
+func FormulaTeXOf(text, environment string) string {
+	if environment != "" {
 		return "\\begin{" + environment + "}\n" + text + "\n\\end{" + environment + "}"
 	}
 	return text
 }
 
-// AnnotationTeX is a math node's TeX annotation: the author's verified TeX, which wins where
-// present, else the formula TeX; "" when it has neither.
-func AnnotationTeX(node rec.Map) string {
-	if tex := AuthorTeX(node); tex != "" {
+// AnnotationOf is AnnotationTeX for a node a typed reader holds: the author TeX with its status, and the
+// formula TeX with its environment ("" for a missing part).
+func AnnotationOf(authorStatus, authorText, formulaText, environment string) string {
+	if tex := AuthorTeXOf(authorStatus, authorText); tex != "" {
 		return tex
 	}
-	return FormulaTeX(node)
+	return FormulaTeXOf(formulaText, environment)
 }
 
 func annotate(math *Node, tex string) {
@@ -255,7 +225,7 @@ func cssLength(length Length, scale float64) string {
 		return FormatG(amount/18, 10) + "em"
 	}
 	if !slices.Contains(cssUnits, length.Unit) {
-		rec.Fail("Unsupported browser mathematical length: %s", length.Unit)
+		fail("Unsupported browser mathematical length: %s", length.Unit)
 	}
 	return FormatG(amount, 10) + length.Unit
 }
@@ -305,7 +275,7 @@ func paddingStyle(table *Node, axis string, position, count int) string {
 			length = Spacing(table, axis, indexes[side])
 		}
 		if length != nil && length.Value < 0 {
-			rec.Fail("Negative matrix %s is unsupported by browser padding", axis)
+			fail("Negative matrix %s is unsupported by browser padding", axis)
 		}
 		value := "0pt"
 		if length != nil {
@@ -369,7 +339,7 @@ func Alignment(table, row, cell *Node, column int, axis string) string {
 		value = map[string]string{"columnalign": "center", "rowalign": "baseline"}[axis]
 	}
 	if !slices.Contains(alignments[axis], value) {
-		rec.Fail("Unsupported matrix %s: %s", axis, value)
+		fail("Unsupported matrix %s: %s", axis, value)
 	}
 	return value
 }
@@ -393,7 +363,7 @@ func item(node *Node, axis string, index int) (string, bool) {
 	}
 	values := strings.Fields(value)
 	if len(values) == 0 {
-		rec.Fail("Empty mathematical table attribute")
+		fail("Empty mathematical table attribute")
 	}
 	if index >= 0 && index < len(values) {
 		return values[index], true

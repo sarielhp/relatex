@@ -4,16 +4,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
-func fillRule(color string, width int64) rec.Map {
-	return rec.Map{"type": "rule", "color": color, "width_sp": width, "height_sp": int64(435812), "depth_sp": int64(186779),
+func fillRule(color string, width int64) map[string]any {
+	return map[string]any{"type": "rule", "color": color, "width_sp": width, "height_sp": int64(435812), "depth_sp": int64(186779),
 		"margin_left_sp": int64(0), "margin_right_sp": -width}
 }
 
-func colored(color string) rec.Map { return rec.Map{"type": "text", "text": "x", "color": color} }
+func colored(color string) map[string]any {
+	return map[string]any{"type": "text", "text": "x", "color": color}
+}
 
 // A fill is a coloured rule that takes back its width and is tall enough to stand behind text:
 // a thin line, a rule that kerns further back or one in the text colour is none (paper 73's bars).
@@ -27,7 +27,7 @@ func TestFillOf(t *testing.T) {
 	back["margin_right_sp"] = int64(-5000)
 	plain := fillRule("#bfbfbf", 1000)
 	delete(plain, "color")
-	for _, span := range []rec.Map{thin, back, plain, colored("#f2f2eb")} {
+	for _, span := range []map[string]any{thin, back, plain, colored("#f2f2eb")} {
 		if FillOf(span) != "" {
 			t.Errorf("not a fill: %v", span)
 		}
@@ -38,8 +38,8 @@ func TestFillOf(t *testing.T) {
 	}
 	// Paper 1021: a section number's 16 pt box behind a twelve-character title at 12 pt; paper 344:
 	// a 14 pt box whose frame rules move past it before the text.
-	title := rec.Map{"type": "text", "text": "7 Conclusion", "style": rec.Map{"size_sp": int64(786432)}}
-	frame := rec.Map{"type": "rule", "width_sp": int64(1006620), "height_sp": int64(31452)}
+	title := map[string]any{"type": "text", "text": "7 Conclusion", "style": map[string]any{"size_sp": int64(786432)}}
+	frame := map[string]any{"type": "rule", "width_sp": int64(1006620), "height_sp": int64(31452)}
 	if past := Behind([]any{fillRule("#fcc712", 1085263), title, fillRule("#808080", 943716), frame, colored("#000000")}); !slices.Equal(past, []string{"", "", "", "#808080", ""}) {
 		t.Errorf("past the fill = %v", past)
 	}
@@ -49,11 +49,11 @@ func TestFillOf(t *testing.T) {
 // adjustment where it is on the page and gets its own, against the fill, where it is on the fill;
 // white on a beamer box's orange (slides 20) is painted, not hidden, and darkens to read.
 func TestInksOnFillsAreAdjustedAgainstTheFill(t *testing.T) {
-	document := rec.Map{"nodes": rec.Map{
-		"listing": rec.Map{"type": "paragraph", "content": []any{fillRule("#f2f2eb", 5144052), colored("#808080")}},
-		"page":    rec.Map{"type": "paragraph", "content": []any{colored("#808080")}},
-		"box":     rec.Map{"type": "paragraph", "content": []any{fillRule("#f58a4d", 5144052), colored("#ffffff")}},
-		"dark":    rec.Map{"type": "paragraph", "content": []any{fillRule("#23373b", 5144052), colored("#606060")}},
+	document := map[string]any{"nodes": map[string]any{
+		"listing": map[string]any{"type": "paragraph", "content": []any{fillRule("#f2f2eb", 5144052), colored("#808080")}},
+		"page":    map[string]any{"type": "paragraph", "content": []any{colored("#808080")}},
+		"box":     map[string]any{"type": "paragraph", "content": []any{fillRule("#f58a4d", 5144052), colored("#ffffff")}},
+		"dark":    map[string]any{"type": "paragraph", "content": []any{fillRule("#23373b", 5144052), colored("#606060")}},
 	}}
 	inks := Inks(document)
 	if !slices.Contains(inks["#808080"], "page") || !slices.Contains(inks["#808080"], "fill:#f2f2eb") || len(inks["#ffffff"]) != 1 {
@@ -62,7 +62,7 @@ func TestInksOnFillsAreAdjustedAgainstTheFill(t *testing.T) {
 	if Hidden(document)["#ffffff"] {
 		t.Fatal("white on a fill is hidden")
 	}
-	recorded := Recorded(rec.Map{Field: Adjustments(document)})
+	recorded := Recorded(map[string]any{Field: Adjustments(document)})
 	for context, wantLighter := range map[string]bool{"#808080": false, "#808080 on #f2f2eb": false, "#ffffff on #f58a4d": false, "#606060 on #23373b": true} {
 		adjusted, ok := recorded[context]
 		if !ok {
@@ -86,14 +86,14 @@ func TestInksOnFillsAreAdjustedAgainstTheFill(t *testing.T) {
 // White used both hidden on the page and on a fill: the page use stays hidden and unadjusted,
 // the fill use is adjusted.
 func TestHiddenInkOnAFillIsAdjustedThere(t *testing.T) {
-	document := rec.Map{"nodes": rec.Map{
-		"hidden": rec.Map{"type": "paragraph", "content": []any{colored("#ffffff")}},
-		"box":    rec.Map{"type": "paragraph", "content": []any{fillRule("#f58a4d", 5144052), colored("#ffffff")}},
+	document := map[string]any{"nodes": map[string]any{
+		"hidden": map[string]any{"type": "paragraph", "content": []any{colored("#ffffff")}},
+		"box":    map[string]any{"type": "paragraph", "content": []any{fillRule("#f58a4d", 5144052), colored("#ffffff")}},
 	}}
 	if !Hidden(document)["#ffffff"] {
 		t.Fatal("white on the page is no longer hidden")
 	}
-	recorded := Recorded(rec.Map{Field: Adjustments(document)})
+	recorded := Recorded(map[string]any{Field: Adjustments(document)})
 	if _, page := recorded["#ffffff"]; page || recorded["#ffffff on #f58a4d"] == "" {
 		t.Fatalf("recorded = %v", recorded)
 	}

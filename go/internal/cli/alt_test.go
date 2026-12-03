@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,5 +185,34 @@ func TestAltDirectoryPositional(t *testing.T) {
 	}
 	if !refused() {
 		t.Error("two positionals with --all were accepted")
+	}
+}
+
+// TestAltReviewNamesFigureKeys: alt review prints the keys of its figure lists, not "25 items"; the
+// page names the rest past the first twenty.
+func TestAltReviewNamesFigureKeys(t *testing.T) {
+	keys := func(count int) []any {
+		list := make([]any, count)
+		for index := range list {
+			list[index] = fmt.Sprintf("fig%02d", index+1)
+		}
+		return list
+	}
+	review := func(missing []any) ojson.Object {
+		return ojson.Object{{"status", "success"}, {"page", "alt-review.html"}, {"sidecar", "relatex/figures.toml"},
+			{"figures", int64(len(missing))}, {"drafts", []any{}}, {"missing", missing}, {"stale", []any{}}, {"done", []any{}}}
+	}
+	if text := altHuman("review")(review(nil)); !strings.Contains(text, "missing: none") || !strings.Contains(text, "done: none") {
+		t.Errorf("no missing keys:\n%s", text)
+	}
+	text := altHuman("review")(review(keys(12)))
+	if !strings.Contains(text, "missing: fig01, fig02") || !strings.Contains(text, "fig12\n") ||
+		strings.Contains(text, "more in alt-review.html") {
+		t.Errorf("twelve keys:\n%s", text)
+	}
+	text = altHuman("review")(review(keys(25)))
+	if !strings.Contains(text, "missing: fig01") || !strings.Contains(text, "fig20, ... (5 more in alt-review.html)\n") ||
+		strings.Contains(text, "fig21") {
+		t.Errorf("twenty-five keys:\n%s", text)
 	}
 }

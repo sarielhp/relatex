@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A main file in a subdirectory is built there, as `cd sub && lualatex main.tex` would: TeX's
@@ -50,7 +49,7 @@ func TestRecordedDependenciesAreResolvedFromTheWorkingDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := recordedDependencies(recorder, source, filepath.Join(source, "slides"))
-	if len(found) != 1 || rec.AsMap(found[0])["path"] != outside {
+	if len(found) != 1 || found[0].Path != outside {
 		t.Errorf("dependencies = %v", found)
 	}
 }

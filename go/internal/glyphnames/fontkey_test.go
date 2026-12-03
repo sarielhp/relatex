@@ -6,7 +6,7 @@ import "testing"
 // of the font: the AMS Type 1 fonts name lasy10 and lasy6 "LASY10", "LASY6" (decisions 104/105,
 // papers2 0267, 0469, papers4 0864).
 func TestFontScopedNamesIgnoreCase(t *testing.T) {
-	table := Load("../../../tex/relatex-symbol-glyphs.txt")
+	table := Load("../../../tex/relatex-glyph-names.tsv")
 	cases := []struct{ font, name, want string }{
 		{"LASY10", "a50", "\u25A1"},
 		{"LASY10", "a51", "\u25C7"},

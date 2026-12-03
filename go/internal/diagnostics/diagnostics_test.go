@@ -3,8 +3,6 @@ package diagnostics
 import (
 	"path/filepath"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func TestShippedProfileIncludesInputUnsafe(t *testing.T) {
@@ -16,8 +14,8 @@ func TestShippedProfileIncludesInputUnsafe(t *testing.T) {
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	codes := rec.FetchMap(profile, "codes")
-	entry, ok := codes["input.unsafe"].(rec.Map)
+	codes := profile["codes"].(map[string]any)
+	entry, ok := codes["input.unsafe"].(map[string]any)
 	if !ok {
 		t.Fatal("profiles/diagnostics.json is missing input.unsafe")
 	}

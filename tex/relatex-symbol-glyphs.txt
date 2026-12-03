@@ -6,8 +6,19 @@
 # filled gender signs. Doubtful but kept: Stopsign 🛑, Lightning ⚡, AngleSign ∡, PeaceDove 🕊
 # (in a disc), EMail 📧, Mundus 🌍, CircledA Ⓐ (the anarchy A), MineSign ⚒, Pluto ♇ (painted as
 # the orb-and-crescent form), ComputerMouse 🖱, Printer 🖨. Laundry-care, steel-profile, logo and
-# signage glyphs are none. Shared by every font that names a glyph so (tex/relatex-glyph-names.lua,
-# lib/relatex/native_glyph_names.rb); the format maps onto fixtounicode's mappings key.
+# signage glyphs are none. Shared by every font that names a glyph so; the format maps onto fixtounicode's mappings key.
+# This file is the hand-kept source of the one glyph-name table: tools/generate_glyph_names writes tex/relatex-glyph-names.tsv
+# from it and TeX Live's lists, and the collector (relatex-glyph-names.lua), the tagged PDF (go/internal/glyphnames) and the
+# checks (lib/relatex/glyph_name_table.rb) read that table, nothing else. tfm:FONT/NAME;HEX holds for that TFM font alone;
+# font:PDFFONT=TFM names the TFM whose scoped names a PDF font of another name takes (the standard fonts and their URW
+# equivalents are the TFMs PSNFSS maps to them; bbding10.pfb's FontName is bbding: books 0004).
+font:ZapfDingbats=pzdr
+font:Dingbats=pzdr
+font:D050000L=pzdr
+font:Symbol=psyr
+font:StandardSymL=psyr
+font:StandardSymbolsPS=psyr
+font:bbding=bbding10
 Stopsign;1F6D1
 Beam;none
 Bearing;none
@@ -484,6 +495,56 @@ barshort;2223
 parallelshort;2225
 notsimequal;2244
 squaresmallsolid;25AA
+# msam names \bigstar "star" (slot "46), \lozenge "diamond" and \blacklozenge "diamondsolid" (slots 6, 7), names
+# texglyphlist reads as the star operator ⋆ and the suits ♢ ♦: msam's glyphs are the big black star ★ (944 units
+# wide, cmmi's ⋆ is 500) and the lozenges ◊ ⧫ (papers2:0309's $^\bigstar$ in a table cell; the native checks' FONT_TEXT).
+# Its \blacktriangledown "triangledownsld" and \blacktriangle "trianglesolid" read as the big triangles ▼ ▲ there; the
+# glyphs are the small black triangles ▾ ▴ unicode-math gives the commands, as the formulas read them (papers6:0261).
+tfm:msam5/star;2605
+tfm:msam5/diamond;25CA
+tfm:msam5/diamondsolid;29EB
+tfm:msam5/triangledownsld;25BE
+tfm:msam5/trianglesolid;25B4
+tfm:msam6/star;2605
+tfm:msam6/diamond;25CA
+tfm:msam6/diamondsolid;29EB
+tfm:msam6/triangledownsld;25BE
+tfm:msam6/trianglesolid;25B4
+tfm:msam7/star;2605
+tfm:msam7/diamond;25CA
+tfm:msam7/diamondsolid;29EB
+tfm:msam7/triangledownsld;25BE
+tfm:msam7/trianglesolid;25B4
+tfm:msam8/star;2605
+tfm:msam8/diamond;25CA
+tfm:msam8/diamondsolid;29EB
+tfm:msam8/triangledownsld;25BE
+tfm:msam8/trianglesolid;25B4
+tfm:msam9/star;2605
+tfm:msam9/diamond;25CA
+tfm:msam9/diamondsolid;29EB
+tfm:msam9/triangledownsld;25BE
+tfm:msam9/trianglesolid;25B4
+tfm:msam10/star;2605
+tfm:msam10/diamond;25CA
+tfm:msam10/diamondsolid;29EB
+tfm:msam10/triangledownsld;25BE
+tfm:msam10/trianglesolid;25B4
+# msam names \rightrightarrows "dblarrowright" (slot "13) and \leftleftarrows "dblarrowleft" (slot "12), names the Adobe
+# Glyph List reads as the double arrows ⇒ ⇔; the glyphs are the paired arrows ⇉ ⇇ (rendered from msam10, 2026-11-24;
+# lib/relatex/native_glyph_names.rb reads them so). Another font's dblarrowright keeps the list's reading.
+tfm:msam5/dblarrowright;21C9
+tfm:msam5/dblarrowleft;21C7
+tfm:msam6/dblarrowright;21C9
+tfm:msam6/dblarrowleft;21C7
+tfm:msam7/dblarrowright;21C9
+tfm:msam7/dblarrowleft;21C7
+tfm:msam8/dblarrowright;21C9
+tfm:msam8/dblarrowleft;21C7
+tfm:msam9/dblarrowright;21C9
+tfm:msam9/dblarrowleft;21C7
+tfm:msam10/dblarrowright;21C9
+tfm:msam10/dblarrowleft;21C7
 dalt;0064
 dnos;0064
 falt;0066
@@ -697,11 +758,29 @@ tfm:lasyb10/a61;2290
 # reviewed by the command txfonts.sty declares at each slot (\re@DeclareMathSymbol ... {symbolsC})
 # and the character unicode-math gives that command. Names whose command has no character of its
 # own are left out and read U+FFFD in a tagged PDF: the mapsto/mapsfrom bar pieces, the colon
-# combinations without one (:≈ :∼ :−), the slashed relations Unicode has no precomposed form of
-# (\nprecsim \nlessapprox \nbumpeq \nll \nSubset \nsqsubset ...), the multimap and join variants
+# combinations without one (:≈ :∼ :−), the multimap and join variants
 # but \multimapinv ⟜ and \multimapboth ⧟, \strictif and kin, \Wr, \lambdabar, \sqcupplus and the
 # modal box and diamond arrows (128-152). Doubtful but kept: \varparallel stays the Adobe Glyph
 # List's ∥ (its name is parallel); the big bags as the plain ones (lbagbig ⟅).
+# The negated relations without precomposed Unicode (\nll, \ngg, \nprecsim, \nSubset, \nsqsubset ...)
+# read as their base relation followed by the combining long solidus overlay U+0338 (case 20261124-not-ll-txsyc).
+notprecedesorsimilar;227E 0338
+notfollowsorsimilar;227F 0338
+notlessorapproxeql;2A85 0338
+notgreaterorapproxeql;2A86 0338
+notdifference;224F 0338
+notgeomequivalent;224E 0338
+notrevsimilar;223D 0338
+notrevasymptequal;22CD 0338
+nlessmuch;226A 0338
+ngreatermuch;226B 0338
+notapproxorequal;224A 0338
+notprecedesordblequal;2AB3 0338
+notfollowsordblequal;2AB4 0338
+notsubsetdbl;22D0 0338
+notsupersetdbl;22D1 0338
+notsquareimage;228F 0338
+notsquareoriginal;2290 0338
 medcircle;26AA
 medbullet;26AB
 doteq;2250
@@ -1132,3 +1211,31 @@ dh;00F0
 # pattée), \octagon (no white octagon), \VHF, \Leftcircle, \Rightcircle (no outlined half disc),
 # the gluon pieces and \ataribox.
 # msam10's axisshort and arrowaxisright are the pieces of \dashrightarrow (axisshort twice, then the head): no glyph of its own paints ⇢ (decision 105: a per-glyph drawing set would need the codes in the content's marking); they stay none.
+# newtxmath's and newpxmath's symbols fonts (txsys under ntxsy, zplsy) name their math accents from slot "A4 up by
+# the command they serve, not by any list: \vec's "vec" read as its slot ® (books:0006), \dot's "dotacc" as ¤
+# (papers5:1237). Each reads as the character the Computer Modern glyph of the same accent reads (cmmi's vector
+# U+20D7, the Glyph List's dotaccent and dieresis ˙ ¨) or, for an accent Computer Modern lacks, the one
+# unicode-math gives its command (\dddot, \ddddot, \overleftarrow, \overleftrightarrow, the harpoon accents).
+vec;20D7
+lvec;20D6
+lrvec;20E1
+harpoonacc;20D1
+lharpoonacc;20D0
+dotacc;02D9
+ddotacc;00A8
+dddotacc;20DB
+ddddotacc;20DC
+nexists;2204
+# Glyphs the PDF's ToUnicode map leaves without an entry (U+FFFD), read as the checks read them (before the table was one:
+# lib/relatex/native_glyph_names.rb NAMES): prodint's product integrals (prodint.afm) paint the n-ary product (papers),
+# MnSymbol's \leftrightline (the shaft of its \longrightarrow, amsmath's \relbar) the minus (papers6/1573) and fourier's small
+# radical sign (fourier-ms.afm) the radical sign (papers5/1370).
+prodinttext;220F
+prodintdisplay;220F
+prodintbig;220F
+leftrightline;2212
+radicallow;221A
+# stmaryrd's white square brackets: texglyphlist already reads them so
+# (the checks read the PDF's own map first, which leaves the brackets without an entry).
+llbracket;27E6
+rrbracket;27E7

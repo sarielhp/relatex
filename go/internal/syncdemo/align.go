@@ -1,6 +1,9 @@
 package syncdemo
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // maxCells bounds the alignment table of one node; a longer node is aligned greedily.
 const maxCells = 16_000_000
@@ -22,8 +25,8 @@ func align(html []string, pdf []string) []int {
 	}
 	width := len(pdf) + 1
 	table := make([]int32, (len(html)+1)*width)
-	for i := len(html) - 1; i >= 0; i-- {
-		for j := len(pdf) - 1; j >= 0; j-- {
+	for i := range slices.Backward(html) {
+		for j := range slices.Backward(pdf) {
 			switch {
 			case same(html[i], pdf[j]):
 				table[i*width+j] = table[(i+1)*width+j+1] + 1

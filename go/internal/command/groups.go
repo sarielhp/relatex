@@ -63,3 +63,10 @@ func KillTree() {
 	KillRunning()
 	killDescendants(tree)
 }
+
+// Stopping reports whether KillRunning has been called to stop this process.
+func Stopping() bool {
+	runningLock.Lock()
+	defer runningLock.Unlock()
+	return stopping
+}

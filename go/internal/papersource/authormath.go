@@ -1,0 +1,157 @@
+package papersource
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/sarielhp/relatex/internal/authormath"
+	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/formulatex"
+	"github.com/sarielhp/relatex/internal/paperdoc"
+)
+
+func applyAuthorMath(root string, inspection inspectionRecord, document *paperdoc.Document, reader authormath.ArtifactReader, work, engine string) ([]AuthorMathReason, error) {
+	input, err := authormath.ReadInspection(inspection.Map())
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := authorMathNodes(document)
+	if err != nil {
+		return nil, err
+	}
+	if err = authormath.OrderNodes(nodes, input.Order); err != nil {
+		return nil, err
+	}
+	macros, packages, err := authormath.LocateSource(input, nodes, reader)
+	if err != nil {
+		return nil, err
+	}
+	if err = authormath.VerifySource(nodes, macros, packages, root, work, engine); err != nil {
+		return nil, err
+	}
+	reasons, err := authorMathReasons(nodes)
+	if err != nil {
+		return nil, err
+	}
+	setDocumentExtra(document, "math_macros", authormath.EncodeMacros(macros))
+	names := make([]any, len(packages))
+	for i, name := range packages {
+		names[i] = name
+	}
+	setDocumentExtra(document, "math_packages", names)
+	for _, node := range nodes {
+		document.Nodes[node.ID].Tex = node.TeX.Map()
+	}
+	return reasons, nil
+}
+
+func authorMathNodes(document *paperdoc.Document) ([]*authormath.MathNode, error) {
+	nodes := make([]*authormath.MathNode, 0)
+	for _, node := range document.Nodes {
+		if node == nil || node.Type != "math" {
+			continue
+		}
+		if node.MathML == nil {
+			return nil, missingKey("mathml")
+		}
+		nodes = append(nodes, &authormath.MathNode{ID: node.ID, MathML: *node.MathML, InspectionKey: authormath.TextReference(nodeInspectionKey(node))})
+	}
+	return nodes, nil
+}
+
+func authorMathReasons(nodes []*authormath.MathNode) ([]AuthorMathReason, error) {
+	positions := make(map[string]int)
+	reasons := []AuthorMathReason{}
+	for _, node := range nodes {
+		if node.TeX == nil {
+			return nil, failuref("expected an object, got <nil>")
+		}
+		reason := node.TeX.Reason
+		if reason == "" {
+			continue
+		}
+		at, ok := positions[reason]
+		if !ok {
+			at = len(reasons)
+			positions[reason] = at
+			reasons = append(reasons, AuthorMathReason{Reason: reason})
+		}
+		reasons[at].Count++
+	}
+	return reasons, nil
+}
+
+// authorMathSource locates and verifies the author's TeX, recording why formulas keep derived TeX.
+func (s *Source) authorMathSource(inspection inspectionRecord, document *paperdoc.Document) error {
+	work, err := command.ReadScratch("math-verification-")
+	if err != nil {
+		return err
+	}
+	reasons, err := applyAuthorMath(s.Root, inspection, document, s.sourceFile, work, s.engine)
+	if err != nil {
+		return err
+	}
+	for _, entry := range reasons {
+		plural := "s"
+		if entry.Count == 1 {
+			plural = ""
+		}
+		s.diagnostics.Add(entry.Reason, fmt.Sprintf("%d formula%s keep the TeX derived from MathML in Markdown", entry.Count, plural), nil)
+	}
+	return nil
+}
+
+// formulaTeX records derived TeX that round-trips and declares the rest (decision 141).
+func (s *Source) formulaTeX(document *paperdoc.Document) error {
+	work, err := command.ReadScratch("formula-tex-")
+	if err != nil {
+		return err
+	}
+	summary, err := checkFormulaTeX(s.Root, document, work, s.engine)
+	if err != nil {
+		return err
+	}
+	if missing := summary.Formulas - summary.Verified; missing > 0 {
+		s.diagnostics.Add("math.formula_tex_unverified", fmt.Sprintf("%d of %d formulas have no TeX written from their MathML: "+
+			"it did not typeset to the same MathML (most often: %s)", missing, summary.Formulas, summary.Classes()[0]), nil)
+	}
+	return nil
+}
+
+func checkFormulaTeX(root string, document *paperdoc.Document, work, engine string) (formulatex.Summary, error) {
+	var nodes []*paperdoc.Node
+	var formulas []formulatex.FormulaCheck
+	for _, id := range slices.Sorted(maps.Keys(document.Nodes)) {
+		node := document.Nodes[id]
+		if node != nil && node.Type == "math" && node.MathML != nil {
+			nodes = append(nodes, node)
+			formulas = append(formulas, formulatex.FormulaCheck{MathML: *node.MathML})
+		}
+	}
+	summary, err := formulatex.CheckFormulas(formulas, root, work, engine)
+	if err != nil {
+		return summary, err
+	}
+	for i, formula := range formulas {
+		if formula.TeX != nil {
+			nodes[i].FormulaTeX = formula.TeX.Map()
+		}
+	}
+	return summary, nil
+}
+
+// sourceFile is a file the collector read, as the builds read it (sourceArtifact); not the paper's
+// file otherwise.
+func (s *Source) sourceFile(file string) (string, bool, error) {
+	name := strings.TrimPrefix(file, "./")
+	if _, ok := s.manifest["input/files/"+name]; !ok {
+		return "", false, nil
+	}
+	data, err := s.sourceArtifact(name)
+	if err != nil {
+		return "", false, err
+	}
+	return authormath.Scrub(data), true, nil
+}

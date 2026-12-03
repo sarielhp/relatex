@@ -80,13 +80,14 @@
   % \Gread@pdftex when a package changed character codes ("Generic hooks cannot be added").
   % The wrap happens just before \begin{document}, over the read the paper will use.
   \AddToHook{begindocument/before}[relatex-graphics]{%
+    \ltd@ifhookable\Gread@pdftex{1}{%
     \let\ltd@graphics@read\Gread@pdftex
     \def\Gread@pdftex##1{%
       \directlua{ltd.graphics.before_read(\number\lastsavedimageresourceindex)}%
       \ltd@graphics@read{##1}%
       \directlua{ltd.graphics.after_read('\luaescapestring{##1}',
         '\luaescapestring{##1 image\Gin@attr@hash}',\number\lastsavedimageresourceindex,tex.box['@tempboxa'],
-        '\luaescapestring{\Gin@page}','\luaescapestring{\Gin@pagebox}')}}}%
+        '\luaescapestring{\Gin@page}','\luaescapestring{\Gin@pagebox}')}}}{}}%
   \ltd@graphics@include{png}\ltd@graphics@include{jpg}\ltd@graphics@include{pdf}%
   \AddToHook{cmd/GPT@DoClipEnd/before}[relatex-graphics]{%
     \directlua{ltd.graphics.begin_clip()}}%
@@ -113,17 +114,17 @@
   \edef\ltd@graphics@value{\detokenize{#1}}%
   \ifx\ltd@graphics@value\ltd@graphics@false\def\ltd@graphics@artifact{false}\else\def\ltd@graphics@artifact{true}\fi}
 \newcommand\ltd@graphics@keys{%
-  \ifdefined\KV@Gin@alt
+  \ifdefined\KV@Gin@alt\ltd@ifhookable\KV@Gin@alt{1}{%
     \let\ltd@graphics@altkey\KV@Gin@alt
-    \def\KV@Gin@alt##1{\ltd@graphics@purify\ltd@graphics@alt{##1}\def\ltd@graphics@altgiven{true}\ltd@graphics@altkey{##1}}%
+    \def\KV@Gin@alt##1{\ltd@graphics@purify\ltd@graphics@alt{##1}\def\ltd@graphics@altgiven{true}\ltd@graphics@altkey{##1}}}{}%
   \fi
-  \ifdefined\KV@Gin@actualtext
+  \ifdefined\KV@Gin@actualtext\ltd@ifhookable\KV@Gin@actualtext{1}{%
     \let\ltd@graphics@actualkey\KV@Gin@actualtext
-    \def\KV@Gin@actualtext##1{\ltd@graphics@purify\ltd@graphics@actual{##1}\ltd@graphics@actualkey{##1}}%
+    \def\KV@Gin@actualtext##1{\ltd@graphics@purify\ltd@graphics@actual{##1}\ltd@graphics@actualkey{##1}}}{}%
   \fi
-  \ifdefined\KV@Gin@artifact
+  \ifdefined\KV@Gin@artifact\ltd@ifhookable\KV@Gin@artifact{1}{%
     \let\ltd@graphics@artifactkey\KV@Gin@artifact
-    \def\KV@Gin@artifact##1{\ltd@graphics@artifactvalue{##1}\ltd@graphics@artifactkey{##1}}%
+    \def\KV@Gin@artifact##1{\ltd@graphics@artifactvalue{##1}\ltd@graphics@artifactkey{##1}}}{}%
   \fi}
 \newcommand\ltd@graphics@alternative{%
   \directlua{ltd.graphics.alternative('\luaescapestring{\ltd@graphics@alt}',\ltd@graphics@altgiven,

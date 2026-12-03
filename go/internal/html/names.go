@@ -5,7 +5,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/htmlkit"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // Accessible names of links whose content gives none (WCAG 2.4.4, 4.1.2; plan accessibility
@@ -13,11 +14,27 @@ import (
 // (WCAG 2.5.3 wants the visible label inside the name), else what the link leads to, so it stays
 // mechanically true: an external link's target as written, a citation link's bibliography entry.
 
+type citationLabel struct {
+	name    string
+	excerpt bool
+}
+
+func (l citationLabel) attributes() string {
+	if l.name == "" {
+		return ""
+	}
+	mark := ""
+	if l.excerpt {
+		mark = `data-relatex-repeat="citation-excerpt" `
+	}
+	return mark + `aria-label="` + htmlkit.Escape(l.name) + `"`
+}
+
 // citationName names a citation link made of a formula or a space: what the formula shows (a
 // citation number set in math), else its bibliography entry.
-func (p *Paper) citationName(content string, entry rec.Map) string {
-	if shown := textContent(content); shown != "" {
-		return shown
+func (p *Paper) citationName(content string, entry map[string]any) citationLabel {
+	if shown := nameText(content); shown != "" {
+		return citationLabel{name: shown}
 	}
 	return p.entryName(entry)
 }
@@ -26,7 +43,7 @@ func (p *Paper) citationName(content string, entry rec.Map) string {
 // label inside the name), else its target as a reader would say it, an e-mail address without its
 // mailto: scheme.
 func linkName(content, href string) string {
-	if shown := textContent(content); shown != "" {
+	if shown := nameText(content); shown != "" {
 		return shown
 	}
 	if address, ok := strings.CutPrefix(href, "mailto:"); ok {
@@ -53,6 +70,38 @@ func textContent(content string) string {
 	return strings.Join(strings.Fields(shown), " ")
 }
 
+// nameText is textContent as a link's name carries it, of the link's content with its letters set
+// apart (spacedLetters): the name and the visible text are the same words.
+func nameText(content string) string {
+	return textContent(spacedLetters(content))
+}
+
+// letterTokens are a formula's <mi> elements.
+var letterTokens = regexp.MustCompile(`<mi[ >][^<]*</mi>`)
+
+// spacedLetters puts a space (which MathML does not lay out) on either side of each <mi> showing a
+// letter of the Mathematical Alphanumeric Symbols block, so that the link's visible text and its
+// name split into the same words whatever axe makes of the letter. axe's label-content-name-mismatch
+// joins a link's text nodes without spaces and then either keeps such a letter or drops it (its
+// icon-ligature test, which depends on the page's fonts and on the formulas measured before it):
+// with the letter kept, the text of H₁ is the one word "h1", which the name "𝐻 1" lacks; with it
+// dropped, the text is "1", which the name "𝐻1" lacks. With the space the text is "h 1" or "1",
+// both in the name "𝐻 1".
+func spacedLetters(content string) string {
+	return letterTokens.ReplaceAllStringFunc(content, func(token string) string {
+		if strings.ContainsFunc(token, mathLetter) {
+			return " " + token + " "
+		}
+		return token
+	})
+}
+
+// mathLetter is whether r is a letter of the Mathematical Alphanumeric Symbols block (U+1D400 to
+// U+1D7CD), not its digits.
+func mathLetter(r rune) bool {
+	return r >= 0x1D400 && r <= 0x1D7CD
+}
+
 // visibleText is the text an element's HTML shows: a formula's characters in reading order,
 // without its annotation or invisible operators (a heading's or contents entry's name).
 func visibleText(content string) string {
@@ -61,13 +110,12 @@ func visibleText(content string) string {
 
 // nameless is whether a link made of this span would have no accessible name: a formula, or text
 // that is only spaces.
-func nameless(span rec.Map) bool {
-	switch span["type"] {
+func nameless(span *paperdoc.Span) bool {
+	switch span.Type {
 	case "math":
 		return true
 	case "text":
-		text, _ := span["text"].(string)
-		return strings.TrimSpace(text) == ""
+		return span.Text == nil || strings.TrimSpace(*span.Text) == ""
 	}
 	return false
 }
@@ -77,12 +125,12 @@ const entryNameLength = 80
 
 // entryName names a citation link by its bibliography entry: "Reference: " and the entry's text,
 // cut at a word boundary within entryNameLength characters; the entry's key when it has no text.
-func (p *Paper) entryName(entry rec.Map) string {
+func (p *Paper) entryName(entry map[string]any) citationLabel {
 	text := p.entryText(entry)
 	if text == "" {
-		return "Reference " + rec.ToS(entry["key"])
+		return citationLabel{name: "Reference " + toS(entry["key"])}
 	}
-	return "Reference: " + cutEntry(text)
+	return citationLabel{name: "Reference: " + cutEntry(text), excerpt: true}
 }
 
 // labelName names a citation link whose text is only its entry's printed label ("12", "DJ17"),
@@ -91,31 +139,31 @@ func (p *Paper) entryName(entry rec.Map) string {
 // when the entry has no other text. The name starts with the visible label (WCAG 2.5.3). Text
 // that is not the bare label (author-year text, a note), a glyph read by its name, and a document
 // not in English (the word is English) get none.
-func (p *Paper) labelName(span, link, entry rec.Map) string {
-	if span["type"] != "text" || !p.english() {
-		return ""
+func (p *Paper) labelName(span *paperdoc.Span, link, entry map[string]any) citationLabel {
+	if span.Type != "text" || !p.english() {
+		return citationLabel{}
 	}
-	if _, glyph := span["glyph_name"]; glyph {
-		return ""
+	if span.GlyphName != nil {
+		return citationLabel{}
 	}
-	label := strings.Join(strings.Fields(rec.FetchString(span, "text")), " ")
+	label := strings.Join(strings.Fields(mustString(span.Text, "text")), " ")
 	number, _ := link["number"].(string)
 	if label == "" || label != number {
-		return ""
+		return citationLabel{}
 	}
 	body := withoutLabel(p.entryText(entry), label)
 	if body == "" {
-		return "Reference " + label
+		return citationLabel{name: "Reference " + label}
 	}
-	return "Reference " + label + ": " + cutEntry(body)
+	return citationLabel{name: "Reference " + label + ": " + cutEntry(body), excerpt: true}
 }
 
 // entryText is the text of an entry's first block, its spaces collapsed.
-func (p *Paper) entryText(entry rec.Map) string {
+func (p *Paper) entryText(entry map[string]any) string {
 	var builder strings.Builder
-	for _, value := range rec.FetchList(p.node(rec.FetchList(entry, "blocks")[0]), "content") {
-		if text, ok := rec.AsMap(value)["text"].(string); ok {
-			builder.WriteString(text)
+	for _, span := range p.node(toS(fetchList(entry, "blocks")[0])).Content {
+		if span.Text != nil {
+			builder.WriteString(*span.Text)
 		}
 	}
 	return strings.Join(strings.Fields(builder.String()), " ")

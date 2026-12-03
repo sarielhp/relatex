@@ -1,6 +1,7 @@
 package figdesc
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -133,7 +134,7 @@ func parseKey(text string) (parts []string, rest string, err error) {
 				length++
 			}
 			if length == 0 {
-				return nil, "", fmt.Errorf("expected a key")
+				return nil, "", errors.New("expected a key")
 			}
 			part, rest = rest[:length], rest[length:]
 		}
@@ -234,14 +235,14 @@ func basicString(text string) (string, string, error) {
 			return value, text[position+1:], err
 		}
 	}
-	return "", "", fmt.Errorf("a string is not closed")
+	return "", "", errors.New("a string is not closed")
 }
 
 // literalString reads a '...' string (no escapes) at the start of text.
 func literalString(text string) (string, string, error) {
 	end := strings.IndexByte(text[1:], '\'')
 	if end < 0 {
-		return "", "", fmt.Errorf("a string is not closed")
+		return "", "", errors.New("a string is not closed")
 	}
 	return text[1 : end+1], text[end+2:], nil
 }
@@ -256,7 +257,7 @@ func unescape(raw string) (string, error) {
 			continue
 		}
 		if position+1 >= len(raw) {
-			return "", fmt.Errorf("a string ends with a backslash")
+			return "", errors.New("a string ends with a backslash")
 		}
 		position++
 		if replacement, ok := simpleEscapes[raw[position]]; ok {
@@ -269,7 +270,7 @@ func unescape(raw string) (string, error) {
 		}
 		code, err := strconv.ParseUint(raw[position+1:position+1+width], 16, 32)
 		if err != nil || !utf8.ValidRune(rune(code)) {
-			return "", fmt.Errorf("bad unicode escape")
+			return "", errors.New("bad unicode escape")
 		}
 		out.WriteRune(rune(code))
 		position += width
@@ -297,7 +298,7 @@ func displayPath(path []string) string {
 // quoteKey is a key as written: bare when it can be, else a basic string.
 func quoteKey(key string) string {
 	bare := key != ""
-	for index := 0; index < len(key); index++ {
+	for index := range len(key) {
 		bare = bare && bareKeyByte(key[index])
 	}
 	if bare {

@@ -3,17 +3,15 @@ package paperdoc
 import (
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func TestSpanGlyphNameIsValidatedOnASingleReplacementCharacter(t *testing.T) {
-	validateSpanGlyphName(rec.Map{"type": "text", "text": "�", "glyph_name": "WashCotton"}, "text")
-	validateSpanGlyphName(rec.Map{"type": "text", "text": "plain"}, "text")
-	for _, span := range []rec.Map{
+	validateSpanGlyphName(SpanFromMap(map[string]any{"type": "text", "text": "\ufffd", "glyph_name": "WashCotton"}))
+	validateSpanGlyphName(SpanFromMap(map[string]any{"type": "text", "text": "plain"}))
+	for _, span := range []map[string]any{
 		{"type": "text", "text": "a", "glyph_name": "WashCotton"},
-		{"type": "text", "text": "�", "glyph_name": "Wash Cotton"},
-		{"type": "reference", "text": "�", "glyph_name": "Tumbler"},
+		{"type": "text", "text": "\ufffd", "glyph_name": "Wash Cotton"},
+		{"type": "reference", "text": "\ufffd", "glyph_name": "Tumbler"},
 	} {
 		func() {
 			defer func() {
@@ -21,17 +19,17 @@ func TestSpanGlyphNameIsValidatedOnASingleReplacementCharacter(t *testing.T) {
 					t.Errorf("accepted %v", span)
 				}
 			}()
-			validateSpanGlyphName(span, span["type"])
+			validateSpanGlyphName(SpanFromMap(span))
 		}()
 	}
 }
 
 func TestUnmappedGlyphDiagnosticNamesTheGlyph(t *testing.T) {
-	message, _ := degradation(rec.Map{"code": "unmapped_reading_glyph", "block": "b1", "name": "WashCotton"})
+	message, _ := degradation(decodeDegradationRow(map[string]any{"code": "unmapped_reading_glyph", "block": "b1", "name": "WashCotton"}))
 	if !strings.Contains(message, "WashCotton") || !strings.Contains(message, `"Wash cotton"`) {
 		t.Errorf("message = %q", message)
 	}
-	if message, _ := degradation(rec.Map{"code": "unmapped_reading_glyph", "block": "b1"}); message != placedMessages["unmapped_reading_glyph"] {
+	if message, _ := degradation(decodeDegradationRow(map[string]any{"code": "unmapped_reading_glyph", "block": "b1"})); message != placedMessages["unmapped_reading_glyph"] {
 		t.Errorf("unnamed message = %q", message)
 	}
 }

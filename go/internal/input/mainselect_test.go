@@ -11,7 +11,7 @@ const document = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document
 
 // selectIn writes the files under a paper directory and captures it. It returns the selected
 // main file (or the failure message) and the recorded reason.
-func selectIn(t *testing.T, files map[string]string, ignore []string) (string, string) {
+func selectIn(t *testing.T, files map[string]string) (string, string) {
 	t.Helper()
 	root := t.TempDir()
 	source := filepath.Join(root, "paper")
@@ -28,7 +28,7 @@ func selectIn(t *testing.T, files map[string]string, ignore []string) (string, s
 		t.Fatal(err)
 	}
 	var archive *Archive
-	message := failure(t, func() { archive = Capture(source, filepath.Join(root, "out"), "", nil, ignore) })
+	message := failure(t, func() { archive = Capture(source, filepath.Join(root, "out"), "", nil, nil) })
 	if archive == nil {
 		return message, ""
 	}
@@ -38,7 +38,7 @@ func selectIn(t *testing.T, files map[string]string, ignore []string) (string, s
 func TestArxivReadmeJSONNamesTheMainFile(t *testing.T) {
 	readme := `{"sources":[{"usage":"toplevel","filename":"neurips.tex"},{"usage":"ignore","filename":"sections/main.tex"}]}`
 	main, why := selectIn(t, map[string]string{"neurips.tex": document, "sections/main.tex": document,
-		"preamble.tex": "\\def\\a{}\n", "00README.json": readme}, nil)
+		"preamble.tex": "\\def\\a{}\n", "00README.json": readme})
 	if main != "neurips.tex" || !strings.Contains(why, "00README") {
 		t.Fatalf("got %q (%s)", main, why)
 	}
@@ -46,7 +46,7 @@ func TestArxivReadmeJSONNamesTheMainFile(t *testing.T) {
 
 func TestArxivReadmeXXXNamesTheMainFile(t *testing.T) {
 	main, why := selectIn(t, map[string]string{"a.tex": document, "b.tex": document, "c.tex": "x\n",
-		"00README.XXX": "a.tex ignore\nb.tex toplevelfile\n"}, nil)
+		"00README.XXX": "a.tex ignore\nb.tex toplevelfile\n"})
 	if main != "b.tex" || !strings.Contains(why, "00README") {
 		t.Fatalf("got %q (%s)", main, why)
 	}
@@ -56,7 +56,7 @@ func TestArxivReadmeXXXNamesTheMainFile(t *testing.T) {
 func TestTwoToplevelDocumentsStayAmbiguous(t *testing.T) {
 	readme := `{"sources":[{"usage":"toplevel","filename":"main.tex"},{"usage":"toplevel","filename":"supplement.tex"}]}`
 	message, _ := selectIn(t, map[string]string{"main.tex": document, "supplement.tex": document,
-		"x.tex": "x\n", "00README.json": readme}, nil)
+		"x.tex": "x\n", "00README.json": readme})
 	want := "Cannot tell which file is the main one. Candidates:\n  main.tex\n  supplement.tex\n"
 	if !strings.HasPrefix(message, want) {
 		t.Fatalf("got %q", message)
@@ -65,22 +65,22 @@ func TestTwoToplevelDocumentsStayAmbiguous(t *testing.T) {
 
 func TestAnIncludedDocumentIsNotTheMain(t *testing.T) {
 	main, why := selectIn(t, map[string]string{"paper.tex": document + "\\input{sub/part}\n", "sub/part.tex": document,
-		"other.tex": "x\n"}, nil)
+		"other.tex": "x\n"})
 	if main != "paper.tex" || !strings.Contains(why, "inputs") {
 		t.Fatalf("got %q (%s)", main, why)
 	}
-	main, _ = selectIn(t, map[string]string{"paper.tex": document + "% \\input{part}\n", "part.tex": document}, nil)
+	main, _ = selectIn(t, map[string]string{"paper.tex": document + "% \\input{part}\n", "part.tex": document})
 	if !strings.HasPrefix(main, "Cannot tell") {
 		t.Fatalf("a commented \\input chose %q", main)
 	}
 }
 
 func TestTheRootDocumentBeatsOnesInSubdirectories(t *testing.T) {
-	main, why := selectIn(t, map[string]string{"paper.tex": document, "old/paper.tex": document, "figs.tex": "x\n"}, nil)
+	main, why := selectIn(t, map[string]string{"paper.tex": document, "old/paper.tex": document, "figs.tex": "x\n"})
 	if main != "paper.tex" || !strings.Contains(why, "root") {
 		t.Fatalf("got %q (%s)", main, why)
 	}
-	main, _ = selectIn(t, map[string]string{"a.tex": document, "b.tex": document, "old/c.tex": document}, nil)
+	main, _ = selectIn(t, map[string]string{"a.tex": document, "b.tex": document, "old/c.tex": document})
 	if !strings.HasPrefix(main, "Cannot tell") || strings.Contains(main, "old/c.tex") {
 		t.Fatalf("two root documents: %q", main)
 	}

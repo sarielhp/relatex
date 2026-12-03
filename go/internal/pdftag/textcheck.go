@@ -204,8 +204,27 @@ func leafExpectations(pieces []piece) map[string]expectedText {
 }
 
 // matchKind says how the read text matched the model's: "" when it did not, "exact", or the
-// normalization it needed ("small_caps", "leaders", "accents").
+// normalization it needed ("small_caps", "leaders", "accents"). The model's text is also tried
+// composed: NFKC and space removal leave a spacing accent kept after its base (a cedilla)
+// uncomposed, while the reading form is composed whole; the two are the same letters.
 func matchKind(read readText, want expectedText, spelled bool) string {
+	if kind := matchKindAs(read, want, spelled); kind != "" {
+		return kind
+	}
+	composed := norm.NFC.String(want.text)
+	if composed == want.text {
+		return ""
+	}
+	want.text = composed
+	want.caps = nil
+	kind := matchKindAs(read, want, spelled)
+	if kind == "exact" {
+		kind = "accents"
+	}
+	return kind
+}
+
+func matchKindAs(read readText, want expectedText, spelled bool) string {
 	plain := withoutHyphens(read.plain)
 	if sameText(plain, want.text, spelled) {
 		return "exact"

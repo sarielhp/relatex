@@ -18,7 +18,6 @@ import (
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/papersource"
 	"github.com/sarielhp/relatex/internal/pipeline"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // keptAttempts is ProductCLI::KEPT_ATTEMPTS.
@@ -32,7 +31,7 @@ var resumedKeys = []string{"formats", "jobs", "layout", "synchronize", "source_f
 // configuration, the output, work and cache roots, one conversion and the project cache settled.
 func (f *convertFlags) run(rest []string) ojson.Object {
 	if f.refused {
-		rec.Fail("%s", acceptanceRefusal)
+		failRuntime("%s", acceptanceRefusal)
 	}
 	options := map[string]any{"engine": papersource.DefaultEngine()}
 	previous := ojson.Object{}
@@ -61,7 +60,7 @@ func (f *convertFlags) run(rest []string) ojson.Object {
 	if f.human {
 		defer startHuman(inputLabel(input)).finish()
 	}
-	result := runConversion(options, input)
+	result := runConversion(f.root, options, input)
 	if friendly {
 		summary = friendlySummary(published, time.Since(started))
 	}
@@ -126,11 +125,11 @@ func resumedInput(attempt string, previous ojson.Object) string {
 	if regular(snapshot) {
 		inventory, _ := readOrdered(filepath.Join(root, "layers/01-input/input/inventory.json")).(ojson.Object)
 		if !inventory.Has("zip_sha256") {
-			rec.Fail("key not found: \"zip_sha256\"")
+			failRuntime("key not found: \"zip_sha256\"")
 		}
 		sum := sha256.Sum256(readFile(snapshot))
 		if hex.EncodeToString(sum[:]) != inventory.Get("zip_sha256") {
-			rec.Fail("Retained resume input bytes changed; supply a ZIP/directory explicitly")
+			failRuntime("Retained resume input bytes changed; supply a ZIP/directory explicitly")
 		}
 		return snapshot
 	}
@@ -139,7 +138,7 @@ func resumedInput(attempt string, previous ojson.Object) string {
 			return original
 		}
 	}
-	rec.Fail("Resume has no retained input; supply a ZIP/directory explicitly")
+	failRuntime("Resume has no retained input; supply a ZIP/directory explicitly")
 	return ""
 }
 
@@ -157,10 +156,14 @@ func applyUserConfig(options map[string]any, input string) {
 	delete(options, "extra_formats")
 	options["formats"] = union(formats, extra)
 	if options["output"] == nil && options["product"] == nil {
-		options["output"] = expandPath(rec.AsString(settings.Get("output")))
+		options["output"] = expandPath(requireString(settings.Get("output")))
+	}
+	mainSettings, ok := settings.Get("main").(ojson.Object)
+	if !ok {
+		failRuntime("the configuration's \"main\" is not an object")
 	}
 	defaults := map[string]any{"jobs": settings.Get("jobs"), "work_mode": settings.Get("work"),
-		"main_ignore": settings.Get("main").(ojson.Object).Get("ignore")}
+		"main_ignore": mainSettings.Get("ignore")}
 	for key, value := range defaults {
 		if options[key] == nil {
 			options[key] = value
@@ -188,12 +191,12 @@ func union(lists ...[]any) []any {
 
 // runConversion is the second half of ProductCLI#convert: the output, work and cache roots
 // (the project cache when "work" is "cache"), the conversion, and the project cache settled.
-func runConversion(options map[string]any, input string) ojson.Object {
+func runConversion(resourceRoot string, options map[string]any, input string) ojson.Object {
 	productsOnly, _ := options["products_only"].(bool)
 	places := conversionPlaces(options, input, productsOnly)
 	if places.made {
 		// A directory the run had to make goes again when it stays empty: after a failure.
-		defer os.Remove(places.workspace)
+		defer func() { _ = os.Remove(places.workspace) }()
 	}
 	cached, scratch, roots, output := places.cached, places.scratch, places.roots, places.output
 	work, chosen := options["work"].(string)
@@ -205,7 +208,7 @@ func runConversion(options map[string]any, input string) ojson.Object {
 		defer retireUnsettled(work, &settled)
 	}
 	if !within(work, roots) {
-		rec.Fail("--work must be within the output root or the project cache")
+		failRuntime("--work must be within the output root or the project cache")
 	}
 	checkedStageCache(options, scratch, roots, productsOnly)
 	exclusions := slices.Clone(roots)
@@ -213,7 +216,7 @@ func runConversion(options map[string]any, input string) ojson.Object {
 		exclusions = append(exclusions, executable)
 	}
 	command.Trace("conversion begins")
-	result, err := pipeline.Convert(conversionOptions(options, input, output, work, exclusions))
+	result, err := pipeline.Convert(conversionOptions(resourceRoot, options, input, output, work, exclusions))
 	command.Trace("conversion ends")
 	if err != nil {
 		panic(err)
@@ -225,7 +228,7 @@ func runConversion(options map[string]any, input string) ojson.Object {
 			pipeline.ReleaseAttempts()
 			retireAttempts(work, 0)
 		} else {
-			settleProject(work, rec.AsString(options["cache"]), scratch)
+			settleProject(work, requireString(options["cache"]), scratch, resourceRoot)
 		}
 	}
 	command.Trace("project settled")
@@ -303,9 +306,9 @@ func checkedStageCache(options map[string]any, scratch string, roots []string, p
 	if options["cache"] == "off" {
 		return
 	}
-	cache := expandPath(rec.AsString(options["cache"]))
+	cache := expandPath(requireString(options["cache"]))
 	if !within(cache, roots) {
-		rec.Fail("--cache must be within the output root or the project cache")
+		failRuntime("--cache must be within the output root or the project cache")
 	}
 	options["cache"] = cache
 }
@@ -326,14 +329,14 @@ func formatChoices(o *pipeline.Options, options map[string]any) {
 }
 
 // conversionOptions are GeneralConversion.new's arguments from the command's options.
-func conversionOptions(options map[string]any, input, output, work string, exclusions []string) pipeline.Options {
+func conversionOptions(resourceRoot string, options map[string]any, input, output, work string, exclusions []string) pipeline.Options {
 	for _, key := range []string{"verification_profile", "authored_proof", "frozen_pdf"} {
 		if options[key] != nil {
-			rec.Fail("%s", acceptanceRefusal)
+			failRuntime("%s", acceptanceRefusal)
 		}
 	}
 	o := pipeline.Defaults()
-	o.Root, o.Input, o.Output, o.Work = Root, input, output, work
+	o.Root, o.Input, o.Output, o.Work = resourceRoot, input, output, work
 	o.Records = filepath.Join(projectScratch(input), "outputs")
 	o.Product, _ = options["product"].(string)
 	o.Main, _ = options["main"].(string)
@@ -377,7 +380,7 @@ func conversionOptions(options map[string]any, input, output, work string, exclu
 		o.BibInputs = os.Getenv("BIBINPUTS")
 	}
 	o.SnapshotExclusions = exclusions
-	o.Cache = rec.AsString(options["cache"])
+	o.Cache = requireString(options["cache"])
 	o.Resume, _ = options["resume"].(string)
 	if force, ok := options["force"].([]any); ok {
 		o.Force = textList(force)
@@ -389,7 +392,7 @@ func conversionOptions(options map[string]any, input, output, work string, exclu
 		o.MainIgnore = textList(ignore)
 	}
 	formatChoices(&o, options)
-	o.Capabilities = capabilityReport(true)
+	o.Capabilities = capabilityReport(resourceRoot, true)
 	if conversionHuman != nil {
 		o.Started = func(directory string) { conversionHuman.attempt = directory }
 	} else if report, _ := options["report"].(bool); report || Name != "rlx" {
@@ -420,12 +423,12 @@ func textList(value any) []string {
 
 // settleProject is ProductCLI#settle_project: after a successful run in the project cache, old
 // attempts go and the kept ones and the stage cache are compressed.
-func settleProject(work, cache, root string) {
+func settleProject(work, cache, scratch, resourceRoot string) {
 	defer uncompressed()
 	attempts := retireAttempts(work, keptAttempts)
 	pipeline.CompressAtRest(attempts)
-	if cache != "off" && within(cache, []string{root}) {
-		pipeline.NewStageCache(cache, "", filepath.Join(Root, "tex")).Settle(keptAttempts)
+	if cache != "off" && within(cache, []string{scratch}) {
+		pipeline.NewStageCache(cache, "", filepath.Join(resourceRoot, "tex")).Settle(keptAttempts)
 	}
 }
 
@@ -435,14 +438,15 @@ func uncompressed() {
 	if recovered == nil {
 		return
 	}
-	switch typed := recovered.(type) {
-	case rec.Failure:
-		warn(messages, "Project cache left uncompressed: "+typed.Message)
-	case systemFailure:
-		warn(messages, "Project cache left uncompressed: "+typed.message)
-	default:
-		panic(recovered)
+	if message, ok := anyFailureMessage(recovered); ok {
+		warn(messages, "Project cache left uncompressed: "+message)
+		return
 	}
+	if typed, ok := recovered.(systemFailure); ok {
+		warn(messages, "Project cache left uncompressed: "+typed.message)
+		return
+	}
+	panic(recovered)
 }
 
 // retireAttempts is ProductCLI#retire_attempts: the newest attempts stay, the rest go. An attempt
@@ -491,7 +495,7 @@ func defaultProduct(output, scratch string) string {
 // cache, or output/_product when "work" is "output".
 func lastProduct(directory string, settings ojson.Object) string {
 	if settings.Get("work") == "output" {
-		if output := expandPath(rec.AsString(settings.Get("output"))); !outputHoldsInput(output, directory) {
+		if output := expandPath(requireString(settings.Get("output"))); !outputHoldsInput(output, directory) {
 			return filepath.Join(output, "_product")
 		}
 	}
@@ -533,13 +537,13 @@ func workspacePath(root, relative string) string {
 		return root
 	}
 	if !fspath.Inside(root, candidate) {
-		rec.Fail("Workspace path escapes root")
+		failRuntime("Workspace path escapes root")
 	}
 	current := root
-	for _, part := range strings.Split(fspath.Name(root, candidate), "/") {
+	for part := range strings.SplitSeq(fspath.Name(root, candidate), "/") {
 		current = filepath.Join(current, part)
 		if info, err := os.Lstat(current); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			rec.Fail("Workspace path contains a symlink")
+			failRuntime("Workspace path contains a symlink")
 		}
 	}
 	return candidate
@@ -577,7 +581,7 @@ func friendlySummary(paths []string, elapsed time.Duration) string {
 		names = append(names, path)
 	}
 	if upToDate {
-		return fmt.Sprintf("up to date: %s", strings.Join(names, ", "))
+		return "up to date: " + strings.Join(names, ", ")
 	}
 	return fmt.Sprintf("wrote %s (%s)", strings.Join(names, ", "), elapsed.Round(time.Second))
 }

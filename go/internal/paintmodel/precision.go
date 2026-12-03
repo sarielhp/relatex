@@ -3,11 +3,11 @@ package paintmodel
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/geometry"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The text emission model of PDFTextPrecision: LuaTeX's horizontal TJ adjustments use a
@@ -25,156 +25,113 @@ const (
 
 var paintID = regexp.MustCompile(`\A[gr]\d+\z`)
 
-func spToBP(value any) float64 {
-	number, ok := rec.Number(value)
-	if !ok {
-		rec.Fail("expected a number, got %T", value)
-	}
-	return geometry.SPToBP(number)
+// NativeGlyphInput is one native table glyph before projection to bp.
+type NativeGlyphInput struct {
+	Text string
+
+	Font        string
+	InvalidFont bool
+	missingFont bool
+
+	HasSlot     bool
+	Slot        int64
+	InvalidSlot bool
+	BaselineSP  [2]float64
+	WidthSP     float64
+	SizeSP      float64
+
+	Color    string
+	HasColor bool
+	Cell     int64
+	HasCell  bool
 }
 
-func bpVector(values []any) []any {
-	numbers := geometry.Numbers(values, len(values))
-	result := make([]any, len(numbers))
-	for index, number := range numbers {
-		result[index] = geometry.SPToBP(number)
-	}
-	return result
+// ExpectedGlyph is a native table glyph projected to bp and its resolved PDF font and Unicode text.
+type ExpectedGlyph struct {
+	Text     string
+	Baseline [2]float64
+	Width    float64
+	Size     float64
+	Font     string
 }
 
-// NativeGlyph is PDFTextPrecision.native_glyph: a native table glyph in bp, its text from
-// the PDF font's slot encoding when it names an eight-bit slot.
-func NativeGlyph(glyph rec.Map, encodings rec.Map, names rec.Map) rec.Map {
-	text := rec.Fetch(glyph, "text")
-	name := FontName(rec.FetchString(glyph, "font"))
-	if slot, ok := glyph["slot"]; ok {
-		number, isInt := slot.(int64)
-		if !isInt || number < 0 || number > 255 {
-			rec.Fail("Invalid native eight-bit font slot")
+// ObservedGlyph is one glyph atom read from a PDF paint trace.
+type ObservedGlyph struct {
+	ID       string
+	Text     string
+	Baseline [2]float64
+	Width    float64
+	Size     float64
+	Font     string
+	Safe     bool
+}
+
+// ProjectGlyph resolves native slots to Unicode and projects the glyph into PDF coordinates.
+func ProjectGlyph(glyph NativeGlyphInput, fonts FontProof) (ExpectedGlyph, error) {
+	text := glyph.Text
+	name := FontName(glyph.Font)
+	if glyph.HasSlot {
+		if glyph.InvalidSlot || glyph.Slot < 0 || glyph.Slot > 255 {
+			return ExpectedGlyph{}, refusal("Invalid native eight-bit font slot")
 		}
-		mapping, found := encodings[name].(rec.Map)
-		if _, present := encodings[name]; !present || !found {
-			rec.Fail("Missing PDF font encoding: %s", name)
+		mapping, present := fonts.Encodings[name]
+		if !present || mapping == nil {
+			return ExpectedGlyph{}, refusal("Missing PDF font encoding: %s", name)
 		}
-		value, present := mapping[strconv.FormatInt(number, 10)]
-		if !present {
-			rec.Fail("Missing PDF font slot: %s:%d", name, number)
+		value, ok := mapping[strconv.FormatInt(glyph.Slot, 10)]
+		if !ok {
+			return ExpectedGlyph{}, refusal("Missing PDF font slot: %s:%d", name, glyph.Slot)
 		}
 		text = value
 	}
 	if text == "[unmapped]" || text == "" {
-		rec.Fail("Unmapped native table glyph")
+		return ExpectedGlyph{}, refusal("Unmapped native table glyph")
 	}
-	font := any(name)
-	if mapped, ok := names[name]; ok {
+	font := name
+	if mapped, ok := fonts.Names[name]; ok {
 		font = mapped
 	}
-	return rec.Map{"text": text, "baseline": bpVector(geometry.Floats(geometry.Numbers(rec.FetchList(glyph, "baseline_sp"), 2))),
-		"width": spToBP(rec.Fetch(glyph, "width_sp")), "size": spToBP(rec.Fetch(glyph, "size_sp")), "font": font}
+	return ExpectedGlyph{
+		Text:     text,
+		Baseline: [2]float64{geometry.SPToBP(glyph.BaselineSP[0]), geometry.SPToBP(glyph.BaselineSP[1])},
+		Width:    geometry.SPToBP(glyph.WidthSP),
+		Size:     geometry.SPToBP(glyph.SizeSP),
+		Font:     font,
+	}, nil
 }
 
-// Number is a numeric field of a glyph or binding (m[key] - x in Ruby: a TypeError otherwise).
-func Number(m rec.Map, key string) float64 {
-	value, ok := rec.Number(rec.Fetch(m, key))
-	if !ok {
-		rec.Fail("undefined method '-' for %T", m[key])
-	}
-	return value
+// PrecisionIdentity reports whether an expected and observed glyph have the same text, font and size.
+func PrecisionIdentity(expected ExpectedGlyph, observed ObservedGlyph) bool {
+	return expected.Text == observed.Text && expected.Font == observed.Font &&
+		math.Abs(expected.Size-observed.Size) <= coordinateTolerance
 }
 
-// Pair is a two-number vector field (a baseline or an origin).
-func Pair(m rec.Map, key string) [2]float64 {
-	values := rec.FetchList(m, key)
-	if len(values) < 2 {
-		rec.Fail("Invalid geometry vector")
-	}
-	a, okA := rec.Number(values[0])
-	b, okB := rec.Number(values[1])
-	if !okA || !okB {
-		rec.Fail("Invalid geometry vector")
-	}
-	return [2]float64{a, b}
-}
-
-// PrecisionIdentity is whether two glyphs have the same text, font and size.
-func PrecisionIdentity(expected, observed rec.Map) bool {
-	return rec.Equal(expected["text"], observed["text"]) && rec.Equal(expected["font"], observed["font"]) &&
-		math.Abs(Number(expected, "size")-Number(observed, "size")) <= coordinateTolerance
-}
-
-// PrecisionErrors is PDFTextPrecision.errors: the raw baseline error, and the residual once
-// the backend's integer TJ raster (almost one 1/1000-em unit) is allowed for.
-func PrecisionErrors(expected, observed rec.Map, origin [2]float64) (raw, residual []float64) {
-	base := Pair(expected, "baseline")
-	seen := Pair(observed, "baseline")
-	target := [2]float64{base[0] + origin[0], base[1] + origin[1]}
-	raw = []float64{math.Abs(target[0] - seen[0]), math.Abs(target[1] - seen[1])}
-	quantum := Number(expected, "size") / 1000.0
+func precisionErrorsPair(expectedBase [2]float64, expectedSize float64, observedBase, origin [2]float64) (raw, residual []float64) {
+	target := [2]float64{expectedBase[0] + origin[0], expectedBase[1] + origin[1]}
+	raw = []float64{math.Abs(target[0] - observedBase[0]), math.Abs(target[1] - observedBase[1])}
+	quantum := expectedSize / 1000.0
 	return raw, []float64{math.Max(raw[0]-quantum, 0.0), raw[1]}
 }
 
-// PrecisionMatch is PDFTextPrecision.match?: the same glyph within the advance and baseline
-// tolerances once the TJ raster is allowed for.
-func PrecisionMatch(expected, observed rec.Map, origin [2]float64) bool {
-	if !PrecisionIdentity(expected, observed) || math.Abs(Number(expected, "width")-Number(observed, "width")) > advanceToleranceBP {
+// PrecisionErrors returns the raw baseline error and the residual after the TJ raster allowance.
+func PrecisionErrors(expected ExpectedGlyph, observed ObservedGlyph, origin [2]float64) (raw, residual []float64) {
+	return precisionErrorsPair(expected.Baseline, expected.Size, observed.Baseline, origin)
+}
+
+// PrecisionMatch reports whether expected and observed match within advance and baseline tolerances.
+func PrecisionMatch(expected ExpectedGlyph, observed ObservedGlyph, origin [2]float64) bool {
+	if !PrecisionIdentity(expected, observed) || math.Abs(expected.Width-observed.Width) > advanceToleranceBP {
 		return false
 	}
 	_, residual := PrecisionErrors(expected, observed, origin)
 	return residual[0] <= coordinateTolerance && residual[1] <= coordinateTolerance
 }
 
-// validateFragment is PDFTextPrecision.validate_fragment!.
-func validateFragment(native, observed rec.Map, encodings, names rec.Map) {
-	if rec.Fetch(observed, "position_model") != PositionModel {
-		rec.Fail("Unknown table text emission model")
-	}
-	originValues := geometry.Numbers(rec.FetchList(observed, "origin_bp"), 2)
-	origin := [2]float64{originValues[0], originValues[1]}
-	raw, residual := []float64{}, []float64{}
-	glyphs := rec.FetchList(native, "glyphs")
-	for index, binding := range bindings(glyphs, rec.FetchList(observed, "glyph_bindings"), "g") {
-		expected := NativeGlyph(rec.AsMap(glyphs[index]), encodings, names)
-		paint := rec.FetchMap(binding, "pdf")
-		geometry.Numbers(rec.FetchList(paint, "baseline"), 2)
-		geometry.Numbers([]any{rec.Fetch(paint, "width"), rec.Fetch(paint, "size")}, 2)
-		if rec.Fetch(paint, "safe") != true || !PrecisionMatch(expected, paint, origin) {
-			rec.Fail("Native/PDF text precision binding differs")
-		}
-		r, s := PrecisionErrors(expected, paint, origin)
-		raw, residual = append(raw, r...), append(residual, s...)
-	}
-	rules := rec.FetchList(native, "rules")
-	for index, binding := range bindings(rules, rec.FetchList(observed, "rule_bindings"), "r") {
-		target := Translated(NativeRect(rec.AsMap(rules[index])), origin)
-		paint := rec.FetchMap(binding, "pdf")
-		rect := geometry.Numbers(rec.FetchList(paint, "rect"), 4)
-		errors := make([]float64, 4)
-		within := rec.Fetch(paint, "safe") == true
-		for axis := range 4 {
-			errors[axis] = math.Abs(target[axis] - rect[axis])
-			within = within && errors[axis] <= RuleToleranceBP
-		}
-		if !within {
-			rec.Fail("Native/PDF table rule binding differs")
-		}
-		raw, residual = append(raw, errors...), append(residual, errors...)
-	}
-	expected := []any{Maximum(raw), Maximum(residual)}
-	actual := []any{observed["maximum_error_bp"], observed["maximum_residual_bp"]}
-	for index := range actual {
-		value, ok := rec.Number(actual[index])
-		if !ok || math.IsInf(value, 0) || math.IsNaN(value) || !rec.Equal(actual[index], expected[index]) {
-			rec.Fail("Table paint precision summary differs from bindings")
-		}
-	}
-}
-
-// NativeRect is a native rule's rect_sp in bp, [x0, y0, x1, y1].
-func NativeRect(rule rec.Map) []float64 {
-	values := geometry.Numbers(rec.FetchList(rule, "rect_sp"), 4)
-	x, y := geometry.SPToBP(values[0]), geometry.SPToBP(values[1])
-	width, height := geometry.SPToBP(values[2]), geometry.SPToBP(values[3])
-	return []float64{x, y, x + width, y + height}
+// NativeRect converts a native rule's [x, y, width, height] in sp to [x0, y0, x1, y1] in bp.
+func NativeRect(rectSP [4]float64) [4]float64 {
+	x, y := geometry.SPToBP(rectSP[0]), geometry.SPToBP(rectSP[1])
+	width, height := geometry.SPToBP(rectSP[2]), geometry.SPToBP(rectSP[3])
+	return [4]float64{x, y, x + width, y + height}
 }
 
 // Maximum is values.max || 0.0.
@@ -191,34 +148,31 @@ func Maximum(values []float64) float64 {
 	return result
 }
 
-// bindings is PDFTextPrecision.bindings!: the observed bindings, one per native atom in
-// order, with distinct well-formed paint ids.
-func bindings(native, observed []any, prefix string) []rec.Map {
-	result := make([]rec.Map, len(observed))
-	ids := []string{}
-	for index, value := range observed {
-		binding := rec.AsMap(value)
-		if !rec.Equal(rec.Fetch(binding, "native"), int64(index)) {
-			rec.Fail("Native/PDF binding coverage differs")
-		}
-		result[index] = binding
+func checkRuleMatch(target, rect []float64, safe bool) ([]float64, error) {
+	errs := make([]float64, 4)
+	within := safe
+	for axis := range 4 {
+		errs[axis] = math.Abs(target[axis] - rect[axis])
+		within = within && errs[axis] <= RuleToleranceBP
 	}
-	if len(observed) != len(native) {
-		rec.Fail("Native/PDF binding coverage differs")
+	if !within {
+		return nil, refusal("Native/PDF table rule binding differs")
 	}
-	for _, binding := range result {
-		id, _ := rec.Fetch(rec.FetchMap(binding, "pdf"), "id").(string)
-		for _, seen := range ids {
-			if seen == id {
-				rec.Fail("Duplicate or malformed table paint binding")
-			}
+	return errs, nil
+}
+
+func validateBindingIDs(ids []string, prefix string) error {
+	seen := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if slices.Contains(seen, id) {
+			return refusal("Duplicate or malformed table paint binding")
 		}
 		if !paintID.MatchString(id) || !strings.HasPrefix(id, prefix) {
-			rec.Fail("Duplicate or malformed table paint binding")
+			return refusal("Duplicate or malformed table paint binding")
 		}
-		ids = append(ids, id)
+		seen = append(seen, id)
 	}
-	return result
+	return nil
 }
 
 // Translated is rect [x0, y0, x1, y1] moved by origin.

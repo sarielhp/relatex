@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 const sampleInd = `\begin{theindex}
@@ -67,38 +65,40 @@ func TestKeyPath(t *testing.T) {
 	}
 }
 
-func block(id string, owner int64, texts ...string) rec.Map {
+func block(id string, owner int64, texts ...string) map[string]any {
 	content := []any{}
 	for _, text := range texts {
-		content = append(content, rec.Map{"type": "text", "text": text})
+		content = append(content, map[string]any{"type": "text", "text": text})
 	}
-	return rec.Map{"id": id, "owner": owner, "content": content}
+	return map[string]any{"id": id, "owner": owner, "content": content}
 }
 
 func TestProject(t *testing.T) {
 	ind := "\\begin{theindex}\n  \\item graph, \\hyperpage{1, 2}\n    \\subitem tree, 2\n  \\item net, 3\n\\end{theindex}\n"
 	rows := []any{
-		rec.Map{"code": "index_anchor", "anchor": int64(1), "key": "graph", "printed": "1", "owner": int64(1), "name": ""},
-		rec.Map{"code": "index_anchor", "anchor": int64(2), "key": "graph!tree", "printed": "2", "owner": int64(2), "name": ""},
-		rec.Map{"code": "index_anchor", "anchor": int64(3), "key": "graph", "printed": "2", "owner": int64(2), "name": ""},
-		rec.Map{"code": "index_anchor", "anchor": int64(4), "key": "net", "printed": "4", "owner": int64(99), "name": ""},
-		rec.Map{"code": "index_source", "file": "/x/book.ind", "part": int64(1), "parts": int64(1), "text": ind},
-		rec.Map{"code": "index_item", "item": int64(1), "level": int64(1)},
-		rec.Map{"code": "index_item", "item": int64(2), "level": int64(2)},
-		rec.Map{"code": "index_item", "item": int64(3), "level": int64(1)},
-		rec.Map{"code": "index_item_owner", "item": int64(1), "owner": int64(10)},
-		rec.Map{"code": "index_item_owner", "item": int64(2), "owner": int64(11)},
-		rec.Map{"code": "index_item_owner", "item": int64(3), "owner": int64(12)},
+		map[string]any{"code": "index_anchor", "anchor": int64(1), "key": "graph", "printed": "1", "owner": int64(1), "name": ""},
+		map[string]any{"code": "index_anchor", "anchor": int64(2), "key": "graph!tree", "printed": "2", "owner": int64(2), "name": ""},
+		map[string]any{"code": "index_anchor", "anchor": int64(3), "key": "graph", "printed": "2", "owner": int64(2), "name": ""},
+		map[string]any{"code": "index_anchor", "anchor": int64(4), "key": "net", "printed": "4", "owner": int64(99), "name": ""},
+	}
+	typed := []any{
+		map[string]any{"kind": "index", "type": "source", "file": "/x/book.ind", "part": int64(1), "parts": int64(1), "text": ind},
+		map[string]any{"kind": "index", "type": "item", "item": int64(1), "level": int64(1)},
+		map[string]any{"kind": "index", "type": "item", "item": int64(2), "level": int64(2)},
+		map[string]any{"kind": "index", "type": "item", "item": int64(3), "level": int64(1)},
+		map[string]any{"kind": "index", "type": "item_owner", "item": int64(1), "owner": int64(10)},
+		map[string]any{"kind": "index", "type": "item_owner", "item": int64(2), "owner": int64(11)},
+		map[string]any{"kind": "index", "type": "item_owner", "item": int64(3), "owner": int64(12)},
 	}
 	blocks := []any{block("b1", 1, "Graphs are here."), block("b2", 2, "Trees too."),
 		block("b10", 10, "graph, 1, 2"), block("b11", 11, " tree, 2"), block("b12", 12, "net, 3")}
-	inspection := rec.Map{"diagnostics": rows, "reading": rec.Map{"blocks": blocks}}
+	inspection := map[string]any{"diagnostics": rows, "typed_records": typed, "reading": map[string]any{"blocks": blocks}}
 	uid := func(scope string, key any) string { return fmt.Sprintf("%s-%v", scope, key) }
 	graph, losses := Project(inspection, uid)
 	if graph == nil {
 		t.Fatal("no graph")
 	}
-	if len(rec.FetchList(graph, "anchors")) != 3 {
+	if len(graph["anchors"].([]any)) != 3 {
 		t.Fatalf("anchors %v", graph["anchors"])
 	}
 	codes := []string{}
@@ -108,23 +108,23 @@ func TestProject(t *testing.T) {
 	if !reflect.DeepEqual(codes, []string{"index.anchor_unplaced", "index.page_unmatched"}) {
 		t.Fatalf("losses %v", losses)
 	}
-	index := rec.AsMap(rec.FetchList(graph, "indexes")[0])
+	index := graph["indexes"].([]any)[0].(map[string]any)
 	if index["status"] != "aligned" {
 		t.Fatalf("index %v", index)
 	}
-	entries := rec.FetchList(index, "entries")
-	second := rec.AsMap(rec.FetchList(rec.AsMap(entries[0]), "locators")[1])
+	entries := index["entries"].([]any)
+	second := entries[0].(map[string]any)["locators"].([]any)[1].(map[string]any)
 	if second["block"] != "block-b10" || second["start"] != int64(10) || !reflect.DeepEqual(second["anchors"], []any{"idx-3"}) {
 		t.Fatalf("locator %v", second)
 	}
-	tree := rec.AsMap(rec.FetchList(rec.AsMap(entries[1]), "locators")[0])
+	tree := entries[1].(map[string]any)["locators"].([]any)[0].(map[string]any)
 	if !reflect.DeepEqual(tree["anchors"], []any{"idx-2"}) || tree["start"] != int64(7) {
 		t.Fatalf("subentry %v", tree)
 	}
-	document := rec.Map{"index": graph, "nodes": rec.Map{}}
+	document := map[string]any{"index": graph, "nodes": map[string]any{}}
 	for _, value := range blocks {
-		b := rec.AsMap(value)
-		document["nodes"].(rec.Map)[uid("block", b["id"])] = rec.Map{"type": "paragraph", "content": b["content"]}
+		b := value.(map[string]any)
+		document["nodes"].(map[string]any)[uid("block", b["id"])] = map[string]any{"type": "paragraph", "content": b["content"]}
 	}
 	Validate(document)
 	if links := Links(document)["block-b10"]; len(links) != 2 {
@@ -134,27 +134,29 @@ func TestProject(t *testing.T) {
 
 func TestProjectMisaligned(t *testing.T) {
 	rows := []any{
-		rec.Map{"code": "index_source", "file": "book.ind", "part": int64(1), "text": "\\item a, 1\n\\item b, 2\n"},
-		rec.Map{"code": "index_item", "item": int64(1), "level": int64(1)},
+		map[string]any{"kind": "index", "type": "source", "file": "book.ind", "part": int64(1), "text": "\\item a, 1\n\\item b, 2\n"},
+		map[string]any{"kind": "index", "type": "item", "item": int64(1), "level": int64(1)},
 	}
-	graph, losses := Project(rec.Map{"diagnostics": rows, "reading": rec.Map{"blocks": []any{}}}, func(string, any) string { return "" })
-	if len(losses) != 1 || losses[0].Code != "index.unstructured" || rec.AsMap(rec.FetchList(graph, "indexes")[0])["status"] != "unaligned" {
+	graph, losses := Project(map[string]any{"typed_records": rows, "reading": map[string]any{"blocks": []any{}}}, func(string, any) string { return "" })
+	if len(losses) != 1 || losses[0].Code != "index.unstructured" || graph["indexes"].([]any)[0].(map[string]any)["status"] != "unaligned" {
 		t.Fatalf("graph %v losses %v", graph, losses)
 	}
 }
 
 func TestRangeWithDashApart(t *testing.T) {
 	rows := []any{
-		rec.Map{"code": "index_anchor", "anchor": int64(1), "key": "net|(", "printed": "3", "owner": int64(1), "name": ""},
-		rec.Map{"code": "index_source", "file": "b.ind", "part": int64(1), "text": "\\item net, \\hyperpage{3--5}\n"},
-		rec.Map{"code": "index_item", "item": int64(1), "level": int64(1)},
-		rec.Map{"code": "index_item_owner", "item": int64(1), "owner": int64(10)},
+		map[string]any{"code": "index_anchor", "anchor": int64(1), "key": "net|(", "printed": "3", "owner": int64(1), "name": ""},
+	}
+	typed := []any{
+		map[string]any{"kind": "index", "type": "source", "file": "b.ind", "part": int64(1), "text": "\\item net, \\hyperpage{3--5}\n"},
+		map[string]any{"kind": "index", "type": "item", "item": int64(1), "level": int64(1)},
+		map[string]any{"kind": "index", "type": "item_owner", "item": int64(1), "owner": int64(10)},
 	}
 	blocks := []any{block("b1", 1, "Nets."), block("b10", 10, "net, 3", "–", "5")}
-	graph, losses := Project(rec.Map{"diagnostics": rows, "reading": rec.Map{"blocks": blocks}},
+	graph, losses := Project(map[string]any{"diagnostics": rows, "typed_records": typed, "reading": map[string]any{"blocks": blocks}},
 		func(scope string, key any) string { return fmt.Sprintf("%s-%v", scope, key) })
-	entry := rec.AsMap(rec.FetchList(rec.AsMap(rec.FetchList(graph, "indexes")[0]), "entries")[0])
-	locator := rec.AsMap(rec.FetchList(entry, "locators")[0])
+	entry := graph["indexes"].([]any)[0].(map[string]any)["entries"].([]any)[0].(map[string]any)
+	locator := entry["locators"].([]any)[0].(map[string]any)
 	if len(losses) != 0 || locator["text"] != "3" || locator["start"] != int64(5) || locator["span"] != int64(0) {
 		t.Fatalf("locator %v losses %v", locator, losses)
 	}

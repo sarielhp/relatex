@@ -34,7 +34,7 @@ func patched(t *testing.T, directory string, items []Item) string {
 func TestPatchAddsALanguageLine(t *testing.T) {
 	source := "\\documentclass{article}\n\\begin{document}\nSome text.\n\\end{document}\n"
 	directory := writePaper(t, map[string]string{"main.tex": source})
-	diff := patched(t, directory, Lint(patchPaper(t, directory), Options{}))
+	diff := patched(t, directory, Lint(patchPaper(t, directory), Options{Root: testRepoRoot}))
 	want := "--- a/main.tex\n+++ b/main.tex\n@@ -1,4 +1,4 @@\n-\\documentclass{article}\n" +
 		"+\\documentclass[english]{article}\n \\begin{document}\n Some text.\n \\end{document}\n"
 	if diff != want {
@@ -49,14 +49,14 @@ func TestPatchAddsTheLanguageWhereTheClassIs(t *testing.T) {
 	prefix := "\\documentclass{book}\n\\usepackage{amsmath}\n"
 	main := "% book.tex\n\\input{prefix}\n\\begin{document}\nSome text.\n\\end{document}\n"
 	directory := writePaper(t, map[string]string{"main.tex": main, "prefix.tex": prefix})
-	diff := patched(t, directory, Lint(patchPaper(t, directory), Options{}))
+	diff := patched(t, directory, Lint(patchPaper(t, directory), Options{Root: testRepoRoot}))
 	want := "--- a/prefix.tex\n+++ b/prefix.tex\n@@ -1,2 +1,2 @@\n-\\documentclass{book}\n" +
 		"+\\documentclass[english]{book}\n \\usepackage{amsmath}\n"
 	if diff != want {
 		t.Errorf("diff:\n%s\nwant:\n%s", diff, want)
 	}
 	declared := writePaper(t, map[string]string{"main.tex": main, "prefix.tex": prefix + "\\usepackage[english]{babel}\n"})
-	for _, item := range Lint(patchPaper(t, declared), Options{}) {
+	for _, item := range Lint(patchPaper(t, declared), Options{Root: testRepoRoot}) {
 		if item.Kind == "language" {
 			t.Errorf("babel in an input file declares the language: %+v", item)
 		}
@@ -69,7 +69,7 @@ func TestPatchAddsTheLanguageWhereTheClassIs(t *testing.T) {
 func TestPatchAvoidsABabelClash(t *testing.T) {
 	source := "\\documentclass[12pt]{memoir}\n\\newcommand{\\frq}{f}\n\\begin{document}\nSome text.\n\\end{document}\n"
 	directory := writePaper(t, map[string]string{"main.tex": source})
-	diff := patched(t, directory, Lint(patchPaper(t, directory), Options{}))
+	diff := patched(t, directory, Lint(patchPaper(t, directory), Options{Root: testRepoRoot}))
 	want := "--- a/main.tex\n+++ b/main.tex\n@@ -1,4 +1,4 @@\n-\\documentclass[12pt]{memoir}\n" +
 		"+\\documentclass[english,12pt]{memoir}\n \\newcommand{\\frq}{f}\n \\begin{document}\n Some text.\n"
 	if diff != want {
@@ -81,7 +81,7 @@ func TestPatchAvoidsABabelClash(t *testing.T) {
 func TestPatchReplacesTheNoteLine(t *testing.T) {
 	source := "\\DocumentMetadata{tagging=on}\n\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n"
 	directory := writePaper(t, map[string]string{"main.tex": source})
-	diff := patched(t, directory, Lint(patchPaper(t, directory), Options{}))
+	diff := patched(t, directory, Lint(patchPaper(t, directory), Options{Root: testRepoRoot}))
 	want := "--- a/main.tex\n+++ b/main.tex\n@@ -1,4 +1,4 @@\n-\\DocumentMetadata{tagging=on}\n" +
 		"+\\DocumentMetadata{lang=en, tagging=on}\n \\documentclass{article}\n \\begin{document}\n Text.\n"
 	if diff != want {
@@ -148,11 +148,11 @@ func TestPatchAppliesAndSettlesTheLint(t *testing.T) {
 	source := "\\documentclass{article}\n\\usepackage{booktabs}\n\\begin{document}\n\\begin{tabular}{cc}\n\\toprule\na & b \\\\\n1 & 2 \\\\\n\\bottomrule\n\\end{tabular}\n\\end{document}\n"
 	directory := writePaper(t, map[string]string{"main.tex": source})
 	paper := patchPaper(t, directory)
-	before := summary(Lint(paper, Options{}))
+	before := summary(Lint(paper, Options{Root: testRepoRoot}))
 	if len(before) != 2 {
 		t.Fatalf("items before: %v", before)
 	}
-	diff := patched(t, directory, Lint(paper, Options{}))
+	diff := patched(t, directory, Lint(paper, Options{Root: testRepoRoot}))
 	copied := t.TempDir()
 	if err := os.WriteFile(filepath.Join(copied, "main.tex"), []byte(source), 0o644); err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestPatchAppliesAndSettlesTheLint(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("patch: %v\n%s\n%s", err, output, diff)
 	}
-	if after := summary(Lint(patchPaper(t, copied), Options{})); len(after) != 0 {
+	if after := summary(Lint(patchPaper(t, copied), Options{Root: testRepoRoot})); len(after) != 0 {
 		t.Errorf("items after the patch: %v\ndiff:\n%s", after, diff)
 	}
 }

@@ -5,11 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 var (
@@ -41,8 +41,8 @@ func (p *Probe) bibliographyRequest(b build) []string {
 	joined := strings.Join(records, "")
 	databases := []string{}
 	for _, match := range bibliographyData.FindAllStringSubmatch(joined, -1) {
-		for _, name := range strings.Split(match[1], ",") {
-			databases = append(databases, rec.Strip(name))
+		for name := range strings.SplitSeq(match[1], ",") {
+			databases = append(databases, stripText(name))
 		}
 	}
 	if len(databases) == 0 {
@@ -94,7 +94,7 @@ func suppliedBibliography(b build, databasesMissing bool) bool {
 func (p *Probe) runBibliography(b build, name string) {
 	executable := command.Sibling(p.doctor.Engine, name)
 	if !command.IsExecutable(executable) {
-		rec.Fail("Selected TeX installation lacks %s", name)
+		fail("Selected TeX installation lacks %s", name)
 	}
 	arguments := []string{executable, b.job}
 	if name == "biber" {
@@ -116,8 +116,8 @@ func (p *Probe) runBibliography(b build, name string) {
 	receipts, err := filepath.Glob(filepath.Join(b.output, name+"-*.json"))
 	check(err)
 	log := filepath.Join(b.output, fmt.Sprintf("%s-%d", name, len(receipts)+1))
-	stage := command.Run(wrapped, working, log+".log", p.remaining(), environment)
-	command.WriteReceipt(log+".json", stage)
+	stage := runCommand(wrapped, working, log+".log", p.remaining(), environment)
+	stage.writeReceipt(log + ".json")
 	if name == "bibtex" {
 		p.repairBibtexUTF8(filepath.Join(b.output, b.job+".bbl"))
 	}
@@ -129,13 +129,12 @@ func (p *Probe) runBibliography(b build, name string) {
 // bibliographyErrors is SourceProbe#bibliography_errors: a bibliography with warnings or
 // errors is typeset from the .bbl the processor still wrote; on errors a supplied JOB.bbl
 // stands in for it, with an alert. A fatal error, a timeout or no .bbl stops the conversion.
-func (p *Probe) bibliographyErrors(b build, name string, stage rec.Map, log string) {
+func (p *Probe) bibliographyErrors(b build, name string, stage Stage, log string) {
 	written := filepath.Join(b.output, b.job+".bbl")
-	exit, isInt := stage["exit"].(int64)
-	if stage["timeout"] == true || !isInt || exit < 1 || exit > 2 || !isFile(written) {
-		rec.Fail("%s failed; see %s.log", name, log)
+	if stage.Timeout || !stage.HasExit || stage.Exit < 1 || stage.Exit > 2 || !isFile(written) {
+		fail("%s failed; see %s.log", name, log)
 	}
-	if name == "bibtex" && exit == 1 {
+	if name == "bibtex" && stage.Exit == 1 {
 		return
 	}
 	supplied := filepath.Join(b.working, b.job+".bbl")
@@ -144,8 +143,8 @@ func (p *Probe) bibliographyErrors(b build, name string, stage rec.Map, log stri
 		check(copyFile(supplied, written))
 		effect = "the paper's supplied " + b.job + ".bbl is typeset instead"
 	}
-	p.addDegradation(rec.Map{"layer": "engine", "level": "alert", "reason": name + " reported errors in the bibliography database",
-		"effect": effect})
+	p.addDegradation(Degradation{Layer: "engine", Level: "alert", Reason: name + " reported errors in the bibliography database",
+		Effect: effect})
 }
 
 // repairBibtexUTF8 makes the .bbl BibTeX wrote valid UTF-8. BibTeX works on bytes: a first name
@@ -158,18 +157,36 @@ func (p *Probe) repairBibtexUTF8(written string) {
 		return
 	}
 	check(os.WriteFile(written, []byte(strings.ToValidUTF8(string(data), "�")), 0o644))
-	p.addDegradation(rec.Map{"layer": "engine", "level": "alert", "reason": "bibtex cut a multibyte letter in the bibliography (an initial of a name that starts with an accented letter)",
-		"effect": "each cut letter is typeset as U+FFFD; use an ASCII-safe .bib or biber for such names"})
+	p.addDegradation(Degradation{Layer: "engine", Level: "alert", Reason: "bibtex cut a multibyte letter in the bibliography (an initial of a name that starts with an accented letter)",
+		Effect: "each cut letter is typeset as U+FFFD; use an ASCII-safe .bib or biber for such names"})
 }
 
 // addDegradation records a degradation once.
-func (p *Probe) addDegradation(degradation rec.Map) {
+func (p *Probe) addDegradation(degradation Degradation) {
 	p.lock.Lock()
 	defer p.lock.Unlock()
-	for _, existing := range p.degradations {
-		if rec.Equal(existing, degradation) {
-			return
-		}
+	if slices.Contains(p.degradations, degradation) {
+		return
 	}
 	p.degradations = append(p.degradations, degradation)
+}
+
+// Both the settle and the final builds honour a shipped bibliography until biblatex rejects it.
+// On papers2/0310 BibTeX would replace the author's \texttt with an undefined \url.
+func (p *Probe) updateBibliography(b build, bibliography []string, log string) []string {
+	if shippedBibliography(b) {
+		if !rejectedBibliography.MatchString(strings.ReplaceAll(log, "\n", "")) {
+			return bibliography
+		}
+		p.setAsideRejectedBibliography(b)
+		// A rejected shipped file displaced the seed's processor output. Rebuild it.
+		if bibliographyDigest(b) == "" {
+			bibliography = nil
+		}
+	}
+	if signature := p.bibliographyRequest(b); signature != nil && !slices.Equal(signature, bibliography) {
+		p.runBibliography(b, signature[0])
+		bibliography = signature
+	}
+	return bibliography
 }

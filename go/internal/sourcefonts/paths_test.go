@@ -3,8 +3,6 @@ package sourcefonts
 import (
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func windowsSlash(path string) string { return strings.ReplaceAll(path, `\`, "/") }
@@ -12,7 +10,7 @@ func windowsSlash(path string) string { return strings.ReplaceAll(path, `\`, "/"
 func TestLinkedFontFileUsesForwardSlashes(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 	winPath := `C:\texlive\2026\texmf-dist\fonts\opentype\public\lm\lmroman10-regular.otf`
-	got := linkedFontFile(winPath, sha, "opentype", 1234, windowsSlash)
+	got := makeLinkedFontSpec(winPath, sha, "opentype", 1234, windowsSlash).Map()
 	wantSource := "C:/texlive/2026/texmf-dist/fonts/opentype/public/lm/lmroman10-regular.otf"
 	if got["source"] != wantSource {
 		t.Errorf("file.source = %q, want %q", got["source"], wantSource)
@@ -31,7 +29,7 @@ func TestFileFontBindingUsesForwardSlashes(t *testing.T) {
 	if got["full_source_path"] != want {
 		t.Errorf("full_source_path = %q, want %q", got["full_source_path"], want)
 	}
-	deps := rec.FetchMap(got, "dependencies")
+	deps := got["dependencies"].(map[string]any)
 	if _, ok := deps[want]; !ok || len(deps) != 1 {
 		t.Errorf("dependencies = %v, want key %q", deps, want)
 	}

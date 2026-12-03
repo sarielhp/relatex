@@ -12,8 +12,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/figdesc"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/fold"
 )
 
 // ShortLimit is the longest text, in characters, used whole as an alternative; a longer
@@ -32,18 +31,6 @@ type Description struct {
 	Inferred bool
 }
 
-// Evidence is the collector's records: each graphic use's keys and figure, each figure's
-// \Description, each graphic use's place in the source.
-type Evidence struct {
-	uses     map[int64]rec.Map
-	figures  map[int64]rec.Map
-	macros   map[int64]rec.Map // each figure's \relatexalt
-	pictures map[int64]rec.Map
-	origins  map[int64]Origin
-	// drawings are where each picture TeX drew (TikZ, picture) begins, by its context number.
-	drawings map[int64]Origin
-}
-
 // Origin is where the source includes a graphic (decision 115): the file TeX was reading, as the
 // source names it, and the line; for a graphic an author's macro includes, the macro's call.
 type Origin struct {
@@ -51,161 +38,227 @@ type Origin struct {
 	Line int64
 }
 
-// Read collects the graphic_alternative, figure_description, figure_alt and graphic_origin records among
-// rows (stream records or an inspection's diagnostics). A later \Description or \relatexalt of the
-// same figure replaces an earlier one. A PGF picture's picture_alternative records (one per key, decision 111) merge.
-func Read(rows []rec.Map) *Evidence {
-	evidence := &Evidence{uses: map[int64]rec.Map{}, figures: map[int64]rec.Map{}, macros: map[int64]rec.Map{}, pictures: map[int64]rec.Map{},
-		origins: map[int64]Origin{}, drawings: map[int64]Origin{}}
+// AltRecord is the typed representation of a graphic_alternative or merged picture_alternative row.
+type AltRecord struct {
+	HasAlt        bool
+	Alt           string
+	HasActualText bool
+	ActualText    string
+	HasArtifact   bool
+	Artifact      bool
+	HasFigure     bool
+	Figure        int64
+	Drawing       string
+	Files         int64
+	Ranks         int64
+	FEN           string
+}
+
+// FigureDescRecord is one figure_description record (acmart \Description).
+type FigureDescRecord struct {
+	Short       string
+	Description string
+}
+
+// FigureAltRecord is one figure_alt record (\relatexalt).
+type FigureAltRecord struct {
+	Alt     string
+	Short   string
+	Details string
+}
+
+// StreamRow is one typed collector record relevant to sourcealt.
+type StreamRow struct {
+	Code        string
+	HasUse      bool
+	Use         int64
+	HasFigure   bool
+	Figure      int64
+	HasGraphic  bool
+	Graphic     int64
+	HasContext  bool
+	Context     int64
+	HasLine     bool
+	Line        int64
+	HasFile     bool
+	File        string
+	HasFilename bool
+	Filename    string
+	Alt         AltRecord
+	FigureDesc  FigureDescRecord
+	FigureAlt   FigureAltRecord
+	HasDrawing  bool
+	HasFiles    bool
+	HasRanks    bool
+	HasFEN      bool
+}
+
+// Evidence is the collector's records: each graphic use's keys and figure, each figure's
+// \Description, each graphic use's place in the source.
+type Evidence struct {
+	uses     map[int64]AltRecord
+	figures  map[int64]FigureDescRecord
+	macros   map[int64]FigureAltRecord // each figure's \relatexalt
+	pictures map[int64]AltRecord
+	origins  map[int64]Origin
+	// drawings are where each picture TeX drew (TikZ, picture) begins, by its context number.
+	drawings map[int64]Origin
+}
+
+// ReadRecords collects typed sourcealt records in stream order.
+func ReadRecords(rows []StreamRow) *Evidence {
+	evidence := &Evidence{
+		uses:     map[int64]AltRecord{},
+		figures:  map[int64]FigureDescRecord{},
+		macros:   map[int64]FigureAltRecord{},
+		pictures: map[int64]AltRecord{},
+		origins:  map[int64]Origin{},
+		drawings: map[int64]Origin{},
+	}
 	for _, row := range rows {
-		switch row["code"] {
+		switch row.Code {
 		case "graphic_alternative":
-			if use, ok := row["use"].(int64); ok {
-				evidence.uses[use] = row
+			if row.HasUse {
+				evidence.uses[row.Use] = row.Alt
 			}
 		case "figure_description":
-			if figure, ok := row["figure"].(int64); ok {
-				evidence.figures[figure] = row
+			if row.HasFigure {
+				evidence.figures[row.Figure] = row.FigureDesc
 			}
 		case "figure_alt":
-			if figure, ok := row["figure"].(int64); ok {
-				evidence.macros[figure] = row
+			if row.HasFigure {
+				evidence.macros[row.Figure] = row.FigureAlt
 			}
 		case "picture_alternative":
-			if graphic, ok := row["graphic"].(int64); ok {
-				evidence.pictures[graphic] = rec.Merge(evidence.pictures[graphic], row)
+			if row.HasGraphic {
+				evidence.pictures[row.Graphic] = mergeAltRecord(evidence.pictures[row.Graphic], row)
 			}
 		case "graphic_origin":
-			use, isUse := row["use"].(int64)
-			file, isFile := row["file"].(string)
-			line, isLine := row["line"].(int64)
-			if isUse && isFile && isLine && line >= 1 {
-				evidence.origins[use] = Origin{File: file, Line: line}
+			if row.HasUse && row.HasFile && row.HasLine && row.Line >= 1 {
+				evidence.origins[row.Use] = Origin{File: row.File, Line: row.Line}
 			}
 		case "unsupported_graphic_source":
-			evidence.addDrawing(row)
+			evidence.addDrawingRecord(row)
 		}
 	}
 	return evidence
 }
 
-// addDrawing keeps where a drawn picture begins, from the first record of its context that says.
-func (e *Evidence) addDrawing(row rec.Map) {
-	context, isContext := row["context"].(int64)
-	file, isFile := row["filename"].(string)
-	file = strings.TrimPrefix(file, "./")
-	line, isLine := row["line"].(int64)
-	if _, known := e.drawings[context]; isContext && isFile && isLine && line >= 1 && !known {
-		e.drawings[context] = Origin{File: file, Line: line}
+func mergeAltRecord(base AltRecord, row StreamRow) AltRecord {
+	if row.Alt.HasAlt {
+		base.HasAlt, base.Alt = true, row.Alt.Alt
+	}
+	if row.Alt.HasActualText {
+		base.HasActualText, base.ActualText = true, row.Alt.ActualText
+	}
+	if row.Alt.HasArtifact {
+		base.HasArtifact, base.Artifact = true, row.Alt.Artifact
+	}
+	if row.Alt.HasFigure {
+		base.HasFigure, base.Figure = true, row.Alt.Figure
+	}
+	if row.HasDrawing {
+		base.Drawing = row.Alt.Drawing
+	}
+	if row.HasFiles {
+		base.Files = row.Alt.Files
+	}
+	if row.HasRanks {
+		base.Ranks = row.Alt.Ranks
+	}
+	if row.HasFEN {
+		base.FEN = row.Alt.FEN
+	}
+	return base
+}
+
+func (e *Evidence) addDrawingRecord(row StreamRow) {
+	file := strings.TrimPrefix(row.Filename, "./")
+	if _, known := e.drawings[row.Context]; row.HasContext && row.HasFilename && row.HasLine && row.Line >= 1 && !known {
+		e.drawings[row.Context] = Origin{File: file, Line: row.Line}
 	}
 }
 
-// DrawingOrigin is where the source begins the picture of graphic context context (a TikZ picture
-// the conversion rendered from the PDF); false when no record says.
-func (e *Evidence) DrawingOrigin(context any) (Origin, bool) {
-	number, ok := context.(int64)
-	if !ok || e == nil {
+// DrawingOriginOf returns where the source begins the picture of graphic context number.
+func (e *Evidence) DrawingOriginOf(context int64) (Origin, bool) {
+	if e == nil {
 		return Origin{}, false
 	}
-	origin, ok := e.drawings[number]
+	origin, ok := e.drawings[context]
 	return origin, ok
 }
 
-// OriginOf is where the source includes graphic use use; false when the collector did not record it.
-func (e *Evidence) OriginOf(use any) (Origin, bool) {
-	number, ok := use.(int64)
-	if !ok || e == nil {
+// OriginFor returns where the source includes graphic use number.
+func (e *Evidence) OriginFor(use int64) (Origin, bool) {
+	if e == nil {
 		return Origin{}, false
 	}
-	origin, ok := e.origins[number]
+	origin, ok := e.origins[use]
 	return origin, ok
 }
 
-// For is the description of graphic use use: its own keys first (artifact, a given alt, then
-// actualtext), else its figure's \Description; false when the source says nothing about it.
-func (e *Evidence) For(use any) (Description, bool) {
+// ForUse returns the description of graphic use number.
+func (e *Evidence) ForUse(use int64) (Description, bool) {
 	if e == nil {
 		return Description{}, false
 	}
-	return e.lookup(e.uses, use, false)
+	return e.lookupRecord(e.uses, use, false)
 }
 
-// ForPicture is the description of the PGF picture (its graphic context number, decision 111)
-// from the alt, actualtext and artifact keys given to it, else its figure's \Description, else
-// what relatex derives from what it draws (a chess diagram's position, decision 163); false when
-// the source says nothing about it.
-func (e *Evidence) ForPicture(graphic any) (Description, bool) {
+// ForPictureID returns the description of the PGF picture with graphic context number.
+func (e *Evidence) ForPictureID(graphic int64) (Description, bool) {
 	if e == nil {
 		return Description{}, false
 	}
-	if description, ok := e.lookup(e.pictures, graphic, true); ok {
+	if description, ok := e.lookupRecord(e.pictures, graphic, true); ok {
 		return description, true
 	}
-	number, _ := graphic.(int64)
-	return chess(e.pictures[number])
-}
-
-// lookup is the description of the row a number names in rows; false when it names none. A
-// picture's row may hold its figure alone (the binding \relatexalt needs): its figure's
-// \Description describes it only when the picture has keys of its own, as before the binding.
-func (e *Evidence) lookup(rows map[int64]rec.Map, key any, picture bool) (Description, bool) {
-	number, ok := key.(int64)
+	pic, ok := e.pictures[graphic]
 	if !ok {
 		return Description{}, false
 	}
+	return chessDesc(pic.Drawing, pic.Files, pic.Ranks, pic.FEN)
+}
+
+func (e *Evidence) lookupRecord(rows map[int64]AltRecord, number int64, picture bool) (Description, bool) {
 	row, ok := rows[number]
 	if !ok {
 		return Description{}, false
 	}
-	return e.describe(row, !picture || keyed(row))
+	keyed := row.HasAlt || row.HasActualText || row.HasArtifact
+	return e.describeRecord(row, !picture || keyed)
 }
 
-// keyed tells whether a picture's row holds one of the tagging project's keys.
-func keyed(row rec.Map) bool {
-	for _, key := range []string{"alt", "actualtext", "artifact"} {
-		if _, has := row[key]; has {
-			return true
-		}
-	}
-	return false
-}
-
-// describe is a graphic's or picture's keys as its description: artifact or an empty alt
-// (decorative), a given alt, then actualtext, else its figure's \relatexalt, then (when descriptions)
-// its \Description.
-func (e *Evidence) describe(row rec.Map, descriptions bool) (Description, bool) {
-	alt, given := row["alt"].(string)
-	alt = Normalize(alt)
+func (e *Evidence) describeRecord(row AltRecord, descriptions bool) (Description, bool) {
+	alt := Normalize(row.Alt)
 	if Placeholder(alt) {
 		return Description{}, false
 	}
-	if row["artifact"] == true || given && alt == "" {
+	if row.Artifact || (row.HasAlt && alt == "") {
 		return Description{Decorative: true}, true
 	}
 	if alt != "" {
 		return Description{Alt: alt}, true
 	}
-	if actual := Normalize(text(row["actualtext"])); actual != "" {
+	if actual := Normalize(row.ActualText); actual != "" {
 		return Description{Alt: actual}, true
 	}
-	figure, ok := row["figure"].(int64)
-	if !ok {
+	if !row.HasFigure {
 		return Description{}, false
 	}
-	if macro, found := Macro(e.macros[figure]); found {
-		return macro, true
+	if macroRec, ok := e.macros[row.Figure]; ok {
+		if macro, found := MacroFromRecord(macroRec); found {
+			return macro, true
+		}
 	}
-	described, ok := e.figures[figure]
+	described, ok := e.figures[row.Figure]
 	if !ok || !descriptions {
 		return Description{}, false
 	}
-	return Split(text(described["short"]), text(described["description"]))
+	return Split(described.Short, described.Description)
 }
 
-// Split is acmart's \Description[short]{long} as an alternative and a long description: the short
-// form is the alt and the long one its description; without a short form a text up to ShortLimit
-// is the alt alone, and a longer one is the long description with its first sentence (clipped to
-// ShortLimit at a word) as the alt. False when both are empty.
+// Split is acmart's \Description[short]{long} as an alternative and a long description.
 func Split(short, long string) (Description, bool) {
 	short, long = Normalize(short), Normalize(long)
 	switch {
@@ -221,18 +274,15 @@ func Split(short, long string) (Description, bool) {
 	return Description{Alt: Lead(long), Long: long}, true
 }
 
-// Macro is a figure_alt record (\relatexalt{alt}{short}[details]) as a description: the alt, the
-// short description as the long description and the details beside it; details without a short
-// description extend nothing and are left out (decision 125). False without an alt, or with the
-// annotated copy's placeholder.
-func Macro(row rec.Map) (Description, bool) {
-	alt := Normalize(text(row["alt"]))
+// MacroFromRecord converts a typed figure_alt record (\relatexalt{alt}{short}[details]) into a Description.
+func MacroFromRecord(row FigureAltRecord) (Description, bool) {
+	alt := Normalize(row.Alt)
 	if alt == "" || Placeholder(alt) {
 		return Description{}, false
 	}
-	described := Description{Alt: alt, Long: Normalize(text(row["short"])), Macro: true}
+	described := Description{Alt: alt, Long: Normalize(row.Short), Macro: true}
 	if described.Long != "" {
-		described.Details = Normalize(text(row["details"]))
+		described.Details = Normalize(row.Details)
 	}
 	return described, true
 }
@@ -260,44 +310,12 @@ func Lead(long string) string {
 	return strings.TrimRight(clipped, " ,;:") + "…"
 }
 
-// Placeholder tells whether alt is an alt the annotated review copy wrote for the author to replace (decision 098:
-// alt={TODO: …}, or a model draft as alt={DRAFT: …}). It describes nothing yet (decision 111).
+// Placeholder tells whether alt is an alt the annotated review copy wrote for the author to replace.
 func Placeholder(alt string) bool {
 	return strings.HasPrefix(alt, "TODO:") || strings.HasPrefix(alt, "DRAFT:")
 }
 
-var spaces = regexp.MustCompile(`\s+`)
-
 // Normalize is a text as one line: runs of white space as one space.
 func Normalize(value string) string {
-	return strings.TrimSpace(spaces.ReplaceAllString(value, " "))
-}
-
-func text(value any) string {
-	s, _ := value.(string)
-	return s
-}
-
-// Apply gives an image span the fields of its source description: alt and alt_provenance, and
-// long_description with description_details; or decorative and alt_provenance. A \relatexalt
-// description's provenance is figdesc.SourceMacro, which the sidecar may replace.
-func Apply(span rec.Map, description Description) {
-	span["alt_provenance"] = figdesc.Source
-	if description.Macro {
-		span["alt_provenance"] = figdesc.SourceMacro
-	}
-	if description.Inferred {
-		span["alt_provenance"] = figdesc.Inferred
-	}
-	if description.Decorative {
-		span["decorative"] = true
-		return
-	}
-	span["alt"] = description.Alt
-	if description.Long != "" {
-		span["long_description"] = description.Long
-		if description.Details != "" {
-			span[figdesc.DetailsField] = description.Details
-		}
-	}
+	return strings.TrimSpace(fold.SqueezeASCIISpace(value, " "))
 }

@@ -9,7 +9,7 @@ its version and where it was found (a `RELATEX_*` variable, the `tools` section 
 configuration (`config`), TeX Live, beside `lualatex`, or
 `PATH`), and for a missing one how to install it on Linux and on Windows. It also names the TeX
 files kpsewhich cannot find, the sandbox, and the cache, temporary and configuration directories.
-It exits with status 1 when a required program is missing; `--json` prints the same as JSON. A
+It exits with status 1 when a required program or TeX file is missing; `--json` prints the same as JSON. A
 missing optional program is listed as `optional` with a `without it:` line saying what the
 conversion loses (no OCR of bitmap figures, no SVG figure check, no Metafont fonts, ...).
 
@@ -48,13 +48,14 @@ the first line is `relatex: error:` instead, as tools read it):
 ```text
 Conversion failed in engine: LuaLaTeX failed on the paper: Undefined control sequence. (report /home/you/.cache/relatex/projects/paper-749dd027ae9c/_work/conversion-20261115-1122932-1heati7/run.json)
   at paper.tex:3: Hello \undefinedmacro
-Evidence: /home/you/.cache/relatex/err/s1anva
+Evidence: …/projects/NAME-HASH/_work/conversion-DATE-ID
 ```
 
 The steps are `input` (reading the paper, choosing the main file), `engine` (the LaTeX builds),
 `reconcile` (reading the document), `layout`, `synchronize`, `export` and `publish`.
 
-**The evidence directory** (`~/.cache/relatex/err/<id>`) is a link to the failed attempt. Inside:
+**The evidence directory** is the failed attempt itself. By default it is under
+`~/.cache/relatex/projects/NAME-HASH/_work/`. Inside:
 
 ```text
 run.json                         the run report
@@ -73,32 +74,29 @@ successful attempt are compressed with zstd after the run (`*.zst`); `zstd -d` r
 would in your own build. If your source builds with pdfLaTeX or XeLaTeX but not here, see
 [pdfLaTeX and XeLaTeX sources](engines.md).
 
-**"The builds did not converge: references or citations stayed undefined".** Both builds compiled,
-but after the last pass LaTeX still reported undefined references or citations; the message names
-the first five (`reference sec:two, citation knuth84 and 3 more`). reLaTeX refuses to convert a
-paper whose PDF still shows `??` or `[?]`. The last `pass-N.log` of `control/output/` has every
-`LaTeX Warning: Reference … undefined` and `Citation … undefined`; look in `bibtex-1.log` or the
-`biber` logs for missing entries. ("LaTeX still asked for another run" means the references kept
-changing from pass to pass without becoming undefined.) The usual
-causes:
+**"The builds did not converge".** The final log still requested a rerun that reLaTeX could not
+treat as settled. The message can name unresolved uses (`reference sec:two, citation knuth84 and
+3 more`) or say LaTeX still asked for another run. A stable build can export printed `??` or `[?]`
+with a diagnostic. Check the last `pass-N.log` in `control/output/` for `LaTeX Warning:
+Reference … undefined` and `Citation … undefined`. Look in `bibtex-1.log` or the Biber logs for
+missing entries. The usual causes include:
 
 - a `\ref` to a label that does not exist (a typo, or a label in a file that is not included);
-- a bibliography database outside the paper directory (below);
+- a bibliography database outside the paths the build searches (below);
 - a `.bib` entry missing, or a BibTeX error.
 
-**Bibliography outside the source.** The build sees only the paper directory, so a database in
-`~/texmf/bibtex/bib/`, in `../`, or given by an absolute path is not found, and the citations stay
-undefined. Copy the `.bib` file into the paper directory. Alternatively ship the generated
-`NAME.bbl` beside the main file, as arXiv does: when the databases are missing and `NAME.bbl` is
-present, reLaTeX uses the `.bbl` and runs no BibTeX or Biber.
+**Bibliography outside the source.** A local build can use `BIBINPUTS`. Copy the `.bib` file into
+the paper directory for a self-contained build. You can also supply `NAME.bbl` beside the main file,
+as arXiv does. reLaTeX uses the supplied file when TeX can read it. If biblatex rejects its format,
+the build can still need Biber or BibTeX and the databases.
 
 **"Cannot tell which file is the main one".** Several `.tex` files could be the main file. Use
 `--main FILE` or `main.ignore` ([Converting a paper](converting.md#what-relatex-reads)). Before it
 asks, reLaTeX narrows several documents by three rules, in this order, and takes the file that
-remains alone: the one top-level file of arXiv's own `00README.json` (or `00README.XXX`); the one
-that the others `\input` or `\include`; the only one in the paper's root directory. The choice is
-recorded as `selection` in the input manifest. A paper with its supplement (two top-level files
-in the README, or two documents in the root) is never decided for you.
+remains alone: the one top-level file of arXiv's own `00README.json` (or `00README.XXX`); drop candidates
+that another candidate `\input`s or `\include`s; prefer candidates in the paper's root directory.
+The choice is recorded as `selection` in the input inventory (`layers/01-input/input/inventory.json`). Supply `--main FILE` if the paper
+and a separate supplement both remain candidates.
 
 **"No .tex file begins a document".** No `.tex` file has `\begin{document}` outside a comment;
 check the directory, or name the file with `--main`.
@@ -110,46 +108,42 @@ lacks the program, or it is not beside `lualatex`. See
 **"Missing bubblewrap for untrusted paper compilation"** or **"TeX sandbox is unavailable".**
 Install bubblewrap (`bwrap`); it must be able to create its sandbox as your user (the sandbox check's log is named in the message).
 
-**"Source contains symlinks or special files".** Replace symbolic links in the paper directory by
-the files they point to.
+**Skipped links and special files.** A directory snapshot follows links to regular files inside
+the paper. It reports and skips dangling links, links to directories or outside files, and special
+files. Copy required files into the paper. ZIP entries cannot be symbolic links or special files.
 
 **"html exists in DIR and reLaTeX did not write it".** An entry reLaTeX is about to write (`html/`, `markdown/`,
 `typst/`, `NAME.epub`, ...) exists in the output directory and an earlier conversion did not write it, so it is yours.
 Nothing was deleted. Move it away, or write elsewhere with `-o DIR`.
 
-**"Bundle exceeds expanded byte limit".** The book is too large for the document bundle (about
-700 dense pages).
+**"Bundle exceeds expanded byte limit".** The document bundle exceeded its 1 GiB expanded size limit.
 
-## Sources reLaTeX does not accept
+## Source problems to check
 
-The project tests reLaTeX on randomly drawn arXiv papers. Before a paper enters a test cohort, a
-screen builds it plainly with LuaLaTeX and excludes it for one of the reasons below. These are the
-kinds of source reLaTeX is not designed to handle; the converter itself may fail on them, or
-convert them with losses, and does not always say why. If your paper has one of these problems,
-fix it in the source first.
+These are common source and build problems. Some stop conversion. Others leave a PDF with
+missing or unresolved content. Check the engine log and fix the source before distributing it.
 
 | Reason | What it means | What to do |
 |---|---|---|
-| `compile_failure` | LuaLaTeX could not build the paper, even with the compatibility layer | read the log; see [engines](engines.md) |
-| `missing_dependency` | a package, class or style file is not in TeX Live or the paper (`File 'x.sty' not found`, a missing `.bst`) | install it with `tlmgr`, or put the file in the paper directory |
-| `missing_asset` | a figure or `.bib` file the paper names is missing | add the file |
-| `timeout` | the build took longer than its time limit (5 minutes for the screen) | — |
-| `bibliography_failure` | BibTeX or Biber failed | read `bibtex-1.log` |
-| `bibliography_limit` | the bibliography asked to be rerun more than twice | — |
-| `invalid_pdf` | the build produced no readable PDF with pages | — |
-| `missing_glyphs` | the log has `Missing character: There is no … in font …`: characters were silently left out of the PDF | use a font that has those characters, or a package that provides them |
-| `unbalanced_input` | the log ends with `(\end occurred inside a group at level N)` or `(\end occurred when \ifx on line N was incomplete)`: a `{` or `\begingroup` never closed, or a missing `\fi`. TeX finishes anyway, but everything after that point is set inside the group | find the unclosed group or conditional (often a `\endinput` inside an `\if…\fi` guard) |
-| `missing_include` | the log has `No file NAME.tex.` from an `\include`: a whole chapter is silently absent | fix the file name or add the file |
-| `unresolved_references` | undefined references or citations after the last pass | as above |
-| `nonconvergent` | LaTeX still asks for a rerun after five passes, or the `.aux` keeps changing | look for labels or page references that change with each pass |
-| `dvi_only_graphics` | figures meant for a DVI driver (`graphicx[dvips]`, `\special{psfile=…}`), which a PDF build drops | use `\includegraphics` without a driver option |
-| `undeclared_authors` | the paper has a `\title` but no author command at all (`\author`, a class spelling such as `\icmlauthor`, spconf's `\name` or `\twoauthors`): its authors are hand-typed text in the title block | declare the authors with `\author` and `\maketitle` |
+| Build error | LuaLaTeX could not build the paper, even with the compatibility layer | read the log; see [engines](engines.md) |
+| Missing dependency | a package, class or style file is not in TeX Live or the paper (`File 'x.sty' not found`, a missing `.bst`) | install it with `tlmgr`, or put the file in the paper directory |
+| Missing asset | a figure or `.bib` file the paper names is missing | add the file |
+| Time limit | a build command timed out | find the stalled command in the attempt logs |
+| Bibliography error | BibTeX or Biber failed | read `bibtex-1.log` or the Biber log |
+| Repeated bibliography runs | the bibliography request changes during the build | compare the bibliography requests and logs from successive passes |
+| Unreadable PDF | the build produced no readable PDF with pages | — |
+| Missing glyphs | the log has `Missing character: There is no … in font …`: characters were silently left out of the PDF | use a font that has those characters, or a package that provides them |
+| Unbalanced input | the log ends with `(\end occurred inside a group at level N)` or `(\end occurred when \ifx on line N was incomplete)`: a `{` or `\begingroup` never closed, or a missing `\fi`. TeX finishes anyway, but everything after that point is set inside the group | find the unclosed group or conditional (often a `\endinput` inside an `\if…\fi` guard) |
+| Missing include | the log has `No file NAME.tex.` from an `\include`: a whole chapter is silently absent | fix the file name or add the file |
+| Unresolved references | undefined references or citations after the last pass | as above |
+| Unsettled build | reference files keep changing or a new rerun request remains after the pass limit | look for labels or page references that change with each pass |
+| DVI-only graphics | figures meant for a DVI driver (`graphicx[dvips]`, `\special{psfile=…}`), which a PDF build drops | use `\includegraphics` without a driver option |
+| Untyped front matter | the class has no role profile, or the title block did not record a role for the printed text | use the class's title and author commands, such as `\author`, `\icmlauthor`, or spconf's `\name` or `\twoauthors`, and its title-making command |
 
-Of these, reLaTeX itself stops on build errors, missing files, and unresolved references. It does
-not check for missing glyphs, unbalanced input or missing `\include` files: a paper with them may
-convert, and its export then reproduces a PDF that is itself wrong. Search your own LaTeX log
-for `Missing character`, `\end occurred` and `No file`. A paper with undeclared authors converts
-too: its title, authors and abstract stay body text (`frontmatter.unsupported`).
+A build can finish despite missing glyphs, unclosed groups or a missing `\include`. Search your
+LaTeX log for `Missing character`, `\end occurred` and `No file`. Front matter is typed from the
+roles recorded for its class. An unprofiled class leaves that material untyped and reports
+`frontmatter.unsupported`.
 
 ## The export looks wrong
 
@@ -163,17 +157,21 @@ browser fonts otherwise (`fonts.source_unavailable`). The fonts are files in `fo
 that directory with the page when you copy it.
 
 **A drawing's labels are not selectable.** TikZ and other drawings without an image file are
-shown as a crop of the PDF (`figure.rendered_from_pdf`).
+shown as a crop of the PDF (`figure.rendered_from_pdf`). Verified SVG labels can remain
+selectable (`figure.picture_text`). The fallback diagnostic `figure.picture_text_fallback`
+explains when labels remain outlines.
 
 **A formula is too wide.** Display formulas scroll sideways inside their own box; the page itself
 does not.
 
 **Something is missing and no diagnostic says so.** That is a bug. Keep the attempt directory
-(the path printed as `Conversion attempt:`) and report it with your source.
+and its `run.json`. Report the exact diagnostic if there is one, and include a small source that
+reproduces the result.
 
 ## Logs and evidence of a successful run
 
-The attempt directory is printed first (`Conversion attempt: …`). It holds every step's files
+The human success line gives the path to `run.json`. The JSON report names the attempt under
+`directory`. It holds every step's files
 under `layers/`, the LaTeX logs as above, and `run.json`. reLaTeX keeps the two newest attempts
 per paper in `~/.cache/relatex/projects/<paper>-<hash>/_work/`. `relatex layers ATTEMPT` lists an
 attempt's steps.

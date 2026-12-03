@@ -1,5 +1,7 @@
 package figscan
 
+import "slices"
+
 // Polyline simplification (plan: polylines simplified to a dozen points): Douglas–Peucker on the
 // normalized coordinates, deterministic, with the tolerance raised until the result is short.
 const (
@@ -53,7 +55,7 @@ func simplifyRing(points []Point) []Point {
 	for tolerance := simplifyTolerance; ; tolerance *= simplifyGrowth {
 		first := douglasPeucker(points[:far+1], tolerance)
 		second := douglasPeucker(back, tolerance)
-		out := append(first, second[1:len(second)-1]...)
+		out := slices.Concat(first, second[1:len(second)-1])
 		if len(out) <= simplifyLimit {
 			return out
 		}

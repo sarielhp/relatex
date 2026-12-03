@@ -97,6 +97,10 @@ local function graphic_box(n)
   local flow = (package.loaded['relatex'] or {}).flow
   return flow and flow.contained_graphic(n)
 end
+local function graphic_kind(id)
+  local limits = package.loaded['relatex-graphic-limits']
+  return limits and limits.kind and limits.kind(id)
+end
 M.graphic_box = graphic_box
 
 local box_tree
@@ -112,7 +116,10 @@ local function piece(n, bridge, arrays, state, box)
   if graphic_box(n) then return false end
   if n.id == hlist or n.id == vlist then return box_tree(n, bridge, arrays, state) end
   if n.id == glyph then
-    local text = glyphs.character(n)
+    local text, basis = glyphs.character(n)
+    -- A known symbol font's glyph without a character (marvosym's \NoWash, slot 221) is U+FFFD, which the converter
+    -- declares; failing the box let LuaMML write the slot's Latin-1 letter instead ("Ý", slides:0027).
+    if not text and basis == 'symbol-font' then return {[0]='mtext', '\u{FFFD}'} end
     if not text or text:find('[%z\1-\8\11\12\14-\31\127]') then return nil, 'unmapped native box glyph' end
     -- A typewriter text (\text{\tt Foo}) keeps its font as \mathtt does: set in the proportional text face of the
     -- page it is not as wide as the formula's fixed width and the space after it is lost (the thesis' figures 9.9-9.12).
@@ -322,13 +329,20 @@ local function kernel(value, bridge, arrays, adopted, failures, style)
   if value.id == sub_mlist then walk(value.head, bridge, arrays, adopted, failures, style); return end
   if value.id ~= sub_box or not value.head then return end
   local props = properties[value] or {}
-  if props.mathml_table ~= nil or graphic_box(value.head) then return end
-  local state = {seen={}, adopted={}}
-  local tree, reason = box_tree(value.head, bridge, arrays, state)
-  if not tree then failures[reason] = true; return end
-  local shift = value.head.shift or 0
+  if props.mathml_table ~= nil then return end
+  local box, state, tree, reason = value.head, {seen={}, adopted={}}, nil, nil
+  local graphic = graphic_box(box)
+  if graphic then
+    -- An exported TikZ/PGF picture inside a formula is a figure only, never its MathML's text;
+    -- xy-pic and unexported diagrams keep their box reading.
+    if graphic_kind(graphic) ~= 'tikz' then return end
+    tree = {[0]='mspace', width=length(box.width), height=length(box.height), depth=length(box.depth)}
+  else
+    tree, reason = box_tree(box, bridge, arrays, state)
+    if not tree then failures[reason] = true; return end
+  end
+  local shift = box.shift or 0
   if shift ~= 0 then
-    local box = value.head
     tree = {[0]='mpadded', width=length(box.width), height=length(math.max(0, box.height - shift)),
       depth=length(math.max(0, box.depth + shift)), voffset=length(-shift), tree}
   end

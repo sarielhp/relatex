@@ -3,31 +3,29 @@ package html
 import (
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // runPaper is a document whose references' section holds a paragraph, then the entries: no
 // section landmark, but one run of entries.
 func runPaper(language string) *Paper {
-	text := func(value string) []any { return []any{rec.Map{"type": "text", "text": value}} }
-	nodes := rec.Map{
-		"root": rec.Map{"id": "root", "type": "document", "children": []any{"s1", "s2"}},
-		"s1":   rec.Map{"id": "s1", "type": "section", "children": []any{"h1", "p1"}},
-		"h1":   rec.Map{"id": "h1", "type": "heading", "content": text("1 Intro")},
-		"p1":   rec.Map{"id": "p1", "type": "paragraph", "content": text("Intro.")},
-		"s2":   rec.Map{"id": "s2", "type": "section", "children": []any{"h2", "ad", "e1", "e2"}},
-		"h2":   rec.Map{"id": "h2", "type": "heading", "content": text("References")},
-		"ad":   rec.Map{"id": "ad", "type": "paragraph", "content": text("References in print.")},
-		"e1":   rec.Map{"id": "e1", "type": "paragraph", "content": text("[1] A. Author")},
-		"e2":   rec.Map{"id": "e2", "type": "paragraph", "content": text("[2] B. Author")},
+	text := func(value string) []any { return []any{map[string]any{"type": "text", "text": value}} }
+	nodes := map[string]any{
+		"root": map[string]any{"id": "root", "type": "document", "children": []any{"s1", "s2"}},
+		"s1":   map[string]any{"id": "s1", "type": "section", "children": []any{"h1", "p1"}},
+		"h1":   map[string]any{"id": "h1", "type": "heading", "content": text("1 Intro")},
+		"p1":   map[string]any{"id": "p1", "type": "paragraph", "content": text("Intro.")},
+		"s2":   map[string]any{"id": "s2", "type": "section", "children": []any{"h2", "ad", "e1", "e2"}},
+		"h2":   map[string]any{"id": "h2", "type": "heading", "content": text("References")},
+		"ad":   map[string]any{"id": "ad", "type": "paragraph", "content": text("References in print.")},
+		"e1":   map[string]any{"id": "e1", "type": "paragraph", "content": text("[1] A. Author")},
+		"e2":   map[string]any{"id": "e2", "type": "paragraph", "content": text("[2] B. Author")},
 	}
-	document := rec.Map{
-		"root": "root", "nodes": nodes, "language": rec.Map{"tag": language},
+	document := map[string]any{
+		"root": "root", "nodes": nodes, "language": map[string]any{"tag": language},
 		"main_block_order": []any{"h1", "p1", "h2", "ad", "e1", "e2"},
-		"citations":        rec.Map{"entries": []any{rec.Map{"blocks": []any{"e1"}}, rec.Map{"blocks": []any{"e2"}}}},
+		"citations":        map[string]any{"entries": []any{map[string]any{"blocks": []any{"e1"}}, map[string]any{"blocks": []any{"e2"}}}},
 	}
-	return &Paper{document: document, nodes: nodes}
+	return testPaper(document, nodes)
 }
 
 // A run of entries after prose is a doc-bibliography wrapper, named References.
@@ -60,7 +58,7 @@ func TestBibliographyRunIsEnglishOnly(t *testing.T) {
 // The wrapper's id avoids an id the document already uses.
 func TestBibliographyRunIdDoesNotCollide(t *testing.T) {
 	paper := runPaper("en")
-	paper.nodes["bibliography"] = rec.Map{"id": "bibliography", "type": "paragraph", "content": []any{}}
+	paper.doc.Nodes["bibliography"] = testNode(map[string]any{"id": "bibliography", "type": "paragraph", "content": []any{}})
 	if page := paper.RenderNode("root"); !strings.Contains(page, `<div id="bibliography-2" role="doc-bibliography" aria-label="References">`) {
 		t.Errorf("the wrapper's id collides:\n%s", page)
 	}

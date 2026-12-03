@@ -38,6 +38,16 @@ func TestWriteOperatorLimits(t *testing.T) {
 	}
 }
 
+// A letter under an arrow (\stackrel{\rightarrow}{p}, exported as an identifier by
+// mathml.LetterIdentifiers) writes as the arrow accent over an ordinary atom, no \mathop.
+func TestWriteLetterUnderArrow(t *testing.T) {
+	body := `<mover><mi>𝑝</mi><mo lspace="0" rspace="0" stretchy="false">→</mo></mover>`
+	formula, err := Write(inline(body))
+	if err != nil || formula.Text != "\\vec{p}" {
+		t.Errorf("Write = %q, %v", formula.Text, err)
+	}
+}
+
 func TestWriteFencesAndOperatorNames(t *testing.T) {
 	body := `<mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi></mrow>` +
 		`<mspace width="0.167em"/><mrow><mo fence="true">(</mo><mi>𝑥</mi><mo fence="true">)</mo></mrow>`

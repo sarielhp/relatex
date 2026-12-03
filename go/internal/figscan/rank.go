@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -20,11 +21,25 @@ const (
 	labelBonus = 10.0
 )
 
-// finish groups alike siblings, numbers the nodes, lists the labels and applies the size rule.
+// finish groups alike siblings (loosely when a strict grouping leaves more than the budget), numbers
+// the nodes, lists the labels and applies the size rule.
 func finish(figure *Figure) {
-	figure.Nodes = collapse(figure.Nodes)
-	number(figure.Nodes, new(int))
+	loose := countShapes(collapse(cloneNodes(figure.Nodes), false)) > budget
+	figure.Nodes = collapse(figure.Nodes, loose)
+	dropOutside(figure.Nodes, figure.Extent)
+	splitLegend(figure.Nodes, textNodes(flatten(figure.Nodes)))
 	all := flatten(figure.Nodes)
+	for _, n := range all {
+		setColours(n, figure.palette)
+		n.painted = nil
+		// The writer and Turn use the compact parts once OCR and grouping are finished.
+		for i := range n.Parts {
+			n.Parts[i].geometry = nil
+		}
+	}
+	figure.frames = frames(all, figure.Extent)
+	fitRuns(figure.Nodes, figure.frames)
+	number(figure.Nodes, new(int))
 	texts, shapes := split(all)
 	for _, n := range shapes {
 		n.score = measure(n)
@@ -143,10 +158,16 @@ func compareFloat(a, b float64) int {
 
 // compareID orders node ids n1, n2 … by number.
 func compareID(a, b string) int {
-	var x, y int
-	fmt.Sscanf(a, "n%d", &x)
-	fmt.Sscanf(b, "n%d", &y)
-	return x - y
+	return nodeNumber(a) - nodeNumber(b)
+}
+
+// nodeNumber reads the number of a node id nN; an unreadable id sorts first.
+func nodeNumber(id string) int {
+	number, err := strconv.Atoi(strings.TrimPrefix(id, "n"))
+	if err != nil {
+		return 0
+	}
+	return number
 }
 
 // kindName is a primitive's kind as the labels section names it.
@@ -176,6 +197,17 @@ func plural(shape string) string {
 		return shape + "s"
 	}
 	return shape + " marks"
+}
+
+// cloneNodes copies a forest so that grouping the copy leaves the original as it was.
+func cloneNodes(nodes []*Node) []*Node {
+	out := make([]*Node, len(nodes))
+	for i, n := range nodes {
+		c := *n
+		c.Children = cloneNodes(n.Children)
+		out[i] = &c
+	}
+	return out
 }
 
 // countShapes counts the nodes that are not labels (groups included).

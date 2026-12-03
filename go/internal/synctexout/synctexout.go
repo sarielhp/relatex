@@ -11,8 +11,9 @@ import (
 	"encoding/hex"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
+	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // Ordered is a JSON object whose keys keep the order Ruby inserted them in.
@@ -38,18 +39,20 @@ func hexSum(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// toS is Ruby's to_s on a JSON number or string.
-func toS(value any) string {
-	if text, ok := value.(string); ok {
-		return text
-	}
-	return string(marshal(value))
-}
-
 func marshal(value any) []byte {
 	bytes, err := canonjson.Marshal(value)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return bytes
 }
+
+// fail stops the output with the conversion's failure (stagefail.Failure, which the orchestration reports):
+// the one place this package names it.
+func fail(format string, args ...any) { stagefail.Fail(format, args...) }
+
+// lookupFail is the failure of a missing field or index, as Ruby's fetch raises it (KeyError).
+func lookupFail(message string) { panic(stagefail.Failure{Message: message, Lookup: true}) }
+
+// extname is Ruby's File.extname.
+func extname(path string) string { return fspath.Extname(path) }

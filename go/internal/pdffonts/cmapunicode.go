@@ -72,7 +72,7 @@ func withUnicodeCmap(program []byte) (changed []byte, from string, err error) {
 		return nil, "", errNoCmap
 	}
 	data := map[string][]byte{}
-	for index := 0; index < tables; index++ {
+	for index := range tables {
 		entry := program[12+16*index:]
 		offset, length := int(binary.BigEndian.Uint32(entry[8:])), int(binary.BigEndian.Uint32(entry[12:]))
 		if offset < 0 || length < 0 || offset > len(program) || length > len(program)-offset {

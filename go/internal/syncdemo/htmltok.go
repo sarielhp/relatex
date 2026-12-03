@@ -112,8 +112,8 @@ func idOf(tag token) string {
 func withAttributes(tag token, extra string) string {
 	raw := strings.TrimSuffix(tag.raw, ">")
 	suffix := ">"
-	if strings.HasSuffix(raw, "/") {
-		raw, suffix = strings.TrimSuffix(raw, "/"), "/>"
+	if trimmed, ok := strings.CutSuffix(raw, "/"); ok {
+		raw, suffix = trimmed, "/>"
 	}
 	return raw + " " + extra + suffix
 }

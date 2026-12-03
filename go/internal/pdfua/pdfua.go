@@ -5,11 +5,11 @@
 package pdfua
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Diagnostic is one finding of the tagged PDF for the conversion's diagnostics.
@@ -50,29 +50,17 @@ func DiagnosticList(found []Diagnostic) []any {
 
 // Diagnostics reads the diagnostics back from a report (written now or restored from the cache).
 func Diagnostics(report ojson.Object) []Diagnostic {
+	var entries []struct {
+		Code      string  `json:"code"`
+		Message   string  `json:"message"`
+		Magnitude float64 `json:"magnitude"`
+	}
 	found := []Diagnostic{}
-	list, _ := report.Get("diagnostics").([]any)
-	for _, item := range list {
-		entry := asObject(item)
-		magnitude, _ := entry["magnitude"].(int64)
-		if number, ok := entry["magnitude"].(float64); ok {
-			magnitude = int64(number)
-		}
-		found = append(found, Diagnostic{Code: rec.ToS(entry["code"]), Message: rec.ToS(entry["message"]), Magnitude: magnitude})
+	if err := json.Unmarshal(ojson.Marshal(report.Get("diagnostics")), &entries); err != nil {
+		return found
+	}
+	for _, entry := range entries {
+		found = append(found, Diagnostic{Code: entry.Code, Message: entry.Message, Magnitude: int64(entry.Magnitude)})
 	}
 	return found
-}
-
-func asObject(value any) map[string]any {
-	switch typed := value.(type) {
-	case ojson.Object:
-		result := map[string]any{}
-		for _, pair := range typed {
-			result[pair.Key()] = pair.Value()
-		}
-		return result
-	case map[string]any:
-		return typed
-	}
-	return map[string]any{}
 }

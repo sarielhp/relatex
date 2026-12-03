@@ -151,7 +151,8 @@ func TestDiagnosePaperListsWhatIsMissing(t *testing.T) {
 		t.Errorf("report %+v program %+v", report, report.Program)
 	}
 	text := report.text()
-	for _, want := range []string{"MISSING  ghost.sty", "tlmgr install ghost (the TeX Live package may be named differently",
+	for _, want := range []string{"1 bundled in the paper, 3 missing", "MISSING  ghost.sty",
+		"tlmgr install ghost (the TeX Live package may be named differently",
 		"biblatex, backend biber: ok", "Not complete by design", "Not ready"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
@@ -167,7 +168,7 @@ func TestDiagnosePaperIsReadyWhenEverythingIsThere(t *testing.T) {
 	if !report.Ready || len(report.Missing) != 0 || report.Program == nil || report.Program.Name != "bibtex" {
 		t.Errorf("report %+v", report)
 	}
-	if !strings.Contains(report.text(), "Ready.") {
+	if !strings.Contains(report.text(), "0 bundled in the paper, 0 missing") || !strings.Contains(report.text(), "Ready.") {
 		t.Errorf("text %s", report.text())
 	}
 }
@@ -212,10 +213,16 @@ func TestDiagnosePaperReadsAZip(t *testing.T) {
 		"paper/main.tex": "\\documentclass{article}\n\\usepackage{ghost}\n", "paper/fig.png": "x",
 	} {
 		entry, _ := writer.Create(name)
-		entry.Write([]byte(text))
+		if _, err := entry.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	writer.Close()
-	file.Close()
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
 	report := diagnosePaper(archive, "", false)
 	if report.Main != "main.tex" || len(report.Missing) != 1 || report.Missing[0].File != "ghost.sty" {
 		t.Errorf("report %+v", report)
@@ -233,10 +240,16 @@ func TestExtractSourcesRefusesNamesOutsideTheDirectory(t *testing.T) {
 	writer := zip.NewWriter(file)
 	for _, name := range []string{"main.tex", "../escape.tex", "/abs.tex"} {
 		entry, _ := writer.Create(name)
-		entry.Write([]byte("x"))
+		if _, err := entry.Write([]byte("x")); err != nil {
+			t.Fatal(err)
+		}
 	}
-	writer.Close()
-	file.Close()
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
 	target := filepath.Join(root, "out")
 	if err := extractSources(archive, target); err != nil {
 		t.Fatal(err)
@@ -270,9 +283,10 @@ func TestParseTlmgrSearchNamesThePackageOfTheFile(t *testing.T) {
 // ones say what is lost.
 func TestDoctorListsTheOtherProgramsTheProductStarts(t *testing.T) {
 	names := map[string]bool{}
-	for _, spec := range append(doctorTools(), extraTools()...) {
+	for _, spec := range append(doctorTools(""), extraTools("")...) {
 		names[spec.name] = true
-		if spec.linux == "" || spec.windows == "" && spec.name != "fc-list" {
+		// fontconfig and Ghostscript are listed on Unix only, so they need no Windows hint.
+		if spec.linux == "" || spec.windows == "" && spec.name != "fc-list" && spec.name != "ghostscript" {
 			t.Errorf("%s has no install hint", spec.name)
 		}
 	}
@@ -297,5 +311,16 @@ func TestDoctorListsTheOtherProgramsTheProductStarts(t *testing.T) {
 	check.Without = doctorEffects["rsvg-convert"]
 	if !strings.Contains(check.text(), "without it: the check that a redrawn SVG") {
 		t.Errorf("text %s", check.text())
+	}
+}
+
+// TestPaperReportTextPluralisesTheSourceFiles: doctor says "1 source file read" for one file and
+// "2 source files read" for more.
+func TestPaperReportTextPluralisesTheSourceFiles(t *testing.T) {
+	for count, want := range map[int]string{0: "0 source files read", 1: "1 source file read", 2: "2 source files read"} {
+		report := paperReport{Main: "main.tex", FilesRead: make([]string, count)}
+		if text := report.text(); !strings.Contains(text, want) {
+			t.Errorf("%d files: text lacks %q:\n%s", count, want, text)
+		}
 	}
 }

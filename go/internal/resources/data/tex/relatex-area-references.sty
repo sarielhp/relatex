@@ -1,0 +1,61 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-area-references}[2026/11/25 collector module: every document (area: references)]
+% A collector module (tex/relatex-modules.json): loaded by the kernel for every document (area: references).
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+% Guarded (step B): a class \@setref the kernel cannot patch is hook_unattached.
+\ltd@ifhookable\@setref{*}{%
+\AddToHookWithArguments{cmd/@setref/before}[relatex-external-reference]{%
+  \directlua{ltd.flow.reference_begin('\luaescapestring{#3}', '\luaescapestring{\string#2}')}}%
+\AddToHook{cmd/@setref/after}[relatex-external-reference]{\directlua{ltd.flow.reference_end()}}}{}
+% hyperref's \autoref prints "Figure 1": the number after the type word is the use of its label
+% (the same run \ref prints), so the patch opens the span around that number only. The label
+% is noted where \autoref names it: the patch has no parameter text to match.
+\RequirePackage{etoolbox}
+\AddToHookWithArguments{cmd/HyRef@autosetref/before}[relatex-external-autoref]{%
+  \directlua{ltd.flow.autoref_label('\luaescapestring{#2}')}}
+\def\ltd@autoref@begin{\directlua{ltd.flow.autoref_begin()}}
+\def\ltd@autoref@end{\directlua{ltd.flow.reference_end()}}
+\AddToHook{begindocument/end}[relatex-external-autoref]{%
+  \@ifundefined{HyRef@autosetref}{}{%
+    \patchcmd\HyRef@autosetref{\HyRef@currentHtag\expandafter\@firstoffive}%
+      {\HyRef@currentHtag\ltd@autoref@begin\expandafter\@firstoffive}{}{}%
+    \patchcmd\HyRef@autosetref{\@empty\@empty\@empty\null}%
+      {\@empty\@empty\@empty\ltd@autoref@end\null}{}{}}}
+% hyperref's \hyperref[label]{text} prints the author's own text ("Lemma 2.1" from a \ref* inside it):
+% the whole text is the use of the label, and the reader checks that it ends with the number.
+% \autopageref is \hyperref[label]{\pageautorefname~\pageref*{label}} ("page 7"): its use is
+% recorded with the selector \autopageref, and the reader checks that it ends with the page.
+\def\ltd@hyperref@selector{\string\hyperref}
+\AddToHook{begindocument/end}[relatex-external-hyperref]{%
+  \@ifundefined{label@hyperref}{}{\ltd@ifhookable\label@hyperref{[1]}{%
+    \let\ltd@label@hyperref\label@hyperref
+    \def\label@hyperref[#1]#2{%
+      \directlua{ltd.flow.reference_begin('\luaescapestring{#1}', '\luaescapestring{\ltd@hyperref@selector}')}%
+      \ltd@label@hyperref[{#1}]{#2}%
+      \directlua{ltd.flow.reference_end()}}}{}}%
+  \@ifundefined{HyRef@autopageref}{}{\ltd@ifhookable\HyRef@autopageref{1}{%
+    \let\ltd@HyRef@autopageref\HyRef@autopageref
+    \def\HyRef@autopageref#1{%
+      \def\ltd@hyperref@selector{\string\autopageref}%
+      \ltd@HyRef@autopageref{#1}%
+      \def\ltd@hyperref@selector{\string\hyperref}}}{}}}
+% Text-mode \underline{X} is X in an \hbox over an \hrule (the kernel's \underline@text since
+% LaTeX 2025-11): X reads as underlined text and the rule as its decoration (relatex-flow,
+% text_underline). The wrapper only sets attributes; the box and the PDF are the kernel's.
+\AddToHook{begindocument/end}[relatex-external-underline]{%
+  \@ifundefined{underline@text}{}{\ltd@ifhookable\underline@text{1}{%
+    \let\ltd@underline@text\underline@text
+    \protected\def\underline@text#1{%
+      \leavevmode
+      \begingroup
+        \directlua{ltd.flow.text_underline(2)}%
+        \ltd@underline@text{\directlua{ltd.flow.text_underline(1)}#1}%
+        \directlua{ltd.flow.text_underline_end()}%
+      \endgroup}}{}}}
+\PopDefaultHookLabel
+\endinput

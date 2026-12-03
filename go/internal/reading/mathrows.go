@@ -5,126 +5,111 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/evidence"
+	"github.com/sarielhp/relatex/internal/areas"
+	"github.com/sarielhp/relatex/internal/fold"
 	"github.com/sarielhp/relatex/internal/mathml"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
 // mathRows is MathRows: row identities are occurrence-scoped paths into retained,
 // unmodified MathML.
 type mathRows struct {
-	math           map[any]rec.Map
-	classes        map[any]string
-	gatherFormulas []any
-	rows           []rec.Map
+	math    map[any]MathRecord
+	classes map[any]string
+	rows    []*MathRow
+	// formulas: the print tree's formula places; a gather is read row by row where the tree sets its formula as a
+	// row of a gather display (without the tree it is not).
+	formulas areas.Formulas
 }
 
-func newMathRows(records []rec.Map, occurrences []any) *mathRows {
-	m := &mathRows{math: map[any]rec.Map{}, classes: map[any]string{}}
+func newMathRows(records []MathRecord, occurrences []RetentionOccurrence, formulas areas.Formulas) (*mathRows, error) {
+	m := &mathRows{math: map[any]MathRecord{}, classes: map[any]string{}, formulas: formulas}
 	for _, record := range records {
-		if rec.Fetch(record, "kind") == "math" {
-			m.math[rec.Fetch(record, "formula")] = record
-		}
+		m.math[record.Formula] = record
 	}
-	// Older streams lack gather row evidence and keep their unresolved result.
-	for _, record := range records {
-		environment := record["math_environment"]
-		if record["kind"] == "label" && (environment == "gather" || environment == "gather*") && truthy(record["math_row"]) {
-			m.gatherFormulas = append(m.gatherFormulas, rec.Fetch(record, "formula"))
-		}
-	}
-	m.rows = []rec.Map{}
+	m.rows = []*MathRow{}
 	for _, occurrence := range occurrences {
-		m.rows = append(m.rows, m.rowsFor(rec.AsMap(occurrence))...)
+		rows, err := m.rowsFor(occurrence)
+		if err != nil {
+			return nil, err
+		}
+		m.rows = append(m.rows, rows...)
 	}
-	return m
+	return m, nil
 }
 
-func (m *mathRows) rowList() []any {
-	result := make([]any, len(m.rows))
-	for index, row := range m.rows {
-		result[index] = row
+// target is MathRows#target: the row id a label names inside block (nil when it names the whole
+// formula); ok is false when the label's row cannot be matched.
+func (m *mathRows) target(label *LabelRecord, block *Block) (any, bool, error) {
+	environment := label.MathEnvironment
+	if environment == "" || environment == "equation" || environment == "equation*" {
+		return nil, true, nil
 	}
-	return result
-}
-
-// target is MathRows#target: the row a label names inside block ({} when it names the whole
-// formula); ok is false where Ruby returns nil.
-func (m *mathRows) target(label, block rec.Map) (rec.Map, bool) {
-	environment, _ := label["math_environment"].(string)
-	if !truthy(label["math_environment"]) || environment == "equation" || environment == "equation*" {
-		return rec.Map{}, true
+	if !slices.Contains([]string{"align", "align*", "gather", "gather*", "eqnarray", "eqnarray*"}, environment) || !truthy(label.MathRow) {
+		return nil, false, nil
 	}
-	if !slices.Contains([]string{"align", "align*", "gather", "gather*", "eqnarray", "eqnarray*"}, environment) || !truthy(label["math_row"]) {
-		return nil, false
-	}
-	class, known := m.classes[rec.Fetch(label, "formula")]
+	class, known := m.classes[label.Formula]
 	if !known || class != strings.TrimSuffix(environment, "*") {
-		return nil, false
+		return nil, false, nil
 	}
 	var occurrence any
 	found := false
-	for _, span := range content(block) {
-		if rec.Equal(span["formula"], rec.Fetch(label, "formula")) {
-			occurrence, found = rec.Fetch(span, "occurrence"), true
+	for _, span := range block.Content {
+		if equalValues(span.Formula, label.Formula) {
+			occurrence, found = span.Occurrence, true
 			break
 		}
 	}
 	if !found {
-		rec.Fail("undefined method 'fetch' for nil")
+		return nil, false, failure("undefined method 'fetch' for nil")
 	}
-	var row rec.Map
+	var row *MathRow
 	for _, item := range m.rows {
-		if rec.Equal(rec.Fetch(item, "occurrence"), occurrence) && rec.Equal(rec.Fetch(item, "index"), rec.Fetch(label, "math_row")) {
+		if equalValues(item.Occurrence, occurrence) && equalValues(item.Index, label.MathRow) {
 			row = item
 			break
 		}
 	}
-	number := evidence.LiteralNumber(rec.FetchString(label, "number"))
+	number := referenceNumber(label.Number)
 	if row == nil || number == nil {
-		return nil, false
+		return nil, false, nil
 	}
 	// LuaMML drops a hyphen from a tag's text (\tag{I-RI1} reads (IRI1)): compare without hyphens.
-	tag := plainTag(toS(rec.Fetch(row, "tag")))
-	if plainTag(*number) != tag && plainTag("("+*number+")") != tag {
-		return nil, false
+	tag := fold.PlainTag(toS(row.Tag))
+	if fold.PlainTag(*number) != tag && fold.PlainTag("("+*number+")") != tag {
+		return nil, false, nil
 	}
-	return rec.Map{"row": rec.Fetch(row, "id")}, true
+	return row.ID, true, nil
 }
 
-var hyphens = strings.NewReplacer("-", "", "−", "", "‐", "")
-
-func plainTag(text string) string { return hyphens.Replace(text) }
-
-func (m *mathRows) rowsFor(occurrence rec.Map) []rec.Map {
-	formula := rec.Fetch(occurrence, "formula")
+func (m *mathRows) rowsFor(occurrence RetentionOccurrence) ([]*MathRow, error) {
+	formula := occurrence.Formula
 	record, ok := m.math[formula]
 	if !ok {
-		panic(rec.Failure{Message: fmt.Sprintf("key not found: %v", formula), Lookup: true})
+		return nil, missingIdentity(formula)
 	}
-	root, err := xmltree.Parse(rec.FetchString(record, "mathml"))
+	root, err := xmltree.Parse(record.MathML)
 	if err != nil {
-		rec.Fail("%v", err)
+		return nil, failure("%v", err)
 	}
 	elements := root.Elements()
 	if len(elements) != 1 {
-		return nil
+		return nil, nil
 	}
 	table := elements[0]
 	family := strings.TrimSuffix(table.Attrs["class"], "*")
 	if table.Name != "mtable" || (family != "align" && family != "gather" && family != "eqnarray") {
-		return nil
+		return nil, nil
 	}
-	if family == "gather" && !slices.ContainsFunc(m.gatherFormulas, func(id any) bool { return rec.Equal(id, formula) }) {
-		return nil
+	if family == "gather" && !m.gatherRow(formula) {
+		return nil, nil
 	}
 	m.classes[formula] = family
-	result := []rec.Map{}
+	result := []*MathRow{}
 	for index, row := range table.Named("mtr") {
 		cells := row.Elements()
 		if len(cells) == 0 {
-			rec.Fail("undefined method 'attributes' for nil")
+			return nil, failure("undefined method 'attributes' for nil")
 		}
 		tag := cells[0]
 		// The row's tag is its label cell's text, as printed and as the document validation reads it:
@@ -134,11 +119,13 @@ func (m *mathRows) rowsFor(occurrence rec.Map) []rec.Map {
 		if tag.Attrs["intent"] == ":equation-label" {
 			text = labelCellText(tag)
 		}
-		id := rec.Fetch(occurrence, "id")
-		result = append(result, rec.Map{"id": fmt.Sprintf("%s.r%d", toS(id), index+1), "occurrence": id, "formula": formula,
-			"index": int64(index + 1), "mathml_path": fmt.Sprintf("/math/mtable/mtr[%d]", index+1), "tag": text})
+		id := occurrence.ID
+		result = append(result, &MathRow{
+			ID: fmt.Sprintf("%s.r%d", toS(id), index+1), Occurrence: id, Formula: formula,
+			Index: int64(index + 1), MathMLPath: fmt.Sprintf("/math/mtable/mtr[%d]", index+1), Tag: text,
+		})
 	}
-	return result
+	return result, nil
 }
 
 // labelCellText is the text of a row's label cell: its mtext children and the glyphs of the
@@ -151,5 +138,14 @@ func labelCellText(cell *xmltree.Node) string {
 			builder.WriteString(child.Content())
 		}
 	}
-	return rec.Strip(strings.ReplaceAll(builder.String(), "\u00a0", " "))
+	return stripSpace(strings.ReplaceAll(builder.String(), "\u00a0", " "))
+}
+
+// gatherRow: the print tree sets the formula as a row of a gather display (a formula holding the display's lines).
+func (m *mathRows) gatherRow(formula any) bool {
+	if m.formulas == nil {
+		return false
+	}
+	place, ok := m.formulas.Place(asInt(formula))
+	return ok && (place.Environment == "gather" || place.Environment == "gather*") && len(place.Lines) > 0
 }

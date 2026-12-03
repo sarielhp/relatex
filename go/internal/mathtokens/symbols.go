@@ -96,7 +96,7 @@ func buildSymbols() map[string]string {
 	add("$", "$")
 	add("_", "_")
 	add("†", "dagger")
-	for _, name := range strings.Fields("sin cos tan cot sec csc sinh cosh tanh coth arcsin arccos arctan log ln lg exp lim limsup liminf " +
+	for name := range strings.FieldsSeq("sin cos tan cot sec csc sinh cosh tanh coth arcsin arccos arctan log ln lg exp lim limsup liminf " +
 		"max min sup inf det dim ker deg gcd Pr hom arg") {
 		table[name] = name
 	}
@@ -108,7 +108,7 @@ func buildSymbols() map[string]string {
 var invisible = map[string]bool{}
 
 func init() {
-	for _, name := range strings.Fields(`left right big Big bigg Bigg bigl bigr Bigl Bigr biggl biggr Biggl Biggr middle
+	for name := range strings.FieldsSeq(`left right big Big bigg Bigg bigl bigr Bigl Bigr biggl biggr Biggl Biggr middle
 		displaystyle textstyle scriptstyle scriptscriptstyle limits nolimits frac dfrac tfrac cfrac binom dbinom tbinom
 		mathbf mathrm mathit mathsf mathtt mathcal mathscr mathfrak mathbb boldsymbol bm text textrm textbf textit
 		textsf texttt operatorname mbox hbox mathop mathrel mathbin mathord mathopen mathclose mathpunct

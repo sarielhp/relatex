@@ -3,8 +3,10 @@ package htmlkit
 import (
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // UndescribedAttribute marks on the page an image whose alt is a placeholder: nobody described
@@ -15,21 +17,23 @@ const UndescribedAttribute = "data-undescribed"
 // UndescribedImage is the alternative of an image nobody described outside a captioned float.
 const UndescribedImage = "Undescribed image"
 
-// Undescribed is whether an image has no text alternative of its own: no author, sidecar or hint
+// UndescribedSpan is whether an image has no text alternative of its own: no author, sidecar or hint
 // description and not decorative. The page's alt is then a placeholder, not an alternative.
-func Undescribed(span rec.Map) bool {
-	if span["decorative"] == true {
+func UndescribedSpan(span *paperdoc.Span) bool {
+	if span == nil {
+		return true
+	}
+	if span.Decorative != nil && *span.Decorative {
 		return false
 	}
-	alt, ok := span["alt"].(string)
-	return !ok || strings.TrimSpace(alt) == ""
+	return span.Alt == nil || strings.TrimSpace(*span.Alt) == ""
 }
 
-// ImageAlt is an image's text alternative: the description the paper's relatex/alt.toml gave it
+// ImageAltSpan is an image's text alternative: the description the paper's relatex/alt.toml gave it
 // (decision 086), else the label its float's caption is typeset with, else UndescribedImage.
-func ImageAlt(span rec.Map, captionLabel string) string {
-	if alt, ok := span["alt"].(string); ok && strings.TrimSpace(alt) != "" {
-		return alt
+func ImageAltSpan(span *paperdoc.Span, captionLabel string) string {
+	if span != nil && span.Alt != nil && strings.TrimSpace(*span.Alt) != "" {
+		return *span.Alt
 	}
 	if label := strings.TrimSpace(captionLabel); label != "" {
 		return label
@@ -43,21 +47,32 @@ func ImageAlt(span rec.Map, captionLabel string) string {
 var captionLabelPattern = regexp.MustCompile(`^((?i:Figure|Fig\.?|Table|Tab\.|Algorithm|Alg\.|Listing|Scheme|Chart|Plate|Box|Exhibit)\s*` +
 	`(?:[0-9]+[A-Za-z]?(?:\.[0-9]+)*|[IVXLCDM]+|[A-Z](?:\.[0-9]+)*))([\s.:]|$)`)
 
-// CaptionLabel is the label a float's caption is typeset with, read from the caption node: the
-// words and number at its start ("Figure 3", "Fig. 2", "Table 12"), or "" when it has none.
-func CaptionLabel(caption rec.Map, nodes rec.Map) string {
+// CaptionLabelNode is the label a float's caption is typeset with, read from the caption node: the
+// words and number at its start ("Figure 3", "Fig. 2", "Table 12"), or "" when it has none. Where the collector saw
+// the caption print its head (the caption semantics' printed_head, the caption-head switch of collector step 7) the
+// label is that head when it opens with a letter ("Figure 3", "Abbildung 3", "Figure 3a"; nothing for a sub-label
+// "(a)" or a head observed empty), a trailing separator aside; the caption's text is read only without it
+// (captionLabelPattern, the frozen legacy reading).
+func CaptionLabelNode(caption *paperdoc.Node, nodes map[string]*paperdoc.Node) string {
 	if caption == nil {
 		return ""
 	}
+	if caption.Semantics != nil && caption.Semantics.PrintedHead != nil {
+		label := strings.TrimRight(strings.Join(strings.Fields(*caption.Semantics.PrintedHead), " "), ".:")
+		if first, _ := utf8.DecodeRuneInString(label); !unicode.IsLetter(first) {
+			return ""
+		}
+		return label
+	}
 	var text strings.Builder
-	for _, child := range rec.FetchList(caption, "children") {
-		block := rec.Node(nodes, child)
-		content, _ := block["content"].([]any)
-		for _, value := range content {
-			span := rec.AsMap(value)
-			if span["type"] == "text" {
-				run, _ := span["text"].(string)
-				text.WriteString(run)
+	for _, child := range caption.Children {
+		block := nodes[child]
+		if block == nil {
+			continue
+		}
+		for _, span := range block.Content {
+			if span != nil && span.Type == "text" && span.Text != nil {
+				text.WriteString(*span.Text)
 			}
 		}
 	}

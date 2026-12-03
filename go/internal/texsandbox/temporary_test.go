@@ -16,12 +16,33 @@ func TestSandboxTemporaryIsTheRunsOwn(t *testing.T) {
 	defer func() { command.Workspace = previous }()
 	command.Workspace = ""
 	attempt, _ := filepath.Abs(filepath.FromSlash("/attempt/eps"))
-	if got := sandboxTemporary(map[string]string{"TEXMFVAR": filepath.Join(attempt, "texmf-var")}); got != filepath.Join(attempt, "tmp") {
+	output := filepath.Join(attempt, "output")
+	if got := sandboxTemporary(map[string]string{"TEXMFVAR": filepath.Join(attempt, "texmf-var")}, output); got != filepath.Join(attempt, "tmp") {
 		t.Errorf("without a workspace: %q", got)
 	}
 	command.Workspace = filepath.FromSlash("/workspace")
-	if got := sandboxTemporary(map[string]string{"TEXMFVAR": "/attempt/eps/texmf-var"}); got != filepath.Join(command.Workspace, "_tmp") {
+	environment := map[string]string{"TEXMFVAR": "/attempt/eps/texmf-var"}
+	got := sandboxTemporary(environment, output)
+	if filepath.Dir(got) != filepath.Join(command.Workspace, "_tmp") {
 		t.Errorf("with a workspace: %q", got)
+	}
+	if again := sandboxTemporary(environment, output); again != got {
+		t.Errorf("one build's TMPDIR moved: %q, then %q", got, again)
+	}
+}
+
+// Two builds of one workspace never share a TMPDIR: every sandbox has its own process ids, so both
+// builds' mktexpk would name $TMPDIR/mt3.tmp, and the loser of the mkdir removes the winner's on exit
+// (papers5/1289: I can't write on file `bbm9.log').
+func TestSandboxTemporaryIsEachBuildsOwn(t *testing.T) {
+	previous := command.Workspace
+	defer func() { command.Workspace = previous }()
+	command.Workspace = filepath.FromSlash("/workspace")
+	environment := map[string]string{"TEXMFVAR": "/attempt/texmf-var"}
+	control := sandboxTemporary(environment, "/attempt/control/output")
+	external := sandboxTemporary(environment, "/attempt/external/output")
+	if control == external {
+		t.Fatalf("the control and external builds share TMPDIR %q", control)
 	}
 }
 
@@ -47,5 +68,16 @@ func TestWrapWithMountsExtraDirectoriesReadOnly(t *testing.T) {
 	}
 	if strings.Contains(wrapped, "missing") {
 		t.Fatal("a missing directory is not mounted")
+	}
+}
+
+func TestSandboxUsesVariantTemporaryInsideWorkspace(t *testing.T) {
+	previous := command.Workspace
+	command.Workspace = t.TempDir()
+	t.Cleanup(func() { command.Workspace = previous })
+	variant := filepath.Join(command.Workspace, "external")
+	temporary := filepath.Join(variant, "tmp")
+	if got := sandboxTemporary(map[string]string{"TMPDIR": temporary}, filepath.Join(variant, "output")); got != temporary {
+		t.Fatalf("variant requested %q, sandbox used %q", temporary, got)
 	}
 }

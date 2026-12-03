@@ -9,11 +9,10 @@ import (
 
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // ipeFigureDocument is a document whose one figure is an Ipe PDF (its source embedded).
-func ipeFigureDocument(t *testing.T) rec.Map {
+func ipeFigureDocument(t *testing.T) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "figscan", "testdata", "balanced.pdf"))
 	if os.IsNotExist(err) {
@@ -24,12 +23,12 @@ func ipeFigureDocument(t *testing.T) rec.Map {
 	}
 	original := mediamodel.Encoded(data, "application/pdf")
 	sha := original["sha256"].(string)
-	asset := rec.Map{"schema_version": mediamodel.MediaVersion, "sha256": sha, "representations": rec.Map{"original": original,
+	asset := map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": sha, "representations": map[string]any{"original": original,
 		"html": mediamodel.Encoded([]byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), "image/svg+xml")}}
-	return rec.Map{"language": rec.Map{"tag": "en"}, "assets": rec.Map{"items": rec.Map{sha: asset}},
+	return map[string]any{"language": map[string]any{"tag": "en"}, "assets": map[string]any{"items": map[string]any{sha: asset}},
 		"block_order": []any{"p1"},
-		"nodes": rec.Map{"p1": rec.Map{"id": "p1", "type": "paragraph", "content": []any{
-			rec.Map{"type": "image", "id": "i1", "asset": sha, "source": "figs/balanced.pdf"}}}}}
+		"nodes": map[string]any{"p1": map[string]any{"id": "p1", "type": "paragraph", "content": []any{
+			map[string]any{"type": "image", "id": "i1", "asset": sha, "source": "figs/balanced.pdf"}}}}}
 }
 
 func TestDrafterSendsTheGeometryOfAnIpeFigure(t *testing.T) {
@@ -60,7 +59,7 @@ echo "Geometry seen."`)
 	if !strings.Contains(string(data), `rested_on = "ipe"`) {
 		t.Errorf("sidecar has no rested_on:\n%s", data)
 	}
-	page := ReviewPage(figdesc.Figures(ipeFigureDocument(t)), reread)
+	page := ReviewPage(figdesc.Figures("../../..", ipeFigureDocument(t)), reread)
 	if !strings.Contains(page, "rested_on = ipe") {
 		t.Errorf("the review page does not say what the draft rested on")
 	}
@@ -88,7 +87,7 @@ echo "No geometry."`)
 func TestPromptVersionEightAsksForConcreteShortTexts(t *testing.T) {
 	prompt := Prompt(&figdesc.Figure{}, "", Geometry{Text: "path 1: polygon (0, 0) (10, 0)\n"})
 	for _, want := range []string{"one sentence of at most 150 characters", "at most 40 words in complete sentences",
-		"(never repeat it)", "Its first word names something in the picture", "the axes with their quantities and ranges",
+		"(never repeat it)", "Its first word names something in the picture", "the axes with their quantities and their first and last tick labels",
 		"starts with \"Details:\"", "in at most 150 words: labels,\n   counts, values", "Never retell the caption",
 		"a construction a proof walks through", "\"Illustrates\"", "a purpose clause (\"To compare ...\"", "an imperative",
 		"story the picture cannot show", "Name its panel (letter or position)\n  only when the input says which one it is (\"Which picture of the figure this is\" below, when\n  given",
@@ -97,7 +96,11 @@ func TestPromptVersionEightAsksForConcreteShortTexts(t *testing.T) {
 		"never by its LaTeX source or macro names", "Never put the geometry's coordinates, radii, pen widths or opacities",
 		"x grows to the right and y grows upward", "only when you are certain", "x to the right, y up",
 		"without listing it", "separated by one empty line", "End every part with a complete sentence",
-		"Geometry of the figure", "path 1: polygon (0, 0) (10, 0)\n"} {
+		"Geometry of the figure", "path 1: polygon (0, 0) (10, 0)\n",
+		"look at the picture again for each statement", "how many lie off it", "never its coordinates",
+		"use the counts\n  in each \"plus 5 more not listed (3 alike runs, 2 paths)\" line for the units it names",
+		"Do not guess how many members are in the omitted runs",
+		"never say the axis or the data\n   run from the first to the last tick", "never taken for where an axis or\n  the data begin and end"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lacks %q", want)
 		}
@@ -107,8 +110,8 @@ func TestPromptVersionEightAsksForConcreteShortTexts(t *testing.T) {
 			t.Errorf("prompt still asks %q", gone)
 		}
 	}
-	if PromptVersion != "relatex-alt-10" || rasterDPI != "200" {
-		t.Errorf("version %s at %s dpi", PromptVersion, rasterDPI)
+	if PromptVersion != "relatex-alt-13" || rasterDPI != 200 {
+		t.Errorf("version %s at %d dpi", PromptVersion, rasterDPI)
 	}
 	if strings.Contains(Prompt(&figdesc.Figure{}, "", Geometry{}), "Geometry of the figure") {
 		t.Errorf("a figure without geometry has a geometry section")
@@ -146,7 +149,7 @@ func TestPromptSaysWhichPanelAndView(t *testing.T) {
 
 // geometryOf keeps an Ipe view's identity: its view, layers and printed labels, never LaTeX source.
 func TestGeometryOfAnIpeViewKeepsItsIdentity(t *testing.T) {
-	scanned, err := ScanFigure(ipeFigureDocument(t), figdesc.Figures(ipeFigureDocument(t))[0], t.TempDir())
+	scanned, err := ScanFigure(ipeFigureDocument(t), figdesc.Figures("../../..", ipeFigureDocument(t))[0], t.TempDir())
 	if err != nil || scanned == nil {
 		t.Fatalf("scan %v", err)
 	}

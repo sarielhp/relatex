@@ -1,16 +1,16 @@
 package alttext
 
 import (
+	"github.com/sarielhp/relatex/internal/ojson"
 	"strings"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/sourcealt"
 )
 
-func span(document rec.Map, node string) rec.Map {
-	return rec.AsMap(rec.FetchList(rec.AsMap(rec.FetchMap(document, "nodes")[node]), "content")[0])
+func span(document map[string]any, node string) map[string]any {
+	return document["nodes"].(map[string]any)[node].(map[string]any)["content"].([]any)[0].(map[string]any)
 }
 
 // TestApplyKeepsTheSourcesDescription: a figure the source describes (decision 096) keeps the
@@ -23,7 +23,7 @@ func TestApplyKeepsTheSourcesDescription(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	summary := figdesc.Apply(document, sidecar)
+	summary := figdesc.Apply("../../..", document, sidecar)
 	if summary.Source != 1 || summary.Reviewed != 0 || len(summary.Unmatched) != 0 || summary.Applied != 0 {
 		t.Errorf("summary %+v", summary)
 	}
@@ -31,7 +31,7 @@ func TestApplyKeepsTheSourcesDescription(t *testing.T) {
 	if disk["alt"] != "From the source." || disk["alt_provenance"] != figdesc.Source || disk["long_description"] != "A longer text." {
 		t.Errorf("disk %v", disk)
 	}
-	states := States(figdesc.Figures(document), sidecar)
+	states := States(figdesc.Figures("../../..", document), sidecar)
 	if states[0].Class != "done" || !strings.Contains(states[0].Label, "source") {
 		t.Errorf("review state %+v", states[0])
 	}
@@ -50,7 +50,7 @@ func TestApplyCarriesLongAndDecorativeEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary := figdesc.Apply(document, sidecar); summary.Author != 2 || summary.Applied != 2 {
+	if summary := figdesc.Apply("../../..", document, sidecar); summary.Author != 2 || summary.Applied != 2 {
 		t.Errorf("summary %+v", summary)
 	}
 	disk, plot := span(document, "p2"), span(document, "p5")
@@ -80,7 +80,7 @@ func TestADerivedChessDescriptionYieldsToTheAuthorsEntry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		figdesc.Apply(document, sidecar)
+		figdesc.Apply("../../..", document, sidecar)
 		disk := span(document, "p2")
 		if disk["alt"] != test.alt || disk["alt_provenance"] != test.provenance {
 			t.Errorf("entry %q: %v", test.entry, disk)
@@ -88,7 +88,7 @@ func TestADerivedChessDescriptionYieldsToTheAuthorsEntry(t *testing.T) {
 		if test.provenance != figdesc.Inferred {
 			continue
 		}
-		states := States(figdesc.Figures(document), sidecar)
+		states := States(figdesc.Figures("../../..", document), sidecar)
 		if states[0].Class != "done" || !strings.Contains(states[0].Label, "chess") {
 			t.Errorf("review state %+v", states[0])
 		}
@@ -120,16 +120,16 @@ func TestRelatexAltYieldsToTheAuthorsEntry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		summary := figdesc.Apply(document, sidecar)
+		summary := figdesc.Apply("../../..", document, sidecar)
 		disk := span(document, "p2")
-		if disk["alt"] != test.alt || disk["alt_provenance"] != test.provenance || rec.ToS(disk[figdesc.DetailsField]) != test.details ||
+		if disk["alt"] != test.alt || disk["alt_provenance"] != test.provenance || ojson.ToS(disk[figdesc.DetailsField]) != test.details ||
 			summary.Source != test.source || len(summary.Drafts) != 0 {
 			t.Errorf("entry %q: %v, summary %+v", test.entry, disk, summary)
 		}
 		if test.source == 0 {
 			continue
 		}
-		states := States(figdesc.Figures(document), sidecar)
+		states := States(figdesc.Figures("../../..", document), sidecar)
 		if states[0].Class != "done" || !strings.Contains(states[0].Label, `\relatexalt`) {
 			t.Errorf("entry %q: review state %+v", test.entry, states[0])
 		}

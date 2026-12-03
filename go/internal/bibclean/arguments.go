@@ -53,11 +53,11 @@ func (c *textCleaner) consumeEnsureMath(src string, start int, pos *int) []textP
 }
 
 // macroBody reads the macro's braced arguments after the command at POS and returns its body with #1..#n
-// replaced by them, as TeX substitutes them; false when an argument is missing. A macro without arguments
-// takes its trailer ({} or the spaces after its name).
+// replaced by them, as TeX substitutes them; false when an argument is missing.
 func macroBody(src string, pos *int, macro preambleMacro) (string, bool) {
 	if macro.args == 0 {
-		consumeCommandTrailer(src, pos)
+		// Leave a following group for a final \xspace in the expansion.
+		skipSpaces(src, pos)
 		return macro.body, true
 	}
 	saved := *pos
@@ -72,4 +72,11 @@ func macroBody(src string, pos *int, macro preambleMacro) (string, bool) {
 		replacements = append(replacements, fmt.Sprintf("#%d", index), argument)
 	}
 	return strings.NewReplacer(replacements...).Replace(macro.body), true
+}
+
+func consumeCommandTrailer(src string, pos *int) {
+	skipSpaces(src, pos)
+	if strings.HasPrefix(src[*pos:], "{}") {
+		*pos += 2
+	}
 }

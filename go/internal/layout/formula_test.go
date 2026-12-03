@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/nativetrace"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A formula's ActualText over three glyphs (its TeX source, papers6/0571): MuPDF's structured text puts
@@ -19,27 +18,28 @@ func TestWholeFormulaActualTextIsOneSpansText(t *testing.T) {
 		`<g unicode="2" glyph="2" x="45" y="30" adv=".5"/><g unicode="y" glyph="3" x="50" y="30" adv=".5"/></span>` +
 		`</fill_text></metatext></page></document>`)).Descendants("page")[0]
 	paint := newUnicodeGlyphs(trace)
-	records := []rec.Map{}
+	records := []*Glyph{}
 	for index, character := range []rune(source) {
 		x := 40.0 + 5*float64(min(index, 2))
-		records = append(records, rec.Map{"id": "g", "text": string(character), "font": "F", "line": int64(1), "size": 10.0,
-			"baseline": []any{x, 30.0}, "metric_quad": []any{x, 22.0, x, 22.0, x, 31.0, x, 31.0}})
+		records = append(records, &Glyph{ID: "g", Text: string(character), Font: "F", HasFont: true, Line: 1, Size: 10,
+			Baseline: [2]float64{x, 30}, MetricQuad: [8]float64{x, 22, x, 22, x, 31, x, 31}})
 	}
-	records, flags := paint.respell(records, make([]int64, len(records)))
+	got := paint.respell(measuredGlyphs{records, make([]int64, len(records))}, 1, nil)
+	records, flags := got.glyphs, got.flags
 	if len(records) != 3 || len(flags) != 3 {
 		t.Fatalf("%d records kept, want the 3 glyphs", len(records))
 	}
 	for index, want := range []string{"x", "2", "y"} {
-		if records[index]["text"] != want {
-			t.Errorf("glyph %d reads %q, want %q", index, records[index]["text"], want)
+		if records[index].Text != want {
+			t.Errorf("glyph %d reads %q, want %q", index, records[index].Text, want)
 		}
 	}
-	if records[0]["actual_text"] != source || records[1]["actual_text"] != nil {
-		t.Errorf("the whole text belongs to the first glyph alone: %v", records[0]["actual_text"])
+	if !records[0].HasActualText || records[0].ActualText != source || records[1].HasActualText {
+		t.Errorf("the whole text belongs to the first glyph alone: %q", records[0].ActualText)
 	}
 	for _, bound := range paint.bind(records) {
-		if bound["unicode_components"] != nil {
-			t.Errorf("glyph %v binds components", bound["text"])
+		if len(bound.UnicodeComponents) != 0 {
+			t.Errorf("glyph %q binds components", bound.Text)
 		}
 	}
 }
@@ -51,12 +51,12 @@ func TestWholeFormulaWithoutASpreadIsLeftAlone(t *testing.T) {
 		`<span font="F" wmode="0" trm="10 0 0 10"><g unicode="a" glyph="1" x="40" y="30" adv=".5"/>` +
 		`<g unicode="b" glyph="2" x="45" y="30" adv=".5"/></span></fill_text></metatext></page></document>`)).Descendants("page")[0]
 	paint := newUnicodeGlyphs(trace)
-	records := []rec.Map{
-		{"text": "a", "font": "F", "baseline": []any{40.0, 30.0}},
-		{"text": "b", "font": "F", "baseline": []any{45.0, 30.0}},
+	records := []*Glyph{
+		{Text: "a", Font: "F", HasFont: true, Baseline: [2]float64{40, 30}},
+		{Text: "b", Font: "F", HasFont: true, Baseline: [2]float64{45, 30}},
 	}
-	kept, _ := paint.respell(records, []int64{0, 0})
-	if len(kept) != 2 || kept[0]["text"] != "a" || kept[0]["actual_text"] != nil {
-		t.Fatalf("records changed: %v", kept)
+	kept := paint.respell(measuredGlyphs{records, []int64{0, 0}}, 1, nil).glyphs
+	if len(kept) != 2 || kept[0].Text != "a" || kept[0].HasActualText {
+		t.Fatalf("records changed: %+v", kept)
 	}
 }

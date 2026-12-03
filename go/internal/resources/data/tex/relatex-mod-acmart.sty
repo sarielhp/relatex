@@ -1,0 +1,19 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-acmart}[2026/11/25 collector module: acmart]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses acmart.
+% Its hooks keep the label they had in the kernel file (relatex), so their order is the kernel's.
+\PushDefaultHookLabel{relatex}
+% ACM checks that its public heading commands remain unchanged. Observe the
+% native parser after argument scanning instead of replacing those commands.
+\renewcommand{\ltd@nativeheadings}{%
+  \@ifundefined{ParseLaTeXeHeading}{\ltd@legacyacmheadings}{%
+    \AddToHookWithArguments{cmd/ParseLaTeXeHeading/before}[relatex-section]{%
+      \directlua{ltd.heading('\luaescapestring{##1}',false,\csname __ltd_acm_runin:n\endcsname{##1})}}%
+    \AddToHookWithArguments{cmd/ParseLaTeXeHeading/after}[relatex-section]{%
+      \directlua{ltd.heading('\luaescapestring{##1}',true,\csname __ltd_acm_runin:n\endcsname{##1})}}}}
+\PopDefaultHookLabel
+\endinput

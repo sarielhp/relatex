@@ -1,6 +1,7 @@
 package pdfpaint
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,9 +11,8 @@ import (
 	"time"
 
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/fontbinding"
+	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/paintmodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // ToolSeries is the release series of the helper of PDFTablePaint and PDFRichTablePaint (decision
@@ -42,185 +42,287 @@ func exists(path string) bool {
 
 func executable(path string) bool { return path != "" && command.IsExecutable(path) }
 
-// paintTables is PDFTablePaint.new: the table grids of the document in reading order, a
-// classic grid with the one page its block ships on.
-func paintTables(reading, document rec.Map) []rec.Map {
-	sources := map[any]rec.Map{}
-	blocks := rec.FetchList(reading, "blocks")
-	for _, note := range rec.FetchList(rec.FetchMap(reading, "notes"), "notes") {
-		blocks = append(slices.Clone(blocks), rec.FetchList(rec.AsMap(note), "blocks")...)
-	}
-	for _, block := range blocks {
-		sources[rec.Fetch(rec.AsMap(block), "id")] = rec.AsMap(block)
-	}
-	nodes := rec.FetchMap(document, "nodes")
-	result := []rec.Map{}
-	for _, id := range rec.FetchList(document, "block_order") {
-		node := rec.FetchMap(nodes, rec.AsString(id))
-		for _, item := range rec.FetchList(node, "content") {
-			span := rec.AsMap(item)
-			if span["type"] != "table_grid" {
-				continue
-			}
-			if paintmodel.RichGrid(span["grid"]) {
-				result = append(result, rec.Map{"id": rec.Fetch(span, "id"), "grid": rec.Fetch(span, "grid")})
-				continue
-			}
-			key := rec.Fetch(rec.FetchMap(node, "provenance"), "inspection_key")
-			source, ok := sources[key]
-			if !ok {
-				panic(rec.Failure{Message: fmt.Sprintf("key not found: %q", paintmodel.ToS(key)), Lookup: true})
-			}
-			pages := rec.FetchList(source, "pages")
-			if len(pages) != 1 {
-				rec.Fail("PDF paint requires a table on one page")
-			}
-			result = append(result, rec.Map{"id": rec.Fetch(span, "id"), "grid": rec.Fetch(span, "grid"), "page": pages[0]})
-		}
-	}
-	return result
+// TableEntry is one document table queued for PDF paint verification.
+type TableEntry struct {
+	ID          string
+	Rich        bool
+	Page        int64
+	GridSHA256  string
+	Color       string
+	Inks        *paintmodel.Inks
+	Fragments   []NativeFragment
+	root        string
+	classicGrid map[string]any
 }
 
-// CaptureTables is PDFTablePaint.new(pdf, reading, document).capture and its directory: the
-// proof that each table's paint is the ordinary PDF's, or nil without tables.
-func CaptureTables(pdf string, reading, document rec.Map) (paint rec.Map, directory string) {
+// ClassicTableProof is one verified table in a classic table paint proof.
+type ClassicTableProof struct {
+	ID          string
+	Page        int64
+	Rules       int64
+	Glyphs      int64
+	Color       string
+	GridSHA256  string
+	TraceSHA256 string
+}
+
+// RichTableProof is one verified table in a rich table paint proof.
+type RichTableProof struct {
+	ID         string
+	Color      string
+	GridSHA256 string
+	Fragments  []PageFragment
+}
+
+// PageFragment records the geometry verified for a table on one PDF page.
+// A mixed document can have classic fragments in its rich table proof.
+type PageFragment struct {
+	Page        int64
+	TraceSHA256 string
+	Classic     ClassicMatch
+	Rich        *FragmentMatch
+}
+
+// MarshalJSON encodes the page fragment using its flat wire record.
+func (f PageFragment) MarshalJSON() ([]byte, error) {
+	return json.Marshal(f.record())
+}
+
+// Check the wire lengths before encoding/json can pad or truncate a fixed array.
+type fragmentCoordinates struct {
+	Origin        json.RawMessage `json:"origin_bp"`
+	GlyphBindings []struct {
+		PDF struct{ Baseline []any }
+	} `json:"glyph_bindings"`
+	RuleBindings []struct {
+		PDF struct{ Rect []any }
+	} `json:"rule_bindings"`
+}
+
+func (c fragmentCoordinates) validate() error {
+	if c.Origin != nil {
+		var origin []any
+		if err := json.Unmarshal(c.Origin, &origin); err != nil {
+			return err
+		}
+		if _, err := geometry.ReadNumbers(origin, 2); err != nil {
+			return fmt.Errorf("origin_bp: %w", err)
+		}
+	}
+	for i, binding := range c.GlyphBindings {
+		if _, err := geometry.ReadNumbers(binding.PDF.Baseline, 2); err != nil {
+			return fmt.Errorf("glyph_bindings[%d].pdf.baseline: %w", i, err)
+		}
+	}
+	for i, binding := range c.RuleBindings {
+		if _, err := geometry.ReadNumbers(binding.PDF.Rect, 4); err != nil {
+			return fmt.Errorf("rule_bindings[%d].pdf.rect: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// UnmarshalJSON reads the flat evidence record. Only a rich match has an origin.
+func (f *PageFragment) UnmarshalJSON(data []byte) error {
+	var header struct {
+		fragmentCoordinates
+		Page        int64  `json:"page"`
+		TraceSHA256 string `json:"trace_sha256"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return err
+	}
+	if err := header.validate(); err != nil {
+		return err
+	}
+	fragment := PageFragment{Page: header.Page, TraceSHA256: header.TraceSHA256}
+	var match any = &fragment.Classic
+	if header.Origin != nil {
+		fragment.Rich = new(FragmentMatch)
+		match = fragment.Rich
+	}
+	if err := json.Unmarshal(data, match); err != nil {
+		return err
+	}
+	*f = fragment
+	return nil
+}
+
+func captureTablesTyped(pdf string, list []TableEntry) (*TableProof, string, error) {
 	pdf, _ = filepath.Abs(pdf)
-	list := paintTables(reading, document)
 	if len(list) == 0 {
-		return nil, ""
+		return nil, "", nil
 	}
 	for _, table := range list {
-		if paintmodel.RichGrid(table["grid"]) {
+		if table.Rich {
 			return captureRich(pdf, list)
 		}
 	}
-	pages := []any{}
+	pages := []int64{}
 	for _, table := range list {
-		if !slices.ContainsFunc(pages, func(page any) bool { return rec.Equal(page, table["page"]) }) {
-			pages = append(pages, table["page"])
+		if !slices.Contains(pages, table.Page) {
+			pages = append(pages, table.Page)
 		}
 	}
 	if len(pages) != len(list) {
-		rec.Fail("Ambiguous PDF ownership: multiple tables on one page")
+		fail("Ambiguous PDF ownership: multiple tables on one page")
 	}
 	if !executable(tool()) {
-		rec.Fail("PDF paint helper unavailable")
+		fail("PDF paint helper unavailable")
 	}
-	directory = filepath.Join(command.Scratch("table-paint-"), "evidence")
+	directory := filepath.Join(command.Scratch("table-paint-"), "evidence")
 	if exists(directory) {
-		rec.Fail("PDF paint output must be new")
+		fail("PDF paint output must be new")
 	}
 	mkdir(directory)
 	pdfHash, helperHash := command.FileDigest(pdf), command.FileDigest(tool())
 	verifyTool(directory)
-	captured := []any{}
+	captured := make([]ClassicTableProof, 0, len(list))
 	for index, table := range list {
-		captured = append(captured, captureClassic(pdf, directory, table, index))
+		entry, err := captureClassic(pdf, directory, table, index)
+		if err != nil {
+			return nil, "", err
+		}
+		captured = append(captured, entry)
 	}
 	if command.FileDigest(pdf) != pdfHash || command.FileDigest(tool()) != helperHash {
-		rec.Fail("PDF paint source or helper changed")
+		fail("PDF paint source or helper changed")
 	}
-	proof := rec.Map{"status": "native_paint_verified", "qualified": false, "pdf_sha256": pdfHash, "helper_sha256": helperHash,
-		"tables": captured}
-	fontbinding.WriteJSON(filepath.Join(directory, "paint.json"), proof)
-	return proof, directory
+	proof := &TableProof{PDFSHA256: pdfHash, HelperSHA256: helperHash, Classic: captured}
+	if err := writeTableProof(directory, proof); err != nil {
+		return nil, "", err
+	}
+	return proof, directory, nil
 }
 
-func stageOK(stage rec.Map) bool {
-	exit, ok := stage["exit"].(int64)
-	return ok && exit == 0 && stage["timeout"] != true
+func stageOK(stage stageResult) bool {
+	return stage.hasExit && stage.exit == 0 && !stage.timeout
 }
 
 func verifyTool(directory string) {
 	log := filepath.Join(directory, "helper-version.log")
-	stage := command.Run([]string{tool(), "-v"}, directory, log, 5*time.Second, nil)
-	fontbinding.WriteJSON(filepath.Join(directory, "helper-version-stage.json"), stage)
+	stage := runCommandAndReceipt([]string{tool(), "-v"}, directory, log, filepath.Join(directory, "helper-version-stage.json"), 5*time.Second)
 	data, _ := os.ReadFile(log)
-	if !stageOK(stage) || !SupportedVersion(rec.Strip(string(data))) {
-		rec.Fail("Unsupported PDF paint helper version")
+	if !stageOK(stage) || !SupportedVersion(stripText(string(data))) {
+		fail("Unsupported PDF paint helper version")
 	}
 }
 
-func captureClassic(pdf, directory string, table rec.Map, index int) rec.Map {
-	page := rec.FetchInt(table, "page")
+func captureClassic(pdf, directory string, table TableEntry, index int) (ClassicTableProof, error) {
 	path := filepath.Join(directory, fmt.Sprintf("table-%d.xml", index+1))
-	stage := command.Run(command.MutoolDrawCommand(tool(), "-F", "trace", "-o", path, filepath.Base(pdf), strconv.FormatInt(page, 10)),
-		filepath.Dir(pdf), filepath.Join(directory, fmt.Sprintf("table-%d.log", index+1)), 30*time.Second, nil)
-	fontbinding.WriteJSON(filepath.Join(directory, fmt.Sprintf("table-%d-stage.json", index+1)), stage)
+	stage := runCommandAndReceipt(
+		command.MutoolDrawCommand(tool(), "-F", "trace", "-o", path, filepath.Base(pdf), strconv.FormatInt(table.Page, 10)),
+		filepath.Dir(pdf), filepath.Join(directory, fmt.Sprintf("table-%d.log", index+1)),
+		filepath.Join(directory, fmt.Sprintf("table-%d-stage.json", index+1)), 30*time.Second)
 	if !stageOK(stage) {
-		rec.Fail("PDF paint extraction failed")
+		fail("PDF paint extraction failed")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
-	found := newClassicGeometry(rec.FetchMap(table, "grid"), page).verify(data)
-	fontbinding.WriteJSON(filepath.Join(directory, fmt.Sprintf("table-%d-geometry.json", index+1)), found)
-	return rec.Map{"id": table["id"], "page": table["page"], "rules": found["rules"], "glyphs": found["glyphs"],
-		"color": paintmodel.Color, "grid_sha256": paintmodel.DigestOf(rec.Fetch(table, "grid")), "trace_sha256": command.FileDigest(path)}
+	found, err := table.verifyClassic(data)
+	if err != nil {
+		return ClassicTableProof{}, err
+	}
+	writeClassicMatchJSON(filepath.Join(directory, fmt.Sprintf("table-%d-geometry.json", index+1)), found)
+	return ClassicTableProof{
+		ID:          table.ID,
+		Page:        table.Page,
+		Rules:       found.Rules,
+		Glyphs:      found.Glyphs,
+		Color:       paintmodel.Color,
+		GridSHA256:  table.GridSHA256,
+		TraceSHA256: command.FileDigest(path),
+	}, nil
 }
 
 // captureRich is PDFRichTablePaint#capture: a versioned multipage paint proof.
-func captureRich(pdf string, list []rec.Map) (rec.Map, string) {
+func captureRich(pdf string, list []TableEntry) (*TableProof, string, error) {
 	if !executable(tool()) {
-		rec.Fail("PDF table paint helper unavailable")
+		fail("PDF table paint helper unavailable")
 	}
 	directory := filepath.Join(command.Scratch("rich-table-paint-"), "evidence")
 	if exists(directory) {
-		rec.Fail("PDF table paint output must be new")
+		fail("PDF table paint output must be new")
 	}
 	mkdir(directory)
 	sourceHash, helperHash := command.FileDigest(pdf), command.FileDigest(tool())
 	runRich([]string{tool(), "-v"}, directory, "version", directory, 5*time.Second)
-	if data, _ := os.ReadFile(filepath.Join(directory, "version.log")); !SupportedVersion(rec.Strip(string(data))) {
-		rec.Fail("Unsupported PDF paint helper version")
+	if data, _ := os.ReadFile(filepath.Join(directory, "version.log")); !SupportedVersion(stripText(string(data))) {
+		fail("Unsupported PDF paint helper version")
 	}
-	products := map[any][]any{}
-	fonts := captureFonts(pdf, nativeGlyphs(list), filepath.Join(directory, "font-encoding"))
-	encodings, names := paintmodel.FontEncodings(fonts), paintmodel.FontNames(fonts)
+	products := map[string][]PageFragment{}
+	records, fonts, err := captureFonts(pdf, nativeGlyphs(list), filepath.Join(directory, "font-encoding"))
+	if err != nil {
+		return nil, "", err
+	}
+	inks := tableInks(list)
 	for _, page := range paintPages(list) {
-		path := filepath.Join(directory, fmt.Sprintf("page-%d.xml", page))
-		runRich(command.MutoolDrawCommand(tool(), "-F", "trace", "-o", path, filepath.Base(pdf), strconv.FormatInt(page, 10)),
-			directory, fmt.Sprintf("page-%d", page), filepath.Dir(pdf), 60*time.Second)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			rec.Fail("%v", err)
-		}
-		trace := command.FileDigest(path)
-		if fragments := richFragments(list, page); len(fragments) > 0 {
-			found := newRichGeometry(fragments, newInventory(data, page), encodings, names).verify()
-			for _, entry := range fragments {
-				id := rec.Fetch(entry, "id")
-				geometry := rec.AsMap(found[rec.AsString(id)])
-				geometry["page"], geometry["trace_sha256"] = page, trace
-				products[id] = append(products[id], geometry)
-			}
-		}
-		for _, table := range list {
-			if paintmodel.RichGrid(table["grid"]) || !rec.Equal(table["page"], page) {
-				continue
-			}
-			found := newClassicGeometry(rec.FetchMap(table, "grid"), page).verify(data)
-			found["page"], found["trace_sha256"] = page, trace
-			products[table["id"]] = append(products[table["id"]], found)
+		if err := capturePage(pdf, directory, page, list, fonts, inks, products); err != nil {
+			return nil, "", err
 		}
 	}
 	if sourceHash != command.FileDigest(pdf) || helperHash != command.FileDigest(tool()) {
-		rec.Fail("PDF table paint source/helper changed")
+		fail("PDF table paint source/helper changed")
 	}
-	captured := []any{}
+	captured := make([]RichTableProof, 0, len(list))
 	for _, table := range list {
-		fragments := products[table["id"]]
-		if fragments == nil {
-			fragments = []any{}
-		}
-		captured = append(captured, rec.Map{"id": table["id"], "color": paintmodel.Color, "grid_sha256": paintmodel.DigestOf(rec.Fetch(table, "grid")),
-			"fragments": fragments})
+		captured = append(captured, RichTableProof{
+			ID:         table.ID,
+			Color:      table.Color,
+			GridSHA256: table.GridSHA256,
+			Fragments:  products[table.ID],
+		})
 	}
-	proof := rec.Map{"schema_version": paintmodel.RichVersion, "status": "native_paint_verified", "qualified": false,
-		"pdf_sha256": sourceHash, "helper_sha256": helperHash, "font_encodings": encodings, "font_bindings": fonts, "tables": captured}
-	fontbinding.WriteJSON(filepath.Join(directory, "paint.json"), proof)
-	return proof, directory
+	proof := &TableProof{PDFSHA256: sourceHash, HelperSHA256: helperHash, Rich: captured, FontBindings: records}
+	if err := writeTableProof(directory, proof); err != nil {
+		return nil, "", err
+	}
+	return proof, directory, nil
+}
+
+// capturePage traces one page and records the fragments of every table it carries.
+func capturePage(pdf, directory string, page int64, list []TableEntry, fonts paintmodel.FontProof, inks map[string]*paintmodel.Inks, products map[string][]PageFragment) error {
+	path := filepath.Join(directory, fmt.Sprintf("page-%d.xml", page))
+	runRich(command.MutoolDrawCommand(tool(), "-F", "trace", "-o", path, filepath.Base(pdf), strconv.FormatInt(page, 10)),
+		directory, fmt.Sprintf("page-%d", page), filepath.Dir(pdf), 60*time.Second)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fail("%v", err)
+	}
+	trace := command.FileDigest(path)
+	if fragments := richFragments(list, page); len(fragments) > 0 {
+		geometry, err := newRichGeometry(fragments, newInventory(data, page), fonts, inks)
+		if err != nil {
+			return err
+		}
+		found := geometry.verify()
+		for _, entry := range fragments {
+			match := found[entry.id]
+			products[entry.id] = append(products[entry.id], PageFragment{Page: page, TraceSHA256: trace, Rich: &match})
+		}
+	}
+	for _, table := range list {
+		if table.Rich || table.Page != page {
+			continue
+		}
+		found, err := table.verifyClassic(data)
+		if err != nil {
+			return err
+		}
+		products[table.ID] = append(products[table.ID], PageFragment{Page: page, TraceSHA256: trace, Classic: *found})
+	}
+	return nil
+}
+
+// tableInks is each table's inks, by id (paintmodel.GridInk).
+func tableInks(list []TableEntry) map[string]*paintmodel.Inks {
+	inks := make(map[string]*paintmodel.Inks, len(list))
+	for _, table := range list {
+		inks[table.ID] = table.Inks
+	}
+	return inks
 }
 
 func runRich(arguments []string, directory, name, workdir string, timeout time.Duration) {
@@ -231,17 +333,16 @@ func runRich(arguments []string, directory, name, workdir string, timeout time.D
 // run is the failure message.
 func runTool(arguments []string, directory, name, workdir string, timeout time.Duration, failure string) {
 	log := filepath.Join(directory, name+".log")
-	stage := command.Run(arguments, workdir, log, timeout, nil)
-	fontbinding.WriteJSON(filepath.Join(directory, name+"-stage.json"), stage)
+	stage := runCommandAndReceipt(arguments, workdir, log, filepath.Join(directory, name+"-stage.json"), timeout)
 	if !stageOK(stage) && !recoveredStage(stage, log) {
-		rec.Fail("%s", failure)
+		fail("%s", failure)
 	}
 }
 
 // recoveredStage: mutool exited 1 only because MuPDF drew the pages past content it could not read
 // (command.Recovered; papers3/0786's shading), which paints no text or table glyph.
-func recoveredStage(stage rec.Map, log string) bool {
-	if exit, ok := stage["exit"].(int64); !ok || exit != 1 || stage["timeout"] == true {
+func recoveredStage(stage stageResult, log string) bool {
+	if !stage.hasExit || stage.exit != 1 || stage.timeout {
 		return false
 	}
 	data, err := os.ReadFile(log)
@@ -252,50 +353,51 @@ func recoveredStage(stage rec.Map, log string) bool {
 	return recovered
 }
 
-func nativeFragments(table rec.Map) []any {
-	fragments, _ := rec.FetchMap(table, "grid")["native_fragments"].([]any)
-	return fragments
-}
-
-func nativeGlyphs(list []rec.Map) []rec.Map {
-	result := []rec.Map{}
+func nativeGlyphs(list []TableEntry) []paintmodel.NativeGlyphInput {
+	result := []paintmodel.NativeGlyphInput{}
 	for _, table := range list {
-		for _, fragment := range nativeFragments(table) {
-			for _, glyph := range rec.FetchList(rec.AsMap(fragment), "glyphs") {
-				result = append(result, rec.AsMap(glyph))
-			}
+		for _, fragment := range table.Fragments {
+			result = append(result, fragment.Glyphs...)
 		}
 	}
 	return result
 }
 
-func paintPages(list []rec.Map) []int64 {
+func paintPages(list []TableEntry) []int64 {
 	pages := []int64{}
 	for _, table := range list {
-		if paintmodel.RichGrid(table["grid"]) {
-			for _, fragment := range rec.FetchList(rec.FetchMap(table, "grid"), "native_fragments") {
-				pages = append(pages, rec.FetchInt(rec.AsMap(fragment), "page"))
+		if table.Rich {
+			for _, fragment := range table.Fragments {
+				pages = append(pages, fragment.Page)
 			}
 		} else {
-			pages = append(pages, rec.FetchInt(table, "page"))
+			pages = append(pages, table.Page)
 		}
 	}
 	slices.Sort(pages)
 	return slices.Compact(pages)
 }
 
-func richFragments(list []rec.Map, page int64) []rec.Map {
-	result := []rec.Map{}
+func richFragments(list []TableEntry, page int64) []richFragmentEntry {
+	result := []richFragmentEntry{}
 	for _, table := range list {
-		if !paintmodel.RichGrid(table["grid"]) {
+		if !table.Rich {
 			continue
 		}
-		for _, fragment := range rec.FetchList(rec.FetchMap(table, "grid"), "native_fragments") {
-			if rec.Equal(rec.Fetch(rec.AsMap(fragment), "page"), page) {
-				result = append(result, rec.Map{"id": rec.Fetch(table, "id"), "fragment": fragment})
+		for _, fragment := range table.Fragments {
+			if fragment.Page == page {
+				result = append(result, richFragmentEntry{id: table.ID, fragment: fragment})
 				break
 			}
 		}
 	}
 	return result
+}
+
+func (table TableEntry) verifyClassic(data []byte) (*ClassicMatch, error) {
+	grid, err := readClassicGrid(table.root, table.classicGrid)
+	if err != nil {
+		return nil, err
+	}
+	return newClassicGeometry(*grid, table.Page).verify(data), nil
 }

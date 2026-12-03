@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A describer's answer is the alternative, the short description and, in a paragraph that starts
@@ -51,7 +50,7 @@ func TestDrafterKeepsDetailsAndTheReviewPageEditsThem(t *testing.T) {
 	if entry == nil || entry.Long != "The root splits." || entry.Details != "Step 1 cuts the tree." || entry.Prompt != PromptVersion {
 		t.Fatalf("drafted entry %+v", entry)
 	}
-	page := ReviewPage(figdesc.Figures(document), reread)
+	page := ReviewPage(figdesc.Figures("../../..", document), reread)
 	for _, want := range []string{"<dt>Details</dt><dd>Step 1 cuts the tree.</dd>",
 		`class="details" rows="4" data-shown="Step 1 cuts the tree.">Step 1 cuts the tree.</textarea>`,
 		"'details = '+q(details.value)", "'shown_details = '+q(details.dataset.shown)"} {
@@ -84,12 +83,12 @@ func TestApplyCarriesDetailsBesideTheShortDescription(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	figdesc.Apply(document, sidecar)
-	disk := rec.AsMap(rec.FetchList(rec.AsMap(rec.FetchMap(document, "nodes")["p2"]), "content")[0])
+	figdesc.Apply("../../..", document, sidecar)
+	disk := document["nodes"].(map[string]any)["p2"].(map[string]any)["content"].([]any)[0].(map[string]any)
 	if disk["long_description"] != "Around p." || disk[figdesc.DetailsField] != "Built in two steps." {
 		t.Errorf("disk span %v", disk)
 	}
-	if figure := figdesc.Figures(document)[0]; figure.Details() != "Built in two steps." {
+	if figure := figdesc.Figures("../../..", document)[0]; figure.Details() != "Built in two steps." {
 		t.Errorf("figure details %q", figure.Details())
 	}
 }

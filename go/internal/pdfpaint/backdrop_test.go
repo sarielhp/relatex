@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paintmodel"
 )
 
 // backdropTrace: white text on a blue box (a tcolorbox title) and beside it on the paper; white
@@ -28,7 +28,7 @@ const backdropTrace = `<document>` +
 // (decision 113): white on the blue box, not on the paper, not on an image or a translucent fill.
 func TestTextPaintRecordsTheBackdropsOfFaintText(t *testing.T) {
 	_, _, _, canvas, backdrops := inspectTrace([]byte(backdropTrace), false)
-	want := []any{rec.Map{"ink": "#ffffff", "fill": "#0000ff", "text": "Tiz"}}
+	want := []paintmodel.Backdrop{{Ink: "#ffffff", Fill: "#0000ff", Text: "Tiz"}}
 	if canvas != "" || !reflect.DeepEqual(backdrops, want) {
 		t.Errorf("canvas %q, backdrops %v", canvas, backdrops)
 	}
@@ -40,7 +40,7 @@ func TestTextPaintRecordsTheBackdropsOfFaintText(t *testing.T) {
 		reader.texts[key].WriteString("a")
 	}
 	kept := reader.backdrops("#000000")
-	if len(kept) != 1 || rec.AsMap(kept[0])["fill"] != "#000080" {
+	if len(kept) != 1 || kept[0].Fill != "#000080" {
 		t.Errorf("kept %v", kept)
 	}
 }

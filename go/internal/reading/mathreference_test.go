@@ -4,12 +4,11 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
-func referenceDefinitions() *omap.Map[any, rec.Map] {
-	references := omap.New[any, rec.Map]()
-	references.Set(int64(7), rec.Map{"target": "eq:a", "selector": `\@firstoffive`})
+func referenceDefinitions() *omap.Map[any, *ReferenceRecord] {
+	references := omap.New[any, *ReferenceRecord]()
+	references.Set(int64(7), &ReferenceRecord{Target: "eq:a", Selector: `\@firstoffive`})
 	return references
 }
 
@@ -19,14 +18,14 @@ func TestRecordMathReferenceJoinsItsPrintedText(t *testing.T) {
 	e := &Evidence{references: referenceDefinitions()}
 	pending := &pendingMath{}
 	for _, printed := range []string{"3", ".", "1", "3"} {
-		e.recordMathReference(rec.Map{"reference": int64(7), "text": printed}, pending)
+		requireReadingSuccess(t, e.recordMathReference(&FlowItem{Reference: int64(7), Text: printed, HasText: true}, pending))
 	}
 	if len(pending.references) != 1 {
 		t.Fatalf("references %v", pending.references)
 	}
 	span := pending.references[0]
-	if span["type"] != "reference" || span["text"] != "3.13" || span["target"] != "eq:a" || span["id"] != "r1" {
-		t.Errorf("span %v", span)
+	if span.Type != "reference" || span.Text != "3.13" || span.Target != "eq:a" || span.ID != "r1" {
+		t.Errorf("span %+v", span)
 	}
 }
 
@@ -36,12 +35,12 @@ func TestRecordMathReferenceJoinsItsPrintedText(t *testing.T) {
 func TestRecordMathReferenceInventsNothingWithoutPrintedText(t *testing.T) {
 	e := &Evidence{references: referenceDefinitions()}
 	pending := &pendingMath{}
-	e.recordMathReference(rec.Map{"reference": int64(7)}, pending)
+	requireReadingSuccess(t, e.recordMathReference(&FlowItem{Reference: int64(7)}, pending))
 	if len(pending.references) != 0 || e.referenceCnt != 0 {
 		t.Errorf("a span was invented: %v", pending.references)
 	}
-	e.recordMathReference(rec.Map{"reference": int64(7), "text": "e"}, pending)
-	if len(pending.references) != 1 || pending.references[0]["text"] != "e" {
+	requireReadingSuccess(t, e.recordMathReference(&FlowItem{Reference: int64(7), Text: "e", HasText: true}, pending))
+	if len(pending.references) != 1 || pending.references[0].Text != "e" {
 		t.Errorf("references %v", pending.references)
 	}
 }
@@ -50,35 +49,35 @@ func TestRecordMathReferenceInventsNothingWithoutPrintedText(t *testing.T) {
 // label's, and an altered number stays unlinked instead of naming a target.
 func TestMathReferenceResolvesAgainstItsLabelNumber(t *testing.T) {
 	e := &Evidence{references: referenceDefinitions(),
-		targets: []rec.Map{{"label": "eq:a", "number": "3.13", "block": "b1"}}}
-	span := rec.Map{"type": "reference", "id": "r1", "reference": int64(7), "text": "3.13", "target": "eq:a"}
-	e.mathReferences = []rec.Map{{"occurrence": "m1", "content": []any{span}}}
+		targets: []*Target{{Label: "eq:a", Number: "3.13", Block: "b1"}}}
+	span := &Span{Type: "reference", ID: "r1", Reference: int64(7), Text: "3.13", HasText: true, Target: "eq:a"}
+	e.mathReferences = []*MathReferenceEntry{{Occurrence: "m1", Content: []*Span{span}}}
 	e.resolveReferences()
-	if span["target_block"] != "b1" || len(e.diagnostics) != 0 {
-		t.Errorf("resolved %v diagnostics %v", span, e.diagnostics)
+	if span.TargetBlock != "b1" || len(e.diagnostics) != 0 {
+		t.Errorf("resolved %+v diagnostics %v", span, e.diagnostics)
 	}
 
-	altered := rec.Map{"type": "reference", "id": "r2", "reference": int64(7), "text": "3.14", "target": "eq:a"}
+	altered := &Span{Type: "reference", ID: "r2", Reference: int64(7), Text: "3.14", HasText: true, Target: "eq:a"}
 	e.diagnostics = nil
-	e.mathReferences = []rec.Map{{"occurrence": "m2", "content": []any{altered}}}
+	e.mathReferences = []*MathReferenceEntry{{Occurrence: "m2", Content: []*Span{altered}}}
 	e.resolveReferences()
-	if altered["target_block"] != nil || len(e.diagnostics) != 1 || e.diagnostics[0]["code"] != "unresolved_reference_use" {
-		t.Errorf("altered resolved %v diagnostics %v", altered, e.diagnostics)
+	if altered.HasTargetBlock || len(e.diagnostics) != 1 || e.diagnostics[0].Code != "unresolved_reference_use" {
+		t.Errorf("altered resolved %+v diagnostics %v", altered, e.diagnostics)
 	}
 }
 
 // \hyperref[label]{text} prints the author's text: it is the use of the label when it ends
 // with the label's number as a word, and other text stays unlinked.
 func TestHyperrefReferenceResolvesWhenItsTextEndsWithTheNumber(t *testing.T) {
-	references := omap.New[any, rec.Map]()
-	references.Set(int64(7), rec.Map{"target": "lem:a", "selector": `\hyperref`})
+	references := omap.New[any, *ReferenceRecord]()
+	references.Set(int64(7), &ReferenceRecord{Target: "lem:a", Selector: `\hyperref`})
 	for text, resolved := range map[string]bool{"Lemma 3.1": true, "3.1": true, "Lemma 3.1b": false, "Lemma3.1": false} {
-		e := &Evidence{references: references, targets: []rec.Map{{"label": "lem:a", "number": "3.1", "block": "b1"}}}
-		span := rec.Map{"type": "reference", "id": "r1", "reference": int64(7), "text": text, "target": "lem:a"}
-		e.mathReferences = []rec.Map{{"occurrence": "m1", "content": []any{span}}}
+		e := &Evidence{references: references, targets: []*Target{{Label: "lem:a", Number: "3.1", Block: "b1"}}}
+		span := &Span{Type: "reference", ID: "r1", Reference: int64(7), Text: text, HasText: true, Target: "lem:a"}
+		e.mathReferences = []*MathReferenceEntry{{Occurrence: "m1", Content: []*Span{span}}}
 		e.resolveReferences()
-		if (span["target_block"] == "b1") != resolved || (len(e.diagnostics) == 0) != resolved {
-			t.Errorf("%q: resolved %v diagnostics %v", text, span, e.diagnostics)
+		if (span.TargetBlock == "b1") != resolved || (len(e.diagnostics) == 0) != resolved {
+			t.Errorf("%q: resolved %+v diagnostics %v", text, span, e.diagnostics)
 		}
 	}
 }
@@ -87,11 +86,11 @@ func TestHyperrefReferenceResolvesWhenItsTextEndsWithTheNumber(t *testing.T) {
 // \stackrel{\rm Claim~\ref{c}}\le): the use still names that number.
 func TestMathReferenceReadsTheMathMinusAsTheNumbersHyphen(t *testing.T) {
 	e := &Evidence{references: referenceDefinitions(),
-		targets: []rec.Map{{"label": "eq:a", "number": "A-1.3", "block": "b1"}}}
-	span := rec.Map{"type": "reference", "id": "r1", "reference": int64(7), "text": "A−1.3", "target": "eq:a"}
-	e.mathReferences = []rec.Map{{"occurrence": "m1", "content": []any{span}}}
+		targets: []*Target{{Label: "eq:a", Number: "A-1.3", Block: "b1"}}}
+	span := &Span{Type: "reference", ID: "r1", Reference: int64(7), Text: "A−1.3", HasText: true, Target: "eq:a"}
+	e.mathReferences = []*MathReferenceEntry{{Occurrence: "m1", Content: []*Span{span}}}
 	e.resolveReferences()
-	if span["target_block"] != "b1" || len(e.diagnostics) != 0 {
-		t.Errorf("resolved %v diagnostics %v", span, e.diagnostics)
+	if span.TargetBlock != "b1" || len(e.diagnostics) != 0 {
+		t.Errorf("resolved %+v diagnostics %v", span, e.diagnostics)
 	}
 }

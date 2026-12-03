@@ -12,8 +12,6 @@ import (
 	"sync"
 	"unicode/utf8"
 	"unsafe"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // mathEnvironments and verbatimEnvironments are MathSourceText's.
@@ -57,7 +55,7 @@ func NewSourceText(text string, textMacros []string) *SourceText {
 	for _, name := range textMacros {
 		s.textMacros = append(s.textMacros, "\\"+name)
 	}
-	for index := 0; index < len(text); index++ {
+	for index := range len(text) {
 		if text[index] == '\n' {
 			s.lineStarts = append(s.lineStarts, index+1)
 		}
@@ -89,7 +87,7 @@ func Rows(body string) []string {
 	}
 	result := []string{}
 	for _, row := range rows {
-		if stripped := rec.Strip(row); stripped != "" {
+		if stripped := strings.Trim(row, " \t\n\v\f\r\x00"); stripped != "" {
 			result = append(result, stripped)
 		}
 	}
@@ -233,7 +231,9 @@ var endPatterns sync.Map
 
 func endPattern(name string) *regexp.Regexp {
 	if cached, ok := endPatterns.Load(name); ok {
-		return cached.(*regexp.Regexp)
+		if pattern, isPattern := cached.(*regexp.Regexp); isPattern {
+			return pattern
+		}
 	}
 	pattern := regexp.MustCompile(`\\(begin|end)[ \t\n\v\f\r]*\{` + regexp.QuoteMeta(name) + `\}|%[^\n]*`)
 	endPatterns.Store(name, pattern)
@@ -437,7 +437,7 @@ func indexOf(text string) textIndex {
 		return lastIndex
 	}
 	index := textIndex{data: data, length: len(text), ascii: true}
-	for position := 0; position < len(text); position++ {
+	for position := range len(text) {
 		if text[position] >= utf8.RuneSelf {
 			index.ascii = false
 			break

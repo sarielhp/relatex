@@ -106,7 +106,7 @@ func WriteCMap(mapped map[int]string, width int) string {
 		}
 		out.WriteString("endbfchar\n")
 	}
-	out.WriteString("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n")
+	out.WriteString("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n") //nolint:dupword // CMap syntax closes with "end" twice.
 	return out.String()
 }
 

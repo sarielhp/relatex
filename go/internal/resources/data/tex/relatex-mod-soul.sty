@@ -1,0 +1,27 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-soul}[2026/11/25 collector module: soul]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses soul.
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+% soul's \ul and \st (decision 134, extended by the author 2026-11-12): the words of \ul read as
+% underlined text (relatex.decoration 1), the words of \st as struck-out text (3). soul selects its
+% preamble in a setup macro (\SOUL@stsetup runs \SOUL@ulsetup first, \SOUL@hlsetup runs
+% \SOUL@stsetup first); the wrapper extends the preamble each setup leaves, which soul runs inside its
+% own group, so the mark ends with the command. \hl replaces the preamble last and stays unmarked
+% (a highlight, no decoration). Only attributes are set: boxes, leaders and the PDF are soul's.
+\AddToHook{begindocument/end}[relatex-external-soul]{%
+  \@ifundefined{SOUL@ulsetup}{}{%
+    \def\ltd@soul@decoration#1{%
+      \let\ltd@soul@preamble\SOUL@preamble
+      \def\SOUL@preamble{\ltd@soul@preamble\directlua{ltd.flow.text_underline(#1)}}}%
+    \let\ltd@SOUL@ulsetup\SOUL@ulsetup
+    \def\SOUL@ulsetup{\ltd@SOUL@ulsetup\ltd@soul@decoration{1}}%
+    \@ifundefined{SOUL@stsetup}{}{%
+      \let\ltd@SOUL@stsetup\SOUL@stsetup
+      \def\SOUL@stsetup{\ltd@SOUL@stsetup\ltd@soul@decoration{3}}}}}
+\PopDefaultHookLabel
+\endinput

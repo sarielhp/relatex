@@ -7,24 +7,73 @@
 local M = {}
 local bindings, writer, missing = {}, nil, {}
 local function trim(text) return (text:gsub('^%s+', ''):gsub('%s+$', '')) end
+-- Live font parameters (\fontdimen values): font.getfont(id).parameters keeps the TFM's initial
+-- values even after an .fd file or package adjusts \fontdimen2-4,7 (inconsolata.sty on zi4 fonts).
+local function live_parameters(id, f)
+  return (font.getparameters and font.getparameters(id)) or (f and f.parameters)
+end
+local function non_empty(value)
+  return type(value) == 'string' and value ~= '' and value or nil
+end
 local function declaration(id, style)
-  writer('diagnostic', {code = 'external_text_font', source = 'nfss-selectfont', font = id, style = style})
+  writer('font', {type = 'declared', source = 'nfss-selectfont', font = id, style = style})
   local f = font.getfont(id)
-  local filename = f and f.filename
-  if not filename or filename == '' then return end
+  if not f then return end
+  local filename = non_empty(f.filename)
+  local raw = live_parameters(id, f)
+  if not filename and not (raw and type(raw.quad) == 'number' and raw.quad > 0) then return end
   local parameters = {}
   for _, key in ipairs({'space', 'space_stretch', 'space_shrink', 'quad'}) do
-    if f.parameters and type(f.parameters[key]) == 'number' then parameters[key] = f.parameters[key] end
+    if raw and type(raw[key]) == 'number' then parameters[key] = raw[key] end
   end
-  writer('diagnostic', {code='external_text_font_source', source='luatex-font-table', font=id,
-    font_name=style.font_name, filename=filename, format=f.format, psname=f.psname,
-    size_sp=f.size, units_per_em=f.units_per_em, parameters=parameters})
+  -- A nonzero \spaceskip replaces the font's interword glue (elsart sets 0.3em plus .17em minus .12em for two columns):
+  -- the glue in force is what the word-boundary check bounds a word space by (papers2/0297). A glue of an infinite
+  -- order is no bounded space and is left out.
+  local skip = tex.spaceskip
+  if skip and (skip.width ~= 0 or skip.stretch ~= 0 or skip.shrink ~= 0) and (skip.stretch_order or 0) == 0 and (skip.shrink_order or 0) == 0 then
+    parameters.space, parameters.space_stretch, parameters.space_shrink = skip.width, skip.stretch, skip.shrink
+  end
+  writer('font', {type='source', source='luatex-font-table', font=id,
+    font_name=style.font_name, filename=filename, format=non_empty(f.format), psname=non_empty(f.psname),
+    size_sp=f.size, units_per_em=type(f.units_per_em) == 'number' and f.units_per_em or nil, parameters=parameters})
+end
+-- The font's own interword glue, when TeX set it after a bound font's glyph: the \spaceskip in force when a font is
+-- first selected need not be the glue of its later text (ragged2e's \RaggedRight fixes the space in a class, the paper's
+-- \justifying gives the font's own glue back: papers3/0523), so the word-boundary check bounds a space by the font's
+-- own glue too once TeX used it. Only a glue that is the font's own (space factor 1000) is told: a space typed where the
+-- font changes is the next font's glue (slides/0027: a bold word's space before an italic one), and a \spaceskip
+-- names no font. Once per font.
+local glues, fonts = {}, {}
+local function own_glue(parameters, n)
+  local function near(value, wanted) return type(wanted) == 'number' and math.abs(value - wanted) <= 1 end
+  return near(n.width, parameters.space) and near(n.stretch, parameters.space_stretch) and near(n.shrink, parameters.space_shrink)
+end
+function M.space_glue(id, n)
+  if not writer or not id or not bindings[id] or glues[id] then return end
+  if (n.stretch_order or 0) ~= 0 or (n.shrink_order or 0) ~= 0 then return end
+  local f = fonts[id]
+  if f == nil then
+    f = font.getfont(id) or false
+    local raw = f and live_parameters(id, f)
+    if f and (not raw or type(raw.quad) ~= 'number' or raw.quad <= 0) then f = false end
+    fonts[id] = f
+  end
+  local raw = f and live_parameters(id, f)
+  if not raw or not own_glue(raw, n) then return end
+  glues[id] = true
+  writer('font', {type='source', source='luatex-space-glue', font=id,
+    font_name=bindings[id].font_name, filename=non_empty(f.filename), format=non_empty(f.format), psname=non_empty(f.psname),
+    size_sp=f.size, units_per_em=type(f.units_per_em) == 'number' and f.units_per_em or nil,
+    parameters={space=n.width, space_stretch=n.stretch, space_shrink=n.shrink, quad=raw.quad}})
 end
 function M.start(emit)
   writer = emit
   for id, style in pairs(bindings) do declaration(id, style) end
 end
 function M.observe(encoding, family, series, shape, roman, sans, mono)
+  -- A font a probe's scratch box selects is bound, and reported, when the paper first uses it: a probe changes no record.
+  local probe = package.loaded['relatex-probe']
+  if probe and probe.active then return end
   -- \fontseries{m<newline>} reaches NFSS as "m " (trailing space); the font is the same.
   encoding, series, shape = trim(encoding), trim(series), trim(shape)
   local id = font.current()
@@ -43,12 +92,46 @@ function M.observe(encoding, family, series, shape, roman, sans, mono)
       if bindings[id][key] ~= value then fields[key] = {bindings[id][key], value} end
     end
     if next(fields) and writer then
-      writer('diagnostic', {code = 'conflicting_text_font_declaration', font = id, fields = fields})
+      writer('font', {type = 'conflict', font = id, fields = fields})
     end
     return
   end
   bindings[id] = style
   if writer then declaration(id, style) end
+end
+-- The fonts NFSS loaded before this module did (a preamble \footnotetext: pos.sty's \note, papers4/1001), whose
+-- \selectfont no hook saw: NFSS's own record binds each, the font identifier \ENC/family/series/shape/size that
+-- its \font defined. An id two shapes name (a substitution's \let) stays unbound, as does one already bound.
+function M.observe_loaded(roman, sans, mono)
+  local found = {}
+  for _, name in ipairs(tex.hashtokens()) do
+    local encoding, family, series, shape = name:match('^([^/]+)/([^/]+)/([^/]*)/([^/]+)/[%d%.]+$')
+    local t = encoding and token.create(name)
+    if t and t.cmdname == 'set_font' and not bindings[t.mode] then
+      local key = table.concat({encoding, family, series, shape}, '/')
+      local seen = found[t.mode]
+      if seen == nil then
+        found[t.mode] = {key = key, encoding = encoding, family = family, series = trim(series), shape = shape}
+      elseif seen and seen.key ~= key then
+        found[t.mode] = false
+      end
+    end
+  end
+  local ids = {}
+  for id in pairs(found) do ids[#ids + 1] = id end
+  table.sort(ids)
+  for _, id in ipairs(ids) do
+    local shape = found[id]
+    local f = shape and font.getfont(id)
+    local name = f and (f.fullname or f.psname or f.name)
+    if name and f.size and f.size > 0 then
+      local generic = shape.family == mono and 'monospace' or shape.family == sans and 'sans-serif'
+        or shape.family == roman and 'serif' or 'unknown'
+      bindings[id] = {source = 'nfss-font-id', font_id = id, font_name = name, size_sp = f.size, encoding = shape.encoding,
+        family = shape.family, series = shape.series, shape = shape.shape, generic = generic}
+      if writer then declaration(id, bindings[id]) end
+    end
+  end
 end
 -- A direct TeX font is reported again in each flow owner that prints it (a section heading set in
 -- the \uno of an earlier abstract heading), so the reader can bind every such owner.
@@ -57,7 +140,7 @@ function M.identity(n)
   if bindings[n.font] then return n.font end
   if not missing[n.font] then
     local f = font.getfont(n.font)
-    writer('diagnostic', {code = 'unobserved_text_font', font = n.font, first_char = n.char,
+    writer('font', {type = 'unobserved', font = n.font, first_char = n.char,
       first_text = require('relatex-glyphs').character(n),
       font_name = f and (f.fullname or f.psname or f.name), size_sp = f and f.size})
     missing[n.font] = true

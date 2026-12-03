@@ -3,26 +3,21 @@ package reading
 import (
 	"slices"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
-func floatContext(entity, seq int64) rec.Map {
-	return rec.Map{"kind": "diagnostic", "code": "float_context", "entity": entity, "seq": seq}
+func floatContext() map[string]any {
+	return map[string]any{"kind": "float", "type": "context", "entity": int64(1), "seq": int64(10)}
 }
 
 // An algorithm float: its caption context (entity 2) prints "Algorithm 1", its lines (entity 1)
 // open with their numbers.
 func algorithmEvidence() *Evidence {
-	return &Evidence{
-		blocks: []rec.Map{
-			textBlock("cap", "paragraph", int64(2), "Algorithm 1: Reduction"),
-			textBlock("l1", "paragraph", int64(1), "1 if small then"),
-			textBlock("l2", "paragraph", int64(1), "2 compute by brute force"),
-			textBlock("l12", "paragraph", int64(1), "12: end while"),
-		},
-		records: []rec.Map{floatContext(1, 10), captionContext(2, 1, 11)},
-	}
+	return testEvidence([]map[string]any{floatContext(), captionContext(2, 1, 11)}, []*Block{
+		textBlock("cap", "paragraph", int64(2), "Algorithm 1: Reduction"),
+		textBlock("l1", "paragraph", int64(1), "1 if small then"),
+		textBlock("l2", "paragraph", int64(1), "2 compute by brute force"),
+		textBlock("l12", "paragraph", int64(1), "12: end while"),
+	})
 }
 
 func TestAlgorithmLineLabelNamesItsLine(t *testing.T) {
@@ -37,9 +32,9 @@ func TestAlgorithmLineLabelNamesItsLine(t *testing.T) {
 		"no line prints the number":         {"7", []string{"cap"}},
 	}
 	for name, test := range cases {
-		label := rec.Map{"name": "step", "number": test.number, "counter": "algocf", "entity": int64(1),
-			"target_entity": int64(2), "seq": int64(20)}
-		if got := blockIDs(e.targetBlocks(label)); !slices.Equal(got, test.want) {
+		label := &LabelRecord{Name: "step", Number: test.number, Counter: "algocf", Entity: int64(1),
+			TargetEntity: int64(2), Seq: int64(20)}
+		if got := blockIDs(testTargetBlocks(t, e, label)); !slices.Equal(got, test.want) {
 			t.Errorf("%s: blocks %v, want %v", name, got, test.want)
 		}
 	}
@@ -47,22 +42,20 @@ func TestAlgorithmLineLabelNamesItsLine(t *testing.T) {
 
 // A \label after the subtables records the last subcaption; the float's own caption prints its number.
 func TestFloatLabelAfterSubcaptionsNamesTheFloatCaption(t *testing.T) {
-	e := &Evidence{
-		blocks: []rec.Map{
-			textBlock("main", "paragraph", int64(2), "Table III: Matching results"),
-			textBlock("a", "paragraph", int64(3), "(a) Trigram"),
-			textBlock("c", "paragraph", int64(4), "(c) Unigrams"),
-		},
-		records: []rec.Map{floatContext(1, 10), captionContext(2, 1, 11), captionContext(3, 1, 12), captionContext(4, 1, 13)},
-	}
-	label := rec.Map{"name": "table:ngram", "number": "III", "counter": "table", "entity": int64(1),
-		"target_entity": int64(4), "seq": int64(20)}
-	if got := blockIDs(e.targetBlocks(label)); !slices.Equal(got, []string{"main"}) {
+	recs := []map[string]any{floatContext(), captionContext(2, 1, 11), captionContext(3, 1, 12), captionContext(4, 1, 13)}
+	e := testEvidence(recs, []*Block{
+		textBlock("main", "paragraph", int64(2), "Table III: Matching results"),
+		textBlock("a", "paragraph", int64(3), "(a) Trigram"),
+		textBlock("c", "paragraph", int64(4), "(c) Unigrams"),
+	})
+	label := &LabelRecord{Name: "table:ngram", Number: "III", Counter: "table", Entity: int64(1),
+		TargetEntity: int64(4), Seq: int64(20)}
+	if got := blockIDs(testTargetBlocks(t, e, label)); !slices.Equal(got, []string{"main"}) {
 		t.Errorf("blocks %v, want the float caption", got)
 	}
 	// A label outside any observed float keeps its recorded target.
-	e.records = e.records[1:]
-	if got := blockIDs(e.targetBlocks(label)); !slices.Equal(got, []string{"c"}) {
+	e.input = testInput(recs[1:])
+	if got := blockIDs(testTargetBlocks(t, e, label)); !slices.Equal(got, []string{"c"}) {
 		t.Errorf("blocks %v, want the recorded caption", got)
 	}
 }
@@ -70,16 +63,13 @@ func TestFloatLabelAfterSubcaptionsNamesTheFloatCaption(t *testing.T) {
 // subfig sets a \subfloat's picture, and the \label in it, before its subcaption: the label
 // records the previous subcaption and names the block opening with its own mark.
 func TestSubfloatLabelBeforeItsCaptionNamesItsMark(t *testing.T) {
-	e := &Evidence{
-		blocks: []rec.Map{
-			textBlock("a", "paragraph", int64(2), "(a) DR"),
-			textBlock("b", "paragraph", int64(3), "(b) LI"),
-		},
-		records: []rec.Map{floatContext(1, 10), captionContext(2, 1, 11), captionContext(3, 1, 13)},
-	}
-	label := rec.Map{"name": "diagram-b", "number": "1b", "counter": "subfigure", "entity": int64(1),
-		"target_entity": int64(2), "seq": int64(12)}
-	if got := blockIDs(e.targetBlocks(label)); !slices.Equal(got, []string{"b"}) {
+	e := testEvidence([]map[string]any{floatContext(), captionContext(2, 1, 11), captionContext(3, 1, 13)}, []*Block{
+		textBlock("a", "paragraph", int64(2), "(a) DR"),
+		textBlock("b", "paragraph", int64(3), "(b) LI"),
+	})
+	label := &LabelRecord{Name: "diagram-b", Number: "1b", Counter: "subfigure", Entity: int64(1),
+		TargetEntity: int64(2), Seq: int64(12)}
+	if got := blockIDs(testTargetBlocks(t, e, label)); !slices.Equal(got, []string{"b"}) {
 		t.Errorf("blocks %v, want the block printing (b)", got)
 	}
 }
@@ -87,20 +77,90 @@ func TestSubfloatLabelBeforeItsCaptionNamesItsMark(t *testing.T) {
 // A longtable's \label records the previous float's caption as its target; its own caption row
 // carries the label's anchor, and the block holding that cell prints the number.
 func TestLongtableLabelNamesItsCaptionRow(t *testing.T) {
-	cell := rec.Map{"type": "text", "text": "Table 6: All features"}
-	grid := rec.Map{"id": "grid", "type": "paragraph", "entity": int64(5), "content": []any{cell}}
-	e := &Evidence{
-		blocks:  []rec.Map{textBlock("prev", "paragraph", int64(4), "Table 5: Pareto front"), grid},
-		origins: map[uintptr]rec.Map{rec.Identity(cell): {"cell": int64(9)}},
-		records: []rec.Map{
-			captionContext(4, 3, 10),
-			{"kind": "diagnostic", "code": "rich_table_caption", "source": "native-array-cells", "anchor": "table.6",
-				"cell": int64(9), "seq": int64(30)},
-		},
+	cell := &Span{Type: "text", Text: "Table 6: All features", HasText: true}
+	grid := &Block{ID: "grid", Type: "paragraph", Entity: int64(5), Content: []*Span{cell}}
+	e := testEvidence([]map[string]any{
+		captionContext(4, 3, 10),
+		{"kind": "rich_table", "type": "caption", "source": "native-array-cells", "anchor": "table.6",
+			"cell": int64(9), "seq": int64(30)},
+	}, []*Block{textBlock("prev", "paragraph", int64(4), "Table 5: Pareto front"), grid})
+	e.origins[cell] = &SpanOrigin{Cell: int64(9), HasCell: true}
+	label := &LabelRecord{Name: "tab:feature_list", Number: "6", Counter: "table", Anchor: "table.6", Entity: int64(5),
+		TargetEntity: int64(4), Seq: int64(31)}
+	if got := blockIDs(testTargetBlocks(t, e, label)); !slices.Equal(got, []string{"grid"}) {
+		t.Errorf("blocks %v, want the caption row's block", got)
 	}
-	label := rec.Map{"name": "tab:feature_list", "number": "6", "counter": "table", "anchor": "table.6", "entity": int64(5),
-		"target_entity": int64(4), "seq": int64(31)}
-	if got := blockIDs(e.targetBlocks(label)); !slices.Equal(got, []string{"grid"}) {
+}
+
+// subfig's \subfloat[] sets an empty subcaption: only the mark "(a)" prints under each picture,
+// and the pictures share blocks (papers6/1147: "(a)" alone, "(b)" and "(c)" side by side). A
+// subfigure label names the one block holding its own mark as a text of its own.
+func TestEmptySubfloatLabelNamesTheBlockHoldingItsMark(t *testing.T) {
+	picture := &Span{Type: "image"}
+	block := func(id string, spans ...*Span) *Block {
+		return &Block{ID: id, Type: "paragraph", Entity: int64(4), Content: spans}
+	}
+	text := func(value string) *Span { return &Span{Type: "text", Text: value, HasText: true} }
+	e := testEvidence(nil, []*Block{
+		block("a", picture, text(" (a)")),
+		block("bc", text(" "), picture, text(" (b)"), text(" "), picture, text(" (c)")),
+		block("d", picture, text(" (d) a picture")),
+	})
+	cases := map[string][]string{"1a": {"a"}, "1b": {"bc"}, "1c": {"bc"}, "1d": {}, "1e": {}, "1": {}}
+	for number, want := range cases {
+		label := &LabelRecord{Name: "fig:" + number, Number: number, Counter: "subfigure", Entity: int64(4)}
+		if got := blockIDs(e.ownSubfigureBlocks(label)); !slices.Equal(got, want) {
+			t.Errorf("%s: blocks %v, want %v", number, got, want)
+		}
+	}
+	label := &LabelRecord{Name: "fig:x", Number: "1a", Counter: "figure", Entity: int64(4)}
+	if got := e.ownSubfigureBlocks(label); len(got) != 0 {
+		t.Errorf("a figure label is no subfigure's: %v", blockIDs(got))
+	}
+}
+
+// One float with two minipages of subfloats holds two blocks opening with "(a)" and two with "(b)" (papers2/0520): the
+// label of the second row's (b), set in its body before its subcaption, names the next caption of the float, not the
+// first row's (b).
+func TestSubfloatLabelInASecondRowNamesItsOwnMark(t *testing.T) {
+	e := testEvidence([]map[string]any{floatContext(), figureCaption(2, 11), figureCaption(3, 13), figureCaption(4, 21), figureCaption(5, 23)}, []*Block{
+		textBlock("a1", "paragraph", int64(2), "(a)"),
+		textBlock("b1", "paragraph", int64(3), "(b)"),
+		textBlock("a2", "paragraph", int64(4), "(a)"),
+		textBlock("b2", "paragraph", int64(5), "(b)"),
+	})
+	for _, test := range []struct {
+		target, seq int64
+		want        string
+	}{{2, 12, "b1"}, {4, 22, "b2"}} {
+		label := &LabelRecord{Name: "pru", Number: "2b", Counter: "subfigure", Entity: int64(1),
+			TargetEntity: test.target, Seq: test.seq}
+		if got := blockIDs(testTargetBlocks(t, e, label)); !slices.Equal(got, []string{test.want}) {
+			t.Errorf("label at %d: blocks %v, want %s", test.seq, got, test.want)
+		}
+	}
+}
+
+func figureCaption(entity, seq int64) map[string]any {
+	record := captionContext(entity, 1, seq)
+	record["category"] = "figure"
+	return record
+}
+
+// aastex's \tablecaption{… \label{…}} writes the label before the longtable records its caption row (papers5/1210): the first
+// row with the label's anchor after it is the label's own, where none precedes it.
+func TestLongtableLabelInsideItsCaptionNamesTheCaptionRowAfterIt(t *testing.T) {
+	cell := &Span{Type: "text", Text: "Table 2: Spectral lines", HasText: true}
+	grid := &Block{ID: "grid", Type: "paragraph", Entity: int64(5), Content: []*Span{cell}}
+	e := testEvidence([]map[string]any{
+		captionContext(4, 3, 40),
+		{"kind": "rich_table", "type": "caption", "source": "native-array-cells", "anchor": "table.2",
+			"cell": int64(9), "seq": int64(30)},
+	}, []*Block{textBlock("next", "paragraph", int64(4), "Table 3: Source intensities"), grid})
+	e.origins[cell] = &SpanOrigin{Cell: int64(9), HasCell: true}
+	label := &LabelRecord{Name: "t:detections", Number: "2", Counter: "table", Anchor: "table.2", Entity: int64(5),
+		TargetEntity: int64(0), Seq: int64(29)}
+	if got := blockIDs(testTargetBlocks(t, e, label)); !slices.Equal(got, []string{"grid"}) {
 		t.Errorf("blocks %v, want the caption row's block", got)
 	}
 }

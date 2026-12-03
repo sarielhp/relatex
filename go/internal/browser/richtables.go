@@ -3,250 +3,279 @@ package browser
 import (
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/contrast"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paintmodel"
 	"github.com/sarielhp/relatex/internal/rubynum"
-	"github.com/sarielhp/relatex/internal/tablelayout"
 	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
-func sortStrings(values []string) { sort.Strings(values) }
-
-// shrunkCells are the cells the browser set shorter than their native height in this check.
-var shrunkCells []any
-
-// richCheck is one PaperRichTableBrowser table check.
-type richCheck struct {
-	table  string
-	layout *tablelayout.Layout
-	color  string
+type shrunkCell struct {
+	table           string
+	native, browser float64
 }
 
-func (r *richCheck) validate(table, span rec.Map, name string) {
-	r.table = rec.ToS(span["id"])
-	r.layout = tablelayout.NewLayout(tablelayout.NewTable(rec.FetchMap(span, "grid"), nil))
+type richCheck struct {
+	root    string
+	anchors map[[2]int]string
+	shrunk  *[]shrunkCell
+	table   string
+	records *tablemodel.TableRecords
+	layout  *tablemodel.Layout
+	color   string
+}
+
+func (r *richCheck) validate(table tableObservation, span tableSpan, name string) {
+	r.table = toS(span.id)
+	r.layout, r.records = readDisplayedLayout(r.root, span.grid.object())
 	expected := []string{"data-grid-meta", "data-kind", "data-schema", "id", "style"}
-	if tablelayout.Presentational(rec.FetchMap(span, "grid"), nil) {
+	if tablemodel.PresentationalRecord(r.root, span.grid.object(), nil) {
 		expected = append(expected, "role")
 	}
 	if name != "" {
 		expected = append(expected, "aria-labelledby")
 	}
-	sortStrings(expected)
-	if !rec.Equal([]any{table["id"], table["kind"], table["schema"], table["attributes"], table["name"], table["visible"]},
-		[]any{rec.Fetch(span, "id"), "table_grid", tablemodel.Version, strings2any(expected), nameValue(name), true}) {
-		rec.Fail("Browser changed rich table markup")
+	slices.Sort(expected)
+	if !equalValues([]any{table.id.raw, table.kind.raw, table.schema.raw, table.attributes.raw, table.name.raw, table.visible.raw},
+		[]any{span.id, "table_grid", tablemodel.Version, canonjson.Strings(expected), nameValue(name), true}) {
+		fail("Browser changed rich table markup")
 	}
-	shape := []any{rec.Map{"tag": "COLGROUP", "attributes": []any{}}, rec.Map{"tag": "TBODY", "attributes": []any{}}}
-	if !rec.Equal(rec.Fetch(table, "shape"), shape) {
-		rec.Fail("Browser changed rich table structure")
-	}
-	richMeasure(table, "width", pixels(rubynum.Sum(r.layout.ColumnWidths)), tolerance)
-	r.verifyColumns(rec.FetchList(table, "columns"))
-	rows := rec.FetchList(table, "rows")
-	display := r.layout.DisplayRows()
-	if len(rows) != len(display) {
-		rec.Fail("Browser changed rich table row count")
-	}
+	shape := []any{map[string]any{"tag": "COLGROUP", "attributes": []any{}}, map[string]any{"tag": "TBODY", "attributes": []any{}}}
+	expectEqual(table.shape.required(), shape, "Browser changed rich table structure")
+	richMeasure(table.width, pixels(rubynum.Sum(r.layout.ColumnWidths)), tolerance)
+	r.verifyColumns(table.columns.list())
+	rows := table.rows.list()
+	display := must(r.layout.DisplayRows())
+	rejectIf(len(rows) != len(display), "Browser changed rich table row count")
 	for index, value := range rows {
-		r.verifyRow(rec.AsMap(value), display[index])
+		r.verifyRow(readRow(value), display[index])
 	}
 }
 
-func (r *richCheck) verifyRow(row rec.Map, entry tablelayout.DisplayRow) {
-	rich := rec.Map{"row": int64(entry.Row), "page": entry.Page, "occurrence": int64(entry.Occurrence), "role": entry.Role}
-	if !rec.Equal(row["rich_row"], rich) {
-		rec.Fail("Browser changed logical/physical table row ownership")
-	}
+func (r *richCheck) verifyRow(row rowObservation, entry tablemodel.DisplayRow) {
+	rich := map[string]any{"row": int64(entry.Row), "page": entry.Page, "occurrence": int64(entry.Occurrence), "role": entry.Role}
+	expectEqual(row.richRow.raw, rich, "Browser changed logical/physical table row ownership")
 	expected := []string{"data-occurrence", "data-page", "data-role", "data-row", "style"}
-	headers, _ := r.layout.Model.Data["header_rows"].([]any)
+	headers, _ := r.records.Grid["header_rows"].([]any)
 	for _, header := range headers {
-		if rec.Equal(header, int64(entry.Row)) {
+		if equalValues(header, int64(entry.Row)) {
 			expected = append(expected, "data-header-row")
 			break
 		}
 	}
-	sortStrings(expected)
+	slices.Sort(expected)
 	shape := make([]any, len(entry.Cells))
 	for index, cell := range entry.Cells {
-		shape[index], _ = cellMarkup(r.layout.HeaderCell(cell), richCellMarkup(cell))
+		shape[index], _ = cellMarkup(r.layout.HeaderCell(cell), richCellMarkup(r.records.CellRecord(cell.ID)))
 	}
-	if !rec.Equal(rec.Fetch(row, "attributes"), strings2any(expected)) || !rec.Equal(rec.Fetch(row, "shape"), shape) {
-		rec.Fail("Browser changed rich table row markup")
-	}
-	cells := rec.FetchList(row, "cells")
-	if len(cells) != len(entry.Cells) {
-		rec.Fail("Browser changed rich table cell count")
-	}
+	rejectIf(!equalValues(row.attributes.required(), canonjson.Strings(expected)) || !equalValues(row.shape.required(), shape), "Browser changed rich table row markup")
+	cells := row.cells.list()
+	rejectIf(len(cells) != len(entry.Cells), "Browser changed rich table cell count")
 	for index, cell := range cells {
-		r.verifyCell(rec.AsMap(cell), entry.Cells[index])
+		r.verifyCell(readCell(cell), entry.Cells[index], entry.Occurrence)
 	}
 }
 
-// richMeasure is PaperRichTableBrowser#measure!.
-func richMeasure(element rec.Map, key string, expected, allowed float64) {
-	observed := number(rec.Fetch(element, key))
+func richMeasure(size field, expected, allowed float64) {
+	observed := number(size.required())
 	if math.Abs(observed-expected) <= allowed {
 		return
 	}
-	rec.Fail("Browser changed rich table %s (%s px for %s)", key, rounded(rec.Fetch(element, key)), rec.ToS(rec.Round(expected, 4)))
+	fail("Browser changed rich table %s (%s px for %s)", size.name, rounded(size.required()), toS(roundFloat(expected, 4)))
 }
 
 // rounded is value.round(4).to_s: an Integer stays itself.
 func rounded(value any) string {
 	if number, ok := value.(int64); ok {
-		return rec.ToS(number)
+		return toS(number)
 	}
-	return rec.ToS(rec.Round(number(value), 4))
+	return toS(roundFloat(number(value), 4))
 }
 
 func (r *richCheck) verifyColumns(columns []any) {
-	if len(columns) != len(r.layout.ColumnWidths) {
-		rec.Fail("Browser changed rich table columns")
-	}
+	rejectIf(len(columns) != len(r.layout.ColumnWidths), "Browser changed rich table columns")
 	for index, value := range columns {
-		observed, width := rec.AsMap(value), r.layout.ColumnWidths[index]
-		if !rec.Equal(rec.Fetch(observed, "width_sp"), width) {
-			rec.Fail("Browser changed declared column width")
-		}
-		richMeasure(observed, "width", pixels(width), tolerance)
+		column, width := asMap(value), r.layout.ColumnWidths[index]
+		expectEqual(fetch(column, "width_sp"), width, "Browser changed declared column width")
+		richMeasure(readField(column, "width"), pixels(width), tolerance)
 	}
 }
 
-func (r *richCheck) verifyCell(observed, cell rec.Map) {
-	scope := r.layout.CellScope(cell)
-	tag, attributes := cellMarkup(scope != "", formulaNamed(scope != "", cell, richCellMarkup(cell)))
-	if !rec.Equal([]any{observed["tag"], observed["attributes"], observed["visible"]}, []any{tag, attributes, true}) ||
-		scope != "" && observed["scope"] != scope {
-		rec.Fail("Browser changed rich table cell markup: %v %v visible=%v, expected %s %v scope %q (%v)", observed["tag"], observed["attributes"], observed["visible"], tag, attributes, scope, observed["scope"])
+func (r *richCheck) verifyCell(observed cellObservation, placed *tablemodel.Cell, occurrence int) {
+	cell := r.records.CellRecord(placed.ID)
+	scope := r.layout.CellScope(placed)
+	anchor := ""
+	if occurrence == 0 {
+		anchor = r.anchors[[2]int{int(placed.Row), int(placed.Column)}]
 	}
-	rich := rec.FetchMap(observed, "rich")
-	if !rec.Equal(rec.Fetch(rich, "metadata"), r.layout.BrowserCell(cell)) ||
-		!rec.Equal([]any{rich["rowspan"], rich["colspan"]}, []any{cell["rowspan"], cell["colspan"]}) {
-		rec.Fail("Browser changed rich cell span/identity")
+	tag, attributes := cellMarkup(scope != "", checkCellAnchor(observed, anchor, richCellMarkup(cell)))
+	if !equalValues([]any{observed.tag.raw, observed.attributes.raw, observed.visible.raw}, []any{tag, attributes, true}) ||
+		scope != "" && observed.scope.raw != scope {
+		fail("Browser changed rich table cell markup: %v %v visible=%v, expected %s %v scope %q (%v)", observed.tag.raw, observed.attributes.raw, observed.visible.raw, tag, attributes, scope, observed.scope.raw)
 	}
-	horizontal, ok := alignments[rec.ToS(rec.FetchOr(cell, "alignment", "l"))]
+	rich := readCellStyle(observed.rich.required())
+	if !equalValues(rich.metadata.required(), r.records.BrowserCellRecord(placed)) ||
+		!equalValues([]any{rich.rowspan.raw, rich.colspan.raw}, []any{cell["rowspan"], cell["colspan"]}) {
+		fail("Browser changed rich cell span/identity")
+	}
+	horizontal, ok := alignments[toS(fetchOr(cell, "alignment", "l"))]
 	if !ok {
-		panic(rec.Failure{Message: "key not found: " + rec.Inspect(rec.FetchOr(cell, "alignment", "l")), Lookup: true})
+		lookupFail("key not found: " + inspectValue(fetchOr(cell, "alignment", "l")))
 	}
 	wrapping := "nowrap"
-	if truthy(rec.FetchOr(cell, "wrap", true)) {
+	if truthy(fetchOr(cell, "wrap", true)) {
 		wrapping = "normal"
 	}
-	if !rec.Equal([]any{rich["alignment"], rich["vertical_align"], rich["wrapping"]},
-		[]any{horizontal, rec.FetchOr(cell, "vertical_align", "top"), wrapping}) {
-		rec.Fail("Browser changed rich cell alignment/wrapping")
+	if !equalValues([]any{rich.alignment.raw, rich.verticalAlign.raw, rich.wrapping.raw},
+		[]any{horizontal, fetchOr(cell, "vertical_align", "top"), wrapping}) {
+		fail("Browser changed rich cell alignment/wrapping")
 	}
-	if background := cellBackground(cell); !rec.Equal(rich["background"], background) {
-		rec.Fail("Browser changed rich cell fill: %v, expected %v", rich["background"], background)
+	if background := cellBackground(cell); !equalValues(rich.background.raw, background) {
+		fail("Browser changed rich cell fill: %v, expected %v", rich.background.raw, background)
 	}
-	for _, key := range []string{"padding_left", "padding_right"} {
-		richMeasure(rich, key, pixels(rec.FetchOr(cell, "padding_sp", int64(0))), tolerance)
+	for _, key := range []field{rich.paddingLeft, rich.paddingRight} {
+		richMeasure(key, pixels(fetchOr(cell, "padding_sp", int64(0))), tolerance)
 	}
-	rect := r.layout.CellRect(cell)
-	richMeasure(observed, "width", pixels(number(rect[2])-number(rect[0])), tolerance)
+	rect := r.layout.CellRect(placed)
+	richMeasure(observed.width, pixels(number(rect.Right)-number(rect.Left)), tolerance)
 	// A browser that sets a row shorter than the native one (its own font metrics) does not
 	// stop the export: the loss is reported in the verification instead.
-	if native := pixels(number(rect[3]) - number(rect[1])); number(rec.Fetch(observed, "height"))+tolerance < native {
-		shrunkCells = append(shrunkCells, rec.Map{"table": r.table, "native_px": rec.Round(native, 4),
-			"browser_px": rec.Round(number(rec.Fetch(observed, "height")), 4)})
+	if native := pixels(number(rect.Bottom) - number(rect.Top)); number(observed.height.required())+tolerance < native {
+		*r.shrunk = append(*r.shrunk, shrunkCell{r.table, roundFloat(native, 4), roundFloat(number(observed.height.required()), 4)})
 	}
-	rules := r.layout.RulesFor(cell)
-	observedRules := rec.FetchList(rich, "rules")
-	if len(observedRules) != len(rules) {
-		rec.Fail("Browser changed rich cell border count")
-	}
+	rules := r.layout.RulesFor(placed)
+	observedRules := rich.rules.list()
+	rejectIf(len(observedRules) != len(rules), "Browser changed rich cell border count")
 	for index, rule := range observedRules {
-		r.verifyRule(rec.AsMap(rule), rules[index], observed)
+		r.verifyRule(readRule(rule), rules[index], observed)
 	}
 }
 
 // cellMarkup is a table cell's element and attributes: a header cell (decisions 088, 131) is a
 // TH with scope, any other a TD.
-func cellMarkup(header bool, attributes []any) (string, []any) {
+func cellMarkup(header bool, attributes []string) (string, []any) {
 	if !header {
-		return "TD", attributes
+		return "TD", canonjson.Strings(attributes)
 	}
-	names := make([]string, 0, len(attributes)+1)
-	for _, name := range attributes {
-		names = append(names, rec.ToS(name))
-	}
-	names = append(names, "scope")
-	sortStrings(names)
-	return "TH", strings2any(names)
+	names := append(slices.Clone(attributes), "scope")
+	slices.Sort(names)
+	return "TH", canonjson.Strings(names)
 }
 
-// formulaNamed adds the aria-label a header cell of formulas alone carries (decision 095, amendment 2).
-func formulaNamed(header bool, cell rec.Map, attributes []any) []any {
-	if !header || !tablelayout.FormulaCell(cell) {
-		return attributes
+// ruleImages are the background images a styled rule paints with (html.ruleImage): a solid rule has
+// none and paints its colour.
+var ruleImages = map[string]string{"dashed": "repeating-linear-gradient(", "dotted": "repeating-linear-gradient(", "double": "linear-gradient("}
+
+// ruleFill is the background colour a rule paints with: its own recorded ink for a solid rule that has one (rule_paint,
+// carried into the grid), else the table's text colour; none for a styled one (its gradient paints).
+func (r *richCheck) ruleFill(look tablemodel.RuleLook) string {
+	if look.Style != "" {
+		return "rgba(0, 0, 0, 0)"
 	}
-	names := []string{"aria-label"}
-	for _, name := range attributes {
-		names = append(names, rec.ToS(name))
+	if ink := look.Color; ink != "" {
+		return must(paintmodel.CSSRGB(ink))
 	}
-	sortStrings(names)
-	return strings2any(names)
+	return r.color
 }
 
-var ruleFields = []string{"metadata", "hidden", "visible", "position", "background", "text", "children"}
+// verifyRuleImage: the rule paints in its style, the gradient of its dashes or of the two lines of a
+// double rule, and a solid rule paints no image.
+func verifyRuleImage(image, style string) {
+	prefix, styled := ruleImages[style]
+	switch {
+	case style != "" && !styled:
+		fail("Rich table rule has the unknown style %s", style)
+	case styled && !strings.HasPrefix(image, prefix):
+		fail("Browser changed rich table rule style (%s paints %s)", style, image)
+	case !styled && image != "none":
+		fail("Browser painted a solid rich table rule with an image (%s)", image)
+	}
+}
 
-func (r *richCheck) verifyRule(observed, native, cell rec.Map) {
-	expected := []any{native, "true", true, "absolute", r.color, "", int64(0)}
+func (r *richCheck) verifyRule(observed ruleObservation, native tablemodel.RuleSegment, cell cellObservation) {
+	image := "none"
+	if observed.image.present {
+		image = toS(observed.image.raw)
+	}
+	verifyRuleImage(image, native.Look.Style)
+	expected := []any{native.BrowserRecord(), "true", true, "absolute", r.ruleFill(native.Look), "", int64(0)}
 	differing := []string{}
-	for index, field := range ruleFields {
-		if !rec.Equal(observed[field], expected[index]) {
-			differing = append(differing, fmt.Sprintf("%s %v, expected %v", field, observed[field], expected[index]))
+	for index, field := range []field{observed.metadata, observed.hidden, observed.visible, observed.position, observed.background, observed.text, observed.children} {
+		if !equalValues(field.raw, expected[index]) {
+			differing = append(differing, fmt.Sprintf("%s %v, expected %v", field.name, field.raw, expected[index]))
 		}
 	}
 	if len(differing) > 0 {
-		rec.Fail("Browser changed rich table rule paint/identity (%s)", strings.Join(differing, ", "))
+		fail("Browser changed rich table rule paint/identity (%s)", strings.Join(differing, ", "))
 	}
-	width, height := number(rec.Fetch(cell, "width")), number(rec.Fetch(cell, "height"))
-	thickness, offset := pixels(rec.Fetch(native, "thickness_sp")), pixels(rec.Fetch(native, "offset_sp"))
-	start, end := number(rec.Fetch(native, "start")), number(rec.Fetch(native, "end"))
+	width, height := number(cell.width.required()), number(cell.height.required())
+	thickness, offset := pixels(native.ThicknessSP), pixels(native.OffsetSP)
+	start, end := number(native.Start), number(native.End)
 	var box [4]float64
-	if rec.Fetch(native, "axis") == "horizontal" {
+	if native.Axis == "horizontal" {
 		edge := height
-		if rec.Fetch(native, "side") == "top" {
+		if native.Side == "top" {
 			edge = 0
 		}
 		box = [4]float64{width * start, edge + offset - float64(thickness/2), width * (end - start), thickness}
 	} else {
 		edge := width
-		if rec.Fetch(native, "side") == "left" {
+		if native.Side == "left" {
 			edge = 0
 		}
 		box = [4]float64{edge + offset - float64(thickness/2), height * start, thickness, height * (end - start)}
 	}
 	// A rule is placed from its cell's edge: two boxes, each snapped to a layout unit.
-	for index, key := range []string{"left", "top", "width", "height"} {
-		richMeasure(observed, key, box[index], 2*tolerance)
+	for index, key := range []field{observed.left, observed.top, observed.width, observed.height} {
+		richMeasure(key, box[index], 2*tolerance)
 	}
 }
 
 // richCellMarkup are a rich cell's attributes: a cell with a colortbl fill of its own is marked
 // as a fill box (data-fill-box), which each theme paints.
-func richCellMarkup(cell rec.Map) []any {
+func richCellMarkup(cell map[string]any) []string {
 	if contrast.CellFill(cell) == "" {
-		return richCellAttributes
+		return slices.Clone(richCellAttributes)
 	}
-	names := []string{"data-fill-box"}
-	for _, name := range richCellAttributes {
-		names = append(names, rec.ToS(name))
-	}
-	sortStrings(names)
-	return strings2any(names)
+	names := append(slices.Clone(richCellAttributes), "data-fill-box")
+	slices.Sort(names)
+	return names
 }
 
 // cellBackground is the background the light theme paints a rich cell with: its colortbl fill,
 // the PDF's paint, or none.
-func cellBackground(cell rec.Map) string {
+func cellBackground(cell map[string]any) string {
 	if fill := contrast.CellFill(cell); fill != "" {
 		return cssRGB(fill)
 	}
 	return "rgba(0, 0, 0, 0)"
+}
+
+// The cell destination must be on the canonical occurrence of the cell whose
+// logical ID it names. Merely finding the ID somewhere on the page is insufficient.
+func tableCellAnchors(grid, nodes map[string]any) map[[2]int]string {
+	anchors := map[[2]int]string{}
+	for _, value := range asList(grid["cells"]) {
+		cell := asMap(value)
+		id, _ := cell["id"].(string)
+		node, _ := nodes[id].(map[string]any)
+		if node["type"] == "table_cell" {
+			anchors[[2]int{int(number(cell["row"])), int(number(cell["column"]))}] = id
+		}
+	}
+	return anchors
+}
+
+func checkCellAnchor(cell cellObservation, expected string, attributes []string) []string {
+	if expected == "" {
+		rejectIf(cell.id.present, "Unexpected table cell destination")
+		return attributes
+	}
+	expectEqual(cell.id.raw, expected, "Browser changed table cell destination")
+	names := append(slices.Clone(attributes), "id")
+	slices.Sort(names)
+	return names
 }

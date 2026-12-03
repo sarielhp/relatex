@@ -2,19 +2,16 @@ package typstsource
 
 import (
 	"math"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/figures"
+	"github.com/sarielhp/relatex/internal/fold"
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/inline"
-	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Inline content of the source-faithful writer (TypstSourceInline): styled text,
@@ -27,8 +24,8 @@ const (
 )
 
 type textStyle struct {
-	bold, italic, mono, caps, underline, strike bool
-	lang                                        string // a BCP 47 tag other than the document's (decision 080)
+	bold, italic, mono, caps, underline, strike, super bool
+	lang                                               string // a BCP 47 tag other than the document's (decision 080)
 }
 
 // run is one inline run: text with its style and link, or raw markup.
@@ -36,7 +33,7 @@ type run struct {
 	raw   bool
 	text  string
 	style textStyle
-	link  any
+	link  string
 }
 
 var (
@@ -49,34 +46,50 @@ var (
 )
 
 // inline is TypstSourceInline#inline: spans as markup. skip drops the first characters (see
-// marked); upright drops the class's italics (a theorem body the helper sets in italics
-// itself).
-func (e *exporter) inline(spans []rec.Map, owner rec.Map, skip int, upright bool) string {
+// marked).
+func (e *exporter) inline(spans []*paperdoc.Span, ownerID string, skip int) string {
 	spans = dropText(spans, skip)
 	runs := []run{}
 	for index := 0; index < len(spans); {
 		span := spans[index]
-		if truthy(span["citation"]) {
+		if citeID, ok := spanCitationID(span); ok {
 			end := index
-			for end < len(spans) && rec.Equal(spans[end]["citation"], span["citation"]) {
+			for end < len(spans) {
+				nextID, nextOK := spanCitationID(spans[end])
+				if !nextOK || nextID != citeID {
+					break
+				}
 				end++
 			}
-			runs = append(runs, run{raw: true, text: e.citation(spans[index:end])})
+			runs = append(runs, run{raw: true, text: e.citation(spans[index:end], citeID)})
 			index = end
 			continue
 		}
-		runs = append(runs, e.inlineRun(span, owner, upright))
+		runs = append(runs, e.inlineRun(span, ownerID))
 		index++
 	}
-	return terminateReferences(e.joinRuns(runs))
+	return dropTrailingBreaks(terminateReferences(e.joinRuns(runs)))
+}
+
+// dropTrailingBreaks: a line break ending inline text says nothing (the text ends there) and, before the
+// bracket that closes its content block, reads as an escaped bracket that leaves the block unclosed
+// (headings, theorems and bibliography items ending in \\, papers/0173, papers3/0528, papers6/0284).
+func dropTrailingBreaks(text string) string {
+	for {
+		trimmed := strings.TrimRight(text, " \t\n")
+		if !strings.HasSuffix(trimmed, ` \`) && trimmed != `\` {
+			return text
+		}
+		text = strings.TrimRight(strings.TrimSuffix(trimmed, `\`), " \t\n")
+	}
 }
 
 // marked: text with each non-text span as one marker character: offsets into it address spans.
-func marked(node rec.Map) string {
+func marked(node *paperdoc.Node) string {
 	var builder strings.Builder
-	for _, span := range content(node) {
-		if span["type"] == "text" {
-			builder.WriteString(rec.FetchString(span, "text"))
+	for _, span := range node.Content {
+		if span.Type == "text" {
+			builder.WriteString(reqStr(span.Text, "text"))
 		} else {
 			builder.WriteString(marker)
 		}
@@ -84,42 +97,39 @@ func marked(node rec.Map) string {
 	return builder.String()
 }
 
-func plain(node rec.Map) string {
+func plain(node *paperdoc.Node) string {
 	var builder strings.Builder
-	for _, span := range content(node) {
-		if span["type"] == "text" {
-			builder.WriteString(rec.FetchString(span, "text"))
+	for _, span := range node.Content {
+		if span.Type == "text" {
+			builder.WriteString(reqStr(span.Text, "text"))
 		}
 	}
 	return builder.String()
 }
 
-func withText(span rec.Map, text string) rec.Map {
-	copied := rec.Map{}
-	for key, value := range span {
-		copied[key] = value
-	}
-	copied["text"] = text
-	return copied
+func withText(span *paperdoc.Span, text string) *paperdoc.Span {
+	copied := *span
+	copied.Text = &text
+	return &copied
 }
 
 // dropText: the spans after the first count characters of marked.
-func dropText(spans []rec.Map, count int) []rec.Map {
+func dropText(spans []*paperdoc.Span, count int) []*paperdoc.Span {
 	if count <= 0 {
 		return spans
 	}
-	result := []rec.Map{}
+	result := []*paperdoc.Span{}
 	for _, span := range spans {
 		if count > 0 {
 			length := 1
-			if span["type"] == "text" {
-				length = size(rec.FetchString(span, "text"))
+			if span.Type == "text" {
+				length = size(reqStr(span.Text, "text"))
 			}
 			if length <= count {
 				count -= length
 				continue
 			}
-			span = withText(span, from(rec.FetchString(span, "text"), count))
+			span = withText(span, from(reqStr(span.Text, "text"), count))
 			count = 0
 		}
 		result = append(result, span)
@@ -128,14 +138,14 @@ func dropText(spans []rec.Map, count int) []rec.Map {
 }
 
 // takeText: the spans of the first count characters of marked.
-func takeText(spans []rec.Map, count int) []rec.Map {
-	result := []rec.Map{}
+func takeText(spans []*paperdoc.Span, count int) []*paperdoc.Span {
+	result := []*paperdoc.Span{}
 	for _, span := range spans {
 		if count <= 0 {
 			break
 		}
-		if span["type"] == "text" {
-			text := rec.FetchString(span, "text")
+		if span.Type == "text" {
+			text := reqStr(span.Text, "text")
 			result = append(result, withText(span, prefix(text, count)))
 			count -= size(text)
 			continue
@@ -146,52 +156,63 @@ func takeText(spans []rec.Map, count int) []rec.Map {
 	return result
 }
 
-func (e *exporter) inlineRun(span, owner rec.Map, upright bool) run {
-	switch rec.Fetch(span, "type") {
+func (e *exporter) inlineRun(span *paperdoc.Span, ownerID string) run {
+	switch span.Type {
 	case "text":
-		if truthy(span["line_break"]) {
+		if span.LineBreak {
 			// A heading set in several lines (decision 126): its space, then a visible break.
 			return run{raw: true, text: ` \ `}
 		}
-		return run{text: spokenText(span), style: styleOf(span, upright || e.upright), link: span["external_link"]}
+		return run{text: spokenText(span), style: styleOf(span, e.upright), link: ptrText(span.ExternalLink)}
 	case "math":
 		return run{raw: true, text: e.linkedFormula(span, e.mathRun(span))}
 	case "reference":
 		return run{raw: true, text: e.reference(span)}
 	case "note_reference":
-		return run{raw: true, text: e.footnote(e.node(rec.Fetch(span, "target")))}
+		return run{raw: true, text: e.footnote(e.node(reqStr(span.Target, "target")))}
 	case "image":
 		return run{raw: true, text: e.image(span)}
 	case "table_grid":
-		return run{raw: true, text: e.table(rec.FetchMap(span, "grid"))}
+		return run{raw: true, text: e.table(span.Grid)}
 	case "symbol":
 		// An author's QED mark shows its image (decision 176).
-		if image, ok := span["image"].(rec.Map); ok {
-			return run{raw: true, text: e.image(image)}
+		if span.Image != nil {
+			return run{raw: true, text: e.image(span.Image)}
 		}
-		return run{raw: true, text: escape(toS(span["text"]))}
+		return run{raw: true, text: escape(ptrText(span.Text))}
 	case "rule":
 		return run{raw: true}
 	}
-	rec.Fail("Unsupported inline node for Typst: %s in %s", toS(span["type"]), toS(owner["id"]))
+	fail("Unsupported inline node for Typst: %s in %s", span.Type, ownerID)
 	return run{}
 }
 
 // spokenText is a text span's text, or for a glyph with no character but a name (marvosym's
 // Tumbler) the name in brackets in place of U+FFFD.
-func spokenText(span rec.Map) string {
-	if name, named := span["glyph_name"].(string); named {
-		return "[" + inline.GlyphLabel(name) + "]"
+func spokenText(span *paperdoc.Span) string {
+	if span.GlyphName != nil {
+		return "[" + inline.GlyphLabel(*span.GlyphName) + "]"
 	}
-	return rec.FetchString(span, "text")
+	return reqStr(span.Text, "text")
 }
 
-func styleOf(span rec.Map, upright bool) textStyle {
-	style, _ := span["style"].(rec.Map)
-	shape := toS(style["shape"])
-	return textStyle{bold: strings.HasPrefix(toS(style["series"]), "b"), italic: !upright && (shape == "it" || shape == "sl"),
-		mono: style["generic"] == "monospace", caps: shape == "sc", lang: toS(span["lang"]), underline: span["decoration"] == "underline",
-		strike: span["decoration"] == "strike"}
+func styleOf(span *paperdoc.Span, upright bool) textStyle {
+	shape, series, generic := "", "", ""
+	if span.Style != nil {
+		shape = ptrText(span.Style.Shape)
+		series = ptrText(span.Style.Series)
+		generic = ptrText(span.Style.Generic)
+	}
+	return textStyle{
+		bold:      strings.HasPrefix(series, "b"),
+		italic:    !upright && (shape == "it" || shape == "sl"),
+		mono:      generic == "monospace",
+		caps:      shape == "sc",
+		lang:      ptrText(span.Lang),
+		underline: ptrText(span.Decoration) == "underline",
+		strike:    ptrText(span.Decoration) == "strike",
+		super:     ptrText(span.Script) == "super",
+	}
 }
 
 // joinRuns: adjacent text runs of one style become one styled run; whitespace is collapsed. A run
@@ -236,7 +257,7 @@ func ended(pieces []string) []string {
 			}
 		}
 		if callPiece.MatchString(piece) && callEnd.MatchString(piece) && callFollow.MatchString(following) {
-			result[index] = rec.RStrip(piece) + ";"
+			result[index] = rstrip(piece) + ";"
 		} else {
 			result[index] = piece
 		}
@@ -244,9 +265,9 @@ func ended(pieces []string) []string {
 	return result
 }
 
-func (e *exporter) styled(text string, style textStyle, link any) string {
+func (e *exporter) styled(text string, style textStyle, link string) string {
 	text = runSpaces.ReplaceAllString(text, " ")
-	core := rec.Strip(text)
+	core := strip(text)
 	if core == "" {
 		return text
 	}
@@ -274,20 +295,24 @@ func (e *exporter) styled(text string, style textStyle, link any) string {
 	if style.strike {
 		body = "#strike[" + body + "]"
 	}
+	// A citation number TeX set raised (script super) is a superscript.
+	if style.super {
+		body = "#super[" + body + "]"
+	}
 	if style.lang != "" {
 		body = "#text(" + typstLanguage(style.lang) + ")[" + body + "]"
 	}
-	if truthy(link) {
-		if href := e.externalHref(link); truthy(href) {
-			body = "#link(" + typstString(toS(href)) + ")[" + body + "]"
+	if link != "" {
+		if href := e.externalHref(link); href != "" {
+			body = "#link(" + typstString(href) + ")[" + body + "]"
 		}
 	}
 	return lead(text) + body + trail(text)
 }
 
 // wrapped: styled puts the text in a content block of its own.
-func wrapped(style textStyle, link any) bool {
-	return style.caps || style.italic || style.bold || style.underline || style.strike || style.lang != "" || truthy(link)
+func wrapped(style textStyle, link string) bool {
+	return style.caps || style.italic || style.bold || style.underline || style.strike || style.super || style.lang != "" || link != ""
 }
 
 // escapeNBSP: a no-break space is Typst's ~; everything else is escaped text.
@@ -299,66 +324,45 @@ func escapeNBSP(text string) string {
 	return strings.Join(parts, "~")
 }
 
-func (e *exporter) externalHref(link any) any {
+func (e *exporter) externalHref(link string) string {
 	if e.externalHrefs == nil {
-		e.externalHrefs = map[string]any{}
-		for _, row := range maps(dig(e.document, "external_links", "links")) {
-			e.externalHrefs[toS(row["id"])] = linkTarget(row)
-		}
-		// The model's external links are a map from the link's id to its record (paperdoc's "items").
-		if items, ok := dig(e.document, "external_links", "items").(rec.Map); ok {
-			for id, row := range items {
-				if record, isMap := row.(rec.Map); isMap {
-					e.externalHrefs[id] = linkTarget(record)
-				}
-			}
-		}
+		e.externalHrefs = decodeExternalLinks(e.document)
 	}
-	return e.externalHrefs[toS(link)]
-}
-
-// linkTarget is a link record's address: href, else uri, else url.
-func linkTarget(row rec.Map) any {
-	for _, field := range []string{"href", "uri", "url"} {
-		if truthy(row[field]) {
-			return row[field]
-		}
-	}
-	return nil
+	return e.externalHrefs[link]
 }
 
 // mathRun: a URL the reading took for a formula (\url set in math mode) is the link it
 // prints: its target, or the characters it shows.
-func (e *exporter) mathRun(span rec.Map) string {
-	shown := strings.ReplaceAll(strings.ReplaceAll(e.mathText(span), " ", ""), "−", "-")
+func (e *exporter) mathRun(span *paperdoc.Span) string {
+	shown := fold.Minus(strings.ReplaceAll(e.mathText(span), " ", ""))
 	if !urlText.MatchString(shown) {
-		return "$" + e.mathBody(e.node(rec.Fetch(span, "node"))) + "$"
+		return "$" + e.mathBody(e.node(reqStr(span.Node, "node"))) + "$"
 	}
-	href := any(shown)
-	if link := span["external_link"]; truthy(link) {
-		if found := e.externalHref(link); truthy(found) {
+	href := shown
+	if span.ExternalLink != nil {
+		if found := e.externalHref(*span.ExternalLink); found != "" {
 			href = found
 		}
 	}
-	return "#link(" + typstString(toS(href)) + ")"
+	return "#link(" + typstString(href) + ")"
 }
 
-func (e *exporter) mathBody(node rec.Map) (body string) {
-	defer e.lost(rec.Fetch(node, "id"), &body)
-	return e.math.convert(rec.FetchString(node, "mathml"))
+func (e *exporter) mathBody(node *paperdoc.Node) (body string) {
+	defer e.lost(node.ID, &body)
+	return e.math.convert(reqStr(node.MathML, "mathml"))
 }
 
 // lost is the rescue of a formula Typst math cannot express: a loss, and a placeholder.
-func (e *exporter) lost(node any, body *string) {
+func (e *exporter) lost(nodeID string, body *string) {
 	recovered := recover()
 	if recovered == nil {
 		return
 	}
-	failure, ok := recovered.(rec.Failure)
-	if !ok || failure.Lookup {
+	message, ok := recoverLoss(recovered)
+	if !ok {
 		panic(recovered)
 	}
-	e.losses = append(e.losses, rec.Map{"node": node, "reason": failure.Message})
+	e.losses = append(e.losses, Loss{Node: nodeID, Reason: message})
 	*body = `"[formula]"`
 }
 
@@ -408,14 +412,14 @@ func continues(rest string) bool {
 
 // reference: \ref prints the number; @label prints the same number when the target's
 // numbering matches it, else the printed text links to the target.
-func (e *exporter) reference(span rec.Map) string {
-	text := rec.FetchString(span, "text")
+func (e *exporter) reference(span *paperdoc.Span) string {
+	text := reqStr(span.Text, "text")
 	leading := lead(text)
-	printed := rec.Strip(text)
-	name := toS(span["label"])
+	printed := strip(text)
+	name := ptrText(span.Label)
 	label, labelled := e.labels[name]
 	placed := e.placedBefore[name]
-	if !truthy(span["label"]) || !labelled || placed == "" {
+	if span.Label == nil || !labelled || placed == "" {
 		return leading + escape(printed)
 	}
 	if placed == anchor {
@@ -427,10 +431,13 @@ func (e *exporter) reference(span rec.Map) string {
 
 // linkedFormula: a formula set wholly inside a \hyperref text is part of that link, where the
 // link's label is placed; elsewhere it stays as set.
-func (e *exporter) linkedFormula(span rec.Map, formula string) string {
-	name := toS(span["link_label"])
+func (e *exporter) linkedFormula(span *paperdoc.Span, formula string) string {
+	if span.LinkLabel == nil {
+		return formula
+	}
+	name := *span.LinkLabel
 	label, labelled := e.labels[name]
-	if !truthy(span["link_label"]) || !labelled || e.placedBefore[name] == "" {
+	if !labelled || e.placedBefore[name] == "" {
 		return formula
 	}
 	return "#link(<" + label + ">)[" + formula + "]"
@@ -457,20 +464,20 @@ func (e *exporter) numberedReference(label, printed, shown string, known bool) s
 // citation: a citation call: its printed labels become @key references ([@a, @b] prints
 // [1, 2]); a compressed range [2–8] keeps its form; an author-year call keeps its printed
 // text. A formula in it (mnras's $et~al$) reads as its characters.
-func (e *exporter) citation(group []rec.Map) string {
+func (e *exporter) citation(group []*paperdoc.Span, callID string) string {
 	var text strings.Builder
 	for _, span := range group {
-		if span["type"] == "math" {
+		if span.Type == "math" {
 			text.WriteString(e.mathText(span))
-		} else if value, ok := span["text"]; ok && value != nil {
-			text.WriteString(toS(value))
+		} else if span.Text != nil {
+			text.WriteString(*span.Text)
 		}
 	}
-	call, ok := e.citationCalls[toS(group[0]["citation"])]
+	call, ok := e.citationCalls[callID]
 	if !ok {
 		return escape(text.String())
 	}
-	keys := stringList(rec.Fetch(call, "keys"))
+	keys := call.keys
 	authorYear := slices.ContainsFunc(keys, func(key string) bool {
 		return e.placedBefore["cite:"+key] == anchor && !e.labelsMerged[key]
 	})
@@ -479,10 +486,12 @@ func (e *exporter) citation(group []rec.Map) string {
 	}
 	var markup strings.Builder
 	for _, span := range group {
-		if span["type"] == "math" {
-			markup.WriteString("_" + escape(e.mathText(span)) + "_")
-		} else if value, ok := span["text"]; ok && truthy(value) {
-			markup.WriteString(escape(toS(value)))
+		if span.Type == "math" {
+			// #emph[...];, not _..._: an underscore glued to a word (K_α_, papers6/1460) opens no emphasis;
+			// the semicolon ends the call before a following parenthesis.
+			markup.WriteString("#emph[" + escape(e.mathText(span)) + "];")
+		} else if span.Text != nil {
+			markup.WriteString(escape(*span.Text))
 		}
 	}
 	return e.authorYearCitation(text.String(), keys, markup.String())
@@ -590,7 +599,7 @@ func (e *exporter) authorYearCitation(text string, keys []string, markup string)
 	if len(labels) == 0 {
 		return markup
 	}
-	return lead(text) + "#citeas(" + strings.Join(labels, ", ") + ")[" + rec.Strip(markup) + "]"
+	return lead(text) + "#citeas(" + strings.Join(labels, ", ") + ")[" + strip(markup) + "]"
 }
 
 // citationReference: @key for an item's own key; a key merged into another item links to it
@@ -610,21 +619,28 @@ func (e *exporter) citationReference(key, printed string) string {
 	return refMark(label)
 }
 
-// footnote: a footnote is set where it is called; a second call refers to the first.
-func (e *exporter) footnote(note rec.Map) string {
-	id := toS(rec.Fetch(note, "id"))
-	if label, ok := e.footnoteLabels[id]; ok {
-		return "#footnote(<" + label + ">)"
-	}
-	e.footnotesWritten[id] = true
-	number := rec.Fetch(note, "number")
+// notePrinted is the mark a note printed.
+func notePrinted(note *paperdoc.Node) string {
 	// A mark LaTeX left as code (amsart's title notes print \@thefnmark) prints no mark.
-	printed := toS(number)
+	printed := ptrText(note.Number)
 	// A margin note (\marginpar, the number "marginpar") has no mark either.
 	if strings.Contains(printed, `\`) || printed == "marginpar" {
 		printed = ""
 	}
-	directive := e.footnotes.next(printed)
+	return printed
+}
+
+// footnote: a footnote is set where it is called; a second call refers to the first.
+func (e *exporter) footnote(note *paperdoc.Node) string {
+	id := note.ID
+	if label, ok := e.footnoteLabels[id]; ok {
+		return "#footnote(<" + label + ">)"
+	}
+	e.footnotesWritten[id] = true
+	directive, planned := e.noteDirectives[id]
+	if !planned {
+		directive = e.footnotes.next(notePrinted(note))
+	}
 	update := ""
 	if directive.update != nil {
 		update = "#counter(footnote).update(" + directive.update.String() + ")"
@@ -638,104 +654,63 @@ func (e *exporter) footnote(note rec.Map) string {
 	defer func() { e.noteDepth-- }()
 	body := e.nested(func() string {
 		parts := []string{}
-		for _, child := range children(note) {
+		for _, child := range note.Children {
 			if output := e.renderNode(child); output != "" {
 				parts = append(parts, output)
 			}
 		}
 		return strings.Join(parts, " #parbreak() ")
 	})
-	return update + head + "[" + rec.Strip(body) + "]" + label
+	return update + head + "[" + strip(body) + "]" + label
 }
 
 // footnoteLabel: a \label in a footnote names the footnote (\ref prints its number): it
 // labels the element. A footnote called again needs a label too.
-func (e *exporter) footnoteLabel(note rec.Map) string {
-	id := toS(rec.Fetch(note, "id"))
+func (e *exporter) footnoteLabel(note *paperdoc.Node) string {
+	id := note.ID
 	name := ""
-	e.walk(id, func(inner rec.Map) {
-		if name == "" && toS(inner["id"]) != id {
+	e.walk(id, func(inner *paperdoc.Node) {
+		if name == "" && inner.ID != id {
 			name = e.ownLabel(inner)
 		}
 	})
 	if name != "" {
-		number := toS(rec.Fetch(note, "number"))
+		number := ptrText(note.Number)
 		e.claimedLabels[name] = true
 		e.labelNumbers[name] = number
 		e.footnoteLabels[id] = e.labels[name]
 		return e.labelSuffix(name, true, &number)
 	}
-	if len(rec.FetchList(note, "callsites")) <= 1 {
+	if noteCallsiteCount(note) <= 1 {
 		return ""
 	}
-	label := "fn-" + itoa(len(e.footnoteLabels)+1)
+	label := "fn-" + strconv.Itoa(len(e.footnoteLabels)+1)
 	e.footnoteLabels[id] = label
 	return " <" + label + ">"
 }
 
-func itoa(number int) string { return toS(int64(number)) }
-
-func (e *exporter) image(span rec.Map) string {
-	width := rubyRound(geometry.SPToBP(float64(rec.FetchInt(span, "width_sp"))), 2)
+func (e *exporter) image(span *paperdoc.Span) string {
+	width := rubyRound(geometry.SPToBP(float64(reqInt(span.WidthSP, "width_sp"))), 2)
 	formatted, err := canonjson.Marshal(width)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	alt := ""
-	if text, ok := span["alt"].(string); ok && strings.TrimSpace(text) != "" {
-		alt = ", alt: " + typstString(text)
+	if span.Alt != nil && strings.TrimSpace(*span.Alt) != "" {
+		alt = ", alt: " + typstString(*span.Alt)
 	}
-	image := "#image(" + typstString(e.imagePrefix+e.imageFile(span)) + ", width: " + string(formatted) + "pt" + alt + ")"
+	image := "#image(" + typstString(e.imagePrefix+e.materializeImageFile(span)) + ", width: " + string(formatted) + "pt" + alt + ")"
 	// A long description (decision 110) follows the figure's block as text of its own.
-	if long, ok := span["long_description"].(string); ok && strings.TrimSpace(long) != "" && alt != "" {
-		if text := "#block[#emph[Description of the figure:] #text(" + typstString(long) + ")]"; !slices.Contains(e.longDescriptions, text) {
+	if span.LongDescription != nil && strings.TrimSpace(*span.LongDescription) != "" && alt != "" {
+		if text := "#block[#emph[Description of the figure:] #text(" + typstString(*span.LongDescription) + ")]"; !slices.Contains(e.longDescriptions, text) {
 			e.longDescriptions = append(e.longDescriptions, text)
 		}
 	}
 	// The ORCID logo is its link.
-	if _, linked := span["external_link"]; linked {
-		return "#link(" + typstString(rec.AsString(paperdoc.ExternalHref(e.document, span))) + ")[" + image + "]"
+	if span.ExternalLink != nil {
+		return "#link(" + typstString(e.strictExternalHref(span)) + ")[" + image + "]"
 	}
 	return image
-}
-
-func (e *exporter) imageFile(span rec.Map) string {
-	keyBytes, err := canonjson.Marshal([]any{rec.Fetch(span, "asset"), span["placement"]})
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	key := string(keyBytes)
-	if name, ok := e.writtenImages[key]; ok {
-		return name
-	}
-	items := rec.FetchMap(rec.FetchMap(e.document, "assets"), "items")
-	asset, ok := items[rec.FetchString(span, "asset")].(rec.Map)
-	if !ok {
-		panic(rec.Failure{Message: "key not found: " + toS(span["asset"]), Lookup: true})
-	}
-	placement, _ := span["placement"].(rec.Map)
-	figure := mediamodel.NewMediaAsset(asset)
-	item := figure.Representation("typst", placement)
-	extension, known := mediamodel.Extensions[rec.FetchString(item, "mime_type")]
-	if !known {
-		rec.Fail("key not found: %s", typstString(rec.FetchString(item, "mime_type")))
-	}
-	names := e.figureNames()
-	if err := os.MkdirAll(filepath.Join(e.directory, figuresDirectory), 0o755); err != nil {
-		rec.Fail("%v", err)
-	}
-	name := figuresDirectory + "/" + figure.Materialize(filepath.Join(e.directory, figuresDirectory), "typst", placement,
-		names.Claim(rec.FetchString(item, "sha256"), names.Stem(rec.FetchString(span, "asset"), span)+"."+extension))
-	e.writtenImages[key] = name
-	return name
-}
-
-// figureNames is the figures of this output, in the document's reading order (decision 068).
-func (e *exporter) figureNames() *figures.Names {
-	if e.names == nil {
-		e.names = figures.Stems(e.document)
-	}
-	return e.names
 }
 
 var hundred = 100.0

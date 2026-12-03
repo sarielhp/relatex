@@ -4,83 +4,78 @@
 package reading
 
 import (
-	"unicode"
+	"fmt"
+	"reflect"
+	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/canonjson"
+	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
+
+func expectMap(v any) map[string]any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		fail("expected an object, got %T", v)
+	}
+	return m
+}
+
+func expectInt(v any) int64 {
+	n, ok := v.(int64)
+	if !ok {
+		fail("expected an integer, got %T", v)
+	}
+	return n
+}
+
+func sameKeys(m map[string]any, names []string) bool {
+	if len(m) != len(names) {
+		return false
+	}
+	for _, name := range names {
+		if _, ok := m[name]; !ok {
+			return false
+		}
+	}
+	return true
+}
 
 func truthy(value any) bool { return value != nil && value != false }
 
-// toS is Ruby's to_s on a JSON value.
-func toS(value any) string { return rec.ToS(value) }
-
-// content is a block's spans.
-func content(block rec.Map) []rec.Map {
-	items := rec.FetchList(block, "content")
-	result := make([]rec.Map, len(items))
-	for index, item := range items {
-		result[index] = rec.AsMap(item)
-	}
-	return result
-}
-
-func push(block rec.Map, span rec.Map) {
-	block["content"] = append(rec.FetchList(block, "content"), span)
-}
-
-// squeeze is gsub(/[[:space:]]+/, replacement).
-func squeeze(text, replacement string) string {
-	result := make([]rune, 0, len(text))
-	space := false
-	for _, character := range text {
-		if unicode.IsSpace(character) {
-			space = true
-			continue
-		}
-		if space {
-			result = append(result, []rune(replacement)...)
-			space = false
-		}
-		result = append(result, character)
-	}
-	if space {
-		result = append(result, []rune(replacement)...)
-	}
-	return string(result)
-}
-
-// slice is Hash#slice.
-func slice(m rec.Map, keys ...string) rec.Map {
-	result := rec.Map{}
-	for _, key := range keys {
-		if value, ok := m[key]; ok {
-			result[key] = value
-		}
-	}
-	return result
+func push(block *Block, span *Span) {
+	block.Content = append(block.Content, span)
 }
 
 func positive(value any) bool {
-	number, ok := rec.Number(value)
+	number, ok := numberOf(value)
 	if !ok {
-		rec.Fail("undefined method 'positive?' for %T", value)
+		fail("undefined method 'positive?' for %T", value)
 	}
 	return number > 0
 }
 
 func less(left, right any) bool {
-	a, ok := rec.Number(left)
-	b, isNumber := rec.Number(right)
-	if !ok || !isNumber {
-		rec.Fail("comparison of %T with %T failed", left, right)
+	ordered, err := orderedNumbers(left, right)
+	if err != nil {
+		panic(err)
 	}
-	return a < b
+	return ordered
+}
+
+func orderedNumbers(left, right any) (bool, error) {
+	a, ok := numberOf(left)
+	b, isNumber := numberOf(right)
+	if !ok || !isNumber {
+		return false, failure("comparison of %T with %T failed", left, right)
+	}
+	return a < b, nil
 }
 
 // union is Array#| for one value.
 func union(list []any, value any) []any {
 	for _, item := range list {
-		if rec.Equal(item, value) {
+		if equalValues(item, value) {
 			return list
 		}
 	}
@@ -89,9 +84,47 @@ func union(list []any, value any) []any {
 
 func includes(list []any, value any) bool {
 	for _, item := range list {
-		if rec.Equal(item, value) {
+		if equalValues(item, value) {
 			return true
 		}
 	}
 	return false
+}
+
+func failure(format string, args ...any) stagefail.Failure {
+	return stagefail.Failure{Message: fmt.Sprintf(format, args...)}
+}
+
+func missingField(key string) stagefail.Failure {
+	return stagefail.Failure{Message: fmt.Sprintf("key not found: %q", key), Lookup: true}
+}
+
+func missingIdentity(key any) stagefail.Failure {
+	return stagefail.Failure{Message: "key not found: " + toS(key), Lookup: true}
+}
+
+func fail(format string, args ...any)    { stagefail.Fail(format, args...) }
+func equalValues(left, right any) bool   { return canonjson.Equal(left, right) }
+func numberOf(value any) (float64, bool) { return canonjson.AsNumber(value) }
+func toS(value any) string               { return ojson.ToS(value) }
+func stripSpace(text string) string      { return strings.Trim(text, " \t\n\v\f\r\x00") }
+func asInt(value any) int64              { return expectInt(value) }
+
+func sameLabelWithoutSeq(a, b *LabelRecord) bool {
+	if a.Raw != nil && b.Raw != nil {
+		return reflect.DeepEqual(withoutSeqMap(a.Raw), withoutSeqMap(b.Raw))
+	}
+	ac, bc := *a, *b
+	ac.Seq, bc.Seq = nil, nil
+	return reflect.DeepEqual(ac, bc)
+}
+
+func withoutSeqMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		if k != "seq" {
+			out[k] = v
+		}
+	}
+	return out
 }

@@ -4,86 +4,80 @@ import (
 	"sort"
 
 	"github.com/sarielhp/relatex/internal/authorhints"
-	"github.com/sarielhp/relatex/internal/figdesc"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
-// ApplyHints gives every image of a figure whose \label is keyed in hints the author's text
-// alternative (decision 122); it wins over what the source says about the figure's images. The
-// hint is written in the paper's own files, so it carries the source's provenance (decision 096),
-// which no sidecar entry or model draft replaces. A key that names no figure of the document is
-// ignored here (the lint reports it). It returns how many images it described.
-func ApplyHints(document rec.Map, hints *authorhints.Hints) int {
+// DocNode is the minimal typed node view needed by ApplyHintsTyped.
+type DocNode struct {
+	Type     string
+	Children []string
+	Images   int
+}
+
+// ImageRef identifies one image span inside a document node by node id and content index.
+type ImageRef struct {
+	NodeID     string
+	ImageIndex int
+}
+
+// HintAssignment is one alt-text assignment resolved from author hints onto an image.
+type HintAssignment struct {
+	Ref  ImageRef
+	Text string
+}
+
+// ResolveHints computes the ordered list of image alt assignments from author hints on a typed node tree.
+func ResolveHints(root string, nodes map[string]DocNode, labels map[string]string, hints *authorhints.Hints) []HintAssignment {
 	if hints == nil {
-		return 0
+		return nil
 	}
 	alt := hints.Sections["alt"]
 	if len(alt) == 0 {
-		return 0
+		return nil
 	}
-	nodes := rec.FetchMap(document, "nodes")
-	figures := figureOwners(nodes, rec.FetchString(document, "root"))
-	labels := rec.FetchMap(document, "labels")
+	figures := typedFigureOwners(nodes, root)
 	keys := make([]string, 0, len(alt))
 	for key := range alt {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	described := 0
+	var out []HintAssignment
 	for _, key := range keys {
 		text := Normalize(alt[key].Value)
 		if text == "" || Placeholder(text) {
 			continue
 		}
-		figure, ok := figures[labelTarget(labels, key)]
+		figure, ok := figures[labels[key]]
 		if !ok {
 			continue
 		}
-		for _, image := range figureImages(nodes, figure) {
-			delete(image, "decorative")
-			image["alt"], image["alt_provenance"] = text, figdesc.Source
-			described++
+		for _, ref := range typedFigureImages(nodes, figure) {
+			out = append(out, HintAssignment{Ref: ref, Text: text})
 		}
 	}
-	return described
+	return out
 }
 
-// labelTarget is the node a label names; "" when the document has no such label.
-func labelTarget(labels rec.Map, label string) string {
-	entry, ok := labels[label].(rec.Map)
-	if !ok {
-		return ""
-	}
-	target, _ := entry["target"].(string)
-	return target
-}
-
-// figureOwners maps each node to the innermost figure_float that holds it.
-func figureOwners(nodes rec.Map, root string) map[string]string {
+func typedFigureOwners(nodes map[string]DocNode, root string) map[string]string {
 	owners := map[string]string{}
 	var walk func(string, string)
 	walk = func(id, figure string) {
-		node, ok := nodes[id].(rec.Map)
+		node, ok := nodes[id]
 		if !ok {
 			return
 		}
-		if node["type"] == "figure_float" {
+		if node.Type == "figure_float" {
 			figure = id
 		}
 		if figure != "" {
 			owners[id] = figure
 		}
-		children, _ := node["children"].([]any)
-		for _, child := range children {
-			if name, ok := child.(string); ok {
-				walk(name, figure)
-			}
+		for _, child := range node.Children {
+			walk(child, figure)
 		}
 	}
 	walk(root, "")
-	// A float kept outside the structure still owns its images.
-	for id, value := range nodes {
-		if rec.AsMap(value)["type"] == "figure_float" {
+	for id, node := range nodes {
+		if node.Type == "figure_float" {
 			if _, known := owners[id]; !known {
 				walk(id, "")
 			}
@@ -92,27 +86,19 @@ func figureOwners(nodes rec.Map, root string) map[string]string {
 	return owners
 }
 
-// figureImages are the image spans under a figure, in document order.
-func figureImages(nodes rec.Map, figure string) []rec.Map {
-	images := []rec.Map{}
+func typedFigureImages(nodes map[string]DocNode, figure string) []ImageRef {
+	var images []ImageRef
 	var walk func(string)
 	walk = func(id string) {
-		node, ok := nodes[id].(rec.Map)
+		node, ok := nodes[id]
 		if !ok {
 			return
 		}
-		content, _ := node["content"].([]any)
-		for _, item := range content {
-			image, ok := item.(rec.Map)
-			if ok && image["type"] == "image" {
-				images = append(images, image)
-			}
+		for i := range node.Images {
+			images = append(images, ImageRef{NodeID: id, ImageIndex: i})
 		}
-		children, _ := node["children"].([]any)
-		for _, child := range children {
-			if name, ok := child.(string); ok {
-				walk(name)
-			}
+		for _, child := range node.Children {
+			walk(child)
 		}
 	}
 	walk(figure)

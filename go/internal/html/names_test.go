@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // An external link's name is the text its formula shows, else its target as written; an e-mail
@@ -26,26 +25,26 @@ func TestLinkNameIsTheShownTextOrTheTarget(t *testing.T) {
 // A link made of a formula or of spaces has no name of its own; text has one.
 func TestNamelessSpans(t *testing.T) {
 	for _, row := range []struct {
-		span rec.Map
+		span map[string]any
 		want bool
-	}{{rec.Map{"type": "math"}, true}, {rec.Map{"type": "text", "text": "  "}, true},
-		{rec.Map{"type": "text", "text": "Smith"}, false}, {rec.Map{"type": "reference", "text": ""}, false}} {
-		if got := nameless(row.span); got != row.want {
+	}{{map[string]any{"type": "math"}, true}, {map[string]any{"type": "text", "text": "  "}, true},
+		{map[string]any{"type": "text", "text": "Smith"}, false}, {map[string]any{"type": "reference", "text": ""}, false}} {
+		if got := nameless(testSpan(row.span)); got != row.want {
 			t.Errorf("%v: %v", row.span, got)
 		}
 	}
 }
 
 func citationPaper(entryText string) *Paper {
-	document := rec.Map{
-		"citations": rec.Map{
-			"calls":   []any{rec.Map{"id": int64(1), "keys": []any{"k"}, "targets": []any{int64(2)}}},
-			"links":   []any{rec.Map{"id": int64(3), "entry": int64(2)}},
-			"entries": []any{rec.Map{"id": int64(2), "key": "k", "blocks": []any{"b"}}},
+	document := map[string]any{
+		"citations": map[string]any{
+			"calls":   []any{map[string]any{"id": int64(1), "keys": []any{"k"}, "targets": []any{int64(2)}}},
+			"links":   []any{map[string]any{"id": int64(3), "entry": int64(2)}},
+			"entries": []any{map[string]any{"id": int64(2), "key": "k", "blocks": []any{"b"}}},
 		},
 	}
-	nodes := rec.Map{"b": rec.Map{"content": []any{rec.Map{"type": "text", "text": entryText}, rec.Map{"type": "math", "node": "m"}}}}
-	return &Paper{document: document, nodes: nodes}
+	nodes := map[string]any{"b": map[string]any{"content": []any{map[string]any{"type": "text", "text": entryText}, map[string]any{"type": "math", "node": "m"}}}}
+	return testPaper(document, nodes)
 }
 
 // A citation link with no text of its own is named by its entry, cut at a word within 80
@@ -53,31 +52,33 @@ func citationPaper(entryText string) *Paper {
 func TestNamelessCitationLinksNameTheirEntry(t *testing.T) {
 	entry := "Smith,  J. On the proof of everything that   matters, with a title far longer than eighty characters."
 	paper := citationPaper(entry)
-	got := paper.citationSpan(`<span data-kind="text"> </span>`, rec.Map{"type": "text", "text": " ", "citation": int64(1), "citation_link": int64(3)})
+	got := paper.citationSpan(`<span data-kind="text"> </span>`, testSpan(map[string]any{"type": "text", "text": " ", "citation": int64(1), "citation_link": int64(3)}))
 	want := `aria-label="Reference: Smith, J. On the proof of everything that matters, with a title far longer than…"`
 	if !strings.Contains(got, want) || !strings.HasPrefix(got, "<a ") {
 		t.Errorf("nameless citation link %s", got)
 	}
-	named := paper.citationSpan(`<span data-kind="text">Smith</span>`, rec.Map{"type": "text", "text": "Smith", "citation": int64(1), "citation_link": int64(3)})
+	named := paper.citationSpan(`<span data-kind="text">Smith</span>`, testSpan(map[string]any{"type": "text", "text": "Smith", "citation": int64(1), "citation_link": int64(3)}))
 	if strings.Contains(named, "aria-label") {
 		t.Errorf("named citation link %s", named)
 	}
 	formula := paper.citationSpan(`<span data-kind="math"><math id='m'><msup><mi></mi><mn>12</mn></msup></math></span>`,
-		rec.Map{"type": "math", "node": "m", "citation": int64(1), "citation_link": int64(3)})
+		testSpan(map[string]any{"type": "math", "node": "m", "citation": int64(1), "citation_link": int64(3)}))
 	if !strings.Contains(formula, `aria-label="12"`) {
 		t.Errorf("citation formula link %s", formula)
 	}
-	if got := citationPaper("").entryName(rec.Map{"key": "k", "blocks": []any{"b"}}); got != "Reference k" {
+	if got := citationPaper("").entryName(map[string]any{"key": "k", "blocks": []any{"b"}}).name; got != "Reference k" {
 		t.Errorf("entry without text: %s", got)
 	}
 }
 
-func textLinkPaper(span rec.Map, links ...rec.Map) *Paper {
-	document := rec.Map{
-		"nodes":       rec.Map{"b": rec.Map{"content": []any{span}}},
+func textLinkPaper(span map[string]any, links ...map[string]any) *Paper {
+	document := map[string]any{
+		"nodes":       map[string]any{"b": map[string]any{"content": []any{span}}},
 		"block_order": []any{"b"},
 	}
-	return &Paper{document: document, descriptors: links, described: true}
+	p := testPaper(document, nil)
+	p.descriptors, p.described = links, true
+	return p
 }
 
 // A text link made of nothing but spaces has no accessible name (WCAG 2.4.4/4.1.2): the space
@@ -94,16 +95,42 @@ func TestBlankTextLinksAreNotAnchors(t *testing.T) {
 		{"text", "here", 0, "here", true},
 		{"blank edges", " x ", 0, " x ", true},
 		{"no-break space", "\u00a0", 0, "\u00a0", false}} {
-		span := rec.Map{"type": "text", "text": row.text}
-		link := rec.Map{"id": "n-x", "href": "https://arxiv.org/abs/1101.0003", "text": row.linkText,
+		span := map[string]any{"type": "text", "text": row.text}
+		link := map[string]any{"id": "n-x", "href": "https://arxiv.org/abs/1101.0003", "text": row.linkText,
 			"start": row.start, "block": "b", "span": int64(0)}
-		got := textLinkPaper(span, link).textLinkSpan(span)
+		p := textLinkPaper(span, link)
+		got := p.textLinkSpan(p.doc.Nodes["b"].Content[0])
 		if strings.Contains(got, "<a") != row.anchor {
 			t.Errorf("%s: anchor %v: %s", row.name, row.anchor, got)
 		}
 		if !strings.Contains(got, htmlkit.Escape(row.text)) {
 			t.Errorf("%s: text lost: %s", row.name, got)
 		}
+	}
+}
+
+// A math letter stands apart in a link's name: axe drops the letter from the visible text and
+// compares the "1" of H₁ with the name's words.
+func TestLinkNameSeparatesMathLetters(t *testing.T) {
+	formula := "<math><semantics><mrow><msub><mi>𝐻</mi><mn>1</mn></msub></mrow><annotation encoding='application/x-tex'>H_1</annotation></semantics></math>"
+	if got := linkName(formula, "#x"); got != "𝐻 1" {
+		t.Errorf("link name %q, want %q", got, "𝐻 1")
+	}
+	if got := nameText("<mn>12</mn><mi>𝟏</mi>"); got != "12𝟏" {
+		t.Errorf("digits stay joined: %q", got)
+	}
+}
+
+// The page's formula sets a math letter apart as the name does: axe joins the link's text nodes, so
+// a joined "𝓠1" would be one word that the name "𝓠 1" lacks.
+func TestSpacedLettersMatchTheName(t *testing.T) {
+	formula := "<math><msub><mpadded><mrow><mi>𝓠</mi></mrow></mpadded><mn>1</mn></msub><mi mathvariant='normal'>x</mi></math>"
+	want := "<math><msub><mpadded><mrow> <mi>𝓠</mi> </mrow></mpadded><mn>1</mn></msub><mi mathvariant='normal'>x</mi></math>"
+	if got := spacedLetters(formula); got != want {
+		t.Errorf("spaced formula %q", got)
+	}
+	if got := nameText(formula); got != "𝓠 1x" || got != textContent(spacedLetters(formula)) {
+		t.Errorf("name %q", got)
 	}
 }
 
@@ -115,7 +142,7 @@ func TestLinkNameKeepsInvisibleOperators(t *testing.T) {
 	if got := linkName(formula, "https://x.org"); got != want {
 		t.Errorf("link name %q, want %q", got, want)
 	}
-	if got := citationPaper("entry").citationName(formula, rec.Map{}); got != want {
+	if got := citationPaper("entry").citationName(formula, map[string]any{}).name; got != want {
 		t.Errorf("citation name %q, want %q", got, want)
 	}
 	if got := visibleText(formula); got != "eta" {
@@ -127,24 +154,24 @@ func TestLinkNameKeepsInvisibleOperators(t *testing.T) {
 // entry without that label (decision 168); author-year text, a glyph and another language get none.
 func TestBareLabelCitationLinksNameTheirEntry(t *testing.T) {
 	paper := citationPaper("[12] Smith, J. On the proof of everything that matters, with a title far longer than eighty characters.")
-	paper.document["citations"].(rec.Map)["links"] = []any{rec.Map{"id": int64(3), "entry": int64(2), "number": "12"}}
-	cite := func(text string) rec.Map {
-		return rec.Map{"type": "text", "text": text, "citation": int64(1), "citation_link": int64(3)}
+	paper.doc.Citations["links"] = []any{map[string]any{"id": int64(3), "entry": int64(2), "number": "12"}}
+	cite := func(text string) map[string]any {
+		return map[string]any{"type": "text", "text": text, "citation": int64(1), "citation_link": int64(3)}
 	}
-	got := paper.citationSpan(`<span data-kind="text">12</span>`, cite("12"))
+	got := paper.citationSpan(`<span data-kind="text">12</span>`, testSpan(cite("12")))
 	want := `aria-label="Reference 12: Smith, J. On the proof of everything that matters, with a title far longer than…"`
 	if !strings.Contains(got, want) {
 		t.Errorf("bare label %s", got)
 	}
 	glyph := cite("12")
 	glyph["glyph_name"] = "Tumbler"
-	for _, span := range []rec.Map{cite("Smith 2020"), cite("1"), glyph} {
-		if got := paper.citationSpan(`<span data-kind="text">x</span>`, span); strings.Contains(got, "aria-label") {
+	for _, span := range []map[string]any{cite("Smith 2020"), cite("1"), glyph} {
+		if got := paper.citationSpan(`<span data-kind="text">x</span>`, testSpan(span)); strings.Contains(got, "aria-label") {
 			t.Errorf("%v named: %s", span, got)
 		}
 	}
-	paper.document["language"] = rec.Map{"tag": "de"}
-	if got := paper.citationSpan(`<span data-kind="text">12</span>`, cite("12")); strings.Contains(got, "aria-label") {
+	paper.doc.Language = map[string]any{"tag": "de"}
+	if got := paper.citationSpan(`<span data-kind="text">12</span>`, testSpan(cite("12"))); strings.Contains(got, "aria-label") {
 		t.Errorf("German page named %s", got)
 	}
 }
@@ -159,5 +186,21 @@ func TestWithoutLabel(t *testing.T) {
 		if got := withoutLabel(text, "12"); got != want {
 			t.Errorf("%q: %q, want %q", text, got, want)
 		}
+	}
+}
+
+// A linked image a table's run projection rebuilds (a new span, not the document's) still finds its link
+// descriptor by the span's external link key.
+func TestRebuiltLinkedImageFindsItsDescriptorByKey(t *testing.T) {
+	original := map[string]any{"type": "image", "external_link": "x-1"}
+	link := map[string]any{"id": "n-x", "href": "https://orcid.org/0000-0001-2345-6789", "text": "", "start": int64(0),
+		"block": "b", "span": int64(0)}
+	p := textLinkPaper(original, link)
+	rebuilt := testSpan(map[string]any{"type": "image", "external_link": "x-1"})
+	if got := p.imageExternalLinks(rebuilt); len(got) != 1 || got[0]["id"] != "n-x" {
+		t.Errorf("rebuilt image links: %v", got)
+	}
+	if got := p.imageExternalLinks(testSpan(map[string]any{"type": "image"})); len(got) != 0 {
+		t.Errorf("unlinked image has links: %v", got)
 	}
 }

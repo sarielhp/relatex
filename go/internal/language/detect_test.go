@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func testProfile(t *testing.T) Profile {
@@ -16,12 +15,12 @@ func testProfile(t *testing.T) Profile {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	value, err := canonjson.Decode(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewProfile(rec.AsMap(value))
+	return NewProfile(value.(map[string]any))
 }
 
 const (
@@ -83,8 +82,8 @@ func TestProfileWordListsAreDisjoint(t *testing.T) {
 	total := 0
 	file, _ := os.ReadFile(filepath.Join("..", "..", "..", "profiles", ProfileFile))
 	value, _ := canonjson.Decode(strings.NewReader(string(file)))
-	for _, entry := range rec.FetchList(rec.AsMap(value), "languages") {
-		total += len(rec.FetchList(rec.AsMap(entry), "words"))
+	for _, entry := range value.(map[string]any)["languages"].([]any) {
+		total += len(entry.(map[string]any)["words"].([]any))
 	}
 	if total != len(profile.index) {
 		t.Fatalf("a word is listed for two languages: %d words, %d distinct", total, len(profile.index))
@@ -92,9 +91,9 @@ func TestProfileWordListsAreDisjoint(t *testing.T) {
 }
 
 func TestTextsReadsCells(t *testing.T) {
-	nodes := rec.Map{"a": rec.Map{"content": []any{
-		rec.Map{"type": "text", "text": "one"}, rec.Map{"type": "math", "text": "x"},
-		rec.Map{"type": "table_grid", "grid": rec.Map{"cells": []any{rec.Map{"content": []any{rec.Map{"type": "text", "text": "two"}}}}}},
+	nodes := map[string]any{"a": map[string]any{"content": []any{
+		map[string]any{"type": "text", "text": "one"}, map[string]any{"type": "math", "text": "x"},
+		map[string]any{"type": "table_grid", "grid": map[string]any{"cells": []any{map[string]any{"content": []any{map[string]any{"type": "text", "text": "two"}}}}}},
 	}}}
 	if texts := Texts(nodes); strings.Join(texts, " ") != "one two" {
 		t.Fatalf("texts = %v", texts)

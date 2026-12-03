@@ -30,14 +30,15 @@ func TestReportIsAnOptionOfTheReportingCommands(t *testing.T) {
 
 // Without --report a command prints its short text; with it, the JSON report as before.
 func TestCapabilitiesPrintsTextUnlessReport(t *testing.T) {
+	root := repositoryRoot(t)
 	var text, report bytes.Buffer
-	if status := Run([]string{"capabilities"}, &text, os.Stderr); status != 0 {
+	if status := Run(root, []string{"capabilities"}, &text, os.Stderr); status != 0 {
 		t.Fatalf("status %d", status)
 	}
 	if strings.HasPrefix(text.String(), "{") || !strings.Contains(text.String(), "capabilities") {
 		t.Errorf("capabilities prints %.80q", text.String())
 	}
-	if status := Run([]string{"capabilities", "--report"}, &report, os.Stderr); status != 0 || !strings.HasPrefix(report.String(), "{") {
+	if status := Run(root, []string{"capabilities", "--report"}, &report, os.Stderr); status != 0 || !strings.HasPrefix(report.String(), "{") {
 		t.Errorf("--report prints %.80q (status %d)", report.String(), status)
 	}
 }

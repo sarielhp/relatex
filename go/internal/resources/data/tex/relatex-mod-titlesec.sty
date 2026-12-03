@@ -1,0 +1,130 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-titlesec}[2026/11/25 collector module: titlesec]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses titlesec.
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+% Its Lua part (relatex-mod-titlesec.lua).
+\directlua{require('relatex-mod-titlesec').install(ltd, ltd.kernel_api)}
+% titlesec defines \@makechapterhead and \@makeschapterhead anew at every \titleformat{\chapter}
+% (\ttl@compatchapter): one in the document (books/0007's appendix, formal.tex) replaced the wrapped heads, and no
+% chapter after it was observed (the appendix chapter, the bibliography, the index). They are wrapped again.
+\renewcommand{\ltd@titlesec@chapters}{%
+  \@ifundefined{ttl@compatchapter}{}{%
+    \AddToHook{cmd/ttl@compatchapter/after}[relatex-titlesec-chapters]{%
+      \ltd@chapterhead{@makechapterhead}\ltd@chapterhead{@makeschapterhead}}}%
+  \ltd@titlesec@part{page}\ltd@titlesec@part{part}}
+% titlesec sets \part with its own class, page (a class with \chapter) or part, never through \@part and \@endpart
+% (books/0007: "I Foundations" had no heading). Its first step (\ttl@page@i, \ttl@part@i: NAME[TOC]{TITLE}) steps the
+% counter, its second typesets the title: the part begins before the first, after the page class's own page break
+% (repeated there, where it finds an empty page and breaks nothing), and ends after the second.
+\edef\ltd@ttl@partname{\detokenize{part}}
+\def\ltd@ttl@ifpart#1{\edef\ltd@ttl@name{#1}\edef\ltd@ttl@name{\detokenize\expandafter{\ltd@ttl@name}}%
+  \ifx\ltd@ttl@name\ltd@ttl@partname\expandafter\@firstofone\else\expandafter\@gobble\fi}
+\newcommand{\ltd@titlesec@part}[1]{%
+  \@ifundefined{ttl@#1@ii}{}{%
+    \expandafter\let\csname ltd@orig@ttl@#1@i\expandafter\endcsname\csname ttl@#1@i\endcsname
+    \expandafter\let\csname ltd@orig@ttl@#1@ii\expandafter\endcsname\csname ttl@#1@ii\endcsname
+    \expandafter\def\csname ttl@#1@i\endcsname##1[##2]##3{%
+      \ltd@ttl@ifpart{##1}{\ltd@titlesec@partbreak{#1}\ltd@flushpar\directlua{ltd.heading('part',false,false)}}%
+      \csname ltd@orig@ttl@#1@i\endcsname{##1}[{##2}]{##3}}%
+    \expandafter\def\csname ttl@#1@ii\endcsname##1##2##3##4##5##6##7{%
+      \csname ltd@orig@ttl@#1@ii\endcsname{##1}{##2}{##3}{##4}{##5}{##6}{##7}%
+      \ltd@ttl@ifpart{##1}{\directlua{ltd.heading('part',true,false)}}}}}
+\def\ltd@titlesec@partbreak#1{\def\ltd@ttl@name{#1}\def\ltd@tmpa{page}%
+  \ifx\ltd@ttl@name\ltd@tmpa\if@openright\cleardoublepage\else\clearpage\fi\fi}
+\renewcommand{\ltd@titlesecheadings}{%
+  \ltd@titlesec@level{section}\ltd@titlesec@level{subsection}\ltd@titlesec@level{subsubsection}%
+  \@ifundefined{paragraph}{}{\ltd@titlesec@level{paragraph}}\@ifundefined{subparagraph}{}{\ltd@titlesec@level{subparagraph}}}
+\newcommand{\ltd@titlesec@level}[1]{%
+  \expandafter\NewCommandCopy\csname ltd@orig@#1\expandafter\endcsname\csname #1\endcsname
+  \expandafter\RenewDocumentCommand\csname #1\endcsname{s o m}{%
+    \ltd@flushpar
+    \ltd@titlesec@runin{#1}{##1}%
+    \directlua{ltd.section_begin('#1',\ltd@ttl@runin)}%
+    \ltd@pdfstring{##1}{#1}{##2}{##3}%
+    \directlua{ltd.titlesec_runin_title(\ltd@ttl@runin)}%
+    \IfBooleanTF{##1}
+      {\csname ltd@orig@#1\endcsname*{##3}}
+      {\IfNoValueTF{##2}{\csname ltd@orig@#1\endcsname{##3}}{\csname ltd@orig@#1\endcsname[##2]{##3}}}%
+    \directlua{ltd.titlesec_runin_title(false)}%
+    \directlua{ltd.section_end(\ltd@ttl@runin)}}}
+% Whether titlesec sets the level run in (\ltd@ttl@runin: true or false): the format titlesec's own lookup selects
+% (\ttl@select: \ttlf@NAME, or its numberless variant when the heading prints no number, as \ttl@labelling decides:
+% starred, or deeper than secnumdepth) begins with the runin shape, \ttlh@runin. #2: the star (\BooleanTrue or \BooleanFalse).
+\newcommand{\ltd@titlesec@runin}[2]{%
+  \begingroup
+    \IfBooleanTF{#2}{\ttl@labelfalse}{\ttl@labeltrue\@nameuse{ttl@#1label}}%
+    \ifttl@label\ifnum\@nameuse{ttll@#1}>\c@secnumdepth\relax\ttl@labelfalse\fi\fi
+    \@ifundefined{ttlp@#1}{\let\ttl@key@page\@empty}{\ttlp@fetch{#1}}%
+    \edef\ttl@key@numberless{\ifttl@label//\else/*\fi}%
+    \def\ttl@b{ttlf@#1}%
+    \def\ttl@a##1{\csname ttl@key@##1\endcsname}%
+    \let\ttl@c\@empty
+    \ttl@trylist
+    \gdef\ltd@ttl@runin{false}%
+    \ifx\ttl@c\@empty\else\expandafter\ltd@ttl@shape\ttl@c\fi
+  \endgroup}
+% The format macro (#1, \ttlf@...) begins with its shape. Its replacement text is read as a string, never expanded:
+% with titlesec's [explicit] option the format takes the title as an argument, and its text may hold \par.
+\ExplSyntaxOn
+\str_new:N \l__ltd_ttl_spec_str
+\str_new:N \l__ltd_ttl_runin_str
+\cs_new_protected:Npn \ltd@ttl@shape #1
+  {
+    \token_if_macro:NT #1
+      {
+        \str_set:Ne \l__ltd_ttl_spec_str { \cs_replacement_spec:N #1 }
+        \str_set:Ne \l__ltd_ttl_runin_str { \token_to_str:N \ttlh@runin \c_space_tl }
+        \str_if_eq:eeT
+          { \str_range:Nnn \l__ltd_ttl_spec_str { 1 } { \str_count:N \l__ltd_ttl_runin_str } }
+          { \l__ltd_ttl_runin_str }
+          { \gdef \ltd@ttl@runin { true } }
+      }
+  }
+\ExplSyntaxOff
+% The printed label of a titlesec heading (from relatex-external.sty, under its printed-text probe switch).
+\ifcsname ltd@noprinted\endcsname\else
+% titlesec keeps no \@svsec: a heading's label is the second argument of the shape that sets it (\ttlh@hang,
+% \ttlh@display and the others: format, label, separator, ...), read when the heading is numbered (\ifttl@toclabel; a
+% numberless format sets \ifttl@label to print its own label, papers2/0254). It is typeset in the scratch box;
+% ltd.heading_label gives it to the heading that began last. The shape is wrapped (the kernel cannot give it a command
+% hook: its body defines \ttl@makeline##1); the probe runs before it, inside \ttl@select's group, where nothing scans
+% past it.
+\ExplSyntaxOn
+\cs_new_protected:Npn \ltd@probe@titlelabel #1
+  {
+    \legacy_if:nTF { ttl@toclabel }
+      { \ltd@probe {#1} { \directlua { ltd.heading_label(\number\ltd@probebox, '\luaescapestring{\detokenize{#1}}') } } }
+      { \directlua { ltd.heading_label() } }
+  }
+\cs_new_protected:Npn \__ltd_title_shape_wrap:n #1
+  {
+    \bool_lazy_and:nnT { \cs_if_exist_p:c { ttlh@#1 } }
+      { \str_if_eq_p:ee { \exp_args:Nc \cs_argument_spec:N { ttlh@#1 } }
+        { \c_hash_str 1 \c_hash_str 2 \c_hash_str 3 \c_hash_str 4 \c_hash_str 5 \c_hash_str 6 \c_hash_str 7 \c_hash_str 8 } }
+      {
+        \cs_gset_eq:cc { ltd@orig@ttlh@#1 } { ttlh@#1 }
+        \cs_gset:cpn { ttlh@#1 } ##1##2##3##4##5##6##7##8
+          {
+            \ltd@probe@titlelabel {##2}
+            \use:c { ltd@orig@ttlh@#1 } {##1} {##2} {##3} {##4} {##5} {##6} {##7} {##8}
+          }
+      }
+  }
+\AddToHook{begindocument}
+  {
+    \IfPackageLoadedT { titlesec }
+      {
+        \clist_map_function:nN
+          { hang, display, runin, block, frame, leftmargin, rightmargin, margin, wrap, drop }
+          \__ltd_title_shape_wrap:n
+      }
+  }
+\ExplSyntaxOff
+\fi
+\PopDefaultHookLabel
+\endinput

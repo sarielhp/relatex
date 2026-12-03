@@ -1,0 +1,2405 @@
+{
+  "records": [
+    {
+      "kind": "role",
+      "type": "fact",
+      "spans": [
+        {
+          "last": 49,
+          "owner": 18,
+          "first": 1
+        },
+        {
+          "last": 32,
+          "owner": 21,
+          "first": 1
+        },
+        {
+          "last": 15,
+          "owner": 24,
+          "first": 1
+        },
+        {
+          "last": 10,
+          "owner": 26,
+          "first": 1
+        },
+        {
+          "last": 21,
+          "owner": 29,
+          "first": 1
+        },
+        {
+          "last": 7,
+          "owner": 31,
+          "first": 1
+        }
+      ],
+      "ran": 1,
+      "role": "frontmatter",
+      "items": 134,
+      "tap": "maketitle"
+    },
+    {
+      "kind": "role",
+      "type": "fact",
+      "spans": [
+        {
+          "last": 9,
+          "owner": 12,
+          "first": 1
+        },
+        {
+          "last": 33,
+          "owner": 14,
+          "first": 1
+        }
+      ],
+      "ran": 1,
+      "role": "frontmatter",
+      "items": 42,
+      "tap": "abstract"
+    },
+    {
+      "ran": 1,
+      "role": "title",
+      "tap": "setter",
+      "case": "upper",
+      "items": 10,
+      "spans": [
+        {
+          "inst": 1,
+          "last": 10,
+          "owner": 26,
+          "first": 1
+        }
+      ],
+      "kind": "role",
+      "type": "fact",
+      "profile": "amsart"
+    },
+    {
+      "ran": 1,
+      "role": "authors",
+      "tap": "setter",
+      "case": "upper",
+      "items": 21,
+      "spans": [
+        {
+          "inst": 1,
+          "last": 12,
+          "owner": 29,
+          "first": 1
+        },
+        {
+          "inst": 2,
+          "last": 21,
+          "owner": 29,
+          "first": 13
+        }
+      ],
+      "kind": "role",
+      "type": "fact",
+      "profile": "amsart"
+    },
+    {
+      "ran": 1,
+      "role": "dedicatory",
+      "tap": "slot",
+      "spans": [
+        {
+          "inst": 1,
+          "last": 7,
+          "owner": 31,
+          "first": 1
+        }
+      ],
+      "items": 7,
+      "kind": "role",
+      "type": "fact",
+      "profile": "amsart"
+    },
+    {
+      "kind": "role",
+      "type": "fact",
+      "unobserved": "tap not executed",
+      "ran": 0,
+      "profile": "amsart",
+      "role": "date",
+      "tap": "slot"
+    },
+    {
+      "ran": 1,
+      "role": "subjclass",
+      "tap": "slot",
+      "spans": [
+        {
+          "inst": 1,
+          "last": 48,
+          "owner": 18,
+          "first": 37
+        }
+      ],
+      "items": 12,
+      "kind": "role",
+      "type": "fact",
+      "profile": "amsart"
+    },
+    {
+      "ran": 1,
+      "role": "keywords",
+      "tap": "slot",
+      "spans": [
+        {
+          "inst": 1,
+          "last": 31,
+          "owner": 21,
+          "first": 20
+        }
+      ],
+      "items": 12,
+      "kind": "role",
+      "type": "fact",
+      "profile": "amsart"
+    },
+    {
+      "ran": 1,
+      "role": "thanks",
+      "tap": "setter",
+      "spans": [
+        {
+          "inst": 1,
+          "last": 15,
+          "owner": 24,
+          "first": 1
+        }
+      ],
+      "items": 15,
+      "kind": "role",
+      "type": "fact",
+      "profile": "amsart"
+    },
+    {
+      "ran": 1,
+      "role": "abstract",
+      "tap": "env",
+      "spans": [
+        {
+          "inst": 1,
+          "last": 9,
+          "owner": 12,
+          "first": 1
+        },
+        {
+          "inst": 1,
+          "last": 33,
+          "owner": 14,
+          "first": 1
+        }
+      ],
+      "items": 42,
+      "kind": "role",
+      "type": "fact",
+      "profile": "amsart"
+    },
+    {
+      "ran": 2,
+      "role": "address",
+      "tap": "list",
+      "spans": [
+        {
+          "inst": 1,
+          "last": 23,
+          "owner": 38,
+          "first": 1
+        },
+        {
+          "inst": 2,
+          "last": 23,
+          "owner": 40,
+          "first": 1
+        }
+      ],
+      "items": 46,
+      "kind": "role",
+      "type": "fact",
+      "profile": "amsart"
+    },
+    {
+      "ran": 1,
+      "role": "curraddr",
+      "tap": "list",
+      "spans": [
+        {
+          "inst": 2,
+          "last": 24,
+          "owner": 41,
+          "first": 16
+        }
+      ],
+      "items": 9,
+      "kind": "role",
+      "type": "fact",
+      "profile": "amsart"
+    },
+    {
+      "ran": 2,
+      "role": "email",
+      "tap": "list",
+      "spans": [
+        {
+          "inst": 1,
+          "last": 28,
+          "owner": 39,
+          "first": 14
+        },
+        {
+          "inst": 2,
+          "last": 28,
+          "owner": 42,
+          "first": 14
+        }
+      ],
+      "items": 30,
+      "kind": "role",
+      "type": "fact",
+      "profile": "amsart"
+    },
+    {
+      "ran": 1,
+      "role": "urladdr",
+      "tap": "list",
+      "spans": [
+        {
+          "inst": 2,
+          "last": 26,
+          "owner": 43,
+          "first": 5
+        }
+      ],
+      "items": 22,
+      "kind": "role",
+      "type": "fact",
+      "profile": "amsart"
+    },
+    {
+      "group": "hbox",
+      "items": [
+        {
+          "type": "text",
+          "style": 35,
+          "space": " ",
+          "text": "A"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "b"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "c"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "."
+        }
+      ],
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "owner": 12,
+      "entity": 0
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "style": 35,
+          "space": " ",
+          "text": "A"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "b"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "c"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "."
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "T"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "h"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "b"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "c"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "f"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "n"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "A"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "M"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "S"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "p"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "p"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "."
+        }
+      ],
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "owner": 14,
+      "entity": 0
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "2"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "0"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "2"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "0"
+        },
+        {
+          "type": "text",
+          "style": 36,
+          "space": " ",
+          "text": "M"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "h"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "m"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "i"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "c"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "style": 36,
+          "space": " ",
+          "text": "S"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "u"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "b"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "j"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "c"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "style": 36,
+          "space": " ",
+          "text": "C"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "l"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "i"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "fi"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "c"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "i"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "n"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "."
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "P"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "i"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "m"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "y"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "0"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "5"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "C"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "1"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "0"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "."
+        }
+      ],
+      "role": "footnote",
+      "kind": "flow_candidate",
+      "owner": 18,
+      "entity": 1
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "K"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "y"
+        },
+        {
+          "type": "text",
+          "style": 36,
+          "space": " ",
+          "text": "w"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "d"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "style": 36,
+          "space": " ",
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "n"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "d"
+        },
+        {
+          "type": "text",
+          "style": 36,
+          "space": " ",
+          "text": "p"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "h"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "."
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "g"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "p"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "h"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": ","
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "."
+        }
+      ],
+      "role": "footnote",
+      "kind": "flow_candidate",
+      "owner": 21,
+      "entity": 2
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "F"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "u"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "n"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "d"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "d"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "b"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "y"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "g"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "n"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "."
+        }
+      ],
+      "role": "footnote",
+      "kind": "flow_candidate",
+      "owner": 24,
+      "entity": 3
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "style": 37,
+          "space": " ",
+          "text": "A"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 37,
+          "text": "N"
+        },
+        {
+          "type": "text",
+          "style": 37,
+          "space": " ",
+          "text": "A"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 37,
+          "text": "M"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 37,
+          "text": "S"
+        },
+        {
+          "type": "text",
+          "style": 37,
+          "space": " ",
+          "text": "T"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 37,
+          "text": "I"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 37,
+          "text": "T"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 37,
+          "text": "L"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 37,
+          "text": "E"
+        }
+      ],
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "owner": 26,
+      "entity": 0
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "A"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "N"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "N"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "A"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "U"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "T"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "H"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "O"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "R"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "A"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "N"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "D"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "B"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "O"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "B"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "W"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "R"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "I"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "T"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "E"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "R"
+        }
+      ],
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "owner": 29,
+      "entity": 0
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "T"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "style": 36,
+          "space": " ",
+          "text": "C"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "l"
+        }
+      ],
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "owner": 31,
+      "entity": 0
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "D"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "p"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "style": 35,
+          "space": " ",
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "f"
+        },
+        {
+          "type": "text",
+          "style": 35,
+          "space": " ",
+          "text": "T"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "h"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "i"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "n"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "g"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": ","
+        },
+        {
+          "type": "text",
+          "style": 35,
+          "space": " ",
+          "text": "S"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "m"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "w"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "h"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "style": 35,
+          "space": " ",
+          "text": "U"
+        }
+      ],
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "owner": 38,
+      "entity": 5
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "E"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "m"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "i"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "l"
+        },
+        {
+          "type": "text",
+          "style": 36,
+          "space": " ",
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "d"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "d"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": ":"
+        },
+        {
+          "type": "text",
+          "style": 39,
+          "space": " ",
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "n"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "n"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "@"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "x"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "m"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "p"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "l"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "."
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "g"
+        }
+      ],
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "owner": 39,
+      "entity": 5
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "D"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "p"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "style": 35,
+          "space": " ",
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "f"
+        },
+        {
+          "type": "text",
+          "style": 35,
+          "space": " ",
+          "text": "T"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "h"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "i"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "n"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "g"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": ","
+        },
+        {
+          "type": "text",
+          "style": 35,
+          "space": " ",
+          "text": "S"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "m"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "w"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "h"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 35,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "style": 35,
+          "space": " ",
+          "text": "U"
+        }
+      ],
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "owner": 40,
+      "entity": 5
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "C"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "u"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "n"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "style": 36,
+          "space": " ",
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "d"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "d"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": ":"
+        },
+        {
+          "type": "text",
+          "style": 16,
+          "space": " ",
+          "text": "E"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "l"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "w"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "h"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": "e"
+        }
+      ],
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "owner": 41,
+      "entity": 5
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "E"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "m"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "i"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "l"
+        },
+        {
+          "type": "text",
+          "style": 36,
+          "space": " ",
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "d"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "d"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "s"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": ":"
+        },
+        {
+          "type": "text",
+          "style": 39,
+          "space": " ",
+          "text": "b"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "b"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "@"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "x"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "m"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "p"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "l"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "."
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "g"
+        }
+      ],
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "owner": 42,
+      "entity": 5
+    },
+    {
+      "group": "paragraph",
+      "items": [
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "U"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "R"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 36,
+          "text": "L"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 16,
+          "text": ":"
+        },
+        {
+          "type": "text",
+          "style": 39,
+          "space": " ",
+          "text": "h"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "t"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "p"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": ":"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "/"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "/"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "x"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "a"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "m"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "p"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "l"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "e"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "."
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "r"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "g"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "/"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "b"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "o"
+        },
+        {
+          "type": "text",
+          "space": "",
+          "style": 39,
+          "text": "b"
+        }
+      ],
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "owner": 43,
+      "entity": 5
+    }
+  ],
+  "frontmatter": {
+    "title": "An AMS Title",
+    "authors": [
+      {
+        "affiliations": [
+          "Dept of Things, Somewhere U"
+        ],
+        "emails": [
+          "ann@example.org"
+        ],
+        "name": "Ann Author"
+      },
+      {
+        "affiliations": [
+          "Dept of Things, Somewhere U",
+          "Elsewhere"
+        ],
+        "emails": [
+          "bob@example.org"
+        ],
+        "name": "Bob Writer"
+      }
+    ],
+    "abstract": "The abstract of an AMS paper."
+  }
+}

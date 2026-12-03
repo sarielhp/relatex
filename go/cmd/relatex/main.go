@@ -21,14 +21,15 @@ import (
 func main() {
 	tuneCollector()
 	command.UseTempRoot()
+	// The global configuration's cache root decides where the resources unpack.
+	cli.ConfigureEarly()
 	root, err := root()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "relatex: cannot unpack its resources:", err)
 		os.Exit(1)
 	}
-	cli.Root = root
 	cli.Name = programName(os.Args[0])
-	os.Exit(profiled(func() int { return cli.Run(os.Args[1:], os.Stdout, os.Stderr) }))
+	os.Exit(profiled(func() int { return cli.Run(root, os.Args[1:], os.Stdout, os.Stderr) }))
 }
 
 func root() (string, error) {
@@ -89,7 +90,11 @@ func profiled(run func() int) int {
 	if err != nil {
 		return run()
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "relatex: close CPU profile %s: %v\n", path, err)
+		}
+	}()
 	if err := pprof.StartCPUProfile(file); err != nil {
 		return run()
 	}

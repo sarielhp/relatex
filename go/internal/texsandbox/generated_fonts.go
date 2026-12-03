@@ -13,7 +13,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/lockfile"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // MaxGeneratedFonts bounds how many missing TFMs one build may ask mktextfm to generate
@@ -56,7 +55,7 @@ func WithGeneratedFonts(environment map[string]string) map[string]string {
 func MissingMetricFonts(logText string) []string {
 	lines := strings.Split(strings.ReplaceAll(logText, "\r\n", "\n"), "\n")
 	names := []string{}
-	for index := 0; index < len(lines); index++ {
+	for index := range lines {
 		if !strings.HasPrefix(lines[index], "! Font ") {
 			continue
 		}
@@ -147,20 +146,25 @@ func (g *FontGenerator) Recover(logText string, deadline time.Time) bool {
 // RunPass runs step repeatedly while it stops without timing out on missing TFMs and Recover
 // generates or finds at least one new font before deadline. When non-nil, onRetry runs before
 // each rerun.
-func (g *FontGenerator) RunPass(logPath string, deadline time.Time, step func() rec.Map, onRetry func()) rec.Map {
+func (g *FontGenerator) RunPass(logPath string, deadline time.Time, step func() map[string]any, onRetry func()) map[string]any {
 	for {
 		stage := step()
-		if g == nil || rec.Equal(stage["exit"], int64(0)) || stage["timeout"] == true {
-			return stage
-		}
-		data, err := os.ReadFile(logPath)
-		if err != nil || !g.Recover(strings.ToValidUTF8(string(data), "\uFFFD"), deadline) {
+		if exitZero(stage["exit"]) || stage["timeout"] == true || !g.RecoverLog(logPath, deadline) {
 			return stage
 		}
 		if onRetry != nil {
 			onRetry()
 		}
 	}
+}
+
+// RecoverLog reports whether a failed pass should be retried after generating missing fonts.
+func (g *FontGenerator) RecoverLog(logPath string, deadline time.Time) bool {
+	if g == nil {
+		return false
+	}
+	data, err := os.ReadFile(logPath)
+	return err == nil && g.Recover(strings.ToValidUTF8(string(data), "\uFFFD"), deadline)
 }
 
 func remainingStepTimeout(deadline time.Time) time.Duration {
@@ -177,13 +181,9 @@ func remainingStepTimeout(deadline time.Time) time.Duration {
 func (g *FontGenerator) ensureTFM(name string, timeout time.Duration) (created, available bool) {
 	mkdir(g.GeneratedDir)
 	lock, err := os.OpenFile(filepath.Join(g.GeneratedDir, "build.lock"), os.O_RDWR|os.O_CREATE, 0o644)
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	defer lock.Close()
-	if lockErr := lockfile.Lock(lock); lockErr != nil {
-		rec.Fail("%v", lockErr)
-	}
+	check(err)
+	defer func() { _ = lock.Close() }()
+	check(lockfile.Lock(lock))
 	if hasTFM(g.GeneratedDir, name) {
 		return false, true
 	}
@@ -192,7 +192,7 @@ func (g *FontGenerator) ensureTFM(name string, timeout time.Duration) (created, 
 		return false, false
 	}
 	scratch := command.Scratch("mktextfm-")
-	defer os.RemoveAll(scratch)
+	defer func() { _ = os.RemoveAll(scratch) }()
 	environment := map[string]string{
 		"PATH":          command.ToolPath(g.Engine),
 		"TEXMFVAR":      g.GeneratedDir,
@@ -202,8 +202,9 @@ func (g *FontGenerator) ensureTFM(name string, timeout time.Duration) (created, 
 		"TMP":           scratch,
 		"TEMP":          scratch,
 	}
-	stage := command.Run([]string{tool, name}, scratch, filepath.Join(scratch, "mktextfm.log"), timeout, environment)
-	if !rec.Equal(stage["exit"], int64(0)) || stage["timeout"] == true || !hasTFM(g.GeneratedDir, name) {
+	arguments := metafontCommand(g.Engine, []string{tool, name}, scratch, g.GeneratedDir, environment)
+	stage := command.Run(arguments, scratch, filepath.Join(scratch, "mktextfm.log"), timeout, environment)
+	if !exitZero(stage["exit"]) || stage["timeout"] == true || !hasTFM(g.GeneratedDir, name) {
 		return false, false
 	}
 	fmt.Fprintf(os.Stderr, "engine: mktextfm %s\n", name)

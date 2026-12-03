@@ -12,8 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Version names the document's index graph.
@@ -21,6 +19,80 @@ const Version = "index-1"
 
 // Diagnostic is a loss the export reports: its code and message.
 type Diagnostic struct{ Code, Message string }
+
+// SpanInput is one inline span of a reading block or document node.
+type SpanInput struct {
+	Type string
+	Text string
+}
+
+// BlockInput is one reading block owned by a flow owner.
+type BlockInput struct {
+	ID       any
+	HasOwner bool
+	Owner    int64
+	Content  []SpanInput
+}
+
+// StreamRow is one index-related collector diagnostic row.
+type StreamRow struct {
+	Code    string
+	Anchor  int64
+	Key     string
+	Printed string
+	Name    string
+	Owner   int64
+	File    string
+	Part    int64
+	Missing bool
+	Text    string
+	Level   int64
+	Item    int64
+}
+
+// AnchorRecord is one placed index anchor in document.json's index.anchors.
+type AnchorRecord struct {
+	ID    string
+	Block string
+	Span  int64
+	Page  string
+	Key   string
+}
+
+// PlacedLocator is one locator entry in document.json's index.indexes[*].entries[*].locators.
+type PlacedLocator struct {
+	Kind    string
+	Target  string
+	Text    string
+	Page    string
+	Anchors []string
+	Placed  bool
+	Block   string
+	Span    int64
+	Start   int64
+}
+
+// IndexEntry is one entry in a typeset index.
+type IndexEntry struct {
+	Level    int64
+	Term     string
+	Block    string
+	Locators []PlacedLocator
+}
+
+// IndexRecord is one typeset index in document.json's index.indexes.
+type IndexRecord struct {
+	Source  string
+	Status  string
+	Entries []IndexEntry
+}
+
+// Graph is the typed document.json index graph.
+type Graph struct {
+	SchemaVersion string
+	Anchors       []AnchorRecord
+	Indexes       []IndexRecord
+}
 
 var controlSpace = regexp.MustCompile(`(\\[A-Za-z@]+) +`)
 
@@ -49,61 +121,55 @@ type source struct {
 
 type projection struct {
 	uid         func(scope string, key any) string
-	blocks      map[int64][]rec.Map // reading blocks by flow owner, in order
+	blocks      map[int64][]BlockInput // reading blocks by flow owner, in order
 	anchors     []anchor
 	byPath      map[string][]anchor
 	diagnostics []Diagnostic
 }
 
-// Project is the index graph of a paper document, nil when the paper issued no index entry and
-// typeset no index. inspection holds the collector's records (diagnostics) and the reading's
-// blocks; uid names a reading block's document node.
-func Project(inspection rec.Map, uid func(scope string, key any) string) (rec.Map, []Diagnostic) {
-	p := &projection{uid: uid, blocks: map[int64][]rec.Map{}, byPath: map[string][]anchor{}}
-	for _, value := range rec.FetchList(rec.FetchMap(inspection, "reading"), "blocks") {
-		block := rec.AsMap(value)
-		if owner, ok := block["owner"].(int64); ok {
-			p.blocks[owner] = append(p.blocks[owner], block)
+// ProjectTyped builds the typed index graph from typed reading blocks and stream rows.
+func ProjectTyped(blocks []BlockInput, rows []StreamRow, uid func(scope string, key any) string) (*Graph, []Diagnostic) {
+	p := &projection{uid: uid, blocks: map[int64][]BlockInput{}, byPath: map[string][]anchor{}}
+	for _, block := range blocks {
+		if block.HasOwner {
+			p.blocks[block.Owner] = append(p.blocks[block.Owner], block)
 		}
 	}
-	sources := p.read(rec.FetchList(inspection, "diagnostics"))
+	sources := p.readRows(rows)
 	if len(p.anchors) == 0 && len(sources) == 0 {
 		return nil, nil
 	}
-	indexes := []any{}
+	indexes := make([]IndexRecord, 0, len(sources))
 	for _, item := range sources {
 		indexes = append(indexes, p.index(item))
 	}
-	anchors := []any{}
+	anchors := make([]AnchorRecord, 0, len(p.anchors))
 	for _, a := range p.anchors {
 		if a.block != "" {
-			anchors = append(anchors, rec.Map{"id": a.id, "block": a.block, "span": a.span, "page": a.page, "key": a.key})
+			anchors = append(anchors, AnchorRecord{ID: a.id, Block: a.block, Span: a.span, Page: a.page, Key: a.key})
 		}
 	}
-	return rec.Map{"schema_version": Version, "anchors": anchors, "indexes": indexes}, p.diagnostics
+	return &Graph{SchemaVersion: Version, Anchors: anchors, Indexes: indexes}, p.diagnostics
 }
 
-// read gathers the collector's index records in stream order.
-func (p *projection) read(rows []any) []*source {
+func (p *projection) readRows(rows []StreamRow) []*source {
 	sources := []*source{}
 	var current *source
 	items := int64(0)
-	for _, value := range rows {
-		row := rec.AsMap(value)
-		switch row["code"] {
+	for _, row := range rows {
+		switch row.Code {
 		case "index_anchor":
 			p.addAnchor(row)
 		case "index_source":
-			part, _ := row["part"].(int64)
-			if current == nil || part <= 1 {
-				current = &source{file: rec.ToS(row["file"]), owners: map[int64][]int64{}, offset: items, missing: row["missing"] == true}
+			if current == nil || row.Part <= 1 {
+				current = &source{file: row.File, owners: map[int64][]int64{}, offset: items, missing: row.Missing}
 				sources = append(sources, current)
 			}
-			current.text.WriteString(rec.ToS(row["text"]))
+			current.text.WriteString(row.Text)
 		case "index_item":
 			items++
 			if current != nil {
-				current.levels = append(current.levels, rec.AsInt(row["level"]))
+				current.levels = append(current.levels, row.Level)
 			}
 		case "index_item_owner":
 			p.addOwner(sources, row)
@@ -112,20 +178,21 @@ func (p *projection) read(rows []any) []*source {
 	return sources
 }
 
-func (p *projection) addAnchor(row rec.Map) {
-	path, encap := KeyPath(rec.ToS(row["key"]))
+func (p *projection) addAnchor(row StreamRow) {
+	path, encap := KeyPath(row.Key)
 	compared := make([]string, len(path))
 	for index, level := range path {
 		compared[index] = Comparable(level)
 	}
-	a := anchor{id: fmt.Sprintf("idx-%d", rec.AsInt(row["anchor"])), page: rec.ToS(row["printed"]),
-		path: strings.Join(compared, "\x00"), key: rec.ToS(row["key"]), encap: encap, name: rec.ToS(row["name"])}
-	owner, _ := row["owner"].(int64)
-	if block, span, ok := p.textSpan(owner); ok {
+	a := anchor{
+		id: fmt.Sprintf("idx-%d", row.Anchor), page: row.Printed,
+		path: strings.Join(compared, "\x00"), key: row.Key, encap: encap, name: row.Name,
+	}
+	if block, span, ok := p.textSpan(row.Owner); ok {
 		a.block, a.span = block, span
 	} else {
 		p.diagnostics = append(p.diagnostics, Diagnostic{"index.anchor_unplaced",
-			fmt.Sprintf("the index entry %q issued on page %s has no paragraph in the reading; its page links lead nowhere", rec.ToS(row["key"]), a.page)})
+			fmt.Sprintf("the index entry %q issued on page %s has no paragraph in the reading; its page links lead nowhere", row.Key, a.page)})
 	}
 	p.anchors = append(p.anchors, a)
 	if a.block != "" {
@@ -133,38 +200,32 @@ func (p *projection) addAnchor(row rec.Map) {
 	}
 }
 
-// textSpan is the first text span of the paragraphs a flow owner made: an anchor sits inside it,
-// so the block's children stay its spans.
 func (p *projection) textSpan(owner int64) (string, int64, bool) {
 	for _, block := range p.blocks[owner] {
-		for index, value := range rec.FetchList(block, "content") {
-			if rec.AsMap(value)["type"] == "text" {
-				return p.uid("block", rec.Fetch(block, "id")), int64(index), true
+		for index, span := range block.Content {
+			if span.Type == "text" {
+				return p.uid("block", block.ID), int64(index), true
 			}
 		}
 	}
 	return "", 0, false
 }
 
-// addOwner files a paragraph of an index item under the index that typeset it.
-func (p *projection) addOwner(sources []*source, row rec.Map) {
-	item, owner := rec.AsInt(row["item"]), rec.AsInt(row["owner"])
-	for index := len(sources) - 1; index >= 0; index-- {
-		if item > sources[index].offset {
-			local := item - sources[index].offset
-			if !slices.Contains(sources[index].owners[local], owner) {
-				sources[index].owners[local] = append(sources[index].owners[local], owner)
+func (p *projection) addOwner(sources []*source, row StreamRow) {
+	for _, source := range slices.Backward(sources) {
+		if row.Item > source.offset {
+			local := row.Item - source.offset
+			if !slices.Contains(source.owners[local], row.Owner) {
+				source.owners[local] = append(source.owners[local], row.Owner)
 			}
 			return
 		}
 	}
 }
 
-// index is one typeset index: its entries aligned with the items the collector observed, each
-// page number placed in its paragraph's text and linked to its term's anchors on that page.
-func (p *projection) index(item *source) rec.Map {
+func (p *projection) index(item *source) IndexRecord {
 	name := strings.TrimSuffix(filepath.Base(item.file), filepath.Ext(item.file))
-	result := rec.Map{"source": filepath.Base(item.file), "status": "unaligned", "entries": []any{}}
+	result := IndexRecord{Source: filepath.Base(item.file), Status: "unaligned", Entries: []IndexEntry{}}
 	entries, ok := ParseInd(item.text.String())
 	if item.missing || !ok || len(entries) != len(item.levels) {
 		p.diagnostics = append(p.diagnostics, Diagnostic{"index.unstructured", fmt.Sprintf(
@@ -180,13 +241,11 @@ func (p *projection) index(item *source) rec.Map {
 			return result
 		}
 	}
-	result["status"] = "aligned"
-	list := []any{}
+	result.Status = "aligned"
 	path := []string{}
 	for index, entry := range entries {
 		path = append(path[:min(len(path), entry.Level-1)], Comparable(entry.Term))
-		list = append(list, p.entry(entry, strings.Join(path, "\x00"), item.owners[int64(index+1)], name))
+		result.Entries = append(result.Entries, p.entry(entry, strings.Join(path, "\x00"), item.owners[int64(index+1)], name))
 	}
-	result["entries"] = list
 	return result
 }

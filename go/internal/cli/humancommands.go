@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The commands that report on a thing (export, validate, inspect, sync, capabilities, layers, config,
@@ -48,7 +47,7 @@ func outline(object ojson.Object, indent string, depth int) string {
 			} else {
 				fmt.Fprintf(&out, "%s%s: %s\n", indent, key, countOf(len(value), "field"))
 			}
-		case rec.Map:
+		case map[string]any:
 			fmt.Fprintf(&out, "%s%s: %s\n", indent, key, countOf(len(value), "field"))
 		case []any:
 			out.WriteString(indent + key + ": " + listText(value) + "\n")
@@ -69,7 +68,7 @@ func countOf(count int, noun string) string {
 
 // scalarText is a scalar as a person reads it, long text shortened.
 func scalarText(value any) string {
-	text := strings.Join(strings.Fields(rec.ToS(value)), " ")
+	text := strings.Join(strings.Fields(toString(value)), " ")
 	if value == nil {
 		text = "none"
 	}
@@ -102,7 +101,7 @@ func inline(object ojson.Object) string {
 	parts := []string{}
 	for _, pair := range object {
 		switch pair.Value().(type) {
-		case ojson.Object, rec.Map, []any:
+		case ojson.Object, map[string]any, []any:
 			continue
 		}
 		parts = append(parts, pair.Key()+"="+scalarText(pair.Value()))
@@ -137,11 +136,11 @@ func problemLines(label string, list []any) string {
 
 // exportHuman is what an export or reconstruct did: the format, where the directory is, the losses.
 func exportHuman(format string, result ojson.Object) string {
-	text := fmt.Sprintf("Wrote %s to %s\n", format, rec.ToS(result.Get("directory")))
-	if file := rec.ToS(result.Get("file")); file != "" {
+	text := fmt.Sprintf("Wrote %s to %s\n", format, toString(result.Get("directory")))
+	if file := toString(result.Get("file")); file != "" {
 		text += "  main file: " + file + "\n"
 	}
-	if status := rec.ToS(result.Get("status")); status != "success" {
+	if status := toString(result.Get("status")); status != "success" {
 		text += "  status: " + status + "\n"
 	}
 	losses, _ := result.Get("losses").([]any)
@@ -153,16 +152,16 @@ func exportHuman(format string, result ojson.Object) string {
 
 // validateHuman is the verdict on a bundle and what it holds.
 func validateHuman(result ojson.Object) string {
-	text := fmt.Sprintf("Bundle %s: %s nodes, %s images, %s fonts\n", rec.ToS(result.Get("status")), rec.ToS(result.Get("nodes")),
-		rec.ToS(result.Get("images")), rec.ToS(result.Get("fonts")))
-	return text + "  scope: " + rec.ToS(result.Get("scope")) + "\n"
+	text := fmt.Sprintf("Bundle %s: %s nodes, %s images, %s fonts\n", toString(result.Get("status")), toString(result.Get("nodes")),
+		toString(result.Get("images")), toString(result.Get("fonts")))
+	return text + "  scope: " + toString(result.Get("scope")) + "\n"
 }
 
 // inspectHuman is what the inspected part of a bundle holds, with the bundle named.
 func inspectHuman(result ojson.Object) string {
 	inner, _ := result.Get("result").(ojson.Object)
 	subject := "MathML"
-	if bundle := rec.ToS(result.Get("bundle")); bundle != "" {
+	if bundle := toString(result.Get("bundle")); bundle != "" {
 		subject = bundle
 	}
 	return "Inspected " + subject + "\n" + outline(inner, "  ", outlineDepth)
@@ -171,7 +170,7 @@ func inspectHuman(result ojson.Object) string {
 // syncHuman is the words a query found, one line each.
 func syncHuman(result ojson.Object) string {
 	matches, _ := result.Get("matches").([]any)
-	text := fmt.Sprintf("%s for the %s query\n", countOf(len(matches), "match"), rec.ToS(result.Get("direction")))
+	text := fmt.Sprintf("%s for the %s query\n", countOf(len(matches), "match"), toString(result.Get("direction")))
 	text += entries(matches, "  ")
 	if editor, ok := result.Get("editor").(ojson.Object); ok {
 		text += "  editor: " + inline(editor) + "\n"
@@ -207,7 +206,7 @@ func withoutList(object ojson.Object, key string) ojson.Object {
 // configHuman is the settings files read and the settings in force.
 func configHuman(result ojson.Object) string {
 	text := ""
-	if written := rec.ToS(result.Get("written")); written != "" {
+	if written := toString(result.Get("written")); written != "" {
 		text += "Wrote " + written + "\n"
 	}
 	files, _ := result.Get("files").([]any)
@@ -221,19 +220,62 @@ func configHuman(result ojson.Object) string {
 // altHuman is what an alt command did to the sidecar, field by field, the sidecar first.
 func altHuman(name string) func(ojson.Object) string {
 	return func(result ojson.Object) string {
-		text := fmt.Sprintf("alt %s: %s\n", name, rec.ToS(result.Get("status")))
-		if sidecar := rec.ToS(result.Get("sidecar")); sidecar != "" {
+		text := fmt.Sprintf("alt %s: %s\n", name, toString(result.Get("status")))
+		if sidecar := toString(result.Get("sidecar")); sidecar != "" {
 			text += "  sidecar: " + sidecar + "\n"
 		}
-		return text + outline(withoutList(withoutList(result, "status"), "sidecar"), "  ", 1)
+		body := withoutList(withoutList(result, "status"), "sidecar")
+		if name == "review" {
+			return text + altReviewOutline(body, "  ")
+		}
+		return text + outline(body, "  ", 1)
 	}
+}
+
+// altReviewKeys is a review list of figure keys: none, the keys, or the first 20 and how many the
+// page names besides.
+func altReviewKeys(list []any) string {
+	if len(list) == 0 {
+		return "none"
+	}
+	shown := list
+	more := 0
+	if len(list) > 20 {
+		shown, more = list[:20], len(list)-20
+	}
+	keys := make([]string, len(shown))
+	for index, item := range shown {
+		keys[index] = scalarText(item)
+	}
+	text := strings.Join(keys, ", ")
+	if more > 0 {
+		text += fmt.Sprintf(", ... (%d more in alt-review.html)", more)
+	}
+	return text
+}
+
+// altReviewOutline is the review report with its figure-key lists named, since a lost key hides the
+// figure the author has to describe.
+func altReviewOutline(object ojson.Object, indent string) string {
+	var out strings.Builder
+	for _, pair := range object {
+		switch pair.Key() {
+		case "drafts", "missing", "stale", "done":
+			if list, ok := pair.Value().([]any); ok {
+				fmt.Fprintf(&out, "%s%s: %s\n", indent, pair.Key(), altReviewKeys(list))
+				continue
+			}
+		}
+		out.WriteString(outline(ojson.Object{pair}, indent, 1))
+	}
+	return out.String()
 }
 
 // tagPDFHuman is the tagged PDF, its verdict and its problems.
 func tagPDFHuman(result ojson.Object) string {
 	tagging, _ := result.Get("tagging").(ojson.Object)
-	text := fmt.Sprintf("Tagged %s (%s, %s)\n", rec.ToS(tagging.Get("pdf")), rec.ToS(result.Get("standard")), rec.ToS(result.Get("status")))
-	if language := rec.ToS(result.Get("language")); language != "" {
+	text := fmt.Sprintf("Tagged %s (%s, %s)\n", toString(tagging.Get("pdf")), toString(result.Get("standard")), toString(result.Get("status")))
+	if language := toString(result.Get("language")); language != "" {
 		text += "  language: " + language + "\n"
 	}
 	diagnostics, _ := result.Get("diagnostics").([]any)

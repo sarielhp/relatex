@@ -24,11 +24,14 @@ var (
 // SplitEquationTag separates the printed number a flush-left (fleqn) display carries inside
 // its line box: the display formula ends with the number as an mtext (or as one positioned
 // mtext per glyph). It returns the formula without the number and the number; a formula that
-// is nothing but the number, or no display, is returned as it is with no number.
-func SplitEquationTag(source string) (formula, tag string) {
+// is nothing but the number, or no display, is returned as it is with no number. The number is
+// split off only when TeX recorded it (recorded: the collector marked glyphs of this display as
+// its tag, an equation number or \tag); trailing parenthesised text without that record stays in
+// the formula, whatever it looks like (papers5/1229: \textbf{f$^{-1}$(\textbf{s})} ends in "(s)").
+func SplitEquationTag(source string, recorded bool) (formula, tag string) {
 	// A display row that carries its number as its label cell already has it: text that ends the
 	// row (an \eqref in a \text{} annotation: amsldoc's "by (3.24)") is the formula's own.
-	if !strings.Contains(source, `display="block"`) || strings.Contains(source, `intent=":equation-label"`) {
+	if !recorded || !strings.Contains(source, `display="block"`) || strings.Contains(source, `intent=":equation-label"`) {
 		return source, ""
 	}
 	if found := trailingTag.FindStringSubmatchIndex(source); found != nil {

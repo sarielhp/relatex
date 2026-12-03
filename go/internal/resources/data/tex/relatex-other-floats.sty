@@ -16,9 +16,31 @@
     \clist_if_in:noF { figure,figure*,table,table*,wrapfigure,wraptable } { \@currenvir }
       { \directlua{ltd.class_float_begin('\luaescapestring{#1}')} }
   }
+\cs_new_protected:Npn \__ltd_wrap_fs_capt:n #1
+  {
+    \cs_set_eq:NN \__ltd_fs_capt:nn \@fs@capt
+    \cs_set:Npn \@fs@capt ##1##2
+      {
+        \directlua{ltd.style_caption_begin('\luaescapestring{#1}')}
+        % The head the style prints (relatex-external's caption-head probe).
+        \ifdefined\ltd@probe@head \ltd@probe@head {##1} \fi
+        \__ltd_fs_capt:nn {##1} {##2}
+        \directlua{ltd.style_caption_end()}
+      }
+  }
 \cs_new_protected:Npn \__ltd_float:n #1
   {
-    \clist_if_in:nnTF { figure,table } { #1 } { \__ltd_class_float:n {#1} }
+    \clist_if_in:nnTF { figure,table } { #1 }
+      {
+        \__ltd_class_float:n {#1}
+        % A figure or table the float package restyled (\restylefloat{table}, papers2/0430) has its caption set by
+        % \float@caption, which calls \@fs@capt, never \@makecaption: observe that one.
+        \cs_if_exist:cT { @float@c@ #1 }
+          {
+            \cs_if_exist:NT \@fs@capt
+              { \cs_if_eq:cNT { @float@c@ #1 } \float@caption { \__ltd_wrap_fs_capt:n {#1} } }
+          }
+      }
       {
         \directlua{ltd.other_float_begin('\luaescapestring{#1}')}
         % The float package (\newfloat, algorithm) has already selected this float's style:
@@ -26,23 +48,17 @@
         % A kernel float (algorithm2e's algocf) has no such style: its box is read once
         % \@endfloatbox has closed it (below).
         \cs_if_exist:NF \@fs@capt { \cs_set:Npn \ltd@kernelfloatbox { } }
-        \cs_if_exist:NT \@fs@capt
-          {
-            \cs_set_eq:NN \__ltd_fs_capt:nn \@fs@capt
-            \cs_set:Npn \@fs@capt ##1##2
-              {
-                \directlua{ltd.style_caption_begin('\luaescapestring{#1}')}
-                \__ltd_fs_capt:nn {##1} {##2}
-                \directlua{ltd.style_caption_end()}
-              }
-          }
+        \cs_if_exist:NT \@fs@capt { \__ltd_wrap_fs_capt:n {#1} }
       }
   }
-\AddToHookWithArguments{cmd/@xfloat/before}[relatex-other-floats]{\__ltd_float:n {#1}}
-\AddToHookWithArguments{cmd/@xdblfloat/before}[relatex-other-floats]{\__ltd_float:n {#1}}
+% Guarded (step B): a class float opener the kernel cannot patch is hook_unattached.
+\ltd@ifhookable\@xfloat{*}{\AddToHookWithArguments{cmd/@xfloat/before}[relatex-other-floats]{\__ltd_float:n {#1}}}{}
+\ltd@ifhookable\@xdblfloat{*}{\AddToHookWithArguments{cmd/@xdblfloat/before}[relatex-other-floats]{\__ltd_float:n {#1}}}{}
+% A float opened in inner mode (a textpos textblock) has no \@currbox and \@floatpenalty 0; the kernel ends it
+% without a box, so the hooks read none.
 % A complete float box (float.sty has made its style around the body) is read in its own context.
-\AddToHook{cmd/end@float/before}[relatex-other-floats]{\directlua{ltd.float_box(\number\@currbox)}}
-\AddToHook{cmd/end@dblfloat/before}[relatex-other-floats]{\directlua{ltd.float_box(\number\@currbox)}}
+\AddToHook{cmd/end@float/before}[relatex-other-floats]{\ifnum\@floatpenalty<\z@\directlua{ltd.float_box(\number\@currbox)}\fi}
+\AddToHook{cmd/end@dblfloat/before}[relatex-other-floats]{\ifnum\@floatpenalty<\z@\directlua{ltd.float_box(\number\@currbox)}\fi}
 % The kernel's \end@float completes the box itself, after the hook above: algorithm2e's ruled
 % style sets its rules in a \vtop that the output routine would otherwise read in whatever
 % context is open then (fourth cohort 1086: an algorithm's rules ahead of the floats before it).
@@ -53,6 +69,13 @@
 % float.sty's [H] placement sets the box in the text with \float@endH, not \end@float.
 \AddToHook{cmd/float@endH/after}[relatex-other-floats]{\directlua{ltd.other_float_end()}}
 \ExplSyntaxOff
+% \ltd@formattercaption{\cmd}: a caption formatter a class or package sets as \@makecaption at run time bypasses the hooks on
+% \@makecaption itself; the formatter is observed under its own name, once inside an open caption.
+\newcommand\ltd@formattercaption[1]{%
+  \AddToHook{cmd/#1/before}[relatex-external-caption]{%
+    \ifdefined\@captype\directlua{ltd.style_caption_begin('\luaescapestring{\@captype}')}\fi}%
+  \AddToHook{cmd/#1/after}[relatex-external-caption]{%
+    \ifdefined\@captype\directlua{ltd.style_caption_end()}\fi}}
 % With the caption package a listing's caption has no \@captype (caption.sty's \lst@makecaption
 % does not set one; third cohort 587): the caption observers name its type from this.
 \def\ltd@listingcaption{}

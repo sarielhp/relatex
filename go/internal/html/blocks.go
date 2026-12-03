@@ -2,9 +2,10 @@ package html
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // blockStyle is the stylesheet of beamer blocks (decision 083, amendment 1): a block is a theorem
@@ -15,15 +16,14 @@ const blockStyle = `.block-alerted { border-left-color: var(--alert); }
 
 var blockFamilies = []string{"block", "alerted", "example"}
 
-// BlockFamily is a beamer block's template family (block, alerted, example), or "" for a node
+// BlockFamilyNode is a beamer block's template family (block, alerted, example), or "" for a node
 // that is no block. A family relatex does not know reads as a plain block.
-func BlockFamily(node rec.Map) string {
-	semantics, _ := node["semantics"].(rec.Map)
-	family, isBlock := semantics["beamer_block"].(string)
-	switch {
-	case !isBlock || node["type"] != "theorem":
+func BlockFamilyNode(node *paperdoc.Node) string {
+	if node == nil || node.Type != "theorem" || node.Semantics == nil || node.Semantics.BeamerBlock == nil {
 		return ""
-	case slices.Contains(blockFamilies, family):
+	}
+	family := *node.Semantics.BeamerBlock
+	if slices.Contains(blockFamilies, family) {
 		return family
 	}
 	return "block"
@@ -31,8 +31,8 @@ func BlockFamily(node rec.Map) string {
 
 // blockCSS is blockStyle for a document holding a block, else nothing: a paper's page is unchanged.
 func (p *Paper) blockCSS() string {
-	for _, value := range p.nodes {
-		if node, ok := value.(rec.Map); ok && BlockFamily(node) != "" {
+	for _, node := range p.doc.Nodes {
+		if BlockFamilyNode(node) != "" {
 			return blockStyle
 		}
 	}
@@ -40,9 +40,11 @@ func (p *Paper) blockCSS() string {
 }
 
 // blockUntitled: the block's title box was empty, so its first paragraph is body text.
-func blockUntitled(node rec.Map) bool {
-	semantics, _ := node["semantics"].(rec.Map)
-	untitled, _ := semantics["untitled"].(bool)
+func blockUntitled(node *paperdoc.Node) bool {
+	if node == nil || node.Semantics == nil {
+		return false
+	}
+	untitled, _ := node.Semantics.Extra["untitled"].(bool)
 	return untitled
 }
 
@@ -51,7 +53,7 @@ var blockFamilyNames = map[string]string{"block": "Block", "alerted": "Alert blo
 
 // blockNode renders a beamer block: a group named by its first paragraph, the block's title; an
 // untitled block in an English page is named by its family.
-func (p *Paper) blockNode(identifier string, node rec.Map, family string) string {
+func (p *Paper) blockNode(identifier string, node *paperdoc.Node, family string) string {
 	classes := "theorem block"
 	if family != "block" {
 		classes += " block-" + family
@@ -60,11 +62,34 @@ func (p *Paper) blockNode(identifier string, node rec.Map, family string) string
 	if blockUntitled(node) && p.english() {
 		label = " role=\"group\" aria-label=\"" + blockFamilyNames[family] + "\""
 	}
-	if children := rec.FetchList(node, "children"); len(children) > 0 && !blockUntitled(node) {
-		if first := p.node(children[0]); first["type"] == "paragraph" {
-			label = " role=\"group\" aria-labelledby=\"" + htmlkit.Escape(rec.AsString(children[0])) + "\""
+	if len(node.Children) > 0 && !blockUntitled(node) {
+		if first := p.node(node.Children[0]); first.Type == "paragraph" {
+			label = " role=\"group\" aria-labelledby=\"" + htmlkit.Escape(node.Children[0]) + "\""
+			if p.hasBlockTitle(first) {
+				label += ` data-relatex-repeat="beamer-title"`
+			}
 		}
 	}
 	return "<div id=\"" + identifier + "\" data-structure=\"theorem\" data-block-family=\"" + family +
 		"\" class=\"" + classes + "\"" + label + ">" + p.children(node) + "</div>"
+}
+
+// A title box can contain only rules or spaces. Its reference still labels the group,
+// but there is no name to announce a second time.
+func (p *Paper) hasBlockTitle(title *paperdoc.Node) bool {
+	for _, span := range title.Content {
+		if span.Text != nil && strings.TrimSpace(*span.Text) != "" {
+			return true
+		}
+		if span.Type == "image" && span.Alt != nil && strings.TrimSpace(*span.Alt) != "" {
+			return true
+		}
+		if span.Type == "math" && span.Node != nil {
+			node := p.node(*span.Node)
+			if node.MathML != nil && visibleText(*node.MathML) != "" {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -10,14 +10,13 @@ import (
 	"path/filepath"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // writeImage puts the figure in directory as a file a describer can read (placeImage), turned as
 // the paper prints it (\includegraphics[angle=…], decision 123 amendment 3): a PNG or JPEG picture
 // of a turned figure becomes a turned PNG, as its geometry is turned. A picture that cannot be
 // decoded (a PDF left as it is, an SVG) stays as drawn.
-func writeImage(document rec.Map, figure *figdesc.Figure, directory string) (string, string, error) {
+func writeImage(document map[string]any, figure *figdesc.Figure, directory string) (string, string, error) {
 	path, mime, err := placeImage(document, figure, directory)
 	if err != nil || figure.Turns == 0 || (mime != "image/png" && mime != "image/jpeg") {
 		return path, mime, err

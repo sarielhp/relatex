@@ -45,7 +45,7 @@ func fontEntries(path string) []fcEntry {
 	if err != nil {
 		return nil
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	var entries []fcEntry
 	for face, offset := range faceOffsets(file) {
 		names := nameTableAt(file, offset)

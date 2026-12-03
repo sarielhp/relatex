@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/figures"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
@@ -35,19 +35,23 @@ var PictureForbidden = map[string]bool{"style": true, "script": true, "foreignOb
 
 var pictureReference = regexp.MustCompile(`url\(\s*(['"]?)#`)
 
-// InlinePicture is the inline form of an image span (decision 146): a picture TeX drew (its source
+// InlinePictureSpan is the inline form of an image span (decision 146): a picture TeX drew (its source
 // a crop, decision 137) that is neither decorative nor a link, whose displayed form is an SVG holding
 // text (its labels passed decision 137's check) and no forbidden element. Any other image is an img.
-func InlinePicture(document, span rec.Map) (Picture, bool) {
-	source, _ := span["source"].(string)
-	if !strings.HasPrefix(source, PictureSource) || span["decorative"] == true || span["external_link"] != nil {
+func InlinePictureSpan(doc *paperdoc.Document, span *paperdoc.Span) (Picture, bool) {
+	if doc == nil || span == nil || span.Source == nil || !strings.HasPrefix(*span.Source, PictureSource) ||
+		(span.Decorative != nil && *span.Decorative) || span.ExternalLink != nil {
 		return Picture{}, false
 	}
-	data, mime := figures.Displayed(document, span)
+	data, mime := figures.Displayed(map[string]any{"assets": doc.Assets}, span.Map())
 	if mime != "image/svg+xml" {
 		return Picture{}, false
 	}
-	picture, err := inlineSVG(data, rec.ToS(span["id"])+"-")
+	id := ""
+	if span.ID != nil {
+		id = *span.ID
+	}
+	picture, err := inlineSVG(data, id+"-")
 	if err != nil {
 		return Picture{}, false
 	}
@@ -58,10 +62,7 @@ func InlinePicture(document, span rec.Map) (Picture, bool) {
 // an error when it is not an SVG with text and without forbidden elements.
 func inlineSVG(data []byte, prefix string) (Picture, error) {
 	decoder := xml.NewDecoder(bytes.NewReader(xmltree.AttributeWhitespace(xmltree.Characters(data))))
-	var content strings.Builder
-	picture := Picture{}
-	depth, text := 0, false
-	open := false // the last start tag is not closed yet: an element without content closes as />
+	writer := &svgWriter{prefix: prefix}
 	for {
 		token, err := decoder.RawToken()
 		if errors.Is(err, io.EOF) {
@@ -70,51 +71,82 @@ func inlineSVG(data []byte, prefix string) (Picture, error) {
 		if err != nil {
 			return Picture{}, err
 		}
-		switch typed := token.(type) {
-		case xml.StartElement:
-			name := qualified(typed.Name)
-			if depth == 0 {
-				picture.Attributes = rootAttributes(typed.Attr)
-				if name != "svg" || !slices.Contains(picture.Attributes, xml.Attr{Name: xml.Name{Local: "xmlns"}, Value: svgNamespace}) {
-					return Picture{}, errors.New("not an SVG")
-				}
-				depth++
-				continue
-			}
-			if PictureForbidden[name] {
-				return Picture{}, errors.New("forbidden element " + name)
-			}
-			text = text || name == "text"
-			closeTag(&content, &open)
-			content.WriteString("<" + name)
-			for _, attribute := range typed.Attr {
-				content.WriteString(" " + qualified(attribute.Name) + `="` + attributeEscaper.Replace(prefixed(attribute, prefix)) + `"`)
-			}
-			open = true
-			depth++
-		case xml.EndElement:
-			depth--
-			if depth == 0 {
-				continue
-			}
-			if open {
-				content.WriteString("/>")
-				open = false
-				continue
-			}
-			content.WriteString("</" + qualified(typed.Name) + ">")
-		case xml.CharData:
-			if depth > 0 {
-				closeTag(&content, &open)
-				content.WriteString(textEscaper.Replace(string(typed)))
-			}
+		if err := writer.token(token); err != nil {
+			return Picture{}, err
 		}
 	}
-	if !text {
+	if !writer.text {
 		return Picture{}, errors.New("no text")
 	}
-	picture.Content = content.String()
-	return picture, nil
+	writer.picture.Content = writer.content.String()
+	return writer.picture, nil
+}
+
+// svgWriter is the state of one SVG file's rewrite: its markup so far, the depth, whether it holds text, and whether
+// its last start tag waits for content.
+type svgWriter struct {
+	content strings.Builder
+	picture Picture
+	prefix  string
+	depth   int
+	text    bool
+	open    bool
+}
+
+func (w *svgWriter) token(token xml.Token) error {
+	switch typed := token.(type) {
+	case xml.StartElement:
+		return w.start(typed)
+	case xml.EndElement:
+		w.end(typed)
+	case xml.CharData:
+		w.characters(typed)
+	}
+	return nil
+}
+
+func (w *svgWriter) start(start xml.StartElement) error {
+	name := qualified(start.Name)
+	if w.depth == 0 {
+		w.picture.Attributes = rootAttributes(start.Attr)
+		if name != "svg" || !slices.Contains(w.picture.Attributes, xml.Attr{Name: xml.Name{Local: "xmlns"}, Value: svgNamespace}) {
+			return errors.New("not an SVG")
+		}
+		w.depth++
+		return nil
+	}
+	if PictureForbidden[name] {
+		return errors.New("forbidden element " + name)
+	}
+	w.text = w.text || name == "text"
+	closeTag(&w.content, &w.open)
+	w.content.WriteString("<" + name)
+	for _, attribute := range start.Attr {
+		w.content.WriteString(" " + qualified(attribute.Name) + `="` + attributeEscaper.Replace(prefixed(attribute, w.prefix)) + `"`)
+	}
+	w.open = true
+	w.depth++
+	return nil
+}
+
+func (w *svgWriter) end(end xml.EndElement) {
+	w.depth--
+	if w.depth == 0 {
+		return
+	}
+	if w.open {
+		w.content.WriteString("/>")
+		w.open = false
+		return
+	}
+	w.content.WriteString("</" + qualified(end.Name) + ">")
+}
+
+func (w *svgWriter) characters(data xml.CharData) {
+	if w.depth > 0 {
+		closeTag(&w.content, &w.open)
+		w.content.WriteString(textEscaper.Replace(string(data)))
+	}
 }
 
 var textEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")

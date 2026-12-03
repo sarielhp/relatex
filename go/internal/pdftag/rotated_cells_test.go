@@ -1,6 +1,7 @@
 package pdftag
 
 import (
+	"maps"
 	"math"
 	"testing"
 
@@ -80,9 +81,7 @@ func TestSequencePlaceLeavesCellsThatAlreadyReadTheirText(t *testing.T) {
 		placed[at+14] = "first" // the third occurrence, read as cell 1
 	}
 	want := map[int]string{}
-	for at, leaf := range placed {
-		want[at] = leaf
-	}
+	maps.Copy(want, placed)
 	fix := sequenceFix{owners: owners, block: "block", glyphs: glyphs, cells: cells, page: page,
 		lost: map[string]bool{"first": true, "second": true}}
 	placeSequence(placed, fix)

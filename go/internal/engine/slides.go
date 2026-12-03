@@ -29,7 +29,7 @@ func SlidePrefix(path string) string {
 	if match == nil {
 		return ""
 	}
-	for _, option := range strings.Split(match[1], ",") {
+	for option := range strings.SplitSeq(match[1], ",") {
 		if staticModes[strings.TrimSpace(option)] {
 			return OneUpPrefix
 		}

@@ -71,7 +71,7 @@ var itemLabel = regexp.MustCompile(`\A\(?(?:[a-z]|[ivx]{1,4})\)`)
 func itemGrid(rows []tableRow) bool {
 	items := 0
 	for _, row := range rows {
-		for _, cell := range splitTop(row.text, '&') {
+		for _, cell := range splitTop(row.text) {
 			if layoutCell(cell) {
 				continue
 			}
@@ -87,7 +87,7 @@ func itemGrid(rows []tableRow) bool {
 // rowKindOf is a row's kind: what its content cells hold.
 func rowKindOf(text string, defined map[string]macro) int {
 	pictures, others := 0, 0
-	for _, cell := range splitTop(text, '&') {
+	for _, cell := range splitTop(text) {
 		switch {
 		case layoutCell(cell):
 		case cellPicture(cell, defined, pictureDepth) || nestedTable.MatchString(cell):
@@ -110,7 +110,7 @@ func rowKindOf(text string, defined map[string]macro) int {
 // labelRow: the row's cells are the short labels of panels ((i), (ii), (iii)), at least one of them.
 func labelRow(text string) bool {
 	labels := 0
-	for _, cell := range splitTop(text, '&') {
+	for _, cell := range splitTop(text) {
 		if !layoutCell(cell) {
 			return false
 		}

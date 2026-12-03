@@ -61,7 +61,7 @@ func TestLanguageNoteNamesTheLineForTheDetectedLanguage(t *testing.T) {
 			`\documentclass[english]{article}`, PlaceInstead, 1},
 	}
 	for _, test := range cases {
-		item := only(t, lint(t, writePaper(t, map[string]string{"main.tex": test.source}), Options{}, nil), "language")
+		item := only(t, lint(t, writePaper(t, map[string]string{"main.tex": test.source}), Options{Root: testRepoRoot}, nil), "language")
 		if item.Suggestion != test.suggestion || item.NoteLine != test.line || item.Place != test.place {
 			t.Errorf("%s: suggestion %q at %d (%s), want %q at %d (%s)", test.name, item.Suggestion, item.NoteLine, item.Place,
 				test.suggestion, test.line, test.place)
@@ -71,10 +71,10 @@ func TestLanguageNoteNamesTheLineForTheDetectedLanguage(t *testing.T) {
 		}
 	}
 	declared := writePaper(t, map[string]string{"main.tex": "\\documentclass{article}\n\\usepackage[main=english]{babel}\n\\begin{document}\\end{document}\n"})
-	if items := lint(t, declared, Options{}, nil); len(items) != 0 {
+	if items := lint(t, declared, Options{Root: testRepoRoot}, nil); len(items) != 0 {
 		t.Errorf("main=english: %+v", items)
 	}
-	short := only(t, lint(t, writePaper(t, map[string]string{"main.tex": cases[5].source}), Options{}, nil), "language")
+	short := only(t, lint(t, writePaper(t, map[string]string{"main.tex": cases[5].source}), Options{Root: testRepoRoot}, nil), "language")
 	if !strings.Contains(short.Note, "too little text") {
 		t.Errorf("short note %q", short.Note)
 	}
@@ -87,7 +87,7 @@ func TestFigureNoteIsAReadyToFillLine(t *testing.T) {
 	source := "\\documentclass{article}\n\\usepackage[english]{babel}\n\\usepackage{graphicx}\n\\begin{document}\n" +
 		"\\begin{figure}\n\\includegraphics[width=\\linewidth]{figs/throughput_vs_latency_all.pdf}\n\\end{figure}\n" +
 		"\\includegraphics{plain}\n\\end{document}\n"
-	items := lint(t, writePaper(t, map[string]string{"main.tex": source}), Options{}, nil)
+	items := lint(t, writePaper(t, map[string]string{"main.tex": source}), Options{Root: testRepoRoot}, nil)
 	if len(items) != 2 {
 		t.Fatalf("items %+v", items)
 	}
@@ -100,11 +100,11 @@ func TestFigureNoteIsAReadyToFillLine(t *testing.T) {
 		t.Errorf("second %+v", second)
 	}
 	acm := strings.Replace(source, "{article}", "[sigconf]{acmart}", 1)
-	if item := lint(t, writePaper(t, map[string]string{"main.tex": acm}), Options{}, nil)[0]; !strings.Contains(item.Note, `\Description{…}`) {
+	if item := lint(t, writePaper(t, map[string]string{"main.tex": acm}), Options{Root: testRepoRoot}, nil)[0]; !strings.Contains(item.Note, `\Description{…}`) {
 		t.Errorf("acmart note %q", item.Note)
 	}
 	graphics := strings.Replace(source, "{graphicx}", "{graphics}", 1)
-	if item := lint(t, writePaper(t, map[string]string{"main.tex": graphics}), Options{}, nil)[0]; !strings.Contains(item.Note, "load graphicx") {
+	if item := lint(t, writePaper(t, map[string]string{"main.tex": graphics}), Options{Root: testRepoRoot}, nil)[0]; !strings.Contains(item.Note, "load graphicx") {
 		t.Errorf("graphics note %q", item.Note)
 	}
 }
@@ -119,7 +119,7 @@ func TestDrawingNoteIsAtTheTikzpicture(t *testing.T) {
 		"\\begin{figure}\\begin{tikzpicture}[alt={A line}]\\draw (0,0) -- (1,1);\\end{tikzpicture}\\end{figure}\n" +
 		"\\begin{figure}\\begin{tikzpicture}[alt={TODO: describe}]\\draw (0,0) -- (1,1);\\end{tikzpicture}\\end{figure}\n\\end{document}\n"
 	directory := writePaper(t, map[string]string{"main.tex": source})
-	items := lint(t, directory, Options{}, nil)
+	items := lint(t, directory, Options{Root: testRepoRoot}, nil)
 	if len(items) != 2 {
 		t.Fatalf("items %+v", items)
 	}
@@ -130,7 +130,7 @@ func TestDrawingNoteIsAtTheTikzpicture(t *testing.T) {
 		t.Errorf("drawing with a placeholder alt %+v", items[1])
 	}
 	destination := filepath.Join(t.TempDir(), "review")
-	annotate(t, directory, destination, Options{})
+	annotate(t, directory, destination, Options{Root: testRepoRoot})
 	want := "\\begin{tikzpicture}[scale=2]\n% \\begin{tikzpicture}[scale=2, alt={…}]  % relatex-a11y 1: uncomment it in place of the line above\n"
 	if got := read(t, filepath.Join(destination, "main.tex")); !strings.Contains(got, want) {
 		t.Errorf("copy:\n%s", got)
@@ -158,7 +158,7 @@ func TestTableNoteNamesTheHeaderRow(t *testing.T) {
 		{"one column", "\\begin{tabular}{l}\nName \\\\\nA \\\\\n\\end{tabular}\n", "", "", 0},
 	}
 	for _, test := range cases {
-		items := lint(t, writePaper(t, map[string]string{"main.tex": preamble + test.table + "\\end{document}\n"}), Options{}, nil)
+		items := lint(t, writePaper(t, map[string]string{"main.tex": preamble + test.table + "\\end{document}\n"}), Options{Root: testRepoRoot}, nil)
 		if test.line == 0 {
 			if len(items) != 0 {
 				t.Errorf("%s: items %+v", test.name, items)
@@ -174,7 +174,7 @@ func TestTableNoteNamesTheHeaderRow(t *testing.T) {
 	// A table nested in a cell of another: the outer one ends at its own \end and its first row
 	// holds the inner one's rows; the inner one has one column.
 	nested := preamble + "\\begin{tabular}{ll}\\toprule\nName & \\begin{tabular}{c}a\\\\b\\end{tabular} \\\\ \\midrule\nA & 1 \\\\\nB & 2 \\\\\n\\end{tabular}\n\\end{document}\n"
-	if items := lint(t, writePaper(t, map[string]string{"main.tex": nested}), Options{}, nil); len(items) != 0 {
+	if items := lint(t, writePaper(t, map[string]string{"main.tex": nested}), Options{Root: testRepoRoot}, nil); len(items) != 0 {
 		t.Errorf("nested: %+v", items)
 	}
 }

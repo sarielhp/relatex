@@ -173,11 +173,13 @@ func TestParsePath(t *testing.T) {
 		{"0 0 m 10 0 l 10 10 l", []string{ShapePolyline}, nil},
 		{"0 0 m 10 0 l h 20 20 m 30 30 l", []string{ShapePolygon, ShapePolyline}, nil},
 		{"5 0 0 5 50 50 e", []string{ShapeEllipse}, func(t *testing.T, parts []Part) {
+			t.Helper()
 			if *parts[0].Center != (Point{50, 50}) || *parts[0].Radii != [2]float64{5, 5} {
 				t.Errorf("circle %v %v", *parts[0].Center, *parts[0].Radii)
 			}
 		}},
 		{"10 0 m 10 0 0 10 0 0 0 10 a", []string{ShapeArc}, func(t *testing.T, parts []Part) {
+			t.Helper()
 			// Counterclockwise from (10, 0) to (0, 10): through 45 degrees.
 			through := *parts[0].Through
 			if !near(through[0], 7.1) || !near(through[1], 7.1) {
@@ -185,11 +187,13 @@ func TestParsePath(t *testing.T) {
 			}
 		}},
 		{"0 0 m 10 10 20 0 30 10 s", []string{ShapeSpline}, func(t *testing.T, parts []Part) {
+			t.Helper()
 			if len(parts[0].Points) != 4 || parts[0].Closed {
 				t.Errorf("spline %+v", parts[0])
 			}
 		}},
 		{"0 0 10 10 20 0 u", []string{ShapeSpline}, func(t *testing.T, parts []Part) {
+			t.Helper()
 			if len(parts[0].Points) != 3 || !parts[0].Closed {
 				t.Errorf("closed spline %+v", parts[0])
 			}

@@ -1,10 +1,6 @@
 package mathexport
 
-import (
-	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
-)
+import "strings"
 
 var texStyles = map[string]string{"normal": "mathrm", "italic": "mathit", "bold": "mathbf",
 	"bold-italic": "boldsymbol", "double-struck": "mathbb", "script": "mathcal",
@@ -33,7 +29,7 @@ type TeX struct {
 // NewTeX is TeXMathExport.new(dialect:).
 func NewTeX(dialectName string) *TeX {
 	if dialectName != "tex" && dialectName != "pandoc" {
-		rec.Fail("Unknown TeX math dialect")
+		fail("Unknown TeX math dialect")
 	}
 	t := &TeX{dialectName: dialectName}
 	t.d = t
@@ -63,11 +59,11 @@ func (t *TeX) styleIdentifier(text, style string, hasStyle bool) string {
 		return value
 	}
 	if t.dialectName == "pandoc" && style == "bold" {
-		rec.Fail("Native MathML preserves upright bold characters; Pandoc mathbf makes them italic")
+		fail("Native MathML preserves upright bold characters; Pandoc mathbf makes them italic")
 	}
 	command, ok := texStyles[style]
 	if !ok {
-		rec.Fail("Unsupported TeX math variant: %s", style)
+		fail("Unsupported TeX math variant: %s", style)
 	}
 	return "\\" + command + "{" + value + "}"
 }
@@ -91,7 +87,7 @@ func (t *TeX) spacedOperator(node *Node, value string) string {
 
 func (t *TeX) literal(node *Node) string {
 	if variant, ok := t.presentation.Style(node)["mathvariant"]; ok && variant != "normal" {
-		rec.Fail("Native MathML preserves styled mathematical text in Markdown")
+		fail("Native MathML preserves styled mathematical text in Markdown")
 	}
 	return "\\text{" + TeXText(t.token(node)) + "}"
 }
@@ -137,7 +133,7 @@ func (t *TeX) limit(node *Node, over bool) string {
 		text, _ := script.TextValue()
 		command, ok := table[text]
 		if !ok {
-			rec.Fail("Native MathML preserves this %s in Markdown", kind)
+			fail("Native MathML preserves this %s in Markdown", kind)
 		}
 		return "\\" + command + "{" + t.render(base) + "}"
 	}
@@ -151,7 +147,7 @@ func (t *TeX) underOver(node *Node) string {
 	elements := t.children(node, 3)
 	base, below, above := elements[0], elements[1], elements[2]
 	if t.accent(node, "accentunder", below) || t.accent(node, "accent", above) {
-		rec.Fail("Native MathML preserves combined upper and lower accents in Markdown")
+		fail("Native MathML preserves combined upper and lower accents in Markdown")
 	}
 	if t.movableLimits(base) {
 		return "\\mathop{" + t.render(base) + "}\\displaylimits_{" + t.render(below) + "}^{" + t.render(above) + "}"
@@ -182,14 +178,14 @@ func (t *TeX) matrix(node *Node) string {
 		lines = append(lines, strings.Join(cells, " & "))
 	}
 	if len(columns) != len(first) {
-		rec.Fail("Matrix alignment width differs")
+		fail("Matrix alignment width differs")
 	}
 	return "\\begin{array}{" + strings.Join(columns, "") + "}" + strings.Join(lines, " \\\\ ") + "\\end{array}"
 }
 
 func (t *TeX) space(node *Node) string {
 	if node.Has("height") || node.Has("depth") || node.Has("mathbackground") {
-		rec.Fail("Native MathML is required to preserve a measured mathematical strut/rule in Markdown")
+		fail("Native MathML is required to preserve a measured mathematical strut/rule in Markdown")
 	}
 	width := "0em"
 	if value, ok := node.Attribute("width"); ok {
@@ -210,7 +206,7 @@ func (t *TeX) phantom(node *Node) string { return "\\phantom{" + t.group(node) +
 
 func (t *TeX) padded(node *Node) string {
 	if len(node.Attrs) > 0 {
-		rec.Fail("Native MathML is required to preserve adjusted box geometry in Markdown")
+		fail("Native MathML is required to preserve adjusted box geometry in Markdown")
 	}
 	return t.group(node)
 }
@@ -218,7 +214,7 @@ func (t *TeX) padded(node *Node) string {
 func (t *TeX) styled(node *Node) string {
 	command := styleCommands[t.styleLevel(node)]
 	if node.Has("mathsize") {
-		rec.Fail("Native MathML is required to preserve explicit mathsize in Markdown")
+		fail("Native MathML is required to preserve explicit mathsize in Markdown")
 	}
 	return "{\\" + command + " " + t.group(node) + "}"
 }
@@ -238,7 +234,7 @@ func (c *converter) splitScripts(rest []*Node) ([]*Node, []*Node) {
 		post, pre = rest[:index], rest[index+1:]
 	}
 	if len(pre)%2 != 0 || len(post)%2 != 0 {
-		rec.Fail("Unpaired MathML multiscripts")
+		fail("Unpaired MathML multiscripts")
 	}
 	return post, pre
 }
@@ -247,7 +243,7 @@ func (c *converter) splitScripts(rest []*Node) ([]*Node, []*Node) {
 func (c *converter) multiscriptBase(node *Node) (string, []*Node) {
 	elements := c.children(node, -1)
 	if len(elements) == 0 {
-		rec.Fail("Missing multiscript base")
+		fail("Missing multiscript base")
 	}
 	return c.render(elements[0]), elements[1:]
 }
@@ -256,15 +252,19 @@ func (t *TeX) multiscripts(node *Node) string {
 	base, rest := t.multiscriptBase(node)
 	post, pre := t.splitScripts(rest)
 	before := ""
+	var beforeSb255 strings.Builder
 	for index := len(pre) - 2; index >= 0; index -= 2 {
-		before += "{}_{" + t.render(pre[index]) + "}^{" + t.render(pre[index+1]) + "}"
+		beforeSb255.WriteString("{}_{" + t.render(pre[index]) + "}^{" + t.render(pre[index+1]) + "}")
 	}
+	before += beforeSb255.String()
 	after := ""
+	var afterSb259 strings.Builder
 	for index := 0; index < len(post); index += 2 {
 		if index > 0 {
-			after += "{}"
+			afterSb259.WriteString("{}")
 		}
-		after += "_{" + t.render(post[index]) + "}^{" + t.render(post[index+1]) + "}"
+		afterSb259.WriteString("_{" + t.render(post[index]) + "}^{" + t.render(post[index+1]) + "}")
 	}
+	after += afterSb259.String()
 	return before + "{" + base + "}" + after
 }

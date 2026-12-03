@@ -1,101 +1,106 @@
 package htmlkit
 
 import (
-	"github.com/sarielhp/relatex/internal/figdesc"
+	"slices"
+	"strings"
+
 	"github.com/sarielhp/relatex/internal/figures"
 	"github.com/sarielhp/relatex/internal/fontmodel"
 	"github.com/sarielhp/relatex/internal/langtag"
-	"github.com/sarielhp/relatex/internal/rec"
-	"slices"
-	"strings"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // The reading page's names that the page writer (html), its check (browser) and the EPUB share:
 // captions, image descriptions and sources, and font families (decision 102).
 
-// CaptionTags are the elements of a float's captions: figcaption for the first caption that is the
+// CaptionTagsNode are the elements of a float's captions: figcaption for the first caption that is the
 // float's first or last child, where HTML allows one; div (class figcaption) for a caption between
 // the float's other blocks, kept in place so the reading order holds. The figure names its first
 // caption with aria-labelledby either way.
-func CaptionTags(float rec.Map, nodes rec.Map) map[string]string {
+func CaptionTagsNode(float *paperdoc.Node, nodes map[string]*paperdoc.Node) map[string]string {
 	tags := map[string]string{}
-	children := rec.FetchList(float, "children")
+	if float == nil {
+		return tags
+	}
 	kept := false
-	for index, child := range children {
-		if rec.Node(nodes, child)["type"] != "float_caption" {
+	for index, child := range float.Children {
+		node := nodes[child]
+		if node == nil || node.Type != "float_caption" {
 			continue
 		}
-		if !kept && (index == 0 || index == len(children)-1) {
+		if !kept && (index == 0 || index == len(float.Children)-1) {
 			kept = true
-			tags[rec.ToS(child)] = "figcaption"
+			tags[child] = "figcaption"
 			continue
 		}
-		tags[rec.ToS(child)] = "div"
+		tags[child] = "div"
 	}
 	return tags
 }
 
-// LongDescription is an image's long description (decision 096), false when it has none.
-func LongDescription(span rec.Map) (string, bool) {
-	long, ok := span["long_description"].(string)
-	return long, ok && strings.TrimSpace(long) != ""
+// LongDescriptionSpan is an image's long description (decision 096), false when it has none.
+func LongDescriptionSpan(span *paperdoc.Span) (string, bool) {
+	if span == nil || span.LongDescription == nil {
+		return "", false
+	}
+	return *span.LongDescription, strings.TrimSpace(*span.LongDescription) != ""
 }
 
-// DescriptionID is the id of the element that holds an image's long description's text, which the
+// DescriptionIDSpan is the id of the element that holds an image's long description's text, which the
 // image names with aria-describedby.
-func DescriptionID(span rec.Map) string {
-	return rec.ToS(rec.Fetch(span, "id")) + "-description"
+func DescriptionIDSpan(span *paperdoc.Span) string {
+	return spanID(span) + "-description"
 }
 
-// DetailsID is the id of the disclosure (<details>) that shows an image's long description on
+// DetailsIDSpan is the id of the disclosure (<details>) that shows an image's long description on
 // demand, which the image names with aria-details (decision 110).
-func DetailsID(span rec.Map) string {
-	return rec.ToS(rec.Fetch(span, "id")) + "-details"
+func DetailsIDSpan(span *paperdoc.Span) string {
+	return spanID(span) + "-details"
+}
+
+func spanID(span *paperdoc.Span) string {
+	if span == nil || span.ID == nil {
+		failLookup("id")
+	}
+	return *span.ID
 }
 
 // LongDescriptionSummary is the disclosure's visible label (decision 110).
 const LongDescriptionSummary = "Description of the figure"
 
-// LongDescriptionHTML is an image's long description as the WAI pattern for complex images has it
+// LongDescriptionHTMLSpan is an image's long description as the WAI pattern for complex images has it
 // (decision 110): a disclosure after the block that holds the image, closed until the reader opens
 // it, its text the element aria-describedby names. The label is English, and says so on a page in
 // another language.
-func LongDescriptionHTML(document, span rec.Map, long string) string {
+func LongDescriptionHTMLSpan(doc *paperdoc.Document, span *paperdoc.Span, long string) string {
 	lang := ""
-	if !strings.HasPrefix(DocumentLanguage(document), "en") {
+	if !strings.HasPrefix(DocumentLanguageOf(doc), "en") {
 		lang = " lang=\"en\""
 	}
-	return "<details id=\"" + DetailsID(span) + "\" data-kind=\"long-description\" class=\"long-description\"><summary" + lang +
-		">" + LongDescriptionSummary + "</summary><p id=\"" + DescriptionID(span) + "\">" + Escape(long) + "</p>" +
-		moreHTML(span, lang) + "</details>"
+	return "<details id=\"" + DetailsIDSpan(span) + "\" data-kind=\"long-description\" class=\"long-description\"><summary" + lang +
+		">" + LongDescriptionSummary + "</summary><p id=\"" + DescriptionIDSpan(span) + "\">" + Escape(long) + "</p>" +
+		moreHTMLSpan(span, lang) + "</details>"
 }
 
 // MoreSummary is the visible label of a figure's details (decision 125).
 const MoreSummary = "More about this figure"
 
-// moreHTML is a figure's details (decision 125), "" when it has none: a disclosure of its own inside
+// moreHTMLSpan is a figure's details (decision 125), "" when it has none: a disclosure of its own inside
 // the description's, after the short text, so the image's aria-details names both and its
 // aria-describedby still names the short text only.
-func moreHTML(span rec.Map, lang string) string {
-	details, _ := span[figdesc.DetailsField].(string)
-	if strings.TrimSpace(details) == "" {
+func moreHTMLSpan(span *paperdoc.Span, lang string) string {
+	if span == nil || span.DescriptionDetails == nil || strings.TrimSpace(*span.DescriptionDetails) == "" {
 		return ""
 	}
-	return "<details class=\"figure-details\"><summary" + lang + ">" + MoreSummary + "</summary><p>" + Escape(details) + "</p></details>"
+	return "<details class=\"figure-details\"><summary" + lang + ">" + MoreSummary + "</summary><p>" + Escape(*span.DescriptionDetails) + "</p></details>"
 }
 
-// ImageSource is PaperImages.source: the relative path the HTML uses for an image.
-func ImageSource(document, span rec.Map) string {
-	displayed, _ := figures.Plan(document)
-	return FigurePath(displayed, document, span)
-}
-
-// FigurePath is ImageSource for a plan already built for the document.
-func FigurePath(displayed map[string]string, document, span rec.Map) string {
-	digest, _ := figures.Identity(document, span)
+// FigurePathSpan is ImageSourceSpan for a plan already built for the document.
+func FigurePathSpan(displayed map[string]string, doc *paperdoc.Document, span *paperdoc.Span) string {
+	digest, _ := figures.Identity(map[string]any{"assets": doc.Assets}, span.Map())
 	relative, named := displayed[digest]
 	if !named {
-		rec.Fail("Figure has no exported file: %s", digest)
+		fail("Figure has no exported file: %s", digest)
 	}
 	return relative
 }
@@ -116,31 +121,28 @@ func cssIdentifier(name string) bool {
 
 func isASCIILetter(c byte) bool { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') }
 
-// FontFamily is SourceFonts.font_family: linked file first, then named families, then the
+// FontFamilyStyle is SourceFonts.font_family: linked file first, then named families, then the
 // generic class, written as browsers serialize a computed font-family.
-func FontFamily(document, style rec.Map) string {
-	font := fontmodel.ForStyle(document, style)
+func FontFamilyStyle(doc *paperdoc.Document, style *paperdoc.Style) string {
+	if doc == nil || style == nil {
+		return ""
+	}
+	font, err := fontmodel.FamilyForStyle(map[string]any{"fonts": doc.Extra["fonts"]}, style.Map())
+	if err != nil {
+		panic(err)
+	}
 	if font == nil {
 		return ""
 	}
-	names := []string{}
-	if family, ok := font["css_family"].(string); ok {
-		names = append(names, family)
-	}
-	for _, family := range rec.FetchList(font, "families") {
-		if name, ok := family.(string); ok {
-			names = append(names, name)
-		}
-	}
-	parts := []string{}
-	for _, name := range names {
+	parts := make([]string, 0, len(font.Names)+1)
+	for _, name := range font.Names {
 		if cssIdentifier(name) && !slices.Contains(genericFamilies, strings.ToLower(name)) {
 			parts = append(parts, name)
 		} else {
 			parts = append(parts, `"`+strings.NewReplacer(`"`, "", `\`, "").Replace(name)+`"`)
 		}
 	}
-	return strings.Join(append(parts, rec.ToS(rec.Fetch(font, "generic"))), ", ")
+	return strings.Join(append(parts, font.Generic), ", ")
 }
 
 // cssIdentifier and genericFamilies are SourceFonts::IDENTIFIER and GENERIC (FORMATS is
@@ -150,24 +152,43 @@ var (
 		"fangsong", "inherit", "initial", "unset", "default"}
 )
 
-// DocumentLanguage is the page's lang: the document's language tag (decision 080), English for a
+// DocumentLanguageOf is the page's lang: the document's language tag (decision 080), English for a
 // document from before the field existed.
-func DocumentLanguage(document rec.Map) string {
-	if declared, ok := document["language"].(rec.Map); ok {
-		if tag, ok := declared["tag"].(string); ok {
+func DocumentLanguageOf(doc *paperdoc.Document) string {
+	if doc != nil {
+		if tag, ok := doc.Language["tag"].(string); ok {
 			return tag
 		}
 	}
 	return langtag.Default
 }
 
-// English is whether the page writes the English words: the document's language tag says English,
+// EnglishOf is whether the page writes the English words: the document's language tag says English,
 // or says no language (decision 111, the bibliography run's name).
-func English(document rec.Map) bool {
-	tag := strings.ToLower(DocumentLanguage(document))
+func EnglishOf(doc *paperdoc.Document) bool {
+	tag := strings.ToLower(DocumentLanguageOf(doc))
 	return tag == "" || strings.HasPrefix(tag, "en")
 }
 
 // WCAGClaim is the only conformance the accessibility report states and the EPUB package claims
 // (decision 080 item 5).
 const WCAGClaim = "WCAG 2.2 Level AA"
+
+// DiagnosticNotice is the page's status notice while no conformance is claimed (decision 196, item 12): the
+// page is a diagnostic reading copy, says no claim is made, and points to the report that says why.
+const DiagnosticNotice = `<p role="status">Diagnostic reading copy. Full conversion verification is incomplete. ` +
+	`No WCAG conformance is claimed; accessibility.html says why.</p>`
+
+// ClaimedNotice replaces DiagnosticNotice once accessibility.json makes the WCAGClaim: the notice and the
+// claim are one decision, so a page never carries both.
+const ClaimedNotice = `<p role="status">Reading copy. Measured against ` + WCAGClaim + `; accessibility.html has the report. ` +
+	`Fidelity to the PDF is not claimed.</p>`
+
+// ApplyClaimNotice is the page with its notice following the claim: DiagnosticNotice becomes ClaimedNotice
+// when the report claims, and stays otherwise.
+func ApplyClaimNotice(page string, claimed bool) string {
+	if !claimed {
+		return page
+	}
+	return strings.Replace(page, DiagnosticNotice, ClaimedNotice, 1)
+}

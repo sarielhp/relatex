@@ -38,15 +38,17 @@ function M.begin_table(kind)
  saved[#saved + 1] = tex.getattribute(attr) or -2147483647
  levels[#saved] = tex.currentgrouplevel
  id = id + 1; contexts[id] = {kind = kind or 'tabular'}; tex.setattribute(attr, id)
+ local tree = package.loaded['relatex-tree']
+ if tree then tree.open_box('table', {table = id, table_kind = kind or 'tabular'}) end
  -- The tagging project's header rows in force for this table (\tagpdfsetup{table/header-rows=…},
  -- local to the group that sets it; decision 111): the author's declaration of its header rows.
  local declared = M.modern and token.get_macro('l__tbl_header_rows_clist')
  if declared and declared:match('%d') then
-  writer('diagnostic', {code = 'rich_table_declared_header', source = 'native-array-cells', table = id, rows = declared})
+  writer('rich_table', {type = 'declared_header', source = 'native-array-cells', table = id, rows = declared})
   contexts[id].declared = true
  end
  if parent_cell then
-  writer('diagnostic', {code = 'rich_table_nesting', source = 'native-array-cells', table = id, parent = parent, cell = parent_cell})
+  writer('rich_table', {type = 'nesting', source = 'native-array-cells', table = id, parent = parent, cell = parent_cell})
  end
 end
 function M.array(preamble)
@@ -60,6 +62,23 @@ function M.array(preamble)
   if M.modern then M.modern.core_preamble_begin() end
  end
 end
+-- tabularray's final build (relatex-rich-tables.sty): a rich table whose cells are declared as they are built. Its
+-- preamble is its columns' alignments, read from the cells it declared, once the build has ended.
+function M.begin_tblr()
+ if not M.modern then return end
+ M.begin_table('tblr')
+ local current = contexts[tex.getattribute(attr)]
+ current.modern, current.tblr = true, true
+end
+function M.end_tblr(columns)
+ if not M.modern then return end
+ local id = tex.getattribute(attr)
+ local current = contexts[id]
+ if not (current and current.tblr) then return end
+ current.columns = columns
+ current.preamble = M.modern.tblr_preamble(id, columns)
+ M.end_table()
+end
 -- The end hook closes the innermost context only if it began in this group or a deeper one: a
 -- class that wraps \@tabular in a group of its own (revtex4-1's tabular*) ends that group first,
 -- and the group end has closed the context already (third cohort 599). A context from an outer
@@ -71,6 +90,8 @@ end
 function M.close_table()
  levels[#saved] = nil
  local prior = assert(table.remove(saved)); tex.setattribute(attr, prior)
+ local tree = package.loaded['relatex-tree']
+ if tree then tree.close_box('table') end
 end
 -- After the group a tabular began in: the contexts of groups that have ended are closed.
 function M.end_group()
@@ -157,10 +178,10 @@ function M.capture(box, page)
  if M.modern then M.modern.capture(box, page) end
  local tables, groups = {}, {}; scan(box.head,tables); presence(box.head,groups,box)
  for _, snapshot in ipairs(tables) do
-  writer('diagnostic', {code = 'table_snapshot', source = 'native-classic-alignment', page = page, snapshot = snapshot})
+  writer('table', {type = 'snapshot', source = 'native-classic-alignment', page = page, snapshot = snapshot})
  end
  for id, count in pairs(groups) do
-  writer('diagnostic', {code = 'table_presence', source = 'native-classic-alignment', page = page,
+  writer('table', {type = 'presence', source = 'native-classic-alignment', page = page,
     table = id, glyphs = count.glyphs, rules = count.rules})
  end
 end

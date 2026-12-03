@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/zgzip"
 )
 
@@ -47,10 +46,10 @@ func splitLines(data []byte) [][]byte {
 // NewSynctexFile is SynctexFile.new(bytes).
 func NewSynctexFile(data []byte) *SynctexFile {
 	if len(data) > synctexMaxBytes {
-		rec.Fail("SyncTeX exceeds expanded limit")
+		fail("SyncTeX exceeds expanded limit")
 	}
 	if !bytes.HasPrefix(data, []byte("SyncTeX Version:1\n")) {
-		rec.Fail("Unsupported SyncTeX version")
+		fail("Unsupported SyncTeX version")
 	}
 	s := &SynctexFile{lines: splitLines(data), inputs: map[int64]string{}}
 	content, postamble, count := false, false, false
@@ -60,7 +59,7 @@ func NewSynctexFile(data []byte) *SynctexFile {
 		count = count || bytes.HasPrefix(line, []byte("Count:"))
 	}
 	if !content || !postamble || !count {
-		rec.Fail("Incomplete SyncTeX stream")
+		fail("Incomplete SyncTeX stream")
 	}
 	for _, line := range s.lines {
 		if !bytes.HasPrefix(line, []byte("Input:")) {
@@ -68,11 +67,11 @@ func NewSynctexFile(data []byte) *SynctexFile {
 		}
 		match := inputRecord.FindSubmatch(line)
 		if match == nil {
-			rec.Fail("Malformed SyncTeX Input record")
+			fail("Malformed SyncTeX Input record")
 		}
 		tag := decimal(match[1])
 		if known, ok := s.inputs[tag]; ok && known != string(match[2]) {
-			rec.Fail("Conflicting SyncTeX source tag")
+			fail("Conflicting SyncTeX source tag")
 		}
 		s.inputs[tag] = string(match[2])
 	}
@@ -84,7 +83,7 @@ func NewSynctexFile(data []byte) *SynctexFile {
 func decimal(digits []byte) int64 {
 	value, err := strconv.ParseInt(string(digits), 10, 64)
 	if err != nil {
-		rec.Fail("invalid value for Integer(): %q", digits)
+		fail("invalid value for Integer(): %q", digits)
 	}
 	return value
 }
@@ -94,14 +93,14 @@ func ReadSynctex(path string) *SynctexFile {
 	info, err := os.Stat(path)
 	check(err)
 	if info.Size() > synctexMaxBytes {
-		rec.Fail("SyncTeX compressed input exceeds limit")
+		fail("SyncTeX compressed input exceeds limit")
 	}
 	data, err := os.ReadFile(path)
 	check(err)
 	if strings.HasSuffix(path, ".gz") {
 		data, err = zgzip.Decompress(data, synctexMaxBytes)
 		if err != nil {
-			rec.Fail("Invalid compressed SyncTeX: %v", err)
+			fail("Invalid compressed SyncTeX: %v", err)
 		}
 	}
 	return NewSynctexFile(data)
@@ -122,7 +121,7 @@ func (s *SynctexFile) Retarget(replace func(tag int64, path string) string) *Syn
 			replacement = string(match[2])
 		}
 		if unsafeSynctex.MatchString(replacement) {
-			rec.Fail("Unsafe SyncTeX source filename")
+			fail("Unsafe SyncTeX source filename")
 		}
 		records[index] = []byte(fmt.Sprintf("Input:%s:%s\n", match[1], replacement))
 	}
@@ -149,7 +148,7 @@ func synctexAnchors(records [][]byte) []byte {
 // Write is SynctexFile#write: the file (gzip-compressed for .gz) and its report.
 func (s *SynctexFile) Write(path string) Ordered {
 	if _, err := os.Lstat(path); err == nil {
-		rec.Fail("SyncTeX destination already exists")
+		fail("SyncTeX destination already exists")
 	}
 	data := bytes.Join(s.lines, nil)
 	if strings.HasSuffix(path, ".gz") {
@@ -170,7 +169,7 @@ func (s *SynctexFile) validateAnchors() {
 	for _, line := range s.lines {
 		if match := anchorRecord.FindSubmatch(line); match != nil {
 			if decimal(match[1]) != int64(offset-previous) {
-				rec.Fail("SyncTeX byte anchor differs from record positions")
+				fail("SyncTeX byte anchor differs from record positions")
 			}
 			previous = offset
 		}

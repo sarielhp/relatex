@@ -18,13 +18,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/nativetrace"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/svgoutline"
 )
 
 const (
@@ -37,8 +34,37 @@ const (
 	// inkExtent is PDFGlyphOutlines::EXTENT.
 	inkExtent = "Unclipped glyph fill outlines from SVG curves; excludes stroke expansion, clipping, hinting and compositing"
 	// maxBytes is DocumentBundle::MAX_BYTES.
-	maxBytes = 512 * 1024 * 1024
+	maxBytes          = 512 * 1024 * 1024
+	extractionTimeout = 120 * time.Second
 )
+
+// CaptureMeta is the top-level metadata written to layout.json alongside its pages.
+type CaptureMeta struct {
+	SchemaVersion   string
+	PDFSHA256       string
+	HelperSHA256    string
+	MetricOptions   string
+	InkOptions      string
+	InkExtent       string
+	OutlineContract string
+	PaintSHA256     string
+	RecoveredErrors []string
+	CoordUnit       string
+	CoordOrigin     string
+	CoordSource     string
+	Reconstruction  string
+}
+
+// Page is one bound layout page: its dimensions, glyphs, words and validated page SVG.
+type Page struct {
+	Number    int64
+	Width     float64
+	Height    float64
+	Glyphs    []*Glyph
+	Words     []Word
+	SVG       string
+	SVGSHA256 string
+}
 
 // capture is one PDFLayout#capture.
 type capture struct {
@@ -47,35 +73,18 @@ type capture struct {
 	recovered            []string // the content errors MuPDF drew the pages past (command.Recovered)
 }
 
-// Capture is PDFLayout.new(pdf).capture(output: output): it writes the capture into output
-// and returns layout.json's data.
-func Capture(pdf, output string) rec.Map {
-	var pages []any
-	data := CaptureTo(pdf, output, func(int) (func(rec.Map) any, func(any)) {
-		return func(page rec.Map) any { return page }, func(page any) { pages = append(pages, page) }
-	})
-	data["pages"] = pages
-	if err := canonjson.WriteFile(filepath.Join(output, "layout.json"), data); err != nil {
-		rec.Fail("%v", err)
-	}
-	return data
-}
-
-// CaptureTo is Capture without holding the document's pages: the pages are bound in order, a few at a
-// time. begin is called with the page count first and returns two functions: prepare, called for pages
-// concurrently, and deliver, called in page order with what prepare returned. The returned data is layout.json's without its pages, and nothing is
-// written as layout.json (a book's layout is gigabytes).
-func CaptureTo(pdf, output string, begin func(count int) (func(rec.Map) any, func(any))) rec.Map {
+// CaptureToTyped is CaptureTo delivering typed *Page values and returning typed CaptureMeta.
+func CaptureToTyped(pdf, output string, begin func(count int) (func(*Page) any, func(any))) CaptureMeta {
 	resolved, err := fspath.Real(pdf)
 	if err == nil {
 		resolved, err = filepath.Abs(resolved)
 	}
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	c := &capture{pdf: resolved, tool: command.Resolve("mutool")}
 	if c.tool == "" {
-		rec.Fail("Layout capture requires mutool")
+		fail("Layout capture requires mutool")
 	}
 	return c.run(output, begin)
 }
@@ -97,7 +106,7 @@ type wholePages []*nativetrace.Node
 func (w wholePages) count() int { return len(w) }
 func (w wholePages) page(index int) *nativetrace.Node {
 	if index >= len(w) {
-		panic(rec.Failure{Message: fmt.Sprintf("index %d outside of array bounds: %d...%d", index, -len(w), len(w)), Lookup: true})
+		indexBoundsFail(index, len(w))
 	}
 	return w[index]
 }
@@ -108,16 +117,16 @@ type splitPages struct{ pages *nativetrace.Pages }
 func (s splitPages) count() int                       { return s.pages.Len() }
 func (s splitPages) page(index int) *nativetrace.Node { return s.pages.Page(index) }
 
-func (c *capture) run(output string, begin func(count int) (func(rec.Map) any, func(any))) rec.Map {
+func (c *capture) run(output string, begin func(count int) (func(*Page) any, func(any))) CaptureMeta {
 	directory, err := filepath.Abs(output)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if _, err := os.Lstat(directory); err == nil {
-		rec.Fail("Layout output already exists")
+		fail("Layout output already exists")
 	}
 	if err := os.MkdirAll(directory, 0o755); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	c.directory = directory
 	pdfHash, toolHash := command.FileDigest(c.pdf), command.FileDigest(c.tool)
@@ -126,33 +135,38 @@ func (c *capture) run(output string, begin func(count int) (func(rec.Map) any, f
 	source := c.readTraces()
 	command.Trace("layout: parsed")
 	if source.paint.count() != source.ink.count() {
-		rec.Fail("Layout paint/ink page coverage differs")
+		fail("Layout paint/ink page coverage differs")
 	}
 	if source.metric.count() == 0 || source.metric.count() != source.ink.count() {
-		rec.Fail("Layout has no pages or mismatched ink coverage")
+		fail("Layout has no pages or mismatched ink coverage")
 	}
 	prepare, deliver := begin(source.metric.count())
 	c.bindPages(source, prepare, deliver)
 	command.Trace("layout: pages bound")
 	if command.FileDigest(c.pdf) != pdfHash || command.FileDigest(c.tool) != toolHash {
-		rec.Fail("Layout source/helper changed during capture")
+		fail("Layout source/helper changed during capture")
 	}
-	data := rec.Map{"schema_version": "layout-1.2", "pdf_sha256": pdfHash, "helper_sha256": toolHash,
-		"measurement": rec.Map{"metric_options": metricOptions, "ink_options": inkOptions, "ink_extent": inkExtent,
-			"outline_contract": "svg-glyph-outlines-1", "paint_sha256": command.FileDigest(filepath.Join(directory, "paint.xml"))},
-		"coordinates":    rec.Map{"unit": "bp", "origin": "top-left", "source": "MuPDF page coordinates"},
-		"reconstruction": "Vector page graphics with outlined text"}
+	meta := CaptureMeta{
+		SchemaVersion:   "layout-1.2",
+		PDFSHA256:       pdfHash,
+		HelperSHA256:    toolHash,
+		MetricOptions:   metricOptions,
+		InkOptions:      inkOptions,
+		InkExtent:       inkExtent,
+		OutlineContract: "svg-glyph-outlines-1",
+		PaintSHA256:     command.FileDigest(filepath.Join(directory, "paint.xml")),
+		CoordUnit:       "bp",
+		CoordOrigin:     "top-left",
+		CoordSource:     "MuPDF page coordinates",
+		Reconstruction:  "Vector page graphics with outlined text",
+	}
 	if len(c.recovered) > 0 {
 		// MuPDF left out what it could not read (a shading, papers3/0786) from every extraction alike:
 		// the glyphs bind as ever, and the page graphics lack it, which the conversion reports.
 		slices.Sort(c.recovered)
-		errors := make([]any, len(c.recovered))
-		for index, message := range c.recovered {
-			errors[index] = message
-		}
-		rec.FetchMap(data, "measurement")["recovered_errors"] = errors
+		meta.RecoveredErrors = slices.Clone(c.recovered)
 	}
-	return data
+	return meta
 }
 
 type extraction struct {
@@ -173,12 +187,10 @@ func (c *capture) extract() {
 	failures := make([]any, len(runs))
 	var group sync.WaitGroup
 	for index, run := range runs {
-		group.Add(1)
-		go func() {
-			defer group.Done()
+		group.Go(func() {
 			defer keep(&failures[index])
 			c.extraction(run)
-		}()
+		})
 	}
 	group.Wait()
 	for index, failure := range failures {
@@ -199,7 +211,7 @@ func (c *capture) discard(run extraction) {
 	paths = append(paths, filepath.Join(c.directory, run.name+".log"), filepath.Join(c.directory, run.name+"-stage.json"))
 	for _, path := range paths {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			rec.Fail("%v", err)
+			fail("%v", err)
 		}
 	}
 }
@@ -211,19 +223,20 @@ func keep(slot *any) {
 	}
 }
 
-func (c *capture) extraction(run extraction) {
+func (c *capture) extraction(run extraction, pages ...string) {
 	drawArgs := append([]string{"-F", run.format}, run.options...)
 	drawArgs = append(drawArgs, "-o", filepath.Join(c.directory, run.destination), filepath.Base(c.pdf))
+	drawArgs = append(drawArgs, pages...)
 	arguments := command.MutoolDrawCommand(c.tool, drawArgs...)
-	stage := command.Run(arguments, filepath.Dir(c.pdf), filepath.Join(c.directory, run.name+".log"), 120*time.Second, nil)
-	command.WriteReceipt(filepath.Join(c.directory, run.name+"-stage.json"), stage)
-	if rec.Equal(stage["exit"], int64(0)) && stage["timeout"] != true {
+	logPath := filepath.Join(c.directory, run.name+".log")
+	stage := runCommandStage(arguments, filepath.Dir(c.pdf), logPath, filepath.Join(c.directory, run.name+"-stage.json"))
+	if stageExitedOK(stage) {
 		return
 	}
-	log, _ := os.ReadFile(filepath.Join(c.directory, run.name+".log"))
+	log, _ := os.ReadFile(logPath)
 	errors, recovered := command.Recovered(log)
-	if !rec.Equal(stage["exit"], int64(1)) || stage["timeout"] == true || !recovered {
-		rec.Fail("Layout %s extraction failed", run.name)
+	if !stageExitedOne(stage) || !recovered {
+		fail("Layout %s extraction failed", run.name)
 	}
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
@@ -239,17 +252,17 @@ func (c *capture) readFile(name string) []byte {
 	path := filepath.Join(c.directory, name)
 	info, err := os.Stat(path)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if info.Size() > maxBytes {
-		rec.Fail("Layout XML exceeds size limit")
+		fail("Layout XML exceeds size limit")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if nativetrace.Declared(data) {
-		rec.Fail("Layout XML declarations/entities are forbidden")
+		fail("Layout XML declarations/entities are forbidden")
 	}
 	return data
 }
@@ -276,12 +289,10 @@ func (c *capture) parseTraces(texts [][]byte) traces {
 	failures := make([]any, len(texts))
 	var group sync.WaitGroup
 	for index, text := range texts {
-		group.Add(1)
-		go func() {
-			defer group.Done()
+		group.Go(func() {
 			defer keep(&failures[index])
 			parsed[index] = nativetrace.Parse(text).Descendants("page")
-		}()
+		})
 	}
 	group.Wait()
 	for _, failure := range failures {
@@ -295,7 +306,7 @@ func (c *capture) parseTraces(texts [][]byte) traces {
 // bindPages binds every page concurrently, a bounded window ahead of the one being handed over, and
 // hands the pages to deliver in order; the first failing page in page order fails the capture, as
 // the sequential reference does.
-func (c *capture) bindPages(source traces, prepare func(rec.Map) any, deliver func(any)) {
+func (c *capture) bindPages(source traces, prepare func(*Page) any, deliver func(any)) {
 	count := source.metric.count()
 	type bound struct {
 		page    any
@@ -333,45 +344,59 @@ func (c *capture) bindPages(source traces, prepare func(rec.Map) any, deliver fu
 	}
 }
 
-func (c *capture) pageData(page, inkPage, paintPage *nativetrace.Node, number int64) rec.Map {
+type measuredGlyphs struct {
+	glyphs []*Glyph
+	flags  []int64
+}
+
+func measureGlyphs(page, inkPage *nativetrace.Node, number int64) measuredGlyphs {
 	glyphs := glyphsFor(page, number)
 	ink := glyphsFor(inkPage, number)
 	if len(glyphs) != len(ink) {
-		rec.Fail("Metric/ink glyph coverage differs")
+		fail("Metric/ink glyph coverage differs")
 	}
 	for index, glyph := range glyphs {
-		for _, key := range []string{"text", "baseline", "font", "size"} {
-			if !rec.Equal(glyph[key], ink[index][key]) {
-				rec.Fail("Metric/ink glyph identities differ")
-			}
+		other := ink[index]
+		if glyph.Text != other.Text || glyph.Baseline != other.Baseline ||
+			glyph.HasFont != other.HasFont || glyph.Font != other.Font || glyph.Size != other.Size {
+			fail("Metric/ink glyph identities differ")
 		}
-		glyph["ink_quad"] = ink[index]["metric_quad"]
+		glyph.InkQuad = other.MetricQuad
+		glyph.HasInkQuad = true
 	}
+	return measuredGlyphs{glyphs, charFlags(page)}
+}
+
+func (c *capture) pageData(page, inkPage, paintPage *nativetrace.Node, number int64) *Page {
+	measured := measureGlyphs(page, inkPage, number)
 	paint := newUnicodeGlyphs(paintPage)
-	glyphs, flags := paint.respell(glyphs, charFlags(page))
+	native := sync.OnceValue(func() measuredGlyphs { return c.drawNativeGlyphs(number) })
+	measured = paint.respell(measured, number, native)
+	glyphs, flags := measured.glyphs, measured.flags
 	recoverOverstruck(glyphs, flags, paint.painted)
 	glyphs = recoverStackedMarks(glyphs, flags, paint.painted, number)
 	glyphs = paint.bind(glyphs)
 	svg, err := os.ReadFile(filepath.Join(c.directory, fmt.Sprintf("page-%d.svg", number)))
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	mediamodel.ValidateSVG(svg)
-	glyphs = svgoutline.Bind(svg, paint.painted, glyphs)
-	width := nativetrace.Float(attribute(page, "width"))
-	height := nativetrace.Float(attribute(page, "height"))
-	list := make([]any, len(glyphs))
-	for index, glyph := range glyphs {
-		list[index] = glyph
+	glyphs = bindOutlines(svg, paint.painted, glyphs)
+	return &Page{
+		Number:    number,
+		Width:     nativetrace.Float(attribute(page, "width")),
+		Height:    nativetrace.Float(attribute(page, "height")),
+		Glyphs:    glyphs,
+		Words:     wordsFor(glyphs, number),
+		SVG:       base64.StdEncoding.EncodeToString(svg),
+		SVGSHA256: digest(svg),
 	}
-	return rec.Map{"number": number, "width": width, "height": height, "glyphs": list, "words": wordsFor(glyphs, number),
-		"svg": base64.StdEncoding.EncodeToString(svg), "svg_sha256": digest(svg)}
 }
 
 func attribute(element *nativetrace.Node, name string) string {
 	value, ok := element.Attr(name)
 	if !ok {
-		rec.Fail("Layout XML element lacks %s", name)
+		fail("Layout XML element lacks %s", name)
 	}
 	return value
 }

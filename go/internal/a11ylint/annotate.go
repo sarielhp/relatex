@@ -173,7 +173,7 @@ func takesKeys(files []*File) bool {
 	graphics, graphicx := false, false
 	for _, file := range files {
 		for _, match := range packageUse.FindAllStringSubmatch(file.Text, -1) {
-			for _, name := range strings.Split(match[1], ",") {
+			for name := range strings.SplitSeq(match[1], ",") {
 				graphics = graphics || strings.TrimSpace(name) == "graphics"
 				graphicx = graphicx || strings.TrimSpace(name) == "graphicx"
 			}

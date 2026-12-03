@@ -18,11 +18,9 @@ import (
 func xobjectRefs(t *testing.T, file *pdfFile) (form, image string) {
 	t.Helper()
 	for key, value := range file.objects {
-		entry, _ := value.(map[string]any)
-		stream, _ := entry["stream"].(map[string]any)
-		dict, _ := stream["dict"].(map[string]any)
+		dict := value.stream.dictionary()
 		ref, _ := strings.CutPrefix(key, "obj:")
-		switch dict["/Subtype"] {
+		switch dict.text("/Subtype") {
 		case "/Form":
 			form = ref
 		case "/Image":
@@ -111,6 +109,16 @@ func TestStreamCacheReadsAFormOnce(t *testing.T) {
 	if len(pages) != 1 {
 		t.Fatalf("%d pages, want 1", len(pages))
 	}
+	// The first read comes from the batch prefetch. Mutating it must leave the cache intact.
+	first, err := file.streamData(form)
+	if err != nil || len(first) == 0 {
+		t.Fatalf("form stream = %q, %v", first, err)
+	}
+	first[0] = 0xff
+	again, err := file.streamData(form)
+	if err != nil || len(again) == 0 || again[0] == 0xff {
+		t.Fatalf("form cache was mutated: %q, %v", again, err)
+	}
 	data, err := file.contentData(pages[0])
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +145,7 @@ func TestStreamCacheReadsAFormOnce(t *testing.T) {
 	if runs := objectRuns(t, calls, form); runs != 1 {
 		t.Fatalf("form XObject fetched in %d qpdf runs, want 1", runs)
 	}
-	content, _ := pages[0].dict["/Contents"].(string)
+	content := pages[0].dict.text("/Contents")
 	if runs := objectRuns(t, calls, content); runs != 1 {
 		t.Fatalf("content stream fetched in %d qpdf runs, want 1", runs)
 	}

@@ -40,7 +40,7 @@ func AttemptActive(attempt string) bool {
 	if err != nil {
 		return false
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if held, err := lockfile.TryLock(file); err != nil || !held {
 		return true
 	}

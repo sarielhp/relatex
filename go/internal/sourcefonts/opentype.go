@@ -11,10 +11,9 @@ import (
 	"math/bits"
 	"os"
 	"path/filepath"
+	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 var signatures = map[string]string{"\x00\x01\x00\x00": "truetype", "true": "truetype", "OTTO": "opentype"}
@@ -42,7 +41,7 @@ type Font struct {
 func OpenFont(path, postscript string) *Font {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	f := &Font{Path: path, data: data, collection: len(data) >= 4 && string(data[:4]) == "ttcf"}
 	offsets := []int{0}
@@ -63,13 +62,13 @@ func OpenFont(path, postscript string) *Font {
 			}
 		}
 		if f.tables == nil {
-			rec.Fail("Collection lacks face %s", postscript)
+			fail("Collection lacks face %s", postscript)
 		}
 	}
 	face := f.tables[".face"].start
 	f.Format = signatures[string(f.slice(face, 4))]
 	if f.Format == "" {
-		rec.Fail("Unsupported font file: %s", filepath.Base(path))
+		fail("Unsupported font file: %s", filepath.Base(path))
 	}
 	return f
 }
@@ -87,7 +86,7 @@ func (f *Font) u16(offset int) int { return int(binary.BigEndian.Uint16(f.bytesA
 // bytesAt is the size bytes at offset, failing on truncated data.
 func (f *Font) bytesAt(offset, size int) []byte {
 	if offset < 0 || offset+size > len(f.data) {
-		rec.Fail("Truncated font data")
+		fail("Truncated font data")
 	}
 	return f.data[offset : offset+size]
 }
@@ -116,7 +115,7 @@ func (f *Font) Family() string {
 	if name, ok := f.Name(1); ok {
 		return name
 	}
-	rec.Fail("Font has no family name: %s", filepath.Base(f.Path))
+	fail("Font has no family name: %s", filepath.Base(f.Path))
 	return ""
 }
 
@@ -138,7 +137,7 @@ func (f *Font) Shippable() bool {
 func (f *Font) UnitsPerEm() int {
 	table, ok := f.tables["head"]
 	if !ok {
-		rec.Fail("Font has no head table")
+		fail("Font has no head table")
 	}
 	return f.u16(table.start + 18)
 }
@@ -154,7 +153,7 @@ func (f *Font) Name(identifier int) (string, bool) { return f.faceName(f.tables,
 func (f *Font) collectionOffsets() []int {
 	count := f.u32(8)
 	if count < 1 || count > 1024 {
-		rec.Fail("Implausible font collection")
+		fail("Implausible font collection")
 	}
 	offsets := make([]int, count)
 	for index := range offsets {
@@ -166,12 +165,12 @@ func (f *Font) collectionOffsets() []int {
 func (f *Font) readDirectory(offset int) map[string]tableEntry {
 	count := f.u16(offset + 4)
 	tables := map[string]tableEntry{}
-	for index := 0; index < count; index++ {
+	for index := range count {
 		at := offset + 12 + index*16
 		tag := string(f.slice(at, 4))
 		start, length := f.u32(at+8), f.u32(at+12)
 		if start+length > len(f.data) {
-			rec.Fail("Truncated font table %s", tag)
+			fail("Truncated font table %s", tag)
 		}
 		tables[tag] = tableEntry{start, length}
 	}
@@ -185,9 +184,9 @@ func (f *Font) faceName(tables map[string]tableEntry, identifier int) (string, b
 		return "", false
 	}
 	offset := table.start
-	count, strings := f.u16(offset+2), f.u16(offset+4)
+	count, stringOffset := f.u16(offset+2), f.u16(offset+4)
 	var windows, mac []int
-	for index := 0; index < count; index++ {
+	for index := range count {
 		row := make([]int, 6)
 		for field := range row {
 			row[field] = f.u16(offset + 6 + index*12 + field*2)
@@ -209,9 +208,9 @@ func (f *Font) faceName(tables map[string]tableEntry, identifier int) (string, b
 	if record == nil {
 		return "", false
 	}
-	raw := f.slice(offset+strings+record[5], record[4])
+	raw := f.slice(offset+stringOffset+record[5], record[4])
 	text, valid := decodeName(raw, record[0] == 3)
-	text = rec.Strip(text)
+	text = strings.Trim(text, " \t\n\v\f\r\x00")
 	if !valid || text == "" {
 		return "", false
 	}
@@ -287,7 +286,7 @@ func (f *Font) gposBound() int {
 	list := table.start + f.u16(table.start+8)
 	count := f.u16(list)
 	total := 0
-	for index := 0; index < count; index++ {
+	for index := range count {
 		advance, placement := 0, 0
 		for _, record := range f.lookupValues(list + f.u16(list+2+index*2)) {
 			advance = max(advance, record.advance)
@@ -312,7 +311,7 @@ type valueRecord struct{ placement, advance int }
 func (f *Font) lookupValues(lookup int) []valueRecord {
 	kindOfLookup, count := f.u16(lookup), f.u16(lookup+4)
 	records := []valueRecord{}
-	for index := 0; index < count; index++ {
+	for index := range count {
 		subtable := lookup + f.u16(lookup+6+index*2)
 		kind := kindOfLookup
 		if kindOfLookup == 9 {
@@ -352,7 +351,7 @@ func (f *Font) pairValues(subtable int) []valueRecord {
 	class1, class2 := f.u16(subtable+12), f.u16(subtable+14)
 	start := subtable + 16
 	records := []valueRecord{}
-	for index := 0; index < class1*class2; index++ {
+	for index := range class1 * class2 {
 		at := start + index*(sizes[0]+sizes[1])
 		records = append(records, f.valueRecord(at, first), f.valueRecord(at+sizes[0], second))
 	}
@@ -362,10 +361,10 @@ func (f *Font) pairValues(subtable int) []valueRecord {
 func (f *Font) pairSetValues(subtable, first, second int, sizes [2]int) []valueRecord {
 	count := f.u16(subtable + 8)
 	records := []valueRecord{}
-	for index := 0; index < count; index++ {
+	for index := range count {
 		set := subtable + f.u16(subtable+10+index*2)
 		pairs := f.u16(set)
-		for pair := 0; pair < pairs; pair++ {
+		for pair := range pairs {
 			at := set + 2 + pair*(2+sizes[0]+sizes[1]) + 2
 			records = append(records, f.valueRecord(at, first), f.valueRecord(at+sizes[0], second))
 		}
@@ -380,7 +379,7 @@ func valueSize(valueFormat int) int { return 2 * bits.OnesCount(uint(valueFormat
 func (f *Font) valueRecord(offset, valueFormat int) valueRecord {
 	record := valueRecord{}
 	position := 0
-	for bit := 0; bit < 8; bit++ {
+	for bit := range 8 {
 		if valueFormat&(1<<bit) == 0 {
 			continue
 		}
@@ -408,14 +407,14 @@ func (f *Font) kernBound() int {
 	count := f.u16(table.start + 2)
 	at := table.start + 4
 	total := 0
-	for index := 0; index < count; index++ {
+	for range count {
 		length, coverage := f.u16(at+2), f.u16(at+4)
 		pairs := 0
 		if coverage>>8 == 0 {
 			pairs = f.u16(at + 6)
 		}
 		largest := 0
-		for pair := 0; pair < pairs; pair++ {
+		for pair := range pairs {
 			largest = max(largest, f.s16(at+14+pair*6+4))
 		}
 		at += length

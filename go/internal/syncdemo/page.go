@@ -2,6 +2,7 @@ package syncdemo
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,7 +28,7 @@ const demoPolicy = `<meta http-equiv="Content-Security-Policy" content="default-
 // demo's style and script inline. A page without a body or head is refused.
 func Page(index string, data *Data) (string, Stats, error) {
 	if !bodyOpen.MatchString(index) || !strings.Contains(index, "</body>") || !strings.Contains(index, "</head>") {
-		return "", Stats{}, fmt.Errorf("the HTML has no head and body to build the demo page on")
+		return "", Stats{}, errors.New("the HTML has no head and body to build the demo page on")
 	}
 	annotated, stats := Annotate(redactPage(index), data)
 	page := policy.ReplaceAllLiteralString(annotated, demoPolicy)

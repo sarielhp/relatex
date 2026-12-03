@@ -2,6 +2,7 @@ package pdftag
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -88,7 +89,7 @@ func arrayItems(item token) ([]token, error) {
 	var items []token
 	for {
 		element, err := l.next()
-		if err == errEnd {
+		if errors.Is(err, errEnd) {
 			return items, nil
 		}
 		if err != nil {

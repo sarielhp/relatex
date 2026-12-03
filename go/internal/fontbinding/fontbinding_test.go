@@ -1,18 +1,18 @@
 package fontbinding
 
 import (
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"strings"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fontmodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func failure(run func()) (message string) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			message = recovered.(rec.Failure).Message
+			message = recovered.(stagefail.Failure).Message
 		}
 	}()
 	run()
@@ -25,16 +25,19 @@ const vpl = "(VTITLE x)\n(MAPFONT D 0\n   (FONTNAME cmr10)\n   )\n" +
 
 func TestVirtualPackets(t *testing.T) {
 	packets := VirtualPackets(vpl, []int64{65, 66})
-	slots := fontmodel.PacketSlots(packets)
-	if !rec.Equal(slots, rec.Map{"65": int64(66), "66": int64(67)}) {
+	slots, err := fontmodel.PacketSlotsMap(packets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(slots) != 2 || slots["65"] != 66 || slots["66"] != 67 {
 		t.Errorf("slots = %v", slots)
 	}
 	if got := failure(func() { VirtualPackets(vpl, []int64{67}) }); got != "Missing virtual font character" {
 		t.Errorf("missing: %q", got)
 	}
-	composite := rec.Map{"65": "(CHARACTER C A\n   (MAP\n      (SETCHAR C B)\n      (SETCHAR C C)\n      )\n   )\n"}
-	if got := failure(func() { fontmodel.PacketSlots(composite) }); got != "Unsupported transformed or composite virtual glyph" {
-		t.Errorf("composite: %q", got)
+	composite := map[string]string{"65": "(CHARACTER C A\n   (MAP\n      (SETCHAR C B)\n      (SETCHAR C C)\n      )\n   )\n"}
+	if _, failure := fontmodel.PacketSlotsMap(composite); failure == nil || failure.Error() != "Unsupported transformed or composite virtual glyph" {
+		t.Errorf("composite: %v", failure)
 	}
 }
 
@@ -66,7 +69,7 @@ func TestVirtualFontOnSeveralUnscaledBasesNamesEveryFace(t *testing.T) {
 		if got["format"] != "virtual" || len(faces) != 2 || faces[0] != "NimbusRomNo9L-Regu" || faces[1] != "rtxr" {
 			t.Errorf("%s: binding %v", name, got)
 		}
-		if got["tfm_sha256"] != command.FileDigest(rec.FetchString(got, "tfm_path")) {
+		if got["tfm_sha256"] != command.FileDigest(got["tfm_path"].(string)) {
 			t.Errorf("%s: the virtual font's own TFM is not recorded", name)
 		}
 	}
@@ -96,6 +99,16 @@ func TestSlantedFontMapEntryNamesItsFace(t *testing.T) {
 	line := `ptmro8r NimbusRomNo9L-Regu " .167 SlantFont TeXBase1Encoding ReEncodeFont " <8r.enc <utmr8a.pfb`
 	match := mapEntry.FindStringSubmatch(line)
 	if match == nil || match[1] != "NimbusRomNo9L-Regu" || match[2] != "TeXBase1Encoding" || match[3] != "8r.enc" {
+		t.Fatalf("match %v", match)
+	}
+}
+
+// Courier narrow (pcrr8tn, papers6/1211) is the Courier face under an ExtendFont transform in the
+// PDF font map: the binding names the Courier PDF face, as for a slanted face.
+func TestExtendedFontMapEntryNamesItsFace(t *testing.T) {
+	line := `pcrr8rn NimbusMonL-Regu " .85 ExtendFont TeXBase1Encoding ReEncodeFont " <8r.enc <ucrr8a.pfb`
+	match := mapEntry.FindStringSubmatch(line)
+	if match == nil || match[1] != "NimbusMonL-Regu" || match[2] != "TeXBase1Encoding" || match[3] != "8r.enc" || match[4] != "ucrr8a.pfb" {
 		t.Fatalf("match %v", match)
 	}
 }

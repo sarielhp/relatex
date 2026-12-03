@@ -5,6 +5,118 @@
 % This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
 \ProvidesPackage{relatex}[2026/10/13 v0.6.1 feasibility collector]
 \directlua{ltd = require('relatex')}
+% Guarded hooks (architecture plan step B). A hook class is a name: a wrapped macro's name without its backslash, or
+% a feature such as pdfstring or caption-head. tex/relatex-hooks.json lists the hooks (tools/hook_inventory). A class
+% can be switched off before the collector loads (\ltd@hookoff@CLASS defined: the crash fallback,
+% go/internal/engine/hookfallback.go); then nothing of it attaches. A skipped hook prints nothing and is reported once,
+% as a hook_unattached diagnostic the collector writes at the end of the run (no record of the stream moves).
+\ExplSyntaxOn
+% \ltd@hookskip{CLASS}{REASON}: report a hook that did not attach.
+\cs_new_protected:Npn \ltd@hookskip #1 #2
+  { \lua_now:e { ltd.hook_skipped('\lua_escape:e {#1}', '\lua_escape:e {#2}') } }
+% \ltd@hookenter{CLASS} ... \ltd@hookleave{CLASS}: while the code between them runs, a TeX error names the class in
+% the terminal output and the log (relatex-hook-class: CLASS), which the crash fallback reads. For code that reads
+% tokens past its own end (a hand wrapper's arguments), where \ltd@ifhookon cannot be used.
+\cs_new_protected:Npn \ltd@hookenter #1 { \lua_now:e { ltd.hook_enter('\lua_escape:e {#1}') } }
+\cs_new_protected:Npn \ltd@hookleave #1 { \lua_now:e { ltd.hook_leave('\lua_escape:e {#1}') } }
+% \ltd@ifhookon{CLASS}{A}{B}: A unless the class is switched off, else B (and the skip is reported).
+% While A runs, the class is the one a TeX error names. A must be complete: it may not read tokens past its end.
+\cs_new_protected:Npn \ltd@ifhookon #1 #2 #3
+  {
+    \cs_if_exist:cTF { ltd@hookoff@#1 } { \ltd@hookskip {#1} { disabled } #3 }
+      { \ltd@hookenter {#1} #2 \ltd@hookleave {#1} }
+  }
+% \ltd@ifhookable{\cmd}{SHAPE}{WRAP}{FALLBACK}: WRAP when \cmd is a macro of the expected shape, else FALLBACK; the
+% class is the macro's name. \ltd@ifhookableas{CLASS}{\cmd}{SHAPE}{WRAP}{FALLBACK} names the class.
+% SHAPE is the parameter text with the #s removed ({12}: #1#2; {[1]2}: [#1]#2), alternatives separated by |
+% ({12|}: two arguments or none). Two shapes are the kernel's own test for cmd hooks:
+%   * a macro with parameters whose body does not begin its first # with a nested parameter (a cmd hook with
+%     arguments: aaai20's \@lbibitem, \def\protect##1, stops the build with Missing number at \begin{document}
+%     under any cmd hook, papers6/0885);
+%   + the same, or a macro without parameters (a cmd hook without arguments).
+% Under * and +, a target that is not a macro yet (undefined, \relax) is left to the kernel, which attaches the hook
+% when the command is defined, as an unguarded \AddToHook does. Under an explicit shape it is a mismatch, unless the
+% alternatives include ? ({12||?}: two arguments, none, or not a macro yet).
+% A mismatch with an empty FALLBACK is a hook_unattached diagnostic naming the class and the shape found; a FALLBACK
+% is another way to the same records and is silent. A class switched off runs neither.
+\cs_new_protected:Npn \ltd@ifhookable #1
+  { \exp_args:Ne \ltd@ifhookableas { \cs_to_str:N #1 } #1 }
+\cs_new_protected:Npn \ltd@ifhookableas #1 #2 #3 #4 #5
+  {
+    \ltd@ifhookon {#1}
+      {
+        \__ltd_hook_shape:NnTF #2 {#3} {#4}
+          {
+            \tl_if_empty:nT {#5}
+              {
+                \str_if_eq:eeTF {#1} { \cs_to_str:N #2 }
+                  { \ltd@hookskip {#1} { shape~\l__ltd_hook_found_tl } }
+                  { \ltd@hookskip {#1} { \token_to_str:N #2 ~shape~\l__ltd_hook_found_tl } }
+              }
+            #5
+          }
+      }
+      { }
+  }
+\tl_new:N \l__ltd_hook_found_tl
+\prg_new_protected_conditional:Npnn \__ltd_hook_shape:Nn #1 #2 { TF }
+  {
+    \token_if_macro:NTF #1
+      {
+        \tl_set:Ne \l__ltd_hook_found_tl { \cs_parameter_spec:N #1 }
+        \exp_args:NNe \tl_remove_all:Nn \l__ltd_hook_found_tl { \c_hash_str }
+        \str_case:nnF {#2}
+          {
+            { * } { \__ltd_hook_kernel:NTF #1 { \prg_return_true: } { \prg_return_false: } }
+            { + }
+              {
+                \tl_if_empty:NTF \l__ltd_hook_found_tl { \prg_return_true: }
+                  { \__ltd_hook_kernel:NTF #1 { \prg_return_true: } { \prg_return_false: } }
+              }
+          }
+          {
+            % Strings only: a class may make | active (sn-jnl), and nothing here may expand it.
+            \exp_args:Nee \str_if_in:nnTF { \tl_to_str:n { | #2 | } }
+              { \tl_to_str:n { | } \l__ltd_hook_found_tl \tl_to_str:n { | } }
+              { \prg_return_true: } { \prg_return_false: }
+          }
+      }
+      {
+        \tl_set:Nn \l__ltd_hook_found_tl { not~a~macro }
+        \str_if_in:nnTF { | #2 | } { |?| } { \prg_return_true: }
+          {
+            \bool_lazy_or:nnTF { \str_if_eq_p:nn {#2} { * } } { \str_if_eq_p:nn {#2} { + } }
+              { \prg_return_true: } { \prg_return_false: }
+          }
+      }
+  }
+\prg_new_protected_conditional:Npnn \__ltd_hook_kernel:N #1 { TF }
+  {
+    \tl_if_empty:eTF { \cs_parameter_spec:N #1 } { \prg_return_false: }
+      {
+        \int_compare:nNnTF
+          {
+            \lua_now:e
+              {
+                local~body~=~'\lua_escape:e { \cs_replacement_spec:N #1 }'
+                local~at~=~body:find(string.char(35),~1,~true)
+                tex.sprint((at~and~body:sub(at~+~1,~at~+~1)~==~string.char(35))~and~'1'~or~'0')
+              }
+          } = 1 { \prg_return_false: } { \prg_return_true: }
+      }
+  }
+\ExplSyntaxOff
+% Collector modules: \ltd@modules{SLOT} loads the modules tex/relatex-modules.json names for the slot whose
+% package or class the document uses (relatex-modules.lua), each under the guarded hook class module:NAME.
+\directlua{ltd.modules = require('relatex-modules')}
+\def\ltd@modules#1{\directlua{ltd.modules.load('#1')}}
+% The area modules of Lua only (relatex-floats.lua), before any hook can call them.
+\ltd@modules{lua}
+% What a module redefines when it loads (titlesec, KOMA-Script, acmart headings): nothing without it.
+\newcommand{\ltd@titlesec@chapters}{}
+\newcommand{\ltd@titlesecheadings}{}
+\newcommand{\ltd@komaheadings}{}
+\newcommand{\ltd@nativeheadings}{}
 \AddToHook{cmd/selectfont/after}{\directlua{ltd.text_symbols.observe()}}
 \AddToHook{cmd/@use@text@encoding/after}{\directlua{ltd.text_symbols.observe()}}
 % An accent set in a font NFSS never selected (\font\dos=cmti10) uses the live encoding's
@@ -29,17 +141,18 @@
     \directlua{ltd.chapter_levels()}%
     \ltd@chapterhead{@makechapterhead}\ltd@chapterhead{@makeschapterhead}%
     \@ifundefined{@endpart}{}{%
-      \@ifundefined{@part}{}{\AddToHook{cmd/@part/before}{\directlua{ltd.heading('part',false,false)}}}%
-      \@ifundefined{@spart}{}{\AddToHook{cmd/@spart/before}{\directlua{ltd.heading('part',false,false)}}}%
-      \AddToHook{cmd/@endpart/before}{\directlua{ltd.heading('part',true,false)}}}%
-    \ltd@matterhook{frontmatter}\ltd@matterhook{mainmatter}\ltd@matterhook{backmatter}}}
+      \@ifundefined{@part}{}{\ltd@ifhookable\@part{+}{\AddToHook{cmd/@part/before}{\directlua{ltd.heading('part',false,false)}}}{}}%
+      \@ifundefined{@spart}{}{\ltd@ifhookable\@spart{+}{\AddToHook{cmd/@spart/before}{\directlua{ltd.heading('part',false,false)}}}{}}%
+      \ltd@ifhookable\@endpart{+}{\AddToHook{cmd/@endpart/before}{\directlua{ltd.heading('part',true,false)}}}{}}%
+    \ltd@matterhook{frontmatter}\ltd@matterhook{mainmatter}\ltd@matterhook{backmatter}%
+    \ltd@titlesec@chapters}}
 % A chapter head is wrapped around its one argument, not given command hooks: titlesec defines
 % \@makechapterhead and \@makeschapterhead without parameters, ending in \ttl@startargs, which
 % reads the title from the call site (an after-hook there lands among its arguments and is
 % read as the title, or breaks it: "Argument of \hook_use:nnw has an extra }").
 \newcommand{\ltd@chapterhead}[1]{\@ifundefined{#1}{}{\ltd@chapterhead@wrap{#1}}}
 \newcommand{\ltd@chapterhead@wrap}[1]{%
-  \expandafter\NewCommandCopy\csname ltd@orig@#1\expandafter\endcsname\csname #1\endcsname
+  \expandafter\DeclareCommandCopy\csname ltd@orig@#1\expandafter\endcsname\csname #1\endcsname
   \expandafter\long\expandafter\def\csname #1\endcsname##1{%
     \ltd@flushpar
     \directlua{ltd.heading('chapter',false,false)}%
@@ -55,27 +168,47 @@
 % A paragraph still open when a heading starts (a tabular ends in horizontal mode: array.sty \leavevmode)
 % ends before the heading is observed, so it belongs to the section that was open, not to the new one.
 \newcommand{\ltd@flushpar}{\ifhmode\par\fi}
+% The PDF string hyperref makes of a heading's title for its bookmark (\texorpdfstring's second argument, papers2/1182):
+% \pdfstringdef of the optional title, else of the title, read by the heading just begun (relatex.lua
+% heading_pdf_string). It prints nothing; without hyperref there is no bookmark and nothing is read. A heading
+% level hyperref writes no bookmark for (its toclevel past bookmarksdepth: amsart's subsubsections) is not read
+% either: its title never went through \pdfstringdef in the ordinary build, which may not survive it (papers3/0853,
+% \check in a subsubsection title: input stack overflow).
+% Guarded (step B2): the class pdfstring switches the reading off (the crash fallback's switch for a title
+% \pdfstringdef cannot take).
+% A starred heading has no automatic bookmark. An explicit contents entry records its own text.
+\newcommand{\ltd@pdfstring}[4]{\IfBooleanF{#1}{\ltd@ifhookon{pdfstring}{\ltd@pdfstring@read{#2}{#3}{#4}}{}}}
+\newcommand{\ltd@pdfstring@read}[3]{%
+  \ifdefined\pdfstringdef
+    \ifnum\ltd@bookmarklevel{#1}>\Hy@bookmarksdepth\relax\else
+      \begingroup
+      \IfNoValueTF{#2}{\pdfstringdef\ltd@pdftitle{#3}}{\pdfstringdef\ltd@pdftitle{#2}}%
+      \directlua{ltd.heading_pdf_string('\luaescapestring{\ltd@pdftitle}')}%
+      \endgroup
+    \fi
+  \fi}
+% The outline level hyperref writes a heading of this name at (\toclevel@NAME), 0 when it has none.
+\newcommand{\ltd@bookmarklevel}[1]{\ifcsname toclevel@#1\endcsname\csname toclevel@#1\endcsname\else0\fi}
 \newcommand{\ltd@sectionheadings}{%
-  \NewCommandCopy\ltd@section\section
+  \DeclareCommandCopy\ltd@section\section
   \RenewDocumentCommand\section{s o m}{%
     \ltd@pendingtitle
     \ltd@flushpar
     \directlua{ltd.section_begin()}%
+    \ltd@pdfstring{##1}{section}{##2}{##3}%
     \IfBooleanTF{##1}
       {\ltd@section*{##3}}
       {\IfNoValueTF{##2}{\ltd@section{##3}}{\ltd@section[##2]{##3}}}%
-    \directlua{ltd.section_end()}}}
-\newcommand{\ltd@titlesecheadings}{%
-  \ltd@titlesec@level{section}\ltd@titlesec@level{subsection}\ltd@titlesec@level{subsubsection}}
-\newcommand{\ltd@titlesec@level}[1]{%
-  \expandafter\NewCommandCopy\csname ltd@orig@#1\expandafter\endcsname\csname #1\endcsname
-  \expandafter\RenewDocumentCommand\csname #1\endcsname{s o m}{%
-    \ltd@flushpar
-    \directlua{ltd.section_begin('#1')}%
-    \IfBooleanTF{##1}
-      {\csname ltd@orig@#1\endcsname*{##3}}
-      {\IfNoValueTF{##2}{\csname ltd@orig@#1\endcsname{##3}}{\csname ltd@orig@#1\endcsname[##2]{##3}}}%
-    \directlua{ltd.section_end()}}}
+    \directlua{ltd.section_end()}}%
+  \let\ltd@section@wrapped\section
+  \ifdefined\appendix\ifdefined\ltd@appendix@hooked\else
+    \let\ltd@appendix@hooked\@empty
+    \AddToHook{cmd/appendix/after}[relatex-appendix-section]{%
+      \ifx\section\ltd@section@wrapped\else\ltd@sectionheadings\fi}%
+  \fi
+  \fi}
+% A class's \appendix may define \section anew (MELBA's: \@startsiction with "Appendix" before the number,
+% papers/0161), which replaced the wrapped \section: the appendix's sections were no headings. It is wrapped again.
 % External collection observes every \@startsection level (article, IEEEtran,
 % revtex, elsart), so subsection and run-in labels have an owning heading.
 % Classes whose \section bypasses \@startsection keep the \section wrapper.
@@ -114,14 +247,6 @@
       { \ltd@sectionheadings }
   }
 \ExplSyntaxOff
-% ACM checks that its public heading commands remain unchanged. Observe the
-% native parser after argument scanning instead of replacing those commands.
-\newcommand{\ltd@nativeheadings}{%
-  \@ifundefined{ParseLaTeXeHeading}{\ltd@legacyacmheadings}{%
-    \AddToHookWithArguments{cmd/ParseLaTeXeHeading/before}[relatex-section]{%
-      \directlua{ltd.heading('\luaescapestring{##1}',false,\csname __ltd_acm_runin:n\endcsname{##1})}}%
-    \AddToHookWithArguments{cmd/ParseLaTeXeHeading/after}[relatex-section]{%
-      \directlua{ltd.heading('\luaescapestring{##1}',true,\csname __ltd_acm_runin:n\endcsname{##1})}}}}
 % The sign of a \@startsection afterskip, read as the kernel reads it (an assignment to a skip register, in a
 % group): the argument may carry an assignment after its glue (sagej: 5pt\@afterindentfalse), which ends a
 % \glueexpr early and then breaks the \ifdim reading it. \ltd@afterskip@runin is true unless the skip is
@@ -139,6 +264,7 @@
     \ltd@flushpar
     \ltd@afterskip@sign{##5}%
     \directlua{ltd.heading('\luaescapestring{##1}-@startsection',false,\ltd@afterskip@runin)}%
+    \ltd@pdfstring{##7}{##1}{##8}{##9}%
     \IfBooleanTF{##7}
       {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}*{##9}}
       {\IfNoValueTF{##8}
@@ -157,7 +283,7 @@
       \ltd@pendingtitle
       \ltd@flushpar
       \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',false,
-        \ltd@afterskip@runin)}\fi
+        \ltd@afterskip@runin)}\ltd@pdfstring{##7}{##1}{##8}{##9}\fi
       \IfBooleanTF{##7}
         {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}*{##9}}
         {\IfNoValueTF{##8}
@@ -166,37 +292,22 @@
       \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',true,
         \ltd@afterskip@runin)}\fi}}%
   \@ifundefined{scr@startsection}{}{\ltd@komaheadings}}
-% KOMA-Script's classes set every level with their own \scr@startsection (the kernel's six
-% arguments; a negative afterskip runs in), which never reaches \@startsection (fourth cohort
-% 875: its subsections were paragraphs). The levels below \section are observed there.
-\newcommand{\ltd@komaheadings}{%
-  \NewCommandCopy\ltd@scrstartsection\scr@startsection
-  \RenewDocumentCommand\scr@startsection{mmmmmm s o m}{%
-    \ltd@flushpar
-    \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',false,
-      \ltd@afterskip@negative)}\fi
-    \IfBooleanTF{##7}
-      {\ltd@scrstartsection{##1}{##2}{##3}{##4}{##5}{##6}*{##9}}
-      {\IfNoValueTF{##8}
-        {\ltd@scrstartsection{##1}{##2}{##3}{##4}{##5}{##6}{##9}}
-        {\ltd@scrstartsection{##1}{##2}{##3}{##4}{##5}{##6}[##8]{##9}}}%
-    \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',true,
-      \ltd@afterskip@negative)}\fi}}
 % A display's tag is marked as such (approved 2026-11-10): amsmath's \maketag@@@ (every \tag, \tag* and
 % automatic number) and the kernel's \@eqnnum (equation and eqnarray without amsmath). An \eqref formats its
 % number through \tagform@ as well; inside it nothing is marked. Wrapped once every package has set them.
 \AddToHook{begindocument/end}[relatex-equation-tags]{%
-  \ifdefined\maketag@@@
+  % Guarded (step B): the wrappers pass one argument on; a macro of another shape is hook_unattached.
+  \ifdefined\maketag@@@\ltd@ifhookable\maketag@@@{1|}{%
     \let\ltd@maketag@@@\maketag@@@
-    \def\maketag@@@#1{\directlua{ltd.equation_tag(true)}\ltd@maketag@@@{#1}\directlua{ltd.equation_tag(false)}}%
+    \def\maketag@@@#1{\directlua{ltd.equation_tag(true)}\ltd@maketag@@@{#1}\directlua{ltd.equation_tag(false)}}}{}%
   \fi
   \ifdefined\@eqnnum
     \let\ltd@eqnnum\@eqnnum
     \def\@eqnnum{\directlua{ltd.equation_tag(true)}\ltd@eqnnum\directlua{ltd.equation_tag(false)}}%
   \fi
-  \ifdefined\eqref
+  \ifdefined\eqref\ltd@ifhookable\eqref{1|}{%
     \let\ltd@eqref\eqref
-    \protected\def\eqref#1{\directlua{ltd.equation_reference(true)}\ltd@eqref{#1}\directlua{ltd.equation_reference(false)}}%
+    \protected\def\eqref#1{\directlua{ltd.equation_reference(true)}\ltd@eqref{#1}\directlua{ltd.equation_reference(false)}}}{}%
   \fi}
 % A run-in heading's deferred title (\@svsechd) is marked as the heading's own text.
 \def\ltd@runinwrap#1{%
@@ -208,7 +319,7 @@
 % Proofs (plans/proof-marks.md, phase 1): `proof` and, from \begin{document}, every environment whose name
 % says proof; a wrapper around `proof` is one proof (ltd.proof_begin).
 \AddToHook{env/proof/begin}{\directlua{ltd.proof_begin()}}
-\AddToHook{env/proof/end}{\directlua{ltd.flow.proof_ending(true)}}
+\AddToHook{env/proof/end}{\directlua{if ltd.flow then ltd.flow.proof_ending(true) end}}
 \AddToHook{env/proof/after}{\directlua{ltd.proof_end()}}
 \AddToHook{begindocument/end}{\directlua{ltd.proof_environments()}}
 \RequirePackage{relatex-theorems}
@@ -220,8 +331,12 @@
     \begingroup\let\protect\noexpand
     \directlua{ltd.label('\luaescapestring{##1}', '\luaescapestring{\@currentlabel}',
       '\luaescapestring{\@currentcounter}', '\luaescapestring{\@currentHref}',
-      '\luaescapestring{\@currenvir}', \ifcsname row@\endcsname\number\row@\else 0\fi)}%
-    \endgroup}}}
+      '\luaescapestring{\@currenvir}', \ifcsname row@\endcsname\number\row@\else 0\fi,
+      '\ifdefined\@currentlabelname\luaescapestring{\detokenize\expandafter{\@currentlabelname}}\fi')}%
+    \endgroup
+    \ltd@probe@label}}}
+% The printed number of the label just recorded (extension printed-0.1): relatex-external.sty defines it.
+\let\ltd@probe@label\relax
 \ltd@labelhook{label}
 % cleveref replaces \label at begin-document with an argument-free dispatcher that calls
 % the saved one-argument original (\cref@old@label); a #1 hook on the dispatcher would
@@ -249,7 +364,10 @@
 % (expanded as \protected@write expands it); reading it adds nothing to the page.
 \AddToHook{shipout/before}{\protected@edef\ltd@thepage{\thepage}%
   \directlua{ltd.shipout(tex.box['ShipoutBox'], '\luaescapestring{\unexpanded\expandafter{\ltd@thepage}}')}%
+  \ltd@probe@page
   \ltd@textblocks}
+% The page number as it prints (extension printed-0.1): relatex-external.sty defines it.
+\let\ltd@probe@page\relax
 % textpos's absolute textblocks of this page, painted at the foreground or background hook (relatex.lua,
 % M.textblock); relative textpos, discarded content and a page without textblocks read nothing.
 % The test of \ifTP@displayholdbox sits in its own macro: skipped while textpos is not loaded, an undefined
@@ -267,39 +385,6 @@
   \directlua{if ltd then ltd.page_begin() end}}
 \AddToHook{cmd/@outputpage/after}[relatex-page-math]{%
   \directlua{if ltd then ltd.page_end() end}}
-% flowfram builds the page furniture itself: \@dothehead and \@dothefoot (the running head and
-% foot, with the folio) run while it fills its static frames, before its own \@outputpage, so the
-% \@outputpage bracket above never covers them and the folio read as body text
-% (frechet3d: bare page numbers between and inside paragraphs).
-\AddToHook{begindocument/end}[relatex-flowfram-furniture]{%
-  \@ifpackageloaded{flowfram}{%
-    \@for\ltd@ff@cs:=dothehead,dothefoot\do{%
-      \expandafter\ifx\csname @\ltd@ff@cs\endcsname\relax\else
-        \AddToHook{cmd/@\ltd@ff@cs/before}[relatex-page-math]{\directlua{if ltd then ltd.page_begin() end}}%
-        \AddToHook{cmd/@\ltd@ff@cs/after}[relatex-page-math]{\directlua{if ltd then ltd.page_end() end}}%
-      \fi}}{}}
-% lineno's margin numbers are page decoration, like a folio: each is set by \makeLineNumber in a
-% zero-width box beside its line, by the output routine (\MakeLineNo) or after an
-% \internallinenumbers paragraph (\makeinternalLinenumbers), outside \@outputpage, so their glyphs
-% read as the line's text (papers4/1081: an alltt listing's code lines ended in "1", " 2", ...).
-% \makeLineNumber is re-\let by \linenumbers, \pagewiselinenumbers and the like, so the two call
-% sites are wrapped instead. A listing's own numbers (listings numbers=left) are not lineno's.
-\ExplSyntaxOn
-\cs_new_protected:Npn \ltd@lineno@number
-  { \directlua{ltd.page_begin()} \makeLineNumber \directlua{ltd.page_end()} }
-\cs_new_protected:Npn \__ltd_lineno_wrap:N #1
-  {
-    \cs_if_exist:NT #1
-      {
-        \tl_set:No \l_tmpa_tl {#1}
-        \regex_replace_all:nnN { \c{makeLineNumber} } { \c{ltd@lineno@number} } \l_tmpa_tl
-        \cs_set_nopar:Npe #1 { \exp_not:V \l_tmpa_tl }
-      }
-  }
-\@ifpackageloaded{lineno}
-  { \__ltd_lineno_wrap:N \MakeLineNo \__ltd_lineno_wrap:N \makeinternalLinenumbers }
-  {}
-\ExplSyntaxOff
 % Document language (decision 080): babel's switches (\selectlanguage, \foreignlanguage,
 % otherlanguage, otherlanguage*) run its afterextras hook; polyglossia's (also \textlang and
 % \text<language>) run \polyglossia@language@switched. Each marks the following glyphs with the
@@ -326,5 +411,5 @@
 \AddToHook{begindocument/end}[relatex/language]{\ltd@language@main}
 \DeclareHookRule{begindocument/end}{relatex/language}{after}{relatex}
 \DeclareHookRule{begindocument/end}{relatex/language}{after}{polyglossia}
-\@ifclassloaded{acmart}{\RequirePackage{relatex-acm-artifacts}}{}
+\ltd@modules{relatex}
 \endinput

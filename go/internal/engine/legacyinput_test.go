@@ -41,12 +41,12 @@ func TestCompatibilityRequestsReadTheInputencRefusal(t *testing.T) {
 func TestLatin1SourceIsReencodedToUTF8(t *testing.T) {
 	root, original := legacyFixture(t, "latin1.tex")
 	changed := reencodeLegacyInput(root)
-	if len(changed) != 1 || changed[0]["path"] != "main.tex" || changed[0]["encoding"] != "latin1" ||
-		changed[0]["sha256"] != hexDigest(original) {
+	if len(changed) != 1 || changed[0].Path != "main.tex" || changed[0].Encoding != "latin1" ||
+		changed[0].SHA256 != hexDigest(original) {
 		t.Fatalf("changed %v", changed)
 	}
 	text := readMain(t, root)
-	if !strings.Contains(text, "Café naïve «guillemets» Straße § 2, 3°C, ½.") || changed[0]["reencoded_sha256"] != hexDigest([]byte(text)) {
+	if !strings.Contains(text, "Café naïve «guillemets» Straße § 2, 3°C, ½.") || changed[0].ReencodedSHA256 != hexDigest([]byte(text)) {
 		t.Fatalf("text %q", text)
 	}
 	if again := reencodeLegacyInput(root); len(again) != 0 {
@@ -56,7 +56,7 @@ func TestLatin1SourceIsReencodedToUTF8(t *testing.T) {
 
 func TestWindows1252SourceIsReencodedToUTF8(t *testing.T) {
 	root, _ := legacyFixture(t, "cp1252.tex")
-	if changed := reencodeLegacyInput(root); len(changed) != 1 || changed[0]["encoding"] != "ansinew" {
+	if changed := reencodeLegacyInput(root); len(changed) != 1 || changed[0].Encoding != "ansinew" {
 		t.Fatalf("changed %v", changed)
 	}
 	if text := readMain(t, root); !strings.Contains(text, "\u201cQuoted\u201d \u2013 \u20ac 5, naïve \u2026") {

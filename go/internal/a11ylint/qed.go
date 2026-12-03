@@ -4,7 +4,7 @@ import (
 	"regexp"
 
 	"github.com/sarielhp/relatex/internal/figures"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // An image drawn by the author's QED symbol is a mark, not a figure: the export names it "End of
@@ -41,7 +41,7 @@ func qedBodies(files []*File) []qedBody {
 		}
 	}
 	var found []qedBody
-	for level := 0; level < qedDepth; level++ {
+	for range qedDepth {
 		found = found[:0]
 		before := len(names)
 		for _, file := range files {
@@ -114,11 +114,38 @@ func withoutQEDMarks(items []Item, paper Paper) []Item {
 	return kept
 }
 
-// qedImageIDs are the ids of the images the document's QED symbols show.
-func qedImageIDs(document rec.Map) map[string]bool {
+// qedImageIDsTyped are the ids of the images the typed document's QED symbols show.
+func qedImageIDsTyped(document *paperdoc.Document) map[string]bool {
 	ids := map[string]bool{}
-	for _, span := range figures.SymbolImages(document) {
-		ids[rec.ToS(span["id"])] = true
+	if document == nil {
+		return ids
+	}
+	for _, id := range document.BlockOrder {
+		if node := document.Nodes[id]; node != nil {
+			collectSymbolImageIDs(node.Content, ids)
+		}
 	}
 	return ids
+}
+
+func collectSymbolImageIDs(content []*paperdoc.Span, ids map[string]bool) {
+	for _, span := range content {
+		if span == nil {
+			continue
+		}
+		if span.Type == "symbol" && span.Image != nil {
+			if span.Image.ID != nil {
+				ids[*span.Image.ID] = true
+			} else {
+				ids[""] = true
+			}
+		}
+		if span.Type == "table_grid" && span.Grid != nil {
+			for _, cell := range span.Grid.Cells {
+				if cell != nil {
+					collectSymbolImageIDs(cell.Content, ids)
+				}
+			}
+		}
+	}
 }

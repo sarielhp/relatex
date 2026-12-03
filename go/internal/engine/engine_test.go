@@ -6,8 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
+	"time"
 )
 
 func TestTeXFailureNamesTheFileAndLine(t *testing.T) {
@@ -35,14 +34,16 @@ func TestLuaErrorIsTheFailureSummary(t *testing.T) {
 		"l.2 \\subsection{September 15}\n\n!  ==> Fatal error occurred, no output PDF file produced!\n"
 	errors := logErrorLines(log)
 	want := "LuaLaTeX failed on the paper: relatex.lua:203: Section inside a list is unsupported\n  at paper.tex:2: \\subsection{September 15}"
-	if got := describeTeXFailure(stringList(errors), source); got != want {
+	if got := describeTeXFailure(errors, source); got != want {
 		t.Fatalf("got %q from %q", got, errors)
 	}
 }
 
 func TestEngineFailureListsCollectorFailures(t *testing.T) {
-	results := rec.Map{"control": rec.Map{"compiled": true, "errors": []any{}},
-		"external": rec.Map{"compiled": false, "errors": []any{"relatex: unsupported graphic: x.ps", "relatex: unsupported graphic: x.ps"}}}
+	results := map[string]BuildResult{
+		"control":  {Compiled: true, Errors: []string{}},
+		"external": {Compiled: false, Errors: []string{"relatex: unsupported graphic: x.ps", "relatex: unsupported graphic: x.ps"}},
+	}
 	want := "Ordinary/external builds did not both compile and converge: relatex: unsupported graphic: x.ps"
 	if got := engineFailure(t.TempDir(), results); got != want {
 		t.Fatalf("got %q", got)
@@ -50,12 +51,12 @@ func TestEngineFailureListsCollectorFailures(t *testing.T) {
 }
 
 func TestSourceIdentityKeepsFrozenArchivesAndOtherwiseTheDigest(t *testing.T) {
-	frozenID := SourceIdentity(rec.Map{"zip_sha256": "470d0f8421d1718d69e12012ce18c9fec6fae93e6b4df4bd5d56e378e065b0ca", "main": "main.tex"})
-	if frozenID["id"] != "2102.05264" || frozenID["draw"] != int64(7) {
+	frozenID, err := SourceIdentity(map[string]any{"zip_sha256": "470d0f8421d1718d69e12012ce18c9fec6fae93e6b4df4bd5d56e378e065b0ca", "main": "main.tex"})
+	if err != nil || frozenID.ID != "2102.05264" || frozenID.Draw != int64(7) {
 		t.Fatalf("frozen: %v", frozenID)
 	}
-	other := SourceIdentity(rec.Map{"zip_sha256": "abc", "main": "main.tex"})
-	if other["id"] != "abc" || other["draw"] != int64(0) {
+	other, err := SourceIdentity(map[string]any{"zip_sha256": "abc", "main": "main.tex"})
+	if err != nil || other.ID != "abc" || other.Draw != int64(0) {
 		t.Fatalf("other: %v", other)
 	}
 }
@@ -116,8 +117,8 @@ func TestARejectedShippedBibliographyIsFoundAcrossWrappedLines(t *testing.T) {
 	}
 }
 
-func TestAMainFileWithAnUppercaseExtensionIsAcceptedAndNamesItsJob(t *testing.T) {
-	for _, name := range []string{"paper.tex", "vstatl.TEX", "sub/Main.Tex"} {
+func TestAMainFileWithAnUppercaseExtensionOrACommaIsAcceptedAndNamesItsJob(t *testing.T) {
+	for _, name := range []string{"paper.tex", "vstatl.TEX", "sub/Main.Tex", "Minimum_Wages,_Firm_Size.tex"} {
 		if !safeMainName.MatchString(name) {
 			t.Errorf("%s rejected", name)
 		}
@@ -127,7 +128,7 @@ func TestAMainFileWithAnUppercaseExtensionIsAcceptedAndNamesItsJob(t *testing.T)
 			t.Errorf("%s accepted", name)
 		}
 	}
-	if got := JobName("sub/vstatl.TEX"); got != "vstatl" {
+	if got := JobName("sub/vstatl.TEX"); got != "vstatl" || JobName("a,b.tex") != "a,b" {
 		t.Errorf("JobName = %q", got)
 	}
 }
@@ -136,8 +137,9 @@ func TestGeneratedFontsRecordDeduplicatesAndSorts(t *testing.T) {
 	probe := &Probe{}
 	probe.recordGeneratedFonts([]string{"larm1200", "larm1000"})
 	probe.recordGeneratedFonts([]string{"larm1000", "labx1000"})
-	want := []any{"labx1000", "larm1000", "larm1200"}
-	if got := probe.generatedFontsRecord(); !rec.Equal(got, want) {
+	want := []string{"labx1000", "larm1000", "larm1200"}
+	report := probe.report([]BuildResult{{}, {}}, time.Now())
+	if got := report.GeneratedFonts; !slices.Equal(got, want) {
 		t.Fatalf("generatedFontsRecord = %v, want %v", got, want)
 	}
 }

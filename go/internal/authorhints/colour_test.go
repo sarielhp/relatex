@@ -18,3 +18,25 @@ func TestColourCaptionHints(t *testing.T) {
 		t.Fatalf("conflicts %+v unknown %+v", hints.Conflicts, hints.Unknown)
 	}
 }
+
+// The object form names its kind: author is the plain sha, sampled is marked and needs its judges and
+// sample (decision 202); a bad kind or an unnamed sample is refused.
+func TestColourCaptionObjectForm(t *testing.T) {
+	const sum = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	hints := parse(t, nil, `{"colour_captions": {"fig:a": {"sha256": "`+sum+`", "kind": "sampled", "judges": "a,b", "sample": "s1"},
+		"fig:b": {"sha256": "`+sum+`", "kind": "author"}}}`)
+	if hint, _ := hints.Get(ColourCaptionsSection, "fig:a"); hint.Value != SampledPrefix+sum {
+		t.Fatalf("fig:a = %+v", hint)
+	}
+	if sha, sampled := ColourAttestation(SampledPrefix + sum); sha != sum || !sampled {
+		t.Errorf("split = %s %v", sha, sampled)
+	}
+	if hint, _ := hints.Get(ColourCaptionsSection, "fig:b"); hint.Value != sum {
+		t.Fatalf("fig:b = %+v", hint)
+	}
+	for _, bad := range []string{`{"sha256": "` + sum + `", "kind": "sampled"}`, `{"sha256": "` + sum + `", "kind": "model"}`, `{"kind": "author"}`} {
+		if _, err := Parse(nil, []byte(`{"colour_captions": {"fig:a": `+bad+`}}`), contract(t)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

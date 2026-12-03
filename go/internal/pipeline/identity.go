@@ -17,7 +17,6 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/resources"
 )
 
@@ -82,7 +81,7 @@ func programDigest() string {
 	binaryOnce.Do(func() {
 		path, err := os.Executable()
 		if err != nil {
-			rec.Fail("%v", err)
+			fail("%v", err)
 		}
 		binaryDigest = command.FileDigest(path)
 	})
@@ -111,7 +110,7 @@ func dataFiles(root, relative string, keep func(string) bool) []string {
 		return nil
 	})
 	if err != nil && !os.IsNotExist(err) {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return result
 }
@@ -143,7 +142,7 @@ func implementationFiles(root, name string) []string {
 
 // fingerprint is the implementation record of a set of files and the binary.
 func fingerprint(root, stage string, files []string) ojson.Object {
-	hashes := rec.Map{}
+	hashes := map[string]any{}
 	if digest := stageSources()[stage]; digest != "" {
 		hashes[sourcesKey] = digest
 	} else {
@@ -199,7 +198,7 @@ func forced(stages []string) []string {
 		}
 		after, ok := dependents[name]
 		if !ok {
-			rec.Fail("Unknown forced stage: %s", name)
+			fail("Unknown forced stage: %s", name)
 		}
 		add(name)
 		for _, dependent := range after {
@@ -219,13 +218,13 @@ func stageKey(name string, inputs, configuration any, implementation ojson.Objec
 func digest(value any) string {
 	text, err := canonjson.Digest(ojson.Plain(value))
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return text
 }
 
 // sortedObject is a map as an object in key order (Ruby's sorted hashes).
-func sortedObject(m rec.Map) ojson.Object {
+func sortedObject(m map[string]any) ojson.Object {
 	keys := make([]string, 0, len(m))
 	for key := range m {
 		keys = append(keys, key)

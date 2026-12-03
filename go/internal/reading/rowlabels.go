@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/evidence"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/fold"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
@@ -14,11 +14,12 @@ import (
 // empty "& \notag" row, second cohort 268), or the label stands in an unnumbered row whose number
 // the next row prints (\label before the first row, papers5/1373). When the recorded row does not
 // print the label's number and exactly one other row of the same alignment prints "(number)",
-// the label names that row, as the printed number and amsmath's anchor do.
-func (e *Evidence) printedRowLabel(label rec.Map) rec.Map {
-	number := evidence.LiteralNumber(rec.FetchString(label, "number"))
-	formula := label["formula"]
-	if !truthy(label["math_row"]) || !truthy(formula) || number == nil || *number == "" {
+// the label names that row, as the printed number and amsmath's anchor do. The rows of the alignment are the
+// formulas the print tree sets as lines of the label's display (without the tree none: the label keeps its row).
+func (e *Evidence) printedRowLabel(label *LabelRecord) *LabelRecord {
+	number := evidence.LiteralNumber(label.Number)
+	formula := label.Formula
+	if !truthy(label.MathRow) || !truthy(formula) || number == nil || *number == "" {
 		return label
 	}
 	tag := "(" + *number + ")"
@@ -26,21 +27,25 @@ func (e *Evidence) printedRowLabel(label rec.Map) rec.Map {
 		return label
 	}
 	printing := []any{}
-	for _, record := range e.records {
-		if record["code"] == "external_alignment_row" && record["source"] == "native-display-alignment" &&
-			rec.Equal(record["entity"], label["entity"]) && e.formulaPrintsTag(record["formula"], tag) {
-			printing = append(printing, record["formula"])
+	for _, place := range e.formulaTree.InDisplay(asInt(label.Entity)) {
+		if e.formulaPrintsTag(place.Formula, tag) {
+			printing = append(printing, place.Formula)
 		}
 	}
 	if len(printing) != 1 {
 		return label
 	}
-	return rec.Merge(label, rec.Map{"formula": printing[0], "math_row": int64(1)})
+	cp := *label
+	cp.Formula = printing[0]
+	cp.MathRow = int64(1)
+	return &cp
 }
 
 // formulaPrintsTag: one of the formula's row label cells prints tag.
 func (e *Evidence) formulaPrintsTag(formula any, tag string) bool {
-	return slices.Contains(labelCellTexts(e.mathMLOf(formula)), tag)
+	return slices.ContainsFunc(labelCellTexts(e.mathMLOf(formula)), func(text string) bool {
+		return fold.PlainTag(text) == fold.PlainTag(tag)
+	})
 }
 
 // labelCellTexts are the texts of a formula's row label cells (labelCellText), in order.

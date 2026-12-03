@@ -4,7 +4,7 @@
 
 package htmlkit
 
-import "github.com/sarielhp/relatex/internal/rec"
+import "github.com/sarielhp/relatex/internal/paperdoc"
 
 // ContentsID is the id of the table of contents at the end of the page, the one page anchor
 // that is not a document node (the browser checks expect it when the document has headings).
@@ -13,35 +13,46 @@ const ContentsID = "contents"
 // MainID is the id of the page's main element, the skip link's target.
 const MainID = "main"
 
-// BibliographySection is bibliographySection for a document.
-func BibliographySection(document rec.Map) string {
-	entries := entryBlocks(document)
+// BibliographySectionOf is the id of the section that holds the bibliography in doc, or "".
+func BibliographySectionOf(doc *paperdoc.Document) string {
+	if doc == nil {
+		return ""
+	}
+	entries := entryBlocks(doc)
 	if len(entries) == 0 {
 		return ""
 	}
-	nodes := rec.FetchMap(document, "nodes")
-	parents := map[string]string{}
-	for id, value := range nodes {
-		children, _ := rec.AsMap(value)["children"].([]any)
-		for _, child := range children {
-			if name, ok := child.(string); ok {
-				parents[name] = id
-			}
-		}
-	}
+	parents := parentMap(doc.Nodes)
 	section := ""
 	for entry := range entries {
-		around := enclosingSection(entry, nodes, parents)
+		around := enclosingSection(entry, doc.Nodes, parents)
 		if around == "" || section != "" && around != section {
 			return ""
 		}
 		section = around
 	}
-	children, _ := rec.Node(nodes, section)["children"].([]any)
-	if len(children) == 0 || rec.Node(nodes, children[0])["type"] != "heading" || !entriesLead(children[1:], nodes, entries) {
+	owner := doc.Nodes[section]
+	if owner == nil || len(owner.Children) == 0 {
+		return ""
+	}
+	first := doc.Nodes[owner.Children[0]]
+	if first == nil || first.Type != "heading" || !entriesLead(owner.Children[1:], doc.Nodes, entries) {
 		return ""
 	}
 	return section
+}
+
+func parentMap(nodes map[string]*paperdoc.Node) map[string]string {
+	parents := map[string]string{}
+	for id, node := range nodes {
+		if node == nil {
+			continue
+		}
+		for _, child := range node.Children {
+			parents[child] = id
+		}
+	}
+	return parents
 }
 
 var floatBlocks = map[string]bool{"figure_float": true, "table_float": true}
@@ -49,19 +60,18 @@ var floatBlocks = map[string]bool{"figure_float": true, "table_float": true}
 // entriesLead: the children after the heading, floats aside, are the entries (or lists of them)
 // and then only end matter, blocks that are no heading or section and hold no entry (addresses,
 // running heads).
-func entriesLead(children []any, nodes rec.Map, entries map[string]bool) bool {
+func entriesLead(children []string, nodes map[string]*paperdoc.Node, entries map[string]bool) bool {
 	lead, rest := 0, false
-	for _, child := range children {
-		name, ok := child.(string)
-		if !ok {
+	for _, name := range children {
+		node := nodes[name]
+		if node == nil {
 			return false
 		}
-		kind, _ := rec.Node(nodes, name)["type"].(string)
 		switch {
-		case floatBlocks[kind]:
+		case floatBlocks[node.Type]:
 		case !rest && onlyEntries(name, nodes, entries):
 			lead++
-		case kind == "heading" || kind == "section" || holdsEntry(name, nodes, entries):
+		case node.Type == "heading" || node.Type == "section" || holdsEntry(name, nodes, entries):
 			return false
 		default:
 			rest = true
@@ -71,13 +81,16 @@ func entriesLead(children []any, nodes rec.Map, entries map[string]bool) bool {
 }
 
 // holdsEntry: the node is an entry block or holds one.
-func holdsEntry(id string, nodes rec.Map, entries map[string]bool) bool {
+func holdsEntry(id string, nodes map[string]*paperdoc.Node, entries map[string]bool) bool {
 	if entries[id] {
 		return true
 	}
-	children, _ := rec.Node(nodes, id)["children"].([]any)
-	for _, child := range children {
-		if name, ok := child.(string); ok && holdsEntry(name, nodes, entries) {
+	node := nodes[id]
+	if node == nil {
+		return false
+	}
+	for _, child := range node.Children {
+		if holdsEntry(child, nodes, entries) {
 			return true
 		}
 	}
@@ -85,18 +98,16 @@ func holdsEntry(id string, nodes rec.Map, entries map[string]bool) bool {
 }
 
 // onlyEntries: the node is an entry block, or a list whose blocks all are.
-func onlyEntries(id string, nodes rec.Map, entries map[string]bool) bool {
+func onlyEntries(id string, nodes map[string]*paperdoc.Node, entries map[string]bool) bool {
 	if entries[id] {
 		return true
 	}
-	node := rec.Node(nodes, id)
-	kind, _ := node["type"].(string)
-	if !entryContainers[kind] {
+	node := nodes[id]
+	if node == nil || !entryContainers[node.Type] {
 		return false
 	}
-	children, _ := node["children"].([]any)
-	for _, child := range children {
-		if name, ok := child.(string); !ok || !onlyEntries(name, nodes, entries) {
+	for _, child := range node.Children {
+		if !onlyEntries(child, nodes, entries) {
 			return false
 		}
 	}
@@ -104,12 +115,12 @@ func onlyEntries(id string, nodes rec.Map, entries map[string]bool) bool {
 }
 
 // entryBlocks are the blocks of the citations graph's bibliography entries.
-func entryBlocks(document rec.Map) map[string]bool {
+func entryBlocks(doc *paperdoc.Document) map[string]bool {
 	blocks := map[string]bool{}
-	citations, _ := document["citations"].(rec.Map)
-	entries, _ := citations["entries"].([]any)
+	entries, _ := doc.Citations["entries"].([]any)
 	for _, value := range entries {
-		list, _ := rec.AsMap(value)["blocks"].([]any)
+		entry, _ := value.(map[string]any)
+		list, _ := entry["blocks"].([]any)
 		for _, block := range list {
 			if id, ok := block.(string); ok {
 				blocks[id] = true
@@ -120,13 +131,13 @@ func entryBlocks(document rec.Map) map[string]bool {
 }
 
 // enclosingSection is the nearest section node above id, or "".
-func enclosingSection(id string, nodes rec.Map, parents map[string]string) string {
-	for seen := 0; seen < 1000; seen++ {
+func enclosingSection(id string, nodes map[string]*paperdoc.Node, parents map[string]string) string {
+	for range 1000 {
 		parent, ok := parents[id]
 		if !ok {
 			return ""
 		}
-		if rec.Node(nodes, parent)["type"] == "section" {
+		if node := nodes[parent]; node != nil && node.Type == "section" {
 			return parent
 		}
 		id = parent

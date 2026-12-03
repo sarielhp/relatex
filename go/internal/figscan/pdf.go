@@ -98,7 +98,7 @@ func (f *pdfFile) streamData(number int, dict []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("object %d: %w", number, err)
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	out, err := io.ReadAll(reader)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, fmt.Errorf("object %d: %w", number, err)

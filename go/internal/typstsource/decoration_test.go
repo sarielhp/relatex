@@ -3,7 +3,7 @@ package typstsource
 import (
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // A decorated run keeps its line (decision 134): text-mode \underline and soul's \ul are
@@ -11,12 +11,14 @@ import (
 func TestStyledDecoratesUnderlinedAndStruckRuns(t *testing.T) {
 	e := &exporter{}
 	cases := map[string]string{"underline": "#underline[word]", "strike": "#strike[word]", "": "word"}
+	word := "word"
 	for decoration, want := range cases {
-		span := rec.Map{"type": "text", "text": "word"}
+		span := &paperdoc.Span{Type: "text", Text: &word}
 		if decoration != "" {
-			span["decoration"] = decoration
+			dec := decoration
+			span.Decoration = &dec
 		}
-		if got := e.styled("word", styleOf(span, false), nil); got != want {
+		if got := e.styled("word", styleOf(span, false), ""); got != want {
 			t.Errorf("%q: styled = %s, want %s", decoration, got, want)
 		}
 	}

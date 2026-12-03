@@ -1,12 +1,13 @@
 package html
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // Heading levels, the title and the skip link (decision 088).
@@ -24,7 +25,7 @@ const titleMarks = "∗*†‡§¶"
 func (p *Paper) headingTag(identifier string) string {
 	if p.headingDepths == nil {
 		p.headingDepths = map[string]int{}
-		p.nestHeadings(rec.FetchString(p.document, "root"), 0)
+		p.nestHeadings(p.doc.Root, 0)
 	}
 	level := min(max(1+p.headingDepths[identifier], 2), 6)
 	return "h" + strconv.Itoa(level)
@@ -34,14 +35,13 @@ func (p *Paper) headingTag(identifier string) string {
 // a heading of formulas only is named by the text its formulas show (as its contents entry is),
 // and a heading of rules only (titlesec's rule after a title, a box before an appendix's title)
 // is decoration, hidden from assistive technology. A heading with text needs nothing.
-func headingName(node rec.Map, content string) string {
+func headingName(node *paperdoc.Node, content string) string {
 	decoration := true
-	for _, value := range rec.FetchList(node, "content") {
-		span := rec.AsMap(value)
-		if text, _ := span["text"].(string); strings.TrimSpace(text) != "" {
+	for _, span := range node.Content {
+		if span.Text != nil && strings.TrimSpace(*span.Text) != "" {
 			return ""
 		}
-		decoration = decoration && (span["type"] == "rule" || span["type"] == "text")
+		decoration = decoration && (span.Type == "rule" || span.Type == "text")
 	}
 	if name := visibleText(content); name != "" {
 		return " aria-label=\"" + htmlkit.Escape(name) + "\""
@@ -55,65 +55,91 @@ func headingName(node rec.Map, content string) string {
 // nestHeadings records the depth of each heading below a node: the sections that hold it.
 func (p *Paper) nestHeadings(identifier string, depth int) {
 	node := p.node(identifier)
-	switch node["type"] {
+	switch node.Type {
 	case "heading":
 		p.headingDepths[identifier] = depth
 		return
 	case "paragraph":
-		if RuninSpans(node) > 0 {
+		if RuninSpansNode(node) > 0 {
 			p.headingDepths[identifier] = depth
 		}
 		return
 	case "section":
 		depth++
 	}
-	children, _ := node["children"].([]any)
-	for _, child := range children {
-		if id, ok := child.(string); ok {
-			p.nestHeadings(id, depth)
-		}
+	for _, id := range node.Children {
+		p.nestHeadings(id, depth)
 	}
 }
 
-// titleBlock is the id of the paragraph that shows the document's title: the first paragraph
-// before the first heading of the main text whose text is the front matter's title (a trailing
-// \thanks mark and letter case aside, as amsart sets the title in upper case), or "" when no
-// paragraph is.
+// titleBlock is the paragraph that can be promoted to a heading on its own.
 func (p *Paper) titleBlock() string {
+	if blocks := p.titleBlocks(); len(blocks) == 1 {
+		return blocks[0]
+	}
+	return ""
+}
+
+// titleBlocks finds the consecutive paragraphs that print the complete front matter title.
+// The kernel's \maketitle can print each explicit line break as a new paragraph.
+func (p *Paper) titleBlocks() []string {
 	if p.title != nil {
-		return *p.title
+		return p.title
 	}
-	found := ""
-	p.title = &found
-	front, _ := p.document["frontmatter"].(rec.Map)
+	front, _ := p.doc.FrontmatterRecord()
 	title, _ := front["title"].(string)
-	title = TitleText(title)
-	if title == "" {
-		return found
+	words := strings.Fields(TitleText(title))
+	p.title = []string{}
+	if len(words) == 0 {
+		return p.title
 	}
-	order, _ := p.document["main_block_order"].([]any)
-	for _, value := range order {
-		id, _ := value.(string)
+	var blocks []string
+	remaining := words
+	for _, id := range p.doc.MainBlockOrder {
 		node := p.node(id)
-		if node["type"] == "heading" {
+		if node.Type == "heading" {
 			break
 		}
-		if node["type"] == "paragraph" && strings.EqualFold(TitleText(paragraphText(node)), title) {
-			found = id
-			break
+		var line string
+		if node.Type == "paragraph" {
+			line = paragraphText(node)
+		}
+		count := titlePrefix(remaining, line)
+		if count == 0 {
+			blocks, remaining = nil, words
+			count = titlePrefix(remaining, line)
+			if count == 0 {
+				continue
+			}
+		}
+		blocks = append(blocks, id)
+		remaining = remaining[count:]
+		if len(remaining) == 0 {
+			p.title = blocks
+			return p.title
 		}
 	}
-	return found
+	return p.title
+}
+
+func titlePrefix(title []string, text string) int {
+	line := strings.Fields(text)
+	if len(line) <= len(title) && slices.EqualFunc(title[:len(line)], line, strings.EqualFold) {
+		return len(line)
+	}
+	// A trailing note mark may be omitted only once this line completes the title.
+	if slices.EqualFunc(title, strings.Fields(TitleText(text)), strings.EqualFold) {
+		return len(title)
+	}
+	return 0
 }
 
 // paragraphText is the text of a paragraph's text spans.
-func paragraphText(node rec.Map) string {
+func paragraphText(node *paperdoc.Node) string {
 	var builder strings.Builder
-	content, _ := node["content"].([]any)
-	for _, value := range content {
-		span := rec.AsMap(value)
-		if text, ok := span["text"].(string); ok && span["type"] == "text" {
-			builder.WriteString(text)
+	for _, span := range node.Content {
+		if span.Type == "text" && span.Text != nil {
+			builder.WriteString(*span.Text)
 		}
 	}
 	return builder.String()

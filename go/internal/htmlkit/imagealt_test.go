@@ -2,15 +2,13 @@ package htmlkit
 
 import (
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // captionOf is a float caption holding one text run, with the document nodes it needs.
-func captionOf(text string) (rec.Map, rec.Map) {
-	nodes := rec.Map{"b": rec.Map{"id": "b", "type": "paragraph",
-		"content": []any{rec.Map{"type": "text", "text": text}}}}
-	return rec.Map{"id": "c", "type": "float_caption", "children": []any{"b"}}, nodes
+func captionOf(text string) (map[string]any, map[string]any) {
+	nodes := map[string]any{"b": map[string]any{"id": "b", "type": "paragraph",
+		"content": []any{map[string]any{"type": "text", "text": text}}}}
+	return map[string]any{"id": "c", "type": "float_caption", "children": []any{"b"}}, nodes
 }
 
 func TestCaptionLabelIsTheTypesetLabel(t *testing.T) {
@@ -31,27 +29,45 @@ func TestCaptionLabelIsTheTypesetLabel(t *testing.T) {
 			t.Errorf("CaptionLabel(%q) = %q, want %q", test.caption, got, test.want)
 		}
 	}
-	if got := CaptionLabel(nil, rec.Map{}); got != "" {
+	if got := CaptionLabel(nil, map[string]any{}); got != "" {
 		t.Errorf("CaptionLabel outside a float = %q, want empty", got)
+	}
+}
+
+// The caption-head switch: a caption whose head the collector saw print is labelled by it (a word the text pattern
+// does not know, a head the text does not open with); a sub-label or a head observed empty labels nothing.
+func TestCaptionLabelIsThePrintedHead(t *testing.T) {
+	for _, test := range []struct{ printed, text, want string }{
+		{"Abbildung 3", "Abbildung 3: Ein Bild.", "Abbildung 3"},
+		{"Figure  1", "Caption text after a rule.", "Figure 1"},
+		{"Figure 3a", "Figure 3a: Left.", "Figure 3a"},
+		{"(a)", "Figure 3: misread.", ""},
+		{"", "Figure 3: misread.", ""},
+	} {
+		caption, nodes := captionOf(test.text)
+		caption["semantics"] = map[string]any{"kind": "caption", "printed_head": test.printed}
+		if got := CaptionLabel(caption, nodes); got != test.want {
+			t.Errorf("printed %q: %q, want %q", test.printed, got, test.want)
+		}
 	}
 }
 
 // TestImageAlternative: a description wins; an undescribed image in a captioned float takes the
 // caption's label; anywhere else it says so, as the biography photos outside a float do.
 func TestImageAlternative(t *testing.T) {
-	described := rec.Map{"type": "image", "alt": "A plot of the error."}
+	described := map[string]any{"type": "image", "alt": "A plot of the error."}
 	if Undescribed(described) || ImageAlt(described, "Figure 3") != "A plot of the error." {
 		t.Errorf("a described image lost its description")
 	}
-	decorative := rec.Map{"type": "image", "decorative": true}
+	decorative := map[string]any{"type": "image", "decorative": true}
 	if Undescribed(decorative) {
 		t.Errorf("a decorative image is not undescribed")
 	}
-	captioned := rec.Map{"type": "image"}
+	captioned := map[string]any{"type": "image"}
 	if !Undescribed(captioned) || ImageAlt(captioned, "Figure 3") != "Figure 3" {
 		t.Errorf("an undescribed image in a captioned float takes the caption's label")
 	}
-	outside := rec.Map{"type": "image"}
+	outside := map[string]any{"type": "image"}
 	if !Undescribed(outside) || ImageAlt(outside, "") != "Undescribed image" {
 		t.Errorf("an undescribed image outside a float says so")
 	}

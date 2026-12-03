@@ -9,7 +9,7 @@ the way latexmk builds a PDF.
 TeX's own SyncTeX file (`lualatex -synctex=1`) is line-level. A click lands on the line of a
 paragraph, often the first or the last, and a click in a formula, a table or a package's macro
 may land in the package. reLaTeX's file comes from its map of every word to the source file, line
-and column it was typeset from, so a click on a word lands on that word.
+and column it was typeset from, so a click can land on a word when its source position is known and the viewer passes the column.
 
 The same click (page 1, at 150 bp, 370 bp) asked of both files with the `synctex` program that
 comes with TeX Live:
@@ -36,7 +36,8 @@ stock viewer passes the column on to the editor depends on the viewer. In your s
 2. Configure the viewer's inverse search to call your editor with the file and line as usual. A
    viewer that passes the column on to the editor puts the cursor on the word; one that passes
    only the line works as before.
-3. Forward search is the viewer's too: it asks for a source position and lands on that word.
+3. For forward search, the viewer asks for a source position. It can reach a word when the file
+   has the matching range and the viewer uses it.
 
 The same lookups are in `relatex sync` ([below](#relatex-sync)).
 
@@ -53,15 +54,15 @@ $ rlx
 up to date: sums.pdf, sums.synctex.gz
 ```
 
-- It skips the page graphics, the model and the exports, so it is fast: one instrumented
-  LuaLaTeX pass after an edit, seeded with the previous run's auxiliary files.
+- It skips the page graphics, the model and the exports, so it is fast. It seeds the instrumented
+  LuaLaTeX build with the previous run's auxiliary files. TeX runs more passes if needed.
 - When nothing changed (sources, toolchain, reLaTeX itself) it says `up to date` and builds
   nothing.
 - It copies `sums.bbl` when there is a bibliography.
 - It reads `TEXINPUTS` as `lualatex` does, so a shared styles directory is found the same way;
   `--hermetic` builds with the paper's own files only ([details](converting.md#your-tex-search-path-texinputs)).
 - `--synctex-native` writes TeX's own file instead, `--no-synctex` none, `--report` prints the JSON
-  run report, `--no-publish` leaves the products in the output directory.
+  run report, `--no-publish` skips copying the build products beside the main file.
 - Naming a format (`rlx --html`) runs a full conversion too, into `html/` and the other format entries.
 
 ## `relatex synctex`: a PDF another tool built
@@ -83,10 +84,11 @@ reads half a file. Otherwise it leaves your file alone and says why on one line.
 Both builds must typeset the same: give them the same `SOURCE_DATE_EPOCH` with
 `FORCE_SOURCE_DATE=1`, the same `TZ` and the same `TEXINPUTS`. The bibliography is the `.bbl` beside
 the main file. `--replace-pdf` is for a preview built by another engine: reLaTeX then replaces
-the PDF and the SyncTeX file together, if the PDF is still the one it waited for.
+the pair only if the PDF still has the SHA-256 reLaTeX recorded and the sources still match
+what it built. It renames the SyncTeX file first and the PDF second.
 
-Exit status: 0 installed, 2 refused (the PDFs differ), 3 no new PDF within `--wait`, 4 superseded
-(`--replace-pdf` only), 1 failed. It runs at nice 19.
+Exit status: 0 installed, 2 refused (a source changed or the PDFs differ), 3 no new PDF within `--wait`, 4 superseded
+(`--replace-pdf` only), 1 failed. On Unix it runs at nice 19. On Windows it uses the idle priority class.
 
 ## `relatex sync`
 

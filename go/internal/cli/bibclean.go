@@ -9,7 +9,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/bibclean"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 const bibcleanLong = "Cleans one or more .bib files for Typst's Pergamon/citegeist bibliography engine: expands @string and plain argument-free @preamble macros, converts text-mode LaTeX to Typst markup and Unicode NFC, keeps case-protecting braces and plain $...$ math, and writes only the selected entries (with crossref/xdata parents) to stdout."
@@ -45,7 +44,7 @@ func bibcleanCommand(rest []string, selected *[]string, everything *bool, report
 	}
 	cleaned, report, err := bibclean.CleanFiles(paths, bibclean.Options{Keys: keys, All: all})
 	if err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	stderrText := ""
 	if reportPath != "" {
@@ -152,7 +151,7 @@ func readKeysFile(path string) []string {
 		panic(systemCall(err))
 	}
 	var keys []string
-	for _, text := range strings.Split(string(data), "\n") {
+	for text := range strings.SplitSeq(string(data), "\n") {
 		if key := strings.TrimSpace(text); key != "" {
 			keys = append(keys, key)
 		}

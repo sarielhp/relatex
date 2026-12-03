@@ -1,6 +1,7 @@
 package pdffonts
 
 import (
+	"embed"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -192,8 +193,9 @@ func descriptorFlags(standard string, program *Type1) int {
 	return flags
 }
 
-// standardDescriptor is the font descriptor of an embedded standard font, its program in fontFile.
-func standardDescriptor(name, standard string, program *Type1, fontFile string) map[string]any {
+// standardDescriptor is the font descriptor of an embedded standard font, its program in fontFile
+// under the key fileKey (/FontFile for a Type 1 program, /FontFile3 for a bare CFF one).
+func standardDescriptor(name, standard string, program *Type1, fileKey, fontFile string) map[string]any {
 	box := []any{program.BBox[0], program.BBox[1], program.BBox[2], program.BBox[3]}
 	stem := program.StemV
 	if stem == 0 {
@@ -201,7 +203,34 @@ func standardDescriptor(name, standard string, program *Type1, fontFile string) 
 	}
 	return map[string]any{"/Type": "/FontDescriptor", "/FontName": name, "/Flags": descriptorFlags(standard, program),
 		"/FontBBox": box, "/ItalicAngle": program.ItalicAngle, "/Ascent": program.BBox[3], "/Descent": program.BBox[1],
-		"/CapHeight": program.BBox[3], "/StemV": stem, "/FontFile": fontFile}
+		"/CapHeight": program.BBox[3], "/StemV": stem, fileKey: fontFile}
+}
+
+// mupdfPrograms are the 14 base fonts as MuPDF draws a standard font a PDF does not embed: bare CFF
+// programs carved from the viewer (tools/extract_mupdf_base14, NOTICE.txt there). Embedding exactly
+// these, not the URW Type 1 files they were converted from, makes the tagged page rasterise as the
+// ordinary one does (the converted outlines differ from the Type 1 ones by a few hundred pixels).
+//
+//go:embed mupdf14/*.cff
+var mupdfPrograms embed.FS
+
+// mupdfProgram is MuPDF's bare CFF program of a standard font, nil when it has none.
+func mupdfProgram(standard string) []byte {
+	data, err := mupdfPrograms.ReadFile("mupdf14/" + strings.TrimSuffix(standardFonts[standard].base35, ".t1") + ".cff")
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+// standardFontFile adds a standard font's program to the store: MuPDF's CFF when there is one, else the
+// URW Type 1 file; it is the descriptor key and the stream's reference.
+func standardFontFile(store Store, standard string, program *Type1) (string, string) {
+	if cff := mupdfProgram(standard); cff != nil {
+		return "/FontFile3", store.AddStream(map[string]any{"/Subtype": "/Type1C"}, cff)
+	}
+	streamDict, data := fontFileStream(program)
+	return "/FontFile", store.AddStream(streamDict, data)
 }
 
 // fontFileStream is a program's FontFile stream: its dictionary and data.

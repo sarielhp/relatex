@@ -2,10 +2,11 @@ package epub
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/pagetree"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/split"
 )
 
@@ -25,9 +26,9 @@ func splitPage(p *page) (documents []contentDocument, reason string) {
 // splitBookPage divides a book's body into the documents of its split (decision 081): the front
 // matter, each part's opening and each chapter, the contents after the last. A paper, or a book
 // written with --split none, is divided by its top-level sections (splitPage).
-func splitBookPage(p *page, document rec.Map, mode string) (documents []contentDocument, reason string, chapters bool) {
+func splitBookPage(p *page, doc *paperdoc.Document, mode string) (documents []contentDocument, reason string, chapters bool) {
 	if mode != "none" {
-		if division, _ := split.Divide(document, p.body); division != nil {
+		if division, _ := split.DivideDocument(doc, p.body); division != nil {
 			documents, reason = linkedDocuments(p, chapterDocuments(division), "")
 			return documents, reason, reason == ""
 		}
@@ -98,7 +99,7 @@ func sectionDocuments(body *pagetree.Node) ([]contentDocument, string) {
 		var bodyChildren []*pagetree.Node
 		if index == 0 {
 			bodyChildren = append(bodyChildren, body.Children[:mainIndex]...)
-			mainChildren = append(main.Children[:wrapperIndex:wrapperIndex], shell)
+			mainChildren = slices.Concat(main.Children[:wrapperIndex:wrapperIndex], []*pagetree.Node{shell})
 		}
 		if index == len(groups)-1 {
 			mainChildren = append(mainChildren, main.Children[wrapperIndex+1:]...)

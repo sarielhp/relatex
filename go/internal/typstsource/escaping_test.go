@@ -10,29 +10,29 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // A listing, a rule and its tag (books/0001): the rule writes nothing, so the tag's "(1)"
 // follows the #raw call directly and must not become its arguments.
 func TestCallBeforeParenthesisAcrossAnEmptyRunIsEnded(t *testing.T) {
-	mono := rec.Map{"generic": "monospace"}
-	spans := []rec.Map{
-		{"type": "text", "text": ` \begin{equation} a=b \end{equation}`, "style": mono},
-		{"type": "rule"},
-		{"type": "text", "text": "(1)"},
+	mono := &paperdoc.Style{Generic: new("monospace")}
+	spans := []*paperdoc.Span{
+		{Type: "text", Text: new(` \begin{equation} a=b \end{equation}`), Style: mono},
+		{Type: "rule"},
+		{Type: "text", Text: new("(1)")},
 	}
-	got := (&exporter{}).inline(spans, rec.Map{"id": "p"}, 0, false)
+	got := (&exporter{}).inline(spans, "p", 0)
 	if want := ` #raw("\\begin{equation} a=b \\end{equation}");(1)`; got != want {
 		t.Errorf("inline = %s, want %s", got, want)
 	}
-	spans = []rec.Map{
-		{"type": "text", "text": "word", "style": rec.Map{"shape": "it"}},
-		{"type": "rule"},
-		{"type": "rule"},
-		{"type": "text", "text": ".Then"},
+	spans = []*paperdoc.Span{
+		{Type: "text", Text: new("word"), Style: &paperdoc.Style{Shape: new("it")}},
+		{Type: "rule"},
+		{Type: "rule"},
+		{Type: "text", Text: new(".Then")},
 	}
-	if got, want := (&exporter{}).inline(spans, rec.Map{"id": "p"}, 0, false), `#emph[word];.Then`; got != want {
+	if got, want := (&exporter{}).inline(spans, "p", 0), `#emph[word];.Then`; got != want {
 		t.Errorf("inline = %s, want %s", got, want)
 	}
 }
@@ -51,12 +51,12 @@ func TestEscapingFuzz(t *testing.T) {
 		t.Skip("typst or pdftotext is not installed")
 	}
 	random := rand.New(rand.NewPCG(63, 154))
-	cases := make([][]rec.Map, 400)
+	cases := make([][]*paperdoc.Span, 400)
 	var source strings.Builder
 	source.WriteString("#set page(width: 40cm, height: auto)\n\n")
 	for index := range cases {
 		cases[index] = fuzzSpans(random)
-		fmt.Fprintf(&source, "ZQZ%d\n\nx %s QE\n\n", index, (&exporter{}).inline(cases[index], rec.Map{"id": "p"}, 0, false))
+		fmt.Fprintf(&source, "ZQZ%d\n\nx %s QE\n\n", index, (&exporter{}).inline(cases[index], "p", 0))
 	}
 	source.WriteString("ZQZend\n")
 	directory := t.TempDir()
@@ -79,36 +79,36 @@ func TestEscapingFuzz(t *testing.T) {
 			if index+1 < len(extracted) {
 				got = extracted[index+1]
 			}
-			t.Errorf("case %d: text %q, want %q from %q", index, got, want, (&exporter{}).inline(spans, rec.Map{"id": "p"}, 0, false))
+			t.Errorf("case %d: text %q, want %q from %q", index, got, want, (&exporter{}).inline(spans, "p", 0))
 		}
 	}
 }
 
-func fuzzSpans(random *rand.Rand) []rec.Map {
-	styles := []rec.Map{nil, {"shape": "it"}, {"series": "bx"}, {"generic": "monospace"}}
-	spans := []rec.Map{}
+func fuzzSpans(random *rand.Rand) []*paperdoc.Span {
+	styles := []*paperdoc.Style{nil, {Shape: new("it")}, {Series: new("bx")}, {Generic: new("monospace")}}
+	spans := []*paperdoc.Span{}
 	for range 1 + random.IntN(5) {
 		if random.IntN(3) == 0 {
-			spans = append(spans, rec.Map{"type": "rule"})
+			spans = append(spans, &paperdoc.Span{Type: "rule"})
 		}
 		runes := make([]rune, 1+random.IntN(8))
 		for at := range runes {
 			runes[at] = rune(fuzzAlphabet[random.IntN(len(fuzzAlphabet))])
 		}
-		span := rec.Map{"type": "text", "text": string(runes)}
+		span := &paperdoc.Span{Type: "text", Text: new(string(runes))}
 		if style := styles[random.IntN(len(styles))]; style != nil {
-			span["style"] = style
+			span.Style = style
 		}
 		spans = append(spans, span)
 	}
 	return spans
 }
 
-func fuzzText(spans []rec.Map) string {
+func fuzzText(spans []*paperdoc.Span) string {
 	var builder strings.Builder
 	for _, span := range spans {
-		if text, ok := span["text"].(string); ok {
-			builder.WriteString(text)
+		if span.Text != nil {
+			builder.WriteString(*span.Text)
 		}
 	}
 	return builder.String()

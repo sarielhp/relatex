@@ -96,7 +96,7 @@ func referenceFixed(digits string, point int) string {
 // they replaced, over magnitudes from 1e-9 to 1e17.
 func TestFloatDigitsMatchTheStringForms(t *testing.T) {
 	random := rand.New(rand.NewSource(7))
-	for count := 0; count < 200000; count++ {
+	for count := range 200000 {
 		value := random.Float64() * math.Pow(10, float64(random.Intn(27)-9))
 		if count%7 == 0 {
 			value = math.Round(value)

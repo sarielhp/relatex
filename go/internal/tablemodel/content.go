@@ -1,46 +1,61 @@
 // Package tablemodel is the document model's rich table (RichTable, decision 102): the table_grid
-// span's grid as document.json holds it (a legacy classic grid normalized), its validation, its
+// span's grid as document.json holds it (a classic grid normalized), its validation, its
 // rows and occupancy, and the contracts (schemas/) it is checked by. The core's table evidence
 // (tables) builds grids; every reader of the model reads them here.
 package tablemodel
 
-import "github.com/sarielhp/relatex/internal/rec"
-
-// LegacyCellContent is a legacy grid cell's content as rich inline spans: its runs, or its
-// plain text, each a text span.
-func LegacyCellContent(cell rec.Map) []any {
-	content := []any{}
-	runs, ok := cell["runs"]
-	if !ok {
-		return append(content, rec.Map{"text": rec.Fetch(cell, "text"), "type": "text"})
+// classicCellContent returns a classic grid cell's content as rich inline spans: its runs,
+// or its plain text, each a text span.
+func classicCellContent(cell *ClassicCell) []InlineSpan {
+	if !cell.HasRuns {
+		return []InlineSpan{{Type: "text", TypeValid: true, Text: cell.Text, TextValid: true}}
 	}
-	for _, run := range rec.AsList(runs) {
-		span := rec.Map{}
-		for key, value := range rec.AsMap(run) {
-			span[key] = value
+	content := make([]InlineSpan, 0, len(cell.Runs))
+	for _, run := range cell.Runs {
+		span := InlineSpan{
+			Type:      "text",
+			TypeValid: true,
+			Text:      run.Text,
+			TextValid: true,
+			Style:     run.Style,
+			HasStyle:  run.HasStyle,
 		}
-		span["type"] = "text"
 		content = append(content, span)
 	}
 	return content
 }
 
-// AreaFill reports whether a native table rule paints an area inside a row: colortbl's
+// AreaFillRule reports whether a native table rule paints an area inside a row: colortbl's
 // \rowcolor and \cellcolor fill a cell with a rule as tall as the row and as wide as the
 // cell. A fill is the cell's background, not a border at a row or column edge.
-func AreaFill(rule rec.Map) bool {
-	rect := FetchList(rule, "rect_sp")
-	return truthy(fetchDefault(rule, "in_row", false)) && number(rect[2]) > fillThickness && number(rect[3]) > fillThickness
+func AreaFillRule(rule *NativeRule) (bool, error) {
+	if !rule.InRow || len(rule.RectSP) < 4 {
+		return false, nil
+	}
+	width, err := ruleCoordinate(rule.RectSP[2])
+	if err != nil || !(width > fillThickness) {
+		return false, err
+	}
+	height, err := ruleCoordinate(rule.RectSP[3])
+	return height > fillThickness, err
 }
 
-// SourceCell is the grid cell a native cell entry belongs to, or nil (a covered placeholder,
-// a hidden column, a legacy grid).
-func SourceCell(cells map[string]rec.Map, source any) rec.Map {
+func ruleCoordinate(value any) (float64, error) {
+	n, ok := asNumber(value)
+	if !ok {
+		return 0, recordError(modelError("%s can't be coerced into Integer", Inspect(value)))
+	}
+	return n, nil
+}
+
+// sourceCell returns the grid cell a native cell entry belongs to, or nil (a covered
+// placeholder, a hidden column, a classic grid).
+func sourceCell(cells map[string]*Cell, source any) *Cell {
 	if source == nil {
 		return nil
 	}
 	for _, cell := range cells {
-		if value, ok := cell["source_cell"]; ok && rec.Equal(value, source) {
+		if cell.HasSourceCell && valuesEqual(cell.SourceCell, source) {
 			return cell
 		}
 	}

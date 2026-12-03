@@ -1,7 +1,9 @@
 package pdftag
 
 import (
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/sarielhp/relatex/internal/glyphowner"
 )
@@ -140,6 +142,18 @@ func applySequence(placed map[int]string, fix sequenceFix, match []int, selected
 	for position, at := range blockGlyphs(fix.owners, fix.page.page, fix.block) {
 		order[at] = position
 	}
+	rebound := bindSequence(placed, fix, match, selected, base, order)
+	for leaf := range selected {
+		if rebound[leaf] < len(base[leaf]) {
+			restoreSequence(placed, selected, original)
+			return
+		}
+	}
+}
+
+// bindSequence places the selected cells' glyphs in the block's order and reports how many it placed per leaf.
+func bindSequence(placed map[int]string, fix sequenceFix, match []int, selected map[string]bool, base map[string][]int,
+	order map[int]int) map[string]int {
 	rebound := map[string]int{}
 	last := map[string]int{}
 	for offset, at := range match {
@@ -157,19 +171,17 @@ func applySequence(placed map[int]string, fix sequenceFix, match []int, selected
 		rebound[leaf]++
 		last[leaf] = order[at]
 	}
-	for leaf := range selected {
-		if rebound[leaf] < len(base[leaf]) {
-			for at, other := range placed {
-				if selected[other] {
-					delete(placed, at)
-				}
-			}
-			for at, other := range original {
-				placed[at] = other
-			}
-			return
+	return rebound
+}
+
+// restoreSequence drops the sequence's partial bindings and puts the fallbacks' originals back.
+func restoreSequence(placed map[int]string, selected map[string]bool, original map[int]string) {
+	for at, other := range placed {
+		if selected[other] {
+			delete(placed, at)
 		}
 	}
+	maps.Copy(placed, original)
 }
 
 // spellsCell reports whether owners, in the page's order, spell the cell's text: the cell then reads
@@ -178,9 +190,11 @@ func spellsCell(owners []int, text []string, cell string) bool {
 	ordered := slices.Clone(owners)
 	slices.Sort(ordered)
 	spelled := ""
+	var spelledSb181 strings.Builder
 	for _, at := range ordered {
-		spelled += text[at]
+		spelledSb181.WriteString(text[at])
 	}
+	spelled += spelledSb181.String()
 	return spelled == cell
 }
 

@@ -3,6 +3,7 @@ package a11ylint
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -47,7 +48,7 @@ type paragraph struct {
 func paragraphs(file *File) []paragraph {
 	result := []paragraph{}
 	start := -1
-	for index := 0; index < len(file.lines); index++ {
+	for index := range len(file.lines) {
 		begin := file.lines[index]
 		end := len(file.Text)
 		if index+1 < len(file.lines) {
@@ -84,7 +85,7 @@ func environmentSpans(text string) [][2]int {
 		case "begin":
 			stack = append(stack, open{name, match[0]})
 		case "end":
-			for index := len(stack) - 1; index >= 0; index-- {
+			for index := range slices.Backward(stack) {
 				if stack[index].name != name {
 					continue
 				}
@@ -130,7 +131,7 @@ func runInLabel(file *File, end int, text string) bool {
 // blanked) goes on in the source: the next line that is not a comment holds text, with no blank
 // line between (the sentence follows the label, a commented-out alternative between them).
 func continuesInSource(file *File, end int) bool {
-	for _, line := range strings.Split(file.Source[end:], "\n") {
+	for line := range strings.SplitSeq(file.Source[end:], "\n") {
 		trimmed := strings.TrimSpace(line)
 		if !strings.HasPrefix(trimmed, "%") {
 			return trimmed != ""

@@ -60,7 +60,7 @@ func (t *tagger) figureFonts() []FigureFont {
 // through the nested forms it draws.
 func (f *pdfFile) formFonts(ref string) (string, []formFont) {
 	creator := ""
-	if info := f.dict(f.dict(ref)["/PTEX.InfoDict"]); info != nil {
+	if info := f.dict(f.refDict(ref)["/PTEX.InfoDict"]); info != nil {
 		creator = pdfString(info["/Creator"])
 	}
 	fonts := map[string]bool{}
@@ -74,12 +74,12 @@ func (f *pdfFile) formFonts(ref string) (string, []formFont) {
 }
 
 // collectFormFonts adds a form's fonts, and those of the nested forms in its resources.
-func (f *pdfFile) collectFormFonts(ref string, inherited map[string]any, depth int, seen map[string]bool, fonts map[string]bool) {
+func (f *pdfFile) collectFormFonts(ref string, inherited pdfDict, depth int, seen map[string]bool, fonts map[string]bool) {
 	if depth > 8 || seen[ref] {
 		return
 	}
 	seen[ref] = true
-	dict := f.dict(ref)
+	dict := f.refDict(ref)
 	if dict == nil {
 		return
 	}
@@ -104,12 +104,11 @@ func (f *pdfFile) collectFormFonts(ref string, inherited map[string]any, depth i
 	}
 	nested := f.dict(resources["/XObject"])
 	for _, name := range slices.Sorted(maps.Keys(nested)) {
-		value := nested[name]
-		child, ok := value.(string)
-		if !ok || !isRef(child) {
+		child := nested.text(name)
+		if !isRef(child) {
 			continue
 		}
-		if f.dict(child)["/Subtype"] != "/Form" {
+		if f.refDict(child).text("/Subtype") != "/Form" {
 			continue
 		}
 		f.collectFormFonts(child, resources, depth+1, seen, fonts)
@@ -117,15 +116,15 @@ func (f *pdfFile) collectFormFonts(ref string, inherited map[string]any, depth i
 }
 
 // fontName is a font's BaseFont with its subset tag, from the font or its descendant.
-func fontName(f *pdfFile, font map[string]any) string {
-	name, _ := font["/BaseFont"].(string)
+func fontName(f *pdfFile, font pdfDict) string {
+	name := font.text("/BaseFont")
 	if name == "" {
 		for _, child := range f.array(font["/DescendantFonts"]) {
 			descendant := f.dict(child)
 			if descendant == nil {
 				continue
 			}
-			if name, _ = descendant["/BaseFont"].(string); name != "" {
+			if name = descendant.text("/BaseFont"); name != "" {
 				break
 			}
 		}
@@ -134,7 +133,7 @@ func fontName(f *pdfFile, font map[string]any) string {
 }
 
 // fontCollection reports whether a font's embedded program is a TrueType collection.
-func fontCollection(f *pdfFile, font map[string]any) bool {
+func fontCollection(f *pdfFile, font pdfDict) bool {
 	descriptor := f.dict(font["/FontDescriptor"])
 	if descriptor == nil {
 		for _, child := range f.array(font["/DescendantFonts"]) {
@@ -149,8 +148,8 @@ func fontCollection(f *pdfFile, font map[string]any) bool {
 		return false
 	}
 	for _, key := range []string{"/FontFile2", "/FontFile3"} {
-		ref, ok := descriptor[key].(string)
-		if !ok || !isRef(ref) {
+		ref := descriptor.text(key)
+		if !isRef(ref) {
 			continue
 		}
 		if data, err := f.streamData(ref); err == nil && len(data) >= 4 && string(data[:4]) == "ttcf" {
@@ -162,11 +161,8 @@ func fontCollection(f *pdfFile, font map[string]any) bool {
 
 // pdfString is a qpdf JSON text string as text: its UTF-8, or its bytes as a PDF text string
 // (UTF-16BE with a BOM, else PDFDocEncoding).
-func pdfString(value any) string {
-	text, ok := value.(string)
-	if !ok {
-		return ""
-	}
+func pdfString(value pdfValue) string {
+	text := textOf(value)
 	switch {
 	case strings.HasPrefix(text, "u:"):
 		return text[2:]

@@ -7,9 +7,9 @@ import "testing"
 func continuationTagger(painted []paintedGlyph) (*tagger, *prepared) {
 	const cmap = "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n2 beginbfchar\n" +
 		"<0046> <0066>\n<0477> <00660066>\nendbfchar\n"
-	file := &pdfFile{objects: map[string]any{}}
+	file := &pdfFile{objects: qpdfObjects{}}
 	file.store("6 0 R", []byte(cmap))
-	file.objects[objectKey("5 0 R")] = map[string]any{"value": map[string]any{"/ToUnicode": "6 0 R"}}
+	file.objects[objectKey("5 0 R")] = qpdfObject{value: pdfDict{"/ToUnicode": pdfStringValue("6 0 R")}}
 	t := &tagger{file: file, painted: map[int][]paintedGlyph{1: painted}}
 	page := &prepared{number: 1, mapper: &glyphMapper{mapping: []int{0, 1}}, items: []item{{
 		kind: kindShow, font: "5 0 R", first: 0, count: 2,
@@ -51,5 +51,24 @@ func TestCompleteContinuationsSkipsActualText(t *testing.T) {
 	tag.completeContinuations(page)
 	if got := tag.painted[1]; got[1].text != "f" {
 		t.Fatalf("an ActualText glyph became %q", got[1].text)
+	}
+}
+
+// MuPDF's structured text keeps one character for a glyph painted again a fraction of its size
+// away (a PiCTeX dotted line, books/0004), so every second dot has no layout glyph and read back as
+// nothing: it reads as the dot shown before it, of the same font and code. A different code stays
+// unread.
+func TestCompleteContinuationsReadsMergedCopies(t *testing.T) {
+	painted := []paintedGlyph{{text: ".", advance: 2}, {unknown: true}, {unknown: true}, {unknown: true}}
+	file := &pdfFile{objects: qpdfObjects{}}
+	tag := &tagger{file: file, painted: map[int][]paintedGlyph{1: painted}}
+	page := &prepared{number: 1, mapper: &glyphMapper{mapping: []int{0, 1, 2, 3}}, items: []item{{
+		kind: kindShow, font: "5 0 R", first: 0, count: 4,
+		elements: []element{{codes: [][]byte{{'.'}, {'.'}, {'.'}, {'x'}}}},
+	}}}
+	tag.completeContinuations(page)
+	got := tag.painted[1]
+	if got[1].text != "." || got[2].text != "." || got[3].text != "" {
+		t.Fatalf("texts %q %q %q, want . . and nothing", got[1].text, got[2].text, got[3].text)
 	}
 }

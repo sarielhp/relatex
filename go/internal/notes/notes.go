@@ -1,16 +1,19 @@
-// Package notes is the Go port of Relatex::NoteEvidence: native footnote links resolved and
-// retained content partitioned into the main text and the notes, without sorting it.
+// Package notes resolves native footnote links and partitions retained content into the main text
+// and the notes, without sorting it. It began as the Go port of Relatex::NoteEvidence; since
+// decision 196 the Ruby class only applies the split TeX recorded (NoteRecords) and validates the
+// records, and the notes check (NotesObserved) judges the product against what TeX printed.
 package notes
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
-	"strings"
 
+	"github.com/sarielhp/relatex/internal/area/floats"
 	"github.com/sarielhp/relatex/internal/evidence"
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/stream"
+	"github.com/sarielhp/relatex/internal/printtree"
+	"github.com/sarielhp/relatex/internal/records"
 	"github.com/sarielhp/relatex/internal/structure"
 )
 
@@ -19,160 +22,325 @@ const source = "latex-lab-footnote-sockets"
 // marginNumber is the number of a margin note (\marginpar): a body with no call.
 const marginNumber = "marginpar"
 
-var unmarkedNumbers = []string{"", `\@thefnmark`, `\relax`, marginNumber}
+const rubySpace = " \t\n\v\f\r\x00"
+
+// \thefootnote left unexpanded is \let to \relax (\let\thefootnote\relax\footnotetext{...}): no mark.
+var unmarkedNumbers = []string{"", `\@thefnmark`, `\relax`, `\thefootnote`, marginNumber}
+
+// hskipMark is a mark that is only glue: AASTeX sets its \email and \altaffiliation notes
+// behind a \hskip -12pt, which prints no mark.
+var hskipMark = regexp.MustCompile(`^\\hskip\s*[-+]?[0-9.]+\s*[a-z]{2}(?:$|[^a-zA-Z])`)
 
 // degradable: the note is complete and linked; only its printed mark or its call is unverified.
-var degradable = []string{"footnote_call_number_mismatch", "footnote_body_number_mismatch", "footnote_body_without_call",
+var degradable = []string{"footnote_call_number_mismatch", "footnote_body_number_mismatch", "footnote_body_without_call", "footnote_body_untreed",
 	"footnote_title_note", "unresolved_footnote_call"}
 
-var fields = map[string][]string{
-	"note_mark": {"seq", "kind", "code", "source", "mark", "number", "label"},
-	"note_body": {"seq", "kind", "code", "source", "note", "entity", "parent", "number", "marks"},
+// LookupError signals a missing key in a note/owner/context table.
+type LookupError struct {
+	Key any
 }
 
-// view is one note body's projection: the map the report carries and its blocks.
+func (e LookupError) Error() string { return fmt.Sprintf("key not found: %v", e.Key) }
+
+// ContextRec is one typed context record from the collector stream.
+type ContextRec struct {
+	Seq, Entity, Parent, BoxEntity int64
+	Role                           string
+	HasBox                         bool
+	ValidEntity, ValidParent       bool
+}
+
+// OwnerRec is one typed flow_candidate record from the collector stream.
+type OwnerRec struct {
+	Owner, Seq, Entity, BoxEntity int64
+	HasBox, HasEntity             bool
+}
+
+// MarkRec is one typed note_mark diagnostic record.
+type MarkRec struct {
+	Seq, Mark     int64
+	Source        string
+	Number, Label string
+	Printed       *evidence.Printed
+	Valid         bool
+}
+
+// BodyRec is one typed note_body diagnostic record.
+type BodyRec struct {
+	Seq, Note, Entity, Parent int64
+	Source, Number            string
+	Marks                     []int64
+	Title                     bool
+	Printed                   *evidence.Printed
+	Valid, ValidMarks         bool
+	ValidNote, ValidEntity    bool
+	ValidParent               bool
+}
+
+// LabelRec is one typed label record.
+type LabelRec struct {
+	Name, Number string
+	Entity       int64
+}
+
+// MathRec is one typed math record.
+type MathRec struct {
+	Formula int64
+	MathML  string
+}
+
+// StreamData holds all typed stream inputs needed by Notes.
+type StreamData struct {
+	Protocol, Adapter          string
+	NotesEnabled, ListsEnabled bool
+	Contexts                   []ContextRec
+	Owners                     []OwnerRec
+	Marks                      []MarkRec
+	Bodies                     []BodyRec
+	Labels                     []LabelRec
+	Maths                      []MathRec
+	FloatDiagnostics           []structure.DiagnosticRecord
+	Frames                     []records.Frame
+	Parts                      []records.BlockPart
+}
+
+// Span is one typed inline span inside a Block.
+type Span struct {
+	Type, Text, ID, TargetBlock string
+	Style                       StyleRef
+	HasStyle                    bool
+	Note, Mark, Formula         int64
+	HasNote, HasMark            bool
+	Occurrence                  string
+	HasOccurrence               bool
+	CallOwner                   int64
+	HasCallOwner                bool
+	ReplacedWithText            bool
+	LinkedTyped                 bool
+	inputIndex                  int
+}
+
+// Block is one typed block passed to ProjectTyped.
+type Block struct {
+	ID, Type      string
+	Entity, Owner int64
+	HasOwner      bool
+	Content       []*Span
+	inputIndex    int
+}
+
+// Label is one extracted note label.
+type Label struct {
+	Block, Text   string
+	Style         StyleRef
+	HasStyle      bool
+	Occurrence    string
+	HasOccurrence bool
+}
+
+// Callsite is one resolved footnote call site.
+type Callsite struct {
+	ID, Block string
+	Mark      int64
+}
+
+// Diagnostic is one note diagnostic entry.
+type Diagnostic struct {
+	Code    string
+	Mark    int64
+	HasMark bool
+	Note    int64
+	HasNote bool
+}
+
+// NoteReport is one retained note in the projected Report.
+type NoteReport struct {
+	ID, Entity, Parent int64
+	Number             string
+	HasNumber          bool
+	Blocks             []*Block
+	Labels             []Label
+	Callsites          []Callsite
+	Structure          structure.Result
+}
+
+// Report is the typed result of ProjectTyped.
+type Report struct {
+	Status         string
+	Notes          []NoteReport
+	DiscardedNotes []int64
+	DiscardedMarks []int64
+	Diagnostics    []Diagnostic
+}
+
+// view is one note body's projection during ProjectTyped.
 type view struct {
-	data      rec.Map
-	blocks    []rec.Map
-	labels    []any
-	callsites []any
+	id, entity, parent int64
+	number             string
+	hasNumber          bool
+	body               BodyRec
+	blocks             []*Block
+	labels             []Label
+	callsites          []Callsite
+	structure          structure.Result
 }
 
 // Notes is NoteEvidence.
 type Notes struct {
-	records     []rec.Map
-	contexts    map[int64]rec.Map
+	data        StreamData
+	contexts    map[int64]ContextRec
 	depth       map[int64]int64
-	marks       *omap.Map[int64, rec.Map]
-	bodies      *omap.Map[int64, rec.Map]
+	marks       *omap.Map[int64, MarkRec]
+	bodies      *omap.Map[int64, BodyRec]
 	entities    map[int64]int64
 	links       map[int64]int64
-	diagnostics []any
+	diagnostics []Diagnostic
 	callCount   int
-	owners      map[any]rec.Map
+	typedMarks  int64
+	printed     map[string]int64
+	owners      map[int64]OwnerRec
 	views       *omap.Map[int64, *view]
-	mainBlocks  []rec.Map
-	formulaText map[any]string
+	mainBlocks  []*Block
+	formulaText map[int64]string
+	callOwners  map[*Span]int64
+	membership  *Membership
+	untreed     map[int64]bool
+	floats      *floats.Floats
 }
 
-// New is NoteEvidence.new(records).
-func New(records []rec.Map) *Notes {
-	if !stream.Enabled(records[0], "notes-0.1") {
-		rec.Fail("Notes require their declared extension")
+// NewTyped constructs Notes from typed StreamData and print-tree entities.
+func NewTyped(data StreamData, tree []printtree.Entity) (*Notes, error) {
+	if !data.NotesEnabled {
+		return nil, failError("Notes require their declared extension")
 	}
-	n := &Notes{records: records, contexts: map[int64]rec.Map{0: {"role": "document", "parent": int64(0)}},
-		depth: map[int64]int64{0: 0}, marks: omap.New[int64, rec.Map](), bodies: omap.New[int64, rec.Map](),
-		entities: map[int64]int64{}, links: map[int64]int64{}, diagnostics: []any{}, owners: map[any]rec.Map{}}
-	for _, record := range records {
-		if rec.Fetch(record, "kind") == "context" {
-			n.context(record)
+	n := &Notes{
+		data:     cloneStream(data),
+		contexts: map[int64]ContextRec{0: {Role: "document", Parent: 0, ValidEntity: true, ValidParent: true}},
+		depth:    map[int64]int64{0: 0},
+		marks:    omap.New[int64, MarkRec](),
+		bodies:   omap.New[int64, BodyRec](),
+		entities: map[int64]int64{},
+		links:    map[int64]int64{},
+		owners:   map[int64]OwnerRec{},
+	}
+	for _, ctx := range data.Contexts {
+		if err := n.addContext(ctx); err != nil {
+			return nil, err
 		}
 	}
-	for _, record := range records {
-		if rec.Fetch(record, "kind") == "flow_candidate" {
-			n.owners[rec.Fetch(record, "owner")] = record
-		}
+	for _, owner := range data.Owners {
+		n.owners[owner.Owner] = owner
 	}
-	n.inventory()
-	return n
+	if err := n.inventory(); err != nil {
+		return nil, err
+	}
+	n.membership = n.treeMembership(tree)
+	n.floats = floats.New(cloneTree(tree), structure.ContextBoxesTyped(toStructureContexts(data.Contexts)))
+	return n, nil
 }
 
-// NoteForEntity is note_for_entity: the note body whose footnote context holds entity, or nil.
-func (n *Notes) NoteForEntity(entity any) any {
-	current := rec.AsInt(entity)
-	for current != 0 {
-		context, ok := n.contexts[current]
-		if !ok {
-			rec.Fail("Unknown note content context")
-		}
-		if rec.Fetch(context, "role") == "footnote" {
-			note, found := n.entities[current]
-			if !found {
-				rec.Fail("Undeclared footnote context")
-			}
-			return note
-		}
-		current = rec.FetchInt(context, "parent")
+// CallOwnerTyped records the flow owner that printed a call-site span.
+func (n *Notes) CallOwnerTyped(span *Span, owner int64) {
+	if n.callOwners == nil {
+		n.callOwners = map[*Span]int64{}
 	}
-	return nil
+	n.callOwners[span] = owner
 }
 
-// MainRecords is main_records: the records without the contexts inside notes.
-func (n *Notes) MainRecords() []rec.Map {
-	result := []rec.Map{}
-	for _, record := range n.records {
-		if rec.Fetch(record, "kind") == "context" && n.NoteForEntity(rec.Fetch(record, "entity")) != nil {
-			continue
-		}
-		result = append(result, record)
-	}
-	return result
+// NoteOfContext returns the note a context belongs to, by the print tree.
+func (n *Notes) NoteOfContext(entity int64) (int64, bool) {
+	return n.membership.NoteOfContext(entity)
 }
 
-// MainBlocks is main_blocks: the blocks outside notes, after Project.
-func (n *Notes) MainBlocks() []rec.Map { return n.mainBlocks }
+// NoteOfOwner returns the note a flow owner belongs to: by box entity if set, else by context.
+func (n *Notes) NoteOfOwner(owner OwnerRec) (int64, bool) {
+	if owner.HasBox {
+		return n.membership.NoteOfBox(owner.BoxEntity)
+	}
+	return n.membership.NoteOfContext(owner.Entity)
+}
 
-// Project is project(blocks): the note report. Note-number spans leave their blocks, call
-// sites are linked to their notes in place.
-func (n *Notes) Project(blocks []rec.Map) rec.Map {
+// IsUntreedContext reports whether entity is the footnote context of an untreed note body.
+func (n *Notes) IsUntreedContext(entity int64) bool {
+	note, frame := n.entities[entity]
+	return frame && n.untreed[note]
+}
+
+// MainBlocksTyped returns the main-text blocks after ProjectTyped.
+func (n *Notes) MainBlocksTyped() []*Block { return n.mainBlocks }
+
+// ProjectTyped works on copies of blocks and spans and retains their input indexes.
+func (n *Notes) ProjectTyped(input []*Block) (Report, error) {
+	blocks, callOwners := n.copyBlocks(input)
 	n.views = omap.New[int64, *view]()
-	n.bodies.Each(func(id int64, body rec.Map) {
-		data := rec.Map{"id": id}
-		for _, key := range []string{"entity", "parent", "number"} {
-			if value, ok := body[key]; ok {
-				data[key] = value
-			}
-		}
-		n.views.Set(id, &view{data: data, blocks: []rec.Map{}, labels: []any{}, callsites: []any{}})
+	n.printed = nil
+	n.bodies.Each(func(id int64, body BodyRec) {
+		n.views.Set(id, &view{
+			id: id, entity: body.Entity, parent: body.Parent,
+			number: body.Number, hasNumber: true, body: body,
+		})
 	})
-	n.partitionBlocks(blocks)
-	for _, block := range blocks {
-		n.resolveCallsites(block)
+	if err := n.partitionBlocks(blocks); err != nil {
+		return Report{}, err
 	}
+	n.splitPrintedLabels()
+	called := map[int64]bool{}
+	for _, block := range blocks {
+		n.dropRepeatedMark(block, called)
+		if err := n.resolveCallsites(block, callOwners); err != nil {
+			return Report{}, err
+		}
+	}
+	if err := n.linkTypedMarks(blocks); err != nil {
+		return Report{}, err
+	}
+	return n.finalizeReport()
+}
+
+func (n *Notes) finalizeReport() (Report, error) {
 	retained := []*view{}
 	n.views.Each(func(_ int64, v *view) {
-		v.data["blocks"] = asList(v.blocks)
-		v.data["labels"] = v.labels
-		v.data["callsites"] = v.callsites
 		if len(v.blocks) > 0 {
 			retained = append(retained, v)
 		}
 	})
 	used := []int64{}
 	retainedIDs := []int64{}
-	notesList := []any{}
+	notesList := make([]NoteReport, 0, len(retained))
 	for _, v := range retained {
-		n.validateBody(v)
-		printNumber(v.data)
-		retainedIDs = append(retainedIDs, rec.FetchInt(v.data, "id"))
-		notesList = append(notesList, v.data)
+		if err := n.validateBody(v); err != nil {
+			return Report{}, err
+		}
+		printNumber(v)
+		retainedIDs = append(retainedIDs, v.id)
+		notesList = append(notesList, NoteReport{
+			ID: v.id, Entity: v.entity, Parent: v.parent,
+			Number: v.number, HasNumber: v.hasNumber,
+			Blocks: v.blocks, Labels: v.labels, Callsites: v.callsites,
+			Structure: v.structure,
+		})
 		for _, call := range v.callsites {
-			used = append(used, rec.FetchInt(rec.AsMap(call), "mark"))
+			used = append(used, call.Mark)
 		}
 	}
-	verified := true
-	for _, row := range n.diagnostics {
-		verified = verified && slices.Contains(degradable, rec.FetchString(rec.AsMap(row), "code"))
+	status := "verified"
+	for _, diag := range n.diagnostics {
+		if !slices.Contains(degradable, diag.Code) {
+			status = "unresolved"
+			break
+		}
 	}
-	status := "unresolved"
-	if verified {
-		status = "verified"
-	}
-	return rec.Map{"status": status, "notes": notesList, "discarded_notes": without(n.bodies.Keys(), retainedIDs),
-		"discarded_marks": without(n.marks.Keys(), used), "diagnostics": n.diagnostics}
+	return Report{
+		Status:         status,
+		Notes:          notesList,
+		DiscardedNotes: withoutIDs(n.bodies.Keys(), retainedIDs),
+		DiscardedMarks: withoutIDs(n.marks.Keys(), used),
+		Diagnostics:    slices.Clone(n.diagnostics),
+	}, nil
 }
 
-func asList(blocks []rec.Map) []any {
-	result := make([]any, len(blocks))
-	for index, block := range blocks {
-		result[index] = block
-	}
-	return result
-}
-
-// without is Ruby's Array#-.
-func without(keys, removed []int64) []any {
-	result := []any{}
+func withoutIDs(keys, removed []int64) []int64 {
+	result := []int64{}
 	for _, key := range keys {
 		if !slices.Contains(removed, key) {
 			result = append(result, key)
@@ -181,402 +349,130 @@ func without(keys, removed []int64) []any {
 	return result
 }
 
-func (n *Notes) partitionBlocks(blocks []rec.Map) {
-	n.mainBlocks = []rec.Map{}
+func (n *Notes) partitionBlocks(blocks []*Block) error {
+	n.mainBlocks = []*Block{}
 	for _, block := range blocks {
-		note := n.NoteForEntity(rec.Fetch(block, "entity"))
-		if note != nil {
-			v := n.view(note)
+		if block == nil {
+			return failError("missing note projection block")
+		}
+		note, hasNote := n.blockNote(block)
+		if hasNote {
+			v, err := n.view(note)
+			if err != nil {
+				return err
+			}
 			v.blocks = append(v.blocks, block)
 		} else {
 			n.mainBlocks = append(n.mainBlocks, block)
 		}
-		n.collectLabels(block, note)
+		if err := n.collectLabels(block, note, hasNote); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
-func (n *Notes) view(note any) *view {
-	id, _ := note.(int64)
-	v, ok := n.views.Get(id)
+func (n *Notes) blockNote(block *Block) (int64, bool) {
+	if block.HasOwner {
+		if owner, ok := n.owners[block.Owner]; ok && owner.HasBox {
+			return n.NoteOfOwner(owner)
+		}
+	}
+	return n.NoteOfContext(block.Entity)
+}
+
+func (n *Notes) view(note int64) (*view, error) {
+	v, ok := n.views.Get(note)
 	if !ok {
-		panic(rec.Failure{Message: fmt.Sprintf("key not found: %v", note), Lookup: true})
+		return nil, LookupError{Key: note}
 	}
-	return v
+	return v, nil
 }
 
-func (n *Notes) body(note any) rec.Map {
-	id, _ := note.(int64)
-	body, ok := n.bodies.Get(id)
+func (n *Notes) body(note int64) (BodyRec, error) {
+	body, ok := n.bodies.Get(note)
 	if !ok {
-		panic(rec.Failure{Message: fmt.Sprintf("key not found: %v", note), Lookup: true})
+		return BodyRec{}, LookupError{Key: note}
 	}
-	return body
+	return body, nil
 }
 
-func (n *Notes) owner(block rec.Map) rec.Map {
-	id := rec.Fetch(block, "owner")
+func (n *Notes) ownerOf(id int64, hasOwner bool) (OwnerRec, error) {
+	if !hasOwner {
+		return OwnerRec{}, LookupError{Key: "owner"}
+	}
 	owner, ok := n.owners[id]
 	if !ok {
-		panic(rec.Failure{Message: fmt.Sprintf("key not found: %v", id), Lookup: true})
+		return OwnerRec{}, LookupError{Key: id}
 	}
-	return owner
+	return owner, nil
 }
 
-func (n *Notes) context(record rec.Map) {
-	id := rec.AsInt(record["entity"])
-	parent, isInt := record["parent"].(int64)
-	_, seen := n.contexts[id]
-	parentContext, known := n.contexts[parent]
-	if !(id > 0 && !seen && isInt && known && rec.Fetch(parentContext, "role") != "paragraph") {
-		rec.Fail("Invalid note context ancestry")
+func (n *Notes) addContext(ctx ContextRec) error {
+	_, seen := n.contexts[ctx.Entity]
+	parentCtx, known := n.contexts[ctx.Parent]
+	if !(ctx.ValidEntity && ctx.Entity > 0 && !seen && ctx.ValidParent && known && parentCtx.Role != "paragraph") {
+		return failError("Invalid note context ancestry")
 	}
-	n.depth[id] = n.depth[parent] + 1
-	if n.depth[id] > 64 {
-		rec.Fail("Note context depth limit")
+	n.depth[ctx.Entity] = n.depth[ctx.Parent] + 1
+	if n.depth[ctx.Entity] > 64 {
+		return failError("Note context depth limit")
 	}
-	n.contexts[id] = record
+	n.contexts[ctx.Entity] = ctx
+	return nil
 }
 
-func (n *Notes) inventory() {
+func (n *Notes) inventory() error {
 	expectedSource := source
-	if n.records[0]["adapter"] == "external" {
+	if n.data.Adapter == "external" {
 		expectedSource = "ordinary-footnote-hooks"
 	}
-	for _, record := range n.records {
-		code, _ := record["code"].(string)
-		if _, known := fields[code]; !known || rec.Fetch(record, "kind") != "diagnostic" {
-			continue
+	for _, mark := range n.data.Marks {
+		if !mark.Valid || mark.Source != expectedSource {
+			return failError("Invalid native footnote provenance")
 		}
-		// A body set in \maketitle says so (title: true).
-		title := code == "note_body" && record["title"] == true
-		keys := rec.Map{}
-		for key, value := range record {
-			if !(title && key == "title") {
-				keys[key] = value
-			}
+		if mark.Mark <= 0 || n.marks.Has(mark.Mark) {
+			return failError("Invalid or duplicate footnote mark identity")
 		}
-		_, isString := record["number"].(string)
-		if !rec.SameKeys(keys, fields[code]) || rec.Fetch(record, "source") != expectedSource || !isString {
-			rec.Fail("Invalid native footnote provenance")
-		}
-		if code == "note_mark" {
-			n.mark(record)
-		} else {
-			n.addBody(record)
+		n.marks.Set(mark.Mark, mark)
+	}
+	for _, body := range n.data.Bodies {
+		if err := n.addBody(body, expectedSource); err != nil {
+			return err
 		}
 	}
-	n.bodies.Each(func(id int64, body rec.Map) {
-		for _, value := range rec.FetchList(body, "marks") {
-			mark := value.(int64)
-			markRecord, ok := n.marks.Get(mark)
+	var linkErr error
+	n.bodies.Each(func(id int64, body BodyRec) {
+		if linkErr != nil {
+			return
+		}
+		for _, mark := range body.Marks {
+			markRec, ok := n.marks.Get(mark)
 			_, linked := n.links[mark]
-			if !ok || rec.FetchInt(markRecord, "seq") >= rec.FetchInt(body, "seq") || linked {
-				rec.Fail("Dangling, premature, or multiply owned native footnote mark")
+			if !ok || markRec.Seq >= body.Seq || linked {
+				linkErr = failError("Dangling, premature, or multiply owned native footnote mark")
+				return
 			}
 			n.links[mark] = id
 		}
 	})
+	return linkErr
 }
 
-func (n *Notes) mark(record rec.Map) {
-	id, isInt := record["mark"].(int64)
-	if !isInt || id <= 0 || n.marks.Has(id) {
-		rec.Fail("Invalid or duplicate footnote mark identity")
+func (n *Notes) addBody(body BodyRec, expectedSource string) error {
+	if !body.Valid || body.Source != expectedSource {
+		return failError("Invalid native footnote provenance")
 	}
-	if _, ok := record["label"].(string); !ok {
-		rec.Fail("Invalid footnote mark label")
-	}
-	n.marks.Set(id, record)
-}
-
-func (n *Notes) addBody(record rec.Map) {
-	id, isInt := record["note"].(int64)
-	entity, entityInt := record["entity"].(int64)
-	context, known := n.contexts[entity]
-	_, seenEntity := n.entities[entity]
-	valid := isInt && id > 0 && !n.bodies.Has(id) && !(entityInt && seenEntity) && entityInt && known &&
-		rec.Fetch(context, "role") == "footnote" && rec.Equal(rec.Fetch(context, "parent"), record["parent"]) &&
-		rec.FetchInt(context, "seq") < rec.FetchInt(record, "seq")
-	// lualibs encodes an empty Lua sequence as {}: an unmarked body, such as a \thanks note.
-	if marks, ok := record["marks"].(rec.Map); ok && len(marks) == 0 {
-		merged := rec.Map{}
-		for key, value := range record {
-			merged[key] = value
-		}
-		merged["marks"] = []any{}
-		record = merged
-	}
-	marks, isList := record["marks"].([]any)
-	valid = valid && isList && validMarks(marks)
+	ctx, known := n.contexts[body.Entity]
+	_, seenEntity := n.entities[body.Entity]
+	valid := body.ValidNote && body.Note > 0 && !n.bodies.Has(body.Note) &&
+		body.ValidEntity && !seenEntity && known &&
+		ctx.Role == "footnote" && body.ValidParent && ctx.Parent == body.Parent &&
+		ctx.Seq < body.Seq && body.ValidMarks && validMarkIDs(body.Marks)
 	if !valid {
-		rec.Fail("Invalid or duplicate native footnote body")
+		return failError("Invalid or duplicate native footnote body")
 	}
-	n.bodies.Set(id, record)
-	n.entities[entity] = id
-}
-
-func validMarks(marks []any) bool {
-	seen := map[int64]bool{}
-	for _, value := range marks {
-		mark, ok := value.(int64)
-		if !ok || mark <= 0 || seen[mark] {
-			return false
-		}
-		seen[mark] = true
-	}
-	return true
-}
-
-func (n *Notes) collectLabels(block rec.Map, note any) {
-	content := rec.FetchList(block, "content")
-	kept := content[:0:0]
-	for _, value := range content {
-		span := rec.AsMap(value)
-		if rec.Fetch(span, "type") != "note_number" {
-			kept = append(kept, span)
-			continue
-		}
-		valid := rec.Equal(note, rec.Fetch(span, "note")) &&
-			rec.FetchInt(n.body(note), "seq") < rec.FetchInt(n.owner(block), "seq")
-		if !valid {
-			rec.Fail("Foreign or premature footnote body label")
-		}
-		label := rec.Map{"block": rec.Fetch(block, "id")}
-		for _, key := range []string{"text", "style"} {
-			if value, ok := span[key]; ok {
-				label[key] = value
-			}
-		}
-		v := n.view(note)
-		v.labels = append(v.labels, label)
-	}
-	block["content"] = kept
-}
-
-func (n *Notes) resolveCallsites(block rec.Map) {
-	calls := []rec.Map{}
-	for _, value := range rec.FetchList(block, "content") {
-		if span := rec.AsMap(value); rec.Fetch(span, "type") == "note_reference" {
-			calls = append(calls, span)
-		}
-	}
-	for _, span := range calls {
-		mark, ok := n.markOf(rec.Fetch(span, "mark"))
-		if !ok || rec.FetchInt(mark, "seq") >= rec.FetchInt(n.owner(block), "seq") {
-			rec.Fail("Dangling or premature footnote call site")
-		}
-		n.callCount++
-		span["id"] = fmt.Sprintf("fn%d", n.callCount)
-		note, expected := n.target(mark)
-		if note == nil || len(n.view(note).blocks) == 0 {
-			// A call whose note text never comes as a footnote (REVTeX footinbib sets it in
-			// the bibliography) prints its mark, unlinked.
-			n.diagnostics = append(n.diagnostics, rec.Map{"code": "unresolved_footnote_call", "mark": rec.Fetch(span, "mark")})
-			replaceWithText(span)
-			continue
-		}
-		v := n.view(note)
-		if !evidence.SameMark(rec.Strip(rec.FetchString(span, "text")), evidence.LiteralNumber(rec.Strip(expected))) {
-			n.diagnostics = append(n.diagnostics, rec.Map{"code": "footnote_call_number_mismatch", "mark": rec.Fetch(span, "mark")})
-		}
-		span["note"] = note
-		span["target_block"] = rec.Fetch(v.blocks[0], "id")
-		v.callsites = append(v.callsites, rec.Map{"id": span["id"], "mark": rec.Fetch(span, "mark"), "block": rec.Fetch(block, "id")})
-	}
-}
-
-func (n *Notes) markOf(value any) (rec.Map, bool) {
-	id, ok := value.(int64)
-	if !ok {
-		return nil, false
-	}
-	return n.marks.Get(id)
-}
-
-// replaceWithText is span.replace(span.slice(...).merge('type' => 'text')): the same map,
-// so the block keeps it.
-func replaceWithText(span rec.Map) {
-	kept := rec.Map{"type": "text"}
-	for _, key := range []string{"text", "style", "citation", "citation_link", "bibliography_entry"} {
-		if value, ok := span[key]; ok {
-			kept[key] = value
-		}
-	}
-	for key := range span {
-		delete(span, key)
-	}
-	for key, value := range kept {
-		span[key] = value
-	}
-}
-
-func (n *Notes) target(mark rec.Map) (any, string) {
-	id := rec.FetchInt(mark, "mark")
-	if rec.FetchString(mark, "label") == "" {
-		if note, ok := n.links[id]; ok {
-			return note, rec.FetchString(mark, "number")
-		}
-		return nil, rec.FetchString(mark, "number")
-	}
-	labels := []rec.Map{}
-	for _, record := range n.records {
-		if rec.Fetch(record, "kind") == "label" && rec.Equal(rec.Fetch(record, "name"), rec.Fetch(mark, "label")) {
-			labels = append(labels, record)
-		}
-	}
-	if len(labels) != 1 {
-		return nil, ""
-	}
-	label := labels[0]
-	note := n.NoteForEntity(rec.Fetch(label, "entity"))
-	if linked, ok := n.links[id]; ok && !rec.Equal(linked, note) {
-		rec.Fail("Conflicting native footnote target")
-	}
-	return note, rec.AsString(rec.Fetch(label, "number"))
-}
-
-// unmarked: a class title note (\thanks in amsart, IEEEtran, ...) prints no mark, no number
-// and no call: no mark executed, no label retained, no call site, and an empty or unexpanded
-// mark number. A mark executed with a blank number (\thanks under ICASSP's \name) prints
-// nothing either.
-func unmarked(v *view) bool {
-	return len(v.labels) == 0 && len(v.callsites) == 0 && blankMark(rec.FetchString(v.data, "number"))
-}
-
-// blankMark: a mark that prints nothing (A&A's \protect $\relax $ for an offprint note) has
-// no call: nothing is left once \protect, \relax, dollars, braces and spaces are removed.
-func blankMark(number string) bool {
-	if slices.Contains(unmarkedNumbers, rec.Strip(number)) {
-		return true
-	}
-	for index := 0; index < len(number); index++ {
-		if skip := silentCommand(number[index:]); skip > 0 {
-			index += skip - 1
-			continue
-		}
-		if !strings.ContainsRune("$ \t\n\v\f\r{}", rune(number[index])) {
-			return false
-		}
-	}
-	return true
-}
-
-// silentCommand is the length of \protect or \relax (not followed by a letter) at the start.
-func silentCommand(text string) int {
-	for _, name := range []string{`\protect`, `\relax`} {
-		if !strings.HasPrefix(text, name) {
-			continue
-		}
-		if len(text) == len(name) || !isLetter(text[len(name)]) {
-			return len(name)
-		}
-	}
-	return 0
-}
-
-func isLetter(c byte) bool { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') }
-
-// printedMark: a body mark the class prints without the footnote hooks (\thanks in
-// \maketitle) is not a tagged label, but the body still begins with exactly that mark.
-func (n *Notes) printedMark(v *view, expected *string) bool {
-	if len(v.labels) != 0 || expected == nil || *expected == "" {
-		return false
-	}
-	var text strings.Builder
-	if len(v.blocks) > 0 {
-		for _, value := range rec.FetchList(v.blocks[0], "content") {
-			span := rec.AsMap(value)
-			if kind := rec.Fetch(span, "type"); kind != "text" && kind != "math" {
-				break
-			}
-			text.WriteString(n.spanText(span))
-		}
-	}
-	printed := strings.ReplaceAll(rec.LStrip(text.String()), "∗", "*")
-	return strings.HasPrefix(printed, strings.ReplaceAll(*expected, "∗", "*"))
-}
-
-// spanText: a mark the class sets in math ($^{*}$, article's \maketitle under some fonts)
-// reads as its formula's characters.
-func (n *Notes) spanText(span rec.Map) string {
-	if rec.Fetch(span, "type") != "math" {
-		return rec.FetchString(span, "text")
-	}
-	if n.formulaText == nil {
-		n.formulaText = map[any]string{}
-		for _, record := range n.records {
-			if rec.Fetch(record, "kind") == "math" {
-				n.formulaText[rec.Fetch(record, "formula")] = RemoveSpace(MathMLText(rec.FetchString(record, "mathml")))
-			}
-		}
-	}
-	return n.formulaText[rec.Fetch(span, "formula")]
-}
-
-func (n *Notes) validateBody(v *view) {
-	id := rec.FetchInt(v.data, "id")
-	isUnmarked := unmarked(v)
-	expected := evidence.LiteralNumber(rec.Strip(rec.FetchString(v.data, "number")))
-	labelled := len(v.labels) == 1 && evidence.SameMark(rec.Strip(rec.FetchString(rec.AsMap(v.labels[0]), "text")), expected)
-	if !isUnmarked && !labelled && !n.printedMark(v, expected) {
-		// Two labels mean repeated body content, not a misread number.
-		code := "footnote_body_number_mismatch"
-		if len(v.labels) > 1 {
-			code = "footnote_body_repeated_label"
-		}
-		n.diagnostics = append(n.diagnostics, rec.Map{"code": code, "note": id})
-	}
-	if len(v.callsites) == 0 && !isUnmarked {
-		// A title note's mark is printed by the class itself, in the author line (\author[a,1]).
-		code := "footnote_body_without_call"
-		if title := n.body(id)["title"]; title != nil && title != false {
-			code = "footnote_title_note"
-		}
-		n.diagnostics = append(n.diagnostics, rec.Map{"code": code, "note": id})
-	}
-	v.data["structure"] = structure.Report(n.bodyRecords(v, id), v.blocks)
-}
-
-// bodyRecords: the records a note's structure reads, without the contexts of other notes
-// and of the main text outside the note's ancestry.
-func (n *Notes) bodyRecords(v *view, id int64) []rec.Map {
-	contexts := map[int64]bool{}
-	starts := []int64{}
-	for _, block := range v.blocks {
-		starts = append(starts, rec.FetchInt(block, "entity"))
-	}
-	starts = append(starts, rec.FetchInt(v.data, "entity"))
-	for _, entity := range starts {
-		contexts[entity] = true
-	}
-	for _, entity := range starts {
-		for entity != 0 {
-			context, ok := n.contexts[entity]
-			if !ok {
-				rec.Fail("key not found: %d", entity)
-			}
-			entity = rec.FetchInt(context, "parent")
-			contexts[entity] = true
-		}
-	}
-	records := []rec.Map{}
-	for _, record := range n.records {
-		if rec.Fetch(record, "kind") == "context" {
-			entity := rec.Fetch(record, "entity")
-			if number, ok := entity.(int64); !(ok && contexts[number]) && !rec.Equal(n.NoteForEntity(entity), id) {
-				continue
-			}
-		}
-		records = append(records, record)
-	}
-	return records
-}
-
-// printNumber: once the body is validated against the recorded number, the reported number is
-// the mark it prints, not the TeX the collector recorded (MNRAS's \thanks star
-// \protect \mbox {{$…{^{\star }}…$}} prints ⋆; an amsart title note's \@thefnmark prints nothing).
-func printNumber(data rec.Map) {
-	if number, ok := data["number"].(string); ok {
-		data["number"] = evidence.PrintedMark(number)
-	}
+	n.bodies.Set(body.Note, body)
+	n.entities[body.Entity] = body.Note
+	return nil
 }

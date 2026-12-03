@@ -2,56 +2,60 @@ package typstsource
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
-func intField(cell rec.Map, name string) int {
-	number, ok := rec.Number(rec.Fetch(cell, name))
-	if !ok {
-		rec.Fail("expected a number, got %T", cell[name])
+func reqInt(value *int64, name string) int {
+	if value == nil {
+		lookupFail(fmt.Sprintf("key not found: %q", name))
 	}
-	return int(number)
+	return int(*value)
 }
 
-func (e *exporter) table(grid rec.Map) string {
-	columns := intField(grid, "column_count")
-	cells := maps(rec.Fetch(grid, "cells"))
+func (e *exporter) table(grid *paperdoc.Grid) string {
+	if grid == nil {
+		lookupFail(`key not found: "grid"`)
+	}
+	columns := reqInt(grid.ColumnCount, "column_count")
+	cells := slices.Clone(grid.Cells)
 	sort.SliceStable(cells, func(a, b int) bool {
-		if intField(cells[a], "row") != intField(cells[b], "row") {
-			return intField(cells[a], "row") < intField(cells[b], "row")
+		rowA, rowB := reqInt(cells[a].Row, "row"), reqInt(cells[b].Row, "row")
+		if rowA != rowB {
+			return rowA < rowB
 		}
-		return intField(cells[a], "column") < intField(cells[b], "column")
+		return reqInt(cells[a].Column, "column") < reqInt(cells[b].Column, "column")
 	})
-	header := len(list(grid["header_rows"]))
+	header := len(grid.HeaderRows)
 	rows := e.tableRows(cells, columns, header)
 	return fmt.Sprintf("#table(\n  columns: %d, align: (%s,), stroke: none,\n  table.hline(),\n  %s\n  table.hline(),\n)", columns,
 		strings.Join(tableAlignments(cells, columns), ", "), strings.Join(rows, "\n  "))
 }
 
-func tableAlignments(cells []rec.Map, columns int) []string {
+func tableAlignments(cells []*paperdoc.Cell, columns int) []string {
 	result := make([]string, columns)
 	for column := range columns {
-		var cell rec.Map
+		var cell *paperdoc.Cell
 		for _, item := range cells {
-			if intField(item, "column") == column && intField(item, "colspan") == 1 && item["role"] != "header" {
+			if reqInt(item.Column, "column") == column && reqInt(item.Colspan, "colspan") == 1 && ptrText(item.Role) != "header" {
 				cell = item
 				break
 			}
 		}
 		if cell == nil {
 			for _, item := range cells {
-				if intField(item, "column") == column {
+				if reqInt(item.Column, "column") == column {
 					cell = item
 					break
 				}
 			}
 		}
-		alignment := prefix(toS(cell["alignment"]), 1)
-		if cell == nil {
-			alignment = ""
+		alignment := ""
+		if cell != nil {
+			alignment = prefix(ptrText(cell.Alignment), 1)
 		}
 		found, ok := cellAlignments[alignment]
 		if !ok {
@@ -63,12 +67,12 @@ func tableAlignments(cells []rec.Map, columns int) []string {
 }
 
 // tableRows: a short row is padded: Typst would flow the next row's cells into it.
-func (e *exporter) tableRows(cells []rec.Map, columns, header int) []string {
+func (e *exporter) tableRows(cells []*paperdoc.Cell, columns, header int) []string {
 	covered := map[int]int{}
-	groups := map[int][]rec.Map{}
+	groups := map[int][]*paperdoc.Cell{}
 	order := []int{}
 	for _, cell := range cells {
-		row := intField(cell, "row")
+		row := reqInt(cell.Row, "row")
 		if _, ok := groups[row]; !ok {
 			order = append(order, row)
 		}
@@ -79,11 +83,11 @@ func (e *exporter) tableRows(cells []rec.Map, columns, header int) []string {
 	for _, row := range order {
 		used := covered[row]
 		for _, cell := range groups[row] {
-			used += intField(cell, "colspan")
+			used += reqInt(cell.Colspan, "colspan")
 		}
 		for _, cell := range groups[row] {
-			for offset := 1; offset < intField(cell, "rowspan"); offset++ {
-				covered[row+offset] += intField(cell, "colspan")
+			for offset := 1; offset < reqInt(cell.Rowspan, "rowspan"); offset++ {
+				covered[row+offset] += reqInt(cell.Colspan, "colspan")
 			}
 		}
 		parts := []string{}
@@ -103,13 +107,16 @@ func (e *exporter) tableRows(cells []rec.Map, columns, header int) []string {
 	return lines
 }
 
-func (e *exporter) tableCell(cell rec.Map) string {
-	text := e.nested(func() string { return rec.Strip(e.inline(content(cell), cell, 0, false)) })
+func (e *exporter) tableCell(cell *paperdoc.Cell) string {
+	text := e.nested(func() string { return e.cellText(cell) })
+	if cell.ID != nil {
+		text = e.anchorsOf(e.labelsByTarget[*cell.ID], "") + text
+	}
 	spans := []string{}
-	if colspan := intField(cell, "colspan"); colspan > 1 {
+	if colspan := reqInt(cell.Colspan, "colspan"); colspan > 1 {
 		spans = append(spans, fmt.Sprintf("colspan: %d", colspan))
 	}
-	if rowspan := intField(cell, "rowspan"); rowspan > 1 {
+	if rowspan := reqInt(cell.Rowspan, "rowspan"); rowspan > 1 {
 		spans = append(spans, fmt.Sprintf("rowspan: %d", rowspan))
 	}
 	if len(spans) == 0 {

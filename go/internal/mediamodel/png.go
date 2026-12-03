@@ -9,8 +9,7 @@ import (
 	"hash/crc32"
 	"regexp"
 	"slices"
-
-	"github.com/sarielhp/relatex/internal/rec"
+	"strings"
 )
 
 var pngSignature = []byte("\x89PNG\r\n\x1a\n")
@@ -28,6 +27,55 @@ var pngDepths = map[byte][]byte{0: {1, 2, 4, 8, 16}, 2: {8, 16}, 3: {1, 2, 4, 8}
 
 var chunkName = regexp.MustCompile(`\A[A-Za-z]{4}\z`)
 
+// PNGIdentity holds the four observed identity fields of a PNG image.
+type PNGIdentity struct {
+	SHA256      string
+	Bytes       int64
+	PixelWidth  int64
+	PixelHeight int64
+}
+
+func (id PNGIdentity) toMap() map[string]any {
+	return map[string]any{
+		"sha256":       id.SHA256,
+		"bytes":        id.Bytes,
+		"pixel_width":  id.PixelWidth,
+		"pixel_height": id.PixelHeight,
+	}
+}
+
+// PNGInfo holds the full parsed metadata of a PNG image.
+type PNGInfo struct {
+	SHA256        string
+	Bytes         int64
+	PixelWidth    int64
+	PixelHeight   int64
+	MIMEType      string
+	PNGBytes      int64
+	TrailingBytes int64
+	PNGSHA256     string
+}
+
+func (info PNGInfo) toMap() map[string]any {
+	return map[string]any{
+		"sha256":         info.SHA256,
+		"bytes":          info.Bytes,
+		"pixel_width":    info.PixelWidth,
+		"pixel_height":   info.PixelHeight,
+		"mime_type":      info.MIMEType,
+		"png_bytes":      info.PNGBytes,
+		"trailing_bytes": info.TrailingBytes,
+		"png_sha256":     info.PNGSHA256,
+	}
+}
+
+// PNGDescriptor is the typed form of a legacy PNG asset descriptor.
+type PNGDescriptor struct {
+	PNGInfo
+	SourceDataURI string
+	DataURI       string
+}
+
 // PNG is PNGImage: bounded static PNG syntax and byte identity.
 type PNG struct {
 	data     []byte
@@ -38,7 +86,8 @@ type PNG struct {
 	ended    bool
 	palette  bool
 	pngBytes int
-	Metadata rec.Map
+	Info     PNGInfo
+	Metadata map[string]any
 }
 
 func hexDigest(data []byte) string {
@@ -46,68 +95,55 @@ func hexDigest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// PNGFromBytes is PNGImage.from_bytes: the declared identity fields of expected must match.
-func PNGFromBytes(data []byte, expected rec.Map) *PNG {
+func inspectPNGHeader(data []byte) PNGIdentity {
 	if len(data) < 33 || len(data) > MaxBytes || !bytes.HasPrefix(data, pngSignature) || string(data[12:16]) != "IHDR" {
-		rec.Fail("Missing PNG header")
+		fail("Missing PNG header")
 	}
-	identity := rec.Map{"sha256": hexDigest(data), "bytes": int64(len(data)),
-		"pixel_width": int64(binary.BigEndian.Uint32(data[16:20])), "pixel_height": int64(binary.BigEndian.Uint32(data[20:24]))}
-	for key, value := range identity {
-		if declared, ok := expected[key]; ok && !rec.Equal(declared, value) {
-			rec.Fail("PNG media identity differs")
-		}
+	return PNGIdentity{
+		SHA256:      hexDigest(data),
+		Bytes:       int64(len(data)),
+		PixelWidth:  int64(binary.BigEndian.Uint32(data[16:20])),
+		PixelHeight: int64(binary.BigEndian.Uint32(data[20:24])),
 	}
-	return NewPNG(data, identity)
 }
 
-// NewPNG is PNGImage.new(bytes, expected:).
-func NewPNG(data []byte, expected rec.Map) *PNG {
+func parsePNG(data []byte) *PNG {
 	if len(data) < 33 || len(data) > MaxBytes || !bytes.HasPrefix(data, pngSignature) {
-		rec.Fail("Unsupported or oversized PNG source")
+		fail("Unsupported or oversized PNG source")
 	}
 	p := &PNG{data: data}
 	p.scanChunks()
-	p.Metadata = rec.Map{"sha256": hexDigest(data), "bytes": int64(len(data)), "pixel_width": int64(p.header[0]),
-		"pixel_height": int64(p.header[1]), "mime_type": "image/png", "png_bytes": int64(p.pngBytes),
-		"trailing_bytes": int64(len(data) - p.pngBytes), "png_sha256": hexDigest(data[:p.pngBytes])}
-	for _, key := range []string{"sha256", "bytes", "pixel_width", "pixel_height"} {
-		if !rec.Equal(p.Metadata[key], expected[key]) {
-			rec.Fail("PNG bytes differ from observed source identity")
-		}
+	p.Info = PNGInfo{
+		SHA256:        hexDigest(data),
+		Bytes:         int64(len(data)),
+		PixelWidth:    int64(p.header[0]),
+		PixelHeight:   int64(p.header[1]),
+		MIMEType:      "image/png",
+		PNGBytes:      int64(p.pngBytes),
+		TrailingBytes: int64(len(data) - p.pngBytes),
+		PNGSHA256:     hexDigest(data[:p.pngBytes]),
+	}
+	p.Metadata = p.Info.toMap()
+	return p
+}
+
+// NewPNGTyped parses and verifies a PNG image against its expected identity.
+func NewPNGTyped(data []byte, expected PNGIdentity) *PNG {
+	p := parsePNG(data)
+	if p.Info.SHA256 != expected.SHA256 || p.Info.Bytes != expected.Bytes ||
+		p.Info.PixelWidth != expected.PixelWidth || p.Info.PixelHeight != expected.PixelHeight {
+		fail("PNG bytes differ from observed source identity")
 	}
 	return p
 }
 
-// Descriptor is PNGImage#descriptor.
-func (p *PNG) Descriptor() rec.Map {
-	result := rec.Map{}
-	for key, value := range p.Metadata {
-		result[key] = value
+// DescriptorTyped returns the typed PNGDescriptor for this PNG.
+func (p *PNG) DescriptorTyped() PNGDescriptor {
+	return PNGDescriptor{
+		PNGInfo:       p.Info,
+		SourceDataURI: pngPrefix + base64.StdEncoding.EncodeToString(p.data),
+		DataURI:       pngPrefix + base64.StdEncoding.EncodeToString(p.data[:p.pngBytes]),
 	}
-	result["source_data_uri"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(p.data)
-	result["data_uri"] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(p.data[:p.pngBytes])
-	return result
-}
-
-// ValidatePNGDescriptor is PNGImage.validate_descriptor!.
-func ValidatePNGDescriptor(data rec.Map) rec.Map {
-	valid := data != nil && rec.SameKeys(data, pngFields) && data["mime_type"] == "image/png"
-	for _, key := range []string{"data_uri", "source_data_uri"} {
-		text, ok := data[key].(string)
-		valid = valid && ok && len(text) >= len(pngPrefix) && text[:len(pngPrefix)] == pngPrefix
-	}
-	if !valid {
-		rec.Fail("Invalid PNG asset descriptor")
-	}
-	source, err := strictDecode(data["source_data_uri"].(string)[len(pngPrefix):])
-	if err != nil {
-		rec.Fail("Invalid PNG asset encoding: %s", err.Error())
-	}
-	if !rec.Equal(NewPNG(source, data).Descriptor(), data) {
-		rec.Fail("Noncanonical PNG asset encoding")
-	}
-	return data
 }
 
 const pngPrefix = "data:image/png;base64,"
@@ -118,7 +154,7 @@ func (e base64Error) Error() string { return string(e) }
 
 // strictDecode is Base64.strict_decode64: no line breaks, canonical padding.
 func strictDecode(text string) ([]byte, error) {
-	if bytes.ContainsAny([]byte(text), "\r\n") {
+	if strings.ContainsAny(text, "\r\n") {
 		return nil, base64Error("invalid base64")
 	}
 	data, err := base64.StdEncoding.Strict().DecodeString(text)
@@ -133,17 +169,17 @@ func (p *PNG) scanChunks() {
 	chunks := 0
 	for offset < len(p.data) {
 		if offset+12 > len(p.data) {
-			rec.Fail("Truncated PNG chunk")
+			fail("Truncated PNG chunk")
 		}
 		length := int(binary.BigEndian.Uint32(p.data[offset:]))
 		if offset+12+length > len(p.data) || length < 0 {
-			rec.Fail("Oversized PNG chunk")
+			fail("Oversized PNG chunk")
 		}
 		name := p.data[offset+4 : offset+8]
 		payload := p.data[offset+8 : offset+8+length]
 		crc := binary.BigEndian.Uint32(p.data[offset+8+length:])
 		if !chunkName.Match(name) || crc32.ChecksumIEEE(p.data[offset+4:offset+8+length]) != crc {
-			rec.Fail("Invalid PNG chunk checksum or type")
+			fail("Invalid PNG chunk checksum or type")
 		}
 		p.chunk(string(name), payload)
 		offset += 12 + length
@@ -153,34 +189,34 @@ func (p *PNG) scanChunks() {
 		}
 		chunks++
 		if chunks > 4096 {
-			rec.Fail("Excessive PNG chunk inventory")
+			fail("Excessive PNG chunk inventory")
 		}
 	}
 	if !p.ended || !p.hasData || (p.color == 3 && !p.palette) {
-		rec.Fail("Incomplete PNG image")
+		fail("Incomplete PNG image")
 	}
 }
 
 func (p *PNG) chunk(name string, payload []byte) {
 	if p.header == nil && name != "IHDR" {
-		rec.Fail("PNG must start with IHDR")
+		fail("PNG must start with IHDR")
 	}
 	switch name {
 	case "IHDR":
 		p.readHeader(payload)
 	case "PLTE":
 		if p.palette || p.hasData || len(payload) == 0 || len(payload) > 768 || len(payload)%3 > 0 {
-			rec.Fail("Invalid PNG palette")
+			fail("Invalid PNG palette")
 		}
 		p.palette = true
 	case "IDAT":
 		if p.closed {
-			rec.Fail("Noncontiguous PNG data")
+			fail("Noncontiguous PNG data")
 		}
 		p.hasData = true
 	case "IEND":
 		if len(payload) != 0 || !p.hasData {
-			rec.Fail("Invalid PNG end marker")
+			fail("Invalid PNG end marker")
 		}
 		p.ended = true
 	default:
@@ -190,12 +226,12 @@ func (p *PNG) chunk(name string, payload []byte) {
 
 func (p *PNG) ancillary(name string, payload []byte) {
 	if (name[0] >= 'A' && name[0] <= 'Z') || slices.Contains([]string{"acTL", "fcTL", "fdAT"}, name) {
-		rec.Fail("Unsupported PNG critical or animated data")
+		fail("Unsupported PNG critical or animated data")
 	}
 	// Browsers apply an EXIF orientation that the PDF ignores; only the default is safe.
 	if name == "eXIf" {
 		if orientation, found := exifOrientation(payload); found && orientation != 1 {
-			rec.Fail("Unsupported PNG EXIF orientation")
+			fail("Unsupported PNG EXIF orientation")
 		}
 	}
 	if p.hasData {
@@ -206,7 +242,7 @@ func (p *PNG) ancillary(name string, payload []byte) {
 // exifOrientation is the Orientation tag (0x0112) of the first TIFF image directory.
 func exifOrientation(payload []byte) (uint16, bool) {
 	if len(payload) < 2 {
-		rec.Fail("Malformed PNG EXIF data")
+		fail("Malformed PNG EXIF data")
 	}
 	var order binary.ByteOrder
 	switch string(payload[:2]) {
@@ -215,20 +251,20 @@ func exifOrientation(payload []byte) (uint16, bool) {
 	case "MM":
 		order = binary.BigEndian
 	default:
-		rec.Fail("Malformed PNG EXIF data")
+		fail("Malformed PNG EXIF data")
 	}
 	if len(payload) < 8 || order.Uint16(payload[2:]) != 42 {
-		rec.Fail("Malformed PNG EXIF data")
+		fail("Malformed PNG EXIF data")
 	}
 	directory := int(order.Uint32(payload[4:]))
 	if directory < 0 || directory+2 > len(payload) {
-		rec.Fail("Malformed PNG EXIF data")
+		fail("Malformed PNG EXIF data")
 	}
 	count := int(order.Uint16(payload[directory:]))
 	if len(payload) < directory+2+count*12 {
-		rec.Fail("Malformed PNG EXIF data")
+		fail("Malformed PNG EXIF data")
 	}
-	for index := 0; index < count; index++ {
+	for index := range count {
 		entry := payload[directory+2+index*12:]
 		if order.Uint16(entry) == 0x0112 {
 			return order.Uint16(entry[8:]), true
@@ -239,7 +275,7 @@ func exifOrientation(payload []byte) (uint16, bool) {
 
 func (p *PNG) readHeader(payload []byte) {
 	if p.header != nil || len(payload) != 13 {
-		rec.Fail("Duplicate or malformed PNG header")
+		fail("Duplicate or malformed PNG header")
 	}
 	width, height := binary.BigEndian.Uint32(payload), binary.BigEndian.Uint32(payload[4:])
 	depth, color, compression, filter, interlace := payload[8], payload[9], payload[10], payload[11], payload[12]
@@ -247,6 +283,6 @@ func (p *PNG) readHeader(payload []byte) {
 	p.color = color
 	if width == 0 || height == 0 || uint64(width)*uint64(height) > PixelLimit || !slices.Contains(pngDepths[color], depth) ||
 		compression != 0 || filter != 0 || interlace > 1 {
-		rec.Fail("Unsupported PNG header geometry or encoding")
+		fail("Unsupported PNG header geometry or encoding")
 	}
 }

@@ -376,3 +376,27 @@ func entryHeading(text string) string {
 	}
 	return text[:match[0]]
 }
+
+// noteMarkLeaf is the leaf a note's mark takes when the owners give its glyph to the mark's math
+// node (a footnote number typeset as $^{*}$, as arXiv styles do): the note's block, whose text the
+// mark opens (noteLabels) and where the glyph reads back. The math node is no leaf of its own, so
+// the owners left the glyph open, and the alignment did not bind it either: a note comes last in
+// block order, and a one-symbol key is searched only a window back from the end of the reading
+// (papers 0016, 0073, 0390). "" when node is no note mark or its block is no leaf (a block cut at
+// its tables keeps the alignment).
+func (b *builder) noteMarkLeaf(node string) string {
+	if b.noteMarks == nil {
+		b.noteMarks = map[string]string{}
+		for _, id := range b.doc.NoteOrder {
+			for _, label := range b.doc.Nodes[id].Labels {
+				if label.Math != "" {
+					b.noteMarks[label.Math] = label.Block
+				}
+			}
+		}
+	}
+	if _, isLeaf := b.leaves[b.noteMarks[node]]; isLeaf {
+		return b.noteMarks[node]
+	}
+	return ""
+}

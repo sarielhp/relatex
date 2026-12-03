@@ -1,13 +1,17 @@
 # Books
 
 A document whose headings use `\chapter` (the `book`, `report` and `memoir` classes, and others
-that define chapters) is a book. reLaTeX converts it like a paper and then cuts the verified page
+that define chapters) is a book. reLaTeX converts it like a paper and then cuts the whole page
 into one file per chapter, because a single page for a long book is too large to read or load.
 
 ```sh
 cd ~/books/tiny           # holds book.tex
+relatex book.tex --accessible   # chapter-split HTML, EPUB, tagged PDF and accessibility check
+# or HTML + EPUB without accessibility checks:
 relatex --html --epub
 ```
+
+For a short instructor quickstart, see [Quickstart: Books & Course Notes](../compliant/books.md).
 
 ## What you get
 
@@ -37,7 +41,7 @@ not listed there; each chapter file opens with its own list of sections.
 
 **Each chapter file** has previous / contents / next links at the top and the bottom, and its
 title is the chapter's heading. Links into another chapter (references, citations, page
-references, index entries) point at that file (`chapter-2-primes.html#…`). Footnotes go with the
+references, index entries) point at that file (`chapter-02.html#…`). Footnotes go with the
 chapter that cites them. Hover previews work across files.
 
 The chapter files share `figs/`, `fonts/` and `preview.js` with the contents page, so keep the
@@ -45,20 +49,20 @@ output directory together when you copy or publish it.
 
 ## How the split is checked
 
-The split happens after verification: reLaTeX verifies the whole book as one page
-(`html/index.html`), then cuts it mechanically and checks that the cut is faithful: the chapters'
-contents, put back together in order, are exactly the verified page, and every link into another
-file names an element that file holds. Diagnostics:
+reLaTeX cuts the whole page (`html/index.html`) mechanically. It checks that the chapters'
+contents, put back together in order, match that page and that links between files reach their
+targets. When requested, browser verification checks a faithful split one part at a time.
+Diagnostics:
 
 | Code | Level | Meaning |
 |---|---|---|
 | `split.chapters` | whatever | the book was published as a contents page and chapter files |
 | `split.whole` | warning | the book could not be cut (an element referenced by an id that cannot cross files, such as a table header or a drawing's internal reference); it is published as one page |
-| `split.unfaithful` | error | the cut differed from the verified page; the chapter files are dropped and the book is published as one page |
+| `split.unfaithful` | error | the cut differed from the whole page; the chapter files are dropped and the book is published as one page |
 
 `--split none` publishes the whole book as one page (`index.html`), as for a paper.
 
-A document without `\chapter` is never split.
+The HTML for a paper without chapters stays on one page. Its EPUB can split at section boundaries.
 
 ## The EPUB of a book
 
@@ -96,7 +100,7 @@ prints unlinked, with the alert `reference.page_unverified`.
 
 ## Limits
 
-- The document bundle holds every glyph of the book; it is limited to 1 GiB, about 700 dense
-  pages. A larger book fails in the export step with "Bundle exceeds expanded byte limit".
-- A page reference such as "see page 7" names a page the reading page does not have; there are
-  no page-break markers in the export yet.
+- The document bundle and each layout part have a 1 GiB expanded size limit. A bundle over
+  that limit fails in the export step with "Bundle exceeds expanded byte limit".
+- HTML and EPUB mark PDF page breaks that reLaTeX can place in the reading order. The EPUB
+  also lists those pages in its navigation document.

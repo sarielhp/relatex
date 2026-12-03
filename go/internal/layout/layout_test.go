@@ -5,7 +5,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/nativetrace"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // MuPDF writes a font name with bytes outside printable ASCII as hexname (papers2/0385): the
@@ -17,25 +16,23 @@ func TestHexFontNamesAreDecoded(t *testing.T) {
 		`<font name="CMR10" size="10"><char c="b" ` + quad + `/></font>` +
 		`</line></block></page></document>`)).Descendants("page")[0]
 	glyphs := glyphsFor(page, 1)
-	if glyphs[0]["font"] != "MUFUZY弫ArialMT" || glyphs[1]["font"] != "CMR10" {
-		t.Fatalf("fonts %v %v", glyphs[0]["font"], glyphs[1]["font"])
+	if glyphs[0].Font != "MUFUZY弫ArialMT" || glyphs[1].Font != "CMR10" {
+		t.Fatalf("fonts %q %q", glyphs[0].Font, glyphs[1].Font)
 	}
 }
 
-func glyph(id, text string, line int64, quad ...float64) rec.Map {
-	values := make([]any, len(quad))
-	for index, value := range quad {
-		values[index] = value
-	}
-	return rec.Map{"id": id, "text": text, "line": line, "ink_quad": values, "baseline": []any{quad[0], quad[1]}}
+func glyph(id, text string, line int64, quad ...float64) *Glyph {
+	var ink [8]float64
+	copy(ink[:], quad)
+	return &Glyph{ID: id, Text: text, Line: line, InkQuad: ink, HasInkQuad: true, Baseline: [2]float64{quad[0], quad[1]}}
 }
 
 // The expectation is PDFLayout#words_for on the same glyphs: whitespace and line changes
 // split words, an NFKC ligature counts its letters.
 func TestWordsSplitAtSpacesAndLines(t *testing.T) {
-	glyphs := []rec.Map{glyph("g1", "ﬁ", 1, 0, 0, 2, 0, 0, 3, 2, 3), glyph("g2", "x", 1, 2, 0, 3, 0, 2, 3, 3, 3),
+	glyphs := []*Glyph{glyph("g1", "ﬁ", 1, 0, 0, 2, 0, 0, 3, 2, 3), glyph("g2", "x", 1, 2, 0, 3, 0, 2, 3, 3, 3),
 		glyph("g3", " ", 1, 3, 0, 4, 0, 3, 3, 4, 3), glyph("g4", "y", 2, 0, 5, 1, 5, 0, 8, 1, 8)}
-	words := wordsFor(glyphs, 1)
+	words := wordsToAny(wordsFor(glyphs, 1))
 	got, err := canonjson.Marshal(words)
 	if err != nil {
 		t.Fatal(err)

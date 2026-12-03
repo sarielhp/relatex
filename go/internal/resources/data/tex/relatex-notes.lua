@@ -14,18 +14,25 @@ function M.start(writer, context)
   emit, collector = writer, context
 end
 
-function M.mark_begin(id, number, label)
+-- Whether the stream carries printed facts (extension printed-0.1).
+function M.printed() return collector ~= nil and collector.printed_labels == true end
+
+function M.mark_begin(id, number, label, printed)
   if not emit then return end
   assert(id > 0, 'Missing native footnote mark identity')
   mark_stack[#mark_stack + 1] = tex.getattribute(mark_attr) or -2147483647
   tex.setattribute(mark_attr, id)
-  emit('diagnostic', {code = 'note_mark', source = M.source or 'latex-lab-footnote-sockets', mark = id,
-    number = number, label = label})
+  local tree = _G.ltd and _G.ltd.tree
+  if tree then tree.open_box('note_mark', {mark = id}) end
+  emit('note', {type = 'mark', source = M.source or 'latex-lab-footnote-sockets', mark = id,
+    number = number, label = label, printed = printed})
 end
 
 function M.mark_end()
   if not emit then return end
   local saved = assert(table.remove(mark_stack), 'Unbalanced footnote mark')
+  local tree = _G.ltd and _G.ltd.tree
+  if tree then tree.close_box('note_mark') end
   tex.setattribute(mark_attr, saved)
 end
 
@@ -37,12 +44,12 @@ function M.body_enter(number)
   body = {number = number, entity = collector.current_context(), parent = parent}
 end
 
-function M.body_bind(id, marks, title)
+function M.body_bind(id, marks, title, printed)
   if not emit then return end
   assert(body and not body.note and id > 0, 'Unbalanced native footnote body')
   body.note = id
-  emit('diagnostic', {code = 'note_body', source = M.source or 'latex-lab-footnote-sockets', note = id,
-    entity = body.entity, parent = body.parent, number = body.number, marks = marks, title = title or nil})
+  emit('note', {type = 'body', source = M.source or 'latex-lab-footnote-sockets', note = id,
+    entity = body.entity, parent = body.parent, number = body.number, marks = marks, title = title or nil, printed = printed})
 end
 
 function M.body_end()
@@ -69,6 +76,26 @@ function M.identify(n, item)
   local mark, number = node.has_attribute(n, mark_attr), node.has_attribute(n, number_attr)
   if mark then item.note_mark = mark end
   if number then item.note_number = number end
+end
+
+-- A formula's note call (\footnote in a display, balls.tex 456 of papers2/0235): the mark's box is in the math
+-- list, and the flow already reads it as the note's call. Its MathML reading drops the mark's nodes, so the
+-- formula does not print the call a second time; the PDF is untouched (the formula's copy is read). A formula
+-- that is all mark (one set inside the mark's own box) is kept as it is.
+function M.drop_marks(head)
+  local n = head
+  while n and node.has_attribute(n, mark_attr) do n = n.next end
+  if not n then return head end
+  n = head
+  while n do
+    local following = n.next
+    if node.has_attribute(n, mark_attr) then
+      head = node.remove(head, n)
+      node.flush_node(n)
+    end
+    n = following
+  end
+  return head
 end
 
 function M.finish()

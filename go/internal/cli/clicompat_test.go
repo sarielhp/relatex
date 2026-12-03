@@ -2,6 +2,7 @@ package cli
 
 import (
 	"io"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -10,7 +11,8 @@ import (
 // parseLine reads a command line against the whole command tree without running a command: the
 // session holds the options a convert asked for, and the words and command path it named.
 func parseLine(arguments ...string) (*session, error) {
-	current := newSession(io.Discard, io.Discard)
+	root, _ := filepath.Abs("../../..")
+	current := newSession(root, io.Discard, io.Discard)
 	current.parseOnly = true
 	return current, current.app().Execute(legacySynctex(arguments))
 }
@@ -135,7 +137,7 @@ func TestRubyNumbersNowReadAsDecimal(t *testing.T) {
 
 // TestBareInvocations pins the program-level forms the tools use.
 func TestBareInvocations(t *testing.T) {
-	if status, stdout, _ := run(t, "--version"); status != 0 || stdout != "relatex "+version()+"\n" {
+	if status, stdout, _ := run(t, "--version"); status != 0 || stdout != "relatex "+version(repositoryRoot(t))+"\n" {
 		t.Errorf("--version: status %d, stdout %q", status, stdout)
 	}
 	// -h was an ambiguous option (status 2); it is the concise help now.

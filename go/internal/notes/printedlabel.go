@@ -1,0 +1,86 @@
+package notes
+
+import (
+	"strings"
+	"unicode"
+
+	"github.com/sarielhp/relatex/internal/fold"
+)
+
+// splitPrintedLabels moves a mark a class prints inside the note body (rather than as a note_number
+// span) into the note's label, from the collector's printed-0.1 record.
+func (n *Notes) splitPrintedLabels() {
+	n.views.Each(func(_ int64, v *view) { n.splitPrintedLabel(v) })
+}
+
+// splitPrintedLabel splits one note's opening text; a label already set and a body not opening with
+// exactly the printed mark are left alone. A mark the class sets as a formula ($^{1}$) is split when
+// the formula's text is exactly the mark (splitMathLabel).
+func (n *Notes) splitPrintedLabel(v *view) {
+	if len(v.labels) != 0 || len(v.blocks) == 0 || v.body.Printed == nil || v.body.Printed.Text == "" {
+		return
+	}
+	printed := *v.body.Printed
+	mark := []rune(fold.Asterisk(printed.Text))
+	block := v.blocks[0]
+	content := block.Content
+	if len(content) > 0 && content[0].Type == "math" {
+		n.splitMathLabel(v, block, content, printed.Text)
+		return
+	}
+	spans := []*Span{}
+	texts := []string{}
+	for _, span := range content {
+		if span.Type != "text" {
+			break
+		}
+		spans = append(spans, span)
+		texts = append(texts, span.Text)
+	}
+	if len(spans) == 0 {
+		return
+	}
+	joined := strings.Join(texts, "")
+	runes := []rune(joined)
+	lead := len(runes) - len([]rune(lstripSpace(joined)))
+	if len(runes)-lead < len(mark) || fold.Asterisk(string(runes[lead:lead+len(mark)])) != fold.Asterisk(printed.Text) {
+		return
+	}
+	end := lead + len(mark)
+	if end < len(runes) && unicode.IsDigit(mark[len(mark)-1]) && unicode.IsDigit(runes[end]) {
+		return
+	}
+	v.labels = append(v.labels, Label{
+		Block: block.ID, Text: string(runes[lead:end]),
+		Style: spans[0].Style, HasStyle: spans[0].HasStyle,
+	})
+	remaining := []*Span{}
+	position := 0
+	for index, span := range spans {
+		length := len([]rune(texts[index]))
+		if position+length > end {
+			if position < end {
+				span.Text = string([]rune(texts[index])[end-position:])
+			}
+			remaining = append(remaining, span)
+		}
+		position += length
+	}
+	remaining = append(remaining, content[len(spans):]...)
+	block.Content = remaining
+}
+
+// splitMathLabel moves a formula opening the body into the note's label when the formula's text
+// (its MathML characters, spaces removed) is exactly the printed mark.
+func (n *Notes) splitMathLabel(v *view, block *Block, content []*Span, mark string) {
+	span := content[0]
+	text := n.spanText(span)
+	if text == "" || fold.Asterisk(text) != fold.Asterisk(mark) {
+		return
+	}
+	v.labels = append(v.labels, Label{
+		Block: block.ID, Text: text,
+		Occurrence: span.Occurrence, HasOccurrence: span.HasOccurrence,
+	})
+	block.Content = content[1:]
+}

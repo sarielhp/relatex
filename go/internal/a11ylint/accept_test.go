@@ -22,7 +22,7 @@ func decisionsPaper(t *testing.T) (Paper, []Item, string, []Decision) {
 	t.Helper()
 	directory := writePaper(t, map[string]string{"main.tex": decisionsSource})
 	paper := patchPaper(t, directory)
-	items := Lint(paper, Options{})
+	items := Lint(paper, Options{Root: testRepoRoot})
 	page, _ := ReviewPage(paper, items, "")
 	decisions := []Decision{}
 	for _, match := range pageCheckbox.FindAllStringSubmatch(page, -1) {

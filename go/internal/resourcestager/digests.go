@@ -22,11 +22,13 @@ var stageAnchors = []struct {
 }{
 	{"input", []string{"./internal/input"}},
 	{"engine", []string{"./internal/engine", "./internal/texsandbox"}},
-	{"reconcile", []string{"./internal/papersource"}},
+	// The reconciliation also runs the plugged areas (internal/pipeline/areas.go), which papersource reaches only
+	// through the registry: every area package is anchored, or a change to one would reuse a stale reconciliation.
+	{"reconcile", []string{"./internal/papersource", "./internal/area/..."}},
 	{"layout", []string{"./internal/layout"}},
 	{"synchronize", []string{"./internal/synchronize"}},
 	{"export", []string{"./internal/exportwriter", "./internal/bundle", "./internal/browser", "./internal/pdfua", "./internal/pdftag"}},
-	{"publish", []string{"./internal/split", "./internal/command", "./internal/fspath", "./internal/ojson", "./internal/rec"}},
+	{"publish", []string{"./internal/split", "./internal/command", "./internal/fspath", "./internal/ojson", "./internal/stagefail"}},
 }
 
 const (
@@ -117,7 +119,7 @@ func goList(module string, arguments []string) ([]string, error) {
 		return nil, fmt.Errorf("go list failed: %w\n%s", err, stderr.String())
 	}
 	lines := []string{}
-	for _, line := range strings.Split(string(output), "\n") {
+	for line := range strings.SplitSeq(string(output), "\n") {
 		if line != "" {
 			lines = append(lines, line)
 		}

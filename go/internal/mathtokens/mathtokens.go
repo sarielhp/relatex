@@ -205,14 +205,15 @@ func find(want string, tokens []Token, used []bool) (int, int, bool) {
 		if used[first] || !strings.HasPrefix(want, tokens[first].Glyph) {
 			continue
 		}
-		spelled, last := "", first
+		var spelled strings.Builder
+		var last int
 		for at := first; at < len(tokens) && !used[at]; at++ {
-			spelled += tokens[at].Glyph
+			spelled.WriteString(tokens[at].Glyph)
 			last = at
-			if spelled == want {
+			if spelled.String() == want {
 				return first, last, true
 			}
-			if !strings.HasPrefix(want, spelled) {
+			if !strings.HasPrefix(want, spelled.String()) {
 				break
 			}
 		}
@@ -224,15 +225,17 @@ func find(want string, tokens []Token, used []bool) (int, int, bool) {
 // the check the validator makes of a claimed match.
 func Spells(tokens []Token, start, stop int, cluster string) bool {
 	spelled, first, last := "", -1, -1
+	var spelledSb228 strings.Builder
 	for index, token := range tokens {
 		if token.Start >= start && token.Stop <= stop {
 			if first < 0 {
 				first = index
 			}
 			last = index
-			spelled += token.Glyph
+			spelledSb228.WriteString(token.Glyph)
 		}
 	}
+	spelled += spelledSb228.String()
 	return first >= 0 && tokens[first].Start == start && tokens[last].Stop == stop && spelled == Fold(cluster) && spelled != ""
 }
 

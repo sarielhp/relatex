@@ -5,11 +5,10 @@
 package mathintent
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Concept is a concept of the MathML 4 intent Core list.
@@ -84,17 +83,17 @@ func IntentName(words string) (string, bool) {
 }
 
 // MacrosOf reads document.json's math_macros and its author hints; a document without them has none.
-func MacrosOf(document rec.Map) Macros {
+func MacrosOf(document map[string]any) Macros {
 	macros := Macros{}
-	kept, _ := document["math_macros"].(rec.Map)
+	kept, _ := document["math_macros"].(map[string]any)
 	for name, value := range kept {
-		entry, _ := value.(rec.Map)
+		entry, _ := value.(map[string]any)
 		body, _ := entry["body"].(string)
 		parameters, _ := entry["parameters"].(int64)
-		_, paired := entry["paired"].(rec.Map)
+		_, paired := entry["paired"].(map[string]any)
 		macros[name] = Macro{Body: body, Parameters: int(parameters), Paired: paired}
 	}
-	speech, _ := document["math_speech"].(rec.Map)
+	speech, _ := document["math_speech"].(map[string]any)
 	for name, value := range speech {
 		if text, ok := value.(string); ok {
 			macros[speechEntry+name] = Macro{Body: text}
@@ -124,9 +123,7 @@ func (r Reading) Count(concept Concept) int { return r.Counts[concept] }
 func Read(tex string, macros Macros, speech ...Speech) Reading {
 	hints := macros.Speech()
 	for _, extra := range speech {
-		for key, name := range extra {
-			hints[key] = name
-		}
+		maps.Copy(hints, extra)
 	}
 	expanded := expand(tokenize(tex), macros, 0)
 	s := &scanner{tokens: expanded, counts: map[Concept]int{}, singleClean: true, doubleClean: true, ketClean: true}

@@ -1,6 +1,9 @@
 package pdffonts
 
-import "strings"
+import (
+	"maps"
+	"strings"
+)
 
 // The simple fonts' named encodings (ISO 32000-2, Annex D): code -> glyph name.
 
@@ -59,9 +62,10 @@ var namedEncodings = map[string]map[int]string{
 }
 
 // NamedEncoding is one of the named simple-font encodings by its PDF name (/WinAnsiEncoding), nil
-// for another name.
+// for another name. Each caller gets its own copy, so changing the returned map cannot corrupt
+// later readings.
 func NamedEncoding(name string) map[int]string {
-	return namedEncodings[name]
+	return maps.Clone(namedEncodings[name])
 }
 
 // withASCII is a new encoding with the printable ASCII names, quote and grave as given.

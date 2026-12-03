@@ -2,6 +2,7 @@ package pdffonts
 
 import (
 	"encoding/binary"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -29,9 +30,7 @@ func glyfProgram(upem uint16, glyphs []testGlyph, extra map[string][]byte) []byt
 	hhea := make([]byte, 36)
 	binary.BigEndian.PutUint16(hhea[34:], uint16(len(glyphs)))
 	tables := map[string][]byte{"head": head, "hhea": hhea, "hmtx": hmtx, "maxp": maxp(uint16(len(glyphs))), "loca": loca, "glyf": glyf}
-	for tag, data := range extra {
-		tables[tag] = data
-	}
+	maps.Copy(tables, extra)
 	return sfnt(tables)
 }
 
@@ -256,7 +255,7 @@ func TestInstalledCalibriIdentifiesItsOwnGlyphs(t *testing.T) {
 	if text, method, _ := original.identify(shape); text != "ti" || method != "ligature" {
 		t.Fatalf("ti glyph reads %q by %s", text, method)
 	}
-	shape, _ = original.outlines.shape(original.outlines.glyphs / 4)
+	shape, _ = original.outlines.shape(original.outlines.count() / 4)
 	if text, _, why := original.identify(shape); why != "" && !strings.Contains(why, "different") && !strings.Contains(why, "no character") {
 		t.Fatalf("glyph reads %q: %s", text, why)
 	}

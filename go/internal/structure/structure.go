@@ -3,111 +3,201 @@
 package structure
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 
+	"github.com/sarielhp/relatex/internal/areas"
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/stream"
+	"github.com/sarielhp/relatex/internal/records"
 )
 
 // asideLimit is the longest run of blocks owned elsewhere that still counts as an aside.
 const asideLimit = 8
 
+// ContextRecord is one typed context record from the collector stream.
+type ContextRecord struct {
+	Entity      int64
+	Parent      int64
+	Role        string
+	BoxEntity   int64
+	HasBox      bool
+	ValidEntity bool
+	ValidParent bool
+	EntityError error
+}
+
+// DiagnosticRecord is a float/caption/equation diagnostic from the collector stream.
+type DiagnosticRecord struct {
+	Code      string
+	Entity    int64
+	HasEntity bool
+	Float     int64
+}
+
+// BlockInput is one retained block placed into the ownership tree.
+type BlockInput struct {
+	ID     string
+	Entity int64
+	Type   string
+}
+
+// StreamInput holds the typed stream records needed to build a structure report.
+type StreamInput struct {
+	Protocol     string
+	ListsEnabled bool
+	Contexts     []ContextRecord
+	Diagnostics  []DiagnosticRecord
+	Frames       []records.Frame
+	Parts        []records.BlockPart
+}
+
+// ContentItem is one child of a structure node: either a block ID or a child structure ID.
+type ContentItem struct {
+	Block     string
+	Structure int64
+	IsBlock   bool
+}
+
+// Node is one node of the ownership tree.
+type Node struct {
+	ID           int64
+	Role         string
+	Content      []ContentItem
+	Continues    int64
+	HasContinues bool
+}
+
+// Result is the typed structure report.
+type Result struct {
+	Status            string
+	Nodes             []Node
+	DiscardedEntities []int64
+	Displaced         []string
+}
+
 type evidence struct {
-	records   []rec.Map
-	blocks    []rec.Map
-	contexts  *omap.Map[int64, rec.Map]
-	nodes     *omap.Map[int64, rec.Map]
+	in        StreamInput
+	blocks    []BlockInput
+	contexts  *omap.Map[int64, ContextRecord]
+	nodes     *omap.Map[int64, *Node]
 	depth     map[int64]int64
 	floats    map[int64]bool
 	members   map[int64]bool
-	displaced []any
+	tree      areas.Floats
+	displaced []string
 	closed    map[int64]bool
 	open      []int64
 }
 
-// Unavailable is the report of a stream without the structure protocol.
-func Unavailable() rec.Map {
-	return rec.Map{"status": "unavailable", "nodes": []any{}, "discarded_entities": []any{}}
+// UnavailableResult is the typed report of a stream without the structure protocol.
+func UnavailableResult() Result {
+	return Result{Status: "unavailable", Nodes: []Node{}, DiscardedEntities: []int64{}}
 }
 
-// Report is StructureEvidence.new(records, blocks).report.
-func Report(records []rec.Map, blocks []rec.Map) rec.Map {
-	if rec.Fetch(records[0], "protocol") != "0.6" {
-		return Unavailable()
+// ContextBoxesTyped maps each context entity with a box_entity to its box entity.
+func ContextBoxesTyped(contexts []ContextRecord) map[int64]int64 {
+	boxes := map[int64]int64{}
+	for _, ctx := range contexts {
+		if ctx.HasBox {
+			boxes[ctx.Entity] = ctx.BoxEntity
+		}
 	}
-	e := &evidence{records: records, blocks: blocks, contexts: omap.New[int64, rec.Map](), nodes: omap.New[int64, rec.Map](),
-		depth: map[int64]int64{0: 0}, closed: map[int64]bool{}}
-	e.contexts.Set(0, rec.Map{"role": "document", "parent": int64(0)})
-	e.inventory()
+	return boxes
+}
+
+// BuildReport builds the typed ownership tree over retained blocks.
+func BuildReport(in StreamInput, tree areas.Floats, blocks []BlockInput) (Result, error) {
+	tree = areas.OrNone(tree)
+	if in.Protocol != "0.6" {
+		return UnavailableResult(), nil
+	}
+	e := &evidence{
+		in: in, tree: tree, blocks: blocks,
+		contexts: omap.New[int64, ContextRecord](),
+		nodes:    omap.New[int64, *Node](),
+		depth:    map[int64]int64{0: 0},
+		closed:   map[int64]bool{},
+	}
+	e.contexts.Set(0, ContextRecord{Entity: 0, Parent: 0, Role: "document", ValidEntity: true, ValidParent: true})
+	if err := e.inventory(); err != nil {
+		return Result{}, err
+	}
 	e.ensureNode(0)
-	e.placeBlocks()
-	ids := make([]any, len(blocks))
-	seen := map[any]bool{}
-	unique := true
-	for index, block := range blocks {
-		ids[index] = rec.Fetch(block, "id")
-		unique = unique && !seen[ids[index]]
-		seen[ids[index]] = true
+	if err := e.placeBlocks(); err != nil {
+		return Result{}, err
 	}
-	if !unique || !slices.Equal(e.flatten(0), ids) {
-		rec.Fail("Duplicate or interleaved structural blocks")
+	e.linkContinuations()
+	if err := e.verifyOrder(); err != nil {
+		return Result{}, err
 	}
-	discarded := []any{}
+	discarded := []int64{}
 	for _, id := range e.contexts.Keys() {
-		context, _ := e.contexts.Get(id)
-		if rec.Fetch(context, "role") != "paragraph" && !e.nodes.Has(id) {
+		ctx, _ := e.contexts.Get(id)
+		if ctx.Role != "paragraph" && !e.nodes.Has(id) {
 			discarded = append(discarded, id)
 		}
 	}
-	nodes := []any{}
-	e.nodes.Each(func(_ int64, node rec.Map) { nodes = append(nodes, node) })
-	result := rec.Map{"status": "verified", "nodes": nodes, "discarded_entities": discarded}
-	if len(e.displaced) > 0 {
-		result["displaced"] = e.displaced
-	}
-	return result
+	nodes := make([]Node, 0, e.nodes.Len())
+	e.nodes.Each(func(_ int64, node *Node) { nodes = append(nodes, *node) })
+	return Result{Status: "verified", Nodes: nodes, DiscardedEntities: discarded, Displaced: e.displaced}, nil
 }
 
-func (e *evidence) context(entity int64) rec.Map {
-	context, ok := e.contexts.Get(entity)
+func (e *evidence) verifyOrder() error {
+	ids := make([]string, len(e.blocks))
+	seen := map[string]bool{}
+	for index, block := range e.blocks {
+		if seen[block.ID] {
+			return failError("Duplicate or interleaved structural blocks")
+		}
+		seen[block.ID] = true
+		ids[index] = block.ID
+	}
+	if !slices.Equal(e.flatten(0), ids) {
+		return failError("Duplicate or interleaved structural blocks")
+	}
+	return nil
+}
+
+func (e *evidence) context(entity int64) (ContextRecord, error) {
+	ctx, ok := e.contexts.Get(entity)
 	if !ok {
-		rec.Fail("key not found: %d", entity)
+		return ContextRecord{}, fmt.Errorf("key not found: %d", entity)
 	}
-	return context
+	return ctx, nil
 }
 
-func (e *evidence) parent(entity int64) int64 { return rec.FetchInt(e.context(entity), "parent") }
+func (e *evidence) parent(entity int64) int64 {
+	ctx, _ := e.contexts.Get(entity)
+	return ctx.Parent
+}
 
-// placeBlocks: each block joins its owner's node in reading order. A block printed where
-// its owner is not open joins the container open at that point instead, as a float does: an
-// aside (revtex's page-1 affiliation note inside section 1, a later section's rule) is a
-// block owned elsewhere that the reading leaves at once for the open container; a return to
-// an owner already left behind is placed the same way. Such blocks are reported as displaced.
-func (e *evidence) placeBlocks() {
-	e.displaced = []any{}
+// placeBlocks places each block into its owner's node in reading order, or into the open
+// container when floating or displaced.
+func (e *evidence) placeBlocks() error {
+	e.displaced = nil
 	container := int64(0)
 	targets := make([]int64, len(e.blocks))
 	floating := make([]bool, len(e.blocks))
 	for index, block := range e.blocks {
-		targets[index] = e.target(block)
-	}
-	// Floats join the open container wherever they are printed; they never end an aside.
-	for index, block := range e.blocks {
-		floating[index] = e.inFloat(rec.FetchInt(block, "entity"))
+		target, err := e.target(block)
+		if err != nil {
+			return err
+		}
+		targets[index] = target
+		floating[index] = e.inFloat(block.Entity)
 	}
 	for index, block := range e.blocks {
 		entity := targets[index]
-		var node rec.Map
+		var node *Node
 		switch {
 		case floating[index]:
-			// A list or theorem in a float's body keeps its own structure, printed with the float.
 			if member := e.floatMember(entity); member != 0 {
 				node = e.ensureMemberNode(entity, member, container)
 			}
 			entity = container
-		case e.isDisplaced(entity, container, following(targets, floating, index+1)):
-			e.displaced = append(e.displaced, rec.Fetch(block, "id"))
+		case e.isAside(block.Type, entity, container, following(targets, floating, index+1)):
+			e.displaced = append(e.displaced, block.ID)
 			entity = container
 		default:
 			e.closeOutside(entity)
@@ -116,12 +206,11 @@ func (e *evidence) placeBlocks() {
 		if node == nil {
 			node = e.ensureNode(entity)
 		}
-		node["content"] = append(node["content"].([]any), rec.Map{"block": rec.Fetch(block, "id")})
+		node.Content = append(node.Content, ContentItem{Block: block.ID, IsBlock: true})
 	}
+	return nil
 }
 
-// floatMember is the outermost context set in a float's body (float_member) that holds entity,
-// or 0.
 func (e *evidence) floatMember(entity int64) int64 {
 	member := int64(0)
 	for ; entity != 0; entity = e.parent(entity) {
@@ -132,9 +221,7 @@ func (e *evidence) floatMember(entity int64) int64 {
 	return member
 }
 
-// ensureMemberNode is ensureNode for a context inside a float member: the member itself joins
-// the container open where the float is printed, not its context's parent.
-func (e *evidence) ensureMemberNode(entity, member, container int64) rec.Map {
+func (e *evidence) ensureMemberNode(entity, member, container int64) *Node {
 	if node, ok := e.nodes.Get(entity); ok {
 		return node
 	}
@@ -142,29 +229,29 @@ func (e *evidence) ensureMemberNode(entity, member, container int64) rec.Map {
 	if entity != member {
 		parent = e.ensureMemberNode(e.parent(entity), member, container)
 	}
-	node := rec.Map{"id": entity, "role": rec.Fetch(e.context(entity), "role"), "content": []any{}}
+	ctx, _ := e.contexts.Get(entity)
+	node := &Node{ID: entity, Role: ctx.Role, Content: []ContentItem{}}
 	e.nodes.Set(entity, node)
-	parent["content"] = append(parent["content"].([]any), rec.Map{"structure": entity})
+	parent.Content = append(parent.Content, ContentItem{Structure: entity})
 	return node
 }
 
-// memberEntities are the lists and theorems set in a float's body (float_member).
 func (e *evidence) memberEntities() map[int64]bool {
 	if e.members != nil {
 		return e.members
 	}
 	e.members = map[int64]bool{}
-	for _, record := range e.records {
-		if rec.Fetch(record, "kind") == "diagnostic" && record["code"] == "float_member" {
-			if entity, ok := rec.Fetch(record, "entity").(int64); ok {
-				e.members[entity] = true
-			}
+	for _, ctx := range e.in.Contexts {
+		if !ctx.ValidEntity {
+			continue
+		}
+		if _, member := e.tree.MemberFloat(ctx.Entity); member {
+			e.members[ctx.Entity] = true
 		}
 	}
 	return e.members
 }
 
-// following is the owners of the blocks from start on, floats left out, at most asideLimit.
 func following(targets []int64, floating []bool, start int) []int64 {
 	result := []int64{}
 	for index := start; index < len(targets) && len(result) < asideLimit; index++ {
@@ -175,42 +262,57 @@ func following(targets []int64, floating []bool, start int) []int64 {
 	return result
 }
 
-func (e *evidence) target(block rec.Map) int64 {
-	entity := rec.FetchInt(block, "entity")
-	context, ok := e.contexts.Get(entity)
+func (e *evidence) target(block BlockInput) (int64, error) {
+	ctx, ok := e.contexts.Get(block.Entity)
 	if !ok {
-		rec.Fail("Unknown block context")
+		return 0, failError("Unknown block context")
 	}
-	// Text a list owns before its first item (a theorem head held until the list's first
-	// paragraph) reads in the list's parent, where it prints: before the items.
-	if slices.Contains([]any{"unordered_list", "ordered_list", "paragraph"}, rec.Fetch(context, "role")) {
-		return rec.FetchInt(context, "parent")
+	if ctx.Role == "unordered_list" || ctx.Role == "ordered_list" || ctx.Role == "paragraph" {
+		return ctx.Parent, nil
 	}
-	return entity
+	return block.Entity, nil
 }
 
-func (e *evidence) isDisplaced(entity, container int64, following []int64) bool {
+func (e *evidence) isAside(blockType string, entity, container int64, next []int64) bool {
+	if blockType != "section" {
+		return e.isDisplaced(entity, container, next)
+	}
+	first := e.frameFirst(entity)
+	return first != 0 && e.within(container, first) && e.isDisplaced(entity, first, next)
+}
+
+func (e *evidence) frameFirst(entity int64) int64 {
+	for _, frame := range e.in.Frames {
+		if frame.Type != "page" || frame.Entity != entity || frame.Page < 2 {
+			continue
+		}
+		for _, other := range e.in.Frames {
+			if other.Type == "page" && other.Frame == frame.Frame && other.Page == 1 {
+				return other.Entity
+			}
+		}
+	}
+	return 0
+}
+
+func (e *evidence) isDisplaced(entity, container int64, next []int64) bool {
 	if entity == container {
 		return false
 	}
-	// A node left behind stays closed even when the open container is an ancestor of it: a
-	// block of the document printed between two sections must not reopen the first.
 	if e.isClosed(entity) {
 		return true
 	}
 	if e.within(entity, container) {
 		return false
 	}
-	// An aside: within a few blocks owned elsewhere, the reading returns to the open container.
-	for index, owner := range following {
+	for index, owner := range next {
 		if owner == container || e.within(owner, container) {
-			return !slices.Contains(following[:index], container)
+			return !slices.Contains(next[:index], container)
 		}
 	}
 	return false
 }
 
-// closeOutside: leaving the open path for entity's closes every open node not on it.
 func (e *evidence) closeOutside(entity int64) {
 	path := e.path(entity)
 	if e.open == nil {
@@ -240,50 +342,50 @@ func (e *evidence) isClosed(entity int64) bool {
 	return slices.ContainsFunc(e.path(entity), func(node int64) bool { return e.closed[node] })
 }
 
-func (e *evidence) inventory() {
-	for _, record := range e.records {
-		if rec.Fetch(record, "kind") != "context" {
-			continue
+func (e *evidence) inventory() error {
+	for _, ctx := range e.in.Contexts {
+		if ctx.ValidEntity && e.contexts.Has(ctx.Entity) {
+			return failError("Duplicate structural entity")
 		}
-		id, parent := record["entity"], record["parent"]
-		if e.has(id) {
-			rec.Fail("Duplicate structural entity")
+		parent, ok := e.contexts.Get(ctx.Parent)
+		if !ctx.ValidParent || !ok || parent.Role == "paragraph" {
+			return failError("Invalid structural parent")
 		}
-		if !e.has(parent) || rec.Fetch(e.context(parent.(int64)), "role") == "paragraph" {
-			rec.Fail("Invalid structural parent")
+		if err := e.validateListContext(ctx.Role, parent.Role); err != nil {
+			return err
 		}
-		e.validateListContext(record, parent.(int64))
-		entity := rec.AsInt(id)
-		e.depth[entity] = e.depth[parent.(int64)] + 1
-		if e.depth[entity] > 64 {
-			rec.Fail("Structural depth limit")
+		if !ctx.ValidEntity {
+			return errors.New("expected an integer")
 		}
-		e.contexts.Set(entity, record)
+		e.depth[ctx.Entity] = e.depth[ctx.Parent] + 1
+		if e.depth[ctx.Entity] > 64 {
+			return failError("Structural depth limit")
+		}
+		e.contexts.Set(ctx.Entity, ctx)
 	}
+	return nil
 }
 
-func (e *evidence) has(value any) bool {
-	id, ok := value.(int64)
-	return ok && e.contexts.Has(id)
-}
-
-// floatEntities is the float environments, and the captions and display environments inside
-// them, observed by the float and equation hooks.
 func (e *evidence) floatEntities() map[int64]bool {
 	if e.floats != nil {
 		return e.floats
 	}
 	e.floats = map[int64]bool{}
-	for _, record := range e.records {
-		if rec.Fetch(record, "kind") != "diagnostic" {
+	for entity := range e.memberEntities() {
+		e.floats[entity] = true
+	}
+	for _, diag := range e.in.Diagnostics {
+		if !diag.HasEntity {
 			continue
 		}
-		number, _ := record["float"].(int64)
-		inside := record["code"] == "caption_context" || record["code"] == "equation_context"
-		if record["code"] == "float_context" || record["code"] == "float_member" || (inside && number > 0) {
-			if entity, ok := rec.Fetch(record, "entity").(int64); ok {
-				e.floats[entity] = true
-			}
+		display, _ := e.tree.DisplayFloat(diag.Entity)
+		switch diag.Code {
+		case "float_context":
+			e.floats[diag.Entity] = true
+		case "caption_context":
+			e.floats[diag.Entity] = e.floats[diag.Entity] || diag.Float > 0
+		case "equation_context":
+			e.floats[diag.Entity] = e.floats[diag.Entity] || display > 0
 		}
 	}
 	return e.floats
@@ -299,50 +401,68 @@ func (e *evidence) inFloat(entity int64) bool {
 	return false
 }
 
-func (e *evidence) ensureNode(entity int64) rec.Map {
+func (e *evidence) ensureNode(entity int64) *Node {
 	if node, ok := e.nodes.Get(entity); ok {
 		return node
 	}
-	context := e.context(entity)
-	var parent rec.Map
+	ctx, _ := e.context(entity)
+	var parent *Node
 	if entity != 0 {
-		parent = e.ensureNode(rec.FetchInt(context, "parent"))
+		parent = e.ensureNode(ctx.Parent)
 	}
-	node := rec.Map{"id": entity, "role": rec.Fetch(context, "role"), "content": []any{}}
+	node := &Node{ID: entity, Role: ctx.Role, Content: []ContentItem{}}
 	e.nodes.Set(entity, node)
 	if parent != nil {
-		parent["content"] = append(parent["content"].([]any), rec.Map{"structure": entity})
+		parent.Content = append(parent.Content, ContentItem{Structure: entity})
 	}
 	return node
 }
 
-func (e *evidence) validateListContext(record rec.Map, parent int64) {
-	role := rec.Fetch(record, "role")
-	if !slices.Contains([]any{"unordered_list", "ordered_list", "list_item"}, role) {
-		return
+func (e *evidence) validateListContext(role, parentRole string) error {
+	if role != "unordered_list" && role != "ordered_list" && role != "list_item" {
+		return nil
 	}
-	if !stream.Enabled(e.records[0], "lists-0.1") {
-		rec.Fail("List context without external list protocol")
+	if !e.in.ListsEnabled {
+		return failError("List context without external list protocol")
 	}
 	if role != "list_item" {
-		return
+		return nil
 	}
-	if slices.Contains([]any{"unordered_list", "ordered_list"}, rec.Fetch(e.context(parent), "role")) {
-		return
+	if parentRole == "unordered_list" || parentRole == "ordered_list" {
+		return nil
 	}
-	rec.Fail("List item without list parent")
+	return failError("List item without list parent")
 }
 
-func (e *evidence) flatten(entity int64) []any {
-	node, _ := e.nodes.Get(entity)
-	result := []any{}
-	for _, value := range rec.FetchList(node, "content") {
-		item := rec.AsMap(value)
-		if block, ok := item["block"]; ok {
-			result = append(result, block)
+func (e *evidence) linkContinuations() {
+	for _, part := range e.in.Parts {
+		if part.Type != "continued" {
 			continue
 		}
-		result = append(result, e.flatten(rec.FetchInt(item, "structure"))...)
+		node, ok := e.nodes.Get(part.Entity)
+		if !ok {
+			continue
+		}
+		if first, found := e.nodes.Get(part.Of); found && first.Role == node.Role {
+			node.Continues = part.Of
+			node.HasContinues = true
+		}
+	}
+}
+
+func (e *evidence) flatten(entity int64) []string {
+	node, _ := e.nodes.Get(entity)
+	result := []string{}
+	for _, item := range node.Content {
+		if item.IsBlock {
+			result = append(result, item.Block)
+			continue
+		}
+		result = append(result, e.flatten(item.Structure)...)
 	}
 	return result
 }
+
+type failError string
+
+func (e failError) Error() string { return string(e) }

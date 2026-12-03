@@ -23,9 +23,9 @@ func (t *tagger) bindLinks() {
 	for index, p := range t.file.pages() {
 		frame := t.file.frameOf(p)
 		for _, value := range t.file.array(p.dict["/Annots"]) {
-			ref, _ := value.(string)
-			annot := t.file.dict(ref)
-			if annot == nil || !isRef(ref) || annot["/Subtype"] != "/Link" {
+			ref := textOf(value)
+			annot := t.file.refDict(ref)
+			if annot == nil || !isRef(ref) || annot.text("/Subtype") != "/Link" {
 				continue
 			}
 			if element := t.bindLink(index+1, rectangles(annot, frame)); element != nil {
@@ -137,12 +137,12 @@ func (t *tagger) linkRun(number int, leaf string, held []int) []int {
 
 // rectangles are an annotation's rectangles in the layout's frame: its quads' boxes when it has
 // /QuadPoints (8 numbers each), else its rectangle.
-func rectangles(annot map[string]any, frame pageFrame) []bounds {
+func rectangles(annot pdfDict, frame pageFrame) []bounds {
 	var rects []bounds
-	quads, _ := annot["/QuadPoints"].([]any)
+	quads, _ := annot["/QuadPoints"].(pdfArray)
 	for at := 0; at+7 < len(quads); at += 8 {
 		box := emptyBounds
-		for corner := 0; corner < 4; corner++ {
+		for corner := range 4 {
 			box.add(frame.layout(numberOf(quads[at+2*corner]), numberOf(quads[at+2*corner+1])))
 		}
 		rects = append(rects, box)
@@ -155,8 +155,8 @@ func rectangles(annot map[string]any, frame pageFrame) []bounds {
 
 // rectBounds is a rectangle in the layout's frame, its corners in any order; emptyBounds when it
 // is no rectangle.
-func rectBounds(value any, frame pageFrame) bounds {
-	rect, _ := value.([]any)
+func rectBounds(value pdfValue, frame pageFrame) bounds {
+	rect, _ := value.(pdfArray)
 	if len(rect) != 4 {
 		return emptyBounds
 	}

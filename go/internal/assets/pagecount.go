@@ -9,50 +9,55 @@ import (
 	"time"
 
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
 var pagesLine = regexp.MustCompile(`\APages:\s+([1-9][0-9]*)\s*\z`)
 
+// ReadPageCount captures the physical page count and returns evidence and toolchain refusals.
+func ReadPageCount(pdf, output string) (_ map[string]any, err error) {
+	defer texsandbox.Recover(&err)
+	return CapturePageCount(pdf, output), nil
+}
+
 // CapturePageCount is PDFPageCount.new.capture(pdf, output:): the PDF's physical page count,
 // read by the recorded pdfinfo inside the TeX sandbox, with the proof of how.
-func CapturePageCount(pdf, output string) rec.Map {
+func CapturePageCount(pdf, output string) map[string]any {
 	if _, err := os.Lstat(output); err == nil {
-		rec.Fail("Page-count output must be new")
+		fail("Page-count output must be new")
 	}
 	mkdir(output)
 	input := filepath.Join(output, "input.pdf")
 	digest := command.FileDigest(pdf)
 	copyFile(pdf, input)
 	if command.FileDigest(input) != digest {
-		rec.Fail("PDF changed while counting pages")
+		fail("PDF changed while counting pages")
 	}
-	helper := texsandbox.HelperIdentity("pdfinfo", "-v")
-	if command.FileDigest(rec.FetchString(helper, "path")) != helper["sha256"] {
-		rec.Fail("PDF helper identity changed")
+	helper := decodeHelper(texsandbox.HelperIdentity("pdfinfo", "-v"))
+	if command.FileDigest(helper.path) != helper.sha256 {
+		fail("PDF helper identity changed")
 	}
 	log := filepath.Join(output, "pdfinfo.log")
 	engine := command.TeXLiveBin("lualatex")
 	environment := map[string]string{"PATH": command.ToolPath(engine), "TEXMFVAR": filepath.Join(output, "var"),
 		"TEXMFCACHE": filepath.Join(output, "cache")}
-	wrapped := texsandbox.Current(engine).Wrap([]string{rec.FetchString(helper, "path"), input}, output, output, environment)
-	stage := command.Run(wrapped, output, log, 30*time.Second, environment)
-	if !rec.Equal(stage["exit"], int64(0)) || stage["timeout"] == true {
-		rec.Fail("Independent PDF page counting failed")
+	wrapped := texsandbox.Current(engine).WrapHelper([]string{helper.path, input}, output, output, environment)
+	stage := decodeStage(command.Run(wrapped, output, log, 30*time.Second, environment))
+	if !stage.exited(0) || stage.timeout {
+		fail("Independent PDF page counting failed")
 	}
 	text, err := os.ReadFile(log)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	pages := parsePages(string(text))
 	if command.FileDigest(pdf) != digest {
-		rec.Fail("Original PDF changed during page counting")
+		fail("Original PDF changed during page counting")
 	}
-	if command.FileDigest(rec.FetchString(helper, "path")) != helper["sha256"] {
-		rec.Fail("PDF helper changed during counting")
+	if command.FileDigest(helper.path) != helper.sha256 {
+		fail("PDF helper changed during counting")
 	}
-	proof := rec.Map{"pdf_sha256": digest, "pages": pages, "helper": helper, "stage": stage}
+	proof := pageCountProofMap(digest, pages, helper, stage)
 	writeJSON(filepath.Join(output, "proof.json"), proof)
 	return proof
 }
@@ -66,31 +71,31 @@ func parsePages(text string) int64 {
 		}
 	}
 	if len(lines) != 1 {
-		rec.Fail("Missing or ambiguous physical PDF page count")
+		fail("Missing or ambiguous physical PDF page count")
 	}
 	match := pagesLine.FindStringSubmatch(lines[0])
 	if match == nil {
-		rec.Fail("Missing or ambiguous physical PDF page count")
+		fail("Missing or ambiguous physical PDF page count")
 	}
 	pages, err := strconv.ParseInt(match[1], 10, 64)
 	if err != nil || pages > 100_000 {
-		rec.Fail("Missing or ambiguous physical PDF page count")
+		fail("Missing or ambiguous physical PDF page count")
 	}
 	return pages
 }
 
 func mkdir(path string) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }
 
 func copyFile(from, to string) {
 	data, err := os.ReadFile(from)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if err := os.WriteFile(to, data, 0o644); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }

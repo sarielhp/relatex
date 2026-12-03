@@ -9,17 +9,32 @@ import (
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/nativetrace"
 	"github.com/sarielhp/relatex/internal/paintmodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
+
+// ObservedRule is a rule in the PDF paint inventory.
+type ObservedRule struct {
+	ID   string
+	Rect [4]float64
+	Safe bool
+}
+
+type otherAtom struct {
+	Rect [4]float64
+	Kind string
+}
 
 // inventory is PDFPaintInventory: scalar MuPDF paint atoms. A table chooses its own region
 // and checks every atom there; unrelated page graphics do not grant permission to ignore
 // table ink.
 type inventory struct {
 	page   int64
-	glyphs []rec.Map
-	rules  []rec.Map
-	other  []rec.Map
+	glyphs []paintmodel.ObservedGlyph
+	rules  []ObservedRule
+	other  []otherAtom
+	// inks is each admissible glyph and rule atom's fill as #rrggbb, "" for black (InkHex).
+	inks map[string]string
+	// canvas is the page's canvas fill (pageCanvas), left out of the paint, or nil.
+	canvas *node
 }
 
 type walkState struct {
@@ -30,22 +45,46 @@ type walkState struct {
 func newInventory(data []byte, page int64) (result *inventory) {
 	defer rescueArgument("Invalid PDF paint inventory: ")
 	if nativetrace.Declared(data) {
-		rec.Fail("PDF paint XML declarations forbidden")
+		fail("PDF paint XML declarations forbidden")
 	}
 	pages := parseTrace(data).Descendants("page")
-	if len(pages) != 1 || rec.ToI(pages[0].Attrs["number"]) != page {
-		rec.Fail("Unexpected PDF paint page")
+	if len(pages) != 1 || toInt(pages[0].Attrs["number"]) != page {
+		fail("Unexpected PDF paint page")
 	}
-	result = &inventory{page: page, glyphs: []rec.Map{}, rules: []rec.Map{}, other: []rec.Map{}}
+	result = &inventory{page: page, glyphs: []paintmodel.ObservedGlyph{}, rules: []ObservedRule{}, other: []otherAtom{}, inks: map[string]string{}}
+	result.canvas = pageCanvas(pages[0])
 	result.walk(pages[0], &walkState{})
 	return result
+}
+
+// pageCanvas is the page's canvas (decision 107, canvasReader): its first painting operation, a fill of the
+// whole page in one opaque colour (beamer's background canvas, slides/0016), or nil. It is the ground a table is
+// printed on, under every cell, not table paint: the inventory leaves it out.
+func pageCanvas(page *node) *node {
+	reader := &canvasReader{}
+	reader.visit("page", page.Attrs, nil)
+	for _, child := range page.Children {
+		if child.Name == "set_default_colorspaces" {
+			continue
+		}
+		reader.visit(child.Name, child.Attrs, []*node{page})
+		for _, command := range child.Children {
+			reader.visit(command.Name, command.Attrs, []*node{page, child})
+		}
+		reader.finish()
+		if reader.pages[reader.page] != "" {
+			return child
+		}
+		return nil
+	}
+	return nil
 }
 
 // value is a required attribute; a missing one is an invalid inventory.
 func value(element *node, name string) string {
 	text, ok := element.Attrs[name]
 	if !ok {
-		rec.RaiseArgument("%s lacks %s", element.Name, name)
+		raiseArgument("%s lacks %s", element.Name, name)
 	}
 	return text
 }
@@ -60,11 +99,13 @@ func (v *inventory) walk(element *node, state *walkState) {
 		if name == "pop_clip" {
 			state.clip--
 			if state.clip < 0 {
-				rec.Fail("Unbalanced PDF paint clip stack")
+				fail("Unbalanced PDF paint clip stack")
 			}
 			continue
 		}
-		v.visit(child, state)
+		if child != v.canvas {
+			v.visit(child, state)
+		}
 	}
 }
 
@@ -81,7 +122,7 @@ func (v *inventory) visit(child *node, state *walkState) {
 	case "fill_image", "fill_image_mask":
 		v.image(child)
 	case "fill_shade":
-		rec.Fail("Unbounded shading in table paint profile")
+		fail("Unbounded shading in table paint profile")
 	case "group":
 		safe := child.Attrs["alpha"] == "1" && child.Attrs["blendmode"] == "Normal" && child.Attrs["knockout"] == "0"
 		group := *state
@@ -106,18 +147,24 @@ func black(space string, color []float64) bool {
 		(space == "DeviceRGB" && floatsEqual(color, []float64{0, 0, 0}))
 }
 
-func (v *inventory) admissible(element *node, state *walkState) bool {
-	color := floats(element.Attrs["color"])
+// admissible reports whether an atom paints one opaque process ink outside clips and restricted
+// groups, and that ink as #rrggbb ("" for black). Which ink a table may be painted in is the
+// table's own (paintmodel.TableInk), checked where the atom binds. Black is black exactly, in
+// DeviceGray or DeviceRGB, as before any other ink was admitted.
+func (v *inventory) admissible(element *node, state *walkState) (bool, string) {
 	alpha, ok := element.Attrs["alpha"]
 	if !ok {
 		alpha = "1"
 	}
-	return black(element.Attrs["colorspace"], color) && alpha == "1" && state.clip == 0 && !state.restricted
+	space := element.Attrs["colorspace"]
+	ink, supported := InkHex(space, strings.Fields(element.Attrs["color"]))
+	supported = supported && (ink != "" || black(space, floats(element.Attrs["color"])))
+	return supported && alpha == "1" && state.clip == 0 && !state.restricted, ink
 }
 
 func (v *inventory) text(element *node, state *walkState) {
 	transform := matrix(element)
-	safe := v.admissible(element, state)
+	safe, ink := v.admissible(element, state)
 	for _, span := range element.Named("span") {
 		size := floats(value(span, "trm"))
 		finite := len(size) == 4
@@ -125,26 +172,33 @@ func (v *inventory) text(element *node, state *walkState) {
 			finite = finite && !math.IsInf(number, 0) && !math.IsNaN(number)
 		}
 		if !finite {
-			rec.Fail("Invalid PDF font matrix")
+			fail("Invalid PDF font matrix")
 		}
-		var previous rec.Map
+		hasPrevious := false
 		for _, glyph := range span.Named("g") {
 			unicode := value(glyph, "unicode")
 			if _, anchored := glyph.Attrs["glyph"]; !anchored {
-				if previous == nil {
-					rec.Fail("Unanchored PDF Unicode continuation")
+				if !hasPrevious {
+					fail("Unanchored PDF Unicode continuation")
 				}
-				previous["text"] = previous["text"].(string) + unicode
+				v.glyphs[len(v.glyphs)-1].Text += unicode
 				continue
 			}
 			x, y := rubyFloat(value(glyph, "x")), rubyFloat(value(glyph, "y"))
 			px, py := geometry.Point(transform, x, y)
 			scale := math.Hypot(size[0], size[1])
-			previous = rec.Map{"id": fmt.Sprintf("g%d", len(v.glyphs)), "text": unicode, "baseline": []any{px, py},
-				"width": rubyFloat(value(glyph, "adv")) * scale, "font": paintmodel.FontName(value(span, "font")),
-				"size": math.Hypot(size[2], size[3]),
-				"safe": safe && identityPrefix(transform) && size[1] == 0 && size[2] == 0}
-			v.glyphs = append(v.glyphs, previous)
+			id := fmt.Sprintf("g%d", len(v.glyphs))
+			v.glyphs = append(v.glyphs, paintmodel.ObservedGlyph{
+				ID:       id,
+				Text:     unicode,
+				Baseline: [2]float64{px, py},
+				Width:    rubyFloat(value(glyph, "adv")) * scale,
+				Font:     paintmodel.FontName(value(span, "font")),
+				Size:     math.Hypot(size[2], size[3]),
+				Safe:     safe && identityPrefix(transform) && size[1] == 0 && size[2] == 0,
+			})
+			v.inks[id] = ink
+			hasPrevious = true
 		}
 	}
 }
@@ -176,8 +230,10 @@ func (v *inventory) path(element *node, state *walkState) {
 		v.unknownPath(element, transform)
 		return
 	}
-	v.rules = append(v.rules, rec.Map{"id": fmt.Sprintf("r%d", len(v.rules)), "rect": geometry.Floats(rectangle),
-		"safe": v.admissible(element, state)})
+	safe, ink := v.admissible(element, state)
+	id := fmt.Sprintf("r%d", len(v.rules))
+	v.rules = append(v.rules, ObservedRule{ID: id, Rect: [4]float64{rectangle[0], rectangle[1], rectangle[2], rectangle[3]}, Safe: safe})
+	v.inks[id] = ink
 }
 
 func bounds(points []point) []float64 {
@@ -262,12 +318,13 @@ func (v *inventory) unknownPath(element *node, transform []float64) {
 		}
 	}
 	if len(points) == 0 {
-		rec.Fail("PDF paint path has no bounded geometry")
+		fail("PDF paint path has no bounded geometry")
 	}
-	v.other = append(v.other, rec.Map{"rect": geometry.Floats(bounds(points)), "kind": element.Name})
+	b := bounds(points)
+	v.other = append(v.other, otherAtom{Rect: [4]float64{b[0], b[1], b[2], b[3]}, Kind: element.Name})
 }
 
 func (v *inventory) image(element *node) {
 	box := geometry.TransformedBox(matrix(element), []float64{0, 0, 1, 1})
-	v.other = append(v.other, rec.Map{"rect": geometry.Floats(box), "kind": element.Name})
+	v.other = append(v.other, otherAtom{Rect: [4]float64{box[0], box[1], box[2], box[3]}, Kind: element.Name})
 }

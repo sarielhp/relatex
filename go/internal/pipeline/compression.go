@@ -9,11 +9,9 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/sarielhp/relatex/internal/artifacts"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // RestCompression: files at rest in the project cache (kept attempts and stage-cache
@@ -33,8 +31,8 @@ var restSkip = regexp.MustCompile(`(?i)\.(?:pdf|gz|zst|xz|zip|png|jpe?g|gif|webp
 // CompressAtRest is RestCompression.compress!: each root's large files compressed, the
 // originals removed once its manifest names them.
 func CompressAtRest(roots []string) {
-	if command.Executable("zstd") == "" {
-		os.Stderr.WriteString("zstd not found; the project cache stays uncompressed\n")
+	if command.Resolve("zstd") == "" {
+		_, _ = os.Stderr.WriteString("zstd not found; the project cache stays uncompressed\n")
 		return
 	}
 	plan := make([][]string, len(roots))
@@ -60,8 +58,8 @@ func ExpandAtRest(root string) {
 		return
 	}
 	stored := []string{}
-	for _, item := range rec.AsList(readPlain(manifest)) {
-		path := filepath.Join(root, artifacts.Relative(rec.AsString(item)))
+	for _, item := range asList(readPlain(manifest)) {
+		path := filepath.Join(root, fspath.Relative(asString(item)))
 		// An interrupted compression leaves both copies; the original wins.
 		if isFile(path) && isFile(path+restSuffix) {
 			removeFile(path + restSuffix)
@@ -92,7 +90,7 @@ func restCandidates(root string) []string {
 		return nil
 	})
 	if err != nil && !os.IsNotExist(err) {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	sort.Strings(result)
 	return result
@@ -103,8 +101,8 @@ func recordCompressed(root string, files []string) {
 	manifest := filepath.Join(root, restManifest)
 	listed := []string{}
 	if isFile(manifest) {
-		for _, item := range rec.AsList(readPlain(manifest)) {
-			listed = append(listed, rec.AsString(item))
+		for _, item := range asList(readPlain(manifest)) {
+			listed = append(listed, asString(item))
 		}
 	}
 	for _, path := range files {
@@ -122,10 +120,15 @@ func recordCompressed(root string, files []string) {
 	}
 }
 
+// zstd runs the zstd program found as every program is (RELATEX_ZSTD, the configuration's "tools", PATH).
 func zstd(arguments ...string) {
-	output, err := exec.Command("zstd", append([]string{"-q", "-f"}, arguments...)...).CombinedOutput()
+	program := command.Resolve("zstd")
+	if program == "" {
+		fail("zstd failed: zstd not found")
+	}
+	output, err := exec.Command(program, append([]string{"-q", "-f"}, arguments...)...).CombinedOutput()
 	if err != nil {
-		rec.Fail("zstd failed: %s", rec.Strip(string(output)))
+		fail("zstd failed: %s", stripText(string(output)))
 	}
 }
 
@@ -136,7 +139,7 @@ func isFile(path string) bool {
 
 func removeFile(path string) {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }
 
@@ -144,7 +147,7 @@ func removeFile(path string) {
 func readPlain(path string) any {
 	value, err := ojson.ReadFile(path)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return value
 }
@@ -152,6 +155,6 @@ func readPlain(path string) any {
 // writeOrdered is Relatex.write_json: objects in their order.
 func writeOrdered(path string, value any) {
 	if err := ojson.WriteFile(path, value); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }

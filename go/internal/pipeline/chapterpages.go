@@ -8,7 +8,6 @@ import (
 	"github.com/sarielhp/relatex/internal/glyphowner"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/papersource"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // readChapterPages are the pages the reconciled document's parts and chapters begin on, in
@@ -22,11 +21,11 @@ func (c *conversion) readChapterPages() []int64 {
 	}
 	recorded := c.readStageJSON("reconcile", papersource.ChapterPagesFile)
 	if recorded["schema_version"] != papersource.ChapterPagesVersion {
-		rec.Fail("Unsupported chapter pages schema")
+		fail("Unsupported chapter pages schema")
 	}
 	pages := []int64{}
-	for _, value := range rec.FetchList(recorded, "headings") {
-		pages = append(pages, rec.FetchInt(rec.AsMap(value), "page"))
+	for _, value := range fetchList(recorded, "headings") {
+		pages = append(pages, fetchInt(asMap(value), "page"))
 	}
 	slices.Sort(pages)
 	return slices.Compact(pages)
@@ -43,13 +42,13 @@ func (c *conversion) readPageList() []epub.PageMark {
 	}
 	recorded := c.readStageJSON("reconcile", papersource.PageListFile)
 	if recorded["schema_version"] != papersource.PageListVersion {
-		rec.Fail("Unsupported page list schema")
+		fail("Unsupported page list schema")
 	}
 	marks := []epub.PageMark{}
-	for _, value := range rec.FetchList(recorded, "pages") {
-		entry := rec.AsMap(value)
-		marks = append(marks, epub.PageMark{Page: rec.FetchInt(entry, "page"), Label: rec.FetchString(entry, "label"),
-			Node: rec.FetchString(entry, "node")})
+	for _, value := range fetchList(recorded, "pages") {
+		entry := asMap(value)
+		marks = append(marks, epub.PageMark{Page: fetchInt(entry, "page"), Label: fetchString(entry, "label"),
+			Node: fetchString(entry, "node")})
 	}
 	return marks
 }

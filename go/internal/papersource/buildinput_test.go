@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/legacyinput"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // latin1Source is a probe directory holding test/fixtures/compat/latin1.tex (a source in latin1, the
@@ -28,30 +27,29 @@ func latin1Source(t *testing.T) (*Source, []byte, []byte) {
 	if err := os.WriteFile(filepath.Join(directory, "input", "files", "paper.tex"), original, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s := &Source{directory: directory, main: "paper.tex", manifest: rec.Map{"input/files/paper.tex": digest(original)},
-		report: rec.Map{
-			"compatibility": []any{rec.Map{"shim": "inputenc", "cause": "inputenc is not designed for xetex or luatex"}},
-			"reencoded_inputs": []any{rec.Map{"path": "paper.tex", "encoding": "latin1",
-				"sha256": digest(original), "reencoded_sha256": digest(text)}},
-		}}
+	s := &Source{
+		directory: directory,
+		main:      "paper.tex",
+		manifest:  map[string]string{"input/files/paper.tex": digest(original)},
+		report: ProbeReport{
+			Compatibility: []CompatibilityEntry{{Shim: "inputenc", Cause: "inputenc is not designed for xetex or luatex"}},
+			ReencodedInputs: []ReencodedInput{{
+				Path: "paper.tex", Encoding: "latin1", SHA256: digest(original), ReencodedSHA: digest(text),
+			}},
+		},
+	}
 	return s, original, text
-}
-
-func sourceArtifactFailure(s *Source) (err error) {
-	defer rec.Recover(&err)
-	s.sourceArtifact(s.main)
-	return nil
 }
 
 // The input is the archive's file with the recorded re-encoding applied (decision 143): what the pass
 // stream's header names (RELATEX_INPUT, the working copy's digest) and what the checkers read.
 func TestTheInputIsTheArchiveFileReencodedAsRecorded(t *testing.T) {
 	s, original, text := latin1Source(t)
-	if got := s.sourceArtifact("paper.tex"); string(got) != string(text) {
+	if got, err := s.sourceArtifact("paper.tex"); err != nil || string(got) != string(text) {
 		t.Fatalf("source %q", got)
 	}
-	s.report = rec.Map{}
-	if got := s.sourceArtifact("paper.tex"); string(got) != string(original) {
+	s.report = ProbeReport{}
+	if got, err := s.sourceArtifact("paper.tex"); err != nil || string(got) != string(original) {
 		t.Fatal("without a record the archive's bytes are the input")
 	}
 }
@@ -59,16 +57,16 @@ func TestTheInputIsTheArchiveFileReencodedAsRecorded(t *testing.T) {
 // A record the archive's bytes do not bear, or one without the inputenc shim, is refused: the identity
 // check stays as strong as before.
 func TestAReencodingRecordMustMatchTheArchive(t *testing.T) {
-	tamper := map[string]func(entry, report rec.Map){
-		"archive digest": func(entry, _ rec.Map) { entry["sha256"] = digest([]byte("x")) },
-		"result digest":  func(entry, _ rec.Map) { entry["reencoded_sha256"] = digest([]byte("x")) },
-		"encoding":       func(entry, _ rec.Map) { entry["encoding"] = "latin2" },
-		"no shim":        func(_, report rec.Map) { delete(report, "compatibility") },
+	tamper := map[string]func(r *ProbeReport){
+		"archive digest": func(r *ProbeReport) { r.ReencodedInputs[0].SHA256 = digest([]byte("x")) },
+		"result digest":  func(r *ProbeReport) { r.ReencodedInputs[0].ReencodedSHA = digest([]byte("x")) },
+		"encoding":       func(r *ProbeReport) { r.ReencodedInputs[0].Encoding = "latin2" },
+		"no shim":        func(r *ProbeReport) { r.Compatibility = nil },
 	}
 	for name, change := range tamper {
 		s, _, _ := latin1Source(t)
-		change(rec.AsMap(s.report["reencoded_inputs"].([]any)[0]), s.report)
-		if err := sourceArtifactFailure(s); err == nil || err.Error() != "Re-encoded input record mismatch" {
+		change(&s.report)
+		if _, err := s.sourceArtifact(s.main); err == nil || err.Error() != "Re-encoded input record mismatch" {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

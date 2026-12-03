@@ -21,6 +21,25 @@
     \noexpand\directlua{ltd.equation_begin('\ltd@env');ltd.external_equations.begin('\ltd@env')}}}%
   \expanded{\noexpand\AddToHook{env/\ltd@env/after}{%
     \noexpand\directlua{ltd.external_equations.finish();ltd.equation_end()}}}}
+% A display environment started by its macro, not by \begin (\newenvironment{narrowmultline}{\csname equation\endcsname}
+% {\csname endequation\endcsname}, books/0007's wrapper), runs no env/.../begin hook: the display opens no context, and a
+% \label in it names the equation before (eq:suc-injective printed (2.13.3), its label on (2.13.2)'s display). The
+% macros call the same collector functions, unless \begin did: \@currenvir is then the environment's own name, or its
+% starred one (\begin{multline*} runs \multline inside it). Only the displays a wrapper is known to start by macro:
+% equation and multline (the hooks on amsmath's alignat stop the run, so align, alignat, gather and eqnarray keep their
+% \begin hooks alone).
+\def\ltd@directbegin#1#2{%
+  \def\ltd@tempa{#1}\def\ltd@tempb{#1*}%
+  \ifx\@currenvir\ltd@tempa\else\ifx\@currenvir\ltd@tempb\else\directlua{ltd.equation_begin('#1');#2}\fi\fi}
+\def\ltd@directend#1#2{%
+  \def\ltd@tempa{#1}\def\ltd@tempb{#1*}%
+  \ifx\@currenvir\ltd@tempa\else\ifx\@currenvir\ltd@tempb\else\directlua{#2;ltd.equation_end()}\fi\fi}
+\@for\ltd@env:=equation,equation*\do{%
+  \expanded{\noexpand\AddToHook{cmd/\ltd@env/before}{\noexpand\ltd@directbegin{\ltd@env}{}}}%
+  \expanded{\noexpand\AddToHook{cmd/end\ltd@env/after}{\noexpand\ltd@directend{\ltd@env}{}}}}
+\@for\ltd@env:=multline,multline*\do{%
+  \expanded{\noexpand\AddToHook{cmd/\ltd@env/before}{\noexpand\ltd@directbegin{\ltd@env}{ltd.external_equations.begin('\ltd@env')}}}%
+  \expanded{\noexpand\AddToHook{cmd/end\ltd@env/after}{\noexpand\ltd@directend{\ltd@env}{ltd.external_equations.finish()}}}}
 \ExplSyntaxOn
 % amsthm's \@thm takes #1#2#3. cleveref replaces it with an argument-free dispatcher and
 % keeps the original as \cref@thmnoarg; a #2 hook on the dispatcher would stop the paper.

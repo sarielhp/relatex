@@ -16,7 +16,6 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/figscan"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // What a draft rested on (decision 123 point 5): the figure's embedded Ipe source, a trace of its
@@ -74,7 +73,7 @@ func geometryOf(scanned *figscan.Figure) Geometry {
 // the text OCR reads in a PNG or JPEG figure (decision 123, amendment 4); any other figure, or a
 // raster one without tesseract, has none (nil, nil). Its tools work in directories made under temp,
 // the run's own temporary directory (never the system's default).
-func ScanFigure(document rec.Map, figure *figdesc.Figure, temp string) (*figscan.Figure, error) {
+func ScanFigure(document map[string]any, figure *figdesc.Figure, temp string) (*figscan.Figure, error) {
 	data, mime := figure.Image(document)
 	var scanned *figscan.Figure
 	var err error
@@ -121,7 +120,7 @@ func scanPDFPicture(data []byte, figure *figdesc.Figure, temp string) *figscan.F
 	if err != nil {
 		return nil
 	}
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	path, target := filepath.Join(directory, "figure.pdf"), filepath.Join(directory, "figure")
 	if os.WriteFile(path, data, 0o600) != nil || exec.Command(tool, rasterArgs(figure, path, target)...).Run() != nil {
 		return nil
@@ -134,7 +133,7 @@ func scanPDFPicture(data []byte, figure *figdesc.Figure, temp string) *figscan.F
 	if err != nil || read == nil {
 		return nil
 	}
-	read.Detail += ", in the PDF's one image rendered at " + rasterDPI + " dpi"
+	read.Detail += ", in the PDF's one image rendered for the describer"
 	return read
 }
 
@@ -154,17 +153,21 @@ func scanBox(data []byte, page int, figure *figdesc.Figure, temp string) *figsca
 
 // pageBox is the named box of a page as pdfinfo reports it (the crop box when unnamed).
 func pageBox(data []byte, page int, name, temp string) (figscan.Box, bool) {
-	tool := command.Resolve("pdfinfo")
-	if tool == "" {
-		return figscan.Box{}, false
-	}
 	directory, err := os.MkdirTemp(temp, "box-")
 	if err != nil {
 		return figscan.Box{}, false
 	}
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	path := filepath.Join(directory, "figure.pdf")
 	if os.WriteFile(path, data, 0o600) != nil {
+		return figscan.Box{}, false
+	}
+	return filePageBox(path, page, name)
+}
+
+func filePageBox(path string, page int, name string) (figscan.Box, bool) {
+	tool := command.Resolve("pdfinfo")
+	if tool == "" {
 		return figscan.Box{}, false
 	}
 	number := strconv.Itoa(page)
@@ -207,7 +210,7 @@ func parsePageBox(output []byte, label string) (figscan.Box, bool) {
 }
 
 // geometry is the figure's geometry, scanned once per identity and scanner version in a run.
-func (d *Drafter) geometry(document rec.Map, figure *figdesc.Figure) Geometry {
+func (d *Drafter) geometry(document map[string]any, figure *figdesc.Figure) Geometry {
 	key := figure.Identity() + "|" + figscan.Version + "|" + strconv.Itoa(figure.Turns)
 	if found, ok := d.scans[key]; ok {
 		return found

@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
@@ -54,7 +55,9 @@ func AddPlaces(directory string, paper *Paper) {
 // staticGraphic is an \includegraphics the source names literally: its file, its key and the name
 // without commands ("" when a command builds it, as in \File{figs/a}, which only TeX resolves).
 type staticGraphic struct {
-	file, key, plain string
+	file          *File
+	key, plain    string
+	line, endLine int
 }
 
 var command = regexp.MustCompile(`\\[A-Za-z@]+\*?\s*`)
@@ -70,12 +73,12 @@ func staticGraphics(files []*File) []staticGraphic {
 	for _, file := range files {
 		for _, match := range graphic.FindAllStringIndex(file.Text, -1) {
 			_, after, _ := argument(file.Text, match[1], '[', ']')
-			name, _, ok := argument(file.Text, after, '{', '}')
+			name, end, ok := argument(file.Text, after, '{', '}')
 			if !ok || strings.Contains(name, "#") {
 				continue
 			}
 			name = strings.TrimSpace(name)
-			entry := staticGraphic{file: file.Path, key: figures.SourceName(cleanName(name))}
+			entry := staticGraphic{file: file, line: file.Line(match[0]), endLine: file.Line(end - 1), key: figures.SourceName(cleanName(name))}
 			if !strings.Contains(name, `\`) {
 				entry.plain = name
 			}
@@ -87,23 +90,139 @@ func staticGraphics(files []*File) []staticGraphic {
 
 // covered: the source's own \includegraphics of this file is already linted, either in the file
 // the conversion recorded or, named plainly, wherever it is (a macro's definition, the qed sign).
-func covered(graphics []staticGraphic, source, file string) bool {
+func (p Paper) covered(graphics []staticGraphic, figure IncludedFigure, place figdesc.Place) bool {
+	source := figure.Source
 	key := figures.SourceName(source)
 	for _, graphic := range graphics {
+		if convertedEPS(graphic.plain, source) {
+			if graphic.file.Path == place.File && graphic.line <= place.Line && place.Line <= graphic.endLine && figure.Key != "" &&
+				p.epsKeys[graphicPlace{graphic.file.Path, graphic.line, graphic.plain}] == figure.Key {
+				return true
+			}
+			continue
+		}
 		if graphic.key != key {
 			continue
 		}
-		if graphic.file == file || graphic.plain != "" && sameFile(graphic.plain, source) {
+		if graphic.file.Path == place.File || graphic.plain != "" && sameFile(graphic.plain, source) {
 			return true
 		}
 	}
 	return false
 }
 
+// convertedEPS matches the converted name TeX recorded, including a graphics search directory.
+func convertedEPS(name, source string) bool {
+	ext := path.Ext(name)
+	if !strings.EqualFold(ext, ".eps") {
+		return false
+	}
+	converted := path.Clean(strings.TrimSuffix(name, ext) + "-eps-converted-to.pdf")
+	return path.Clean(source) == converted || strings.HasSuffix(source, "/"+converted)
+}
+
+type graphicPlace struct {
+	file string
+	line int
+	name string
+}
+
+var epsArgument = regexp.MustCompile(`(?i)\{\s*([^{}\\\n]+?\.eps)\s*\}`)
+
+// convertedKeys binds a literal call to a unique exported inclusion at its location.
+func (p Paper) convertedKeys(graphics []staticGraphic, current bool) map[graphicPlace]string {
+	keys := map[graphicPlace]string{}
+	if len(p.Included) == 0 {
+		return keys
+	}
+	searchUnverified := !current && (p.TypedSourceMap != nil || p.SourceMap["source_files"] != nil ||
+		slices.ContainsFunc(p.Files, func(f *File) bool { return strings.Contains(f.Text, `\graphicspath`) }))
+	for _, graphic := range graphics {
+		if !strings.EqualFold(path.Ext(graphic.plain), ".eps") {
+			continue
+		}
+		place := graphicPlace{graphic.file.Path, graphic.line, graphic.plain}
+		end := len(graphic.file.Text)
+		if graphic.endLine < len(graphic.file.lines) {
+			end = graphic.file.lines[graphic.endLine]
+		}
+		text := graphic.file.Text[graphic.file.lines[graphic.line-1]:end]
+		keys[place] = p.convertedKey(graphic, text, searchUnverified)
+	}
+	return keys
+}
+
+func (p Paper) convertedKey(call staticGraphic, line string, searchUnverified bool) string {
+	var key string
+	for _, figure := range p.Included {
+		if !convertedEPS(call.plain, figure.Source) || !slices.ContainsFunc(figure.Places, func(at figdesc.Place) bool {
+			return call.file.Path == at.File && call.line <= at.Line && at.Line <= call.endLine
+		}) {
+			continue
+		}
+		direct := path.Clean(strings.TrimSuffix(call.plain, path.Ext(call.plain)) + "-eps-converted-to.pdf")
+		if searchUnverified && direct != path.Clean(figure.Source) || !uniqueEPSArgument(line, call.plain, figure.Source) {
+			continue
+		}
+		if key != "" && key != figure.Key {
+			return ""
+		}
+		key = figure.Key
+	}
+	return key
+}
+
+// On a shared line the most specific spelling identifies the inclusion. Equal
+// spellings cannot distinguish two calls, including a literal and a macro.
+func uniqueEPSArgument(line, name, source string) bool {
+	best, count := "", 0
+	for _, match := range epsArgument.FindAllStringSubmatch(line, -1) {
+		arg := path.Clean(strings.TrimSpace(match[1]))
+		if !convertedEPS(arg, source) || len(arg) < len(best) {
+			continue
+		}
+		if len(arg) > len(best) {
+			best, count = arg, 0
+		}
+		count++
+	}
+	return count == 1 && best == path.Clean(name)
+}
+
+func (p Paper) graphicKey(name, file string, line int) string {
+	if key := p.epsKeys[graphicPlace{file, line, name}]; key != "" {
+		return key
+	}
+	return figures.SourceName(cleanName(name))
+}
+
 // sameFile: name (as \includegraphics writes it, maybe without its extension) is source.
 func sameFile(name, source string) bool {
 	name = path.Clean(strings.TrimPrefix(name, "./"))
 	return name == source || name == strings.TrimSuffix(source, path.Ext(source))
+}
+
+// recordedSource resolves a literal filename through TeX's inclusion at this call. Two
+// search directories can contain the same filename, even under the same sidecar key.
+func (p Paper) recordedSource(item Item, endLine int) string {
+	name := "/" + path.Clean(item.Target)
+	var found string
+	for _, figure := range p.Included {
+		if figure.Key != item.Key || !strings.HasSuffix("/"+figure.Source, name) &&
+			!strings.HasSuffix("/"+strings.TrimSuffix(figure.Source, path.Ext(figure.Source)), name) {
+			continue
+		}
+		if !slices.ContainsFunc(figure.Places, func(at figdesc.Place) bool {
+			return at.File == item.File && item.Line <= at.Line && at.Line <= endLine
+		}) {
+			continue
+		}
+		if found != "" && found != figure.Source {
+			return ""
+		}
+		found = figure.Source
+	}
+	return found
 }
 
 // includedItems: every place of the last conversion's included figures that has no description
@@ -116,9 +235,11 @@ func includedItems(paper Paper, graphics []staticGraphic, commands *regexp.Regex
 	}
 	done := map[string]bool{}
 	for _, figure := range paper.Included {
+		entry := paper.Sidecar.Entries[figure.Key]
+		draft := entry != nil && entry.Provenance == figdesc.Model
 		for _, place := range figure.Places {
 			file := files[place.File]
-			if place.Described || file == nil || covered(graphics, figure.Source, place.File) {
+			if file == nil || describedPlace(place, draft) || paper.covered(graphics, figure, place) {
 				continue
 			}
 			item := locate(file, place.Line, figure, commands)
@@ -129,6 +250,15 @@ func includedItems(paper Paper, graphics []staticGraphic, commands *regexp.Regex
 		}
 	}
 	return items
+}
+
+// A source-provided description survives a pending sidecar draft. A model
+// description on the exported span must be checked against the current entry.
+func describedPlace(place figdesc.Place, draft bool) bool {
+	if !place.Described || place.Provenance == figdesc.Model {
+		return false
+	}
+	return !draft || place.Provenance == figdesc.Source || place.Provenance == figdesc.SourceMacro || place.Provenance == figdesc.Inferred
 }
 
 // includedFound is the item of a figure place, unless the sidecar describes it since the conversion.

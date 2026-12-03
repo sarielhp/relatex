@@ -7,6 +7,8 @@
 package fspath
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -48,6 +50,43 @@ func Equal(left, right string) bool { return native.equal(left, right) }
 func Below(relative string) bool {
 	relative = filepath.ToSlash(relative)
 	return relative != ".." && !strings.HasPrefix(relative, "../")
+}
+
+// Relative returns a slash-separated logical artifact name, panicking if it contains
+// an empty, dot or parent component, a backslash or an ASCII control byte below space.
+func Relative(name string) string {
+	if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") || control(name) {
+		fail("Unsafe logical artifact name")
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if part == "" || part == "." || part == ".." {
+			fail("Unsafe logical artifact name")
+		}
+	}
+	return name
+}
+
+func fail(message string) { panic(errors.New(message)) }
+
+func control(name string) bool {
+	for index := range len(name) {
+		if name[index] < 0x20 {
+			return true
+		}
+	}
+	return false
+}
+
+// ExpandPath cleans path, joining a relative path to base. An empty base uses the
+// working directory when it is available.
+func ExpandPath(path, base string) string {
+	if !filepath.IsAbs(path) {
+		if base == "" {
+			base, _ = os.Getwd() // Preserve the relative path if the working directory is unavailable.
+		}
+		path = filepath.Join(base, path)
+	}
+	return filepath.Clean(path)
 }
 
 func (s style) normal(path string) string {
@@ -106,4 +145,13 @@ func (s style) slash(path string) string {
 		return strings.ReplaceAll(path, `\`, "/")
 	}
 	return path
+}
+
+// Extname is Ruby's File.extname: a leading dot alone is no extension.
+func Extname(path string) string {
+	base := strings.TrimLeft(filepath.Base(path), ".")
+	if index := strings.LastIndexByte(base, '.'); index > 0 && index < len(base)-1 {
+		return base[index:]
+	}
+	return ""
 }

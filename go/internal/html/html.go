@@ -6,22 +6,18 @@ package html
 
 import (
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/contrast"
-	"github.com/sarielhp/relatex/internal/extlinks"
 	"github.com/sarielhp/relatex/internal/figures"
-	"github.com/sarielhp/relatex/internal/fontmodel"
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/inline"
 	"github.com/sarielhp/relatex/internal/mathexport"
 	"github.com/sarielhp/relatex/internal/mathintent"
 	"github.com/sarielhp/relatex/internal/paintmodel"
 	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/rubynum"
+	"github.com/sarielhp/relatex/internal/roles"
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/stylemodel"
 )
 
@@ -36,11 +32,12 @@ body { max-width: 110ch; margin: 1rem auto; padding: 0 1rem 2rem; line-height: 1
 nav { font-family: system-ui, sans-serif; border-top: 1px solid var(--rule); margin-top: 2.5rem; padding-top: 1rem; }
 nav h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
 nav ol { list-style: none; margin: 0; padding: 0; }
-nav ol ol { padding-left: 1.5rem; }
+nav ol :is(ol) { padding-left: 1.5rem; }
 nav li { margin: .25rem 0; }
 a { color: var(--link); text-underline-offset: .2em; }
 h2, h3, h4, h5, h6 { font-size: 1.5em; line-height: 1.3; margin: 2rem 0 .83em; }
 h1.title { font-size: 1em; font-weight: normal; margin: 1rem 0; white-space: pre-wrap; }
+.title-line:not([data-align]) { text-align: center; }
 th { font-weight: inherit; }
 .skip-link { position: absolute; left: .5rem; top: -10rem; z-index: 4; font: .9rem system-ui, sans-serif; color: var(--link); background: var(--card); border: 1px solid var(--rule); border-radius: .3rem; padding: .4rem .8rem; }
 .skip-link:focus { top: .5rem; }
@@ -48,8 +45,9 @@ p { margin: 1rem 0; white-space: pre-wrap; }
 p[data-toc-entry] { margin: .3rem 0; }
 .theorem, .proof { margin: 1.25rem 0; padding: .6rem 1rem; border-left: .4rem solid var(--theorem); background: var(--theorem-bg); border-radius: 0 .3rem .3rem 0; }
 .proof { border-left-color: var(--proof); background: var(--proof-bg); }
-.theorem > :first-child, .proof > :first-child { margin-top: 0; }
-.theorem > :last-child, .proof > :last-child { margin-bottom: 0; }
+.theorem > :first-child, .proof > :first-child, .framed > :first-child { margin-top: 0; }
+.theorem > :last-child, .proof > :last-child, .framed > :last-child { margin-bottom: 0; }
+.framed { margin: 1.25rem 0; padding: .6rem 1rem; border: 1px solid var(--rule); border-radius: .3rem; }
 .proof [data-name="qed_open_square"], .proof [data-name="qed"] { float: right; margin-left: 1rem; font-size: 1.15em; }
 [data-align="center"] { text-align: center; }
 [data-align="right"] { text-align: right; }
@@ -83,14 +81,12 @@ a[data-kind="note_reference"] { vertical-align: .4rem; line-height: 0; }
 .preview-card[hidden] { display: none; }
 .preview-card > :first-child { margin-top: 0; }
 .preview-card > :last-child { margin-bottom: 0; }
-.theme-toggle { position: fixed; top: .5rem; right: .5rem; z-index: 3; font: .8rem system-ui, sans-serif; color: var(--muted); background: var(--card); border: 1px solid var(--rule); border-radius: 1rem; padding: .2rem .7rem; cursor: pointer; }
+.theme-toggle { display: block; margin: .5rem 0 .5rem auto; min-height: 24px; max-width: 100%; font: .8rem system-ui, sans-serif; color: var(--muted); background: var(--card); border: 1px solid var(--rule); border-radius: 1rem; padding: .2rem .7rem; cursor: pointer; }
 @media (max-width: 600px) { body { margin-top: .5rem; padding: 0 .75rem 2rem; } }
 ` + codeCSS + visualStyle
 
 // textPaintColor is PDFTextPaint::COLOR.
 const textPaintColor = "rgb(0, 0, 0)"
-
-var structures = []string{"document", "section", "theorem", "proof"}
 
 var floatTypes = []string{"figure_float", "table_float", "float_caption"}
 
@@ -99,13 +95,17 @@ var textDecorationLines = map[string]string{"underline": "underline", "strike": 
 
 // Paper renders one paper document (PaperHTML).
 type Paper struct {
-	document    rec.Map
-	nodes       rec.Map
-	descriptors []rec.Map
+	doc         *paperdoc.Document
+	raw         map[string]any
+	rawNodes    map[string]any
+	descriptors []map[string]any
 	described   bool
+	spanLinks   map[*paperdoc.Span][]map[string]any
+	keyLinks    map[string][]map[string]any // the same links by their span's external link key
 	figures     map[string]string
-	base        int64 // the body text size in scaled points; text runs are sized relative to it
-	absolute    bool  // inside the pixel-exact table projection, where runs keep their TeX pixel size
+	base        int64  // the body text size in scaled points; text runs are sized relative to it
+	root        string // the repository root: where the accent font's license and file are read
+	absolute    bool   // inside the pixel-exact table projection, where runs keep their TeX pixel size
 	// inlineCaptions are the captions written as div because they sit between their float's blocks.
 	inlineCaptions map[string]bool
 	// tableNames are the captions that name the tables their float holds, by table_grid id
@@ -113,16 +113,20 @@ type Paper struct {
 	tableNames map[string]string
 	// caption is the first caption of the float whose children are being written: an undescribed
 	// image's alt is its label, which the image names with aria-describedby.
-	caption rec.Map
+	caption *paperdoc.Node
 	// declaredInks are the inks the page declares as custom properties (inkColor), computed once.
 	declaredInks map[string]bool
-	// hiddenInks are the inks the author hid (contrast.Hidden), computed once; fill is the
-	// author's fill behind the span being written (contrast.Behind), "" on the page.
+	// hiddenInks are the inks the author hid (contrast.HiddenOf), computed once; fill is the
+	// author's fill behind the span being written (contrast.BehindSpans), "" on the page.
 	hiddenInks map[string]bool
 	fill       string
-	// cellFill is the colortbl fill of the table cell being written (contrast.CellFill), or of the
+	// cellFill is the colortbl fill of the table cell being written (contrast.CellFillOf), or of the
 	// cell around its table; "" outside filled cells.
 	cellFill string
+	// repeatCopy is set while a rich table row a later page sets again (a longtable head or foot,
+	// a display row's occurrence past the first) is written: its formulas carry no ids, so each
+	// anchor is on the page once, at the row's first print.
+	repeatCopy bool
 	// backdrops are the fills the PDF paints behind faint text (contrast.Backdrops, decision 113),
 	// read once.
 	backdrops *contrast.Backdrops
@@ -131,10 +135,10 @@ type Paper struct {
 	// longDescriptions are the disclosures of the described images written since the block being
 	// rendered began; the block's markup is followed by them (decision 110).
 	longDescriptions []string
-	// headingDepths are the sections around each heading, and title the title's paragraph
+	// headingDepths are the sections around each heading, and title the title's paragraphs
 	// (decision 088), both read once.
 	headingDepths map[string]int
-	title         *string
+	title         []string
 	// tocEntries are the paragraphs of a printed contents list (tocentries.go), read once.
 	tocEntries map[string]bool
 	// frameCuts are the rule spans of a rule frame's paragraphs that its border replaces (ruleframe.go).
@@ -159,17 +163,80 @@ type Paper struct {
 }
 
 // New is PaperHTML.new(document): the document is validated.
-func New(document rec.Map) *Paper {
-	paperdoc.Validate(document)
-	figures, _ := figures.Plan(document)
-	return &Paper{document: document, nodes: rec.FetchMap(document, "nodes"), figures: figures, base: stylemodel.BaseSize(document),
-		macros: mathintent.MacrosOf(document)}
+func New(root string, document map[string]any) *Paper {
+	return newPaper(root, paperdoc.FromMap(document), document)
 }
 
-// Render is PaperHTML.new(document).render.
-func Render(document rec.Map) string { return New(document).Render() }
+// NewDocument is New on a typed paper document.
+func NewDocument(root string, doc *paperdoc.Document) *Paper {
+	return newPaper(root, doc, doc.Map())
+}
 
-func (p *Paper) node(id any) rec.Map { return rec.Node(p.nodes, id) }
+func newPaper(root string, doc *paperdoc.Document, raw map[string]any) *Paper {
+	paperdoc.Validate(raw, root)
+	planned, _ := figures.Plan(root, raw)
+	return &Paper{root: root, doc: doc, raw: raw, rawNodes: fetchMap(raw, "nodes"), figures: planned, base: stylemodel.BaseSize(raw),
+		macros: mathintent.MacrosOf(raw)}
+}
+
+// Render is PaperHTML.new(document).render. root is the repository root, where the accent font is read.
+func Render(document map[string]any, root string) string {
+	return New(root, document).Render()
+}
+
+// RenderDocument is Render on a typed paper document.
+func RenderDocument(doc *paperdoc.Document, root string) string {
+	return NewDocument(root, doc).Render()
+}
+
+// WriteImageFiles is WriteImageFilesDocument on a raw document map.
+func WriteImageFiles(root string, document map[string]any, directory string) {
+	writeImageFilesMap(root, document, directory)
+}
+
+// TableGridSpan is TableGridSpanTyped on a raw span map.
+func (p *Paper) TableGridSpan(span map[string]any) string {
+	return p.TableGridSpanTyped(paperdoc.SpanFromMap(span))
+}
+
+func (p *Paper) rawDoc() map[string]any {
+	if p.raw == nil {
+		if p.doc != nil {
+			p.raw = p.doc.Map()
+		} else {
+			p.raw = map[string]any{}
+		}
+	}
+	return p.raw
+}
+
+func (p *Paper) rawNodesMap() map[string]any {
+	if p.rawNodes == nil {
+		if p.doc != nil && p.doc.Nodes != nil {
+			nodes := make(map[string]any, len(p.doc.Nodes))
+			for id, node := range p.doc.Nodes {
+				if node != nil {
+					nodes[id] = node.Map()
+				}
+			}
+			p.rawNodes = nodes
+		} else {
+			p.rawNodes = map[string]any{}
+		}
+	}
+	return p.rawNodes
+}
+
+func (p *Paper) node(id string) *paperdoc.Node {
+	if p.doc == nil {
+		failLookup(rubyInspect(id))
+	}
+	node, ok := p.doc.Nodes[id]
+	if !ok || node == nil {
+		failLookup(rubyInspect(id))
+	}
+	return node
+}
 
 // previewScriptTag loads the reference previews from preview.js beside the page (WritePreviewScript):
 // without the script the links stay plain links, as in the EPUB package.
@@ -177,40 +244,40 @@ const previewScriptTag = `<script src="preview.js" defer="defer"></script>`
 
 // Render is PaperHTML#render.
 func (p *Paper) Render() string {
-	html := "<!DOCTYPE html>\n<html lang=\"" + htmlkit.Escape(htmlkit.DocumentLanguage(p.document)) + "\"><head><meta charset=\"utf-8\"/>\n" +
+	html := "<!DOCTYPE html>\n<html lang=\"" + htmlkit.Escape(htmlkit.DocumentLanguageOf(p.doc)) + "\"><head><meta charset=\"utf-8\"/>\n" +
 		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n" +
 		"<meta http-equiv=\"Content-Security-Policy\" content=\"" + p.contentSecurityPolicy() + "\"/>\n" +
 		"<title>Reading copy</title><style>" + p.stylesheet() + "</style>" +
 		previewScriptTag + "</head>\n" +
-		"<body>" + SkipLink + p.pageHeader() + p.contentsAtTop() + "<main id=\"" + htmlkit.MainID + "\">" + p.RenderNode(rec.FetchString(p.document, "root")) +
+		"<body>" + SkipLink + p.pageHeader() + p.contentsAtTop() + "<main id=\"" + htmlkit.MainID + "\">" + p.RenderNode(p.doc.Root) +
 		p.afterMainContent() + "</main>" + p.contentsAtEnd() + "</body></html>\n"
-	front, ok := p.document["frontmatter"].(rec.Map)
+	front, ok := p.doc.FrontmatterRecord()
 	if !ok {
 		return html
 	}
-	authors, err := canonjson.Marshal(rec.Fetch(front, "authors"))
+	authors, err := canonjson.Marshal(fetch(front, "authors"))
 	if err != nil {
-		rec.Fail("%v", err)
+		stagefail.Fail("%v", err)
 	}
 	metadata := "<meta name=\"author\" content=\"" + htmlkit.Escape(string(authors)) + "\"/>"
 	if abstract, has := front["abstract"].(string); has {
 		metadata += "<meta name=\"description\" content=\"" + htmlkit.Escape(abstract) + "\"/>"
 	}
-	return strings.Replace(html, "<title>Reading copy</title>", "<title>"+htmlkit.Escape(rec.FetchString(front, "title"))+"</title>"+metadata, 1)
+	return strings.Replace(html, "<title>Reading copy</title>", "<title>"+htmlkit.Escape(fetchString(front, "title"))+"</title>"+metadata, 1)
 }
 
-const statusNotice = `<p role="status">Diagnostic reading copy. Full conversion verification is incomplete.</p>`
+const statusNotice = htmlkit.DiagnosticNotice
 
 func (p *Paper) contentSecurityPolicy() string {
 	// Images are files beside the page (figs/): its origin when served, file: when opened locally.
 	policy := "default-src 'none'; img-src data: 'self' file:; style-src 'unsafe-inline'; script-src 'self' file:; base-uri 'none'; form-action 'none'"
 	// Linked fonts sit next to the page: its origin when served, file: when opened locally.
-	for _, font := range htmlkit.FontItems(p.document) {
+	for _, font := range htmlkit.FontItemsOf(p.doc) {
 		if truthy(font["file"]) {
 			return policy + "; font-src data: 'self' file:;"
 		}
 	}
-	if mathexport.AccentFontUsed(p.document) {
+	if mathexport.AccentFontUsed(p.rawDoc()) {
 		return policy + "; font-src 'self' file:;"
 	}
 	return policy
@@ -219,37 +286,38 @@ func (p *Paper) contentSecurityPolicy() string {
 func truthy(value any) bool { return value != nil && value != false }
 
 func (p *Paper) stylesheet() string {
-	return pageStyle + p.blockCSS() + inksCSS(p.document) + htmlkit.SourceFontsCSS(p.document) + mathexport.AccentFontCSS(p.document) + textPaintCSS(p.document) + itemMarkerCSS(p.document) + htmlkit.LinkCSS
+	return pageStyle + p.blockCSS() + inksCSS(p.doc) + htmlkit.SourceFontsCSSOf(p.doc) + mathexport.AccentFontCSS(p.rawDoc(), p.root) + textPaintCSS(p.doc, p.rawDoc()) + itemMarkerCSS(p.doc) + htmlkit.LinkCSS
 }
 
-func textPaintCSS(document rec.Map) string {
-	if !truthy(document["text_paint"]) {
+func textPaintCSS(doc *paperdoc.Document, raw map[string]any) string {
+	if doc == nil || !truthy(doc.Extra["text_paint"]) {
 		return ""
 	}
-	paintmodel.ValidateText(document)
+	if err := paintmodel.ValidateText(raw); err != nil {
+		panic(err)
+	}
 	return "main{color:var(--ink)}main a{color:inherit}"
 }
 
 func (p *Paper) afterMainContent() string {
 	var builder strings.Builder
-	for _, id := range rec.FetchList(p.document, "note_order") {
-		builder.WriteString(p.RenderNode(rec.AsString(id)))
+	for _, id := range p.doc.NoteOrder {
+		builder.WriteString(p.RenderNode(id))
 	}
 	return builder.String()
 }
 
-func (p *Paper) children(node rec.Map) string {
-	identifier, _ := node["id"].(string)
+func (p *Paper) children(node *paperdoc.Node) string {
+	identifier := node.ID
 	parent, first, last, run := p.bibliographyRun()
 	var builder strings.Builder
-	children := rec.FetchList(node, "children")
-	frames := p.ruleFrames(children)
+	frames := p.ruleFrames(node.Children)
 	sides := frameSides(frames)
-	for index, child := range children {
+	for index, child := range node.Children {
 		if run && parent == identifier && index == first {
 			builder.WriteString(p.bibliographyOpen())
 		}
-		builder.WriteString(markFrameSide(p.RenderNode(rec.AsString(child)), sides[index]))
+		builder.WriteString(markFrameSide(p.RenderNode(child), sides[index]))
 		if run && parent == identifier && index == last {
 			builder.WriteString("</div>")
 		}
@@ -267,7 +335,7 @@ func (p *Paper) RenderNode(identifier string) string {
 
 func (p *Paper) renderNode(identifier string) string {
 	node := p.node(identifier)
-	kind := rec.FetchString(node, "type")
+	kind := node.Type
 	if slices.Contains(floatTypes, kind) {
 		return p.floatNode(node)
 	}
@@ -276,17 +344,17 @@ func (p *Paper) renderNode(identifier string) string {
 			"\"" + listStyle(node) + ">" + p.children(node) + "</" + tag + ">"
 	}
 	if kind == "document_page_total" {
-		value := toS(rec.Fetch(node, "count"))
-		if content, ok := node["content"].([]any); ok && len(content) > 0 {
-			value = p.spans(content)
+		count := toS(mustInt(node.Count, "count"))
+		value := count
+		if len(node.Content) > 0 {
+			value = p.spans(node.Content)
 		}
-		return "<aside id=\"" + identifier + "\" data-document-page-total=\"" + toS(rec.Fetch(node, "count")) +
-			"\" data-source-label=\"TotPages\" data-pdf-sha256=\"" + toS(rec.Fetch(node, "pdf_sha256")) +
-			"\" data-source-anchor=\"" + htmlkit.Escape(rec.FetchString(node, "anchor")) + "\">Source PDF: " + value + " pages.</aside>"
+		return "<aside id=\"" + identifier + "\" data-document-page-total=\"" + count +
+			"\" data-source-label=\"TotPages\" data-pdf-sha256=\"" + mustString(node.PDFSHA256, "pdf_sha256") +
+			"\" data-source-anchor=\"" + htmlkit.Escape(mustString(node.Anchor, "anchor")) + "\">Source PDF: " + value + " pages.</aside>"
 	}
-	content, _ := node["content"].([]any)
-	if slices.ContainsFunc(content, func(span any) bool { return rec.AsMap(span)["type"] == "table_grid" }) {
-		return "<div id=\"" + identifier + "\" data-block=\"" + kind + "\" class=\"paragraph\"" + alignAttribute(node) + ">" + p.spans(content) + "</div>"
+	if slices.ContainsFunc(node.Content, func(span *paperdoc.Span) bool { return span.Type == "table_grid" }) {
+		return "<div id=\"" + identifier + "\" data-block=\"" + kind + "\" class=\"paragraph\"" + alignAttribute(node) + ">" + p.spans(node.Content) + "</div>"
 	}
 	if kind == "note" {
 		return p.noteNode(identifier, node)
@@ -300,15 +368,17 @@ func (p *Paper) renderNode(identifier string) string {
 var blockTags = map[string]string{"heading": "h2", "paragraph": "p", "display_math": "div"}
 
 // plainNode is HTML#render_node.
-func (p *Paper) plainNode(identifier string, node rec.Map, kind string) string {
-	if family := BlockFamily(node); family != "" {
+func (p *Paper) plainNode(identifier string, node *paperdoc.Node, kind string) string {
+	if family := BlockFamilyNode(node); family != "" {
 		return p.blockNode(identifier, node, family)
 	}
-	if slices.Contains(structures, kind) {
-		tag, attributes := "div", ""
+	// A container the registry gives a tag (schemas/roles.json) renders generically; section, theorem and proof add
+	// their attributes.
+	if role, _ := roles.Lookup(kind); role.HTML != "" && role.HTML != roles.Special {
+		tag, attributes := role.HTML, ""
 		switch kind {
 		case "section":
-			tag, attributes = "section", p.sectionAttributes(identifier, node)
+			attributes = p.sectionAttributes(identifier, node)
 		case "theorem", "proof":
 			attributes = p.groupAttributes(node, kind)
 		}
@@ -317,18 +387,23 @@ func (p *Paper) plainNode(identifier string, node rec.Map, kind string) string {
 	}
 	tag, ok := blockTags[kind]
 	if !ok {
-		panic(rec.Failure{Message: "key not found: " + rubyInspect(kind), Lookup: true})
+		failLookup(rubyInspect(kind))
 	}
 	class, name := kind, ""
 	if kind == "paragraph" {
 		p.runin = p.runinTitleOf(identifier, node)
 	}
-	content := p.spans(p.frameRules(identifier, rec.FetchList(node, "content")))
+	content := p.spans(p.frameRules(identifier, node.Content))
 	switch {
 	case kind == "heading":
 		tag, name = p.headingTag(identifier), headingName(node, content)
 	case kind == "paragraph" && identifier == p.titleBlock():
 		tag, class = "h1", kind+" title"
+		if slices.ContainsFunc(node.Content, func(span *paperdoc.Span) bool { return span.LineBreak }) {
+			class += " title-line"
+		}
+	case kind == "paragraph" && slices.Contains(p.titleBlocks(), identifier):
+		class += " title-line"
 	}
 	if kind == "paragraph" && p.contentsEntries()[identifier] {
 		name += " data-toc-entry"
@@ -338,30 +413,36 @@ func (p *Paper) plainNode(identifier string, node rec.Map, kind string) string {
 		content + "</" + tag + ">"
 }
 
-func (p *Paper) noteNode(identifier string, note rec.Map) string {
+func (p *Paper) noteNode(identifier string, note *paperdoc.Node) string {
 	var labels strings.Builder
-	for _, value := range rec.FetchList(note, "labels") {
-		label := rec.AsMap(value)
-		content := ""
-		if _, styled := label["style"]; styled {
-			content = p.renderSpan(rec.Merge(rec.Pick(label, "text", "style"), rec.Map{"type": "text"}))
+	for _, label := range note.Labels {
+		var content string
+		if label.Style != nil {
+			text := label.Text
+			content = p.renderSpan(&paperdoc.Span{Type: "text", Text: &text, Style: label.Style})
 		} else {
-			content = htmlkit.Escape(rec.FetchString(label, "text"))
+			content = htmlkit.Escape(label.Text)
 		}
-		labels.WriteString("<span data-note-label data-block-target=\"" + toS(rec.Fetch(label, "block")) + "\">" + content + "</span>")
+		// A mark set as a formula prints as its mark; the label is the anchor of the formula it owns.
+		owned := ""
+		if label.Math != nil {
+			owned = " id=\"" + *label.Math + "\""
+		}
+		labels.WriteString("<span data-note-label data-block-target=\"" + label.Block + "\"" + owned + ">" + content + "</span>")
 	}
 	var links strings.Builder
-	for _, value := range rec.FetchList(note, "callsites") {
-		links.WriteString("<a data-note-backref href=\"#" + toS(rec.Fetch(rec.AsMap(value), "id")) +
+	for _, callsite := range note.Callsites {
+		links.WriteString("<a data-note-backref href=\"#" + callsite.ID +
 			"\" aria-label=\"Return to note call\">↩</a>")
 	}
-	return "<aside id=\"" + identifier + "\" data-note=\"" + htmlkit.Escape(rec.FetchString(note, "number")) + "\"" + noteRole(rec.FetchString(note, "number")) + ">" +
+	number := mustString(note.Number, "number")
+	return "<aside id=\"" + identifier + "\" data-note=\"" + htmlkit.Escape(number) + "\"" + noteRole(number) + ">" +
 		"<div data-note-labels>" + labels.String() + "</div>" + p.children(note) + "<div data-note-backlinks>" + links.String() + "</div></aside>"
 }
 
-func (p *Paper) floatNode(node rec.Map) string {
-	kind := rec.FetchString(node, "type")
-	id := toS(rec.Fetch(node, "id"))
+func (p *Paper) floatNode(node *paperdoc.Node) string {
+	kind := node.Type
+	id := node.ID
 	if kind == "float_caption" {
 		content := p.children(node)
 		if p.inlineCaptions[id] {
@@ -369,7 +450,7 @@ func (p *Paper) floatNode(node rec.Map) string {
 		}
 		return "<figcaption id=\"" + id + "\" data-structure=\"float_caption\">" + content + "</figcaption>"
 	}
-	for caption, tag := range htmlkit.CaptionTags(node, p.nodes) {
+	for caption, tag := range htmlkit.CaptionTagsNode(node, p.doc.Nodes) {
 		if tag == "div" {
 			if p.inlineCaptions == nil {
 				p.inlineCaptions = map[string]bool{}
@@ -380,10 +461,10 @@ func (p *Paper) floatNode(node rec.Map) string {
 	outerCaption := p.caption
 	p.caption = nil
 	caption := ""
-	for _, child := range rec.FetchList(node, "children") {
-		if p.node(child)["type"] == "float_caption" {
+	for _, child := range node.Children {
+		if p.node(child).Type == "float_caption" {
 			p.caption = p.node(child)
-			caption = toS(child)
+			caption = child
 			break
 		}
 	}
@@ -393,378 +474,8 @@ func (p *Paper) floatNode(node rec.Map) string {
 	content := p.children(node)
 	p.caption = outerCaption
 	label := ""
-	if htmlkit.FigureGrouped(node, p.nodes) {
+	if htmlkit.FigureGroupedNode(p.root, node, p.doc.Nodes) {
 		label = " role=\"group\""
 	}
 	return "<figure id=\"" + id + "\" data-structure=\"" + kind + "\" class=\"" + kind + "\" style=\"margin:0\"" + label + ">" + content + "</figure>"
-}
-
-// renderSpan is PaperHTML#render_span.
-func (p *Paper) renderSpan(span rec.Map) string {
-	switch rec.Fetch(span, "type") {
-	case "table_grid":
-		return p.TableGridSpan(span)
-	case "image":
-		return p.linkedImage(p.imageSpan(span), span)
-	case "rule":
-		return p.ruleSpan(span)
-	}
-	if span["line_break"] == true {
-		// The break between two lines of one heading (decision 126): the space every reader reads,
-		// then the line break the PDF shows, in one span the browser inventory reads back.
-		return `<span data-line-break data-kind="text">` + htmlkit.Escape(rec.FetchString(span, "text")) + "<br></span>"
-	}
-	html := ""
-	if span["type"] == "note_reference" {
-		html = p.noteReferenceSpan(span)
-	} else {
-		html = p.baseSpan(span)
-	}
-	html = p.externalLinkSpan(html, span)
-	if linked, ok := p.indexLinkSpan(span); ok {
-		html = linked
-	}
-	html = p.citationSpan(html, span)
-	if link, ok := span["external_link"]; ok {
-		html = strings.Replace(html, "data-kind=", "data-external-link-id=\""+htmlkit.Escape(rec.AsString(link))+"\" data-kind=", 1)
-	}
-	if lang, tagged := span["lang"].(string); tagged {
-		html = strings.Replace(html, "data-kind=", "lang=\""+htmlkit.Escape(lang)+"\" data-kind=", 1)
-	}
-	color, colored := span["color"].(string)
-	html = p.textMarks(html, color)
-	// Text-mode \underline and soul's \ul are underlined text (decoration), not a formula; soul's \st
-	// is struck-out text.
-	decoration := ""
-	if line, decorated := textDecorationLines[toS(span["decoration"])]; decorated {
-		name := toS(span["decoration"])
-		decoration = ";text-decoration:" + line
-		html = strings.Replace(html, "data-kind=", "data-decoration=\""+name+"\" data-kind=", 1)
-	}
-	if span["math"] == true {
-		html = strings.Replace(html, "data-kind=", "data-math=\"true\" data-kind=", 1)
-	}
-	styleValue, styled := span["style"]
-	if !styled {
-		if colored || decoration != "" {
-			css := strings.TrimPrefix(decoration, ";")
-			if colored {
-				css = "color:" + p.inkColor(color) + decoration
-			}
-			return strings.Replace(html, "data-kind=", "style=\""+htmlkit.Escape(css)+"\" data-kind=", 1)
-		}
-		return html
-	}
-	style := rec.AsMap(styleValue)
-	font := fontmodel.ForStyle(p.document, style)
-	css := stylemodel.CSS(style, p.sizeBase())
-	if font != nil {
-		css += ";font-family:" + htmlkit.FontFamily(p.document, style) + ";font-kerning:normal"
-		// A linked file is one exact face; named fonts may need the browser's bold or italic.
-		if truthy(font["file"]) {
-			css += ";font-synthesis:none"
-		}
-	}
-	if colored {
-		css += ";color:" + p.inkColor(color)
-	}
-	css += decoration
-	encoded, err := canonjson.Marshal(style)
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	return strings.Replace(html, "data-kind=", "data-text-style=\""+htmlkit.Escape(string(encoded))+"\" style=\""+htmlkit.Escape(css)+"\" data-kind=", 1)
-}
-
-// symbolSpan: a QED mark announces the end of the proof and shows what the author drew (decision 176): the glyphs
-// in a browser font, the image named by its alt text (the span then has no aria-label: axe forbids one on a span, and
-// the image names the mark), a drawn box as the open square.
-func (p *Paper) symbolSpan(span rec.Map) string {
-	if span["name"] != "qed" {
-		return `<span data-kind="symbol" data-name="qed_open_square" role="img" aria-label="End of proof">□</span>`
-	}
-	if image, ok := span["image"].(rec.Map); ok {
-		return `<span data-kind="symbol" data-name="qed" data-mark="image">` + p.imageSpan(image) + "</span>"
-	}
-	mark, shown := "drawn", "□"
-	if text, ok := span["text"].(string); ok {
-		mark, shown = "text", htmlkit.Escape(text)
-	}
-	return `<span data-kind="symbol" data-name="qed" data-mark="` + mark + `" role="img" aria-label="End of proof">` + shown + "</span>"
-}
-
-// baseSpan is HTML#render_span.
-func (p *Paper) baseSpan(span rec.Map) string {
-	switch rec.Fetch(span, "type") {
-	case "text":
-		return "<span data-kind=\"text\">" + htmlkit.Escape(rec.FetchString(span, "text")) + "</span>"
-	case "symbol":
-		return p.symbolSpan(span)
-	case "reference":
-		name := ""
-		if named := p.referenceName(span, p.previous); named != "" {
-			name = " aria-label=\"" + htmlkit.Escape(named) + "\""
-		}
-		return "<a data-kind=\"reference\" data-label=\"" + htmlkit.Escape(rec.FetchString(span, "label")) + "\"" + name + " href=\"#" +
-			toS(rec.Fetch(span, "target")) + "\">" + htmlkit.Escape(rec.FetchString(span, "text")) + "</a>"
-	case "math":
-		// A formula wholly inside a \hyperref text is part of its link: the link holds the MathML.
-		// Its name is the formula's characters, as an external link's around a formula.
-		if target, linked := span["link_target"].(string); linked {
-			formula := p.renderMath(rec.FetchString(span, "node"))
-			return "<a data-reference-label=\"" + htmlkit.Escape(rec.FetchString(span, "link_label")) + "\" href=\"#" + htmlkit.Escape(target) +
-				"\" aria-label=\"" + htmlkit.Escape(linkName(formula, "#"+target)) + "\" data-kind=\"math\">" + formula + "</a>"
-		}
-		return "<span data-kind=\"math\">" + p.renderMath(rec.FetchString(span, "node")) + "</span>"
-	}
-	rec.Fail("Unknown HTML span")
-	return ""
-}
-
-// renderMath is HTML#render_math: the formula with its id and its rows' ids, projected for
-// browsers.
-func (p *Paper) renderMath(identifier string) string {
-	node := p.node(identifier)
-	math := mathexport.ParsePaper(rec.FetchString(node, "mathml"))
-	math.SetAttribute("id", identifier)
-	if alt := mathexport.AltText(math); alt != "" {
-		math.SetAttribute("alttext", alt)
-	}
-	for _, child := range rec.FetchList(node, "children") {
-		row := p.node(child)
-		element := math.Path(rec.FetchString(row, "mathml_path"))
-		if element == nil {
-			crash("undefined method 'add_attribute' for nil")
-		}
-		element.SetAttribute("id", rec.AsString(child))
-	}
-	mathexport.FitToPage(math, p.base)
-	return mathexport.ProjectPage(math, node, p.macros)
-}
-
-func (p *Paper) externalLinkSpan(html string, span rec.Map) string {
-	if !p.described {
-		p.descriptors, p.described = extlinks.Descriptors(p.document, false), true
-	}
-	if span["type"] == "text" {
-		return p.textLinkSpan(span)
-	}
-	if span["type"] != "math" {
-		return html
-	}
-	for _, link := range p.descriptors {
-		if rec.Equal(link["math_node"], span["node"]) {
-			href := rec.FetchString(link, "href")
-			opening := "<a data-external-link=\"" + toS(rec.Fetch(link, "id")) + "\" href=\"" + htmlkit.Escape(href) +
-				"\" rel=\"noopener noreferrer\" aria-label=\"" + htmlkit.Escape(linkName(html, href)) + "\" "
-			html = strings.Replace(html, "<span ", opening, 1)
-			if strings.HasSuffix(html, "</span>") {
-				html = strings.TrimSuffix(html, "</span>") + "</a>"
-			}
-			return html
-		}
-	}
-	return html
-}
-
-func (p *Paper) textLinkSpan(span rec.Map) string {
-	selected := []rec.Map{}
-	for _, link := range p.descriptors {
-		if _, ok := link["block"]; ok && rec.Identity(extlinks.Resolve(p.document, link)) == rec.Identity(span) {
-			selected = append(selected, link)
-		}
-	}
-	sort.SliceStable(selected, func(a, b int) bool {
-		return rubynum.Less(rec.Fetch(selected[a], "start"), rec.Fetch(selected[b], "start"))
-	})
-	text := []rune(rec.FetchString(span, "text"))
-	cursor := 0
-	var builder strings.Builder
-	for _, link := range selected {
-		start := int(rec.FetchInt(link, "start"))
-		low := min(cursor, len(text))
-		builder.WriteString(htmlkit.Escape(string(text[low:max(min(start, len(text)), low)])))
-		linkText := rec.FetchString(link, "text")
-		cursor = start + len([]rune(linkText))
-		// A link needs a name (WCAG 2.4.4/4.1.2): text that is only spaces names nothing, and
-		// the neighbouring anchor with the same href is the named one, so write the space as
-		// plain text instead of a nameless anchor (decision 135; the browser check expects it).
-		if extlinks.BlankText(linkText) {
-			builder.WriteString(htmlkit.Escape(linkText))
-			continue
-		}
-		builder.WriteString("<a data-external-link=\"" + toS(rec.Fetch(link, "id")) + "\" href=\"" + htmlkit.Escape(rec.FetchString(link, "href")) +
-			"\" rel=\"noopener noreferrer\">" + htmlkit.Escape(linkText) + "</a>")
-	}
-	rest := ""
-	if cursor <= len(text) {
-		rest = string(text[cursor:])
-	}
-	opening := "<span data-kind=\"text\">"
-	// A glyph with no character but a name (marvosym's Tumbler) shows U+FFFD and is read by name.
-	if name, named := span["glyph_name"].(string); named {
-		opening = "<span role=\"img\" aria-label=\"" + htmlkit.Escape(inline.GlyphLabel(name)) + "\" data-glyph-name=\"" +
-			htmlkit.Escape(name) + "\" data-kind=\"text\">"
-	}
-	return opening + builder.String() + htmlkit.Escape(rest) + "</span>"
-}
-
-var citationFields = []string{"citation", "citation_link", "bibliography_entry"}
-
-func (p *Paper) citationSpan(html string, span rec.Map) string {
-	attributes := []string{}
-	for _, key := range citationFields {
-		if value, ok := span[key]; ok {
-			attributes = append(attributes, "data-"+strings.ReplaceAll(key, "_", "-")+"=\""+toS(value)+"\"")
-		}
-	}
-	if len(attributes) == 0 {
-		return html
-	}
-	graph := rec.FetchMap(p.document, "citations")
-	if citation, ok := span["citation"]; ok {
-		call := findID(rec.FetchList(graph, "calls"), citation)
-		for _, field := range []string{"keys", "targets"} {
-			encoded, err := canonjson.Marshal(rec.Fetch(call, field))
-			if err != nil {
-				rec.Fail("%v", err)
-			}
-			attributes = append(attributes, "data-citation-"+field+"=\""+htmlkit.Escape(string(encoded))+"\"")
-		}
-	}
-	if linkID, ok := span["citation_link"]; ok {
-		link := findID(rec.FetchList(graph, "links"), linkID)
-		entry := findID(rec.FetchList(graph, "entries"), rec.Fetch(link, "entry"))
-		attributes = append(attributes, "href=\"#"+toS(rec.FetchList(entry, "blocks")[0])+"\"")
-		if nameless(span) {
-			attributes = append(attributes, "aria-label=\""+htmlkit.Escape(p.citationName(html, entry))+"\"")
-		} else if named := p.labelName(span, link, entry); named != "" {
-			attributes = append(attributes, "aria-label=\""+htmlkit.Escape(named)+"\"")
-		}
-		html = strings.Replace(html, "<span ", "<a ", 1)
-		if strings.HasSuffix(html, "</span>") {
-			html = strings.TrimSuffix(html, "</span>") + "</a>"
-		}
-	}
-	return strings.Replace(html, "data-kind=", strings.Join(attributes, " ")+" data-kind=", 1)
-}
-
-// findID is rows.find { |row| row.fetch('id') == id }; a miss is Ruby's NoMethodError on nil.
-func findID(rows []any, id any) rec.Map {
-	for _, row := range rows {
-		if item := rec.AsMap(row); rec.Equal(rec.Fetch(item, "id"), id) {
-			return item
-		}
-	}
-	crash("undefined method 'fetch' for nil")
-	return nil
-}
-
-func (p *Paper) noteReferenceSpan(span rec.Map) string {
-	text := htmlkit.Escape(rec.FetchString(span, "text"))
-	return "<a id=\"" + toS(rec.Fetch(span, "callsite")) + "\" data-kind=\"note_reference\" href=\"#" + toS(rec.Fetch(span, "target")) +
-		"\" aria-label=\"Footnote " + text + "\">" + text + "</a>"
-}
-
-// pixels is sp * 96.0 / (65_536 * 72.27) as format('%.6f').
-func pixels(sp any) string {
-	return fixed(rubynum.Mul(sp, 96.0).(float64) / (65_536 * texPoints()))
-}
-
-func texPoints() float64 { return 72.27 }
-
-func (p *Paper) ruleSpan(span rec.Map) string {
-	color := ""
-	if value, ok := span["color"]; ok {
-		color = "data-color=\"" + toS(value) + "\" "
-	}
-	if _, ok := span["margin_left_sp"]; ok {
-		color += "data-margin-left-sp=\"" + toS(rec.Fetch(span, "margin_left_sp")) + "\" data-margin-right-sp=\"" +
-			toS(rec.Fetch(span, "margin_right_sp")) + "\" "
-	}
-	hidden := ""
-	if span["frame_hidden"] == true {
-		hidden = "data-frame-hidden "
-	}
-	return "<span data-kind=\"rule\" " + hidden + "data-width-sp=\"" + toS(rec.Fetch(span, "width_sp")) + "\" data-height-sp=\"" +
-		toS(rec.Fetch(span, "height_sp")) + "\" data-depth-sp=\"" + toS(rec.Fetch(span, "depth_sp")) + "\" " + color +
-		"style=\"" + htmlkit.RuleCSS(span) + "\"></span>"
-}
-
-func (p *Paper) imageSpan(span rec.Map) string {
-	uri := htmlkit.FigurePath(p.figures, p.document, span)
-	width, height := pixels(rec.Fetch(span, "width_sp")), pixels(rec.Fetch(span, "height_sp"))
-	depthSP, hasDepth := span["depth_sp"]
-	if !hasDepth {
-		depthSP = int64(0)
-	}
-	depth := pixels(rubynum.Mul(depthSP, int64(-1)))
-	baseline, placement := "", ""
-	if value, ok := span["placement"]; ok {
-		baseline = ";vertical-align:" + depth + "px"
-		encoded, err := canonjson.Marshal(value)
-		if err != nil {
-			rec.Fail("%v", err)
-		}
-		placement = "data-depth-sp=\"" + toS(rec.Fetch(span, "depth_sp")) + "\" data-placement=\"" + htmlkit.Escape(string(encoded)) + "\" "
-	}
-	picture, inline := htmlkit.InlinePicture(p.document, span)
-	name := "alt=\""
-	if inline {
-		// A figure shown as inline SVG (decision 146) is an image named by its alternative.
-		name = "role=\"img\" aria-label=\""
-	}
-	alternative := name + htmlkit.Escape(htmlkit.ImageAlt(span, htmlkit.CaptionLabel(p.caption, p.nodes))) + "\""
-	long, described := htmlkit.LongDescription(span)
-	if htmlkit.Undescribed(span) {
-		alternative += " " + htmlkit.UndescribedAttribute + "=\"true\""
-	}
-	switch {
-	case span["decorative"] == true:
-		alternative = "alt=\"\" role=\"presentation\""
-	case span["external_link"] != nil:
-		// A linked image (the ORCID logo) is named by its link.
-		alternative = "alt=\"\""
-	case described:
-		// A long description (decisions 096, 110) is a disclosure after the image's block: the image
-		// names the disclosure with aria-details and its text with aria-describedby.
-		alternative += " aria-describedby=\"" + htmlkit.DescriptionID(span) + "\" aria-details=\"" + htmlkit.DetailsID(span) + "\""
-		p.longDescriptions = append(p.longDescriptions, htmlkit.LongDescriptionHTML(p.document, span, long))
-	}
-	identity := "id=\"" + toS(rec.Fetch(span, "id")) + "\" data-kind=\"image\" data-asset=\"" + toS(rec.Fetch(span, "asset")) +
-		"\" data-width-sp=\"" + toS(rec.Fetch(span, "width_sp")) + "\" data-height-sp=\"" + toS(rec.Fetch(span, "height_sp")) + "\" " + placement
-	style := "style=\"width:" + width + "px;height:" + height + "px" + baseline + "\" "
-	if inline {
-		// The file it shows stays in figs/ (decision 058: originals beside derived forms), named by data-src.
-		return "<svg" + picture.PictureAttributes() + " " + identity + "data-src=\"" + uri + "\" " + style + alternative + ">" +
-			picture.Content + "</svg>"
-	}
-	return "<img " + identity + "src=\"" + uri + "\" " + style + alternative + "/>"
-}
-
-// withLongDescriptions is a block's markup followed by the disclosures of the described images
-// it holds (decision 110), outside the block: a paragraph's phrasing content cannot hold one.
-func (p *Paper) withLongDescriptions(render func() string) string {
-	outer := p.longDescriptions
-	p.longDescriptions = nil
-	markup := render() + strings.Join(p.longDescriptions, "")
-	p.longDescriptions = outer
-	return markup
-}
-
-// sizeBase is the size text runs are expressed against: the document's body size as a ratio
-// for the reader's own text size, or 0 for TeX pixels inside the pixel-exact table projection.
-func (p *Paper) sizeBase() int64 {
-	if p.absolute {
-		return 0
-	}
-	return p.base
-}
-
-// alignAttribute is the attribute of a paragraph's recorded alignment (decision 116), or nothing.
-func alignAttribute(node rec.Map) string {
-	if align, ok := node["align"].(string); ok {
-		return " data-align=\"" + align + "\""
-	}
-	return ""
 }

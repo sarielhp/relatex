@@ -12,7 +12,6 @@ import (
 	"github.com/sarielhp/relatex/internal/engine"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/pipeline"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The default output of a conversion is for a person: a busy indicator on a terminal, and at the end
@@ -41,8 +40,8 @@ func startHuman(label string) *humanRun {
 	run := &humanRun{}
 	engine.Quiet = true
 	engine.QuietFailures = true
-	if colourfulTerminal(messages) {
-		run.progress = startProgress(messages.(*os.File), label)
+	if file, ok := messages.(*os.File); ok && colourfulTerminal(messages) {
+		run.progress = startProgress(file, label)
 		pipeline.Progress = run.progress.stage
 	}
 	conversionHuman = run
@@ -140,7 +139,7 @@ func reportFile(attempt string) string {
 // countText is "1 error", "2 errors".
 func countText(count int, noun string) string {
 	if count == 1 {
-		return fmt.Sprintf("1 %s", noun)
+		return "1 " + noun
 	}
 	return fmt.Sprintf("%d %ss", count, noun)
 }
@@ -188,26 +187,26 @@ func humanErrors(result ojson.Object, report string, colour bool) string {
 func requestedPlace(result ojson.Object) string {
 	outputs, _ := result.Get("outputs").([]any)
 	if len(outputs) == 1 {
-		return rec.ToS(outputs[0])
+		return toString(outputs[0])
 	}
-	if output := rec.ToS(result.Get("output")); output != "" {
-		if paper := rec.ToS(result.Get("input")); paper != "" && len(outputs) > 1 && outputHoldsInput(output, paper) {
+	if output := toString(result.Get("output")); output != "" {
+		if paper := toString(result.Get("input")); paper != "" && len(outputs) > 1 && outputHoldsInput(output, paper) {
 			// The output root is the paper's own directory: name the entries, not the directory.
 			names := make([]string, len(outputs))
 			for index, item := range outputs {
-				names[index] = rec.ToS(item)
+				names[index] = toString(item)
 			}
 			return strings.Join(names, ", ")
 		}
 		return output
 	}
-	return rec.ToS(result.Get("product"))
+	return toString(result.Get("product"))
 }
 
 // humanSummary is the one line a conversion ends with.
 func humanSummary(result ojson.Object, colour bool) string {
 	errors, warnings := diagnosticCounts(result)
-	report := reportFile(rec.ToS(result.Get("directory")))
+	report := reportFile(toString(result.Get("directory")))
 	details := countText(errors, "error") + ", " + countText(warnings, "warning")
 	if report != "" {
 		details += "; report " + report

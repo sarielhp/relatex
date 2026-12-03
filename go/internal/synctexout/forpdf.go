@@ -97,7 +97,7 @@ func (b Built) difference(pdf string) string {
 	if err != nil {
 		return "the PDFs differ"
 	}
-	defer os.RemoveAll(scratch)
+	defer func() { _ = os.RemoveAll(scratch) }()
 	ours := filepath.Join(scratch, "relatex.pdf")
 	if os.WriteFile(ours, b.PDF, 0o644) != nil {
 		return "the PDFs differ"

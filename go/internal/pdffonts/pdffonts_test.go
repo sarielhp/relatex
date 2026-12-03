@@ -164,7 +164,7 @@ func TestUnusableValues(t *testing.T) {
 
 func testTable() glyphnames.Table {
 	return glyphnames.Table{Adobe: map[string]string{"A": "A", "B": "B", "C": "C", "mu": "µ", "minus": "−"},
-		TeX: map[string]string{}, Fonts: map[string]map[string]string{"psyr": {"mu": "μ"}}}
+		TeX: map[string]string{}, Fonts: map[string]map[string]string{"psyr": {"mu": "μ"}}, Aliases: map[string]string{"Symbol": "psyr"}}
 }
 
 // ghostscriptPrime is the CFF program Ghostscript 7.05 embedded for a figure's CMSY10 subset
@@ -243,7 +243,7 @@ func TestStandardFontsAreEmbeddedWithTheirWidths(t *testing.T) {
 	font := store.objects["1 0 R"].(map[string]any)
 	descriptor := store.objects[font["/FontDescriptor"].(string)].(map[string]any)
 	widths, _ := font["/Widths"].([]any)
-	if descriptor["/FontFile"] == nil || descriptor["/Flags"] != 32 || font["/FirstChar"] != 65 || len(widths) != 3 ||
+	if descriptor["/FontFile3"] == nil || descriptor["/Flags"] != 32 || font["/FirstChar"] != 65 || len(widths) != 3 ||
 		widths[0] != 667 || widths[2] != 722 {
 		t.Fatalf("Helvetica: %v, descriptor %v", font, descriptor)
 	}

@@ -3,6 +3,7 @@ package nativetrace
 import (
 	"bytes"
 	"html"
+	"regexp"
 
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
@@ -16,7 +17,19 @@ var (
 // readable is the trace as XML can read it: unreadable characters as U+FFFD (xmltree.Characters)
 // and every metatext's text escaped.
 func readable(data []byte) []byte {
-	return xmltree.Characters(metatexts(data))
+	return closingTags(xmltree.Characters(metatexts(data)))
+}
+
+// qualifiedClose is a closing tag with a parenthesised note after its name: MuPDF writes a soft
+// mask with a transfer function as `</clip_mask (with TR)>`, which XML cannot read (2609.19453).
+var qualifiedClose = regexp.MustCompile(`</([A-Za-z_][A-Za-z0-9_.-]*) \([^)<>\n]*\)>`)
+
+// closingTags drops the note from such closing tags; data without one is returned as is.
+func closingTags(data []byte) []byte {
+	if !bytes.Contains(data, []byte(" (")) {
+		return data
+	}
+	return qualifiedClose.ReplaceAll(data, []byte("</$1>"))
 }
 
 // metatexts escapes the text of the trace's metatext elements. MuPDF's trace device (1.28) writes a marked

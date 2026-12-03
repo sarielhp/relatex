@@ -41,6 +41,12 @@ func unreadableAt(data []byte, index int) int {
 			return 0
 		}
 		return 1
+	case value == 0xEF:
+		// U+FFFE and U+FFFF in UTF-8 (EF BF BE, EF BF BF): noncharacters XML 1.0 forbids, which a
+		// PDF's ToUnicode can still map a glyph to (mutool trace, 1803.07660).
+		if index+2 < len(data) && data[index+1] == 0xBF && data[index+2] >= 0xBE {
+			return 3
+		}
 	case value == 0xED:
 		// A surrogate's UTF-8 form: 0xED then 0xA0-0xBF, then a continuation byte.
 		if index+2 < len(data) && data[index+1]&0xE0 == 0xA0 && data[index+2]&0xC0 == 0x80 {

@@ -5,8 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/sarielhp/relatex/internal/extlinks"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // openingMarks are the characters after which TeX never breaks a line when a formula follows
@@ -19,34 +18,44 @@ const openingMarks = "([{“‘`«¿¡"
 // no text of its own, so extraction, copy and paste and speech read the same words in the same order.
 const joinCSS = "[data-join] { white-space: nowrap; }\n"
 
-// joinSafeKeys are the fields of a text span that may be cut in two pieces at a space: the pieces
-// render alike. Links, citations, notes and tags keep their span whole.
-var joinSafeKeys = map[string]bool{"type": true, "text": true, "style": true, "color": true, "lang": true}
+// joinSafe reports whether a text span carries only fields safe to cut at a space (type, text, style, color, lang).
+func joinSafe(span *paperdoc.Span) bool {
+	if span == nil || span.Type != "text" {
+		return false
+	}
+	switch {
+	case span.Node != nil, span.LinkLabel != nil, span.LinkTarget != nil, span.Label != nil,
+		span.Target != nil, span.Callsite != nil, span.ID != nil, span.Grid != nil,
+		span.Name != nil, span.Image != nil, span.Asset != nil, span.WidthSP != nil,
+		span.HeightSP != nil, span.DepthSP != nil, span.MarginLeftSP != nil, span.MarginRightSP != nil,
+		span.SourceLine != nil, span.Placement != nil, span.Source != nil, span.SourceFile != nil,
+		span.Alt != nil, span.AltProvenance != nil, span.LongDescription != nil, span.DescriptionDetails != nil,
+		span.Decorative != nil, span.GlyphName != nil, span.Decoration != nil, span.Script != nil,
+		span.LineBreak, span.Citation != nil, span.CitationLink != nil, span.BibliographyEntry != nil,
+		span.ExternalLink != nil, len(span.Extra) != 0:
+		return false
+	}
+	return true
+}
 
 // joinedText is the text of a span a formula's punctuation may be cut from, else "" and false.
-func joinedText(content []any, index int, kept func(rec.Map) bool) (string, bool) {
+func joinedText(content []*paperdoc.Span, index int, kept func(*paperdoc.Span) bool) (string, bool) {
 	if index < 0 || index >= len(content) {
 		return "", false
 	}
-	span := rec.AsMap(content[index])
-	if span["type"] != "text" || (kept != nil && kept(span)) {
+	span := content[index]
+	if !joinSafe(span) || (kept != nil && kept(span)) || span.Text == nil {
 		return "", false
 	}
-	for key := range span {
-		if !joinSafeKeys[key] {
-			return "", false
-		}
-	}
-	text, _ := span["text"].(string)
-	return text, text != ""
+	return *span.Text, *span.Text != ""
 }
 
-func isMath(content []any, index int) bool {
-	return index >= 0 && index < len(content) && rec.AsMap(content[index])["type"] == "math"
+func isMath(content []*paperdoc.Span, index int) bool {
+	return index >= 0 && index < len(content) && content[index] != nil && content[index].Type == "math"
 }
 
 // startsJoined: the text at index starts right after a formula with no space ("$S$. However").
-func startsJoined(content []any, index int, kept func(rec.Map) bool) bool {
+func startsJoined(content []*paperdoc.Span, index int, kept func(*paperdoc.Span) bool) bool {
 	text, ok := joinedText(content, index, kept)
 	if !ok || !isMath(content, index-1) {
 		return false
@@ -56,7 +65,7 @@ func startsJoined(content []any, index int, kept func(rec.Map) bool) bool {
 }
 
 // endsJoined: the text at index ends with an opening mark right before a formula ("($S$").
-func endsJoined(content []any, index int, kept func(rec.Map) bool) bool {
+func endsJoined(content []*paperdoc.Span, index int, kept func(*paperdoc.Span) bool) bool {
 	text, ok := joinedText(content, index, kept)
 	if !ok || !isMath(content, index+1) {
 		return false
@@ -71,14 +80,14 @@ type joinRun struct {
 	open bool
 	// kept reports a span that something finds by its identity (an external link, an index
 	// entry); a cut copy would lose it, so such a span stays whole. nil keeps none.
-	kept func(rec.Map) bool
+	kept func(*paperdoc.Span) bool
 }
 
 // text renders the text span at index: whole when nothing joins to it, else cut at the space after
 // its leading punctuation and at the space before its trailing opening mark, with the wrapper
 // opened or closed around the pieces that belong to a formula. render draws one piece; every piece after
 // the first of a span is a continuation (data-join-cont), part of the same styled run for the checks.
-func (r *joinRun) text(content []any, index int, render func(piece string, cont bool) string) (string, bool) {
+func (r *joinRun) text(content []*paperdoc.Span, index int, render func(piece string, cont bool) string) (string, bool) {
 	after, before := startsJoined(content, index, r.kept), endsJoined(content, index, r.kept)
 	if !after && !before {
 		return "", false
@@ -122,7 +131,7 @@ func (r *joinRun) text(content []any, index int, render func(piece string, cont 
 
 // formula opens the wrapper before a formula whose next text joins to it, and closes it after the
 // formula when an opening mark opened it and nothing joins after.
-func (r *joinRun) formula(content []any, index int, html string) string {
+func (r *joinRun) formula(content []*paperdoc.Span, index int, html string) string {
 	next := startsJoined(content, index+1, r.kept)
 	if !r.open && next {
 		r.open = true
@@ -137,15 +146,9 @@ func (r *joinRun) formula(content []any, index int, html string) string {
 
 // identityKept: the span is one an external link, an index link or an index anchor finds by its
 // identity.
-func (p *Paper) identityKept(span rec.Map) bool {
-	if !p.described {
-		p.descriptors, p.described = extlinks.Descriptors(p.document, false), true
+func (p *Paper) identityKept(span *paperdoc.Span) bool {
+	if len(p.spanExternalLinks(span)) > 0 {
+		return true
 	}
-	for _, link := range p.descriptors {
-		if _, ok := link["block"]; ok && rec.Identity(extlinks.Resolve(p.document, link)) == rec.Identity(span) {
-			return true
-		}
-	}
-	id := rec.Identity(span)
-	return len(p.index().links[id]) > 0 || len(p.index().anchors[id]) > 0
+	return len(p.index().links[span]) > 0 || len(p.index().anchors[span]) > 0
 }

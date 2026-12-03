@@ -1,0 +1,436 @@
+{
+  "kernel": {
+    "detect": ["maketitle", "@title", "@author", "@date"],
+    "prints": {"macros": ["@maketitle", "maketitle"], "contains": ["\\@title", "\\@author", "\\@date"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "@author", "open": true, "split": {"token": "and"}},
+      {"role": "date", "how": "slot", "macro": "@date"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"}
+    ]
+  },
+  "interspeech": {
+    "detect": ["maketitle", "@maketitle", "@title", "anonname", "anonaddress"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\anonname", "\\anonaddress"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "setter", "macro": "anonname"},
+      {"role": "address", "how": "setter", "macro": "anonaddress"},
+      {"role": "email", "how": "setter", "macro": "anonemail"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "how": "between", "after": "abstract", "before": "endabstract"}
+    ]
+  },
+  "lipics": {
+    "detect": ["maketitle", "@maketitle", "@title", "@author", "EventShortTitle", "ArticleNo", "titlerunning", "noexpandarg"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\@author", "\\@authorrunning"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "@author", "split": {"before": "noexpandarg"}},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "how": "between", "after": "abstract", "before": "endabstract"}
+    ]
+  },
+  "ecai": {
+    "detect": ["maketitle", "@maketitle", "@title", "authors@fmt", "addresses@fmt", "makeauthors", "makeaddresses"],
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "setter", "macro": "authors@fmt"},
+      {"role": "address", "how": "setter", "macro": "addresses@fmt"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"}
+    ]
+  },
+  "ifacconf": {
+    "detect": ["title@fmt", "author@fmt", "address@fmt", "proc@elem", "beg@elem", "output@glob@notes"],
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title", "during": "title@fmt"},
+      {"role": "authors", "how": "setter", "macro": "author@fmt"},
+      {"role": "address", "how": "setter", "macro": "address@fmt"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "keywords", "env": "keyword"}
+    ]
+  },
+  "IEEEtran": {
+    "detect": ["maketitle", "@maketitle", "@title", "@author", "IEEEmembership"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\@author"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "@author", "open": true, "split": {"token": "and"}},
+      {"role": "membership", "how": "setter", "macro": "IEEEmembership", "nested": true},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "keywords", "env": "IEEEkeywords"}
+    ]
+  },
+  "eptcs": {
+    "detect": ["maketitle", "@title", "@author", "@date", "IfArrayPackageLoaded", "institute", "email"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\@author"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "@author", "open": true, "closes": "@date", "split": {"token": "and"}},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"}
+    ]
+  },
+  "wlscirep": {
+    "detect": ["maketitle", "@title", "@author", "@date", "xabstract", "theabstract"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\@author", "\\theabstract"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "@author", "open": true, "closes": "@date", "split": {"token": "and"}},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "how": "slot", "macro": "theabstract"}
+    ]
+  },
+
+  "ieeetj": {
+    "detect": ["maketitle", "@maketitle", "@title", "@author", "IEEEauthorblockN", "IEEEauthorblockA", "IEEEmembership",
+      "@affil", "@corresp", "@authornote"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\@author", "\\@affil"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "@author", "open": true, "split": {"token": "and"}},
+      {"role": "membership", "how": "setter", "macro": "IEEEmembership", "nested": true},
+      {"role": "address", "how": "setter", "macro": "@affil"},
+      {"role": "corresp", "how": "slot", "macro": "@corresp"},
+      {"role": "authornote", "how": "slot", "macro": "@authornote"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "keywords", "env": "IEEEkeywords"}
+    ]
+  },
+  "revtex": {
+    "detect": ["titleblock@produce", "frontmatter@title@produce", "frontmatter@author@produce@group",
+      "frontmatter@author@produce@script", "affils@present@group", "doauthor"],
+    "prints": [{"macros": ["maketitle", "@maketitle", "frontmatter@maketitle", "HyOrg@maketitle"], "contains": ["\\titleblock@produce"]},
+      {"macros": ["titleblock@produce"], "contains": ["\\frontmatter@title@produce", "\\frontmatter@author@produce@group"]}],
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "setter", "macro": "frontmatter@title@produce"},
+      {"role": "header", "how": "setter", "macro": "frontmatter@title@above"},
+      {"role": "authors", "how": "setter", "macros": ["frontmatter@author@produce@group", "frontmatter@author@produce@script"],
+        "split": {"before": "affils@present@group"}},
+      {"role": "address", "how": "setter", "macros": ["@affil@group", "@affil@script"], "nested": true},
+      {"role": "pacs", "how": "setter", "macro": "@pacs@produce"},
+      {"role": "keywords", "how": "setter", "macro": "@keywords@produce"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"}
+    ]
+  },
+  "acmart": {
+    "detect": ["@mktitle", "@mkauthors", "@typeset@author@bx", "@typeset@author@line", "@mkabstract", "@ACM@resetaffil",
+      "@ACM@checkaffil"],
+    "prints": {"macros": ["maketitle", "HyOrg@maketitle"], "contains": ["\\@mktitle", "\\@mkauthors"]},
+    "entries": [
+      {"role": "title", "how": "setter", "macro": "@mktitle"},
+      {"role": "subtitle", "how": "slot", "macro": "@subtitle"},
+      {"role": "authors", "how": "setter", "macro": "@mkauthors", "typed_by": "MakeUppercase",
+        "split": {"before": ["@typeset@author@bx", "@typeset@author@line"]},
+        "case_when": {"macro": "ACM@format@nr", "in": ["0", "1", "2", "3", "10"], "case": "upper"}, "lines": "names"},
+      {"role": "address", "how": "between", "after": "@ACM@resetaffil", "before": "@ACM@checkaffil", "nested": true},
+      {"role": "abstract", "how": "setter", "macro": "@mkabstract"},
+      {"role": "contact", "how": "setter", "macro": "@mkauthorsaddresses"}
+    ]
+  },
+  "elsarticle": {
+    "detect": ["elsauthors", "elsaddress", "MaketitleBox", "pprintMaketitle", "printFirstPageNotes"],
+    "prints": [{"macros": ["maketitle", "HyOrg@maketitle"], "contains": ["Maketitle"]},
+      {"macros": ["pprintMaketitle", "MaketitleBox"], "contains": ["\\@title", "\\elsauthors", "\\elsaddress"]}],
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "elsauthors", "lines": "sized"},
+      {"role": "address", "how": "slot", "macro": "elsaddress"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "keywords", "env": "keyword"}
+    ]
+  },
+  "llncs": {
+    "detect": ["institutename", "institute", "@institute", "fnmsep", "clearheadinfo"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\@author", "\\institutename"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "@author"},
+      {"role": "address", "how": "setter", "macro": "institutename"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "keywords", "how": "setter", "macro": "keywords"}
+    ]
+  },
+  "aa": {
+    "detect": ["aa@maketitle", "aa@title", "aa@author", "aa@institute", "aainstitutename", "aa@datefont"],
+    "prints": [{"macros": ["maketitle", "HyOrg@maketitle"], "contains": ["\\aa@maketitle"]},
+      {"macros": ["aa@maketitle"], "contains": ["\\aa@title", "\\aa@author", "\\aainstitutename", "\\aa@datefont"]}],
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "aa@title", "unwrap_before": "aa@datefont"},
+      {"role": "authors", "how": "slot", "macro": "aa@author", "unwrap_before": "aa@datefont"},
+      {"role": "address", "how": "setter", "macro": "aainstitutename"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "how": "slot", "macros": ["aa@abstract@i", "aa@abstract@ii", "aa@abstract@iii", "aa@abstract@iv", "aa@abstract@v"]},
+      {"role": "keywords", "how": "slot", "macro": "aa@keywords"}
+    ]
+  },
+  "snjnl": {
+    "detect": ["artauthors", "auaddress", "printabstract", "printkeywords", "corrauthemail", "authemail"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\artauthors", "\\auaddress"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "artauthors"},
+      {"role": "address", "how": "slot", "macro": "auaddress"},
+      {"role": "email", "how": "slot", "macro": "corrauthemail", "label": "*"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "how": "slot", "macro": "@abstract"},
+      {"role": "keywords", "how": "slot", "macro": "@keywords"}
+    ]
+  },
+  "achemso": {
+    "detect": ["acs@author@list", "acs@address@list", "acs@contact@details", "acs@email@list", "acs@author@cnt"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\acs@author@list", "\\acs@address@list"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "setter", "macro": "acs@author@list"},
+      {"role": "address", "how": "setter", "macro": "acs@address@list"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"}
+    ]
+  },
+  "svjour": {
+    "detect": ["institutename", "institute", "makeheadbox", "authrun", "titrun", "inst", "@maketitle"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\@author", "\\institutename"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title", "unwrap_after": "@maketitle"},
+      {"role": "authors", "how": "slot", "macro": "@author", "unwrap_after": "@maketitle"},
+      {"role": "address", "how": "setter", "macro": "institutename"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract", "how": "slot", "macros": ["@abstract"]},
+      {"role": "keywords", "how": "slot", "macros": ["@keywords"]}
+    ]
+  },
+  "aastex5": {
+    "detect": ["@maketitle", "make@title", "make@author", "make@affil", "make@authoremail", "make@altaffilmark", "make@and"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\@author", "\\@abstract"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "setter", "macro": "make@title"},
+      {"role": "authors", "how": "setter", "macro": "make@author", "split": {"before": "make@author"}},
+      {"role": "address", "how": "setter", "macros": ["make@affil", "make@altaffiltext"], "nested": true, "keeps_notes": true},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "keywords", "how": "setter", "macro": "@keywords"}
+    ]
+  },
+  "jheppub": {
+    "detect": ["maketitle", "@title", "auth@toks", "affil@toks", "email@toks", "emailAdd", "@fpheader"],
+    "prints": {"macros": ["maketitle", "HyOrg@maketitle"], "contains": ["\\@title", "\\auth@toks", "\\affil@toks"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "toks", "macro": "auth@toks"},
+      {"role": "address", "how": "toks", "macro": "affil@toks"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "how": "slot", "macro": "@abstract"},
+      {"role": "keywords", "how": "slot", "macro": "@keywords"}
+    ]
+  },
+  "pos": {
+    "detect": ["maketitle", "@title", "printAuthors", "affil@toks", "email@toks", "emailAdd", "PoScopyright@box"],
+    "prints": {"macros": ["maketitle", "HyOrg@maketitle"], "contains": ["\\@title", "\\printAuthors", "\\affil@toks"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "setter", "macro": "printAuthors"},
+      {"role": "address", "how": "toks", "macro": "affil@toks"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "how": "slot", "macro": "@abstract"}
+    ]
+  },
+  "spconf": {
+    "detect": ["maketitle", "@maketitle", "@title", "@name", "@address", "sthanks", "twoauthors"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\@name", "\\@address"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "@name", "open": true},
+      {"role": "address", "how": "slot", "macro": "@address"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "keywords", "env": "keywords"}
+    ]
+  },
+  "epl2": {
+    "detect": ["maketitle", "@maketitle", "epl@title", "epl@author", "epl@author@intitle", "epl@institute", "epl@abstract"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\epl@title", "\\epl@author@intitle", "\\epl@institute"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "epl@title"},
+      {"role": "authors", "how": "slot", "macro": "epl@author"},
+      {"role": "address", "how": "slot", "macro": "epl@institute"},
+      {"role": "pacs", "how": "slot", "macro": "epl@pacsset"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "how": "slot", "macro": "epl@abstract"}
+    ]
+  },
+  "ws": {
+    "detect": ["maketitle", "@maketitle", "@title", "@aabuffer", "authorfont", "affiliationfont", "catchline", "@clinebuf"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\@aabuffer"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "@aabuffer", "split": {"before": "authorfont"}},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "keywords", "how": "setter", "macro": "keywords"}
+    ]
+  },
+  "beamer": {
+    "detect": ["titlepage", "inserttitle", "insertauthor", "insertinstitute", "beamer@@tmpl@title",
+      "beamer@@tmpl@author", "beamer@@tmpl@institute", "beamer@@tmpl@date"],
+    "prints": {"macros": ["titlepage"], "contains": ["title page"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "setter", "macro": "beamer@@tmpl@title"},
+      {"role": "subtitle", "how": "setter", "macro": "insertsubtitle", "nested": true, "if_set": true},
+      {"role": "authors", "how": "setter", "macro": "beamer@@tmpl@author", "split": {"at": "beamer@andtitle"}, "lines": "one"},
+      {"role": "address", "how": "setter", "macro": "beamer@@tmpl@institute"},
+      {"role": "date", "how": "setter", "macro": "beamer@@tmpl@date"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"}
+    ]
+  },
+
+  "mnras": {
+    "detect": ["maketitle", "@title", "@author", "@date", "newauthor", "author@nextline", "nokeywords", "SFB@keywordstrue"],
+    "prints": {"macros": ["@maketitle", "maketitle"], "contains": ["\\@title", "\\@author", "\\@date"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "@author", "open": true, "split": {"token": "and"}},
+      {"role": "date", "how": "slot", "macro": "@date"},
+      {"role": "thanks", "how": "setter", "macros": ["endkeywords", "nokeywords"]},
+      {"role": "abstract", "env": "abstract"}
+    ]
+  },
+  "elsart": {
+    "detect": ["title@fmt", "author@fmt", "address@fmt", "author@fmt@init", "address@fmt@init", "open@fm", "close@fm", "output@glob@notes"],
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title", "during": "title@fmt"},
+      {"role": "authors", "how": "setter", "macro": "author@fmt"},
+      {"role": "address", "how": "setter", "macro": "address@fmt"},
+      {"role": "thanks", "how": "setter", "macro": "output@glob@notes"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "keywords", "env": "keyword"}
+    ]
+  },
+  "jaa": {
+    "detect": ["maketitle", "@title", "@author", "affilOne", "affilTwo", "corres", "msinfo"],
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "slot", "macro": "@author", "split": {"token": "and"}},
+      {"role": "thanks", "how": "setter", "macro": "corres"},
+      {"role": "address", "how": "toks", "macros": [
+        "affilOne", "affilTwo", "affilThree", "affilFour", "affilFive", "affilSix", "affilSeven", "affilEight",
+        "affilNine", "affilTen", "affilEleven", "affilTwelve", "affilThirteen", "affilFourteen", "affilFifteen", "affilSixteen",
+        "affilSeventeen", "affilEighteen", "affilNineteen", "affilTwenty", "affilTwentyone", "affilTwentytwo", "affilTwentythree", "affilTwentyfour",
+        "affilTwentyfive"]},
+      {"role": "abstract", "env": "abstract"}
+    ]
+  },
+  "eas": {
+    "detect": ["@settitle", "@setauthors", "@setabstract", "@@th@rs", "@dd@ddrss@", "@dd@scndddrss@"],
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "setter", "macro": "@settitle", "case": "upper"},
+      {"role": "authors", "how": "setter", "macro": "@setauthors"},
+      {"role": "address", "how": "setter", "macros": ["@dd@ddrss@", "@dd@scndddrss@"], "keeps_notes": true},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"}
+    ]
+  },
+  "vienna": {
+    "detect": ["@settitle", "@setauthors", "@@th@rs", "@dd@ddrss@", "@dd@scndddrss@"],
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "setter", "macro": "@settitle", "case": "upper"},
+      {"role": "authors", "how": "setter", "macro": "@setauthors"},
+      {"role": "address", "how": "setter", "macros": ["@dd@ddrss@", "@dd@scndddrss@"], "keeps_notes": true},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "keywords", "env": "keywords"}
+    ]
+  },
+  "iop": {
+    "detect": ["@ftitle", "@stitle", "@fauthor", "@sauthor", "address", "ead", "eads", "mailto"],
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "setter", "macros": ["@ftitle", "@stitle"]},
+      {"role": "authors", "how": "setter", "macros": ["@fauthor", "@sauthor"], "each_call": true},
+      {"role": "address", "how": "setter", "macro": "address", "of": "authors"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"}
+    ]
+  },
+  "interact": {
+    "detect": ["@maketitle", "articletype", "received", "name", "affil", "email"],
+    "prints": {"macros": ["@maketitle"], "contains": ["\\@title", "\\@author"]},
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "setter", "macro": "name"},
+      {"role": "address", "how": "setter", "macro": "affil"},
+      {"role": "email", "how": "setter", "macro": "email"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "keywords", "env": "keywords"}
+    ]
+  },
+  "cas": {
+    "detect": ["MaketitleBox", "LongMaketitleBox", "stmauthors", "stmaddress", "printFirstPageNotes"],
+    "notes": "thanks",
+    "entries": [
+      {"role": "title", "how": "slot", "macro": "@title"},
+      {"role": "authors", "how": "setter", "macro": "stmauthors"},
+      {"role": "address", "how": "setter", "macro": "stmaddress"},
+      {"role": "thanks", "how": "notes"},
+      {"role": "abstract", "env": "Abstract"}
+    ]
+  },
+  "amsart": {
+    "detect": ["@settitle", "@setauthors", "@setaddresses", "@setkeywords", "@setdate"],
+    "prints": [{"macros": ["maketitle", "HyOrg@maketitle"], "contains": ["\\@maketitle"]}, {"macros": ["@maketitle"], "contains": ["\\@settitle", "\\@setauthors"]}],
+    "lists": {"addresses": {"macro": "addresses", "before": "@setaddresses", "step": "author"}},
+    "entries": [
+      {"role": "title", "how": "setter", "macro": "@settitle", "case": "upper", "typed_by": "uppercasenonmath"},
+      {"role": "authors", "how": "setter", "macro": "@setauthors", "case": "upper", "typed_by": "MakeUppercase", "split": {"macro": "authors", "token": "and"}},
+      {"role": "dedicatory", "how": "slot", "macro": "@dedicatory"},
+      {"role": "date", "how": "slot", "macro": "@date"},
+      {"role": "subjclass", "how": "slot", "macro": "@subjclass"},
+      {"role": "keywords", "how": "slot", "macro": "@keywords"},
+      {"role": "thanks", "how": "setter", "macro": "@setthanks"},
+      {"role": "abstract", "env": "abstract"},
+      {"role": "address", "how": "list", "list": "addresses", "call": "address", "case": "smallcaps"},
+      {"role": "curraddr", "how": "list", "list": "addresses", "call": "curraddr", "case": "smallcaps"},
+      {"role": "email", "how": "list", "list": "addresses", "call": "email"},
+      {"role": "urladdr", "how": "list", "list": "addresses", "call": "urladdr"}
+    ]
+  }
+}

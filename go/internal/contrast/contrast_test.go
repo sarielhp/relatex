@@ -4,7 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/canonjson"
+	"github.com/sarielhp/relatex/internal/rubynum"
 )
 
 func parse(t *testing.T, hex string) RGB {
@@ -22,7 +23,7 @@ func TestRatioOfKnownPairs(t *testing.T) {
 		a, b string
 		want float64
 	}{{"#000000", "#ffffff", 21}, {"#777777", "#ffffff", 4.48}, {"#0000ff", "#ffffff", 8.59}, {"#ffffff", "#ffffff", 1}} {
-		if got := rec.Round(Ratio(parse(t, row.a), parse(t, row.b)), 2); got != row.want {
+		if got := rubynum.Round(Ratio(parse(t, row.a), parse(t, row.b)), 2); got != row.want {
 			t.Errorf("%s on %s: %v, want %v", row.a, row.b, got, row.want)
 		}
 	}
@@ -78,14 +79,14 @@ func TestAdjustKeepsAReadableInk(t *testing.T) {
 	}
 }
 
-func colorDocument() rec.Map {
-	span := func(color string) rec.Map { return rec.Map{"type": "text", "text": "x", "color": color} }
-	return rec.Map{"nodes": rec.Map{
-		"d":  rec.Map{"type": "document", "children": []any{"p1", "t"}},
-		"p1": rec.Map{"type": "paragraph", "content": []any{span("#00ff00"), span("#000080"), span("#000000"), rec.Map{"type": "rule", "color": "#ffff00"}}},
-		"t":  rec.Map{"type": "theorem", "children": []any{"pr"}},
-		"pr": rec.Map{"type": "proof", "children": []any{"p2"}},
-		"p2": rec.Map{"type": "paragraph", "content": []any{span("#ff0000")}},
+func colorDocument() map[string]any {
+	span := func(color string) map[string]any { return map[string]any{"type": "text", "text": "x", "color": color} }
+	return map[string]any{"nodes": map[string]any{
+		"d":  map[string]any{"type": "document", "children": []any{"p1", "t"}},
+		"p1": map[string]any{"type": "paragraph", "content": []any{span("#00ff00"), span("#000080"), span("#000000"), map[string]any{"type": "rule", "color": "#ffff00"}}},
+		"t":  map[string]any{"type": "theorem", "children": []any{"pr"}},
+		"pr": map[string]any{"type": "proof", "children": []any{"p2"}},
+		"p2": map[string]any{"type": "paragraph", "content": []any{span("#ff0000")}},
 	}}
 }
 
@@ -94,7 +95,7 @@ func colorDocument() rec.Map {
 func TestInksAndTheirBackgrounds(t *testing.T) {
 	inks := Inks(colorDocument())
 	want := map[string][]string{"#00ff00": {"page"}, "#000080": {"page"}, "#ff0000": {"proof"}}
-	if !rec.Equal(len(inks), len(want)) {
+	if !canonjson.Equal(len(inks), len(want)) {
 		t.Fatalf("inks %v", inks)
 	}
 	for color, kinds := range want {
@@ -109,34 +110,53 @@ func TestInksAndTheirBackgrounds(t *testing.T) {
 func TestAdjustmentsRecordAndRestore(t *testing.T) {
 	document := colorDocument()
 	record := Adjustments(document)
-	items := rec.FetchList(record, "items")
-	if len(items) != 2 || rec.FetchString(rec.AsMap(items[0]), "ink") != "#00ff00" || rec.FetchString(rec.AsMap(items[1]), "ink") != "#ff0000" {
+	items := record["items"].([]any)
+	first, second := items[0].(map[string]any), items[1].(map[string]any)
+	if len(items) != 2 || first["ink"] != "#00ff00" || second["ink"] != "#ff0000" {
 		t.Fatalf("record %v", record)
 	}
-	green := rec.AsMap(items[0])
-	if rec.FetchString(green, "background") != "#faf9f6" || rec.FetchString(rec.AsMap(items[1]), "background") != "#eef7ea" {
+	if first["background"] != "#faf9f6" || second["background"] != "#eef7ea" {
 		t.Errorf("backgrounds %v", items)
 	}
 	document[Field] = record
-	adjusted := rec.FetchString(green, "adjusted")
-	inventory := rec.Map{"blocks": []any{rec.Map{"content": []any{rec.Map{"color": adjusted, "text": adjusted}}}},
-		"text_paint": []any{rec.Map{"color": cssRGB(adjusted)}}, "tables": []any{rec.Map{"run_colors": []any{cssRGB(adjusted), nil}}}}
+	adjusted := first["adjusted"].(string)
+	inventory := map[string]any{"blocks": []any{map[string]any{"content": []any{map[string]any{"color": adjusted, "text": adjusted}}}},
+		"text_paint": []any{map[string]any{"color": cssRGB(adjusted)}}, "tables": []any{map[string]any{"run_colors": []any{cssRGB(adjusted), nil}}}}
 	restored := Restore(inventory, document)
-	span := rec.AsMap(rec.FetchList(rec.AsMap(rec.FetchList(restored, "blocks")[0]), "content")[0])
+	span := restored["blocks"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)
 	if span["color"] != "#00ff00" || span["text"] != adjusted {
 		t.Errorf("restored span %v", span)
 	}
-	if rec.AsMap(rec.FetchList(restored, "text_paint")[0])["color"] != "rgb(0, 255, 0)" {
+	if restored["text_paint"].([]any)[0].(map[string]any)["color"] != "rgb(0, 255, 0)" {
 		t.Errorf("restored paint %v", restored["text_paint"])
 	}
-	if colors := rec.FetchList(rec.AsMap(rec.FetchList(restored, "tables")[0]), "run_colors"); colors[0] != "rgb(0, 255, 0)" || colors[1] != nil {
+	if colors := restored["tables"].([]any)[0].(map[string]any)["run_colors"].([]any); colors[0] != "rgb(0, 255, 0)" || colors[1] != nil {
 		t.Errorf("restored run colors %v", colors)
 	}
-	green["adjusted"] = "#000000"
+	first["adjusted"] = "#000000"
 	defer func() {
 		if recover() == nil {
 			t.Error("a forged adjustment was accepted")
 		}
 	}()
 	Restore(inventory, document)
+}
+
+func TestDocumentBackdropsAndCanvasScoped(t *testing.T) {
+	doc := map[string]any{
+		"nodes": map[string]any{"bad": map[string]any{"children": "not-a-list"}},
+		"text_paint": map[string]any{
+			"canvas": "#f0f1f2",
+			"backdrops": []any{
+				map[string]any{"ink": "#112233", "fill": "#ddeeff", "text": "hello"},
+			},
+		},
+	}
+	if got := Canvas(doc); got != "#f0f1f2" {
+		t.Fatalf("Canvas = %q", got)
+	}
+	backdrops := DocumentBackdrops(doc)
+	if len(backdrops["#112233"]) != 1 || backdrops["#112233"][0].Fill != "#ddeeff" {
+		t.Fatalf("DocumentBackdrops = %+v", backdrops)
+	}
 }

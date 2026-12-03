@@ -1,14 +1,10 @@
 package stylemodel
 
-import (
-	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
-)
+import "testing"
 
 // Decision 104's font zoo: a condensed series or Latin Modern's upright italic stopped a conversion.
 func TestWidthQualifiedSeriesAndUprightItalic(t *testing.T) {
-	style := rec.Map{"source": "nfss-font-id", "font_id": int64(17), "font_name": "DejaVuSansCondensed-Bold-tlf-t1",
+	style := map[string]any{"source": "nfss-font-id", "font_id": int64(17), "font_name": "DejaVuSansCondensed-Bold-tlf-t1",
 		"size_sp": int64(655360), "encoding": "T1", "family": "DejaVuSans-TLF", "series": "bc", "shape": "ui",
 		"generic": "sans-serif"}
 	properties := Properties(style)

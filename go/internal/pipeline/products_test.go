@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/engine"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/texsandbox"
@@ -35,6 +36,15 @@ func stubTexToolchain(t *testing.T, dir string) string {
 
 func seedCachedEngine(t *testing.T, opts Options) {
 	t.Helper()
+	// The engine key holds the sandbox helpers mounted beyond /usr (decision 129, amendment 6): keep them
+	// on the system PATH so the seeded key does not depend on the caller (tqed reaches a source-built
+	// pdfinfo first), as TestSandboxHelpersEnterTheEngineKey does.
+	t.Setenv("PATH", "/usr/bin:/bin")
+	for _, name := range texsandbox.SandboxHelpers {
+		t.Setenv(command.ToolVariable(name), "")
+	}
+	t.Cleanup(func() { command.ConfigureTools(nil) })
+	command.ConfigureTools(nil)
 	opts.Work = filepath.Join(t.TempDir(), "seed-work")
 	seed := newConversion(opts)
 	seed.inputStage()
@@ -43,7 +53,7 @@ func seedCachedEngine(t *testing.T, opts Options) {
 	config := ojson.Object{
 		{"engine", doctor.Report},
 		{"jobs", seed.options.Jobs},
-		{"identity", engine.SourceIdentity(seed.archive.Manifest)},
+		{"identity", stageValue(engine.SourceIdentity(seed.archive.Manifest)).Record()},
 	}
 	if seed.authorMath {
 		config = append(config, ojson.Pair{"author_math", true})

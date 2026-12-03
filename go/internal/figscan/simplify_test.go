@@ -42,7 +42,7 @@ func TestSimplifyClosedKeepsCorners(t *testing.T) {
 	var points []Point
 	for i, c := range corners {
 		next := corners[(i+1)%len(corners)]
-		for k := 0; k < 5; k++ {
+		for k := range 5 {
 			f := float64(k) / 5
 			points = append(points, Point{c[0] + f*(next[0]-c[0]), c[1] + f*(next[1]-c[1])})
 		}

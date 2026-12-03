@@ -16,28 +16,27 @@ import (
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/media"
 	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // turnedFigureDocument is a document whose one figure is page one of pagePDF (a blue square at
 // x 10-50, y 20-60 of a 200 pt page) included with \includegraphics[angle=-90].
-func turnedFigureDocument(t *testing.T) rec.Map {
+func turnedFigureDocument(t *testing.T) map[string]any {
 	t.Helper()
 	original := mediamodel.Encoded(pagePDF(t), "application/pdf")
 	sha := original["sha256"].(string)
 	size := geometry.BPToSP(200)
-	turn := rec.Map{"kind": "rotate", "cos": int64(0), "sin": int64(-1), "origin_x": int64(0), "origin_y": int64(0),
+	turn := map[string]any{"kind": "rotate", "cos": int64(0), "sin": int64(-1), "origin_x": int64(0), "origin_y": int64(0),
 		"width": size, "height": int64(0), "depth": size, "input_width": size, "input_height": size, "input_depth": int64(0)}
-	placement := media.Placement(rec.Map{"page": int64(1), "pagebox": "cropbox", "natural_width": size, "natural_height": size},
-		rec.Map{"width": size, "height": size, "viewport": []any{0.0, 0.0, 200.0, 200.0}, "clip": false}, []any{turn})
-	id := rec.FetchString(placement, "id")
+	placement := media.Placement(map[string]any{"page": int64(1), "pagebox": "cropbox", "natural_width": size, "natural_height": size},
+		map[string]any{"width": size, "height": size, "viewport": []any{0.0, 0.0, 200.0, 200.0}, "clip": false}, []any{turn})
+	id := placement["id"].(string)
 	display := mediamodel.Encoded([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>`), "image/svg+xml")
 	display["placement"] = id
-	asset := rec.Map{"schema_version": mediamodel.MediaVersion, "sha256": sha, "metadata": rec.Map{},
-		"placements": rec.Map{id: placement}, "representations": rec.Map{"original": original, "display:" + id: display}}
-	nodes := rec.Map{"p1": rec.Map{"id": "p1", "type": "paragraph", "content": []any{rec.Map{"type": "image", "id": "i1",
+	asset := map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": sha, "metadata": map[string]any{},
+		"placements": map[string]any{id: placement}, "representations": map[string]any{"original": original, "display:" + id: display}}
+	nodes := map[string]any{"p1": map[string]any{"id": "p1", "type": "paragraph", "content": []any{map[string]any{"type": "image", "id": "i1",
 		"asset": sha, "source": "figures/turned.pdf", "placement": placement}}}}
-	return rec.Map{"language": rec.Map{"tag": "en"}, "assets": rec.Map{"items": rec.Map{sha: asset}},
+	return map[string]any{"language": map[string]any{"tag": "en"}, "assets": map[string]any{"items": map[string]any{sha: asset}},
 		"nodes": nodes, "block_order": []any{"p1"}}
 }
 
@@ -45,7 +44,7 @@ func turnedFigureDocument(t *testing.T) rec.Map {
 // amendment 1) reaches the describer turned: its picture and its geometry, which says so.
 func TestTurnedFigureIsDescribedAsPrinted(t *testing.T) {
 	document := turnedFigureDocument(t)
-	figure := figdesc.Figures(document)[0]
+	figure := figdesc.Figures("../../..", document)[0]
 	if figure.Turns != 3 {
 		t.Fatalf("turns %d, want 3 (a quarter turn clockwise)", figure.Turns)
 	}
@@ -94,7 +93,7 @@ func decodePNG(t *testing.T, path string) image.Image {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	picture, err := png.Decode(file)
 	if err != nil {
 		t.Fatal(err)
@@ -107,25 +106,27 @@ func blue(c color.Color) bool {
 	return b > 0xc000 && r < 0x4000 && g < 0x4000
 }
 
-// cropPDF is a one-page PDF whose media box (200 pt) holds a leftover square outside its crop box
-// (the lower-left 100 pt), as drawing programs leave them.
-func cropPDF() []byte {
+// cropPDF is a one-page PDF with two blue squares and a crop box in the lower left of the media box.
+func cropPDF(width, height int) []byte {
 	content := "0 0 1 rg 10 10 40 40 re f 150 150 40 40 re f"
 	objects := []string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /CropBox [0 0 100 100] /Contents 4 0 R >>",
+		fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /CropBox [0 0 %d %d] /Contents 4 0 R >>",
+			2*width, 2*height, width, height),
 		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content)}
-	data := "%PDF-1.7\n"
+	var data strings.Builder
+	data.WriteString("%PDF-1.7\n")
 	offsets := []int{}
 	for index, object := range objects {
-		offsets = append(offsets, len(data))
-		data += fmt.Sprintf("%d 0 obj\n%s\nendobj\n", index+1, object)
+		offsets = append(offsets, data.Len())
+		data.WriteString(fmt.Sprintf("%d 0 obj\n%s\nendobj\n", index+1, object))
 	}
-	start := len(data)
-	data += fmt.Sprintf("xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	start := data.Len()
+	data.WriteString(fmt.Sprintf("xref\n0 %d\n0000000000 65535 f \n", len(objects)+1))
 	for _, offset := range offsets {
-		data += fmt.Sprintf("%010d 00000 n \n", offset)
+		data.WriteString(fmt.Sprintf("%010d 00000 n \n", offset))
 	}
-	return []byte(data + fmt.Sprintf("trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, start))
+	data.WriteString(fmt.Sprintf("trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, start))
+	return []byte(data.String())
 }
 
 // TestWholePageRendersItsCropBox: the describer sees what the paper prints, the crop box, not the
@@ -137,7 +138,7 @@ func TestWholePageRendersItsCropBox(t *testing.T) {
 	}
 	directory := t.TempDir()
 	path, target := filepath.Join(directory, "in.pdf"), filepath.Join(directory, "out")
-	if err := os.WriteFile(path, cropPDF(), 0o600); err != nil {
+	if err := os.WriteFile(path, cropPDF(100, 100), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := exec.Command(tool, rasterArgs(&figdesc.Figure{Page: 1, PageBox: "cropbox"}, path, target)...).Run(); err != nil {

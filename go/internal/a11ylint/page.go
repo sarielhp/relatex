@@ -5,6 +5,7 @@ import (
 	"html"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/authordir"
@@ -59,7 +60,7 @@ func ReviewPage(paper Paper, items []Item, productDir string, crops ...Crop) (st
 	published := map[string]string{}
 	for kind, list := range groups {
 		for index := range list {
-			if name, path := publishedPicture(list[index].items[0].Item.Target, productDir); name != "" {
+			if name, path := publishedPicture(list[index].items[0].Item, productDir); name != "" {
 				list[index].image = name
 				published[name] = path
 			}
@@ -74,7 +75,7 @@ func ReviewPage(paper Paper, items []Item, productDir string, crops ...Crop) (st
 		"<title>" + reviewPageTitle + "</title><style>" + reviewPageStyle + "</style></head><body><main>\n")
 	fmt.Fprintf(&out, "<h1>%s</h1>\n<p>%d items and %d figure groups. Each place is the source as it is; the page changes nothing.</p>\n",
 		reviewPageTitle, len(items), ReviewGroups(items))
-	if summary := ExportSummary(paper); summary != "" {
+	if summary := ExportSummary(paper, items); summary != "" {
 		out.WriteString("<p><strong>" + html.EscapeString(summary) + "</strong></p>\n")
 	}
 	writeContents(&out, order, counts)
@@ -110,7 +111,7 @@ func figureGroups(items []Item) map[string][]figurePageGroup {
 		if !figureKind(item.Kind) {
 			continue
 		}
-		id := item.Kind + "\x00" + item.Target
+		id := item.Kind + "\x00" + item.Target + "\x00" + item.Key
 		place := pageItem{Item: item, Index: position}
 		if at, found := first[id]; found {
 			groups[item.Kind][at].items = append(groups[item.Kind][at].items, place)
@@ -124,15 +125,22 @@ func figureGroups(items []Item) map[string][]figurePageGroup {
 
 // publishedPicture is a group's picture in productDir/figs: its source name's stem with a derived
 // form first, or "" when the product does not hold it.
-func publishedPicture(target, productDir string) (string, string) {
-	if target == "" || productDir == "" {
+func publishedPicture(item Item, productDir string) (string, string) {
+	if item.Target == "" || productDir == "" {
 		return "", ""
 	}
-	stem := figures.SourceName(target)
+	stem := item.Key
 	if stem == "" {
+		stem = figures.SourceName(item.Target)
+	}
+	if !filepath.IsLocal(stem) || filepath.Base(stem) != stem {
 		return "", ""
 	}
-	for _, extension := range pictureExtensions {
+	extensions := pictureExtensions
+	if slices.Contains(extensions, strings.ToLower(filepath.Ext(stem))) {
+		extensions = append([]string{""}, extensions...)
+	}
+	for _, extension := range extensions {
 		name := stem + extension
 		path := filepath.Join(productDir, "figs", name)
 		if info, err := os.Stat(path); err == nil && !info.IsDir() {
@@ -166,12 +174,7 @@ func pageCounts(items []Item) (map[string]int, []string) {
 }
 
 func contains(values []string, value string) bool {
-	for _, candidate := range values {
-		if candidate == value {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(values, value)
 }
 
 func itemsOfKind(items []Item, kind string) []pageItem {

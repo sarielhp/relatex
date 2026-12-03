@@ -4,18 +4,20 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/artifacts"
 	"github.com/sarielhp/relatex/internal/assets"
+	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
@@ -27,8 +29,10 @@ var (
 	rerunRequest        = regexp.MustCompile(`(?i)Rerun to get|Please rerun|rerun LaTeX`)
 	undefinedReferences = regexp.MustCompile(`(?i)undefined references|Citation .*undefined|Reference .*undefined`)
 	logErrors           = regexp.MustCompile(`^!|^l\.[0-9]+|^relatex: unsupported graphic:`)
-	// convergence is PaperCheck::CONVERGENCE: the files whose stability ends the passes.
-	convergence = regexp.MustCompile(`\.(?:aux|toc|out|lof|lot|bcf|run\.xml|nav|snm)\z`)
+	// convergence is PaperCheck::CONVERGENCE: the files whose stability ends the passes. JOB.spl is
+	// elsarticle's \biboptions, written by one pass and read by the class on the next (papers5/1359:
+	// sort&compress).
+	convergence = regexp.MustCompile(`\.(?:aux|toc|out|lof|lot|bcf|run\.xml|nav|snm|spl)\z`)
 	// stale is PaperCheck::STALE: products of the author's own builds, set aside before ours.
 	stale = artifacts.AuthorBuildProducts
 )
@@ -41,13 +45,15 @@ type build struct {
 
 // variant is SourceProbe#variant: one build, its diagnosis and the earlier passes' streams
 // pruned; a failure of the build is its result.
-func (p *Probe) variant(strategy string) (result rec.Map) {
-	defer p.failedBuild(&result)
+func (p *Probe) variant(strategy string) (result BuildResult) {
+	defer failedBuild(&result)
+	if command.Stopping() {
+		fail("Interrupted")
+	}
 	b := p.prepareVariant(strategy)
 	if p.seed != nil {
-		p.seed.Apply(b.output)
-		// A shipped JOB.bbl is read from the source: a seeded one (an earlier attempt's processor
-		// output) would shadow it (second cohort 310).
+		p.seed.apply(b.output)
+		// Processor output from an older seed must yield to the shipped JOB.bbl.
 		if shippedBibliography(b) {
 			check(removeIfPresent(filepath.Join(b.output, b.job+".bbl")))
 		}
@@ -59,26 +65,13 @@ func (p *Probe) variant(strategy string) (result rec.Map) {
 	command.Trace("engine: " + strategy + " diagnosed")
 	pruneStreams(b, len(stages))
 	state := "failed"
-	if result["compiled"] == true {
+	if result.Compiled {
 		state = "compiled"
 	}
 	if (state == "compiled" && !Quiet) || (state != "compiled" && !QuietFailures) {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", strategy, state)
 	}
 	return result
-}
-
-// failedBuild is variant's rescue of Relatex::Failure.
-func (p *Probe) failedBuild(result *rec.Map) {
-	recovered := recover()
-	if recovered == nil {
-		return
-	}
-	failure, ok := recovered.(rec.Failure)
-	if !ok || failure.Lookup {
-		panic(recovered)
-	}
-	*result = rec.Map{"compiled": false, "error": failure.Message}
 }
 
 // prepareVariant is PaperBuilds#prepare_variant: the working copy with the collector, the
@@ -93,9 +86,9 @@ func (p *Probe) prepareVariant(strategy string) build {
 	}
 	collector := filepath.Join(source, "_relatex_probe")
 	if _, err := os.Lstat(collector); err == nil {
-		rec.Fail("Collector directory collision")
+		fail("Collector directory collision")
 	}
-	copyTree(filepath.Join(Root, "tex"), collector)
+	copyTree(filepath.Join(p.options.Root, "tex"), collector)
 	job := JobName(p.main)
 	for _, extension := range stale {
 		path := filepath.Join(p.workingIn(source), job+"."+extension)
@@ -135,7 +128,7 @@ func (p *Probe) wrapper(strategy string) string {
 	if strategy != "control" {
 		// relatex-preamble keeps the paragraphs the preamble sets in inserts (footnote text) for the
 		// collector to read once it starts.
-		prefix = "\\directlua{ltd_preamble = require('relatex-preamble')}\n" +
+		prefix = p.hookOffLine() + "\\directlua{ltd_preamble = require('relatex-preamble')}\n" +
 			"\\AddToHook{begindocument/before}{\\RequirePackage{relatex-external}}\n"
 		if os.Getenv("RELATEX_LUAPROF") != "" {
 			prefix = "\\directlua{dofile(\"_relatex_probe/relatex-prof.lua\"); relatex_prof_mark(\"start\")}\n" +
@@ -156,19 +149,20 @@ func (p *Probe) minimumPasses() int {
 
 // compileVariant is SourceProbe#compile_variant: passes until the cross-reference files stop
 // changing and the log asks for no rerun, the bibliography rerun whenever its request changes.
-func (p *Probe) compileVariant(b build) []rec.Map {
-	stages := []rec.Map{}
+func (p *Probe) compileVariant(b build) []Stage {
+	stages := []Stage{}
 	fonts := texsandbox.NewFontGenerator(p.doctor.Engine)
 	defer func() {
 		p.recordGeneratedFonts(fonts.Generated)
 	}()
-	var previous rec.Map
+	var previous map[string]string
 	var bibliography []string
+	var requested []string
 	indexed := ""
 	if p.seed != nil {
 		previous = convergenceState(b)
-		writeJSON(filepath.Join(b.output, "pass-0-state.json"), previous)
-		bibliography = p.seed.BibliographySignature(b.job)
+		writeJSON(filepath.Join(b.output, "pass-0-state.json"), canonjson.StringMap(previous))
+		bibliography = p.seed.bibliographySignature(b.job)
 	}
 	for pass := 1; pass <= 5; pass++ {
 		read, readIndex := bibliographyDigest(b), indexDigest(b)
@@ -178,33 +172,47 @@ func (p *Probe) compileVariant(b build) []rec.Map {
 		if !passed(stage) {
 			break
 		}
-		// A source that ships its JOB.bbl is typeset with it, as the ordinary build and arXiv do:
-		// running the processor again could print what the author's never did (second cohort 310:
-		// a \url its shipped bibliography spells \texttt). One biblatex rejects as another format
-		// version still needs the processor (paper 40).
 		log := readLog(filepath.Join(b.output, fmt.Sprintf("pass-%d.log", pass)))
-		rejected := shippedBibliography(b) && rejectedBibliography.MatchString(strings.ReplaceAll(log, "\n", ""))
-		if rejected {
-			p.setAsideRejectedBibliography(b)
-		}
-		honoured := shippedBibliography(b) && !rejected
-		// The seed's processor output was removed for the shipped one; its request alone runs nothing.
-		if rejected && bibliographyDigest(b) == "" {
-			bibliography = nil
-		}
-		if signature := p.bibliographyRequest(b); !honoured && signature != nil && !slices.Equal(signature, bibliography) {
-			p.runBibliography(b, signature[0])
-			bibliography = signature
-		}
+		bibliography = p.updateBibliography(b, bibliography, log)
 		indexed = p.updateIndex(b, indexed)
 		// A bibliography or index the pass did not read (the processor rewrote it) needs another pass.
 		changed := bibliographyDigest(b) != read || indexDigest(b) != readIndex
-		if pass >= p.minimumPasses() && previous != nil && rec.Equal(state, previous) && !changed && !rerunRequest.MatchString(log) {
+		asked := rerunLines(log)
+		if pass >= p.minimumPasses() && previous != nil && maps.Equal(state, previous) && !changed && settledRequest(asked, requested) {
+			if len(asked) > 0 {
+				stages[len(stages)-1].PersistentRerun = true
+			}
 			break
 		}
-		previous = state
+		previous, requested = state, asked
 	}
 	return stages
+}
+
+// rerunLines are the lines of a log that ask for another run.
+func rerunLines(log string) []string {
+	lines := []string{}
+	for line := range strings.SplitSeq(log, "\n") {
+		if rerunRequest.MatchString(line) {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	return lines
+}
+
+// settledRequest is whether a pass whose cross-reference files stopped changing needs no further
+// pass: it asked for no rerun, or for the same one the pass before did. LaTeX keeps asking when a
+// package (breqn with the 2026 kernel: "Label(s) may have changed") disagrees with its own aux
+// file; the plain build never stops asking either, and a pass that rewrites nothing and asks for
+// the same rerun again would only repeat itself.
+func settledRequest(asked, previous []string) bool {
+	return len(asked) == 0 || slices.Equal(asked, previous)
+}
+
+// persistentRerun is whether the build ended on a rerun request it had already seen, with its
+// cross-reference files unchanged: the request is no sign of an unfinished build.
+func persistentRerun(stages []Stage) bool {
+	return len(stages) > 0 && stages[len(stages)-1].PersistentRerun
 }
 
 // bibliographyDigest is the SHA-256 of the build's JOB.bbl, "" without one.
@@ -227,35 +235,34 @@ func readLog(path string) string {
 // (decision 082); every other pass halts on its first error. Missing TFMs trigger mktextfm and
 // rerun the pass until all needed fonts are generated, nothing new is recovered, or the build cap
 // is reached (decision 158).
-func (p *Probe) texPass(b build, pass int, fonts *texsandbox.FontGenerator) rec.Map {
+func (p *Probe) texPass(b build, pass int, fonts *texsandbox.FontGenerator) Stage {
 	log := filepath.Join(b.output, fmt.Sprintf("pass-%d.log", pass))
-	settling := false
-	return fonts.RunPass(log, p.deadline, func() rec.Map {
-		var stage rec.Map
-		stage, settling, _ = p.runTexPass(b, pass)
-		return stage
-	}, func() {
-		if settling {
-			removeIfPresent(filepath.Join(b.output, b.job+".aux"))
+	for {
+		stage, settling := p.runTexPass(b, pass, log)
+		if succeeded(stage) || stage.Timeout || !fonts.RecoverLog(log, p.deadline) {
+			return stage
 		}
-	})
+		if settling {
+			check(removeIfPresent(filepath.Join(b.output, b.job+".aux")))
+		}
+	}
 }
 
-func (p *Probe) runTexPass(b build, pass int) (rec.Map, bool, string) {
+func (p *Probe) runTexPass(b build, pass int, log string) (Stage, bool) {
 	environment := p.environment(b, pass)
 	settling := !isFile(filepath.Join(b.output, b.job+".aux"))
 	arguments := p.texPassArguments(b, settling)
 	mirrorDirectories(b.working, b.output)
 	wrapped := p.doctor.WrapWith(arguments, b.source, b.output, b.working, environment, p.options.Host.mounts())
-	log := filepath.Join(b.output, fmt.Sprintf("pass-%d.log", pass))
-	stage := command.Run(wrapped, b.working, log, p.remaining(), environment)
-	command.WriteReceipt(filepath.Join(b.output, fmt.Sprintf("pass-%d-stage.json", pass)), stage)
+	stage := runCommand(wrapped, b.working, log, p.remaining(), environment)
+	receipt := filepath.Join(b.output, fmt.Sprintf("pass-%d-stage.json", pass))
+	stage.writeReceipt(receipt)
 	if settling && settles(stage, b, log) {
 		// The receipt says so, for the evidence verifiers (papersource, PaperSource).
-		stage["settled"] = true
-		writeJSON(filepath.Join(b.output, fmt.Sprintf("pass-%d-stage.json", pass)), stage)
+		stage.Settled = true
+		stage.writeReceipt(receipt)
 	}
-	return stage, settling, log
+	return stage, settling
 }
 
 func (p *Probe) texPassArguments(b build, settling bool) []string {
@@ -274,25 +281,25 @@ func (p *Probe) texPassArguments(b build, settling bool) []string {
 var settlingFatal = regexp.MustCompile(`(?m)^! Emergency stop|Fatal error occurred|\(job aborted`)
 
 // settles: a failed first pass that wrote JOB.aux without a fatal stop.
-func settles(stage rec.Map, b build, log string) bool {
-	if succeeded(stage) || stage["timeout"] == true || !isFile(filepath.Join(b.output, b.job+".aux")) {
+func settles(stage Stage, b build, log string) bool {
+	if succeeded(stage) || stage.Timeout || !isFile(filepath.Join(b.output, b.job+".aux")) {
 		return false
 	}
 	return !settlingFatal.MatchString(readLog(log))
 }
 
 // passed: a pass that succeeded or settled.
-func passed(stage rec.Map) bool { return succeeded(stage) || stage["settled"] == true }
+func passed(stage Stage) bool { return succeeded(stage) || stage.Settled }
 
 // settlingErrors are a settled first pass's errors, recorded though they did not decide the build.
-func settlingErrors(b build, stages []rec.Map) []any {
-	errors := []any{}
-	if len(stages) == 0 || stages[0]["settled"] != true {
+func settlingErrors(b build, stages []Stage) []string {
+	errors := []string{}
+	if len(stages) == 0 || !stages[0].Settled {
 		return errors
 	}
 	for _, line := range lines(readLog(filepath.Join(b.output, "pass-1.log"))) {
-		line = rec.Strip(line)
-		if strings.HasPrefix(line, "! ") && !slices.Contains(errors, any(line)) && len(errors) < 12 {
+		line = stripText(line)
+		if strings.HasPrefix(line, "! ") && !slices.Contains(errors, line) && len(errors) < 12 {
 			errors = append(errors, line)
 		}
 	}
@@ -308,12 +315,13 @@ func (p *Probe) environment(b build, pass int) map[string]string {
 		seeded = "1"
 	}
 	environment := texsandbox.WithGeneratedFonts(map[string]string{"PATH": command.ToolPath(p.doctor.Engine),
-		"TEXINPUTS": command.SearchList(".", b.collector, ""), "LUAINPUTS": command.SearchList(b.collector, ""),
+		"TMPDIR":    filepath.Join(p.Directory, b.strategy, "tmp"),
+		"TEXINPUTS": p.options.Host.searchPath(b.collector), "LUAINPUTS": command.SearchList(b.collector, ""),
 		"TEXFORMATS": filepath.Dir(p.doctor.FormatPath()),
-		"TEXMFVAR":   filepath.Join(p.Directory, b.strategy, "texmf-var"), "TEXMFCACHE": seedFontCache(cache, p),
+		"TEXMFVAR":   filepath.Join(p.Directory, b.strategy, "texmf-var"), "TEXMFCACHE": texsandbox.SeedFontCache(cache, p.doctor),
 		"RELATEX_STREAM": filepath.ToSlash(filepath.Join(b.output, fmt.Sprintf("pass-%d.jsonl", pass))),
 		"RELATEX_MATHML": filepath.ToSlash(filepath.Join(b.output, b.job+"-luamml-mathml.html")), "RELATEX_ATTEMPT": filepath.Base(p.Directory),
-		"RELATEX_PASS": fmt.Sprint(pass), "RELATEX_INPUT": command.FileDigest(filepath.Join(b.source, p.main)),
+		"RELATEX_PASS": strconv.Itoa(pass), "RELATEX_INPUT": command.FileDigest(filepath.Join(b.source, p.main)),
 		"RELATEX_STRATEGY": b.strategy, "RELATEX_SEEDED": seeded})
 	// The collector names the files TeX read from a main file's subdirectory as the source does.
 	if directory := path.Dir(p.main); directory != "." {
@@ -323,9 +331,6 @@ func (p *Probe) environment(b build, pass int) map[string]string {
 	// the readings of paragraphs, pages, tables, citations and the rest.
 	if p.options.ExternalOnly {
 		environment["RELATEX_LEAN"] = "1"
-	}
-	if host := p.options.Host; host != nil && len(host.SearchPath) > 0 {
-		environment["TEXINPUTS"] = host.searchPath(b.collector)
 	}
 	if p.options.AuthorMath {
 		names := filepath.Join(b.output, "math-macro-names.txt")
@@ -339,20 +344,18 @@ func (p *Probe) environment(b build, pass int) map[string]string {
 
 // convergenceState is PaperBuilds#convergence_state: the convergence files of the build's
 // output with their digests, not the per-pass copies or the supplied ones.
-func convergenceState(b build) rec.Map {
-	state := rec.Map{}
-	for name, digest := range artifacts.FileManifest(b.output) {
+func convergenceState(b build) map[string]string {
+	state := artifacts.FileDigests(b.output)
+	maps.DeleteFunc(state, func(name, _ string) bool {
 		base := filepath.Base(name)
-		if convergence.MatchString(name) && !strings.HasPrefix(base, "pass-") && !strings.HasPrefix(base, "supplied.") {
-			state[name] = digest
-		}
-	}
+		return !convergence.MatchString(name) || strings.HasPrefix(base, "pass-") || strings.HasPrefix(base, "supplied.")
+	})
 	return state
 }
 
-func saveState(b build, pass int) rec.Map {
+func saveState(b build, pass int) map[string]string {
 	state := convergenceState(b)
-	writeJSON(filepath.Join(b.output, fmt.Sprintf("pass-%d-state.json", pass)), state)
+	writeJSON(filepath.Join(b.output, fmt.Sprintf("pass-%d-state.json", pass)), canonjson.StringMap(state))
 	aux := filepath.Join(b.output, b.job+".aux")
 	if info, err := os.Stat(aux); err == nil && info.Mode().IsRegular() {
 		check(copyFile(aux, filepath.Join(b.output, fmt.Sprintf("pass-%d.aux", pass))))
@@ -376,7 +379,7 @@ func pruneStreams(b build, final int) {
 
 // diagnose is PaperBuilds#diagnose: whether the build compiled, its errors and dependencies,
 // and for the external build its physical page count.
-func (p *Probe) diagnose(b build, stages []rec.Map) rec.Map {
+func (p *Probe) diagnose(b build, stages []Stage) BuildResult {
 	compiled := len(stages) >= p.minimumPasses() && succeeded(stages[len(stages)-1])
 	for _, stage := range stages {
 		compiled = compiled && passed(stage)
@@ -385,17 +388,18 @@ func (p *Probe) diagnose(b build, stages []rec.Map) rec.Map {
 		compiled = false
 	}
 	log := readLog(filepath.Join(b.output, fmt.Sprintf("pass-%d.log", len(stages))))
-	dependencies := []any{}
+	dependencies := []Dependency{}
 	if recorder := filepath.Join(b.output, b.job+".fls"); isFile(recorder) {
 		dependencies = recordedDependencies(recorder, b.source, b.working)
 	}
-	writeJSON(filepath.Join(b.output, "dependencies.json"), dependencies)
-	errors := logErrorLines(log)
-	result := rec.Map{"compiled": compiled, "passes": int64(len(stages)), "unresolved_references_or_rerun": rerunRequest.MatchString(log),
-		"undefined_references": undefinedReferences.MatchString(log),
-		"errors":               errors}
-	if settled := settlingErrors(b, stages); len(settled) > 0 {
-		result["settling_errors"] = settled
+	writeJSON(filepath.Join(b.output, "dependencies.json"), recordList(dependencies))
+	result := BuildResult{
+		Compiled:                    compiled,
+		Passes:                      int64(len(stages)),
+		UnresolvedReferencesOrRerun: rerunRequest.MatchString(log) && !persistentRerun(stages),
+		UndefinedReferences:         undefinedReferences.MatchString(log),
+		Errors:                      buildLogErrors(log, filepath.Join(b.output, b.job+".log"), b.source),
+		SettlingErrors:              settlingErrors(b, stages),
 	}
 	if !isFile(filepath.Join(b.output, fmt.Sprintf("pass-%d.jsonl", len(stages)))) || b.strategy != "external" || !compiled {
 		return result
@@ -405,27 +409,10 @@ func (p *Probe) diagnose(b build, stages []rec.Map) rec.Map {
 
 // pageCount is the physical page count of the external build's PDF; a failure rejects the
 // stream as Ruby's rescue does.
-func pageCount(b build, result rec.Map) (counted rec.Map) {
+func pageCount(b build, result BuildResult) (counted BuildResult) {
 	defer rejectedStream(result, &counted)
 	assets.CapturePageCount(filepath.Join(b.output, b.job+".pdf"), filepath.Join(b.output, "physical-page-count"))
 	return result
-}
-
-func rejectedStream(result rec.Map, counted *rec.Map) {
-	recovered := recover()
-	if recovered == nil {
-		return
-	}
-	failure, ok := recovered.(rec.Failure)
-	if !ok || failure.Lookup {
-		panic(recovered)
-	}
-	merged := rec.Map{}
-	for key, value := range result {
-		merged[key] = value
-	}
-	merged["stream"], merged["extraction_error"] = "rejected", failure.Message
-	*counted = merged
 }
 
 func isFile(path string) bool {
@@ -455,8 +442,8 @@ const maxLogErrors = 12
 // logErrorLines is the log's error lines in order: TeX errors (! lines), their source context
 // (l.N lines) and Lua errors (file:line and message, a line TeX wrapped joined) as
 // "! file.lua:N: message", so a failure that stops without a TeX error still names its cause.
-func logErrorLines(log string) []any {
-	errors := []any{}
+func logErrorLines(log string) []string {
+	errors := []string{}
 	all := lines(log)
 	for index, line := range all {
 		if len(errors) >= maxLogErrors {
@@ -468,11 +455,11 @@ func logErrorLines(log string) []any {
 			if len(trimmed) >= logWidth && index+1 < len(all) {
 				message += strings.TrimRight(all[index+1], "\r\n")
 			}
-			errors = append(errors, "! "+rec.Strip(message))
+			errors = append(errors, "! "+stripText(message))
 			continue
 		}
 		if logErrors.MatchString(line) {
-			errors = append(errors, rec.Strip(line))
+			errors = append(errors, stripText(line))
 		}
 	}
 	return errors
@@ -480,14 +467,14 @@ func logErrorLines(log string) []any {
 
 // recordedDependencies is Evidence.dependencies: the files the recorder saw the build read
 // from outside its working copy, with their digests.
-func recordedDependencies(recorder, source, working string) []any {
+func recordedDependencies(recorder, source, working string) []Dependency {
 	seen := map[string]bool{}
-	result := []any{}
+	result := []Dependency{}
 	for _, line := range lines(readLog(recorder)) {
 		if !strings.HasPrefix(line, "INPUT ") {
 			continue
 		}
-		path := artifacts.ExpandPath(rec.Strip(strings.TrimPrefix(line, "INPUT ")), working)
+		path := artifacts.ExpandPath(stripText(strings.TrimPrefix(line, "INPUT ")), working)
 		if seen[path] {
 			continue
 		}
@@ -495,7 +482,7 @@ func recordedDependencies(recorder, source, working string) []any {
 		if fspath.Inside(source, path) || !isFile(path) {
 			continue
 		}
-		result = append(result, rec.Map{"path": path, "sha256": command.FileDigest(path)})
+		result = append(result, Dependency{Path: path, SHA256: command.FileDigest(path)})
 	}
 	return result
 }

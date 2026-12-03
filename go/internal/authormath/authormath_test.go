@@ -9,7 +9,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/authortex"
 	"github.com/sarielhp/relatex/internal/mathsource"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func TestScrubReplacesMaximalSubparts(t *testing.T) {
@@ -55,6 +54,16 @@ func TestDifferenceFoldsAnchorsAndIdentifiers(t *testing.T) {
 	}
 	if got := difference(`<math><mi>x</mi></math>`, `<math><mi>y</mi></math>`); got != `/math[1]/mi: "x" vs "y"` {
 		t.Fatalf("difference = %q", got)
+	}
+}
+
+// A letter LuaMML wrote as an operator (\stackrel{\rightarrow}{p}) is the identifier the document
+// exports: the typeset source still reads <mo>𝑝</mo> and matches it.
+func TestDifferenceReadsLetterOperatorsAsIdentifiers(t *testing.T) {
+	exported := `<math><mover><mi>𝑝</mi><mo>→</mo></mover></math>`
+	typeset := `<math><mover><mo lspace="0.278em" movablelimits="false" rspace="0.278em">𝑝</mo><mo>→</mo></mover></math>`
+	if got := difference(exported, typeset); got != "" {
+		t.Fatalf("difference = %q, want none", got)
 	}
 }
 
@@ -107,6 +116,6 @@ func compareSpan(t *testing.T, path string, index int, span *mathsource.Span, ru
 	}
 	got["rows"] = rows
 	if !reflect.DeepEqual(got, ruby) {
-		t.Errorf("%s span %d: go %v, ruby %v", path, index, rec.Map(got), rec.Map(ruby))
+		t.Errorf("%s span %d: go %v, ruby %v", path, index, got, ruby)
 	}
 }

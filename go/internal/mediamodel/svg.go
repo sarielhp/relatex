@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
@@ -44,10 +43,10 @@ func ValidateSVG(data []byte) []byte {
 // parseSVG is PDFLayout.parse_svg!'s checks, on a strict streaming parse.
 func parseSVG(data []byte) {
 	if len(data) > maxSVGBytes {
-		rec.Fail("SVG page exceeds size limit")
+		fail("SVG page exceeds size limit")
 	}
 	if bytes.Contains(data, []byte("<!DOCTYPE")) || bytes.Contains(data, []byte("<!ENTITY")) {
-		rec.Fail("SVG declarations/entities are forbidden")
+		fail("SVG declarations/entities are forbidden")
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(xmltree.Characters(data)))
 	depth := 0
@@ -57,12 +56,12 @@ func parseSVG(data []byte) {
 			break
 		}
 		if err != nil {
-			rec.Fail("Invalid native trace XML: %s", err.Error())
+			fail("Invalid native trace XML: %s", err.Error())
 		}
 		switch typed := token.(type) {
 		case xml.StartElement:
 			if depth == 0 && typed.Name.Local != "svg" {
-				rec.Fail("Expected an SVG page")
+				fail("Expected an SVG page")
 			}
 			depth++
 			checkSVGElement(typed)
@@ -71,13 +70,13 @@ func parseSVG(data []byte) {
 		}
 	}
 	if depth != 0 {
-		rec.Fail("Invalid native trace XML: unexpected end of document")
+		fail("Invalid native trace XML: unexpected end of document")
 	}
 }
 
 func checkSVGElement(element xml.StartElement) {
 	if slices.Contains([]string{"script", "foreignObject", "animate", "set"}, element.Name.Local) {
-		rec.Fail("Active SVG content is forbidden")
+		fail("Active SVG content is forbidden")
 	}
 	for _, attribute := range element.Attr {
 		if attribute.Name.Space == "xmlns" || (attribute.Name.Space == "" && attribute.Name.Local == "xmlns") {
@@ -85,14 +84,14 @@ func checkSVGElement(element xml.StartElement) {
 		}
 		value := attribute.Value
 		if strings.HasPrefix(strings.ToLower(attribute.Name.Local), "on") {
-			rec.Fail("Active SVG attribute is forbidden")
+			fail("Active SVG attribute is forbidden")
 		}
 		if (attribute.Name.Local == "href" || attribute.Name.Local == "src") && !strings.HasPrefix(value, "#") &&
 			!strings.HasPrefix(value, "data:image/") {
-			rec.Fail("External SVG resource is forbidden")
+			fail("External SVG resource is forbidden")
 		}
 		if externalURL(value) {
-			rec.Fail("External SVG style resource is forbidden")
+			fail("External SVG style resource is forbidden")
 		}
 	}
 }

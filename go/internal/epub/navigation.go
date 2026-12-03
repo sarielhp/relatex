@@ -1,6 +1,7 @@
 package epub
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/pagetree"
@@ -141,7 +142,7 @@ func entryContainer(n *pagetree.Node, ancestors []*pagetree.Node) string {
 	if n.Name == "" {
 		return ""
 	}
-	path := append(ancestors[:len(ancestors):len(ancestors)], n)
+	path := slices.Concat(ancestors, []*pagetree.Node{n})
 	if _, ok := n.Attr("data-bibliography-entry"); ok {
 		return containerID(path)
 	}
@@ -155,12 +156,12 @@ func entryContainer(n *pagetree.Node, ancestors []*pagetree.Node) string {
 
 func containerID(path []*pagetree.Node) string {
 	nearest := ""
-	for index := len(path) - 1; index >= 0; index-- {
-		id, ok := path[index].Attr("id")
+	for _, node := range slices.Backward(path) {
+		id, ok := node.Attr("id")
 		if !ok {
 			continue
 		}
-		if path[index].Name == "section" {
+		if node.Name == "section" {
 			return id
 		}
 		if nearest == "" {

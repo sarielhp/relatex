@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func failureOf(fn func()) string { return run(fn) }
@@ -45,7 +44,7 @@ func TestValidateSVG(t *testing.T) {
 }
 
 func TestPNGHeader(t *testing.T) {
-	if got := failureOf(func() { mediamodel.PNGFromBytes([]byte("not a png at all, really not one"), rec.Map{}) }); got != "Missing PNG header" {
+	if got := failureOf(func() { mediamodel.PNGFromBytes([]byte("not a png at all, really not one"), map[string]any{}) }); got != "Missing PNG header" {
 		t.Errorf("got %q", got)
 	}
 }

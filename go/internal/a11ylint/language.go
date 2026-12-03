@@ -185,7 +185,7 @@ var (
 	wordIndex   = func() map[string][]int {
 		index := map[string][]int{}
 		for number, language := range spoken {
-			for _, word := range strings.Fields(language.words) {
+			for word := range strings.FieldsSeq(language.words) {
 				index[word] = append(index[word], number)
 			}
 		}

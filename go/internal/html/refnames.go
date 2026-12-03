@@ -5,7 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // Accessible names of cross-references (plan accessibility §7.2.2, decision 111): a reference's
@@ -33,12 +33,12 @@ var kindWords = []string{
 // English (the fixed kinds are English), when the link's text already holds the word, or when the
 // text span before it ends with the word or a known abbreviation. previous is that span's text,
 // "" when it is no text span (a formula says nothing).
-func (p *Paper) referenceName(span rec.Map, previous string) string {
-	text := strings.Join(strings.Fields(rec.FetchString(span, "text")), " ")
+func (p *Paper) referenceName(span *paperdoc.Span, previous string) string {
+	text := strings.Join(strings.Fields(mustString(span.Text, "text")), " ")
 	if text == "" {
 		return ""
 	}
-	kind, fixed := p.referenceKind(rec.FetchString(span, "target"))
+	kind, fixed := p.referenceKind(mustString(span.Target, "target"))
 	if kind == "" {
 		return ""
 	}
@@ -60,19 +60,19 @@ func (p *Paper) referenceName(span rec.Map, previous string) string {
 func (p *Paper) referenceKind(target string) (kind string, fixed bool) {
 	parents := p.parentMap()
 	id := target
-	for seen := 0; id != "" && seen <= len(p.nodes); seen++ {
-		value, ok := p.nodes[id]
-		if !ok {
+	for seen := 0; id != "" && seen <= len(p.doc.Nodes); seen++ {
+		node, ok := p.doc.Nodes[id]
+		if !ok || node == nil {
 			return "", false
 		}
-		node := rec.AsMap(value)
-		if word, ok := fixedWords[rec.FetchString(node, "type")]; ok {
+		if word, ok := fixedWords[node.Type]; ok {
 			return word, true
 		}
-		if rec.FetchString(node, "type") == "theorem" {
-			semantics, _ := node["semantics"].(rec.Map)
-			title, _ := semantics["title"].(string)
-			title = strings.TrimRight(strings.TrimSpace(title), ".:")
+		if node.Type == "theorem" {
+			title := ""
+			if node.Semantics != nil && node.Semantics.Title != nil {
+				title = strings.TrimRight(strings.TrimSpace(*node.Semantics.Title), ".:")
+			}
 			if title == "" {
 				return "", false
 			}
@@ -122,8 +122,10 @@ func hasWordSuffix(text, word string) bool {
 // english is whether the document's language is English, or says none (the fixed kind words are
 // English; a theorem's title works in any language).
 func (p *Paper) english() bool {
-	language, _ := p.document["language"].(rec.Map)
-	tag, _ := language["tag"].(string)
+	if p.doc == nil {
+		return true
+	}
+	tag, _ := p.doc.Language["tag"].(string)
 	tag = strings.ToLower(tag)
 	return tag == "" || strings.HasPrefix(tag, "en")
 }
@@ -134,12 +136,12 @@ func (p *Paper) parentMap() map[string]string {
 		return p.parents
 	}
 	parents := map[string]string{}
-	for id, value := range p.nodes {
-		children, _ := rec.AsMap(value)["children"].([]any)
-		for _, child := range children {
-			if name, ok := child.(string); ok {
-				parents[name] = id
-			}
+	for id, node := range p.doc.Nodes {
+		if node == nil {
+			continue
+		}
+		for _, child := range node.Children {
+			parents[child] = id
 		}
 	}
 	p.parents = parents

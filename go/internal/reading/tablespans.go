@@ -1,58 +1,91 @@
 package reading
 
-import (
-	"github.com/sarielhp/relatex/internal/inline"
-	"github.com/sarielhp/relatex/internal/rec"
-)
+// placeInTable reads the active item's cell from the print tree (the tables area): an item the tree places in a cell of
+// its table takes that cell. The row's own text a column template sets beside the cells (an `@{...}` insertion) joins
+// the cell whose alignment entry holds it; an inner table's insertion is its own cell's, not the outer cell whose hook
+// was open (20261125-cov-tables-tree-note-nested). Without a tree (declared, table_membership_untreed), for an item
+// that printed no glyph or one the tree gives no cell (a \noalign line), the item stays as the collector recorded it.
+func (e *Evidence) placeInTable(page any) {
+	if e.tables == nil || !truthy(e.activeTable) {
+		return
+	}
+	owner, _ := e.activeOwner.(int64)
+	place, placed := e.tables.Place(owner, e.activeSlot, asInt(page))
+	if placed && place.Cell != 0 && equalValues(e.activeTable, place.Table) {
+		e.activeCell = place.Cell
+	}
+}
 
-// Table spans: where a rich table's cell spans and their note calls belong.
-
-// relocateCallsites: a rich table gathers its cells' spans into the block where it starts, after
-// the notes resolved their call sites. A call in a cell (an author's \thanks in a title tabular)
-// belongs to that block now (third cohort 565).
-func relocateCallsites(report rec.Map, blocks []rec.Map) {
-	owners := map[any]any{}
-	for _, block := range blocks {
-		content, _ := block["content"].([]any)
-		for _, span := range inline.Deep(content) {
-			if span["type"] == "note_reference" && span["id"] != nil {
-				owners[span["id"]] = block["id"]
-			}
+// readTables builds the plugged tables area when the report starts (none: the tables read as their text).
+func (e *Evidence) readTables() error {
+	if e.tablesReader != nil {
+		var err error
+		e.tables, err = e.tablesReader(len(e.input.RichTablePresences) > 0, e.tree, e.glyphs)
+		if err != nil {
+			return err
 		}
 	}
-	for _, note := range rec.FetchList(report, "notes") {
-		for _, value := range rec.FetchList(rec.AsMap(note), "callsites") {
-			callsite := rec.AsMap(value)
-			if owner, found := owners[callsite["id"]]; found {
-				callsite["block"] = owner
-			}
+	e.declareUntreedTables()
+	return nil
+}
+
+// declareUntreedTables: a stream with native rich tables and no print tree cannot place the text a column template
+// sets beside the cells; each table is declared once (table_membership_untreed, table.untreed), never a failure.
+func (e *Evidence) declareUntreedTables() {
+	if e.tables == nil || e.tables.Treed() || e.input == nil {
+		return
+	}
+	declared := map[any]bool{}
+	for _, record := range e.input.RichTablePresences {
+		if table := record.Table; !declared[table] {
+			declared[table] = true
+			e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "table_membership_untreed", Table: table, HasTable: true})
 		}
 	}
 }
 
-func (e *Evidence) tableOrigin() rec.Map {
+func (e *Evidence) tableOrigin() *SpanOrigin {
 	if !truthy(e.activeTable) {
-		return rec.Map{}
+		return &SpanOrigin{}
 	}
-	result := rec.Map{"table": e.activeTable, "copy": e.activeCopy}
+	result := &SpanOrigin{Table: e.activeTable, HasTable: true, Copy: e.activeCopy, HasCopy: true}
 	if truthy(e.activeCell) {
-		result["cell"] = e.activeCell
+		result.Cell, result.HasCell = e.activeCell, true
+	}
+	if e.paragraphStart {
+		result.ParagraphStart = true
+		if e.captionStart != nil {
+			result.CaptionStart, result.HasCaptionStart = e.captionStart, true
+		}
 	}
 	return result
 }
 
-func (e *Evidence) sameTableOrigin(span rec.Map) bool {
-	origin, ok := e.origins[rec.Identity(span)]
-	if !ok {
-		origin = rec.Map{}
+func sameOrigin(a, b *SpanOrigin) bool {
+	if a == nil {
+		a = &SpanOrigin{}
 	}
-	return rec.Equal(origin, e.tableOrigin())
+	if b == nil {
+		b = &SpanOrigin{}
+	}
+	return a.HasTable == b.HasTable && equalValues(a.Table, b.Table) &&
+		a.HasCell == b.HasCell && equalValues(a.Cell, b.Cell) &&
+		a.HasCopy == b.HasCopy && a.Copy == b.Copy &&
+		a.HasLineIndent == b.HasLineIndent && a.LineIndentSP == b.LineIndentSP
 }
 
-func (e *Evidence) rememberTableSpan(span rec.Map) rec.Map {
+func (e *Evidence) sameTableOrigin(span *Span) bool {
+	current := e.tableOrigin()
+	if current.ParagraphStart {
+		return false
+	}
+	return sameOrigin(e.origins[span], current)
+}
+
+func (e *Evidence) rememberTableSpan(span *Span) *Span {
 	if truthy(e.activeTable) {
-		e.origins[rec.Identity(span)] = e.tableOrigin()
-		e.registered = append(e.registered, span)
+		e.origins[span] = e.tableOrigin()
+		e.paragraphStart = false
 	}
 	return span
 }

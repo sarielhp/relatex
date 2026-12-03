@@ -57,8 +57,10 @@ func (t *tagger) checkOrder(root *selem) OrderCheck {
 		pageIndex[p.ref] = index + 1
 	}
 	reader := &treeReader{file: file, texts: texts, pageIndex: pageIndex}
-	tree := file.dict(file.dict(file.root())["/StructTreeRoot"])
-	reader.walk(tree["/K"], 0)
+	tree := file.dict(file.refDict(file.root())["/StructTreeRoot"])
+	if err := reader.walk(tree["/K"], 0); err != nil {
+		return OrderCheck{Failure: err.Error()}
+	}
 	var expected []*selem
 	collectLeaves(root, &expected)
 	return t.compare(reader.found, expected)
@@ -136,59 +138,78 @@ type treeReader struct {
 // walk collects the elements with marked content. A text leaf's text is its own marked content and
 // its Link kids' in /K order (the host's MCIDs and its links interleaved as written); a Link is not
 // an element of its own, and Formula and Figure kids stay out of their host's text.
-func (r *treeReader) walk(value any, depth int) {
+func (r *treeReader) walk(value pdfValue, depth int) error {
 	if depth > 200 {
-		return
+		return nil
 	}
-	if list, ok := r.file.resolve(value).([]any); ok {
+	resolved := r.file.resolve(value)
+	if list, ok := resolved.(pdfArray); ok {
 		for _, kid := range list {
-			r.walk(kid, depth+1)
+			if err := r.walk(kid, depth+1); err != nil {
+				return err
+			}
 		}
-		return
+		return nil
 	}
-	dict := r.file.dict(value)
-	if dict == nil || dict["/Type"] == "/MCR" || dict["/Type"] == "/OBJR" {
-		return
+	dict, _ := resolved.(pdfDict)
+	record, err := readStructureRecord(dict)
+	if err != nil || dict == nil || record.kind == "/MCR" || record.kind == "/OBJR" {
+		return err
 	}
-	kids := r.file.array(dict["/K"])
-	if kids == nil && dict["/K"] != nil {
-		kids = []any{dict["/K"]}
+	kids := r.kids(record.kids)
+	role := record.role
+	text, marked, err := r.content(kids, depth)
+	if err != nil {
+		return err
 	}
-	role, _ := dict["/S"].(string)
-	text, marked := r.content(kids, depth)
 	if marked && role != "/Link" && role != "" {
 		r.found = append(r.found, readBack{role: role[1:], text: text})
 	}
 	for _, kid := range kids {
-		r.walk(kid, depth+1)
+		if err := r.walk(kid, depth+1); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // content is an element's own marked content's text and its Link kids', in /K order; depth
 // bounds a Link nested in a Link as walk bounds the tree.
-func (r *treeReader) content(kids []any, depth int) (readText, bool) {
+func (r *treeReader) content(kids pdfArray, depth int) (readText, bool, error) {
 	var text readText
 	marked := false
 	for _, kid := range kids {
-		dict := r.file.dict(kid)
+		record, err := readStructureRecord(r.file.dict(kid))
+		if err != nil {
+			return readText{}, false, err
+		}
 		switch {
-		case dict == nil, dict["/Type"] == "/OBJR":
-		case dict["/Type"] == "/MCR":
-			page := r.pageIndex[fmt.Sprint(dict["/Pg"])]
-			text.add(r.texts[page][int(numberOf(dict["/MCID"]))])
+		case record.kind == "/OBJR":
+			continue
+		case record.kind == "/MCR":
+			page := r.pageIndex[record.page]
+			text.add(r.texts[page][record.mcid])
 			marked = true
-		case dict["/S"] == "/Link" && depth < 200:
-			links := r.file.array(dict["/K"])
-			if links == nil && dict["/K"] != nil {
-				links = []any{dict["/K"]}
+		case record.role == "/Link" && depth < 200:
+			link, ok, err := r.content(r.kids(record.kids), depth+1)
+			if err != nil {
+				return readText{}, false, err
 			}
-			if link, ok := r.content(links, depth+1); ok {
+			if ok {
 				text.add(link)
 				marked = true
 			}
 		}
 	}
-	return text, marked
+	return text, marked, nil
+}
+
+func (r *treeReader) kids(value pdfValue) pdfArray {
+	kids := r.file.array(value)
+	if kids == nil && value != nil {
+		return pdfArray{value}
+	}
+	return kids
 }
 
 // mcidTexts is the normalized text of every MCID of every page, from the layout's glyphs.
@@ -253,7 +274,7 @@ func checkAppearance(source, target string, pages int) AppearanceCheck {
 		check.Failure = err.Error()
 		return check
 	}
-	defer os.RemoveAll(scratch)
+	defer func() { _ = os.RemoveAll(scratch) }()
 	for _, side := range []struct{ name, pdf string }{{"a", source}, {"b", target}} {
 		pattern := filepath.Join(scratch, side.name+"-%d.pnm")
 		output, err := exec.Command(mutool, command.MutoolDrawArgs("-r", "50", "-o", pattern, side.pdf)...).CombinedOutput()

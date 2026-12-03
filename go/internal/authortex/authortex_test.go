@@ -2,53 +2,51 @@ package authortex
 
 import (
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
-func testPairedMacros() rec.Map {
-	return rec.Map{
-		"absv": rec.Map{
+func testPairedMacros() map[string]any {
+	return map[string]any{
+		"absv": map[string]any{
 			"parameters": int64(1),
 			"body":       `\mathopen\lvert #1\mathclose\rvert`,
-			"paired":     rec.Map{"before": "", "open": `\lvert`, "close": `\rvert`, "after": "", "inner": "#1"},
+			"paired":     map[string]any{"before": "", "open": `\lvert`, "close": `\rvert`, "after": "", "inner": "#1"},
 		},
-		"pfloor": rec.Map{
+		"pfloor": map[string]any{
 			"parameters": int64(1),
 			"body":       `\mathopen\lfloor #1\mathclose\rfloor`,
-			"paired":     rec.Map{"before": "", "open": `\lfloor`, "close": `\rfloor`, "after": "", "inner": "#1"},
+			"paired":     map[string]any{"before": "", "open": `\lfloor`, "close": `\rfloor`, "after": "", "inner": "#1"},
 		},
-		"pceil": rec.Map{
+		"pceil": map[string]any{
 			"parameters": int64(1),
 			"body":       `\mathopen\lceil #1\mathclose\rceil`,
-			"paired":     rec.Map{"before": "", "open": `\lceil`, "close": `\rceil`, "after": "", "inner": "#1"},
+			"paired":     map[string]any{"before": "", "open": `\lceil`, "close": `\rceil`, "after": "", "inner": "#1"},
 		},
-		"nrm": rec.Map{
+		"nrm": map[string]any{
 			"parameters": int64(1),
 			"body":       `\mathopen\lVert #1\mathclose\rVert`,
-			"paired":     rec.Map{"before": "", "open": `\lVert`, "close": `\rVert`, "after": "", "inner": "#1"},
+			"paired":     map[string]any{"before": "", "open": `\lVert`, "close": `\rVert`, "after": "", "inner": "#1"},
 		},
-		"barnorm": rec.Map{
+		"barnorm": map[string]any{
 			"parameters": int64(1),
 			"body":       `\mathopen\|#1\mathclose\|`,
-			"paired":     rec.Map{"before": "", "open": `\|`, "close": `\|`, "after": "", "inner": "#1"},
+			"paired":     map[string]any{"before": "", "open": `\|`, "close": `\|`, "after": "", "inner": "#1"},
 		},
-		"ip": rec.Map{
+		"ip": map[string]any{
 			"parameters": int64(2),
 			"body":       `\mathopen\langle #1, #2\mathclose\rangle`,
-			"paired":     rec.Map{"before": "", "open": `\langle`, "close": `\rangle`, "after": "", "inner": "#1, #2"},
+			"paired":     map[string]any{"before": "", "open": `\langle`, "close": `\rangle`, "after": "", "inner": "#1, #2"},
 		},
-		"Prob": rec.Map{
+		"Prob": map[string]any{
 			"parameters": int64(1),
 			"body":       `\mathbb{P}\mathopen[#1\mathclose]`,
-			"paired":     rec.Map{"before": `\mathbb{P}`, "open": `[`, "close": `]`, "after": "", "inner": "#1"},
+			"paired":     map[string]any{"before": `\mathbb{P}`, "open": `[`, "close": `]`, "after": "", "inner": "#1"},
 		},
-		"cases": rec.Map{
+		"cases": map[string]any{
 			"parameters": int64(1),
 			"body":       `\mathopen\{#1`,
-			"paired":     rec.Map{"before": "", "open": `\{`, "close": `.`, "after": "", "inner": "#1"},
+			"paired":     map[string]any{"before": "", "open": `\{`, "close": `.`, "after": "", "inner": "#1"},
 		},
-		"plain": rec.Map{
+		"plain": map[string]any{
 			"parameters": int64(1),
 			"body":       `\|#1\|`,
 		},
@@ -96,8 +94,8 @@ func TestExpandPairedVariants(t *testing.T) {
 }
 
 func TestPairedVariantBoundary(t *testing.T) {
-	kept := rec.Map{
-		"abs": rec.Map{"parameters": int64(1), "body": `\mathopen|#1\mathclose|`, "paired": rec.Map{}},
+	kept := map[string]any{
+		"abs": map[string]any{"parameters": int64(1), "body": `\mathopen|#1\mathclose|`, "paired": map[string]any{}},
 	}
 	if PairedVariant(`\absv*{x}`, kept) {
 		t.Fatal(`\absv* should not match \abs`)

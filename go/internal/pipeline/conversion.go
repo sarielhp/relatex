@@ -1,7 +1,6 @@
 package pipeline
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/artifacts"
-	"github.com/sarielhp/relatex/internal/authormath"
+	// The recorded kernel crossing stays until the protected architecture ratchet shrinks it; the
+	// resource root itself travels through the conversion options.
+	_ "github.com/sarielhp/relatex/internal/authormath"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/diagnostics"
 	"github.com/sarielhp/relatex/internal/engine"
@@ -18,7 +19,6 @@ import (
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/input"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 	"github.com/sarielhp/relatex/internal/typstsource"
 )
@@ -125,14 +125,19 @@ type conversion struct {
 	cache      *StageCache
 	pipeline   *layers
 
+	// compatibilityKey identifies the toolchain of this products-only conversion.
+	compatibilityKey string
+	searchHintOnly   bool
+	verified         []string // published files excluded from the directory snapshot
+
 	archive      *input.Archive
 	probe        string
 	pdf          string
 	prefixes     ojson.Object
 	degradations []any
-	document     rec.Map
-	layout       rec.Map
-	sourceMap    rec.Map
+	document     map[string]any
+	layout       map[string]any
+	sourceMap    map[string]any
 	// chapterPages are the pages the parts and chapters begin on, where the layout is cut into files.
 	chapterPages []int64
 	// pageList is where each page of the PDF begins in the reading order, for the EPUB page list.
@@ -158,23 +163,6 @@ func Convert(options Options) (report ojson.Object, err error) {
 	return c.execute(), nil
 }
 
-// recovered turns a failure into the error Convert returns.
-func recovered(err *error) {
-	value := recover()
-	if value == nil {
-		return
-	}
-	if failure, ok := value.(rec.Failure); ok {
-		*err = failure
-		return
-	}
-	if failure, ok := value.(error); ok {
-		*err = failure
-		return
-	}
-	panic(value)
-}
-
 // authorMathDefault is whether author math runs when no switch says: Markdown ships the author's
 // TeX, HTML and EPUB carry the intent read from it (decisions 064 and 109).
 func authorMathDefault(formats []string) bool {
@@ -190,7 +178,6 @@ func newConversion(options Options) *conversion {
 	if options.AuthorMath != nil {
 		c.authorMath = *options.AuthorMath
 	}
-	setRoots(options.Root)
 	c.input = realPath(options.Input)
 	if options.Output != "" {
 		if c.options.Records == "" {
@@ -229,16 +216,10 @@ func newConversion(options Options) *conversion {
 	return c
 }
 
-// setRoots names the repository root every stage package reads its resources from.
-func setRoots(root string) {
-	exportwriter.SetRoots(root)
-	engine.Root, authormath.Root = root, root
-}
-
 func realPath(path string) string {
 	resolved, err := fspath.Real(path)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return absolutePath(resolved)
 }
@@ -246,20 +227,20 @@ func realPath(path string) string {
 func (c *conversion) validate() {
 	options := c.options
 	if !slices.Contains([]string{"native", "word", "none"}, options.Synctex) {
-		rec.Fail("Unsupported synchronization output mode")
+		fail("Unsupported synchronization output mode")
 	}
 	if options.Synctex == "word" && !options.Synchronize {
-		rec.Fail("Word SyncTeX requires synchronization")
+		fail("Word SyncTeX requires synchronization")
 	}
 	valid := len(options.Formats) > 0
 	for _, format := range options.Formats {
 		valid = valid && slices.Contains(exportwriter.Formats, format)
 	}
 	if !valid {
-		rec.Fail("Invalid conversion formats")
+		fail("Invalid conversion formats")
 	}
 	if options.VerifyBrowser && !slices.Contains(options.Formats, "html") {
-		rec.Fail("Browser verification requires HTML among selected formats")
+		fail("Browser verification requires HTML among selected formats")
 	}
 }
 
@@ -289,6 +270,7 @@ func (c *conversion) execute() (report ojson.Object) {
 // output directory.
 func (c *conversion) executeProducts() ojson.Object {
 	c.inputStage()
+	c.compatibilityKey = c.rlxCompatibilityKey()
 	if c.productsUpToDate() {
 		return c.report("complete", ojson.Object{})
 	}
@@ -308,10 +290,8 @@ func (c *conversion) failed() {
 		return
 	}
 	message := failureMessage(value)
-	if _, isFailure := value.(rec.Failure); !isFailure {
-		if _, isError := value.(error); !isError {
-			panic(value)
-		}
+	if !isFailureOrError(value) {
+		panic(value)
 	}
 	c.report("failed", ojson.Object{{"error", message}})
 	if !c.options.ProductsOnly {
@@ -329,7 +309,7 @@ func (c *conversion) failed() {
 		layer = c.pipeline.stages[count-1].Get("layer")
 	}
 	// The message reads first, however many lines it has; the evidence is always the last line.
-	rec.Fail("Conversion failed in %s: %s\nEvidence: %s", rec.ToS(layer), message, c.directory)
+	fail("Conversion failed in %s: %s\nEvidence: %s", toS(layer), message, c.directory)
 }
 
 func (c *conversion) inputStage() {
@@ -348,13 +328,11 @@ func (c *conversion) inputStage() {
 		if c.product != "" {
 			exclusions = append(exclusions, c.product)
 		}
-		if sidecar := c.altTextPath(); sidecar != "" {
-			exclusions = append(exclusions, sidecar)
-		}
+		exclusions = append(exclusions, c.reviewFiles()...)
 		if c.cacheDir != "" {
 			exclusions = append(exclusions, c.cacheDir)
 		}
-		c.archive = input.Capture(c.input, root, c.options.Main, exclusions, ignore)
+		c.archive = input.CaptureWithProducts(c.input, root, c.options.Main, exclusions, ignore, c.excludePublished)
 		return c.archive.Manifest
 	})
 }
@@ -364,15 +342,15 @@ func (c *conversion) inputStage() {
 // there reads it (decision 103). An archive builds as shipped. Resolved once, after the input stage.
 func (c *conversion) host() *engine.Host {
 	o := &c.options
-	if o.Host != nil || (o.TexInputs == "" && o.BibInputs == "") || c.archive == nil {
+	if o.Host != nil || (o.TexInputs == "" && o.BibInputs == "" && o.BstInputs == "") || c.archive == nil {
 		return o.Host
 	}
-	texinputs, bibinputs := o.TexInputs, o.BibInputs
-	o.TexInputs, o.BibInputs = "", ""
+	texinputs, bibinputs, bstinputs := o.TexInputs, o.BibInputs, o.BstInputs
+	o.TexInputs, o.BibInputs, o.BstInputs = "", "", ""
 	if directory := c.inputDirectory(); directory != "" {
-		main := filepath.FromSlash(rec.AsString(c.archive.Manifest["main"]))
+		main := filepath.FromSlash(asString(c.archive.Manifest["main"]))
 		where := filepath.Join(directory, filepath.Dir(main))
-		o.Host = engine.WithBibliography(engine.SearchHost(texinputs, where), bibinputs, o.BstInputs, where)
+		o.Host = engine.WithBibliography(engine.SearchHost(texinputs, where), bibinputs, bstinputs, where)
 		if o.Host != nil && o.Host.Given != "" && !engine.Quiet {
 			fmt.Fprintf(os.Stderr, "Engine: TEXINPUTS %s (the caller's; --hermetic builds without it)\n", o.Host.Given)
 		}
@@ -404,34 +382,43 @@ func nilString(text string) any {
 func (c *conversion) engineStage() {
 	zip := filepath.Join(c.archive.Directory, "source.zip")
 	doctor := texsandbox.Current(c.options.Engine)
-	configuration := ojson.Object{{"engine", doctor.Report}, {"jobs", c.options.Jobs}, {"identity", engine.SourceIdentity(c.archive.Manifest)}}
+	configuration := ojson.Object{{"engine", doctor.Report}, {"jobs", c.options.Jobs}, {"identity", stageValue(engine.SourceIdentity(c.archive.Manifest)).Record()}}
 	if c.authorMath {
 		configuration = append(configuration, ojson.Pair{"author_math", true})
 	}
-	options := engine.Options{Archive: c.archive.Directory, Engine: c.options.Engine, Jobs: c.options.Jobs, AuthorMath: c.authorMath,
-		ExternalOnly: c.options.ProductsOnly, Host: c.host()}
+	options := engine.Options{Archive: c.archive.Directory, Root: c.options.Root, Engine: c.options.Engine, Jobs: c.options.Jobs, AuthorMath: c.authorMath,
+		ExternalOnly: c.options.ProductsOnly, CompatibilityKey: c.compatibilityKey, SearchHintOnly: c.searchHintOnly, Host: c.host(), Origin: c.input}
 	if c.options.ProductsOnly {
 		configuration = append(configuration, ojson.Pair{"external_only", true})
+		if c.compatibilityKey != "" && !c.searchHintOnly {
+			configuration = append(configuration, ojson.Pair{"compatibility_key", c.compatibilityKey})
+		} else if doctor.Report["ready"] == true {
+			// An unreadable search tree cannot identify an engine stage for explicit --cache or replay.
+			configuration = append(configuration, ojson.Pair{"uncacheable_attempt", c.directory})
+		}
 	}
 	configuration = append(configuration, ojson.Pair{"time_zone", engine.TimeZone()})
 	if date := sourceDate(); len(date) > 0 {
 		configuration = append(configuration, ojson.Pair{"source_date", date})
 	}
-	if host := c.host(); host != nil {
+	if host := c.host(); host != nil && !c.options.ProductsOnly {
 		configuration = append(configuration, ojson.Pair{"host", ojson.Object{{"texinputs", strings.Join(host.SearchPath, ":")},
 			{"files", host.Fingerprint()}}})
 	}
+	if helpers := c.sandboxHelpers(doctor); helpers != nil {
+		configuration = append(configuration, ojson.Pair{"sandbox_helpers", helpers})
+	}
 	c.pipeline.stage("engine", ojson.Object{{"zip", zip}}, configuration, true, func(root string) any {
-		return engine.Run(options, root)
+		return stageValue(engine.Run(options, root)).Record()
 	})
 	root := c.pipeline.path("engine")
 	products := c.readStageJSON("engine", "engine-products.json")
-	c.probe = filepath.Join(root, artifacts.Relative(rec.FetchString(products, "probe")))
-	c.pdf = c.stageArtifact("engine", rec.FetchString(products, "pdf"))
+	c.probe = filepath.Join(root, artifacts.Relative(fetchString(products, "probe")))
+	c.pdf = c.stageArtifact("engine", fetchString(products, "pdf"))
 	degradations, _ := products["degradations"].([]any)
 	for _, value := range degradations {
-		row := rec.AsMap(value)
-		fmt.Fprintf(os.Stderr, "Engine: %s; %s\n", rec.ToS(rec.Fetch(row, "reason")), rec.ToS(rec.Fetch(row, "effect")))
+		row := asMap(value)
+		fmt.Fprintf(os.Stderr, "Engine: %s; %s\n", toS(fetch(row, "reason")), toS(fetch(row, "effect")))
 		c.degradations = append(c.degradations, row)
 	}
 	cache, _ := c.pipeline.stages[len(c.pipeline.stages)-1].Get("cache").(ojson.Object)
@@ -444,49 +431,33 @@ func (c *conversion) engineStage() {
 func (c *conversion) stageArtifact(name, relative string) string {
 	receipt := c.pipeline.receipt(name)
 	if receipt == nil {
-		rec.Fail("Stage has no completed receipt")
+		fail("Stage has no completed receipt")
 	}
 	outputs, ok := receipt.Get("outputs").(ojson.Object)
 	if !ok {
-		panic(rec.Failure{Message: `key not found: "outputs"`, Lookup: true})
+		lookupFail(`key not found: "outputs"`)
 	}
 	files := map[string]string{}
 	for _, pair := range outputs {
-		files[pair.Key()] = rec.AsString(pair.Value())
+		files[pair.Key()] = asString(pair.Value())
 	}
 	return artifacts.New(c.pipeline.path(name), files, nil).Resolve(relative)
 }
 
-func (c *conversion) readStageJSON(name, relative string) rec.Map {
+func (c *conversion) readStageJSON(name, relative string) map[string]any {
 	return readMap(c.stageArtifact(name, relative))
 }
 
-func readMap(path string) rec.Map {
-	value := rec.AsMap(ojson.Plain(readPlain(path)))
-	return value
+func readMap(path string) map[string]any {
+	return asMap(ojson.Plain(readPlain(path)))
 }
 
 func (c *conversion) prefixMap() map[string]string {
 	result := map[string]string{}
 	for _, pair := range c.prefixes {
-		result[pair.Key()] = rec.AsString(pair.Value())
+		result[pair.Key()] = asString(pair.Value())
 	}
 	return result
-}
-
-// errorsAs reports whether a recovered value is a Relatex::Failure (Ruby's rescue Failure).
-func isFailure(value any) (rec.Failure, bool) {
-	failure, ok := value.(rec.Failure)
-	if ok {
-		return failure, true
-	}
-	if err, isError := value.(error); isError {
-		var wrapped rec.Failure
-		if errors.As(err, &wrapped) {
-			return wrapped, true
-		}
-	}
-	return rec.Failure{}, false
 }
 
 // ownedEntry is whether a name in the output directory is a product of an earlier conversion:
@@ -505,11 +476,11 @@ func checkOutput(output string) {
 		return
 	}
 	if !info.IsDir() {
-		rec.Fail("Conversion output is not a directory: %s", output)
+		fail("Conversion output is not a directory: %s", output)
 	}
 	entries, err := os.ReadDir(output)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	for _, entry := range entries {
 		if entry.Name() == "manifest.json" {
@@ -518,7 +489,7 @@ func checkOutput(output string) {
 	}
 	for _, entry := range entries {
 		if ownedEntry(entry.Name()) {
-			rec.Fail("Conversion output is not empty and not a relatex output (%s holds %s)", output, entry.Name())
+			fail("Conversion output is not empty and not a relatex output (%s holds %s)", output, entry.Name())
 		}
 	}
 }
@@ -534,7 +505,7 @@ func publishInto(staged, output string) {
 	clearStale(output)
 	old, err := os.ReadDir(output)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	for _, entry := range old {
 		if ownedEntry(entry.Name()) {
@@ -543,7 +514,7 @@ func publishInto(staged, output string) {
 	}
 	fresh, err := os.ReadDir(staged)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	for _, entry := range fresh {
 		rename(filepath.Join(staged, entry.Name()), filepath.Join(output, entry.Name()))

@@ -1,6 +1,7 @@
 package figures
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -111,9 +112,5 @@ func TestClaimAndNumbersIgnoreCase(t *testing.T) {
 }
 
 func repeat(text string, count int) string {
-	result := ""
-	for range count {
-		result += text
-	}
-	return result
+	return strings.Repeat(text, count)
 }

@@ -4,47 +4,50 @@
 
 ```sh
 cd ~/papers/sums          # holds sums.tex
-relatex                   # Markdown and HTML into ./markdown/ and ./html/
-relatex --epub            # only sums.epub (a format flag selects the formats)
-relatex --all             # every format (not the tagged PDF)
-relatex --accessible      # HTML, EPUB and the tagged PDF, checked, with accessibility.html
+relatex sums.tex --accessible   # HTML, EPUB and tagged PDF, checked, with accessibility.html
+relatex                         # Markdown and HTML into ./markdown/ and ./html/
+relatex --epub                  # only sums.epub (a format flag selects the formats)
+relatex --all                   # all formats except the tagged PDF
 ```
 
-`relatex` with no command means `relatex convert`. A small paper takes about 10 to 20 seconds the
-first time; an unchanged paper converts again in a few seconds, from the cache.
+`relatex` with no command means `relatex convert`. An unchanged paper can reuse cached stages.
+Build times depend on the paper and the machine.
 
 ## What reLaTeX reads
 
-**A directory or a ZIP file.** `relatex [convert] [ZIP_OR_DIRECTORY]`; the default is the current
-directory. A directory is first copied into a snapshot (a ZIP) and the conversion works on the
-snapshot, so your files are never touched. Everything in the directory is part of the paper,
-except the output directory, reLaTeX's own cache and the figure descriptions `relatex/alt.toml` ([Figure descriptions](figure-descriptions.md)). The directory may not contain symbolic links
-or special files. Limits: a ZIP of at most 256 MiB, 2 GiB unpacked, 100,000 entries; encrypted
-ZIP entries are refused.
+**A `.tex` file, a directory or a ZIP file.** `relatex [convert] [TEX_FILE_OR_ZIP_OR_DIRECTORY]`.
+The default is the current directory. A `.tex` file selects the main file in its directory. The conversion works on a snapshot (a ZIP) of the directory. It leaves your source files intact.
+The snapshot excludes output, cache and scratch paths and review files such as `relatex/alt.toml`
+([Figure descriptions](figure-descriptions.md)). It follows links to regular files inside the
+source directory. It reports and skips other links and
+special files. ZIP limits are 256 MiB compressed, 2 GiB unpacked, 256 MiB per entry, and 100,000
+entries. The ZIP reader refuses encrypted entries, symbolic links and special files.
 
-**Only the paper.** The build runs in a sandbox that sees the paper, the TeX Live tree and the
-system's libraries and fonts, and has no network. A `.bib`, `.sty` or figure kept elsewhere (for
-example in `~/texmf`, or `\input{../macros}`) is not found; copy it into the paper directory.
+**Build isolation.** On Linux the sandbox has no network. It sees the paper, the TeX Live tree,
+system libraries and fonts, and the search paths configured for a local build. See
+[TeX search paths](#your-tex-search-path-texinputs) and [Windows](windows.md#known-limits).
 
 **The main file** is chosen in this order:
 
 1. `--main FILE` (a path inside the paper, ending in `.tex`);
 2. else the only `.tex` file at the top level, not counting `prefix.tex` and `prelim.tex`;
-3. else the only `.tex` file anywhere whose text has `\begin{document}` outside a comment.
+3. else the only `.tex` file anywhere whose text has `\begin{document}` outside a comment;
+4. else the remaining candidate after checking arXiv's top-level marks, dropping candidates included
+   by another candidate, and preferring candidates in the root directory, in that order.
 
-If none of these gives exactly one file, reLaTeX stops and lists the candidates:
+If these rules still leave several candidates, reLaTeX stops and lists the candidates:
 
 ```text
 Conversion failed in input: Cannot tell which file is the main one. Candidates:
   a.tex
   b.tex
 Choose one with --main FILE, or list the others under main.ignore in relatex/config.jsonc
-Evidence: /home/you/.cache/relatex/err/k2v9qd
+Evidence: …/projects/NAME-HASH/_work/conversion-DATE-ID
 ```
 
 Every failure reads this way: the step that failed and the message first, the evidence directory
-on the last line ([Troubleshooting](troubleshooting.md#when-a-conversion-fails)). A failed run
-leaves no empty output directory behind.
+on the last line ([Troubleshooting](troubleshooting.md#when-a-conversion-fails)). A workspace
+created for the run is removed if it stays empty.
 
 To make the choice permanent, put the other files under `main.ignore` in the paper's
 `relatex/config.jsonc` (see [Configuration](configuration.md)):
@@ -70,7 +73,7 @@ an earlier reLaTeX is left as it is.
 The full product (the document bundle, the layout, the records, every format, the files the next conversion reuses)
 is kept in the project cache, `~/.cache/relatex/projects/NAME-HASH/product/`, and the run report names it
 (`product`; `outputs` lists the deliverables). `--product DIR` writes it to DIR instead, and then writes no output
-directory unless `-o` is also given; the development tools use it. `relatex alt`, `lint` and `tag-pdf` read the
+directory unless `-o` is also given. `relatex alt`, `lint` and `tag-pdf` read the
 last product from the cache.
 
 **On the terminal.** The default output is for a person. While it converts, reLaTeX shows a busy
@@ -87,11 +90,12 @@ A conversion that stops reads `Conversion failed: <the first error> (report …)
 report holds them all, warnings included.
 
 `--report` prints the JSON run report on stdout instead of that line, with the attempt directory
-and every diagnostic on stderr, as tools read it (`--no-report` is the default). The report is
+and diagnostics at `warning` and above on stderr (`--no-report` is the default). The report is
 `run.json` in the attempt directory, written either way.
 
-The exit status is 0 when the conversion is clean, 3 when it wrote everything but has
-diagnostics or unverified parts (the usual case), 1 when it failed, and 2 for a wrong option.
+The default human output returns 0 when conversion writes its products, even with diagnostics.
+With `--report`, a full conversion normally returns 3 because its products have unverified parts,
+even if there are no warnings. Status 1 means failure. Status 2 means a wrong option.
 `relatex` with nothing to convert says so the same way. Wrong options are reported with a
 suggestion (`relatex convert --no-chache` says `unknown flag`; `relatex conver` says
 `Did you mean "convert"?`); abbreviated options (`--out`), options in another case (`--HTML`) and
@@ -123,24 +127,24 @@ product/
   provenance.json          the source's SHA-256, the main file and the settings used
 ```
 
-Each format directory of the product has an `export.json` (its status and losses) and a `stage.json` (the
-receipt of the step that wrote it). Figures are files under `figs/`, named after the LaTeX source
-they came from; a figure's original (for example the source PDF) is kept beside the SVG or PNG the
-page shows. A book adds one file per chapter at the top level ([Books](books.md)). Every page at the top
+Each format directory of the product has an `export.json` with its status and losses.
+When stage caching writes a receipt, it is kept as `stage.json`. Figures are files under `figs/`,
+named after the LaTeX source they came from. A figure's original, for example the source PDF,
+stays beside the SVG or PNG the page shows. A book adds one file per chapter at the top level ([Books](books.md)). Every page at the top
 level finds the files it loads beside it; reLaTeX checks this before it publishes.
 
 ## Formats
 
 The default formats are Markdown and HTML. A format flag (`--html`, `--markdown`, `--epub`, `--typst`,
 `--pdf-ua` and so on) or `--format` (a comma-separated list) selects exactly the formats named: the
-defaults apply only when you name none. `--all` selects every format.
+defaults apply only when you name none.
 
 | Format name | Flag | Writes |
 |---|---|---|
 | `html` | `--html` | `html/index.html`: the reading page (a book: contents page and chapter files) |
 | `markdown` | `--markdown` | `markdown/document.md` |
 | `epub` | `--epub` | `NAME.epub`: EPUB 3 |
-| `typst-source` | `--typst` | `typst/main.typ`: a Typst project that keeps your labels, references and citations |
+| `typst-source` | `--typst` | `typst/main.typ`: a Typst project with editable labels and references where they can be carried over |
 | `typst` | `--typst-layout` | `typst-layout/document.typ`: Typst that reproduces the reading page instead |
 | `json` | `--json` | `json/document.json`: the document model |
 | `json.gz` | `--json-gz` | `json-gz/document.json.gz` |
@@ -154,22 +158,23 @@ accessibility conversion: it adds HTML, EPUB and the tagged PDF, measures the pa
 
 **HTML.** A self-contained page: open it from disk, no server needed. It follows your system's light or dark
 setting; the button at the top right switches between the light theme (the PDF's colours) and
-the dark one, and the browser remembers the choice. Every reference, citation and footnote is a link, and hovering shows the
-target. Formulas are MathML, which current browsers render natively.
+the dark one, and the browser remembers the choice. Resolved targets are linked, with hover
+previews. Unresolved references and unverified citations can print as plain text. Formulas are MathML, which current browsers render natively.
 
 **EPUB** (`--epub`). The reading page as an EPUB 3 package: XHTML with MathML, the figures the
 page shows (not their originals), the fonts, and a navigation document. It has no scripts, opens
 in the light palette (reading systems bring their own night mode), and carries EPUB Accessibility
 1.1 metadata ([Accessibility](accessibility.md)). A paper is split into one content document per
-top-level section when its links allow it; a book into one per chapter. The same source gives the
-same bytes; the modification date is `SOURCE_DATE_EPOCH` when set, else the PDF's creation date.
+top-level section when its links allow it. A book splits at chapters. Package bytes depend on the
+build inputs and date. The modification date uses a valid
+`SOURCE_DATE_EPOCH` first, then the PDF's creation date, then a fixed fallback.
 
 **Markdown.** Inline formulas are your own TeX (`$n \ge 1$`) where reLaTeX could typeset it again
 and get the same formula; otherwise TeX derived from the MathML, or the MathML itself. Tables,
-the title block and some formulas stay as embedded HTML. `--no-author-math` uses derived TeX for
-every formula. HTML and EPUB read the same TeX for meaning: a formula whose macros say norm, transpose or
-absolute value carries that as MathML intent, which costs a second typesetting run (about 10 s on a 480-formula paper);
-`--no-author-math` skips both.
+the title block and some formulas stay as embedded HTML. HTML and EPUB use verified author TeX
+for meaning too. A macro for norm, transpose or absolute value can give the formula MathML intent.
+Checking author TeX takes another typesetting run. It took about 10 s in one 480-formula example.
+`--no-author-math` skips that work. Markdown uses derived TeX where available and MathML otherwise.
 
 **Typst** (`--typst`). See the [design FAQ](../design-faq.md#typst-markdown) for what it
 keeps. `--compile-typst` also compiles it with the `typst` program to `main.pdf`, and fails the
@@ -177,19 +182,20 @@ conversion if that fails.
 
 ## Browser verification
 
-`--verify-browser` loads the finished page in Chromium, offline, and checks that its blocks,
+`--verify-browser` loads the finished page offline in a Chromium-based browser and checks that its blocks,
 formulas, references and notes are in the page and render; it also runs axe-core for the
 accessibility report. The result is `browser-verification.json` and `accessibility.json`. Without
-a configured endpoint, reLaTeX starts `/usr/bin/chromium` (or `RELATEX_CHROMIUM`); a remote Chrome
-is set with `browser.endpoint` ([Configuration](configuration.md#browser)). If no browser can be
-reached, the export is still published, with the diagnostic `browser.unverified`.
+a configured endpoint, reLaTeX starts a local browser. On Linux it looks for Chromium and then
+Google Chrome in `/usr/bin`. Set `RELATEX_CHROMIUM` or `tools.browser` for another executable.
+Set `browser.endpoint` for remote Chrome ([Configuration](configuration.md#browser)). If no browser
+can be reached, the export is still published, with the diagnostic `browser.unverified`.
 
 ## When a conversion fails
 
-A failed conversion leaves no report that looks current. The products of the conversion before it
-(`accessibility.json`, `accessibility.html`, the pages) move into `_stale/` of the product and of the project cache's record of the output directory (the error message names
-it; your directory gains nothing), and `_conversion-failed.txt` there says what failed. The next successful conversion
-removes both.
+After a failed conversion, reLaTeX tries to move earlier results such as `accessibility.json`,
+`accessibility.html` and the pages into `_stale/`. It uses the product and the project cache's record
+of the output directory. The error names the record when the move succeeds and
+`_conversion-failed.txt` there says what failed. The next successful conversion clears them.
 
 ## Caching, attempts and reruns
 
@@ -212,12 +218,13 @@ older ones are removed, and the kept ones are compressed with zstd when it is in
 | `--resume ATTEMPT` | continue from an earlier attempt directory, with its settings |
 | `relatex replay ATTEMPT [--force STAGES]` | the same as `--resume ATTEMPT` |
 | `--work DIR` | put the attempt in DIR (inside the output directory or the project cache) |
-| `--product DIR` | write the full product to DIR instead of the project cache, and no output directory unless `-o` is given (for tools) |
+| `--product DIR` | write the full product to DIR instead of the project cache, and no output directory unless `-o` is given |
 | `--jobs N` | parallel LaTeX builds, 1 to 8 (default 2) |
 | `--no-layout` | skip the page graphics; also turns off source synchronization |
 | `--no-sync` | skip the word-to-source map |
 
-The setting `"work": "output"` keeps attempts and the cache in `_product/` of an output directory given with `-o`; when the\noutput directory is the paper's own (the default), the cache is used, so `_product` never appears beside your files.
+The setting `"work": "output"` keeps attempts and the cache in `_product/` of an output directory
+selected with `-o`. When output goes to the paper's own directory, reLaTeX uses the project cache.
 
 ## SyncTeX
 
@@ -233,7 +240,7 @@ does.
 
 ## rlx: reLaTeX as latexmk
 
-`rlx` is the same program under another name (`tools/install` makes the link `~/bin/rlx`). It
+`rlx` is the same program under another name (the installer makes the `rlx` link). It
 builds the PDF and a word-level SyncTeX file and puts them beside the main file:
 
 ```text
@@ -244,21 +251,21 @@ $ rlx
 up to date: sums.pdf, sums.synctex.gz
 ```
 
-- It skips the page graphics, the document model and the exports, so it is fast: one
-  instrumented LuaLaTeX pass after an edit, seeded with the previous run's auxiliary files.
+- It skips the page graphics, the document model and the exports, so it is fast. It seeds the
+  instrumented LuaLaTeX build with the previous run's auxiliary files. TeX runs more passes if needed.
 - When nothing changed (sources, toolchain, reLaTeX itself) it says `up to date` and builds
   nothing. Deleting a product or editing a source rebuilds.
 - It also copies `sums.bbl` when there is a bibliography.
 - Exit status 0 when the products were written, even with warnings.
 - Naming a format (`rlx --html`) runs a full conversion as well, into `html/` and the other format entries, and still
   publishes the PDF beside the main file.
-- `--report` prints the JSON run report as `relatex` does; `--no-publish` leaves the products in
-  the output directory; `--no-synctex` or `--synctex-native` choose the SyncTeX file.
+- `--report` prints the JSON run report as `relatex` does. `--no-publish` skips copying the build
+  products beside the main file. `--no-synctex` or `--synctex-native` choose the SyncTeX file.
 
 ## Your TeX search path (TEXINPUTS)
 
 reLaTeX reads `TEXINPUTS` as `lualatex` does, so a paper builds with the same files as your own
-build. With `TEXINPUTS=~/papers/styles//:.:../:../../:`, a newer `sariel_biblatex.sty` in
+build. With `TEXINPUTS=~/papers/styles//:.:../:../../:`, a newer `shared.sty` in
 `~/papers/styles` wins over a stale copy beside the paper, for `relatex`, `rlx` and
 `relatex synctex` alike:
 
@@ -273,13 +280,15 @@ build. With `TEXINPUTS=~/papers/styles//:.:../:../../:`, a newer `sariel_biblate
   output's `provenance.json` (`tex_search_path`), and `relatex` prints it with the engine lines.
 
 `--hermetic` builds without it: the paper's own files and TeX's tree only, as an archive is built.
-A ZIP or tar archive (an arXiv source, say) is always built so: it is the paper as shipped.
+ZIP inputs always build without the caller's search paths.
+
+Local TeX builds also read `BIBINPUTS`. They use `BSTINPUTS` when `TEXINPUTS` or `BIBINPUTS`
+is set. The Typst bibliography lookup can use `BSTINPUTS` on its own.
 
 ## reLaTeX's SyncTeX with another build tool
 
-If another tool builds your PDF (leeni, latexmk, a plain `lualatex`), `relatex synctex` gives that
-PDF reLaTeX's word-level SyncTeX file, so your viewer jumps to the word and column instead of the
-line. Run it beside your own build, in the background:
+If another tool builds your PDF (latexmk or a plain `lualatex`), `relatex synctex` gives that
+PDF reLaTeX's word-level SyncTeX file. A viewer that uses the recorded column can jump to the word. Run it beside your own build, in the background:
 
 ```text
 $ relatex synctex . --main sums.tex --for sums.pdf &
@@ -290,10 +299,10 @@ relatex synctex: installed sums.synctex.gz (9s)
 What it does:
 
 1. It builds what the word-level SyncTeX needs and nothing else: the instrumented LuaLaTeX build
-   (seeded with the previous run's auxiliary files, so one pass after an edit), and the SyncTeX
-   writer. No page graphics, HTML, MathML, browser, EPUB or bundle.
-2. The bibliography is the `.bbl` beside the main file (your tool's); reLaTeX runs BibTeX or Biber
-   only when there is none.
+   (seeded with the previous run's auxiliary files), and the SyncTeX writer. It skips page graphics,
+   HTML, MathML, browser checks, EPUB and the bundle.
+2. The build uses the `.bbl` beside the main file when it can. If it is missing or biblatex
+   rejects its format, reLaTeX can run BibTeX or Biber.
 3. It waits (`--wait SECONDS`, default 600) for `--for PDF` to be written after it started, and
    for the file to stop growing.
 4. It installs `sums.synctex.gz` only when your PDF is byte for byte the PDF reLaTeX built, except
@@ -312,14 +321,14 @@ reLaTeX replaces the whole pair with its own: it notes the first PDF written aft
 still the file it noted and every source still holds what its build read, renames the SyncTeX
 file into place first and the PDF second. A viewer that rereads the SyncTeX file when the PDF
 changes finds the new one already there; one that rereads a changed SyncTeX file sees it beside
-the old PDF only for the microseconds between the two renames. Otherwise (a newer build wrote the
+the old PDF during the brief interval between the two renames. Otherwise (a newer build wrote the
 PDF, or you edited a source) it installs nothing: `relatex synctex: superseded: …`, exit status 4.
-The viewer shows XeLaTeX's PDF first and LuaLaTeX's a few seconds later, so this suits papers
-whose two builds look alike. leeni does it with `--xelatex-preview`.
+The viewer shows XeLaTeX's PDF first, then LuaLaTeX's when the replacement is ready. This suits
+papers whose two builds look alike.
 
 Exit status: 0 installed, 2 refused (`relatex synctex: refused: …`), 3 no new PDF within
 `--wait`, 4 superseded (`--replace-pdf` only), 1 failed. SIGTERM or SIGINT stop it with every program it started (LuaLaTeX in its
-sandbox included) and remove its working files. It runs at nice 19.
+sandbox included) and remove its working files. On Unix it runs at nice 19.
 
 **Give both builds the same environment.** The PDFs match only when both builds typeset the same
 text with the same dates:
@@ -329,8 +338,6 @@ text with the same dates:
 - `TZ`: reLaTeX uses yours, or the host's local time when it is unset;
 - `TEXINPUTS`: reLaTeX searches your directories in your order (a shared styles directory such as
   `~/papers/styles//` wins over a copy beside the paper, as it does for your `lualatex`).
-
-leeni does all of this with `l -e lualatex --relatex-synctex paper.tex`.
 
 ## Other commands
 

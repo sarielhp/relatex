@@ -80,6 +80,7 @@ func cleanSpeechRows(node *Node, accents *accentNames) {
 	separateIdentifiers(node)
 	applyFunctions(node)
 	applyAccents(node, accents)
+	normBars(node)
 	groupFences(node)
 }
 
@@ -162,19 +163,23 @@ func mergeStyledNames(row *Node) {
 		}
 		run := []*Node{child}
 		word := base
+		var wordSb166 strings.Builder
 		for index+len(run) < len(children) {
 			nextBase, nextVariant, nextOK := styledLetter(children[index+len(run)])
 			if !nextOK || nextVariant != variant {
 				break
 			}
 			run = append(run, children[index+len(run)])
-			word += nextBase
+			wordSb166.WriteString(nextBase)
 		}
+		word += wordSb166.String()
 		if len(run) > 1 && slices.Contains(speechFunctions, word) {
 			text := ""
+			var textSb176 strings.Builder
 			for _, letter := range run {
-				text += tokenString(letter)
+				textSb176.WriteString(tokenString(letter))
 			}
+			text += textSb176.String()
 			run[0].SetText(text)
 			result = append(result, run[0])
 		} else {

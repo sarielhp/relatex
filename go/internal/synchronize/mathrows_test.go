@@ -19,15 +19,22 @@ func placementFor(text string) *mathPlacement {
 	}
 	texts := omap.New[string, *source]()
 	texts.Set("main.tex", &source{text: text, spans: spans, visible: sourcetext.New(text, masks)})
-	return newMathPlacement(texts, nil, map[string]string{"main.tex": "sha"})
+	m, err := newMathPlacement(texts, nil, map[string]string{"main.tex": "sha"})
+	if err != nil {
+		panic(err)
+	}
+	return m
 }
 
-func originOf(m *mathPlacement, formula int64) (line int64, characters []any) {
-	origin := m.origin(formula, "main.tex", 4, 4)
-	if origin == nil {
-		return 0, nil
+func originOf(m *mathPlacement, formula int64) (line int64, characters [2]int64) {
+	origin, err := m.origin(formula, "main.tex", 4, 4)
+	if err != nil {
+		panic(err)
 	}
-	return origin["line"].(int64), origin["characters"].([]any)
+	if origin == nil {
+		return 0, [2]int64{}
+	}
+	return origin.Line, origin.Characters
 }
 
 // The rows of an align are typeset as separate formulas with the same bracketing lines; each
@@ -102,15 +109,17 @@ func TestGlyphsOfAMathWordTakeTheirOwnTokens(t *testing.T) {
 	m.prepare([]formulaSight{{3, "main.tex", 1, 1}})
 	spelled := &word{id: "w1", glyphs: []*glyph{{text: "m", formula: 3}, {text: "c", formula: 3}, {text: "2", formula: 3}}}
 	m.alignWords([]*word{spelled})
-	origins := m.letterOrigins("w1")
+	origins, err := m.letterOrigins("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(origins) != 3 {
 		t.Fatalf("letters = %d, want 3", len(origins))
 	}
 	want := [][2]int64{{5, 6}, {6, 7}, {8, 9}}
 	for index, origin := range origins {
-		characters := origin["characters"].([]any)
-		if characters[0] != want[index][0] || characters[1] != want[index][1] {
-			t.Errorf("glyph %d = %v, want %v", index, characters, want[index])
+		if origin.Characters[0] != want[index][0] || origin.Characters[1] != want[index][1] {
+			t.Errorf("glyph %d = %v, want %v", index, origin.Characters, want[index])
 		}
 	}
 }

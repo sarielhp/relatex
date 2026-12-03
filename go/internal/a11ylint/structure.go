@@ -3,6 +3,8 @@ package a11ylint
 import (
 	"fmt"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
@@ -47,7 +49,7 @@ func figureRanges(text string) figureList {
 			stack = append(stack, open{name, match[0]})
 			continue
 		}
-		for index := len(stack) - 1; index >= 0; index-- {
+		for index := range slices.Backward(stack) {
 			if stack[index].name == name {
 				body := text[stack[index].start:match[1]]
 				found := figure{start: stack[index].start, end: match[1], described: describes(body), macro: macroDescribes(body)}
@@ -113,7 +115,7 @@ func drawnItems(file *File) []Item {
 			Fix: `alt={…} on its tikzpicture, \relatexalt{…}{…} in its figure, or after a conversion its entry in ` + figdesc.FileName +
 				" (relatex alt review lists its name)"}
 		if alt, keyed := pictureKeyed(file.Text, figure.drawing); keyed {
-			item.Target = "drawn at line " + fmt.Sprint(item.Line)
+			item.Target = "drawn at line " + strconv.Itoa(item.Line)
 			items = append(items, placeholderItems(item, alt)...)
 			continue
 		}

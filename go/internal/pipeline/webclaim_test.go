@@ -18,6 +18,7 @@ const tagPacket = `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta 
 
 // taggedFixture writes a one-page PDF whose catalog carries tagPacket; qpdf reconstructs the xref.
 func taggedFixture(t *testing.T, directory string) string {
+	t.Helper()
 	qpdf, err := exec.LookPath("qpdf")
 	if err != nil {
 		t.Skip("qpdf not installed")
@@ -38,6 +39,7 @@ func taggedFixture(t *testing.T, directory string) string {
 }
 
 func writeClaim(t *testing.T, path string, claim any) string {
+	t.Helper()
 	data, err := json.Marshal(map[string]any{"claim": claim})
 	if err != nil {
 		t.Fatal(err)

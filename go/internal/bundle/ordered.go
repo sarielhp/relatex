@@ -1,8 +1,8 @@
 package bundle
 
 import (
+	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Ordered is a JSON object whose keys keep the order Ruby inserted them in, for the files
@@ -13,7 +13,8 @@ type Ordered = ojson.Object
 type Pair = ojson.Pair
 
 // stageOrder is Command.run's result in Ruby's key order.
-func stageOrder(stage rec.Map) Ordered {
+func stageOrder(receipt command.Receipt) Ordered {
+	stage := receipt.Record()
 	return Ordered{{"command", stage["command"]}, {"exit", stage["exit"]}, {"signal", stage["signal"]},
 		{"timeout", stage["timeout"]}, {"seconds", stage["seconds"]}}
 }

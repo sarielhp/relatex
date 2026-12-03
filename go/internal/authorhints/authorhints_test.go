@@ -6,10 +6,9 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
-func contract(t *testing.T) rec.Map {
+func contract(t *testing.T) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile("../../../schemas/relatex-hints.schema.json")
 	if err != nil {
@@ -19,7 +18,7 @@ func contract(t *testing.T) rec.Map {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rec.AsMap(value)
+	return value.(map[string]any)
 }
 
 func parse(t *testing.T, sources []Source, json string) *Hints {

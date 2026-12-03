@@ -1,20 +1,16 @@
 package pdftag
 
-import (
-	"encoding/base64"
-	"testing"
-)
+import "testing"
 
 // formGlyphs caches a form by reference, CTM and rendering mode: mode 2 strokes the text it fills,
 // so the modes must keep separate interpretations, while a repeat visit reuses its own.
 func TestFormCacheSeparatesTextRenderingModes(t *testing.T) {
 	const ref = "7 0 R"
 	content := []byte("BT /F1 10 Tf (a) Tj ET")
-	file := &pdfFile{objects: map[string]any{},
-		patch: map[string]any{objectKey(ref): map[string]any{"stream": map[string]any{
-			"data": base64.StdEncoding.EncodeToString(content)}}}}
-	resources := map[string]any{"/Font": map[string]any{"/F1": map[string]any{"/Subtype": "/Type1"}}}
-	dict := map[string]any{"/Resources": resources}
+	file := &pdfFile{objects: qpdfObjects{},
+		patch: qpdfObjects{objectKey(ref): testStream(content)}}
+	resources := pdfDict{"/Font": pdfDict{"/F1": pdfDict{"/Subtype": pdfStringValue("/Type1")}}}
+	dict := pdfDict{"/Resources": resources}
 	in := newInterpreter(file, resources)
 	fill, err := in.formGlyphs(ref, dict)
 	if err != nil {

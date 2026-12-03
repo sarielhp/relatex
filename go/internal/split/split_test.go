@@ -3,8 +3,6 @@ package split
 import (
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // bookPage is a small book: front matter, an unnumbered chapter, a part with two chapters (the
@@ -18,14 +16,14 @@ const bookPage = `<!DOCTYPE html>
 </div><aside id="n1" data-note="1.1"><a href="#p2" data-note-backref="">↩</a> A note.</aside></main><nav id="contents" aria-label="Contents"><h2>Contents</h2><ol><li><a href="#h0">Preface</a></li><li><a href="#h1">Part I</a><ol><li><a href="#h2a">1 Grids</a></li></ol></li></ol></nav></body></html>
 `
 
-func bookDocument(counters map[string]string) rec.Map {
-	nodes := rec.Map{}
+func bookDocument(counters map[string]string) map[string]any {
+	nodes := map[string]any{}
 	order := []any{}
 	for _, id := range []string{"h0", "h1", "h2a", "h2b", "h3a", "h3b", "h4"} {
-		nodes[id] = rec.Map{"type": "heading", "semantics": rec.Map{"counter": counters[id]}}
+		nodes[id] = map[string]any{"type": "heading", "semantics": map[string]any{"counter": counters[id]}}
 		order = append(order, id)
 	}
-	return rec.Map{"nodes": nodes, "main_block_order": order}
+	return map[string]any{"nodes": nodes, "main_block_order": order}
 }
 
 var bookCounters = map[string]string{"h0": "chapter", "h1": "part", "h2a": "chapter", "h2b": "chapter", "h3a": "chapter",
@@ -153,8 +151,5 @@ func TestNames(t *testing.T) {
 		if got := slug(title); got != want {
 			t.Errorf("slug(%q) = %q, want %q", title, got, want)
 		}
-	}
-	if got := chapterNumber("1. Introduction") + chapterNumber("A. Proofs") + chapterNumber("A Survey"); got != "1A" {
-		t.Errorf("chapter numbers %q", got)
 	}
 }

@@ -66,7 +66,9 @@ local declarations = {
   OMS = {{'textperiodcentered',1,0xB7},{'textasteriskcentered',3,0x2217},{'textbigcircle',13,0x25EF},
     {'textbullet',15,0x2022},{'textbraceleft',102,0x7B},{'textbraceright',103,0x7D},{'textbar',106,0x7C},
     {'textbardbl',107,0x2016},{'textbackslash',110,0x5C},{'textsection',120,0xA7},{'textdagger',121,0x2020},
-    {'textdaggerdbl',122,0x2021},{'textparagraph',123,0xB6}}
+    {'textdaggerdbl',122,0x2021},{'textparagraph',123,0xB6},
+    -- amsrefs' \tprime (\cprime, \cdprime) sets \textprimechar in a raised box: OMS slot 48, the prime.
+    {'textprimechar',48,0x2032}}
 }
 -- T1 accented letters (\DeclareTextComposite): accent, letter, slot, Unicode. LaTeX stores each
 -- as the macro \T1\<accent>-<letter> whose body is the slot's character.
@@ -105,6 +107,11 @@ local accents = {
 -- them by: OT1's suppress (the stroke \L and \l set over their letter; a typewriter font has its
 -- visible space there) and T1's perthousandzero (\textperthousand's second zero). They read as nothing.
 local MARKS = {OT1 = {[32] = true}, T1 = {[24] = true}}
+-- The letter-ligature glyph slots of the encodings that fix them (T1 0x1B-0x1F, OT1 0x0B-0x0F: ff, fi, fl,
+-- ffi, ffl). Set alone, where a font has no ligature nodes (\url text, verbatim-like groups), the slot is a
+-- single character: it reads as its letters, only in a font whose live encoding is T1 or OT1.
+local LIGATURE_SLOTS = {T1 = {[27]='ff',[28]='fi',[29]='fl',[30]='ffi',[31]='ffl'},
+  OT1 = {[11]='ff',[12]='fi',[13]='fl',[14]='ffi',[15]='ffl'}}
 -- A spacing accent a font maps itself, as the combining mark \accent makes of it.
 local spacing = {[0xB4]=0x301,[0x60]=0x300,[0x5E]=0x302,[0x2C6]=0x302,[0x7E]=0x303,[0x2DC]=0x303,[0xA8]=0x308,
   [0xAF]=0x304,[0x2C9]=0x304,[0x2D8]=0x306,[0x2D9]=0x307,[0x2DA]=0x30A,[0x2DD]=0x30B,[0x2C7]=0x30C,
@@ -262,6 +269,23 @@ function M.decode(n)
   local binding = bindings[n.font] and bindings[n.font][n.char]
   if binding == false then return nil, 'conflict' end
   if not binding then
+    local ligatures = LIGATURE_SLOTS[encodings[n.font]]
+    local letters = ligatures and not typewriters[n.font] and ligatures[n.char]
+    if letters then
+      -- A font may set its ligatures in other slots than its encoding fixes: LinLibertine's T1 fonts (autoinst,
+      -- lbtn_*.enc) put fi at 27, ffi at 28, ff at 29, fl at 30 (papers:0007 "diflerent"). The glyph the font
+      -- names there is the one painted; the encoding's letters stand only for a slot no glyph name reads.
+      -- Only a name spelled as other letters overrides them: one read as a presentation form (a stix T1 font's "fi" is
+      -- U+FB01, papers3:0549's heading «Deﬁnitions») is the encoding's letters, and so is a small-caps virtual font's
+      -- ligature set from capitals (ptmrc8t's ff is F F), as a small-caps letter reads as its slot (M.named).
+      local named = M.named(n)
+      if named and named:match('^%a+$') and named:lower() ~= letters then
+        return named, {source='type1-glyph-name',encoding=encodings[n.font],font=n.font,char=n.char,text=named,
+          binding='glyph-name'}
+      end
+      return letters, {source='latex-encoding-ligature',encoding=encodings[n.font],font=n.font,char=n.char,
+        text=letters,binding='font-selection'}
+    end
     local marks = MARKS[encodings[n.font]]
     if marks and marks[n.char] and not typewriters[n.font] then
       return '', {source='latex-encoding-mark',encoding=encodings[n.font],font=n.font,char=n.char,text='',
@@ -299,6 +323,17 @@ function M.named(n)
     local name, tfm, virtual = glyph_names.name(n.font, n.char)
     local text = glyph_names.unicode(name, tfm)
     if text and virtual and n.char < 128 and text:lower() == utf8.char(n.char):lower() then text = utf8.char(n.char) end
+    -- A virtual character that sets several base glyphs reads as their letters when every one is a letter (futr8t's
+    -- ff is two f, papers6:0886's r_eff in a table cell): an accent built over a letter is no such sequence.
+    if not name and glyph_names.names then
+      local letters = {}
+      for _, base in ipairs(glyph_names.names(n.font, n.char) or {}) do
+        local letter = glyph_names.unicode(base[1], base[2])
+        if not (letter and letter:match('^%a$')) then letters = {}; break end
+        letters[#letters + 1] = letter
+      end
+      if #letters >= 2 then text = table.concat(letters) end
+    end
     entry = {text or false, name, text == false}
     cache[n.char] = entry
   end

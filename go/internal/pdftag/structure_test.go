@@ -67,19 +67,20 @@ func TestFigureLongDescriptionIsAnAssociatedFile(t *testing.T) {
 	if figure.alt != "A plot." || figure.long != "The error falls fast." {
 		t.Fatalf("figure alt %q long %q", figure.alt, figure.long)
 	}
-	file := &pdfFile{objects: map[string]any{}, patch: map[string]any{}}
+	file := &pdfFile{objects: qpdfObjects{}, patch: qpdfObjects{}}
 	w := &treeWriter{file: file}
-	dict := map[string]any{}
-	w.attributes(figure, dict)
-	if dict["/Alt"] != "u:A plot." {
+	var record structureElement
+	w.attributes(figure, &record)
+	dict := record.dictionary()
+	if dict.text("/Alt") != "u:A plot." {
 		t.Fatalf("alt %v", dict["/Alt"])
 	}
-	files, _ := dict["/AF"].([]any)
+	files, _ := dict["/AF"].(pdfArray)
 	if len(files) != 1 {
 		t.Fatalf("associated files %v", dict["/AF"])
 	}
-	spec, _ := file.patch[objectKey(files[0].(string))].(map[string]any)["value"].(map[string]any)
-	if spec["/AFRelationship"] != "/Supplement" || spec["/Desc"] != "u:"+LongDescriptionDesc {
+	spec := file.patch[objectKey(textOf(files[0]))].dictionary()
+	if spec.text("/AFRelationship") != "/Supplement" || spec.text("/Desc") != "u:"+LongDescriptionDesc {
 		t.Fatalf("file specification %v", spec)
 	}
 	only := b.figure("p", 1, contentItem{Type: "image", ID: "j", LongDescription: "Only a long text."})
@@ -98,18 +99,19 @@ func TestFormulaTeXIsASecondAssociatedFile(t *testing.T) {
 		"a": {ID: "a", Type: "math", MathML: mathml, TeX: &authorTeX{Status: "verified", Text: `\x`}, FormulaTeX: &formulaTeXField{Text: "x"}},
 	}}
 	b := newBuilder(doc)
-	file := &pdfFile{objects: map[string]any{}, patch: map[string]any{}}
+	file := &pdfFile{objects: qpdfObjects{}, patch: qpdfObjects{}}
 	w := &treeWriter{file: file}
 	cases := map[string][]string{"m": {"u:MathML", "u:LaTeX"}, "n": {"u:MathML"}, "a": {"u:MathML", "u:LaTeX"}}
 	texts := map[string]string{"m": "x", "a": `\x`}
 	for id, want := range cases {
-		dict := map[string]any{}
-		w.attributes(b.formula(id), dict)
-		files, _ := dict["/AF"].([]any)
+		var record structureElement
+		w.attributes(b.formula(id), &record)
+		dict := record.dictionary()
+		files, _ := dict["/AF"].(pdfArray)
 		descriptions := []string{}
 		for _, ref := range files {
-			spec, _ := file.patch[objectKey(ref.(string))].(map[string]any)["value"].(map[string]any)
-			descriptions = append(descriptions, spec["/Desc"].(string))
+			spec := file.patch[objectKey(textOf(ref))].dictionary()
+			descriptions = append(descriptions, spec.text("/Desc"))
 		}
 		if !slices.Equal(descriptions, want) {
 			t.Fatalf("%s: associated files %v, want %v", id, descriptions, want)
@@ -171,22 +173,37 @@ func TestCoveredRowsAreDropped(t *testing.T) {
 // The AS key of the optional content configuration goes (8.7-2), its View entry folded into the OFF
 // list first; a Print or Export entry changes nothing on the screen.
 func TestOptionalContentAutoStatesAreFolded(t *testing.T) {
-	entry := func(value any) map[string]any { return map[string]any{"value": value} }
-	file := &pdfFile{objects: map[string]any{
-		"obj:6 0 R": entry(map[string]any{"/Type": "/OCG", "/Usage": map[string]any{"/View": map[string]any{"/ViewState": "/OFF"}}}),
-		"obj:7 0 R": entry(map[string]any{"/Type": "/OCG", "/Usage": map[string]any{"/Print": map[string]any{"/PrintState": "/ON"}}}),
-		"obj:8 0 R": entry([]any{"6 0 R", "7 0 R"}),
-	}, patch: map[string]any{}}
+	entry := func(value pdfValue) qpdfObject { return qpdfObject{value: value} }
+	file := &pdfFile{objects: qpdfObjects{
+		"obj:6 0 R": entry(pdfDict{"/Type": pdfStringValue("/OCG"), "/Usage": pdfDict{"/View": pdfDict{"/ViewState": pdfStringValue("/OFF")}}}),
+		"obj:7 0 R": entry(pdfDict{"/Type": pdfStringValue("/OCG"), "/Usage": pdfDict{"/Print": pdfDict{"/PrintState": pdfStringValue("/ON")}}}),
+		"obj:8 0 R": entry(pdfArray{pdfStringValue("6 0 R"), pdfStringValue("7 0 R")}),
+	}, patch: qpdfObjects{}}
 	w := &treeWriter{file: file}
-	view := map[string]any{"/Event": "/View", "/OCGs": "8 0 R"}
-	printing := map[string]any{"/Event": "/Print", "/OCGs": "8 0 R"}
-	properties := map[string]any{"/OCGs": "8 0 R", "/D": map[string]any{"/AS": []any{view, printing}, "/BaseState": "/ON"}}
+	view := pdfDict{"/Event": pdfStringValue("/View"), "/OCGs": pdfStringValue("8 0 R")}
+	printing := pdfDict{"/Event": pdfStringValue("/Print"), "/OCGs": pdfStringValue("8 0 R")}
+	properties := pdfDict{"/OCGs": pdfStringValue("8 0 R"), "/D": pdfDict{"/AS": pdfArray{view, printing}, "/BaseState": pdfStringValue("/ON")}}
 	got := w.withoutAutoStates(properties)
-	config, _ := got["/D"].(map[string]any)
-	if config["/AS"] != nil || config["/BaseState"] != "/ON" || !slices.Equal(config["/OFF"].([]any), []any{"6 0 R"}) {
+	config, _ := got["/D"].(pdfDict)
+	if config["/AS"] != nil || config.text("/BaseState") != "/ON" || !slices.Equal(config["/OFF"].(pdfArray), pdfArray{pdfStringValue("6 0 R")}) {
 		t.Fatalf("configuration %v", config)
 	}
-	if w.withoutAutoStates(map[string]any{"/D": map[string]any{"/BaseState": "/ON"}}) != nil {
+	if w.withoutAutoStates(pdfDict{"/D": pdfDict{"/BaseState": pdfStringValue("/ON")}}) != nil {
 		t.Fatal("a configuration without AS changed")
+	}
+}
+
+// An undescribed image inside an external link (the ORCID logo) is an artifact, not an undescribed Figure: the
+// link names it. A described one stays a Figure.
+func TestLinkedLogoIsAnArtifactNotUndescribed(t *testing.T) {
+	b := newBuilder(&document{})
+	if logo := b.figure("p", 0, contentItem{Type: "image", ID: "i", Source: "relatex-logos/orcid.pdf", ExternalLink: "x-1"}); logo != nil {
+		t.Fatalf("linked logo is a Figure: %+v", logo)
+	}
+	if len(b.undescribe) != 0 {
+		t.Fatalf("undescribed %v", b.undescribe)
+	}
+	if described := b.figure("p", 1, contentItem{Type: "image", ID: "j", Alt: "A logo.", ExternalLink: "x-2"}); described == nil {
+		t.Fatal("a described linked image lost its Figure")
 	}
 }

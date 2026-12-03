@@ -32,9 +32,13 @@ func tarGz(t *testing.T, files map[string]string) []byte {
 		if err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(text)), Typeflag: tar.TypeReg}); err != nil {
 			t.Fatal(err)
 		}
-		writer.Write([]byte(text))
+		if _, err := writer.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	writer.Close()
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return gz(t, raw.Bytes())
 }
 
@@ -42,8 +46,12 @@ func gz(t *testing.T, data []byte) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	writer := gzip.NewWriter(&out)
-	writer.Write(data)
-	writer.Close()
+	if _, err := writer.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return out.Bytes()
 }
 
@@ -54,7 +62,7 @@ func fakeArxiv(t *testing.T, eprints map[string][]byte) (*Client, *[]string) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.URL.Path+" UA="+r.Header.Get("User-Agent"))
 		if r.URL.Path == "/api/query" {
-			fmt.Fprint(w, feedXML)
+			_, _ = fmt.Fprint(w, feedXML)
 			return
 		}
 		body, ok := eprints[strings.TrimPrefix(r.URL.Path, "/e-print/")]
@@ -62,7 +70,7 @@ func fakeArxiv(t *testing.T, eprints map[string][]byte) (*Client, *[]string) {
 			http.NotFound(w, r)
 			return
 		}
-		w.Write(body)
+		_, _ = w.Write(body)
 	}))
 	t.Cleanup(server.Close)
 	client := NewClient(MinDelay)
@@ -237,5 +245,19 @@ func TestRunRejectsBadIdentifiersBeforeAnyRequest(t *testing.T) {
 	err := Run(context.Background(), client, Options{IDs: []string{"2401.00001", "../etc"}}, &bytes.Buffer{}, nil)
 	if err == nil || len(*seen) != 0 {
 		t.Fatalf("err=%v requests=%v", err, *seen)
+	}
+}
+
+// failingWriter stands for a closed stdout: Run must report the write failure, not swallow it.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("output closed") }
+
+func TestRunReportsOutputFailures(t *testing.T) {
+	client, _ := fakeArxiv(t, nil)
+	client.Sleep = func(time.Duration) {}
+	err := Run(context.Background(), client, Options{IDs: []string{"2401.00001"}}, failingWriter{}, nil)
+	if err == nil || err.Error() != "output closed" {
+		t.Fatalf("err=%v, want the output failure", err)
 	}
 }

@@ -3,10 +3,11 @@ package papersource
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/reading"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Paragraph alignment (decision 116): the typeset lines of each paragraph, read from the glyph map,
@@ -40,7 +41,7 @@ func (r *lineReader) page(page glyphMapPage) {
 	x := int64(0)
 	for at := range size {
 		x += g.DX[at]
-		if _, moved := page.Matrices[fmt.Sprint(at+1)]; !moved && g.Flags[at]&unknownPosition == 0 {
+		if _, moved := page.Matrices[strconv.Itoa(at+1)]; !moved && g.Flags[at]&unknownPosition == 0 {
 			r.glyph(page, at, x)
 		}
 		if g.Flags[at]&lineEnd != 0 {
@@ -87,27 +88,29 @@ func (r *lineReader) flush() {
 
 // alignParagraphs sets `align` on the document's paragraphs that are centred or right-aligned on
 // the PDF page. A build without a glyph map records nothing.
-func (s *Source) alignParagraphs(document rec.Map) {
+func (s *Source) alignParagraphs(document *paperdoc.Document) error {
 	if _, inventoried := s.manifest[s.streamPath+".glyphs.jsonl"]; !inventoried || s.slotBlocks == nil {
-		return
+		return nil
 	}
-	reader := &lineReader{index: newOwnerIndex(document, s.retention, s.slotBlocks), lines: map[string][]reading.Extent{}, skips: map[string][]int{}}
-	s.eachGlyphPage(func(page glyphMapPage) bool {
+	reader := &lineReader{index: newOwnerIndex(document, s.retention, s.slotBlocks, s.leads), lines: map[string][]reading.Extent{}, skips: map[string][]int{}}
+	_, err := s.eachGlyphPage(func(page glyphMapPage) (bool, error) {
 		reader.page(page)
-		return true
+		return true, nil
 	})
-	nodes := rec.FetchMap(document, "nodes")
+	if err != nil {
+		return err
+	}
 	paragraphs := [][]reading.Extent{}
 	for _, id := range reader.order {
-		if rec.AsMap(nodes[id])["type"] == "paragraph" {
+		if node := document.Nodes[id]; node != nil && node.Type == "paragraph" {
 			paragraphs = append(paragraphs, reader.lines[id])
 		}
 	}
 	columns := reading.TextColumns(paragraphs)
 	// A block holding a table (authors set in \tabular) is placed as one box: its cells align inside it.
 	for _, id := range reader.order {
-		node := rec.AsMap(nodes[id])
-		if node["type"] != "paragraph" {
+		node := document.Nodes[id]
+		if node == nil || node.Type != "paragraph" {
 			continue
 		}
 		lines, room := reader.lines[id], reading.ParagraphRoom
@@ -115,9 +118,10 @@ func (s *Source) alignParagraphs(document rec.Map) {
 			lines, room = []reading.Extent{reading.Hull(lines)}, reading.TableRoom
 		}
 		if align := reading.Confirm(reading.Alignment(lines, columns, room), reader.skips[id]); align != "" {
-			node["align"] = align
+			node.Align = &align
 		}
 	}
+	return nil
 }
 
 // The glyph map's flags for the skips of a broken line (tex/relatex-glyph-map.lua), on its last glyph.
@@ -141,6 +145,6 @@ func lineSkip(flags int64) int {
 }
 
 // holdsTable: whether the paragraph's content has a table grid.
-func holdsTable(node rec.Map) bool {
-	return slices.ContainsFunc(rec.FetchList(node, "content"), func(span any) bool { return rec.AsMap(span)["type"] == "table_grid" })
+func holdsTable(node *paperdoc.Node) bool {
+	return slices.ContainsFunc(node.Content, func(span *paperdoc.Span) bool { return span.Type == "table_grid" })
 }

@@ -1,0 +1,19 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-enumitem}[2026/11/25 collector module: enumitem]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses enumitem.
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+% enumitem's inline items (enumerate*, itemize*, description*; boxed and unboxed modes) take a delimited argument, which
+% a generic command hook does not reach: a wrapper marks the item before the original reads it.
+\AddToHook{begindocument/before}[relatex-tree]{%
+  \@ifundefined{enit@boxitem}{}{%
+    \let\ltd@tree@enit@boxitem\enit@boxitem
+    \def\enit@boxitem{\directlua{if ltd.tree then ltd.tree.inline_item() end}\ltd@tree@enit@boxitem}%
+    \let\ltd@tree@enit@noboxitem\enit@noboxitem
+    \def\enit@noboxitem{\directlua{if ltd.tree then ltd.tree.inline_item() end}\ltd@tree@enit@noboxitem}}}
+\PopDefaultHookLabel
+\endinput

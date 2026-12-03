@@ -3,171 +3,175 @@ package bundle
 import (
 	"slices"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/sourcemap"
 )
 
-// The source maps before decision 066 (source-map-1.0 to 1.2), bound to a layout's words.
-
+// Source maps before decision 066 (source-map-1.0 to 1.2) bind to a layout's words.
 var legacyVersions = []any{"source-map-1.0", "source-map-1.1", "source-map-1.2"}
 
-func layoutWords(layout rec.Map) []rec.Map {
-	result := []rec.Map{}
-	EachLayoutPages(layout, func(_ int, pages []any) {
-		for _, page := range pages {
-			for _, word := range rec.FetchList(rec.AsMap(page), "words") {
-				result = append(result, rec.AsMap(word))
+func layoutWords(layout layoutRecord) []wordRecord {
+	result := []wordRecord{}
+	layout.eachPages(func(_ int, pages []any) {
+		for _, value := range pages {
+			page := pageFromRecord(asMap(value))
+			for _, word := range page.words.required() {
+				result = append(result, wordFromRecord(asMap(word)))
 			}
 		}
 	})
 	return result
 }
 
-func validateMap(m rec.Map, layoutValue any) {
-	layout, _ := layoutValue.(rec.Map)
-	if layout == nil || !rec.Equal(rec.Fetch(m, "pdf_sha256"), rec.Fetch(layout, "pdf_sha256")) {
-		rec.Fail("Source map has no bound layout")
+func validateMap(source sourceRecord, layout layoutRecord) {
+	if layout.base == nil || !equalValues(source.pdfSHA256.requireValue(), layout.pdfSHA256.requireValue()) {
+		fail("Source map has no bound layout")
 	}
-	if !slices.Contains(legacyVersions, rec.Fetch(m, "schema_version")) {
-		rec.Fail("Unsupported source map schema")
+	version := source.version.requireValue()
+	if !slices.Contains(legacyVersions, version) {
+		fail("Unsupported source map schema")
 	}
-	if !rec.Equal(rec.Fetch(m, "coordinates"), rec.Fetch(layout, "coordinates")) {
-		rec.Fail("Source map coordinates differ")
+	if !equalValues(source.coordinates.requireValue(), layout.coordinates.requireValue()) {
+		fail("Source map coordinates differ")
 	}
-	sourcemap.ValidateDigest(rec.Fetch(m, "synctex_sha256"))
-	files := rec.FetchMap(m, "source_files")
+	checkSourceMap(sourcemap.ValidateDigest(source.syncSHA.requireValue()))
+	files := source.files.required()
 	for _, name := range sortedKeys(files) {
 		if sourcemap.UnsafeName(name) {
-			rec.Fail("Source map path escapes snapshot")
+			fail("Source map path escapes snapshot")
 		}
-		sourcemap.ValidateDigest(files[name])
+		checkSourceMap(sourcemap.ValidateDigest(files[name]))
 	}
-	original := layoutWords(layout)
-	mapped := rec.FetchList(m, "words")
-	sameIDs := len(mapped) == len(original)
-	for index := 0; sameIDs && index < len(mapped); index++ {
-		sameIDs = rec.Equal(rec.Fetch(rec.AsMap(mapped[index]), "id"), rec.Fetch(original[index], "id"))
-	}
-	if !sameIDs {
-		rec.Fail("Source map word coverage differs from layout")
-	}
-	for index, value := range mapped {
-		word := rec.AsMap(value)
-		kept := rec.Map{}
-		for key := range original[index] {
-			if field, ok := word[key]; ok {
-				kept[key] = field
-			}
-		}
-		if !rec.Equal(kept, original[index]) {
-			rec.Fail("Source map changed native word geometry")
-		}
-		for _, origin := range rec.FetchList(word, "origins") {
-			validateSourceOrigin(rec.AsMap(origin), m)
-		}
-	}
-	if rec.Fetch(m, "schema_version") == "source-map-1.0" {
+	validateLegacyWords(source, layoutWords(layout))
+	if version == "source-map-1.0" {
 		return
 	}
-	validateCatalog(m)
-	if rec.Fetch(m, "schema_version") == "source-map-1.2" {
-		validateRefinements(m)
+	validateCatalog(source)
+	if version == "source-map-1.2" {
+		validateRefinements(source)
 	}
 }
 
-func validateCatalog(m rec.Map) {
-	if !rec.Equal(rec.Fetch(m, "index"), sourcemap.Index(m)) {
-		rec.Fail("Source map lookup index differs")
+func validateLegacyWords(source sourceRecord, original []wordRecord) {
+	values := source.words.required()
+	if len(values) != len(original) {
+		fail("Source map word coverage differs from layout")
 	}
-	sourcemap.ValidateCatalog(rec.FetchMap(m, "sources"), rec.FetchMap(m, "source_files"),
-		"Source catalog text differs from immutable input")
+	for index, value := range values {
+		word := wordFromRecord(asMap(value))
+		if !equalValues(word.id.requireValue(), original[index].id.requireValue()) {
+			fail("Source map word coverage differs from layout")
+		}
+	}
+	for index, value := range values {
+		word := wordFromRecord(asMap(value))
+		if !word.matchesGeometry(original[index]) {
+			fail("Source map changed native word geometry")
+		}
+		for _, origin := range word.origins.required() {
+			validateSourceOrigin(originFromRecord(asMap(origin)), source)
+		}
+	}
 }
 
-func validateSourceOrigin(origin, m rec.Map) {
-	files := rec.FetchMap(m, "source_files")
-	file := rec.FetchString(origin, "file")
+func validateCatalog(source sourceRecord) {
+	if !equalValues(source.index.requireValue(), sourceMapValue(sourcemap.Index(source.base))) {
+		fail("Source map lookup index differs")
+	}
+	checkSourceMap(sourcemap.ValidateCatalog(source.sources.required(), source.files.required(),
+		"Source catalog text differs from immutable input"))
+}
+
+func validateSourceOrigin(origin originRecord, source sourceRecord) {
+	files := source.files.required()
+	file := origin.file.required()
 	known, ok := files[file]
 	if !ok {
-		panic(rec.Failure{Message: "key not found: " + rec.FetchString(origin, "file"), Lookup: true})
+		lookupFail("key not found: " + file)
 	}
-	precision := rec.Fetch(origin, "precision")
-	line, isInt := rec.Fetch(origin, "line").(int64)
-	if !rec.Equal(known, rec.Fetch(origin, "source_sha256")) || (precision != "line" && precision != "inferred_span") || !isInt || line <= 0 {
-		rec.Fail("Source map origin identity/precision differs")
+	precision := origin.precision.requireValue()
+	line, isInt := origin.line.requireValue().(int64)
+	if !equalValues(known, origin.sha256.requireValue()) || (precision != "line" && precision != "inferred_span") || !isInt || line <= 0 {
+		fail("Source map origin identity/precision differs")
 	}
 	if precision != "inferred_span" {
 		return
 	}
-	characters := rec.FetchList(origin, "characters")
-	var start, finish any
-	if len(characters) > 0 {
-		start = characters[0]
+	characters := origin.characters.required()
+	if len(characters) < 2 {
+		fail("Invalid inferred source span")
 	}
-	if len(characters) > 1 {
-		finish = characters[1]
-	}
-	first, firstInt := start.(int64)
-	last, lastInt := finish.(int64)
-	if !firstInt || !lastInt || first < 0 || last <= first || rec.Fetch(origin, "span_units") != "Unicode scalar offsets, zero-based half-open" {
-		rec.Fail("Invalid inferred source span")
+	first, firstInt := characters[0].(int64)
+	last, lastInt := characters[1].(int64)
+	if !firstInt || !lastInt || first < 0 || last <= first || origin.spanUnits.requireValue() != "Unicode scalar offsets, zero-based half-open" {
+		fail("Invalid inferred source span")
 	}
 }
 
-func validateRefinements(m rec.Map) {
-	sourcemap.ValidateGroups(m)
+func validateRefinements(source sourceRecord) {
+	checkSourceMap(sourcemap.ValidateGroups(source.base))
 	indexes := map[string]*sourcemap.TextIndex{}
-	all := append(append([]any{}, rec.FetchList(m, "words")...), rec.FetchList(m, "logical_words")...)
-	for _, value := range all {
-		word := rec.AsMap(value)
-		for _, item := range rec.FetchList(word, "origins") {
-			origin := rec.AsMap(item)
-			validateSourceOrigin(origin, m)
-			validateNativeHint(origin)
-			if origin["precision"] != "inferred_span" {
-				continue
-			}
-			validateInferredSpan(word, origin, m, indexes)
+	for _, words := range [][]any{source.words.required(), source.logicalWords.required()} {
+		for _, value := range words {
+			validateRefinedWord(wordFromRecord(asMap(value)), source, indexes)
 		}
 	}
 }
 
-func validateInferredSpan(word, origin, m rec.Map, indexes map[string]*sourcemap.TextIndex) {
-	file := rec.FetchString(origin, "file")
-	record, ok := rec.FetchMap(m, "sources")[file].(rec.Map)
-	if !ok {
-		panic(rec.Failure{Message: "key not found: " + file, Lookup: true})
+func validateRefinedWord(word wordRecord, source sourceRecord, indexes map[string]*sourcemap.TextIndex) {
+	for _, item := range word.origins.required() {
+		origin := originFromRecord(asMap(item))
+		validateSourceOrigin(origin, source)
+		validateNativeHint(origin)
+		if origin.precision.raw == "inferred_span" {
+			validateInferredSpan(word, origin, source, indexes)
+		}
 	}
-	text, has := record["text"].(string)
+}
+
+func validateInferredSpan(word wordRecord, origin originRecord, source sourceRecord, indexes map[string]*sourcemap.TextIndex) {
+	file := origin.file.required()
+	record, ok := readField[object](source.sources.required(), file).typed()
+	if !ok {
+		lookupFail("key not found: " + file)
+	}
+	text, has := readField[string](record, "text").typed()
 	if !has {
-		rec.Fail("Inferred source span in a source without catalogued text")
+		fail("Inferred source span in a source without catalogued text")
 	}
 	index, ok := indexes[file]
 	if !ok {
 		index = sourcemap.NewTextIndex(text)
 		indexes[file] = index
 	}
-	hint := rec.FetchMap(origin, "native_hint")
-	expected := index.Locate(rec.FetchString(word, "normalized_text"), int(rec.FetchInt(hint, "line")))
-	actual := rec.Map{}
-	for _, key := range []string{"line", "characters", "byte_offsets"} {
-		if value, present := origin[key]; present {
-			actual[key] = value
-		}
-	}
-	if expected == nil || !rec.Equal(rec.Map(expected), actual) {
-		rec.Fail("Inferred source span differs from its bound literal/native hint")
+	hint := hintFromRecord(origin.nativeHint.required())
+	expected := index.Locate(word.normalized.required(), int(hint.line.required()))
+	if expected == nil || !equalValues(expected.Map(), origin.spanRecord()) {
+		fail("Inferred source span differs from its bound literal/native hint")
 	}
 }
 
-func validateNativeHint(origin rec.Map) {
-	hint, ok := rec.Fetch(origin, "native_hint").(rec.Map)
-	line, lineInt := hint["line"].(int64)
-	_, columnInt := hint["column"].(int64)
-	if !ok || !rec.SameKeys(hint, []string{"column", "line"}) || !lineInt || line <= 0 || !columnInt {
-		rec.Fail("Invalid retained native source hint")
+func validateNativeHint(origin originRecord) {
+	m, ok := origin.nativeHint.requireValue().(object)
+	hint := hintFromRecord(m)
+	line, lineInt := hint.line.typed()
+	_, columnInt := hint.column.typed()
+	if !ok || !sameKeys(hint.base, []string{"column", "line"}) || !lineInt || line <= 0 || !columnInt {
+		fail("Invalid retained native source hint")
 	}
-	if column, has := origin["native_column"]; has &&
-		(!rec.Equal(column, hint["column"]) || !rec.Equal(rec.Fetch(origin, "line"), hint["line"])) {
-		rec.Fail("Inferred source position was relabelled as a native column")
+	if origin.nativeColumn.present &&
+		(!equalValues(origin.nativeColumn.raw, hint.column.raw) || !equalValues(origin.line.requireValue(), hint.line.raw)) {
+		fail("Inferred source position was relabelled as a native column")
 	}
+}
+
+// Bundle's recovery owns the classification of source-map refusals.
+func checkSourceMap(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func sourceMapValue[T any](value T, err error) T {
+	checkSourceMap(err)
+	return value
 }

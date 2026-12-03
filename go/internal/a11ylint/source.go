@@ -33,7 +33,8 @@ const inputDepth = 6
 var (
 	// The import package names a directory first: \subimport*{figures/}{a.pdf_t}.
 	inputCommand = regexp.MustCompile(`\\(?:input|include|subfile|(?:sub)?(?:import|inputfrom|includefrom)\*?\s*\{([^}]*)\})\s*\{([^}]+)\}`)
-	comment      = regexp.MustCompile(`(?m)(^|[^\\])%.*$`)
+	// Consume escaped characters so neither \% nor the second slash in \\verb starts a token.
+	commentToken = regexp.MustCompile(`\\verb|\\.|%.*`)
 )
 
 // Load reads the main file and the files it inputs (\input, \include, \subfile, and the author's
@@ -129,7 +130,7 @@ func (l *loader) inclusions(text string) []inclusion {
 	// A package of the paper's own (diffyqssetup.sty beside the main file) defines its commands; a
 	// package TeX Live provides is not in the paper and resolves to nothing (decision 167).
 	for _, match := range packageUse.FindAllStringSubmatchIndex(text, -1) {
-		for _, name := range strings.Split(text[match[2]:match[3]], ",") {
+		for name := range strings.SplitSeq(text[match[2]:match[3]], ",") {
 			if name = strings.TrimSpace(name); name != "" && !strings.Contains(name, "#") {
 				found = append(found, inclusion{offset: match[0], name: name + ".sty"})
 			}
@@ -187,8 +188,21 @@ func resolve(directory, base, name string, paths []string) string {
 
 func newFile(path, source string) *File {
 	blanked := []byte(source)
-	for _, match := range comment.FindAllStringSubmatchIndex(source, -1) {
-		for index := match[3]; index < match[1]; index++ {
+	for pos := 0; pos < len(source); {
+		match := commentToken.FindStringIndex(source[pos:])
+		if match == nil {
+			break
+		}
+		start := pos + match[0]
+		pos += match[1]
+		if source[start:pos] == `\verb` {
+			pos = verbEnd(source, pos)
+			continue
+		}
+		if source[start] != '%' {
+			continue
+		}
+		for index := start; index < pos; index++ {
 			blanked[index] = ' '
 		}
 	}
@@ -293,7 +307,7 @@ func keyValues(options string) map[string]string {
 			result[key] = value
 		}
 	}
-	for index := 0; index < len(options); index++ {
+	for index := range len(options) {
 		switch options[index] {
 		case '{':
 			depth++

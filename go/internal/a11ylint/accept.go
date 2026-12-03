@@ -3,6 +3,7 @@ package a11ylint
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -145,11 +146,11 @@ func (reader *decisionReader) key(number int, line string) error {
 // decisionString is a TOML basic string; the page writes JSON strings, whose escapes TOML shares.
 func decisionString(value string) (string, error) {
 	if len(value) < 2 || value[0] != '"' {
-		return "", fmt.Errorf("takes a quoted string")
+		return "", errors.New("takes a quoted string")
 	}
 	text, err := strconv.Unquote(value)
 	if err != nil {
-		return "", fmt.Errorf("takes a quoted string")
+		return "", errors.New("takes a quoted string")
 	}
 	return text, nil
 }

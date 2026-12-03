@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/geometry"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A bitmap Type 3 glyph (a PK font that a TeX engine embeds when a font has no outline font,
@@ -56,7 +55,7 @@ func onlyAttributes(item *element, allowed map[string]bool) bool {
 func stencilMask(rect *element, group *element) *element {
 	reference := rect.attrs["mask"]
 	if !strings.HasPrefix(reference, "url(#") || !strings.HasSuffix(reference, ")") {
-		rec.Fail("Unsupported SVG glyph outline target")
+		fail("Unsupported SVG glyph outline target")
 	}
 	id := strings.TrimSuffix(strings.TrimPrefix(reference, "url(#"), ")")
 	for _, child := range group.children {
@@ -64,7 +63,7 @@ func stencilMask(rect *element, group *element) *element {
 			return child
 		}
 	}
-	rec.Fail("Unsupported SVG glyph outline target")
+	fail("Unsupported SVG glyph outline target")
 	return nil
 }
 
@@ -73,20 +72,20 @@ func stencilMask(rect *element, group *element) *element {
 func stencilImage(mask, rect *element) *element {
 	if !onlyAttributes(mask, maskAttributes) || len(mask.children) != 1 || !onlyAttributes(rect, rectAttributes) ||
 		len(rect.children) > 0 {
-		rec.Fail("Unsupported SVG glyph outline target")
+		fail("Unsupported SVG glyph outline target")
 	}
 	picture := mask.children[0]
 	if picture.name != "image" || len(picture.children) > 0 || !onlyAttributes(picture, imageAttributes) {
-		rec.Fail("Unsupported SVG glyph outline target")
+		fail("Unsupported SVG glyph outline target")
 	}
 	for _, key := range []string{"x", "y"} {
 		if value, ok := rect.attrs[key]; ok && attributeNumber(value) != 0 {
-			rec.Fail("Unsupported SVG glyph outline target")
+			fail("Unsupported SVG glyph outline target")
 		}
 	}
 	for _, key := range []string{"width", "height"} {
 		if attributeNumber(rect.attrs[key]) != attributeNumber(picture.attrs[key]) {
-			rec.Fail("Unsupported SVG glyph outline target")
+			fail("Unsupported SVG glyph outline target")
 		}
 	}
 	return picture
@@ -96,7 +95,7 @@ func stencilImage(mask, rect *element) *element {
 func attributeNumber(value string) float64 {
 	number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
 	if err != nil {
-		rec.Fail("Unsupported SVG glyph outline target")
+		fail("Unsupported SVG glyph outline target")
 	}
 	return number
 }
@@ -119,15 +118,15 @@ func newStencilBounds(rect *element, group *element) *stencilBounds {
 func decodeStencil(uri string) image.Image {
 	const prefix = "data:image/png;base64,"
 	if !strings.HasPrefix(uri, prefix) {
-		rec.Fail("Unsupported SVG glyph outline target")
+		fail("Unsupported SVG glyph outline target")
 	}
 	data, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(uri[len(prefix):]), ""))
 	if err != nil {
-		rec.Fail("Invalid SVG glyph stencil: %s", err.Error())
+		fail("Invalid SVG glyph stencil: %s", err.Error())
 	}
 	bitmap, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
-		rec.Fail("Invalid SVG glyph stencil: %s", err.Error())
+		fail("Invalid SVG glyph stencil: %s", err.Error())
 	}
 	return bitmap
 }

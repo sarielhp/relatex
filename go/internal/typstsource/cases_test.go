@@ -8,11 +8,8 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/fontmodel"
 	"github.com/sarielhp/relatex/internal/geometry"
-	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablemodel"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // TestCases compares the helpers, the test fixtures' projects and random MathML with
@@ -26,7 +23,6 @@ func TestCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	Root, tablemodel.Root, fontmodel.Root, paperdoc.Root = root, root, root, root
 	t.Run("helpers", func(t *testing.T) { compareHelpers(t, filepath.Join(directory, "helpers.json")) })
 	t.Run("math", func(t *testing.T) { compareMath(t, filepath.Join(directory, "math.json")) })
 	fixtures, _ := filepath.Glob(filepath.Join(directory, "fixtures", "*"))
@@ -38,7 +34,7 @@ func TestCases(t *testing.T) {
 func helperResult(name, input string) (result any) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			result = rec.Map{"error": fmt.Sprint(recovered)}
+			result = map[string]any{"error": fmt.Sprint(recovered)}
 		}
 	}()
 	switch name {
@@ -82,22 +78,23 @@ func componentValue(number value) any {
 }
 
 func compareHelpers(t *testing.T, path string) {
-	cases := decodeFile(t, path).(rec.Map)
+	t.Helper()
+	cases := decodeFile(t, path).(map[string]any)
 	failures := 0
 	for name, value := range cases {
-		for _, item := range rec.AsList(value) {
-			pair := rec.AsList(item)
+		for _, item := range value.([]any) {
+			pair := item.([]any)
 			var got any
 			switch name {
 			case "round":
-				got = roundText(rec.AsInt(pair[0]))
+				got = roundText(pair[0].(int64))
 			case "length":
-				got = length(rec.AsString(pair[0]))
+				got = length(pair[0].(string))
 			default:
-				got = helperResult(name, rec.AsString(pair[0]))
+				got = helperResult(name, pair[0].(string))
 			}
-			if _, isError := rec.AsList(item)[1].(rec.Map); isError {
-				if _, failed := got.(rec.Map); failed {
+			if _, isError := pair[1].(map[string]any); isError {
+				if _, failed := got.(map[string]any); failed {
 					continue
 				}
 			}
@@ -120,30 +117,31 @@ func roundText(sp int64) string {
 func sameJSON(left, right any) bool {
 	a, errA := canonjson.Marshal(left)
 	b, errB := canonjson.Marshal(right)
-	return errA == nil && errB == nil && bytes.Equal(a, b) || rec.Equal(left, right)
+	return errA == nil && errB == nil && bytes.Equal(a, b) || canonjson.Equal(left, right)
 }
 
 func mathResult(run func() any) (result any) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			failure, ok := recovered.(rec.Failure)
+			failure, ok := recovered.(stagefail.Failure)
 			if !ok {
 				panic(recovered)
 			}
-			result = rec.Map{"failure": failure.Message}
+			result = map[string]any{"failure": failure.Message}
 		}
 	}()
 	return run()
 }
 
 func compareMath(t *testing.T, path string) {
-	cases := rec.AsList(decodeFile(t, path))
+	t.Helper()
+	cases := decodeFile(t, path).([]any)
 	failures := 0
 	for _, item := range cases {
-		entry := rec.AsList(item)
-		converted := mathResult(func() any { return (&mathWriter{}).convert(rec.AsString(entry[0])) })
+		entry := item.([]any)
+		converted := mathResult(func() any { return (&mathWriter{}).convert(entry[0].(string)) })
 		rows := mathResult(func() any {
-			found, ok := (&mathWriter{}).rows(rec.AsString(entry[2]))
+			found, ok := (&mathWriter{}).rows(entry[2].(string))
 			if !ok {
 				return nil
 			}
@@ -168,12 +166,13 @@ func compareMath(t *testing.T, path string) {
 }
 
 func compareFixture(t *testing.T, root, reference string) {
+	t.Helper()
 	name := filepath.Base(reference)
-	document := decodeFile(t, filepath.Join(root, "test", "fixtures", "typst", name+".json")).(rec.Map)
+	document := decodeFile(t, filepath.Join(root, "test", "fixtures", "typst", name+".json")).(map[string]any)
 	out := t.TempDir()
 	result := mathResult(func() any {
-		report, losses := Write(document, out)
-		return rec.Map{"writer": report, "losses": losses}
+		report, losses := Write(document, out, root)
+		return map[string]any{"writer": report, "losses": losses}
 	})
 	expected := decodeFile(t, filepath.Join(reference, "result.json"))
 	if !sameJSON(expected, result) {
@@ -193,21 +192,20 @@ func TestMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	Root, tablemodel.Root, fontmodel.Root, paperdoc.Root = root, root, root, root
 	cases, _ := filepath.Glob(filepath.Join(directory, "*"))
 	for _, reference := range cases {
 		t.Run(filepath.Base(reference), func(t *testing.T) {
-			document := decodeFile(t, filepath.Join(reference, "document.json")).(rec.Map)
+			document := decodeFile(t, filepath.Join(reference, "document.json")).(map[string]any)
 			out := t.TempDir()
 			result := mathResult(func() any {
-				report, losses := Write(document, out)
-				return rec.Map{"writer": report, "losses": losses}
+				report, losses := Write(document, out, root)
+				return map[string]any{"writer": report, "losses": losses}
 			})
 			expected := decodeFile(t, filepath.Join(reference, "result.json"))
 			if !sameJSON(expected, result) {
 				t.Errorf("result differs: ruby %v, go %v", expected, result)
 			}
-			if _, failed := expected.(rec.Map)["failure"]; !failed {
+			if _, failed := expected.(map[string]any)["failure"]; !failed {
 				compareMutated(t, reference, out)
 			}
 		})
@@ -215,6 +213,7 @@ func TestMutations(t *testing.T) {
 }
 
 func compareMutated(t *testing.T, reference, out string) {
+	t.Helper()
 	entries, _ := os.ReadDir(reference)
 	for _, entry := range entries {
 		if entry.Name() == "document.json" || entry.Name() == "result.json" {

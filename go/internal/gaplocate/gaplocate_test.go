@@ -1,31 +1,27 @@
 package gaplocate
 
-import (
-	"testing"
+import "testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
-)
-
-func fixture() (document, sourceMap rec.Map) {
-	inner := rec.Map{"type": "table_grid", "id": "inner", "grid": rec.Map{"cells": []any{}}}
-	outer := rec.Map{"type": "table_grid", "id": "outer", "grid": rec.Map{"cells": []any{
-		rec.Map{"content": []any{inner, rec.Map{"type": "image", "source_file": "x/fig.tex", "source_line": int64(9)}}}}}}
-	document = rec.Map{
-		"labels": rec.Map{"tab:one": rec.Map{"target": "p1"}},
-		"nodes": rec.Map{
-			"f1": rec.Map{"id": "f1", "type": "table_float", "children": []any{"p1", "k1"}},
-			"p1": rec.Map{"id": "p1", "type": "paragraph", "children": []any{}, "content": []any{outer}},
+func fixture() (document, sourceMap map[string]any) {
+	inner := map[string]any{"type": "table_grid", "id": "inner", "grid": map[string]any{"cells": []any{}}}
+	outer := map[string]any{"type": "table_grid", "id": "outer", "grid": map[string]any{"cells": []any{
+		map[string]any{"content": []any{inner, map[string]any{"type": "image", "source_file": "x/fig.tex", "source_line": int64(9)}}}}}}
+	document = map[string]any{
+		"labels": map[string]any{"tab:one": map[string]any{"target": "p1"}},
+		"nodes": map[string]any{
+			"f1": map[string]any{"id": "f1", "type": "table_float", "children": []any{"p1", "k1"}},
+			"p1": map[string]any{"id": "p1", "type": "paragraph", "children": []any{}, "content": []any{outer}},
 			// A caption that opens with a formula: the lookup falls to its second text run.
-			"k1": rec.Map{"id": "k1", "type": "float_caption", "children": []any{}, "content": []any{
-				rec.Map{"type": "text", "text": "Table 7: (A)"}, rec.Map{"type": "math", "node": "m"},
-				rec.Map{"type": "text", "text": " Counting the pets and plants."}}},
+			"k1": map[string]any{"id": "k1", "type": "float_caption", "children": []any{}, "content": []any{
+				map[string]any{"type": "text", "text": "Table 7: (A)"}, map[string]any{"type": "math", "node": "m"},
+				map[string]any{"type": "text", "text": " Counting the pets and plants."}}},
 		},
 	}
 	words := []any{}
 	for _, text := range []string{"Counting", "the", "pets", "and", "plants."} {
-		words = append(words, rec.Map{"text": text, "origins": []any{rec.Map{"file": "t.tex", "line": int64(5)}}})
+		words = append(words, map[string]any{"text": text, "origins": []any{map[string]any{"file": "t.tex", "line": int64(5)}}})
 	}
-	return document, rec.Map{"words": words}
+	return document, map[string]any{"words": words}
 }
 
 // A table is placed by its float's caption, found through a later text run when the first has too few

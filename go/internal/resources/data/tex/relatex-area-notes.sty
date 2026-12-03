@@ -1,0 +1,106 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-area-notes}[2026/11/25 collector module: every document (area: notes)]
+% A collector module (tex/relatex-modules.json): loaded by the kernel for every document (area: notes).
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+\directlua{ltd.notes = require('relatex-notes');
+  ltd_external_notes = require('relatex-external-notes');ltd_external_notes.install(ltd.notes)}
+\AddToHook{cmd/@footnotemark/before}{\ltd@probe@mark\directlua{ltd_external_notes.mark_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
+\AddToHook{cmd/@footnotemark/after}{\directlua{ltd_external_notes.mark_end()}}
+% The modules of the notes slot: REVTeX, AASTeX 5, ifacconf notes; ntheorem; paralist.
+\ltd@modules{external-notes}
+% An after hook is appended to the definition: it is safe only when \@footnotetext
+% takes its body itself (the kernel's #1). revtex's nofootinbib \@footnotetext hands
+% the body to an inner macro, which would read the hook code as that body.
+\ExplSyntaxOn
+\str_if_eq:eeT { \cs_argument_spec:N \@footnotetext } { \c_hash_str 1 }
+  {
+    \AddToHook{cmd/@footnotetext/before}{\ltd@probe@body\directlua{ltd_external_notes.body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
+    \AddToHook{cmd/@footnotetext/after}{\directlua{ltd_external_notes.body_end()}}
+  }
+% hyperref keeps copies of both, taken before these hooks apply, and sets with them the notes
+% of \maketitle (\thanks), \footnotetext[n], \footnotemark[n] and \footref. Their mark is passed as
+% stored, unexpanded: in a title it may hold font commands that do not expand.
+\AddToHook{begindocument/before}[relatex-hyperref-notes]
+  {
+    \cs_if_exist:NT \H@@footnotemark
+      {
+        \AddToHook{cmd/H@@footnotemark/before}{\ltd@probe@mark\directlua{ltd_external_notes.mark_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
+        \AddToHook{cmd/H@@footnotemark/after}{\directlua{ltd_external_notes.mark_end()}}
+      }
+    \cs_if_exist:NT \H@@footnotetext
+      {
+        \str_if_eq:eeT { \cs_argument_spec:N \H@@footnotetext } { \c_hash_str 1 }
+          {
+            \AddToHook{cmd/H@@footnotetext/before}
+              {\ltd@probe@body\directlua{ltd_external_notes.copy_body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
+            \AddToHook{cmd/H@@footnotetext/after}{\directlua{ltd_external_notes.body_end()}}
+          }
+      }
+  }
+% A margin note (\marginpar) is a note body with no call: its text is typeset by \@savemarbox
+% (both boxes of \marginpar[left]{right}), wherever the page places it.
+\AddToHook{begindocument/before}[relatex-margin-notes]
+  {
+    \cs_if_exist:NT \@savemarbox
+      {
+        \str_if_eq:eeT { \cs_argument_spec:N \@savemarbox } { \c_hash_str 1 \c_hash_str 2 }
+          {
+            \AddToHook{cmd/@savemarbox/before}{\directlua{ltd_external_notes.margin_begin()}}
+            \AddToHook{cmd/@savemarbox/after}{\directlua{ltd_external_notes.margin_end()}}
+          }
+      }
+  }
+\ExplSyntaxOff
+% A class that prints an author note's mark itself (JINST's \author[a,1], PoS's
+% \author*[a,\dagger]) sets only its body, in \maketitle: bodies set there are title notes.
+% Only a \maketitle without parameters is wrapped, so no argument is read across the wrapper.
+% \ltd@role{call}{argument}: a role mark call, spelled with no space for expl3 syntax; nothing when roles are off.
+\def\ltd@role#1#2{\directlua{if ltd.roles then ltd.roles.#1(#2) end}}
+\ExplSyntaxOn
+\AddToHook{begindocument/end}[relatex-title-notes]
+  {
+    \token_if_macro:NTF \maketitle
+      {
+        \str_if_eq:eeTF { \cs_argument_spec:N \maketitle } { }
+          {
+            \cs_set_eq:NN \__ltd_maketitle: \maketitle
+            \cs_set:Npn \maketitle
+              {
+                \directlua{ltd_external_notes.title_begin()}
+                \ltd@role{enter}{'maketitle'}
+                \ltd@role{title_begin}{}
+                \__ltd_maketitle:
+                \ltd@role{title_end}{}
+                \ltd@role{leave}{}
+                \directlua{ltd_external_notes.title_end()}
+              }
+            \ltd@role{installed}{'maketitle'}
+          }
+          { \ltd@role{undefined}{'maketitle','(takes-arguments)'} }
+      }
+      { \ltd@role{undefined}{'maketitle','(not-a-macro)'} }
+  }
+% LaTeX can hook only a macro: a document that lets \@makefnmark to a primitive (\let\@makefnmark
+% \noindent, which sets no mark) would stop at \begin{document}. Such a command typesets no mark
+% to observe: its hooks are skipped and the log says so. The command is judged in the
+% begindocument hook, after every package set it and before generic hooks are patched in.
+\AddToHook{begindocument}[relatex-external-notes]
+  {
+    \token_if_macro:NTF \@makefnmark
+      {
+        \AddToHook{cmd/@makefnmark/before}[relatex-external]{\directlua{ltd_external_notes.number_begin()}}
+        \AddToHook{cmd/@makefnmark/after}[relatex-external]{\directlua{ltd_external_notes.number_end()}}
+      }
+      {
+        \iow_log:e
+          { relatex-external:~\token_to_str:N \@makefnmark \c_space_tl is~not~a~macro;~its~mark~hooks~are~skipped }
+      }
+  }
+\ExplSyntaxOff
+\PopDefaultHookLabel
+\endinput

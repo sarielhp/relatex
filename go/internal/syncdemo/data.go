@@ -97,7 +97,7 @@ func readSourceMap(path string) (*rawSourceMap, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w%s", err, needsProduct)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	reader, err := gzip.NewReader(file)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)

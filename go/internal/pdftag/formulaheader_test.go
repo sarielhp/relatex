@@ -1,6 +1,9 @@
 package pdftag
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 // A header cell of formulas alone is a TH with the formula's alternative text as its own /Alt (decision
 // 095, amendment 2), as the page's <th> carries it as aria-label.
@@ -11,7 +14,9 @@ func TestFormulaHeaderCellHasAlt(t *testing.T) {
 		doc.Nodes[name] = node{ID: name, Type: "math",
 			MathML: `<math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>x</mi><mn>1</mn></msub></math>`}
 	}
-	table := newBuilder(doc).table(grid)
+	b := newBuilder(doc)
+	b.root = filepath.Join("..", "..", "..")
+	table := b.table(grid)
 	head := table.kids[0].kids
 	if len(head) != 3 {
 		t.Fatalf("head cells %d, want 3", len(head))

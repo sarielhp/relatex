@@ -24,18 +24,6 @@ type FontReport struct {
 	FormsCompensated int `json:"forms_compensated,omitempty"` // form XObjects whose kerns undo a width change
 }
 
-// fontStore is the PDF as pdffonts sees it.
-type fontStore struct{ file *pdfFile }
-
-func (s fontStore) Resolve(value any) any                       { return s.file.resolve(value) }
-func (s fontStore) StreamData(ref string) ([]byte, error)       { return s.file.streamData(ref) }
-func (s fontStore) Set(ref string, value map[string]any)        { s.file.set(ref, value) }
-func (s fontStore) Add(value map[string]any) string             { return s.file.add(value) }
-func (s fontStore) AddStream(d map[string]any, b []byte) string { return s.file.addStream(d, b) }
-func (s fontStore) SetStream(ref string, d map[string]any, b []byte) {
-	s.file.setStream(ref, d, b)
-}
-
 // repairFonts repairs every font the pages show; the width changes to compensate are kept in
 // t.moved.
 func (t *tagger) repairFonts(used map[string]pdffonts.Use, table glyphnames.Table) FontReport {
@@ -64,13 +52,13 @@ func (t *tagger) compensateForms() int {
 	return count
 }
 
-func (t *tagger) compensateFormsIn(resources map[string]any, seen map[string]bool, depth int) int {
+func (t *tagger) compensateFormsIn(resources pdfDict, seen map[string]bool, depth int) int {
 	xobjects := t.file.dict(resources["/XObject"])
 	count := 0
 	for _, name := range slices.Sorted(maps.Keys(xobjects)) {
-		ref, _ := xobjects[name].(string)
-		dict := t.file.dict(ref)
-		if ref == "" || seen[ref] || dict["/Subtype"] != "/Form" || depth > 12 {
+		ref := xobjects.text(name)
+		dict := t.file.refDict(ref)
+		if ref == "" || seen[ref] || dict.text("/Subtype") != "/Form" || depth > 12 {
 			continue
 		}
 		seen[ref] = true
@@ -85,7 +73,7 @@ func (t *tagger) compensateFormsIn(resources map[string]any, seen map[string]boo
 }
 
 // compensateForm rewrites one form's content when it shows a moved glyph; 1 when it did.
-func (t *tagger) compensateForm(ref string, dict, resources map[string]any) int {
+func (t *tagger) compensateForm(ref string, dict, resources pdfDict) int {
 	data, err := t.file.streamData(ref)
 	if err != nil {
 		return 0
@@ -201,15 +189,15 @@ func (t *tagger) identityGlyphMaps() int {
 	completed := 0
 	for _, key := range slices.Sorted(maps.Keys(t.file.objects)) {
 		ref := strings.TrimPrefix(key, "obj:")
-		font := t.file.dict(ref)
-		if font == nil || font["/Subtype"] != "/CIDFontType2" || font["/CIDToGIDMap"] != nil {
+		font := t.file.refDict(ref)
+		if font == nil || font.text("/Subtype") != "/CIDFontType2" || font["/CIDToGIDMap"] != nil {
 			continue
 		}
 		if t.file.dict(font["/FontDescriptor"])["/FontFile2"] == nil {
 			continue
 		}
 		changed := copyDict(font)
-		changed["/CIDToGIDMap"] = "/Identity"
+		changed["/CIDToGIDMap"] = pdfStringValue("/Identity")
 		t.file.set(ref, changed)
 		completed++
 	}

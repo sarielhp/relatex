@@ -97,7 +97,7 @@ func unpack(directory, digest string, names []string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(temporary)
+	defer func() { _ = os.RemoveAll(temporary) }()
 	for _, name := range names {
 		data, readErr := embedded.ReadFile(name)
 		if readErr != nil {

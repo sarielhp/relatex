@@ -16,7 +16,7 @@ func TestFigureItemsSkipAnUnusedTemplate(t *testing.T) {
 		"\\begin{document}\n\\Chain{x}\\includegraphics{plain}\n\\end{document}\n"
 	paper := hintPaper(t, source)
 	paper.Sidecar = &figdesc.Sidecar{Entries: map[string]*figdesc.Entry{}}
-	got := figureTargets(Lint(paper, Options{}))
+	got := figureTargets(Lint(paper, Options{Root: testRepoRoot}))
 	if len(got) != 2 || got[0] != "images/icons/glass-building" || got[1] != "plain" {
 		t.Errorf("figure items = %v, want the called Google icon and plain only", got)
 	}

@@ -10,7 +10,6 @@ import (
 	"github.com/sarielhp/relatex/internal/authordir"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // UserConfig: the user's defaults for conversions, ~/.config/relatex/config.jsonc
@@ -77,10 +76,20 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
   // (on Windows "C:\\Users\\me\\mupdf\\mutool.exe": backslashes doubled). null finds the program
   // as usual; a path that names no program is missing, never replaced by another one. "verapdf" is the
   // PDF/UA validator (its launcher script, such as "/opt/verapdf/verapdf"); without it the PDF/UA-2 claim
-  // is withdrawn. RELATEX_ENGINE, RELATEX_CHROMIUM and RELATEX_<NAME> (RELATEX_MUTOOL, RELATEX_VERAPDF, ...)
-  // override these; relatex doctor shows
+  // is withdrawn. "ghostscript" is the gs that epstopdf runs. pdfinfo, qpdf and ghostscript run inside the
+  // TeX sandbox, which then shows their install directory (/opt/x for /opt/x/bin/qpdf), read-only.
+  // RELATEX_ENGINE, RELATEX_CHROMIUM and RELATEX_<NAME> (RELATEX_MUTOOL, RELATEX_VERAPDF,
+  // RELATEX_RSVG_CONVERT, ...) override these; relatex doctor shows
   // where each program came from. Global file only: a paper's file may not set it.
-  "tools": {"lualatex": null, "mutool": null, "qpdf": null, "pdfinfo": null, "pdftocairo": null, "pdftotext": null, "pdftoppm": null, "tesseract": null, "typst": null, "browser": null, "verapdf": null}
+  "tools": {"lualatex": null, "mutool": null, "qpdf": null, "pdfinfo": null, "pdftocairo": null, "pdftotext": null, "pdftoppm": null, "tesseract": null, "typst": null, "browser": null, "verapdf": null, "ghostscript": null, "rsvg-convert": null, "zstd": null, "fc-list": null, "bwrap": null},
+  // The directory relatex keeps its caches in (the stage cache, the font-name database, the unpacked
+  // resources). null is ~/.cache/relatex (%LOCALAPPDATA%\\relatex on Windows). RELATEX_CACHE_ROOT, then
+  // XDG_CACHE_HOME (as XDG_CACHE_HOME/relatex), override it. Global file only.
+  "cache": null,
+  // The TeX Live tree, the directory holding bin/ and texmf-dist/. null is the tree of the lualatex in
+  // "tools", else ~/.texlive (on Windows the tree of the lualatex on PATH, else the newest texlive\\YYYY).
+  // RELATEX_TEXLIVE overrides it. Global file only.
+  "texlive": null
 }
 `
 
@@ -90,7 +99,7 @@ func configDefaults() ojson.Object {
 		{"author_math", nil}, {"output", "."}, {"work", "cache"}, {"jobs", int64(2)}, {"source_fonts", true},
 		{"browser", ojson.Object{{"endpoint", nil}, {"sessions", nil}, {"token_file", nil}, {"ace_endpoint", nil}}},
 		{"alt_text", ojson.Object{{"command", nil}, {"uploads", true}, {"model", nil}, {"timeout_seconds", int64(120)}}},
-		{"tools", toolDefaults()}}
+		{"tools", toolDefaults()}, {"cache", nil}, {"texlive", nil}}
 }
 
 // globalConfigPath is UserConfig.global_path.
@@ -130,6 +139,12 @@ const projectHeader = `// relatex settings for this paper. They override the glo
 // commented out, so this file changes nothing: uncomment a setting to set it for this paper.
 `
 
+// globalComments open the global template's global-only settings, and globalKeys close them.
+var (
+	globalComments = []string{"// Figure descriptions", "// Programs relatex starts", "// The directory relatex keeps", "// The TeX Live tree"}
+	globalKeys     = []string{`"alt_text"`, `"tools"`, `"cache"`, `"texlive"`}
+)
+
 // projectTemplate is the global template with every setting commented out: a paper's file
 // overrides the global one key by key, so a setting written out would hide the global value.
 func projectTemplate() string {
@@ -139,11 +154,10 @@ func projectTemplate() string {
 	globalOnly := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		// alt_text and tools belong to the global file only: their comments and lines are left out.
-		globalOnly = globalOnly || strings.HasPrefix(trimmed, "// Figure descriptions") ||
-			strings.HasPrefix(trimmed, "// Programs relatex starts")
+		// alt_text, tools, cache and texlive belong to the global file only: their comments and lines are left out.
+		globalOnly = globalOnly || slices.ContainsFunc(globalComments, func(prefix string) bool { return strings.HasPrefix(trimmed, prefix) })
 		if globalOnly {
-			globalOnly = !strings.HasPrefix(trimmed, `"alt_text"`) && !strings.HasPrefix(trimmed, `"tools"`)
+			globalOnly = !slices.ContainsFunc(globalKeys, func(prefix string) bool { return strings.HasPrefix(trimmed, prefix) })
 			continue
 		}
 		switch {
@@ -163,7 +177,7 @@ func projectTemplate() string {
 // writeTemplate writes a commented template; an existing file is never replaced.
 func writeTemplate(path, template string) string {
 	if _, err := os.Stat(path); err == nil {
-		rec.Fail("%s already exists", path)
+		failRuntime("%s already exists", path)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		panic(systemCall(err))
@@ -191,6 +205,7 @@ func loadConfig(directory string) (ojson.Object, []any) {
 		if path != candidates[0] {
 			refuseProjectAltText(values, path)
 			refuseProjectTools(values, path)
+			refuseProjectDirectories(values, path)
 		}
 		settings = mergeSettings(settings, values)
 	}
@@ -204,11 +219,11 @@ func readConfig(path string) ojson.Object {
 	}
 	value, err := ojson.Decode(strings.NewReader(stripComments(string(bytes))))
 	if err != nil {
-		rec.Fail("%s: not valid JSONC (%s)", path, jsonMessage(err))
+		failRuntime("%s: not valid JSONC (%s)", path, jsonMessage(err))
 	}
 	values, ok := value.(ojson.Object)
 	if !ok {
-		rec.Fail("%s: the configuration must be a JSON object", path)
+		failRuntime("%s: the configuration must be a JSON object", path)
 	}
 	validateConfig(values, path)
 	return values
@@ -249,11 +264,11 @@ func validateConfig(values ojson.Object, path string) {
 	known := configDefaults()
 	for _, pair := range values {
 		if !known.Has(pair.Key()) {
-			unknown = append(unknown, rec.InspectString(pair.Key()))
+			unknown = append(unknown, inspectString(pair.Key()))
 		}
 	}
 	if len(unknown) > 0 {
-		rec.Fail("%s: unknown setting %s", path, strings.Join(unknown, ", "))
+		failRuntime("%s: unknown setting %s", path, strings.Join(unknown, ", "))
 	}
 	if values.Has("main") {
 		validateMain(values.Get("main"), path)
@@ -267,10 +282,11 @@ func validateConfig(values ojson.Object, path string) {
 	if values.Has("tools") {
 		validateTools(values.Get("tools"), path)
 	}
+	validateDirectory(values, path)
 	for _, pair := range values {
 		for _, check := range configChecks {
 			if check.name == pair.Key() && !check.test(pair.Value()) {
-				rec.Fail("%s: \"%s\" must be %s", path, check.name, check.expected)
+				failRuntime("%s: \"%s\" must be %s", path, check.name, check.expected)
 			}
 		}
 	}
@@ -283,7 +299,7 @@ func validateMain(value any, path string) {
 		valid = valid && pair.Key() == "ignore"
 	}
 	if !valid {
-		rec.Fail("%s: \"main\" takes only \"ignore\"", path)
+		failRuntime("%s: \"main\" takes only \"ignore\"", path)
 	}
 	if !main.Has("ignore") {
 		return
@@ -295,7 +311,7 @@ func validateMain(value any, path string) {
 		}
 	}
 	if !isList {
-		rec.Fail("%s: \"main.ignore\" must be a list of file names", path)
+		failRuntime("%s: \"main.ignore\" must be a list of file names", path)
 	}
 }
 

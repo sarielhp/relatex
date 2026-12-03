@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/mathintent"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 const speechMath = `<math xmlns="http://www.w3.org/1998/Math/MathML">`
@@ -55,7 +54,9 @@ func TestSpeechRules(t *testing.T) {
 			"<mi>𝑛</mi><mo>\u2062</mo><mi>𝑚</mi><mo>\u2062</mo><msub><mi>𝑘</mi><mi>𝑖</mi></msub>"},
 		{"nabla beside a letter", `<mi>𝜇</mi><mi>∇</mi><mi>𝜙</mi>`, "<mi>𝜇</mi><mo>\u2062</mo><mi>∇</mi><mo>\u2062</mo><mi>𝜙</mi>"},
 		{"a differential stays joined", `<mi>𝑓</mi><mi>𝑑</mi><mi>𝑡</mi>`, "<mi>𝑓</mi><mo>\u2062</mo><mi>𝑑</mi><mi>𝑡</mi>"},
-		{"no invisible times beside a symbol", `<mi>‖</mi><mi>𝑢</mi><mi>‖</mi>`, "<mi>‖</mi><mi>𝑢</mi><mi>‖</mi>"},
+		{"a norm pair is one fence group and no invisible times", `<mi>‖</mi><mi>𝑢</mi><mi>‖</mi>`,
+			"<mrow><mo fence='true' form='prefix' stretchy='false'>‖</mo><mi>𝑢</mi>" +
+				"<mo fence='true' form='postfix' stretchy='false'>‖</mo></mrow>"},
 		{"italic h", `<msub><mi>𝐸</mi><mi>ℎ</mi></msub>`, "<msub><mi>𝐸</mi><mi>h</mi></msub>"},
 		{"a styled word", `<mi>𝗋𝖾𝖿𝗅</mi>`, "<mi intent='refl'>𝗋𝖾𝖿𝗅</mi>"},
 		{"italic letters in one identifier", `<mi>𝑝𝑦</mi>`, "<mi intent='p-y'>𝑝𝑦</mi>"},
@@ -216,11 +217,11 @@ func TestAnnotation(t *testing.T) {
 }
 
 func TestAuthorTeX(t *testing.T) {
-	verified := rec.Map{"tex": rec.Map{"status": "verified", "text": "x^2 \\label{eq} % note\n"}}
+	verified := map[string]any{"tex": map[string]any{"status": "verified", "text": "x^2 \\label{eq} % note\n"}}
 	if got := AuthorTeX(verified); got != "x^2" {
 		t.Fatalf("verified TeX as Markdown ships it: %q", got)
 	}
-	for _, node := range []rec.Map{{"tex": rec.Map{"status": "unverified", "text": "x"}}, {"tex": rec.Map{"status": "unavailable"}}, {}} {
+	for _, node := range []map[string]any{{"tex": map[string]any{"status": "unverified", "text": "x"}}, {"tex": map[string]any{"status": "unavailable"}}, {}} {
 		if got := AuthorTeX(node); got != "" {
 			t.Fatalf("only verified TeX is annotated: %q", got)
 		}
@@ -271,7 +272,7 @@ func projectAuthor(entry sampleEntry) string {
 	for name, macro := range entry.Macros {
 		macros[name] = mathintent.Macro{Body: macro.Body, Parameters: macro.Parameters, Paired: macro.Paired != nil}
 	}
-	node := rec.Map{"tex": rec.Map{"status": "verified", "text": entry.TeX}}
+	node := map[string]any{"tex": map[string]any{"status": "verified", "text": entry.TeX}}
 	return ProjectFormula(ParsePaper(entry.MathML), node, macros)
 }
 

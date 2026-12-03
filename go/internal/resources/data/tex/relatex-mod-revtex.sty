@@ -1,0 +1,63 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-revtex}[2026/11/25 collector module: a REVTeX-based class (revtex4*, aastex 6+)]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses a REVTeX-based class (revtex4*, aastex 6+).
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+% REVTeX sets the call with its own \ltx@footmark (after setting \@thefnmark), not \@footnotemark.
+% With footinbib the mark is a citation of a bibliography note, not a footnote call.
+\AddToHook{cmd/ltx@footmark/before}{\footinbib@sw{}{\ltd@probe@mark\directlua{ltd_external_notes.mark_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}}
+\AddToHook{cmd/ltx@footmark/after}{\footinbib@sw{}{\directlua{ltd_external_notes.mark_end()}}}
+% With footinbib, REVTeX keeps the footnote \ltx@footmark as \ltx@footmark@latex (\ltx@footnote@push, at
+% \begin{document}, after the hooks above went into the citation mark) and a float restores it for its
+% own notes (\ltx@footnote@pop): a table's \footnotemark[1] is a footnote call (papers6/0886), observed here.
+\AddToHook{begindocument/end}[relatex-revtex-float-notes]
+  {%
+    \ifdefined\ltx@footmark@latex\ifdefined\footinbib@sw
+      \footinbib@sw{%
+        \ltd@ifhookable\ltx@footmark@latex{1}{%
+        \let\ltd@revtex@footmark\ltx@footmark@latex
+        \def\ltx@footmark@latex#1{%
+          \ltd@probe@mark\directlua{ltd_external_notes.mark_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}%
+          \ltd@revtex@footmark{#1}%
+          \directlua{ltd_external_notes.mark_end()}}}{}%
+      }{}%
+    \fi\fi
+  }
+\ExplSyntaxOn
+% REVTeX's \@footnotetext takes no parameter (no hook above is installed on it) and hands the body to
+% \make@footnotetext; with hyperref's footnotes off (hyperfootnotes=false) or without hyperref no
+% wrapper with a parameter sets it either, so the body is observed there. Inside a body a hook above
+% opened, it is that body's copy.
+\AddToHook{begindocument/before}[relatex-revtex-notes]
+  {
+    \cs_if_exist:NT \make@footnotetext
+      {
+        \str_if_eq:eeT { \cs_argument_spec:N \make@footnotetext } { \c_hash_str 1 }
+          {
+            \AddToHook{cmd/make@footnotetext/before}
+              {\ltd@probe@body\directlua{ltd_external_notes.copy_body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
+            \AddToHook{cmd/make@footnotetext/after}{\directlua{ltd_external_notes.body_end()}}
+          }
+      }
+  }
+\ExplSyntaxOff
+% revtex4-2 sets a footnote of the abstract with \mini@note: the call is an ordinary \@footnotemark
+% (observed above) and the body is kept, in \save@note, as \@@footnotetext{mark}{text}, set after the
+% abstract by \@footnotetext, which no hook above reaches. That body is a note: observed here.
+\AddToHook{begindocument/end}[relatex-abstract-notes]
+  {%
+    \ifdefined\save@note\ifdefined\@@footnotetext\ltd@ifhookable\@@footnotetext{1}{%
+      \long\def\@@footnotetext#1#2{%
+        \def\@thefnmark{#1}%
+        \ltd@probe@body
+        \directlua{ltd_external_notes.body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}%
+        \@footnotetext{#2}%
+        \directlua{ltd_external_notes.body_end()}}}{}%
+    \fi\fi
+  }
+\PopDefaultHookLabel
+\endinput

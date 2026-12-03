@@ -3,31 +3,31 @@ package figdesc
 import (
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // panelDocument has a figure with four pictures: one with its subcaption paragraph under it, two
 // side by side whose shared subcaption has a mark for each, one without a subcaption; a figure
 // with one picture; and a picture outside any figure.
-func panelDocument() rec.Map {
-	text := func(value string) rec.Map { return rec.Map{"type": "text", "text": value} }
-	image := func(id string) rec.Map { return rec.Map{"type": "image", "id": id, "source": id + ".pdf"} }
-	paragraph := func(id string, content ...any) rec.Map {
-		return rec.Map{"id": id, "type": "paragraph", "children": []any{}, "content": content}
+func panelDocument() map[string]any {
+	text := func(value string) map[string]any { return map[string]any{"type": "text", "text": value} }
+	image := func(id string) map[string]any {
+		return map[string]any{"type": "image", "id": id, "source": id + ".pdf"}
 	}
-	return rec.Map{
+	paragraph := func(id string, content ...any) map[string]any {
+		return map[string]any{"id": id, "type": "paragraph", "children": []any{}, "content": content}
+	}
+	return map[string]any{
 		"block_order": []any{"p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"},
-		"nodes": rec.Map{
-			"f1": rec.Map{"id": "f1", "type": "figure_float", "children": []any{"p1", "p2", "p3", "p4", "p5", "c1"}},
+		"nodes": map[string]any{
+			"f1": map[string]any{"id": "f1", "type": "figure_float", "children": []any{"p1", "p2", "p3", "p4", "p5", "c1"}},
 			"p1": paragraph("p1", image("i1")),
 			"p2": paragraph("p2", text("(a) Scenario 1.")),
 			"p3": paragraph("p3", image("i2"), text(" "), image("i3")),
 			"p4": paragraph("p4", text("(b) Left plot. (c) Right plot.")),
 			"p5": paragraph("p5", image("i4")),
-			"c1": rec.Map{"id": "c1", "type": "float_caption", "children": []any{"p6"}},
+			"c1": map[string]any{"id": "c1", "type": "float_caption", "children": []any{"p6"}},
 			"p6": paragraph("p6", text("Figure 1: (a) Scenario 1. (b), (c) Plots. (d) A map.")),
-			"f2": rec.Map{"id": "f2", "type": "figure_float", "children": []any{"p7"}},
+			"f2": map[string]any{"id": "f2", "type": "figure_float", "children": []any{"p7"}},
 			"p7": paragraph("p7", image("i5")),
 			"p8": paragraph("p8", text("Body text.")),
 			"p9": paragraph("p9", image("i6")),
@@ -36,10 +36,17 @@ func panelDocument() rec.Map {
 }
 
 func TestPanelPlacesEachPictureOfItsFigure(t *testing.T) {
-	reader := newContextReader(panelDocument())
+	doc := panelDocument()
+	order := decodeOrder(doc)
+	nodes := decodeDocNodes(doc["nodes"].(map[string]any))
+	reader := newTypedContextReader(nodes, order)
 	panels := map[string]Panel{}
-	for _, found := range reader.occurrences() {
-		panels[rec.ToS(found.span["id"])] = reader.panel(found.block, found.span)
+	for _, block := range order {
+		for _, span := range nodes[block].Content {
+			if span.Type == "image" && span.Image != nil {
+				panels[span.Image.ID] = reader.panel(block, span.Image.ID)
+			}
+		}
 	}
 	want := map[string]Panel{
 		"i1": {InFigure: true, Index: 1, Count: 4, Column: 1, RowSize: 1, Subcaption: "(a) Scenario 1."},

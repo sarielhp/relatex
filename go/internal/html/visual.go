@@ -21,22 +21,21 @@ const darkTheme = `color-scheme: dark; --bg: #1b1d22; --ink: #e9e6df; --muted: #
 // visualStyle is the stylesheet's part for focus, motion and forced colours.
 //   - Every focusable element (links, the skip link, the theme toggle, a scrollable display that
 //     preview.js makes focusable) shows a 2 px ring in --focus, outside the element, when the
-//     keyboard focuses it (WCAG 2.4.7, 2.4.13's size). scroll-padding keeps a focused element
-//     clear of the fixed theme toggle (2.4.11).
+//     keyboard focuses it (WCAG 2.4.7, 2.4.13's size).
 //   - prefers-reduced-motion: the fading highlight of a link's target is replaced by a still
 //     outline, which changes no text colour.
 //   - forced-colors (Windows high contrast): the focus ring is the system Highlight; rules drawn in
 //     the text colour (TeX rules without a colour of their own, table rules), which are painted
 //     backgrounds the forced palette would drop, become CanvasText; structure borders
 //     CanvasText; figures keep their own colours on white; text the author hid stays hidden.
-const visualStyle = `html { scroll-padding-top: 2.5rem; }
-main [aria-hidden="true"][data-kind="text"] { visibility: hidden; }
+const visualStyle = `main [aria-hidden="true"][data-kind="text"] { visibility: hidden; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { :target { animation: none; outline: 2px dashed var(--muted); outline-offset: 4px; } html { scroll-behavior: auto; } }
 @media (forced-colors: active) { :focus-visible, a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid Highlight; } ` +
 	`.theorem, .proof, .theorem[class*="block-"] { border-left-color: CanvasText; } ` +
 	`[data-kind="rule"]:not([data-color]), [data-rule], [data-rich-rule] { forced-color-adjust: none; background: CanvasText !important; } ` +
+	`[data-rich-rule][data-rule-style] { background: var(--rule-image) !important; color: CanvasText; } ` +
 	`img, svg[data-kind="image"] { forced-color-adjust: none; background: #fff; } ` +
 	`main [aria-hidden="true"][data-kind="text"] { forced-color-adjust: none; color: transparent !important; } }
 `

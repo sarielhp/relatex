@@ -2,23 +2,40 @@ package reading
 
 import (
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
+
+// A list item opens with its label: the body fill a metropolis block=fill block ships after its
+// title stays with the title's paragraph instead of opening the item (case
+// 20261124-block-fill-rule-item); a paragraph after the same fill still takes it.
+func TestAListItemDoesNotAdoptTheFillBeforeIt(t *testing.T) {
+	for _, role := range []string{"list_item", "paragraph"} {
+		e := testEvidence(nil, nil)
+		title := e.proseBlock(&FlowCandidate{Owner: int64(1), Role: "paragraph", Group: "paragraph", Entity: int64(7)}, int64(1))
+		title.Content = []*Span{{Type: "text", Text: "B", HasText: true}, overlayRule()}
+		body := e.proseBlock(&FlowCandidate{Owner: int64(2), Role: role, Group: "paragraph", Entity: int64(8)}, int64(1))
+		titleSpans, bodySpans := len(title.Content), len(body.Content)
+		if role == "list_item" && (titleSpans != 2 || bodySpans != 0) {
+			t.Errorf("the item took the fill: title %d spans, item %d", titleSpans, bodySpans)
+		}
+		if role == "paragraph" && (titleSpans != 1 || bodySpans != 1) {
+			t.Errorf("the paragraph did not take the fill: title %d spans, paragraph %d", titleSpans, bodySpans)
+		}
+	}
+}
 
 // The body's first item never joins the run-in title's last span, and the title's slots name the
 // title in the slot blocks.
 func TestRuninTitleKeepsItsSpans(t *testing.T) {
-	block := rec.Map{"id": "b1", "content": []any{rec.Map{"type": "text", "text": "Setup."}}, "title_spans": int64(1)}
-	if !titleEdge(block, rec.Map{"text": " We"}) || titleEdge(block, rec.Map{"text": "!", "runin_title": true}) {
+	block := &Block{ID: "b1", Content: []*Span{{Type: "text", Text: "Setup.", HasText: true}}, TitleSpans: 1, HasTitleSpans: true}
+	if !titleEdge(block, &FlowItem{Text: " We", HasText: true}) || titleEdge(block, &FlowItem{Text: "!", HasText: true, RunInTitle: true}) {
 		t.Error("only a body item stops at the title's end")
 	}
-	push(block, rec.Map{"type": "text", "text": " We"})
-	if titleEdge(block, rec.Map{"text": " start"}) {
+	push(block, &Span{Type: "text", Text: " We", HasText: true})
+	if titleEdge(block, &FlowItem{Text: " start", HasText: true}) {
 		t.Error("the body goes on after its first span")
 	}
-	e := &Evidence{activeSlot: 2, slotBlocks: map[SlotKey]rec.Map{}}
-	owner := rec.Map{"owner": int64(5)}
+	e := &Evidence{activeSlot: 2, slotBlocks: map[SlotKey]*Block{}}
+	owner := &FlowCandidate{Owner: int64(5)}
 	e.titleSlot(owner, int64(1))
 	e.slotBlocks[SlotKey{5, 2, 1}], e.slotBlocks[SlotKey{5, 3, 1}] = block, block
 	slots := e.SlotBlocks()
@@ -27,23 +44,25 @@ func TestRuninTitleKeepsItsSpans(t *testing.T) {
 	}
 }
 
-func overlayRule(width int64) rec.Map {
-	return rec.Map{"type": "rule", "width_sp": width, "height_sp": int64(10), "depth_sp": int64(0),
-		"margin_left_sp": int64(0), "margin_right_sp": -width}
+func overlayRule() *Span {
+	const width int64 = 500
+	return &Span{
+		Type: "rule", WidthSP: width, HeightSP: int64(10), DepthSP: int64(0),
+		MarginLeftSP: int64(0), MarginRightSP: -width, HasMargins: true,
+	}
 }
 
 // A frame title's fill rules, shipped under the title text, go with the title's heading.
 func TestOverlayRulesBeforeAHeadingMoveWithIt(t *testing.T) {
-	text := rec.Map{"type": "text", "text": "Frames"}
-	previous := rec.Map{"id": "b1", "type": "paragraph", "content": []any{text, overlayRule(500)}}
-	heading := rec.Map{"id": "b2", "type": "section", "content": []any{rec.Map{"type": "text", "text": "Title"}}}
+	text := &Span{Type: "text", Text: "Frames", HasText: true}
+	previous := &Block{ID: "b1", Type: "paragraph", Content: []*Span{text, overlayRule()}}
+	heading := &Block{ID: "b2", Type: "section", Content: []*Span{{Type: "text", Text: "Title", HasText: true}}}
 	adoptOverlayRules(previous, heading)
-	if got := rec.FetchList(previous, "content"); len(got) != 1 {
-		t.Errorf("paragraph keeps %v, want its text only", got)
+	if len(previous.Content) != 1 {
+		t.Errorf("paragraph keeps %v, want its text only", previous.Content)
 	}
-	got := rec.FetchList(heading, "content")
-	if len(got) != 2 || rec.AsMap(got[0])["type"] != "rule" || rec.AsMap(got[1])["text"] != "Title" {
-		t.Errorf("heading content %v, want the rule then the title", got)
+	if len(heading.Content) != 2 || heading.Content[0].Type != "rule" || heading.Content[1].Text != "Title" {
+		t.Errorf("heading content %v, want the rule then the title", heading.Content)
 	}
 }
 
@@ -51,46 +70,99 @@ func TestOverlayRulesBeforeAHeadingMoveWithIt(t *testing.T) {
 // the end of a beamer column, decision 144): it stays, so the list item after it opens with its
 // drawn marker. A coloured fill of the same shape is a background and moves.
 func TestOverlayStrokeStaysAndColouredFillMoves(t *testing.T) {
-	text := rec.Map{"type": "text", "text": "1 2 3 4 5"}
-	stroke := rec.Map{"type": "rule", "width_sp": int64(52420), "height_sp": int64(6606020), "depth_sp": int64(52420),
-		"margin_left_sp": int64(0), "margin_right_sp": int64(-52420)}
-	previous := rec.Map{"content": []any{text, stroke}}
-	item := rec.Map{"content": []any{}}
+	text := &Span{Type: "text", Text: "1 2 3 4 5", HasText: true}
+	stroke := &Span{
+		Type: "rule", WidthSP: int64(52420), HeightSP: int64(6606020), DepthSP: int64(52420),
+		MarginLeftSP: int64(0), MarginRightSP: int64(-52420), HasMargins: true,
+	}
+	previous := &Block{Content: []*Span{text, stroke}}
+	item := &Block{Content: []*Span{}}
 	adoptOverlayRules(previous, item)
-	if len(rec.FetchList(previous, "content")) != 2 || len(rec.FetchList(item, "content")) != 0 {
+	if len(previous.Content) != 2 || len(item.Content) != 0 {
 		t.Error("a drawing's edge must stay with its paragraph")
 	}
-	if !itemMarkerTaken(item, rec.Map{"item_marker": "square"}, []any{int64(318946), int64(318946), int64(0)}) {
+	if !itemMarkerTaken(item, &FlowItem{ItemMarker: "square", HasItemMarker: true}, []any{int64(318946), int64(318946), int64(0)}) {
 		t.Error("the item after a drawing's edge must take its drawn marker")
 	}
-	fill := rec.Map{"type": "rule", "width_sp": int64(52420), "height_sp": int64(6606020), "depth_sp": int64(0),
-		"margin_left_sp": int64(0), "margin_right_sp": int64(-52420), "color": "#e6e6e6"}
-	previous = rec.Map{"content": []any{text, fill}}
-	block := rec.Map{"content": []any{}}
+	fill := &Span{
+		Type: "rule", WidthSP: int64(52420), HeightSP: int64(6606020), DepthSP: int64(0),
+		MarginLeftSP: int64(0), MarginRightSP: int64(-52420), HasMargins: true, Color: "#e6e6e6",
+	}
+	previous = &Block{Content: []*Span{text, fill}}
+	block := &Block{Content: []*Span{}}
 	adoptOverlayRules(previous, block)
-	if len(rec.FetchList(previous, "content")) != 1 || len(rec.FetchList(block, "content")) != 1 {
+	if len(previous.Content) != 1 || len(block.Content) != 1 {
 		t.Error("a coloured fill must move to the block it sits under")
 	}
 }
 
 // A fill rule followed by text in its own paragraph, or a rule that is no overlay, stays.
 func TestOverlayRulesFollowedByTextOrPlainStay(t *testing.T) {
-	text := rec.Map{"type": "text", "text": "after"}
-	previous := rec.Map{"id": "b1", "content": []any{overlayRule(500), text}}
-	adoptOverlayRules(previous, rec.Map{"content": []any{}})
-	if len(rec.FetchList(previous, "content")) != 2 {
+	text := &Span{Type: "text", Text: "after", HasText: true}
+	previous := &Block{ID: "b1", Content: []*Span{overlayRule(), text}}
+	adoptOverlayRules(previous, &Block{})
+	if len(previous.Content) != 2 {
 		t.Error("a fill rule followed by text must stay")
 	}
-	plain := rec.Map{"type": "rule", "width_sp": int64(500), "margin_left_sp": int64(0), "margin_right_sp": int64(0)}
-	previous = rec.Map{"content": []any{text, plain}}
-	heading := rec.Map{"content": []any{}}
+	plain := &Span{Type: "rule", WidthSP: int64(500), MarginLeftSP: int64(0), MarginRightSP: int64(0), HasMargins: true}
+	previous = &Block{Content: []*Span{text, plain}}
+	heading := &Block{}
 	adoptOverlayRules(previous, heading)
-	if len(rec.FetchList(previous, "content")) != 2 || len(rec.FetchList(heading, "content")) != 0 {
+	if len(previous.Content) != 2 || len(heading.Content) != 0 {
 		t.Error("a rule that overlays nothing must stay")
 	}
-	only := rec.Map{"content": []any{overlayRule(500)}}
+	only := &Block{Content: []*Span{overlayRule()}}
 	adoptOverlayRules(only, heading)
-	if len(rec.FetchList(only, "content")) != 1 {
+	if len(only.Content) != 1 {
 		t.Error("a paragraph must not be emptied")
+	}
+}
+
+// TestRuninTitleBeforeAMarkIsNoNoteCall: a \footnote right after \paragraph{Chinese:} starts the
+// paragraph, whose run-in title glyphs carry the mark (papers6:1491); they read as the title, the
+// mark's own glyph stays the call. A mark printed only inside the title (\paragraph{T\footnote{..}},
+// slides:0013) is the title's call and keeps its mark.
+func TestRuninTitleBeforeAMarkIsNoNoteCall(t *testing.T) {
+	title := &FlowItem{Type: "text", Text: "C", HasText: true, RunInTitle: true, NoteMark: int64(4)}
+	call := &FlowItem{Type: "text", Text: "4", HasText: true, NoteMark: int64(4)}
+	inside := &FlowItem{Type: "text", Text: "2", HasText: true, RunInTitle: true, NoteMark: int64(2)}
+	e := &Evidence{input: &StreamInput{FlowCandidates: []*FlowCandidate{
+		{Items: []*FlowItem{call}},
+		{Items: []*FlowItem{title}},
+		{Items: []*FlowItem{inside}},
+	}}}
+	e.dropRunInMark(title)
+	e.dropRunInMark(call)
+	e.dropRunInMark(inside)
+	if title.NoteMark != nil || !title.RunInTitle {
+		t.Errorf("title %+v", title)
+	}
+	if call.NoteMark != int64(4) || inside.NoteMark != int64(2) {
+		t.Errorf("call %+v, mark inside the title %+v", call, inside)
+	}
+	_ = map[string]any{}
+}
+
+// A block of fill rules alone, read just before a heading (the first frame's title box), joins the
+// heading and leaves the reading; its number stays unused. Before a paragraph it stays.
+func TestFillBlockBeforeAHeadingJoinsIt(t *testing.T) {
+	fill := overlayRule()
+	fill.Color = "#3333b3"
+	previous := &Block{ID: "b1", Type: "paragraph", Content: []*Span{fill}}
+	heading := &Block{ID: "b2", Type: "section", Content: []*Span{{Type: "text", Text: "T", HasText: true}}}
+	e := &Evidence{blocks: []*Block{previous, heading}}
+	e.retireFillBlock(previous, heading)
+	if len(e.blocks) != 1 || e.blocks[0].ID != "b2" || e.multline.retired != 1 {
+		t.Fatalf("blocks %v retired %d, want the heading alone", e.blocks, e.multline.retired)
+	}
+	if len(heading.Content) != 2 || heading.Content[0].Type != "rule" {
+		t.Errorf("heading content %v, want the fill then the title", heading.Content)
+	}
+	paragraph := &Block{ID: "b2", Type: "paragraph", Content: []*Span{{Type: "text", Text: "A", HasText: true}}}
+	previous = &Block{ID: "b1", Type: "paragraph", Content: []*Span{fill}}
+	e = &Evidence{blocks: []*Block{previous, paragraph}}
+	e.retireFillBlock(previous, paragraph)
+	if len(e.blocks) != 2 {
+		t.Error("a fill block before a paragraph must stay")
 	}
 }

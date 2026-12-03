@@ -18,15 +18,18 @@ import (
 	"github.com/sarielhp/relatex/internal/glyphnames"
 )
 
+// Dictionary is a PDF dictionary at the font repair Store boundary.
+type Dictionary = map[string]any
+
 // Store is a PDF's objects as qpdf's JSON shows them: names "/N", references "N 0 R", numbers as
 // float64 or json.Number.
 type Store interface {
-	Resolve(value any) any                                  // a value with references followed (a stream: its dictionary)
-	StreamData(ref string) ([]byte, error)                  // a stream's decoded data
-	Set(ref string, value map[string]any)                   // replaces an object's value
-	SetStream(ref string, dict map[string]any, data []byte) // replaces a stream's dictionary and data
-	Add(value map[string]any) string                        // a new object's reference
-	AddStream(dict map[string]any, data []byte) string      // a new stream object's reference
+	Resolve(value any) any                              // resolved value (a stream: its dictionary), or an error if conversion fails
+	StreamData(ref string) ([]byte, error)              // a stream's decoded data
+	Set(ref string, value Dictionary)                   // replaces an object's value
+	SetStream(ref string, dict Dictionary, data []byte) // replaces a stream's dictionary and data
+	Add(value Dictionary) string                        // a new object's reference
+	AddStream(dict Dictionary, data []byte) string      // a new stream object's reference
 }
 
 // Report says what the fonts' repair did.
@@ -191,9 +194,8 @@ func (x *Fixer) embedStandard(f *font, substitute bool) {
 	if standard == "" || program == nil {
 		return
 	}
-	streamDict, data := fontFileStream(program)
-	fontFile := x.store.AddStream(streamDict, data)
-	f.dict["/FontDescriptor"] = x.store.Add(standardDescriptor(name, standard, program, fontFile))
+	fileKey, fontFile := standardFontFile(x.store, standard, program)
+	f.dict["/FontDescriptor"] = x.store.Add(standardDescriptor(name, standard, program, fileKey, fontFile))
 	f.dict["/Subtype"], f.program, f.embedded, f.changed = "/Type1", program, true, true
 	x.Report.Embedded = append(x.Report.Embedded, fmt.Sprintf("%s %s -> %s", f.ref, name, x.programs.files[standard]))
 }
@@ -248,11 +250,12 @@ func (x *Fixer) readCFF(f *font, descriptor map[string]any) {
 // for a nonsymbolic font without one), the named base encoding over it, its Differences over that.
 func (x *Fixer) names(f *font) map[int]string {
 	names := map[int]string{}
-	if f.program != nil {
+	switch {
+	case f.program != nil:
 		maps.Copy(names, f.program.Encoding)
-	} else if f.builtin != nil {
+	case f.builtin != nil:
 		maps.Copy(names, f.builtin)
-	} else if !f.symbolic && (f.dict["/Subtype"] == "/Type1" || f.dict["/Subtype"] == "/MMType1") {
+	case !f.symbolic && (f.dict["/Subtype"] == "/Type1" || f.dict["/Subtype"] == "/MMType1"):
 		names = standardEncoding()
 	}
 	encoding := x.store.Resolve(f.dict["/Encoding"])

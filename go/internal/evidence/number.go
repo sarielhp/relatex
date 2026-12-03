@@ -3,15 +3,19 @@
 // proves about the paper, before the paper document is built from it.
 package evidence
 
+// frozen: legacy reading for streams without printed-0.1 (collector step 3); no new cases.
+
 import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/fold"
 )
 
 var (
 	// literal: letters, digits and the punctuation of enumerate labels ((A1), [i], 1a)).
-	literal = regexp.MustCompile(`\A[0-9A-Za-z.()\[\]/:*'+ -]+\z`)
+	literal = regexp.MustCompile(`\A[0-9A-Za-z.,()\[\]/:*'+ -]+\z`)
 	// footnoteSymbol: \fnsymbol's marks, one or two \TextOrMath groups whose text branch is a
 	// character code or a named text symbol (\TU\textdagger).
 	footnoteSymbol = regexp.MustCompile(`\A(?:\\TextOrMath\s*\{(?:\\char\s*"[0-9A-F]{4,5}|(?:\\[A-Z0-9]+)?\\text[a-z]+)\s*\}\{[^{}]*\}\s*)+\z`)
@@ -29,7 +33,7 @@ var (
 	innerGroups = regexp.MustCompile(`\A[0-9A-Za-z.()-]+(?:\{[0-9A-Za-z.()-]+\}[0-9A-Za-z.()-]*)+\z`)
 	groupNumber = regexp.MustCompile(`\A\{([0-9A-Za-z.-]+)\}\z`)
 	// fontSwitched: old font switches around a number print nothing (jaa's {\rm {5.}1} is 5.1).
-	fontSwitched  = regexp.MustCompile(`\A(?:[{}]|\\(?:rm|bf|it|sf|tt|sc|sl|em|normalfont|upshape|itshape|bfseries|mdseries)\b\s*|[0-9A-Za-z.()\[\]/:*'+ -])+\z`)
+	fontSwitched  = regexp.MustCompile(`\A(?:[{}]|\\(?:rm|bf|it|sf|tt|sc|sl|em|normalfont|upshape|itshape|bfseries|mdseries|rmfamily|sffamily|ttfamily)\b\s*|[0-9A-Za-z.()\[\]/:*'+ -])+\z`)
 	switchOrBrace = regexp.MustCompile(`\\[a-z]+\s*|[{}]`)
 	// silent: markup that prints no text, a thin space (III\,A), a colour (\color{blue}8; the argument
 	// of \textcolor{blue}{8} stays) and an appendix's counter reset.
@@ -39,7 +43,7 @@ var (
 // SameMark is Evidence.same_mark?: a printed mark against the number recorded for it;
 // \textasteriskcentered (U+2217) prints as a plain asterisk in fonts without it.
 func SameMark(printed string, expected *string) bool {
-	return expected != nil && strings.ReplaceAll(printed, "∗", "*") == strings.ReplaceAll(*expected, "∗", "*")
+	return expected != nil && fold.Asterisk(printed) == fold.Asterisk(*expected)
 }
 
 // LiteralNumber is Evidence.literal_number: the text a recorded counter number prints,
@@ -75,6 +79,9 @@ func LiteralNumber(number string) *string {
 	if innerGroups.MatchString(number) {
 		text := strings.NewReplacer("{", "", "}", "").Replace(number)
 		return &text
+	}
+	if printed := printedMarkup(number); printed != nil {
+		return printed
 	}
 	return fontSwitchedNumber(number)
 }
@@ -128,18 +135,67 @@ var (
 	mathAlphabet = regexp.MustCompile(`\\(?:bm|boldsymbol|mathcal|mathbf|mathit|mathrm|mathsf|mathtt|mathbb|mathscr|mathfrak)\b\s*`)
 	// mathSymbolMacro: a symbol of mathSymbols set in a math run ({$\ddagger \ddagger $}).
 	mathSymbolMacro = regexp.MustCompile(`\\(dagger|ddagger|ast|star|S|P|sharp|natural|flat|bullet)\b\s*`)
-	symbolNumber    = regexp.MustCompile(`\A\{*([†‡∗⋆§¶♯♮♭•]+)\}*\z`)
+	// textScript: \textsubscript{0} or \textsuperscript{0} after a math run prints its glyphs in line.
+	textScript   = regexp.MustCompile(`\\text(?:sub|super)script\s*\{([0-9A-Za-z]*)\}`)
+	symbolNumber = regexp.MustCompile(`\A\{*([†‡∗⋆§¶♯♮♭•]+)\}*\z`)
 )
+
+// greekLetters: the glyph each Greek macro prints in math (unicode-math's choice, NFKC-folded).
+var greekLetters = map[string]string{"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ϵ", "varepsilon": "ε",
+	"zeta": "ζ", "eta": "η", "theta": "θ", "vartheta": "ϑ", "iota": "ι", "kappa": "κ", "varkappa": "ϰ", "lambda": "λ",
+	"mu": "μ", "nu": "ν", "xi": "ξ", "pi": "π", "varpi": "ϖ", "rho": "ρ", "varrho": "ϱ", "sigma": "σ", "varsigma": "ς",
+	"tau": "τ", "upsilon": "υ", "phi": "ϕ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ",
+	"Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ", "Phi": "Φ",
+	"Psi": "Ψ", "Omega": "Ω"}
+
+var (
+	greekMacro = regexp.MustCompile(`\\([A-Za-z]+)\s*`)
+	// tagScript: \textsubscript{$\nu$} after a math run (a \tag's text only) prints its glyphs in line.
+	tagScript = regexp.MustCompile(`\\text(?:sub|super)script\s*\{(\$[^$]*\$)\}`)
+	// greekNumber: a flattened tag whose glyphs are literal characters and Greek letters.
+	greekNumber = regexp.MustCompile(`\A[0-9A-Za-z.,()\[\]/:*'+ α-ωΑ-Ω\x{3d5}\x{3f5}\x{3d1}\x{3d6}\x{3f0}\x{3f1}-]+\z`)
+)
+
+// TagMathNumber is MathNumber for the number of an equation's \tag: the one place where Greek
+// letters in math ($P_{\tau}$, \textsubscript{$\nu$}) are a valid number (author decision
+// 2026-11-18, an exception to rule D5 for \tag text only). Each Greek macro stands for its glyph.
+func TagMathNumber(number string) *string {
+	if !strings.Contains(number, "$") {
+		return nil
+	}
+	if strict := MathNumber(number); strict != nil {
+		return strict
+	}
+	spelled := greekMacro.ReplaceAllStringFunc(tagScript.ReplaceAllString(number, "$1"), func(macro string) string {
+		if letter, ok := greekLetters[greekMacro.FindStringSubmatch(macro)[1]]; ok {
+			return letter
+		}
+		return macro
+	})
+	if spelled == number || !strings.ContainsAny(spelled, "αβγδεϵζηθϑικϰλμνξπϖρϱσςτυϕφχψωΓΔΘΛΞΠΣΥΦΨΩ") {
+		return nil
+	}
+	return mathNumber(spelled, greekRun, greekNumber)
+}
+
+// greekRun: mathNumberGroup with Greek letters in the body.
+var greekRun = regexp.MustCompile(`\$([0-9A-Za-z.,()\[\]/:*'+ ^_{}α-ωΑ-Ω\x{3d5}\x{3f5}\x{3d1}\x{3d6}\x{3f0}\x{3f1}-]*)\$`)
 
 // MathNumber is the text a number typeset partly or wholly as math ({$A$}, {NLS$_a$}, {($R_1$)},
 // $\bm{\mathcal{Q}}_1$, {$\ddagger $}) prints: its glyphs in reading order, scripts flattened,
 // groups and math alphabets dropped, symbols as their characters; nil when the number has no
 // math run or holds any other macro.
 func MathNumber(number string) *string {
+	return mathNumber(number, mathNumberGroup, nil)
+}
+
+// mathNumber reads number with group as the math run and, when set, final as the check of the flat
+// glyphs (else LiteralNumber).
+func mathNumber(number string, group, final *regexp.Regexp) *string {
 	if !strings.Contains(number, "$") {
 		return nil
 	}
-	read := mathAlphabet.ReplaceAllString(number, "")
+	read := textScript.ReplaceAllString(mathAlphabet.ReplaceAllString(number, ""), "$1")
 	read = mathSymbolMacro.ReplaceAllStringFunc(read, func(macro string) string {
 		return mathSymbols[mathSymbolMacro.FindStringSubmatch(macro)[1]]
 	})
@@ -147,12 +203,19 @@ func MathNumber(number string) *string {
 		strings.Count(read, "$") == 2 {
 		return &match[1]
 	}
-	flat := mathNumberGroup.ReplaceAllStringFunc(read, func(group string) string {
+	flat := group.ReplaceAllStringFunc(read, func(group string) string {
 		body := group[1 : len(group)-1]
 		return strings.NewReplacer("_", "", "^", "", "{", "", "}", "").Replace(body)
 	})
 	if strings.ContainsAny(flat, "$\\") {
 		return nil
+	}
+	if final != nil {
+		glyphs := strings.TrimSpace(strings.NewReplacer("{", "", "}", "").Replace(flat))
+		if strings.Count(flat, "{") != strings.Count(flat, "}") || !final.MatchString(glyphs) {
+			return nil
+		}
+		return &glyphs
 	}
 	return LiteralNumber(flat)
 }

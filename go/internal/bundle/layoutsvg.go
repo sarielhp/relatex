@@ -2,12 +2,9 @@ package bundle
 
 import (
 	"encoding/base64"
-	"maps"
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A page SVG defines, in its own <defs>, the outline of every glyph it uses, so a book repeats
@@ -28,92 +25,82 @@ func isOutlineDefinition(line string) bool {
 	return strings.HasPrefix(line, `<path id="font_`) && strings.HasSuffix(line, `"/>`)
 }
 
-// shareLayoutSVG stores each page SVG as text with shared outline definitions; a page whose
+// sharePageSVGs stores each page SVG as text with shared outline definitions; a page whose
 // SVG would not come back byte for byte keeps its Base64 form.
-func shareLayoutSVG(layout any) any {
-	source, ok := layout.(rec.Map)
-	if !ok {
-		return layout
-	}
-	pages, ok := source["pages"].([]any)
-	if !ok {
-		return layout
-	}
-	shared := []any{}
-	index := map[string]int{}
-	result := maps.Clone(source)
+func sharePageSVGs(pages []any) ([]any, []string) {
+	paths := sharedOutlines{index: map[string]int{}}
 	stored := make([]any, len(pages))
-	for position, value := range pages {
-		stored[position] = value
-		page, isMap := value.(rec.Map)
-		encoded, hasSVG := page["svg"].(string)
-		if !isMap || !hasSVG {
-			continue
+	for i, value := range pages {
+		stored[i] = value
+		page, ok := value.(object)
+		if ok && page != nil {
+			stored[i] = paths.store(pageFromRecord(page))
 		}
-		svg, err := base64.StdEncoding.Strict().DecodeString(encoded)
-		if err != nil || !utf8.Valid(svg) || strings.Contains(string(svg), sharedMark) {
-			continue
-		}
-		lines := strings.Split(string(svg), "\n")
-		for number, line := range lines {
-			if !isOutlineDefinition(line) {
-				continue
-			}
-			at, seen := index[line]
-			if !seen {
-				at = len(shared)
-				index[line] = at
-				shared = append(shared, line)
-			}
-			lines[number] = sharedMark + strconv.Itoa(at)
-		}
-		text := strings.Join(lines, "\n")
-		if base64.StdEncoding.EncodeToString([]byte(expandSharedLines(text, shared))) != encoded {
-			continue
-		}
-		copied := maps.Clone(page)
-		delete(copied, "svg")
-		copied[svgTextKey] = text
-		stored[position] = copied
 	}
-	result["pages"] = stored
-	if len(shared) > 0 {
-		result[sharedPathsKey] = shared
-	}
-	return result
+	return stored, paths.lines
 }
 
-// unshareLayoutSVG restores the Base64 page SVGs shareLayoutSVG stored as text.
-func unshareLayoutSVG(layout any) any {
-	source, ok := layout.(rec.Map)
+type sharedOutlines struct {
+	lines []string
+	index map[string]int
+}
+
+func (s *sharedOutlines) store(page pageRecord) object {
+	encoded, ok := page.svg.typed()
 	if !ok {
-		return layout
+		return page.base
 	}
-	pages, hasPages := source["pages"].([]any)
-	if !hasPages {
-		return layout
+	svg, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || !utf8.Valid(svg) || strings.Contains(string(svg), sharedMark) {
+		return page.base
 	}
-	shared, _ := source[sharedPathsKey].([]any)
-	result := maps.Clone(source)
-	delete(result, sharedPathsKey)
-	restored := make([]any, len(pages))
-	for position, value := range pages {
-		restored[position] = value
-		page, isMap := value.(rec.Map)
-		text, stored := page[svgTextKey].(string)
-		if !isMap || !stored {
-			continue
+	lines := strings.Split(string(svg), "\n")
+	for number, line := range lines {
+		if isOutlineDefinition(line) {
+			lines[number] = s.reference(line)
 		}
-		copied := maps.Clone(page)
-		delete(copied, svgTextKey)
-		copied["svg"] = base64.StdEncoding.EncodeToString([]byte(expandSharedLines(text, shared)))
-		restored[position] = copied
 	}
-	result["pages"] = restored
-	return result
+	text := strings.Join(lines, "\n")
+	if base64.StdEncoding.EncodeToString([]byte(expandSharedLines(text, s.lines))) != encoded {
+		return page.base
+	}
+	page.svg.clear()
+	page.svgText.set(text)
+	return page.record()
 }
 
-func expandSharedLines(text string, shared []any) string {
+func (s *sharedOutlines) reference(line string) string {
+	at, seen := s.index[line]
+	if !seen {
+		at = len(s.lines)
+		s.index[line] = at
+		s.lines = append(s.lines, line)
+	}
+	return sharedMark + strconv.Itoa(at)
+}
+
+func restorePageSVGs(pages []any, shared any) []any {
+	restored := make([]any, len(pages))
+	for i, value := range pages {
+		restored[i] = value
+		if m, ok := value.(object); ok && m != nil {
+			restored[i] = restorePageSVG(pageFromRecord(m), shared)
+		}
+	}
+	return restored
+}
+
+func restorePageSVG(page pageRecord, shared any) object {
+	text, ok := page.svgText.typed()
+	if !ok {
+		return page.base
+	}
+	page.svgText.clear()
+	page.svg.set(base64.StdEncoding.EncodeToString([]byte(expandSharedLines(text, shared))))
+	return page.record()
+}
+
+func expandSharedLines(text string, shared any) string {
 	lines := strings.Split(text, "\n")
 	for number, line := range lines {
 		reference, isReference := strings.CutPrefix(line, sharedMark)
@@ -121,14 +108,26 @@ func expandSharedLines(text string, shared []any) string {
 			continue
 		}
 		at, err := strconv.Atoi(reference)
-		if err != nil || at < 0 || at >= len(shared) {
-			rec.Fail("Invalid shared SVG outline reference")
-		}
-		definition, isText := shared[at].(string)
-		if !isText {
-			rec.Fail("Invalid shared SVG outline reference")
+		definition, valid := sharedDefinition(shared, at)
+		if err != nil || !valid {
+			fail("Invalid shared SVG outline reference")
 		}
 		lines[number] = definition
 	}
 	return strings.Join(lines, "\n")
+}
+
+func sharedDefinition(shared any, index int) (string, bool) {
+	switch paths := shared.(type) {
+	case []string:
+		if index >= 0 && index < len(paths) {
+			return paths[index], true
+		}
+	case []any:
+		if index >= 0 && index < len(paths) {
+			text, ok := paths[index].(string)
+			return text, ok
+		}
+	}
+	return "", false
 }

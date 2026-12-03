@@ -7,67 +7,58 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/geometry"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
-// ValidatePNGAssets is PaperPNGAssets.validate!(assets, images): the document's asset inventory
-// holds exactly the retained images' assets, each verified against its bytes.
-func ValidatePNGAssets(assets rec.Map, images []rec.Map) {
-	if len(images) == 0 && rec.SameKeys(assets, []string{"status"}) && assets["status"] == "unverified" {
-		return
-	}
-	items, isMap := assets["items"].(rec.Map)
-	if !rec.SameKeys(assets, []string{"items", "status"}) || assets["status"] != "source_verified" || !isMap {
-		rec.Fail("Paper images require verified source assets")
-	}
+func checkAssetInventoryKeys[V any](items map[string]V, imageAssets []string) []string {
 	expected := map[string]bool{}
-	for _, image := range images {
-		expected[rec.FetchString(image, "asset")] = true
+	for _, digest := range imageAssets {
+		expected[digest] = true
 	}
 	if len(expected) != len(items) {
-		rec.Fail("Paper asset inventory differs from retained images")
-	}
-	for digest := range items {
-		if !expected[digest] {
-			rec.Fail("Paper asset inventory differs from retained images")
-		}
+		fail("Paper asset inventory differs from retained images")
 	}
 	keys := make([]string, 0, len(items))
 	for digest := range items {
+		if !expected[digest] {
+			fail("Paper asset inventory differs from retained images")
+		}
 		keys = append(keys, digest)
 	}
 	slices.Sort(keys)
+	return keys
+}
+
+// ValidateAssetsTyped checks that items holds exactly the verified assets for imageAssets.
+func ValidateAssetsTyped(status string, items map[string]Asset, imageAssets []string) {
+	if len(imageAssets) == 0 && len(items) == 0 && status == "unverified" {
+		return
+	}
+	if status != "source_verified" || items == nil {
+		fail("Paper images require verified source assets")
+	}
+	keys := checkAssetInventoryKeys(items, imageAssets)
 	for _, digest := range keys {
-		descriptor := rec.AsMap(items[digest])
-		if rec.Fetch(descriptor, "sha256") != digest {
-			rec.Fail("Paper asset digest key mismatch")
+		asset := items[digest]
+		if asset.SHA256 != digest {
+			fail("Paper asset digest key mismatch")
 		}
-		if descriptor["schema_version"] == MediaVersion {
-			NewMediaAsset(descriptor)
-		} else {
-			ValidatePNGDescriptor(descriptor)
-		}
+		NewMediaAssetTyped(asset)
 	}
 }
 
-// SimplePlacement is MediaPlacement.simple?: a whole first page, unclipped, untransformed,
-// on the baseline.
-func SimplePlacement(data rec.Map) bool {
-	ValidatePlacement(data)
-	depth, _ := rec.Number(rec.Fetch(data, "depth_sp"))
-	if len(rec.FetchList(data, "operations")) > 0 || rec.Fetch(data, "clip") == true || !rec.Equal(rec.Fetch(data, "page"), int64(1)) ||
-		depth != 0 {
+// SimplePlacementTyped reports whether a typed placement is a whole first page, unclipped,
+// untransformed, on the baseline.
+func SimplePlacementTyped(p Placement) bool {
+	ValidatePlacementTyped(p)
+	if len(p.Operations) > 0 || p.Clip || p.Page != 1 || p.DepthSP != 0 || p.DepthNonZero {
 		return false
 	}
-	source, viewport := rec.FetchList(data, "source_box_bp"), rec.FetchList(data, "viewport_bp")
 	tolerance := geometry.SPToBP(2)
-	for index := range source {
-		if index >= len(viewport) {
-			return true // zip pairs a missing value with nil; validation already bounds both at four.
+	for index, a := range p.SourceBoxBP {
+		if index >= len(p.ViewportBP) {
+			return true
 		}
-		a, _ := rec.Number(source[index])
-		b, _ := rec.Number(viewport[index])
-		if math.Abs(a-b) > tolerance {
+		if math.Abs(a-p.ViewportBP[index]) > tolerance {
 			return false
 		}
 	}

@@ -1,0 +1,21 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-siam}[2026/11/25 collector module: a SIAM class (siamltex, siamart*)]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses a SIAM class (siamltex, siamart*).
+% Its hooks keep the label they had in the kernel file (relatex), so their order is the kernel's.
+\PushDefaultHookLabel{relatex}
+% siamltex and siamart (siamart190516, siamart220329, ...: arXiv hunt 2611.17086) define their own
+% \refstepcounter, which leaves \@currentcounter empty: a label then records no counter and a section or
+% equation label cannot find its element (arXiv hunt 1212.1200). Record the counter as the kernel's
+% \refstepcounter does.
+\def\ltd@siamcounter#1{%
+  \@ifclassloaded{#1}{\ltd@ifhookable\refstepcounter{1|}{\let\ltd@classrefstep\refstepcounter
+    \def\refstepcounter##1{\ltd@classrefstep{##1}\def\@currentcounter{##1}}}{}}{}}
+\AddToHook{begindocument/end}{%
+  \ltd@siamcounter{siamltex}\ltd@siamcounter{siamart190516}\ltd@siamcounter{siamart220329}%
+  \ltd@siamcounter{siamart171218}\ltd@siamcounter{siamart1116}\ltd@siamcounter{siamart0216}}
+\PopDefaultHookLabel
+\endinput

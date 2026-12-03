@@ -1,0 +1,46 @@
+package tables
+
+import (
+	"github.com/sarielhp/relatex/internal/stagefail"
+	"testing"
+)
+
+// repeatCopies is one cell (table 1, cell 7) printed twice, a longtable head on two pages: copy 1
+// holds the formula as occurrence o1, copy 2 as second.
+func repeatCopies(second string) (*rich, []*Span) {
+	first := &Span{Type: "math", Occurrence: "o1", Raw: map[string]any{"type": "math", "formula": int64(4), "occurrence": "o1"}}
+	again := &Span{Type: "math", Occurrence: second, Raw: map[string]any{"type": "math", "formula": int64(4), "occurrence": second}}
+	e := &rich{origins: map[*Span]*SpanOrigin{
+		first: {Table: int64(1), HasTable: true, Cell: int64(7), HasCell: true, Copy: int64(1), HasCopy: true},
+		again: {Table: int64(1), HasTable: true, Cell: int64(7), HasCell: true, Copy: int64(2), HasCopy: true},
+	}, cells: map[string]*CellDecl{}}
+	return e, []*Span{first, again}
+}
+
+// A longtable head re-set on each page reads its formula as a new occurrence per page
+// (papers2/0351, aastex longtable*): the copies are one cell, the grid keeps the first and the
+// later copies' occurrences are dropped with it.
+func TestRepeatedCellCopiesDifferOnlyInOccurrences(t *testing.T) {
+	e, spans := repeatCopies("o2")
+	content, order := e.cellContent(spans)
+	if len(order) != 1 || len(content[order[0]]) != 1 || content[order[0]][0].Occurrence != "o1" {
+		t.Fatalf("content %v, order %v", content, order)
+	}
+	if len(e.repeatedMath) != 1 || e.repeatedMath[0] != "o2" {
+		t.Fatalf("repeated %v", e.repeatedMath)
+	}
+}
+
+// Copies that print another formula are still no repeat of one cell.
+func TestRepeatedCellCopiesThatDifferFail(t *testing.T) {
+	e, spans := repeatCopies("o2")
+	spans[1].Raw["formula"] = int64(5)
+	defer func() {
+		failure, ok := recover().(stagefail.Failure)
+		if !ok || failure.Message != "Repeated table cell changed retained content" {
+			t.Fatalf("recovered %v", failure)
+		}
+	}()
+	e.cellContent(spans)
+	t.Fatal("copies of another formula were accepted")
+}

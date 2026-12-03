@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The writer stores a layout page by page as storeLayout stores the whole one: the same reference,
@@ -14,21 +12,21 @@ import (
 func TestLayoutWriterWritesWhatStoreLayoutWrites(t *testing.T) {
 	whole, streamed := t.TempDir(), t.TempDir()
 	layout, reference := storedBook(t, whole)
-	page := rec.AsMap(rec.FetchList(mapLayoutPages(rec.Map{"pages": rec.FetchList(layout, "pages")[:1]}, compactGlyph).(rec.Map), "pages")[0])
+	page := codePageGlyphs(pageFromRecord(asMap(fetchList(layout, "pages")[0])), compactGlyph)
 	previous := partBudget
 	partBudget = 2 * len(canonical(t, page))
 	defer func() { partBudget = previous }()
 
 	writer := NewLayoutWriter(streamed, 7, []int64{3, 6})
-	for _, value := range rec.FetchList(layout, "pages") {
-		writer.Add(writer.Prepare(rec.AsMap(value)))
+	for _, value := range fetchList(layout, "pages") {
+		writer.Add(writer.Prepare(asMap(value)))
 	}
 	got := writer.Finish(layout)
 	if !bytes.Equal(canonical(t, got), canonical(t, reference)) {
 		t.Fatalf("reference differs:\n%s\n%s", canonical(t, got), canonical(t, reference))
 	}
-	for _, part := range rec.FetchList(reference, "parts") {
-		name := filepath.FromSlash(rec.FetchString(rec.AsMap(part), "file"))
+	for _, part := range fetchList(reference, "parts") {
+		name := filepath.FromSlash(fetchString(asMap(part), "file"))
 		want, _ := os.ReadFile(filepath.Join(whole, name))
 		if have, err := os.ReadFile(filepath.Join(streamed, name)); err != nil || !bytes.Equal(have, want) {
 			t.Fatalf("part %s differs: %v", name, err)
@@ -38,7 +36,7 @@ func TestLayoutWriterWritesWhatStoreLayoutWrites(t *testing.T) {
 
 func TestLayoutWriterRefusesAMissingPage(t *testing.T) {
 	writer := NewLayoutWriter(t.TempDir(), 3, nil)
-	writer.Add(writer.Prepare(rec.AsMap(rec.FetchList(bookLayout(t, 1), "pages")[0])))
+	writer.Add(writer.Prepare(asMap(fetchList(bookLayout(t, 1), "pages")[0])))
 	if failure := catchFailure(func() { writer.Finish(bookLayout(t, 1)) }); failure == nil {
 		t.Fatal("a layout short of its pages was accepted")
 	}

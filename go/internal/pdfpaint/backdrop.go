@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paintmodel"
 	"github.com/sarielhp/relatex/internal/wcag"
 )
 
@@ -124,10 +124,10 @@ func (r *backdropReader) glyph(attrs map[string]string, open []*node) {
 	y := number(attrs["y"]) + float64(trm[1]*advance) + float64(trm[3]*glyphRise)
 	point := placed(matrix, [2]float64{x, y})
 	fill := ""
-	for index := len(r.fills) - 1; index >= 0; index-- {
-		box := r.fills[index].box
+	for _, item := range slices.Backward(r.fills) {
+		box := item.box
 		if box[0] <= point[0] && point[0] <= box[2] && box[1] <= point[1] && point[1] <= box[3] {
-			fill = r.fills[index].color
+			fill = item.color
 			if fill == "" {
 				return // an image or a shading: its colour is unknown
 			}
@@ -144,7 +144,7 @@ func (r *backdropReader) glyph(attrs map[string]string, open []*node) {
 	if r.texts[key] == nil {
 		r.texts[key] = &strings.Builder{}
 	}
-	r.texts[key].WriteString(character)
+	_, _ = r.texts[key].WriteString(character)
 }
 
 // add reads one corner element of the path: the end and control points of its segments.
@@ -204,14 +204,14 @@ func (r *backdropReader) merge(other *backdropReader) {
 		if r.texts[key] == nil {
 			r.texts[key] = &strings.Builder{}
 		}
-		r.texts[key].WriteString(text.String())
+		_, _ = r.texts[key].WriteString(text.String())
 	}
 }
 
 // backdrops are the proof's record: each faint ink's text on each fill it reads on, sorted by ink
 // and fill. A fill that is the paper's white or the document's canvas (decision 107, read
 // already), one on which the ink is invisible too or reads no better than on paper, is none.
-func (r *backdropReader) backdrops(canvas string) []any {
+func (r *backdropReader) backdrops(canvas string) []paintmodel.Backdrop {
 	keys := make([][2]string, 0, len(r.texts))
 	white, _ := wcag.Parse(paperWhite)
 	for key := range r.texts {
@@ -224,9 +224,9 @@ func (r *backdropReader) backdrops(canvas string) []any {
 		keys = append(keys, key)
 	}
 	slices.SortFunc(keys, func(a, b [2]string) int { return strings.Compare(a[0]+a[1], b[0]+b[1]) })
-	result := make([]any, len(keys))
+	result := make([]paintmodel.Backdrop, len(keys))
 	for index, key := range keys {
-		result[index] = rec.Map{"ink": key[0], "fill": key[1], "text": r.texts[key].String()}
+		result[index] = paintmodel.Backdrop{Ink: key[0], Fill: key[1], Text: r.texts[key].String()}
 	}
 	return result
 }

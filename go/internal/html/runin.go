@@ -3,7 +3,7 @@ package html
 import (
 	"strconv"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // A run-in heading (\paragraph, a class's run-in \subsubsection) is set at the start of its
@@ -31,20 +31,29 @@ func (t runinTitle) edge(index int) string {
 	return ""
 }
 
-// RuninSpans is how many of a paragraph's first spans are a run-in heading's title, 0 for none.
-func RuninSpans(node rec.Map) int {
-	semantics, _ := node["semantics"].(rec.Map)
-	count, ok := rec.Number(semantics["title_spans"])
-	if !ok || semantics["runin"] != true || int(count) > len(rec.FetchList(node, "content")) {
+// RuninSpansNode is how many of a paragraph's first spans are a run-in heading's title, 0 for none.
+func RuninSpansNode(node *paperdoc.Node) int {
+	if node == nil || node.Semantics == nil || node.Semantics.Runin == nil || !*node.Semantics.Runin {
 		return 0
 	}
-	return int(count)
+	var count int
+	if node.Semantics.TitleSpans != nil {
+		count = int(*node.Semantics.TitleSpans)
+	} else if value, ok := numberOf(node.Semantics.Extra["title_spans"]); ok {
+		count = int(value)
+	} else {
+		return 0
+	}
+	if count > len(node.Content) {
+		return 0
+	}
+	return count
 }
 
 // runinTitleOf is a paragraph's run-in title: one level below the heading of the sections around
 // it (h(2 + their number), at most 6), so the levels never skip.
-func (p *Paper) runinTitleOf(identifier string, node rec.Map) runinTitle {
-	spans := RuninSpans(node)
+func (p *Paper) runinTitleOf(identifier string, node *paperdoc.Node) runinTitle {
+	spans := RuninSpansNode(node)
 	if spans == 0 {
 		return runinTitle{}
 	}

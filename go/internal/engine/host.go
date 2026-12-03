@@ -30,6 +30,13 @@ type Host struct {
 	BibPath, BstPath []string
 }
 
+func (h *Host) clone() *Host {
+	if h == nil {
+		return nil
+	}
+	return &Host{Given: h.Given, SearchPath: slices.Clone(h.SearchPath), BibPath: slices.Clone(h.BibPath), BstPath: slices.Clone(h.BstPath)}
+}
+
 // NewHost is the host of a build run in directory with this TEXINPUTS ("" when unset), its time zone
 // included (relatex synctex, decision 101).
 func NewHost(texinputs, directory string) *Host {
@@ -93,6 +100,9 @@ func absoluteEntry(entry, directory, home string) string {
 // searchPath is the build's TEXINPUTS: the author's with the collector before kpathsea's default
 // path (or last when the author's has none).
 func (h *Host) searchPath(collector string) string {
+	if h == nil || len(h.SearchPath) == 0 {
+		return command.SearchList(".", collector, "")
+	}
 	entries := []string{}
 	placed := false
 	for _, entry := range h.SearchPath {
@@ -183,7 +193,7 @@ func (h *Host) Fingerprint() string {
 	paths, recursive := h.directories()
 	hash := sha256.New()
 	for index, path := range paths {
-		fmt.Fprintf(hash, "%s\x00", path)
+		_, _ = fmt.Fprintf(hash, "%s\x00", path)
 		_ = filepath.WalkDir(path, func(name string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -195,7 +205,7 @@ func (h *Host) Fingerprint() string {
 				return nil
 			}
 			if info, statErr := entry.Info(); statErr == nil && info.Mode().IsRegular() {
-				fmt.Fprintf(hash, "%s\x00%d\x00%d\n", name, info.Size(), info.ModTime().UnixNano())
+				_, _ = fmt.Fprintf(hash, "%s\x00%d\x00%d\n", name, info.Size(), info.ModTime().UnixNano())
 			}
 			return nil
 		})

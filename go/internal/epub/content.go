@@ -1,10 +1,10 @@
 package epub
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/pagetree"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // page is the reading page prepared for the package: no script, its stylesheet taken out into
@@ -29,7 +29,7 @@ func preparePage(source string) *page {
 		}
 	}
 	if p.html == nil {
-		rec.Fail("EPUB: the page has no <html> element")
+		fail("EPUB: the page has no <html> element")
 	}
 	for _, child := range p.html.Children {
 		switch child.Name {
@@ -40,7 +40,7 @@ func preparePage(source string) *page {
 		}
 	}
 	if p.head == nil || p.body == nil {
-		rec.Fail("EPUB: the page has no <head> or <body>")
+		fail("EPUB: the page has no <head> or <body>")
 	}
 	p.style = p.takeStyle()
 	removeScripts(p.html)
@@ -68,7 +68,7 @@ func (p *page) takeStyle() string {
 			kept = append(kept, child)
 		}
 	}
-	p.head.Children = append(kept, &pagetree.Node{Name: "link", Attrs: []pagetree.Attribute{{Name: "rel", Value: "stylesheet"}, {Name: "href", Value: StylesheetName}}})
+	p.head.Children = slices.Concat(kept, []*pagetree.Node{{Name: "link", Attrs: []pagetree.Attribute{{Name: "rel", Value: "stylesheet"}, {Name: "href", Value: StylesheetName}}}})
 	return style.String()
 }
 

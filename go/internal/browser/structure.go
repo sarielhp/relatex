@@ -5,55 +5,68 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/extlinks"
 	"github.com/sarielhp/relatex/internal/figures"
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/inline"
 	"github.com/sarielhp/relatex/internal/mathexport"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
-// mediaVersion is MediaAsset::VERSION.
 const mediaVersion = "media-1"
 
 // texPoints is 72.27, a variable: Ruby computes 65_536 * 72.27 at run time.
 var texPoints = 72.27
 
 func pixels(value any) float64 {
-	number, ok := rec.Number(value)
+	number, ok := numberOf(value)
 	if !ok {
-		rec.Fail("undefined method '*' for %T", value)
+		fail("undefined method '*' for %T", value)
 	}
 	return number * 96.0 / (65_536 * texPoints)
 }
 
-// imageSpans is PaperBrowserCheck#image_spans: the images of the main reading order, rich
-// cells in display order.
-func imageSpans(document rec.Map) []rec.Map {
-	result := []rec.Map{}
-	nodes := rec.FetchMap(document, "nodes")
-	for _, id := range rec.FetchList(document, "block_order") {
-		for _, span := range inline.Flat(rec.FetchList(rec.Node(nodes, id), "content"), true) {
+type imageSpan struct {
+	record                                     map[string]any // passed intact to the figure and HTML schema adapters
+	id, asset, width, height, depth, placement field
+}
+
+func readImageSpan(record map[string]any) imageSpan {
+	r := fieldsOf(record)
+	return imageSpan{record, r("id"), r("asset"), r("width_sp"), r("height_sp"), r("depth_sp"), r("placement")}
+}
+
+// imageSpans follows reading order, including rich table cells in display order.
+func imageSpans(document paperView) []imageSpan {
+	var result []imageSpan
+	nodes := document.nodes()
+	for _, id := range document.blocks() {
+		for _, span := range inline.Flat(document.resourceRoot, fetchList(nodeByID(nodes, id), "content"), true) {
 			// A symbol drawn as a picture (an author's QED mark, the duck; decision 176) shows its image as an img,
 			// as PaperImages.occurrences counts it (books/0004: "Browser changed paper image count").
-			if image, ok := rec.AsMap(span)["image"].(rec.Map); ok && rec.Fetch(span, "type") == "symbol" {
+			if image, ok := asMap(span)["image"].(map[string]any); ok && fetch(span, "type") == "symbol" {
 				span = image
 			}
-			if rec.Fetch(span, "type") == "image" {
-				result = append(result, span)
+			if fetch(span, "type") == "image" {
+				result = append(result, readImageSpan(span))
 			}
 		}
 	}
 	return result
 }
 
-// withoutSources is PaperBrowserCheck#without_sources: the page's src carries a figure's name,
-// so the LaTeX source that named it is dropped where the inventory the DOM reads back is
-// compared (validateImages checks the src).
+func (p paperView) displayedPaths(spans []imageSpan) map[string]string {
+	if len(spans) == 0 {
+		return nil
+	}
+	displayed, _ := figures.Plan(p.resourceRoot, p.record)
+	return displayed
+}
+
+// withoutSources projects the retained span to the fields a page can show.
 func withoutSources(value any) any {
 	switch typed := value.(type) {
 	case []any:
@@ -62,8 +75,8 @@ func withoutSources(value any) any {
 			projected = append(projected, withoutSources(item))
 		}
 		return projected
-	case rec.Map:
-		projected := rec.Map{}
+	case map[string]any:
+		projected := map[string]any{}
 		for key, item := range typed {
 			projected[key] = withoutSources(item)
 		}
@@ -80,24 +93,17 @@ func withoutSources(value any) any {
 	}
 }
 
-// verifyImageFiles is PaperImages.verify_files!: every figure file holds the bytes the
-// document shows or keeps. A name no longer carries its content, so the document is the
-// authority.
-func verifyImageFiles(document rec.Map, directory string) {
-	displayed, originals := figures.Plan(document)
+// verifyImageFiles checks both displayed and original files against their document digests.
+func verifyImageFiles(document paperView, directory string) {
+	displayed, originals := figures.Plan(document.resourceRoot, document.record)
 	for _, figures := range []struct {
 		paths   map[string]string
 		problem string
 	}{{displayed, "Linked image file changed"}, {originals, "Figure source file changed"}} {
-		digests := make([]string, 0, len(figures.paths))
-		for digest := range figures.paths {
-			digests = append(digests, digest)
-		}
-		sort.Strings(digests)
-		for _, digest := range digests {
+		for _, digest := range sortedKeys(figures.paths) {
 			relative := figures.paths[digest]
 			if command.FileDigest(filepath.Join(directory, relative)) != digest {
-				rec.Fail("%s: %s", figures.problem, relative)
+				fail("%s: %s", figures.problem, relative)
 			}
 		}
 	}
@@ -105,116 +111,97 @@ func verifyImageFiles(document rec.Map, directory string) {
 
 var imageAttributes = []string{"alt", "data-asset", "data-height-sp", "data-kind", "data-width-sp", "id", "src", "style"}
 
-// validateImages is PaperBrowserCheck#validate_images!: the images' ids (an inline figure's with the
-// ids its markup holds, decision 146) and how many show as img.
-func validateImages(inventory, document rec.Map) ([]string, int) {
+// validateImages returns all image anchors, including inline SVG ids, and the img count.
+func validateImages(inventory *domSnapshot, document paperView) ([]string, int) {
 	spans := imageSpans(document)
-	images := rec.FetchList(inventory, "images")
-	if len(images) != len(spans) {
-		rec.Fail("Browser changed paper image count")
-	}
+	images := inventory.images.list()
+	rejectIf(len(images) != len(spans), "Browser changed paper image count")
+	displayed := document.displayedPaths(spans)
 	ids, shown := []string{}, 0
 	for index, span := range spans {
-		image := rec.AsMap(images[index])
-		asset, ok := rec.FetchMap(rec.FetchMap(document, "assets"), "items")[rec.FetchString(span, "asset")].(rec.Map)
+		image := readImage(images[index])
+		asset, ok := fetchMap(document.assets.object(), "items")[span.asset.stringValue()].(map[string]any)
 		if !ok {
-			panic(rec.Failure{Message: "key not found: " + rec.Inspect(span["asset"]), Lookup: true})
+			lookupFail("key not found: " + inspectValue(span.asset.raw))
 		}
-		expected := htmlkit.ImageSource(document, span)
-		if !rec.Equal([]any{image["id"], image["asset"], image["src"]}, []any{rec.Fetch(span, "id"), rec.Fetch(span, "asset"), expected}) ||
-			!truthy(rec.Fetch(image, "visible")) {
-			rec.Fail("Browser changed media bytes, decoding or occurrence")
+		expected := htmlkit.FigurePath(displayed, document.record, span.record)
+		if !equalValues([]any{image.id.raw, image.asset.raw, image.src.raw}, []any{span.id.required(), span.asset.required(), expected}) ||
+			!truthy(image.visible.required()) {
+			fail("Browser changed media bytes, decoding or occurrence")
 		}
-		_, inline := htmlkit.InlinePicture(document, span)
-		if inline != truthy(image["inline"]) {
-			rec.Fail("Browser changed how a figure is shown (inline SVG or img)")
-		}
+		_, inline := htmlkit.InlinePicture(document.record, span.record)
+		rejectIf(inline != truthy(image.inline.raw), "Browser changed how a figure is shown (inline SVG or img)")
 		attributes := slices.Clone(imageAttributes)
 		if inline {
-			ids = append(ids, validateInlinePicture(image, span, document)...)
-			attributes = append(slices.Clone(inlineAttributes), rootAttributeNames(span, document)...)
+			markup := validateInlinePicture(image, span, document)
+			ids = append(ids, markup.ids...)
+			attributes = append(slices.Clone(inlineAttributes), sortedKeys(markup.root)...)
 		} else {
-			if !strings.HasSuffix(rec.FetchString(image, "current"), "/"+expected) || !truthy(rec.Fetch(image, "complete")) {
-				rec.Fail("Browser changed media bytes, decoding or occurrence")
-			}
+			rejectIf(!strings.HasSuffix(image.current.stringValue(), "/"+expected) || !truthy(image.complete.required()), "Browser changed media bytes, decoding or occurrence")
 			validateImageDecoding(image, span, asset)
 			shown++
 		}
-		if hasKey(span, "placement") {
+		if span.placement.present {
 			attributes = append(attributes, "data-depth-sp", "data-placement")
 		}
 		// A decorative image's role, a long description's reference (decision 096), and the
 		// placeholder flag and caption reference of an undescribed image.
-		if span["decorative"] == true {
+		if span.record["decorative"] == true {
 			attributes = append(attributes, "role")
 		}
-		if htmlkit.Undescribed(span) && span["external_link"] == nil {
+		if htmlkit.Undescribed(span.record) && span.record["external_link"] == nil {
 			attributes = append(attributes, htmlkit.UndescribedAttribute)
 		}
-		if _, described := htmlkit.LongDescription(span); described {
+		if _, described := htmlkit.LongDescription(span.record); described {
 			attributes = append(attributes, "aria-describedby", "aria-details")
 		}
 		slices.Sort(attributes)
 		attributes = slices.Compact(attributes)
-		if !rec.Equal(rec.Fetch(image, "attributes"), strings2any(attributes)) {
-			rec.Fail("Unexpected paper image attributes")
-		}
+		expectEqual(image.attributes.required(), canonjson.Strings(attributes), "Unexpected paper image attributes")
 		validateImageSize(image, span)
-		ids = append(ids, rec.ToS(rec.Fetch(span, "id")))
+		ids = append(ids, toS(span.id.required()))
 	}
 	return ids, shown
 }
 
-func strings2any(values []string) []any {
-	result := make([]any, len(values))
-	for index, value := range values {
-		result[index] = value
-	}
-	return result
-}
-
-func validateImageDecoding(image, span, asset rec.Map) {
-	if !hasKey(span, "placement") {
+func validateImageDecoding(image imageObservation, span imageSpan, asset map[string]any) {
+	if !span.placement.present {
 		expected := asset
 		if asset["schema_version"] == mediaVersion {
-			expected = rec.FetchMap(asset, "metadata")
+			expected = fetchMap(asset, "metadata")
 		}
-		if !rec.Equal([]any{image["natural_width"], image["natural_height"]}, []any{expected["pixel_width"], expected["pixel_height"]}) {
-			rec.Fail("Browser changed source raster decoding")
-		}
+		expectEqual([]any{image.naturalWidth.raw, image.naturalHeight.raw}, []any{expected["pixel_width"], expected["pixel_height"]}, "Browser changed source raster decoding")
 		return
 	}
-	for _, dimension := range []string{"width", "height"} {
-		expected := pixels(rec.Fetch(span, dimension+"_sp"))
-		observed, _ := rec.Number(rec.Fetch(image, "natural_"+dimension))
-		if !(observed > 0) || math.Abs(observed-expected) >= 1.0 {
-			rec.Fail("Browser changed SVG intrinsic dimensions")
-		}
+	for index, intrinsic := range []field{image.naturalWidth, image.naturalHeight} {
+		expected := pixels([]field{span.width, span.height}[index].required())
+		observed, _ := numberOf(intrinsic.required())
+		rejectIf(!(observed > 0) || math.Abs(observed-expected) >= 1.0, "Browser changed SVG intrinsic dimensions")
 	}
 }
 
 // validateImageSize: the style is the size printed once to six places, as the HTML writes it;
 // rounding first and printing after differs on an exact tie (13114596 sp is 265.8203125 px,
 // written 265.820312; fifth cohort 1262).
-func validateImageSize(image, span rec.Map) {
+func validateImageSize(image imageObservation, span imageSpan) {
 	style := imageStyle(span)
-	if rec.Fetch(image, "style") != style {
-		rec.Fail("Browser changed image style")
-	}
-	width, height := rec.Round(pixels(rec.Fetch(span, "width_sp")), 6), rec.Round(pixels(rec.Fetch(span, "height_sp")), 6)
+	rejectIf(image.style.required() != style, "Browser changed image style")
+	width, height := roundFloat(pixels(span.width.required()), 6), roundFloat(pixels(span.height.required()), 6)
 	for dimension, expected := range map[string]float64{"width": width, "height": height} {
-		observed, _ := rec.Number(rec.Fetch(image, dimension))
-		if math.Abs(observed-expected) >= 1.0/64 {
-			rec.Fail("Browser changed image display geometry")
+		observed := image.width
+		if dimension == "height" {
+			observed = image.height
 		}
+		value, _ := numberOf(observed.required())
+		rejectIf(math.Abs(value-expected) >= 1.0/64, "Browser changed image display geometry")
 	}
 }
 
 // imageStyle is the inline style the HTML writes for an image span.
-func imageStyle(span rec.Map) string {
-	style := fmt.Sprintf("width:%.6fpx;height:%.6fpx", pixels(rec.Fetch(span, "width_sp")), pixels(rec.Fetch(span, "height_sp")))
-	if hasKey(span, "placement") {
-		style += fmt.Sprintf(";vertical-align:%.6fpx", pixels(negated(rec.Fetch(span, "depth_sp"))))
+func imageStyle(span imageSpan) string {
+	style := fmt.Sprintf("width:%.6fpx;height:%.6fpx", pixels(span.width.required()), pixels(span.height.required()))
+	if span.placement.present {
+		style += fmt.Sprintf(";vertical-align:%.6fpx", pixels(negated(span.depth.required())))
 	}
 	return style
 }
@@ -231,61 +218,55 @@ var listTags = map[string]string{"ordered_list": "ol", "unordered_list": "ul", "
 
 // listStyleType: a list prints its markers as text (none); an item whose marker a beamer theme
 // draws shows its shape (decision 127).
-func listStyleType(node rec.Map) string {
-	if marker, ok := node["marker"].(rec.Map); ok && node["type"] == "list_item" {
-		return rec.FetchString(marker, "shape")
+func listStyleType(node map[string]any) string {
+	if marker, ok := node["marker"].(map[string]any); ok && node["type"] == "list_item" {
+		return fetchString(marker, "shape")
 	}
 	return "none"
 }
 
-// validateLists is PaperBrowserCheck#validate_list_rendering!.
-func validateLists(inventory rec.Map, structures []rec.Map, nodes rec.Map) {
+func validateLists(inventory *domSnapshot, structures []projectedNode, nodes map[string]any) {
 	expected := []any{}
 	for _, node := range structures {
-		if tag, ok := listTags[rec.FetchString(node, "type")]; ok {
-			expected = append(expected, rec.Merge(rec.Pick(node, "id", "type"), rec.Map{"tag": tag, "list_style": listStyleType(rec.Node(nodes, node["id"]))}))
+		if tag, ok := listTags[node.kind.stringValue()]; ok {
+			expected = append(expected, mergeMaps(node.identity(), map[string]any{"tag": tag, "list_style": listStyleType(nodeByID(nodes, node.id.raw))}))
 		}
 	}
-	if !rec.Equal(rec.FetchList(inventory, "lists"), expected) {
-		rec.Fail("Browser changed semantic list elements or markers")
-	}
+	expectEqual(inventory.lists.list(), expected, "Browser changed semantic list elements or markers")
 }
 
 var floatTypes = []string{"figure_float", "table_float", "float_caption"}
 
-// validateFloats is PaperBrowserCheck#validate_float_rendering!.
-func validateFloats(inventory rec.Map, structures []rec.Map, nodes rec.Map) {
+func validateFloats(root string, inventory *domSnapshot, structures []projectedNode, nodes map[string]any) {
 	expected := []any{}
 	for _, node := range structures {
-		kind := rec.FetchString(node, "type")
+		kind := node.kind.stringValue()
 		if !slices.Contains(floatTypes, kind) {
 			continue
 		}
 		var parent, role any
 		if kind != "float_caption" {
 			// A named table's float is a group; no figure carries a name (decision 183, amendment 1).
-			if htmlkit.FigureGrouped(node, nodes) {
+			if htmlkit.FigureGrouped(root, node.record(), nodes) {
 				role = "group"
 			}
 		}
 		tag := "figure"
 		if kind == "float_caption" {
-			parent = floatParent(structures, rec.Fetch(node, "id"))
-			tag = captionTag(structures, nodes, parent, rec.Fetch(node, "id"))
+			parent = floatParent(structures, node.id.required())
+			tag = captionTag(structures, nodes, parent, node.id.required())
 		}
-		expected = append(expected, rec.Merge(rec.Pick(node, "id", "type"), rec.Map{"tag": tag, "caption": nil, "role": role, "float_parent": parent}))
+		expected = append(expected, mergeMaps(node.identity(), map[string]any{"tag": tag, "caption": nil, "role": role, "float_parent": parent}))
 	}
-	if !rec.Equal(rec.FetchList(inventory, "floats"), expected) {
-		rec.Fail("Browser changed semantic float/caption associations")
-	}
+	expectEqual(inventory.floats.list(), expected, "Browser changed semantic float/caption associations")
 }
 
 // captionTag is the element a caption is written as (htmlkit.CaptionTags): figcaption, or div between
 // its float's blocks; figcaption when the caption has no float.
-func captionTag(structures []rec.Map, nodes rec.Map, parent, id any) string {
+func captionTag(structures []projectedNode, nodes map[string]any, parent, id any) string {
 	for _, row := range structures {
-		if kind := rec.FetchString(row, "type"); parent != nil && kind != "float_caption" && slices.Contains(floatTypes, kind) && rec.Equal(rec.Fetch(row, "id"), parent) {
-			if tag, ok := htmlkit.CaptionTags(row, nodes)[fmt.Sprint(id)]; ok {
+		if kind := row.kind.stringValue(); parent != nil && kind != "float_caption" && slices.Contains(floatTypes, kind) && equalValues(row.id.required(), parent) {
+			if tag, ok := htmlkit.CaptionTags(row.record(), nodes)[fmt.Sprint(id)]; ok {
 				return tag
 			}
 		}
@@ -293,84 +274,87 @@ func captionTag(structures []rec.Map, nodes rec.Map, parent, id any) string {
 	return "figcaption"
 }
 
-func floatParent(structures []rec.Map, id any) any {
+func floatParent(structures []projectedNode, id any) any {
 	for _, row := range structures {
-		if slices.ContainsFunc(rec.FetchList(row, "children"), func(child any) bool { return rec.Equal(child, id) }) {
-			return rec.Fetch(row, "id")
+		if slices.ContainsFunc(row.body.list(), func(child any) bool { return equalValues(child, id) }) {
+			return row.id.required()
 		}
 	}
 	return nil
 }
 
-// verifyNotes is the note part of PaperBrowserCheck#verify!: the expected notes.
-func verifyNotes(inventory, document rec.Map) []rec.Map {
-	notes := []rec.Map{}
-	for _, id := range rec.FetchList(document, "note_order") {
-		note := rec.Node(rec.FetchMap(document, "nodes"), id)
+func verifyNotes(inventory *domSnapshot, document paperView) []any {
+	notes := []any{}
+	var ids []any
+	for _, id := range document.noteOrder.list() {
+		note := nodeByID(document.nodes(), id)
 		backlinks := []any{}
-		for _, call := range rec.FetchList(note, "callsites") {
-			backlinks = append(backlinks, rec.Fetch(rec.AsMap(call), "id"))
+		for _, call := range fetchList(note, "callsites") {
+			id := fetch(asMap(call), "id")
+			backlinks = append(backlinks, id)
+			ids = append(ids, id)
 		}
-		notes = append(notes, rec.Merge(rec.Pick(note, "id", "number", "children", "labels"), rec.Map{"backlinks": backlinks}))
+		notes = append(notes, mergeMaps(pickKeys(note, "id", "number", "children", "labels"), map[string]any{"backlinks": backlinks}))
 	}
-	if !rec.Equal(rec.FetchList(inventory, "notes"), maps(notes)) {
-		rec.Fail("Browser changed paper note links or labels")
-	}
-	return notes
+	expectEqual(inventory.notes.list(), notes, "Browser changed paper note links or labels")
+	return ids
 }
 
-// verifyPageTotals is the document page-total part of PaperBrowserCheck#verify!.
-func verifyPageTotals(inventory, document rec.Map) {
+func verifyPageTotals(inventory *domSnapshot, document paperView) {
 	expected := []any{}
-	for _, node := range nodeValues(document) {
-		if node["type"] != "document_page_total" {
+	for _, node := range document.nodeValues() {
+		if node.kind.raw != "document_page_total" {
 			continue
 		}
-		expected = append(expected, rec.Merge(rec.Pick(node, "id", "count", "source_label", "pdf_sha256", "anchor"),
-			rec.Map{"text": "Source PDF: " + rec.ToS(rec.Fetch(node, "count")) + " pages.", "visible": true}))
+		expected = append(expected, mergeMaps(fieldRecord(node.id, node.count, node.sourceLabel, node.digest, node.anchor),
+			map[string]any{"text": "Source PDF: " + toS(node.count.required()) + " pages.", "visible": true}))
 	}
-	if !rec.Equal(rec.FetchList(inventory, "page_totals"), expected) {
-		rec.Fail("Browser changed document page metadata")
-	}
+	expectEqual(inventory.pageTotals.list(), expected, "Browser changed document page metadata")
 }
 
 // safeInventory is the inventory validate_rendering! reads: the document's own images, links
 // and linked files set aside.
-func safeInventory(inventory, document rec.Map, images int) rec.Map {
+func safeInventory(inventory *domSnapshot, document paperView, images int) *domSnapshot {
 	fonts := []string{}
-	if catalog, ok := document["fonts"].(rec.Map); ok {
+	if catalog, ok := document.fonts.raw.(map[string]any); ok {
 		items, _ := catalog["items"].([]any)
 		for _, value := range items {
-			if file, ok := rec.AsMap(value)["file"].(rec.Map); ok {
-				fonts = append(fonts, rec.ToS(file["name"]))
+			if file, ok := asMap(value)["file"].(map[string]any); ok {
+				fonts = append(fonts, toS(file["name"]))
 			}
 		}
 	}
-	if mathexport.AccentFontUsed(document) {
+	if mathexport.AccentFontUsed(document.record) {
 		fonts = append(fonts, mathexport.AccentFile)
 	}
 	paths := []string{}
-	for _, span := range imageSpans(document) {
+	spans := imageSpans(document)
+	displayed := document.displayedPaths(spans)
+	for _, span := range spans {
 		// A figure shown as inline SVG (decision 146) loads no file.
-		if _, inline := htmlkit.InlinePicture(document, span); inline {
+		if _, inline := htmlkit.InlinePicture(document.record, span.record); inline {
 			continue
 		}
-		if source := htmlkit.ImageSource(document, span); !slices.Contains(paths, source) {
+		if source := htmlkit.FigurePath(displayed, document.record, span.record); !slices.Contains(paths, source) {
 			paths = append(paths, source)
 		}
 	}
 	resources := []any{}
 	preview := previewScripts(inventory)
-	for _, value := range rec.FetchList(inventory, "resources") {
-		uri := rec.ToS(value)
+	for _, value := range inventory.resources.list() {
+		uri := toS(value)
 		if uri != browserFavicon && !linkedFile(uri, paths, "/") && !linkedFile(uri, fonts, "/fonts/") && !linkedFile(uri, preview, "/") {
 			resources = append(resources, value)
 		}
 	}
-	unsafe, _ := rec.Number(rec.Fetch(inventory, "unsafeNodes"))
-	broken, _ := rec.Number(rec.Fetch(inventory, "brokenLinks"))
-	return rec.Merge(inventory, rec.Map{"unsafeNodes": int64(unsafe) - int64(images) - int64(len(preview)),
-		"brokenLinks": int64(broken) - int64(len(extlinks.Anchored(document, extlinks.Descriptors(document, true)))), "resources": resources})
+	unsafe, _ := numberOf(inventory.unsafeNodes.required())
+	broken, _ := numberOf(inventory.brokenLinks.required())
+	safe := *inventory
+	safe.unsafeNodes.raw = int64(unsafe) - int64(images) - int64(len(preview))
+	descriptors := must(extlinks.ReadDescriptors(document.resourceRoot, document.record, true))
+	safe.brokenLinks.raw = int64(broken) - int64(len(must(extlinks.AnchoredRecords(document.record, descriptors))))
+	safe.resources.raw = resources
+	return &safe
 }
 
 // linkedFile is linked_file? and linked_font?: a file the document links next to index.html,
@@ -389,8 +373,8 @@ func linkedFile(uri string, names []string, directory string) bool {
 
 // previewScripts: the page's own script, preview.js beside it (html.WritePreviewScript), as the
 // scripts the inventory may discount; any other script stays unsafe markup.
-func previewScripts(inventory rec.Map) []string {
-	scripts, _ := inventory["scripts"].([]any)
+func previewScripts(inventory *domSnapshot) []string {
+	scripts, _ := inventory.scripts.raw.([]any)
 	if len(scripts) == 1 && scripts[0] == "preview.js" {
 		return []string{"preview.js"}
 	}

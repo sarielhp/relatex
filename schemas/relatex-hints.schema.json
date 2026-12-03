@@ -20,8 +20,13 @@
       "description": "Captions that name a colour and already say it with more than colour (decision 188): a float caption keyed by its \\label or the number its caption prints, with the sha256 (hex) of the caption text; an edited caption voids the entry.",
       "type": "object",
       "additionalProperties": {
-        "type": "string",
-        "pattern": "^[0-9a-fA-F]{64}$"
+        "oneOf": [
+          {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+          {"description": "Decision 202: kind author is the string form; kind sampled is a caption AI judges accepted and the author closed after a clean random sample (reviewed by AI, sampled by the author).",
+           "type": "object", "required": ["sha256", "kind"], "additionalProperties": false,
+           "properties": {"sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "kind": {"enum": ["author", "sampled"]},
+                          "judges": {"type": "string"}, "sample": {"type": "string"}}}
+        ]
       }
     },
     "tables": {

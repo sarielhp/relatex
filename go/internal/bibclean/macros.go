@@ -1,7 +1,6 @@
 package bibclean
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -38,6 +37,7 @@ func (m preambleMacro) expandable() bool {
 type macroEnv struct {
 	strings  map[string]string
 	preamble map[string]preambleMacro
+	document DocumentMacros
 }
 
 func newMacroEnv() *macroEnv {
@@ -74,7 +74,7 @@ func (m *macroEnv) expandParts(parts []ValuePart, field string) (string, []Reaso
 				Kind:   "undefined_string",
 				Name:   part.Value,
 				Field:  field,
-				Detail: fmt.Sprintf("undefined @string macro %s", part.Value),
+				Detail: "undefined @string macro " + part.Value,
 			})
 		}
 	}
@@ -99,10 +99,7 @@ func parsePreambleDefs(src string) []preambleMacro {
 		pos += idx + 1
 		cmd := readAlphaWord(src, &pos)
 		switch cmd {
-		case "newcommand", "providecommand", "renewcommand":
-			if pos < len(src) && src[pos] == '*' {
-				pos++
-			}
+		case "newcommand", "providecommand", "renewcommand", "DeclareRobustCommand":
 			if def, ok := parseLaTeXMacroDef(src, &pos); ok {
 				defs = append(defs, def)
 			}
@@ -117,6 +114,10 @@ func parsePreambleDefs(src string) []preambleMacro {
 
 func parseLaTeXMacroDef(src string, pos *int) (preambleMacro, bool) {
 	skipSpaces(src, pos)
+	if *pos < len(src) && src[*pos] == '*' {
+		*pos++
+		skipSpaces(src, pos)
+	}
 	name, ok := readMacroTarget(src, pos)
 	if !ok {
 		return preambleMacro{}, false
@@ -138,7 +139,9 @@ func parseLaTeXMacroDef(src string, pos *int) (preambleMacro, bool) {
 	macro := preambleMacro{name: name, hasArgs: len(brackets) > 0, body: body}
 	// [n] alone: n mandatory arguments; a second bracket is an optional argument's default.
 	if len(brackets) == 1 {
-		macro.args = argumentCount(strings.TrimSpace(brackets[0]))
+		count := strings.TrimSpace(brackets[0])
+		macro.hasArgs = count != "0"
+		macro.args = argumentCount(count)
 	}
 	return macro, true
 }
@@ -158,7 +161,7 @@ func defArguments(parameters string) int {
 	if count == 0 || count > 9 || len(parameters) != 2*count {
 		return 0
 	}
-	for index := 0; index < count; index++ {
+	for index := range count {
 		if parameters[2*index] != '#' || int(parameters[2*index+1]-'0') != index+1 {
 			return 0
 		}

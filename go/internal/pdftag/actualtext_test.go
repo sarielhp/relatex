@@ -70,7 +70,7 @@ func TestActualTextIsWrittenAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	written, err := newInterpreter(&pdfFile{objects: map[string]any{}}, interpretResources()).run(operations)
+	written, err := newInterpreter(&pdfFile{objects: qpdfObjects{}}, interpretResources()).run(operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestActualTextIsWrittenAndReadBack(t *testing.T) {
 	// The same page without the /ActualText reads the font's spelling: the check is not forgiving.
 	plain, _ := rewrite(items, &pageTags{leafOf: tags.leafOf, objects: map[int]string{}, roleOf: tags.roleOf})
 	operations, _ = parseContent(plain)
-	unspelled, _ := newInterpreter(&pdfFile{objects: map[string]any{}}, interpretResources()).run(operations)
+	unspelled, _ := newInterpreter(&pdfFile{objects: qpdfObjects{}}, interpretResources()).run(operations)
 	if got := pageTexts(unspelled, glyphs, []int{0, 1, 2})[0].plain; got != "a∥b" {
 		t.Fatalf("read %q without ActualText", got)
 	}
@@ -140,6 +140,6 @@ func TestStretchedGlyphIsScaledToItsOldAdvance(t *testing.T) {
 	}
 }
 
-func interpretResources() map[string]any {
-	return map[string]any{"/Font": map[string]any{"/F1": map[string]any{"/Subtype": "/Type1"}}}
+func interpretResources() pdfDict {
+	return pdfDict{"/Font": pdfDict{"/F1": pdfDict{"/Subtype": pdfStringValue("/Type1")}}}
 }

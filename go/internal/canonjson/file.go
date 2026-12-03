@@ -21,7 +21,12 @@ func WriteFile(path string, value any) error {
 // one source writing the same cache entry at once (a settled build's settle.json) each rename
 // their own file, where a fixed NAME.tmp let one rename the other's away ("no such file").
 func WriteAtomic(path string, data []byte) error {
-	temporary, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	return WriteAtomicNamed(path, filepath.Base(path), data)
+}
+
+// WriteAtomicNamed stages under the logical filename when path is a resolved symlink target.
+func WriteAtomicNamed(path, basename string, data []byte) error {
+	temporary, err := os.CreateTemp(filepath.Dir(path), "."+basename+".*.tmp")
 	if err != nil {
 		return err
 	}

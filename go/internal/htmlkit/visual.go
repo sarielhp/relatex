@@ -5,10 +5,10 @@
 package htmlkit
 
 import (
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/wcag"
 	"regexp"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/wcag"
 )
 
 // VisualRules are the declarations of visualStyle the accessibility report looks for in a page,
@@ -59,18 +59,39 @@ var (
 	lightRoot      = regexp.MustCompile(`:root\[data-theme="light"\] \{([^}]*)\}`)
 )
 
-// ThemeContrastGaps reads the two palettes of a page's stylesheet (the dark :root and the light
+// ContrastGap is a pair of palette colours below the required ratio.
+type ContrastGap struct {
+	Theme, Foreground, Background string
+	Ratio                         float64
+}
+
+// Record encodes the palette pair in the accessibility report.
+func (g ContrastGap) Record() map[string]any {
+	return map[string]any{"theme": g.Theme, "foreground": g.Foreground, "background": g.Background, "ratio": g.Ratio}
+}
+
+// ThemeContrastGaps lists the contrast findings as JSON records.
+func ThemeContrastGaps(page string) []any {
+	gaps := ContrastGaps(page)
+	records := make([]any, len(gaps))
+	for i, gap := range gaps {
+		records[i] = gap.Record()
+	}
+	return records
+}
+
+// ContrastGaps reads the two palettes of a page's stylesheet (the dark :root and the light
 // :root[data-theme="light"]) and lists each pair below its minimum: {"theme", "foreground",
 // "background", "ratio"}. A palette or colour the page does not declare is a gap too.
-func ThemeContrastGaps(page string) []any {
-	gaps := []any{}
+func ContrastGaps(page string) []ContrastGap {
+	gaps := []ContrastGap{}
 	for _, theme := range []struct {
 		name    string
 		pattern *regexp.Regexp
 	}{{"dark", darkRoot}, {"light", lightRoot}} {
 		match := theme.pattern.FindStringSubmatch(page)
 		if match == nil {
-			gaps = append(gaps, rec.Map{"theme": theme.name, "foreground": "", "background": "", "ratio": float64(0)})
+			gaps = append(gaps, ContrastGap{Theme: theme.name})
 			continue
 		}
 		gaps = append(gaps, paletteGaps(theme.name, match[1])...)
@@ -78,14 +99,14 @@ func ThemeContrastGaps(page string) []any {
 	return gaps
 }
 
-func paletteGaps(theme, declarations string) []any {
+func paletteGaps(theme, declarations string) []ContrastGap {
 	palette := map[string]wcag.RGB{}
 	for _, match := range customProperty.FindAllStringSubmatch(declarations, -1) {
 		if color, ok := wcag.Parse(expandHex(match[2])); ok {
 			palette[match[1]] = color
 		}
 	}
-	gaps := []any{}
+	gaps := []ContrastGap{}
 	for _, pair := range visualContrastPairs {
 		for _, background := range pair.Backgrounds {
 			fore, foreKnown := palette[pair.Foreground]
@@ -95,8 +116,7 @@ func paletteGaps(theme, declarations string) []any {
 				ratio = wcag.Ratio(fore, back)
 			}
 			if ratio < pair.Minimum {
-				gaps = append(gaps, rec.Map{"theme": theme, "foreground": pair.Foreground, "background": background,
-					"ratio": float64(int(ratio*100)) / 100})
+				gaps = append(gaps, ContrastGap{Theme: theme, Foreground: pair.Foreground, Background: background, Ratio: float64(int(ratio*100)) / 100})
 			}
 		}
 	}

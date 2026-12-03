@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
 var epsName = regexp.MustCompile(`(?i)\.(?:eps|pstex|ps|ipe)\z`)
@@ -49,12 +51,12 @@ func texTexts(source string) []string {
 // pstexRule gives xfig's \includegraphics{X.pstex} and a plain \includegraphics{X.ps} (stock LaTeX names no graphics
 // rule for them: "Unknown graphics extension: .pstex", the paper needs dvips) the rule epstopdf-base gives an .eps, so
 // that they read the X-ps-converted-to.pdf or X-pstex-converted-to.pdf prepareEPS made beside them, named by it as an .eps is. Both builds
-// carry it, the control one included; a rule the paper declares itself stays.
+// carry it, the control one included; a rule the paper declares itself stays; epstopdf-base loaded without a graphics package (no rule command) adds none.
 const pstexRule = `\makeatletter
-\AddToHook{package/epstopdf-base/after}{%
+\AddToHook{package/epstopdf-base/after}{\ifdefined\epstopdfDeclareGraphicsRule%
   \@ifundefined{Gin@rule@.pstex}{\epstopdfDeclareGraphicsRule{.pstex}{pdf}{.pdf}{\ETE@epstopdf{#1}}}{}%
   \@ifundefined{Gin@rule@.ps}{\epstopdfDeclareGraphicsRule{.ps}{pdf}{.pdf}{\ETE@epstopdf{#1}}}{}%
-  \@ifundefined{Gin@rule@.ipe}{\epstopdfDeclareGraphicsRule{.ipe}{pdf}{.pdf}{\ETE@epstopdf{#1}}}{}}
+  \@ifundefined{Gin@rule@.ipe}{\epstopdfDeclareGraphicsRule{.ipe}{pdf}{.pdf}{\ETE@epstopdf{#1}}}{}\fi}
 \makeatother
 `
 
@@ -67,49 +69,68 @@ func (p *Probe) prepareEPS() {
 		"TEXMFVAR": filepath.Join(output, "texmf-var"), "TEXMFCACHE": filepath.Join(output, "texmf-cache")}
 	tools := map[string]string{"epstopdf": command.Sibling(p.doctor.Engine, "epstopdf"), "pdfinfo": command.Resolve("pdfinfo"),
 		"qpdf": command.Resolve("qpdf")}
-	run := func(tool string, arguments []string, name string) rec.Map {
+	// The helpers' install prefixes outside the sandbox's usual trees (decision 129, amendment 6), and
+	// the Ghostscript the configuration names, which epstopdf would not find on the sandbox's PATH.
+	// Found on the first run, so a paper without EPS figures asks nothing.
+	mounts := sync.OnceValue(p.doctor.HelperMounts)
+	ghostscript, chosen := texsandbox.SandboxGhostscript()
+	run := func(tool string, arguments []string, name string) Stage {
 		path := tools[tool]
 		if path == "" || !command.IsExecutable(path) {
-			rec.Fail("EPS figures need %s", tool)
+			fail("EPS figures need %s", tool)
 		}
-		wrapped := p.doctor.Wrap(append([]string{path}, arguments...), files, output, environment)
-		return command.Run(wrapped, files, filepath.Join(output, name+".log"), p.remaining(), environment)
+		if tool == "epstopdf" && chosen && ghostscript == "" {
+			fail("EPS figures need ghostscript")
+		}
+		if tool == "epstopdf" && chosen {
+			arguments = append([]string{"--gscmd=" + ghostscript}, arguments...)
+		}
+		wrapped := p.doctor.WrapWith(append([]string{path}, arguments...), files, output, files, environment, mounts())
+		return runCommand(wrapped, files, filepath.Join(output, name+".log"), p.remaining(), environment)
 	}
 	assets := prepareEPSAssets(files, run)
 	p.ipeGraphics = ipeRecord(assets)
 	if len(assets) > 0 {
-		writeJSON(filepath.Join(p.Directory, "eps-assets.json"), assets)
+		writeJSON(filepath.Join(p.Directory, "eps-assets.json"), recordList(assets))
 	}
 }
 
 // prepareEPSAssets is EPSConversion.prepare!: each EPS figure becomes FILE-eps-converted-to.pdf,
 // plus FILE.pdf unless the paper supplies one; a failed conversion leaves the EPS.
-func prepareEPSAssets(source string, run func(tool string, arguments []string, name string) rec.Map) []any {
-	assets := []any{}
+func prepareEPSAssets(source string, run func(tool string, arguments []string, name string) Stage) []EPSAsset {
+	assets := []EPSAsset{}
 	for _, path := range epsFiles(source) {
 		converted := epsPDFName(path)
 		if !exists(converted) {
 			how, failure := convertFigure(path, converted, len(assets)+1, run)
 			if failure != "" {
-				entry := asset(source, path, "input")
-				entry["conversion"] = failure + "; control determines whether this asset is required"
-				assets = append(assets, entry)
+				assets = append(assets, EPSAsset{
+					Input:       fspath.Name(source, path),
+					InputSHA256: command.FileDigest(path),
+					Conversion:  failure + "; control determines whether this asset is required",
+				})
 				continue
 			}
-			entry := merged(asset(source, path, "input"), asset(source, converted, "output"))
-			if how != "" {
-				entry["ipe"] = how
-			}
-			assets = append(assets, entry)
+			assets = append(assets, EPSAsset{
+				Input:        fspath.Name(source, path),
+				InputSHA256:  command.FileDigest(path),
+				Output:       fspath.Name(source, converted),
+				OutputSHA256: command.FileDigest(converted),
+				Ipe:          how,
+			})
 		}
 		plain := epsName.ReplaceAllString(path, ".pdf")
 		if exists(plain) {
 			continue
 		}
 		check(copyFile(converted, plain))
-		entry := merged(asset(source, converted, "input"), asset(source, plain, "output"))
-		entry["conversion"] = "copy of standard converted asset; supplied PDFs preserved"
-		assets = append(assets, entry)
+		assets = append(assets, EPSAsset{
+			Input:        fspath.Name(source, converted),
+			InputSHA256:  command.FileDigest(converted),
+			Output:       fspath.Name(source, plain),
+			OutputSHA256: command.FileDigest(plain),
+			Conversion:   "copy of standard converted asset; supplied PDFs preserved",
+		})
 	}
 	return assets
 }
@@ -123,7 +144,7 @@ func namedOnly(path string) bool {
 
 // convertFigure is convertEPS for an .eps, .ps or .pstex, and convertIpe for an .ipe (decision 194); how names what an
 // .ipe held ("PDF", "EPS" or "placeholder"), "" for the others.
-func convertFigure(path, converted string, index int, run func(string, []string, string) rec.Map) (how, failure string) {
+func convertFigure(path, converted string, index int, run func(string, []string, string) Stage) (how, failure string) {
 	if strings.ToLower(filepath.Ext(path)) != ".ipe" {
 		return "", convertEPS(path, converted, index, run)
 	}
@@ -133,7 +154,7 @@ func convertFigure(path, converted string, index int, run func(string, []string,
 // convertIpe makes the PDF of an Ipe graphic, which Ipe wrote as EPS (Ipe 5) or PDF and a paper named .ipe: a PDF is
 // copied, an EPS converted like an .eps, anything else (Ipe's XML, a mail message saved as the file) or an EPS that does
 // not convert becomes a placeholder box, so that the paper still builds. It returns what was made.
-func convertIpe(path, converted string, index int, run func(string, []string, string) rec.Map) string {
+func convertIpe(path, converted string, index int, run func(string, []string, string) Stage) string {
 	head := make([]byte, 1024)
 	if file, err := os.Open(path); err == nil {
 		count, _ := file.Read(head)
@@ -177,11 +198,11 @@ func placeholderPDF() []byte {
 }
 
 // ipeRecord is the report's ipe_graphics: each converted .ipe with what it held.
-func ipeRecord(assets []any) []any {
-	record := []any{}
-	for _, value := range assets {
-		if entry := rec.AsMap(value); entry["ipe"] != nil {
-			record = append(record, rec.Map{"path": entry["input"], "how": entry["ipe"]})
+func ipeRecord(assets []EPSAsset) []IpeGraphic {
+	record := []IpeGraphic{}
+	for _, entry := range assets {
+		if entry.Ipe != "" {
+			record = append(record, IpeGraphic{Path: entry.Input, How: entry.Ipe})
 		}
 	}
 	return record
@@ -217,10 +238,10 @@ func exists(path string) bool {
 
 // convertEPS is EPSConversion.convert: "" on success, else why; a failed conversion removes
 // its partial output.
-func convertEPS(path, converted string, index int, run func(string, []string, string) rec.Map) string {
+func convertEPS(path, converted string, index int, run func(string, []string, string) Stage) string {
 	failure := ""
 	stage := run("epstopdf", []string{"--outfile=" + converted, path}, "eps-"+itoa(index))
-	if stage["timeout"] == true || !rec.Equal(stage["exit"], int64(0)) {
+	if !succeeded(stage) {
 		failure = "failed"
 	}
 	if failure == "" {
@@ -243,7 +264,7 @@ func convertEPS(path, converted string, index int, run func(string, []string, st
 // a text tag's terminator. Its pages expanded, those bytes cleared, and copied into an empty
 // document with an ID derived from the content are the same bytes in every run. "" on success,
 // else why the output could not be read.
-func normalizeEPS(converted string, index int, run func(string, []string, string) rec.Map) string {
+func normalizeEPS(converted string, index int, run func(string, []string, string) Stage) string {
 	expanded := converted + ".expanded"
 	normalized := converted + ".normalized"
 	failure := copyPages([]string{"--qdf", "--object-streams=disable"}, converted, expanded, "eps-expand-"+itoa(index), run)
@@ -261,10 +282,9 @@ func normalizeEPS(converted string, index int, run func(string, []string, string
 }
 
 // copyPages copies input's pages into output with qpdf (exit code 3 is success with warnings).
-func copyPages(options []string, input, output, name string, run func(string, []string, string) rec.Map) string {
+func copyPages(options []string, input, output, name string, run func(string, []string, string) Stage) string {
 	stage := run("qpdf", append(slices.Clone(options), "--empty", "--pages", input, "--", output), name)
-	exit, _ := stage["exit"].(int64)
-	if stage["timeout"] == true || stage["exit"] == nil || (exit != 0 && exit != 3) || !isFile(output) {
+	if stage.Timeout || !stage.HasExit || (stage.Exit != 0 && stage.Exit != 3) || !isFile(output) {
 		return "unreadable output"
 	}
 	return ""
@@ -307,19 +327,128 @@ func clearTextTags(data []byte, start int) {
 	}
 }
 
-func itoa(value int) string { return rec.ToS(int64(value)) }
+func itoa(value int) string { return strconv.Itoa(value) }
 
-// asset is EPSConversion.asset, its keys named for the side ("input" or "output").
-func asset(source, path, side string) rec.Map {
-	return rec.Map{side: fspath.Name(source, path), side + "_sha256": command.FileDigest(path)}
-}
+const missingPDFDriver = "! Package luatex.def Error: File `"
 
-func merged(left, right rec.Map) rec.Map {
-	result := rec.Map{}
-	for _, part := range []rec.Map{left, right} {
-		for key, value := range part {
-			result[key] = value
+// The job transcript includes epstopdf's invocation. Terminal output alone
+// includes only the warning and the driver error.
+func buildLogErrors(terminal, transcriptPath, sourceDir string) []string {
+	errors := logErrorLines(terminal)
+	if !strings.Contains(terminal, missingPDFDriver) {
+		return errors
+	}
+	data, err := os.ReadFile(transcriptPath)
+	if err != nil || !slices.Equal(errors, logErrorLines(string(data))) {
+		return errors
+	}
+	log := lines(string(data))
+	for index, line := range log {
+		if strings.HasPrefix(line, missingPDFDriver) {
+			if source := missingEPSInput(log, index, sourceDir); source != "" {
+				log[index] = "! Missing EPS file `" + source + "'.\n"
+			}
 		}
 	}
-	return result
+	return logErrorLines(strings.Join(log, ""))
+}
+
+// A missing source has no date or size. Its transcript records both actual
+// paths, the command and the input line. TeX can wrap any of these at column 79.
+var epsInvocation = regexp.MustCompile("^LaTeX Warning: File `([^\n]+\\.(?i:eps))' not found on input line ([0-9]+)\\.\n+" +
+	"Package epstopdf Info: Source file: <([^\n]+)>\n" +
+	`\(epstopdf\) +Output file: <([^\n]+)>\n` +
+	`\(epstopdf\) +Command: <[^\n]+>\n` +
+	`\(epstopdf\) +\\includegraphics on input line ([0-9]+)\.\n` +
+	`(?:Package epstopdf Info: (?:Output file is already uptodate\.|Result file: <[^\n]+>)\n|runsystem\([^\n]*\n|\n)*$`)
+
+var graphicsMacro = regexp.MustCompile(`^\\[a-zA-Z@]+$`)
+
+var graphicsCall = regexp.MustCompile(`\\includegraphics\*?\s*(?:\[[^\]]*\]\s*)*\{([^{}]+)\}\s*$`)
+
+func missingEPSInput(log []string, driver int, sourceDir string) string {
+	start := driver - 1
+	for start >= 0 && !strings.HasPrefix(log[start], "LaTeX Warning:") {
+		if logErrors.MatchString(log[start]) {
+			return ""
+		}
+		start--
+	}
+	if start < 0 {
+		return ""
+	}
+	call := epsInvocation.FindStringSubmatch(unwrapTeXLines(log[start:driver]))
+	if call == nil || call[1] != call[3] || call[2] != call[5] {
+		return ""
+	}
+	context := driver + 1
+	for context < len(log) && !logErrors.MatchString(log[context]) {
+		context++
+	}
+	if context == len(log) || !strings.HasPrefix(log[context], "l."+call[2]+" ") ||
+		!strings.HasPrefix(unwrapTeXLines(log[driver:context]), missingPDFDriver+call[4]+"' not found:") {
+		return ""
+	}
+	// A draft inclusion can finish silently before a direct read on the same
+	// source line. The error context must end at this inclusion itself.
+	end := context + 1
+	for end < len(log) && len(strings.TrimRight(log[end-1], "\r\n")) == logWidth {
+		end++
+	}
+	snippet := strings.TrimSpace(strings.TrimPrefix(unwrapTeXLines(log[context:end]), "l."+call[2]+" "))
+	// TeX reports the expanded input in the invocation, even when the
+	// argument is a control sequence.
+	argument := graphicsCall.FindStringSubmatch(snippet)
+	if argument != nil && (argument[1] == call[1] || graphicsMacro.MatchString(strings.TrimSpace(argument[1]))) {
+		return call[1]
+	}
+	tail, truncated := strings.CutPrefix(snippet, "...")
+	if truncated && strings.HasSuffix(strings.ToLower(tail), ".eps}") && strings.HasSuffix(call[1]+"}", tail) &&
+		truncatedGraphicsCall(sourceDir, call[2], tail, call[1]) {
+		return call[1]
+	}
+	return ""
+}
+
+// The same tail can also finish a direct PDF-reading macro after a draft
+// inclusion. Recover the omitted command only if every matching position on
+// the reported source line identifies the same graphics argument.
+func truncatedGraphicsCall(sourceDir, lineNumber, tail, input string) bool {
+	number, err := strconv.Atoi(lineNumber)
+	if err != nil || number < 1 {
+		return false
+	}
+	found := false
+	for _, source := range texTexts(sourceDir) {
+		rows := strings.SplitN(source, "\n", min(number, len(source))+1)
+		if number > len(rows) {
+			continue
+		}
+		row := rows[number-1]
+		for {
+			before, after, ok := strings.Cut(row, tail)
+			if !ok {
+				break
+			}
+			match := graphicsCall.FindStringSubmatch(before + tail)
+			if match == nil || match[1] != input {
+				return false
+			}
+			found = true
+			row = after
+		}
+	}
+	return found
+}
+
+func unwrapTeXLines(lines []string) string {
+	var text strings.Builder
+	for _, line := range lines {
+		line = strings.TrimRight(line, "\r\n")
+		text.WriteString(line)
+		if len(line) != logWidth {
+			text.WriteByte('\n')
+		}
+	}
+	return text.String()
 }

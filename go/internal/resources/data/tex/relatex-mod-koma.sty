@@ -1,0 +1,27 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-koma}[2026/11/25 collector module: a KOMA-Script class]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses a KOMA-Script class.
+% Its hooks keep the label they had in the kernel file (relatex), so their order is the kernel's.
+\PushDefaultHookLabel{relatex}
+% KOMA-Script's classes set every level with their own \scr@startsection (the kernel's six
+% arguments; a negative afterskip runs in), which never reaches \@startsection (fourth cohort
+% 875: its subsections were paragraphs). The levels below \section are observed there.
+\renewcommand{\ltd@komaheadings}{%
+  \NewCommandCopy\ltd@scrstartsection\scr@startsection
+  \RenewDocumentCommand\scr@startsection{mmmmmm s o m}{%
+    \ltd@flushpar
+    \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',false,
+      \ltd@afterskip@negative)}\ltd@pdfstring{##7}{##1}{##8}{##9}\fi
+    \IfBooleanTF{##7}
+      {\ltd@scrstartsection{##1}{##2}{##3}{##4}{##5}{##6}*{##9}}
+      {\IfNoValueTF{##8}
+        {\ltd@scrstartsection{##1}{##2}{##3}{##4}{##5}{##6}{##9}}
+        {\ltd@scrstartsection{##1}{##2}{##3}{##4}{##5}{##6}[##8]{##9}}}%
+    \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',true,
+      \ltd@afterskip@negative)}\fi}}
+\PopDefaultHookLabel
+\endinput

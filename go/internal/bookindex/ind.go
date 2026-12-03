@@ -2,7 +2,10 @@ package bookindex
 
 import (
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/fold"
 )
 
 // Entry is one \item, \subitem or \subsubitem of a makeindex .ind file: its level, its term as
@@ -25,13 +28,12 @@ type Locator struct {
 var (
 	entryCommand = regexp.MustCompile(`\\(item|subitem|subsubitem|indexspace)\b|\\end\{theindex\}|\\begin\{theindex\}`)
 	pageNumber   = regexp.MustCompile(`\A(?:[0-9]+|[ivxlcdm]+|[IVXLCDM]+)\z`)
-	spaces       = regexp.MustCompile(`\s+`)
 	levels       = map[string]int{"item": 1, "subitem": 2, "subsubitem": 3}
 )
 
 // Normalize collapses white space as makeindex's line breaking introduces it (", \n\t\t").
 func Normalize(text string) string {
-	return strings.TrimSpace(spaces.ReplaceAllString(text, " "))
+	return strings.TrimSpace(fold.SqueezeASCIISpace(text, " "))
 }
 
 // ParseInd reads the entries of a makeindex .ind file in order; ok is false when an entry's
@@ -74,8 +76,8 @@ func splitLocators(text string) (string, []Locator) {
 		first--
 	}
 	locators := []Locator{}
-	for index := len(reversed) - 1; index >= 0; index-- {
-		locators = append(locators, reversed[index]...)
+	for _, item := range slices.Backward(reversed) {
+		locators = append(locators, item...)
 	}
 	return strings.Join(parts[:first], ", "), locators
 }
@@ -144,7 +146,7 @@ func crossReference(name, target string) *Locator {
 // pageList reads "12", "12--15" or hyperref's merged "12, 13--15".
 func pageList(text string) ([]Locator, bool) {
 	result := []Locator{}
-	for _, part := range strings.Split(strings.TrimSpace(text), ", ") {
+	for part := range strings.SplitSeq(strings.TrimSpace(text), ", ") {
 		bounds := strings.Split(strings.TrimSpace(part), "--")
 		if len(bounds) > 2 {
 			return nil, false

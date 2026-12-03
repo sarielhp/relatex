@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,8 +26,27 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/lockfile"
-	"github.com/sarielhp/relatex/internal/rec"
 )
+
+func fail(format string, args ...any) { panic(Failure{fmt.Errorf(format, args...)}) }
+func check(err error) {
+	if err != nil {
+		fail("%v", err)
+	}
+}
+func strip(text string) string { return strings.Trim(text, " \t\n\v\f\r\x00") }
+
+func exitZero(value any) bool {
+	switch v := value.(type) {
+	case int64:
+		return v == 0
+	case float64:
+		return v == 0
+	case canonjson.Float:
+		return v == 0
+	}
+	return false
+}
 
 // packages is Doctor::PACKAGES.
 var packages = []string{"lualatex.fmt", "latex.ltx", "article.cls", "amsmath.sty", "amsthm.sty", "unicode-math.sty",
@@ -40,7 +60,7 @@ var provides = regexp.MustCompile(`Provides|fileversion`)
 // Doctor is Relatex::Doctor: the engine and the identity of the TeX files a run depends on.
 type Doctor struct {
 	Engine string
-	Report rec.Map
+	Report map[string]any
 }
 
 var (
@@ -64,28 +84,25 @@ func Current(engine string) *Doctor {
 func newDoctor(engine string) *Doctor {
 	path := command.Executable(engine)
 	if path == "" {
-		rec.Fail("Missing engine: %s", engine)
+		fail("Missing engine: %s", engine)
 	}
 	kpse := command.Sibling(path, "kpsewhich")
 	if !command.IsExecutable(kpse) {
-		rec.Fail("Missing matching kpsewhich: %s", kpse)
+		fail("Missing matching kpsewhich: %s", kpse)
 	}
-	tools := rec.Map{}
+	tools := map[string]any{}
 	for _, name := range []string{"pdftotext", "pdftoppm"} {
 		tools[name] = nilIfEmpty(command.Resolve(name))
 	}
-	// The implementation stands where Ruby records RUBY_DESCRIPTION: the fingerprint names
-	// the shared font cache, which each implementation builds once for itself.
-	report := rec.Map{"implementation": "go " + runtime.Version(), "engine": identity(path, "--version"),
-		"kpsewhich": identity(kpse, "--version"), "files": inventory(kpse), "pdf_tools": tools}
-	bytes, err := canonjson.Marshal(report)
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	sum := sha256.Sum256(bytes)
+	files := inventory(kpse)
+	report := map[string]any{"implementation": "go " + runtime.Version(), "engine": identity(path, "--version"),
+		"kpsewhich": identity(kpse, "--version"), "files": files, "pdf_tools": tools}
+	encoded, err := canonjson.Marshal(report)
+	check(err)
+	sum := sha256.Sum256(encoded)
 	report["fingerprint"] = hex.EncodeToString(sum[:])
 	ready := true
-	for _, value := range rec.AsMap(report["files"]) {
+	for _, value := range files {
 		ready = ready && value != nil
 	}
 	for _, value := range tools {
@@ -102,31 +119,29 @@ func nilIfEmpty(text string) any {
 	return text
 }
 
-func identity(path, flag string) rec.Map {
+func identity(path, flag string) map[string]any {
 	version := FirstLine(path, flag)
 	if version == nil {
-		rec.Fail("Cannot identify tool: %s", path)
+		fail("Cannot identify tool: %s", path)
 	}
 	resolved, err := fspath.Real(path)
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	return rec.Map{"path": path, "realpath": resolved, "sha256": command.FileDigest(path), "version": *version}
+	check(err)
+	return map[string]any{"path": path, "realpath": resolved, "sha256": command.FileDigest(path), "version": *version}
 }
 
 // inventory is Doctor#package_inventory: one kpsewhich start for every package.
-func inventory(kpse string) rec.Map {
+func inventory(kpse string) map[string]any {
 	cmd := exec.Command(kpse, append([]string{"-engine=luahbtex"}, packages...)...)
 	cmd.Env = command.Environment(nil)
 	out, _ := cmd.Output()
 	found := map[string][]string{}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = rec.Strip(line)
+	for line := range strings.SplitSeq(string(out), "\n") {
+		line = strip(line)
 		if line != "" {
 			found[filepath.Base(line)] = append(found[filepath.Base(line)], line)
 		}
 	}
-	files := rec.Map{}
+	files := map[string]any{}
 	for _, name := range packages {
 		files[name] = nil
 		paths := found[name]
@@ -140,7 +155,7 @@ func inventory(kpse string) rec.Map {
 		if !strings.HasSuffix(name, ".fmt") {
 			version = versionLine(paths[0])
 		}
-		files[name] = rec.Map{"path": paths[0], "sha256": command.FileDigest(paths[0]), "version": version}
+		files[name] = map[string]any{"path": paths[0], "sha256": command.FileDigest(paths[0]), "version": version}
 	}
 	return files
 }
@@ -148,15 +163,13 @@ func inventory(kpse string) rec.Map {
 // versionLine is the first line naming Provides or fileversion, stripped (nil without one).
 func versionLine(path string) any {
 	file, err := os.Open(path)
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	defer file.Close()
+	check(err)
+	defer func() { _ = file.Close() }()
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 1<<20), 1<<26)
 	for scanner.Scan() {
 		if provides.MatchString(scanner.Text()) {
-			return rec.Strip(scanner.Text())
+			return strip(scanner.Text())
 		}
 	}
 	return nil
@@ -164,15 +177,23 @@ func versionLine(path string) any {
 
 // FormatPath is the lualatex.fmt the doctor found.
 func (d *Doctor) FormatPath() string {
-	format, ok := rec.FetchMap(d.Report, "files")["lualatex.fmt"].(rec.Map)
+	files, _ := d.Report["files"].(map[string]any)
+	format, ok := files["lualatex.fmt"].(map[string]any)
 	if !ok {
-		rec.Fail("undefined method 'fetch' for nil")
+		fail("undefined method 'fetch' for nil")
 	}
-	return rec.FetchString(format, "path")
+	path, _ := format["path"].(string)
+	return path
 }
 
+// Ready reports whether the doctor found the engine's collection prerequisites.
+func (d *Doctor) Ready() bool { return d != nil && d.Report["ready"] == true }
+
 // Fingerprint is the doctor report's fingerprint.
-func (d *Doctor) Fingerprint() string { return rec.FetchString(d.Report, "fingerprint") }
+func (d *Doctor) Fingerprint() string {
+	fp, _ := d.Report["fingerprint"].(string)
+	return fp
+}
 
 // FirstLine is ToolVersions.first_line: the first line the tool prints (stdout, then
 // stderr) for flag, nil if it fails, kept per binary hash and flag in the shared cache.
@@ -198,25 +219,20 @@ func FirstLine(path, flag string) *string {
 	var line *string
 	if text := out.String() + errOut.String(); text != "" {
 		first, _, _ := strings.Cut(text, "\n")
-		stripped := rec.Strip(first)
+		stripped := strip(first)
 		line = &stripped
 	}
-	record, _ := json.Marshal(map[string]any{"tool": filepath.Base(path), "flag": flag, "line": line})
+	record, err := json.Marshal(map[string]any{"tool": filepath.Base(path), "flag": flag, "line": line})
+	check(err)
 	writeAtomic(cached, record)
 	return line
 }
 
 func writeAtomic(path string, data []byte) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		rec.Fail("%v", err)
-	}
+	check(os.MkdirAll(filepath.Dir(path), 0o755))
 	temporary := fmt.Sprintf("%s.%d.%s", path, os.Getpid(), randomHex())
-	if err := os.WriteFile(temporary, data, 0o644); err != nil {
-		rec.Fail("%v", err)
-	}
-	if err := os.Rename(temporary, path); err != nil {
-		rec.Fail("%v", err)
-	}
+	check(os.WriteFile(temporary, data, 0o644))
+	check(os.Rename(temporary, path))
 }
 
 func randomHex() string {
@@ -225,14 +241,95 @@ func randomHex() string {
 	return hex.EncodeToString(buffer)
 }
 
-// HelperIdentity is TexEnvironment's identity of a recorded system helper: its path on PATH,
-// real path, SHA-256 and first version line.
-func HelperIdentity(name, flag string) rec.Map {
-	path := command.Executable(name)
+// HelperIdentity is TexEnvironment's identity of a recorded system helper: its path (found as
+// every program is, command.Locate: RELATEX_<NAME>, the configuration's "tools", PATH), real
+// path, SHA-256 and first version line.
+func HelperIdentity(name, flag string) map[string]any {
+	path := command.Resolve(name)
 	if path == "" {
-		rec.Fail("Missing recorded system helper: %s", name)
+		fail("Missing recorded system helper: %s", name)
 	}
 	return identity(path, flag)
+}
+
+// SandboxHelpers are the programs relatex runs inside the TeX sandbox that are not TeX Live's own
+// (decision 129, amendment 6): the page counter, the PDF rewriter and epstopdf's Ghostscript.
+var SandboxHelpers = []string{"pdfinfo", "qpdf", "ghostscript"}
+
+// SandboxGhostscript is the gs epstopdf is told to run (--gscmd): the one RELATEX_GHOSTSCRIPT or
+// the configuration names (chosen), else none, and epstopdf finds gs on the sandbox's own PATH as
+// before. A chosen path that names no program is "" with chosen true: the program is missing, never
+// replaced by another gs.
+func SandboxGhostscript() (path string, chosen bool) {
+	path, source := command.Locate("ghostscript")
+	if source == "PATH" || source == "" {
+		return "", false
+	}
+	return path, true
+}
+
+// helperPrograms are the resolved sandbox helpers, each as found and as its real path (a link
+// in ~/.local/bin may point into /opt).
+func helperPrograms() []string {
+	programs := []string{}
+	for _, name := range SandboxHelpers {
+		path := command.Resolve(name)
+		if name == "ghostscript" {
+			path, _ = SandboxGhostscript()
+		}
+		if path == "" {
+			continue
+		}
+		programs = append(programs, path)
+		if resolved, err := fspath.Real(path); err == nil && resolved != path {
+			programs = append(programs, resolved)
+		}
+	}
+	return programs
+}
+
+// InstallPrefix is the directory the sandbox mounts for a program outside its usual trees: the
+// directory holding its bin/ (and so its lib/ and share/), /opt/x for /opt/x/bin/qpdf, else the
+// program's own directory. A prefix that would be the file system's root, the home directory or
+// one above it narrows to the program's directory, and that to the program alone: the home
+// directory is never mounted whole.
+func InstallPrefix(program, home string) string {
+	directory := filepath.Dir(program)
+	if filepath.Base(directory) == "bin" && !tooWide(filepath.Dir(directory), home) {
+		return filepath.Dir(directory)
+	}
+	if !tooWide(directory, home) {
+		return directory
+	}
+	return program
+}
+
+// tooWide reports whether a directory is the root or holds the home directory.
+func tooWide(directory, home string) bool {
+	return filepath.Dir(directory) == directory || home != "" && fspath.Within(directory, home)
+}
+
+// mountsFor are the install prefixes of programs that no path in mounted already holds, each once,
+// in the order of programs.
+func mountsFor(programs, mounted []string, home string) []string {
+	result := []string{}
+	for _, program := range programs {
+		prefix := InstallPrefix(program, home)
+		covered := slices.Contains(result, prefix)
+		for _, path := range mounted {
+			covered = covered || fspath.Within(path, prefix)
+		}
+		if !covered {
+			result = append(result, prefix)
+		}
+	}
+	return result
+}
+
+// WrapHelper is Wrap for a sandbox helper (pdfinfo, qpdf, epstopdf and its Ghostscript): the
+// sandbox also shows, read-only, the helpers' install prefixes outside its usual trees.
+func (d *Doctor) WrapHelper(arguments []string, source, output string, environment map[string]string) []string {
+	return d.WrapWith(arguments, source, output, source, environment, d.HelperMounts())
 }
 
 // Wrap is TeXSandbox#wrap: the arguments inside bubblewrap, with only the public trees, the
@@ -250,30 +347,29 @@ func (d *Doctor) WrapIn(arguments []string, source, output, working string, envi
 	return d.WrapWith(arguments, source, output, working, environment, nil)
 }
 
-// sandboxTemporary is the TMPDIR a sandboxed program gets: the workspace's, else tmp beside
-// the run's TEXMFVAR.
-func sandboxTemporary(environment map[string]string) string {
+// sandboxTemporary uses the build's explicit TMPDIR, then a directory named after its output
+// in the workspace's _tmp, else tmp beside the run's TEXMFVAR. Builds
+// never share one: every sandbox has its own process ids, so two builds' mktexpk both name their
+// directory $TMPDIR/mt3.tmp, and the one whose mkdir lost removes the other's on exit (papers5/1289:
+// I can't write on file `bbm9.log').
+func sandboxTemporary(environment map[string]string, output string) string {
+	if temporary := environment["TMPDIR"]; temporary != "" {
+		return temporary
+	}
 	if command.Workspace != "" {
-		return filepath.Join(command.Workspace, "_tmp")
+		absolute, _ := filepath.Abs(output)
+		digest := sha256.Sum256([]byte(absolute))
+		return filepath.Join(command.Workspace, "_tmp", "build-"+hex.EncodeToString(digest[:6]))
 	}
 	variable, _ := filepath.Abs(environment["TEXMFVAR"])
 	return filepath.Join(filepath.Dir(variable), "tmp")
 }
 
 func contains(list []string, value string) bool {
-	for _, item := range list {
-		if item == value {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, value)
 }
 
-func mkdir(path string) {
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		rec.Fail("%v", err)
-	}
-}
+func mkdir(path string) { check(os.MkdirAll(path, 0o755)) }
 
 // names is FontCache::NAMES, the database inside a cache.
 var names = filepath.Join("luatex-cache", "generic", "names")
@@ -293,7 +389,7 @@ func SeedFontCache(cache string, doctor *Doctor) string {
 	if err := os.Rename(temporary, filepath.Join(cache, names)); err != nil {
 		_ = os.RemoveAll(temporary)
 		if !fspath.LostRace(err, filepath.Join(cache, names)) {
-			rec.Fail("%v", err)
+			fail("%v", err)
 		}
 	}
 	return cache
@@ -320,9 +416,7 @@ func copyTree(from, to string) {
 		}
 		return os.WriteFile(target, data, 0o644)
 	})
-	if err != nil {
-		rec.Fail("%v", err)
-	}
+	check(err)
 }
 
 func sharedFontCache(doctor *Doctor) string {
@@ -333,13 +427,9 @@ func sharedFontCache(doctor *Doctor) string {
 	}
 	mkdir(root)
 	lock, err := os.OpenFile(filepath.Join(root, "build.lock"), os.O_RDWR|os.O_CREATE, 0o644)
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	defer lock.Close()
-	if err := lockfile.Lock(lock); err != nil {
-		rec.Fail("%v", err)
-	}
+	check(err)
+	defer func() { _ = lock.Close() }()
+	check(lockfile.Lock(lock))
 	if !isDir(filepath.Join(directory, names)) {
 		buildFontCache(directory, doctor)
 	}
@@ -350,18 +440,14 @@ func buildFontCache(directory string, doctor *Doctor) {
 	staging := fmt.Sprintf("%s.%d.%s", directory, os.Getpid(), randomHex())
 	tool := command.Sibling(doctor.Engine, "luaotfload-tool")
 	if !command.IsExecutable(tool) {
-		rec.Fail("Missing matching luaotfload-tool: %s", tool)
+		fail("Missing matching luaotfload-tool: %s", tool)
 	}
 	mkdir(staging)
 	environment := map[string]string{"PATH": command.ToolPath(doctor.Engine), "TEXMFVAR": staging, "TEXMFCACHE": staging}
-	// Indexed inside the build sandbox, so the database lists exactly the fonts a build can
-	// open; personal fonts in the home directory stay out of it.
 	wrapped := doctor.Wrap([]string{tool, "--update"}, staging, staging, environment)
 	stage := command.Run(wrapped, staging, filepath.Join(staging, "update.log"), 600*time.Second, environment)
-	if !rec.Equal(stage["exit"], int64(0)) || !isDir(filepath.Join(staging, names)) {
-		rec.Fail("Font name database build failed; see %s/update.log", staging)
+	if !exitZero(stage["exit"]) || !isDir(filepath.Join(staging, names)) {
+		fail("Font name database build failed; see %s/update.log", staging)
 	}
-	if err := os.Rename(staging, directory); err != nil {
-		rec.Fail("%v", err)
-	}
+	check(os.Rename(staging, directory))
 }

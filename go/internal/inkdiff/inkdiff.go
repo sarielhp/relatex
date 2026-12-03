@@ -46,9 +46,9 @@ func FromImage(picture image.Image) Ink {
 func darkPixel(pixel color.Color) bool {
 	r, g, b, a := pixel.RGBA()
 	white := 0xffff - a
-	gray := color.GrayModel.Convert(color.RGBA64{R: uint16(r + white), G: uint16(g + white), B: uint16(b + white),
+	gray, ok := color.GrayModel.Convert(color.RGBA64{R: uint16(r + white), G: uint16(g + white), B: uint16(b + white),
 		A: 0xffff}).(color.Gray)
-	return gray.Y < darkThreshold
+	return ok && gray.Y < darkThreshold
 }
 
 // Crop is the ink's top-left width by height pixels.

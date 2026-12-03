@@ -2,6 +2,7 @@ package bibclean
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"unicode/utf8"
 )
@@ -31,6 +32,7 @@ type textPiece struct {
 	text   string
 	isCall bool
 	raw    bool
+	xspace bool // pending until the next token or command expansion in this group
 }
 
 type textCleaner struct {
@@ -67,7 +69,7 @@ func collapseBibWhitespace(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	inSpace := false
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if isASCIISpace(s[i]) {
 			if !inSpace && b.Len() > 0 {
 				b.WriteByte(' ')
@@ -93,6 +95,9 @@ func (c *textCleaner) cleanSequence(src string) []textPiece {
 	pos := 0
 	for pos < len(src) {
 		ch := src[pos]
+		if ch != '\\' || strings.HasPrefix(src[pos:], `\(`) {
+			pieces = resolveXspace(pieces, src[pos:])
+		}
 		switch {
 		case ch == '$':
 			flushBuf()
@@ -105,7 +110,10 @@ func (c *textCleaner) cleanSequence(src string) []textPiece {
 			pieces = append(pieces, c.consumeBraceGroup(src, &pos)...)
 		case ch == '\\':
 			flushBuf()
-			pieces = append(pieces, c.consumeCommand(src, &pos)...)
+			expansion := c.consumeCommand(src, &pos)
+			if len(expansion) != 0 {
+				pieces = append(resolveXspace(pieces, expansion[0].text), expansion...)
+			}
 		default:
 			c.consumePlainToken(src, &pos, &buf)
 		}
@@ -394,7 +402,7 @@ func (c *textCleaner) consumeSymbolCommand(src string, start int, pos *int) []te
 			Kind:   "unknown_command",
 			Name:   `\` + sym,
 			Field:  c.field,
-			Detail: fmt.Sprintf("unknown LaTeX command \\%s", sym),
+			Detail: "unknown LaTeX command \\" + sym,
 		})
 		return []textPiece{{text: src[start:*pos], raw: true}}
 	}
@@ -445,11 +453,14 @@ func (c *textCleaner) consumeAlphaCommand(src string, start int, cmd string, pos
 	if macro, ok := c.env.preamble[cmd]; ok {
 		return c.expandPreambleMacro(src, start, macro, pos)
 	}
+	if body := c.env.document[cmd]; body != "" && plainBody.MatchString(body) {
+		return c.expandDocumentText(src, body, pos)
+	}
 	c.reasons = append(c.reasons, Reason{
 		Kind:   "unknown_command",
 		Name:   `\` + cmd,
 		Field:  c.field,
-		Detail: fmt.Sprintf("unknown LaTeX command \\%s", cmd),
+		Detail: "unknown LaTeX command \\" + cmd,
 	})
 	return []textPiece{{text: src[start:*pos], raw: true}}
 }
@@ -485,7 +496,7 @@ func (c *textCleaner) consumeURLCommand(src string, start int, pos *int) []textP
 		c.reasons = append(c.reasons, Reason{Kind: "unknown_command", Name: `\url`, Field: c.field})
 		return []textPiece{{text: src[start:*pos], raw: true}}
 	}
-	sub := &textCleaner{env: c.env, field: c.field, verbatim: true, active: copyActive(c.active), math: c.math}
+	sub := &textCleaner{env: c.env, field: c.field, verbatim: true, active: maps.Clone(c.active), math: c.math}
 	urlText := sub.cleanVerbatim(arg)
 	if len(sub.reasons) > 0 {
 		c.reasons = append(c.reasons, sub.reasons...)
@@ -505,13 +516,13 @@ func (c *textCleaner) consumeHrefCommand(src string, start int, pos *int) []text
 		c.reasons = append(c.reasons, Reason{Kind: "unknown_command", Name: `\href`, Field: c.field})
 		return []textPiece{{text: src[start:*pos], raw: true}}
 	}
-	urlSub := &textCleaner{env: c.env, field: c.field, verbatim: true, active: copyActive(c.active), math: c.math}
+	urlSub := &textCleaner{env: c.env, field: c.field, verbatim: true, active: maps.Clone(c.active), math: c.math}
 	urlText := urlSub.cleanVerbatim(urlArg)
 	if len(urlSub.reasons) > 0 {
 		c.reasons = append(c.reasons, urlSub.reasons...)
 		return []textPiece{{text: src[start:*pos], raw: true}}
 	}
-	labelSub := &textCleaner{env: c.env, field: c.field, active: copyActive(c.active), math: c.math}
+	labelSub := &textCleaner{env: c.env, field: c.field, active: maps.Clone(c.active), math: c.math}
 	labelText := renderPieces(labelSub.cleanSequence(labelArg), false)
 	if len(labelSub.reasons) > 0 {
 		c.reasons = append(c.reasons, labelSub.reasons...)
@@ -546,7 +557,7 @@ func (c *textCleaner) readAccentBase(src string, pos *int) (string, bool) {
 		if inner == "" {
 			return "", false
 		}
-		sub := &textCleaner{env: c.env, field: c.field, active: copyActive(c.active), math: c.math}
+		sub := &textCleaner{env: c.env, field: c.field, active: maps.Clone(c.active), math: c.math}
 		cleaned := renderPieces(sub.cleanSequence(inner), false)
 		if len(sub.reasons) > 0 {
 			c.reasons = append(c.reasons, sub.reasons...)
@@ -588,7 +599,7 @@ func (c *textCleaner) expandPreambleMacro(src string, start int, macro preambleM
 			Kind:   "non_plain_macro",
 			Name:   name,
 			Field:  c.field,
-			Detail: fmt.Sprintf("recursive @preamble macro %s", name),
+			Detail: "recursive @preamble macro " + name,
 		})
 		return []textPiece{{text: src[start:*pos], raw: true}}
 	}
@@ -602,10 +613,13 @@ func (c *textCleaner) expandPreambleMacro(src string, start int, macro preambleM
 		})
 		return []textPiece{{text: src[start:*pos], raw: true}}
 	}
-	nextActive := copyActive(c.active)
+	nextActive := maps.Clone(c.active)
 	nextActive[macro.name] = true
 	sub := &textCleaner{env: c.env, field: c.field, verbatim: c.verbatim, active: nextActive, math: c.math}
 	pieces := expandPreambleSub(sub, body)
+	if macro.args == 0 && (c.verbatim || len(sub.reasons) > 0) {
+		consumeCommandTrailer(src, pos)
+	}
 	if len(sub.reasons) > 0 {
 		c.reasons = append(c.reasons, Reason{
 			Kind:   "non_plain_macro",
@@ -642,13 +656,6 @@ func summarizeReasons(macro string, reasons []Reason) string {
 		return fmt.Sprintf("@preamble macro %s is not plain text", macro)
 	}
 	return fmt.Sprintf("@preamble macro %s uses %s", macro, strings.Join(parts, ", "))
-}
-
-func consumeCommandTrailer(src string, pos *int) {
-	skipSpaces(src, pos)
-	if strings.HasPrefix(src[*pos:], "{}") {
-		*pos += 2
-	}
 }
 
 func (c *textCleaner) cleanVerbatim(src string) string {
@@ -786,12 +793,4 @@ func protectMarkupStart(text string) string {
 func typstStringLiteral(value string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`)
 	return `"` + replacer.Replace(value) + `"`
-}
-
-func copyActive(src map[string]bool) map[string]bool {
-	dst := make(map[string]bool, len(src)+1)
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
 }

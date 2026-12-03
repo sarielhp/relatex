@@ -7,12 +7,11 @@ import (
 	"io"
 	"math"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/figures"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
@@ -27,7 +26,7 @@ var urlReference = regexp.MustCompile(`url\(\s*(['"]?)#`)
 // name, attributes and children, blank text left out), every id prefixed and every local
 // reference with it; and the ids it holds.
 type pictureMarkup struct {
-	root    rec.Map
+	root    map[string]string
 	content []any
 	ids     []string
 }
@@ -35,8 +34,7 @@ type pictureMarkup struct {
 // readPictureMarkup reads an SVG file into its inline markup with ids prefixed by prefix.
 func readPictureMarkup(data []byte, prefix string) (pictureMarkup, error) {
 	decoder := xml.NewDecoder(bytes.NewReader(xmltree.AttributeWhitespace(xmltree.Characters(data))))
-	result := pictureMarkup{root: rec.Map{}}
-	stack, top := []rec.Map{}, rec.Map(nil)
+	reader := &pictureReader{prefix: prefix}
 	for {
 		token, err := decoder.RawToken()
 		if errors.Is(err, io.EOF) {
@@ -45,80 +43,92 @@ func readPictureMarkup(data []byte, prefix string) (pictureMarkup, error) {
 		if err != nil {
 			return pictureMarkup{}, err
 		}
-		switch typed := token.(type) {
-		case xml.StartElement:
-			if len(stack) == 0 && result.content != nil {
-				return pictureMarkup{}, errors.New("more than one root")
-			}
-			element := rec.Map{"tag": typed.Name.Local, "attributes": rec.Map{}, "children": []any{}}
-			for _, attribute := range typed.Attr {
-				name, value := spelled(attribute.Name), attribute.Value
-				if len(stack) == 0 {
-					if name != "width" && name != "height" {
-						result.root[name] = value
-					}
-					continue
-				}
-				value = withPrefix(name, value, prefix)
-				if name == "id" {
-					result.ids = append(result.ids, value)
-				}
-				rec.AsMap(element["attributes"])[name] = value
-			}
-			if len(stack) == 0 {
-				result.content = []any{}
-				top = element
-			} else {
-				appendChild(stack[len(stack)-1], element)
-			}
-			stack = append(stack, element)
-		case xml.EndElement:
-			if len(stack) == 0 {
-				return pictureMarkup{}, errors.New("unbalanced end tag")
-			}
-			stack = stack[:len(stack)-1]
-		case xml.CharData:
-			if len(stack) > 0 {
-				appendText(stack[len(stack)-1], string(typed))
-			}
+		if err := reader.token(token); err != nil {
+			return pictureMarkup{}, err
 		}
 	}
-	if len(stack) == 0 && top != nil {
-		result.content = top["children"].([]any)
-		return result, nil
+	if len(reader.stack) == 0 && reader.top != nil {
+		reader.result.content = pictureChildren(reader.top.Children)
+		return reader.result, nil
 	}
 	return pictureMarkup{}, errors.New("no SVG root")
 }
 
-// appendText adds text to an element, joined to the text before it as a page's parser joins it.
-func appendText(element rec.Map, text string) {
-	children := element["children"].([]any)
-	if count := len(children); count > 0 {
-		if previous, ok := children[count-1].(string); ok {
-			children[count-1] = previous + text
-			element["children"] = children
-			return
+// pictureReader is the state of one SVG file's walk: its markup so far, the open elements, and the
+// root element.
+type pictureReader struct {
+	prefix string
+	result pictureMarkup
+	stack  []*xmltree.Node
+	top    *xmltree.Node
+}
+
+func (r *pictureReader) token(token xml.Token) error {
+	switch typed := token.(type) {
+	case xml.StartElement:
+		return r.start(typed)
+	case xml.EndElement:
+		if len(r.stack) == 0 {
+			return errors.New("unbalanced end tag")
+		}
+		r.stack = r.stack[:len(r.stack)-1]
+	case xml.CharData:
+		if len(r.stack) > 0 {
+			appendText(r.stack[len(r.stack)-1], string(typed))
 		}
 	}
-	element["children"] = append(children, text)
+	return nil
 }
 
-func appendChild(parent, element rec.Map) {
-	parent["children"] = append(parent["children"].([]any), element)
+// start opens an element: the root keeps its attributes but its size, every other element takes the
+// prefixed values of its id and local references.
+func (r *pictureReader) start(start xml.StartElement) error {
+	if len(r.stack) == 0 && r.top != nil {
+		return errors.New("more than one root")
+	}
+	element := &xmltree.Node{Name: start.Name.Local, Attrs: map[string]string{}}
+	for _, attribute := range start.Attr {
+		name, value := spelled(attribute.Name), attribute.Value
+		if len(r.stack) == 0 {
+			if name != "width" && name != "height" {
+				element.Attrs[name] = value
+			}
+			continue
+		}
+		value = withPrefix(name, value, r.prefix)
+		if name == "id" {
+			r.result.ids = append(r.result.ids, value)
+		}
+		element.Attrs[name] = value
+	}
+	if len(r.stack) == 0 {
+		r.result.root = element.Attrs
+		r.top = element
+	} else {
+		parent := r.stack[len(r.stack)-1]
+		parent.Children = append(parent.Children, element)
+	}
+	r.stack = append(r.stack, element)
+	return nil
 }
 
-// withoutBlankText drops the blank text the inventory leaves out, at every level.
-func withoutBlankText(children []any) []any {
+// appendText adds text to an element, joined to the text before it as a page's parser joins it.
+func appendText(element *xmltree.Node, text string) {
+	if n := len(element.Children); n > 0 && element.Children[n-1].Name == "" {
+		element.Children[n-1].Text += text
+		return
+	}
+	element.Children = append(element.Children, &xmltree.Node{Text: text})
+}
+
+// pictureChildren projects the SVG tree into the browser inventory's element and text records.
+func pictureChildren(children []*xmltree.Node) []any {
 	kept := []any{}
 	for _, child := range children {
-		switch typed := child.(type) {
-		case string:
-			if strings.TrimSpace(typed) != "" {
-				kept = append(kept, typed)
-			}
-		case rec.Map:
-			typed["children"] = withoutBlankText(typed["children"].([]any))
-			kept = append(kept, typed)
+		if child.Name != "" {
+			kept = append(kept, map[string]any{"tag": child.Name, "attributes": canonjson.StringMap(child.Attrs), "children": pictureChildren(child.Children)})
+		} else if strings.TrimSpace(child.Text) != "" {
+			kept = append(kept, child.Text)
 		}
 	}
 	return kept
@@ -145,45 +155,24 @@ func withPrefix(name, value, prefix string) string {
 // validateInlinePicture checks a figure shown as inline SVG (decision 146) against the bytes the
 // document displays for it: the file's root attributes and its whole markup, ids prefixed by the
 // figure's id, at the file's intrinsic size. It returns the ids the markup holds.
-func validateInlinePicture(image, span, document rec.Map) []string {
-	data, _ := figures.Displayed(document, span)
-	markup, err := readPictureMarkup(data, rec.ToS(span["id"])+"-")
+func validateInlinePicture(image imageObservation, span imageSpan, document paperView) pictureMarkup {
+	data, _ := figures.Displayed(document.record, span.record)
+	markup, err := readPictureMarkup(data, toS(span.id.raw)+"-")
 	if err != nil {
-		rec.Fail("Inline figure file is not SVG: %v", err)
+		fail("Inline figure file is not SVG: %v", err)
 	}
-	root := rec.FetchMap(image, "root")
+	root := asMap(image.root.required())
 	for name, value := range markup.root {
-		if !rec.Equal(root[name], value) {
-			rec.Fail("Browser changed inline figure root %s", name)
+		if !equalValues(root[name], value) {
+			fail("Browser changed inline figure root %s", name)
 		}
 	}
-	if !rec.Equal(rec.Fetch(image, "content"), withoutBlankText(markup.content)) {
-		rec.Fail("Browser changed inline figure markup")
+	expectEqual(image.content.required(), markup.content, "Browser changed inline figure markup")
+	box := strings.Fields(strings.ReplaceAll(toS(markup.root["viewBox"]), ",", " "))
+	rejectIf(len(box) != 4, "Inline figure has no viewBox")
+	for index, dimension := range []field{span.width, span.height} {
+		points, parseErr := strconv.ParseFloat(box[2+index], 64)
+		rejectIf(parseErr != nil || !(points > 0) || math.Abs(points*96/72-pixels(dimension.required())) >= 1.0, "Browser changed SVG intrinsic dimensions")
 	}
-	box := strings.Fields(strings.ReplaceAll(rec.ToS(markup.root["viewBox"]), ",", " "))
-	if len(box) != 4 {
-		rec.Fail("Inline figure has no viewBox")
-	}
-	for index, dimension := range []string{"width", "height"} {
-		points, err := strconv.ParseFloat(box[2+index], 64)
-		if err != nil || !(points > 0) || math.Abs(points*96/72-pixels(rec.Fetch(span, dimension+"_sp"))) >= 1.0 {
-			rec.Fail("Browser changed SVG intrinsic dimensions")
-		}
-	}
-	return markup.ids
-}
-
-// rootAttributeNames are the attribute names of the file's root the page keeps on the inline svg.
-func rootAttributeNames(span, document rec.Map) []string {
-	data, _ := figures.Displayed(document, span)
-	markup, err := readPictureMarkup(data, "")
-	if err != nil {
-		rec.Fail("Inline figure file is not SVG: %v", err)
-	}
-	names := make([]string, 0, len(markup.root))
-	for name := range markup.root {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
+	return markup
 }

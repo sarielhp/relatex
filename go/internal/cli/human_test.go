@@ -9,7 +9,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/engine"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func sampleResult(t *testing.T, status string, errors, warnings int) ojson.Object {
@@ -23,7 +22,7 @@ func sampleResult(t *testing.T, status string, errors, warnings int) ojson.Objec
 		t.Fatal(err)
 	}
 	var lines []any
-	for index := 0; index < errors; index++ {
+	for index := range errors {
 		lines = append(lines, fmt.Sprintf("paper: error[code.%d]: problem %d", index, index))
 	}
 	lines = append(lines, "paper: warning[language.undeclared]: no language")
@@ -38,7 +37,7 @@ func sampleResult(t *testing.T, status string, errors, warnings int) ojson.Objec
 func TestHumanSummaryNamesTheRequestedPlaceTheCountsAndTheReport(t *testing.T) {
 	result := sampleResult(t, "diagnostic", 0, 1)
 	text := humanSummary(result, false)
-	for _, want := range []string{"Conversion succeeded: ", rec.ToS(result.Get("output")), "0 errors, 1 warning", "report ", "run.json"} {
+	for _, want := range []string{"Conversion succeeded: ", ojson.ToS(result.Get("output")), "0 errors, 1 warning", "report ", "run.json"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("summary %q lacks %q", text, want)
 		}

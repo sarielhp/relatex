@@ -96,7 +96,7 @@ func readSubtable(table []byte) map[int]int {
 		if len(table) < 10+2*count {
 			return nil
 		}
-		for i := 0; i < count; i++ {
+		for i := range count {
 			if glyph := int(binary.BigEndian.Uint16(table[10+2*i:])); glyph != 0 {
 				codes[first+i] = glyph
 			}
@@ -121,7 +121,7 @@ func readFormat4(table []byte, codes map[int]int) map[int]int {
 		return nil
 	}
 	u16 := func(at int) int { return int(binary.BigEndian.Uint16(table[at:])) }
-	for s := 0; s < segments; s++ {
+	for s := range segments {
 		start, end, delta, offset := u16(starts+2*s), u16(ends+2*s), u16(deltas+2*s), u16(ranges+2*s)
 		for code := start; code <= end && code < 0xFFFF; code++ {
 			glyph := (code + delta) & 0xFFFF

@@ -8,8 +8,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Every code the product adds by literal (diagnostics.Add("figure.icon_named", ...)) is registered in
@@ -24,7 +22,7 @@ func TestEveryAddedCodeIsRegistered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	codes := rec.FetchMap(profile, "codes")
+	codes := profile["codes"].(map[string]any)
 	added := regexp.MustCompile(`\.Add\("([a-z][a-z0-9_]*\.[a-z0-9_.]+)"`)
 	missing := map[string]string{}
 	walkErr := filepath.WalkDir(filepath.Join(root, "go"), func(path string, entry fs.DirEntry, err error) error {

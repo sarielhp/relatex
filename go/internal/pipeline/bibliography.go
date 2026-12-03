@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,10 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sarielhp/relatex/internal/bibclean"
 	"github.com/sarielhp/relatex/internal/bibstyle"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/typstsource"
 )
 
@@ -38,7 +39,7 @@ func (c *conversion) typstBibliography() *typstsource.Bibliography {
 	}
 	output := filepath.Dir(c.pdf)
 	job := strings.TrimSuffix(filepath.Base(c.pdf), ".pdf")
-	main := filepath.Dir(filepath.FromSlash(rec.AsString(c.archive.Manifest["main"])))
+	main := filepath.Dir(filepath.FromSlash(asString(c.archive.Manifest["main"])))
 	sources := filepath.Join(c.probe, "input", "files")
 	document := filepath.Join(sources, main)
 	request := bibstyle.ReadRequest(output, job, filepath.Join(c.probe, "external", "working", main), document)
@@ -51,6 +52,7 @@ func (c *conversion) typstBibliography() *typstsource.Bibliography {
 		bibliography.Path = homeWritten(path)
 		if found {
 			bibliography.Style = &style
+			bibliography.Document = bibclean.ReadDocumentMacros(filepath.Join(output, job+".fls"), sources, main)
 		}
 		bibliography.Databases, bibliography.Missing = resolveDatabases(request.Databases, kpsewhich, document, sources)
 	}
@@ -132,8 +134,16 @@ func (c *conversion) bibliographyInputs() any {
 	if b.Style != nil {
 		style = ojson.Object{{"name", b.Style.Name}, {"origin", b.Style.Origin}, {"sha256", b.Style.SHA256}}
 	}
-	return ojson.Object{{"processor", b.Processor}, {"names", stringList(b.Names)}, {"style", style},
+	inputs := ojson.Object{{"processor", b.Processor}, {"names", stringList(b.Names)}, {"style", style},
 		{"databases", databases}, {"missing", stringList(b.Missing)}, {"typst", c.helper("typst")}}
+	if len(b.Document) == 0 {
+		return inputs
+	}
+	macros := ojson.Object{}
+	for _, name := range slices.Sorted(maps.Keys(b.Document)) {
+		macros = append(macros, ojson.Pair{name, b.Document[name]})
+	}
+	return inputs.Set("macros", macros)
 }
 
 // bibliographyDiagnostic: a style that did not match is a warning naming the style file and the entries
@@ -142,17 +152,17 @@ func (c *conversion) bibliographyDiagnostic(results ojson.Object) {
 	if c.diagnostics == nil || !results.Has("typst-source") {
 		return
 	}
-	record, _ := ojson.Plain(asObject(results.Get("typst-source")).Get("bibliography")).(rec.Map)
-	if record == nil || record["status"] != "literal" || rec.AsString(record["processor"]) == "" {
+	record, _ := ojson.Plain(asObject(results.Get("typst-source")).Get("bibliography")).(map[string]any)
+	if record == nil || record["status"] != "literal" || asString(record["processor"]) == "" {
 		return
 	}
-	style, _ := record["style"].(rec.Map)
+	style, _ := record["style"].(map[string]any)
 	if style == nil {
-		c.diagnostics.Add(bibliographyUnstyled, "Typst bibliography written as literal entries: "+rec.AsString(record["reason"]), nil)
+		c.diagnostics.Add(bibliographyUnstyled, "Typst bibliography written as literal entries: "+asString(record["reason"]), nil)
 		return
 	}
 	message := fmt.Sprintf("Typst style %s (%s) not used, literal entries written instead: %s",
-		rec.AsString(style["name"])+".typ", rec.AsString(style["path"]), rec.AsString(record["reason"]))
+		asString(style["name"])+".typ", asString(style["path"]), asString(record["reason"]))
 	if differing := differingKeys(record["differing"]); differing != "" {
 		message += "; differing entries: " + differing
 	}
@@ -163,8 +173,8 @@ func differingKeys(value any) string {
 	keys := []string{}
 	items, _ := value.([]any)
 	for _, item := range items {
-		entry := rec.AsMap(item)
-		keys = append(keys, rec.AsString(entry["key"])+" ("+rec.AsString(entry["field"])+")")
+		entry := asMap(item)
+		keys = append(keys, asString(entry["key"])+" ("+asString(entry["field"])+")")
 	}
 	return strings.Join(keys, ", ")
 }

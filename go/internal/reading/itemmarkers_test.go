@@ -1,26 +1,22 @@
 package reading
 
-import (
-	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
-)
+import "testing"
 
 // Decision 127: a rule marked as a drawn item marker opens its item's block as the block's
 // item_marker, not as a rule span, and the item's first words lose the space after it.
 func TestItemMarkerOpensItsBlock(t *testing.T) {
-	block := rec.Map{"content": []any{}}
-	item := rec.Map{"type": "unsupported", "item_marker": "square"}
+	block := &Block{}
+	item := &FlowItem{Type: "unsupported", ItemMarker: "square", HasItemMarker: true}
 	if !itemMarkerTaken(block, item, []any{int64(300), int64(300), int64(0), "#3333b3"}) {
 		t.Fatal("marked rule not taken")
 	}
-	marker := rec.AsMap(block["item_marker"])
-	if marker["shape"] != "square" || marker["color"] != "#3333b3" {
-		t.Fatalf("marker = %v", marker)
+	marker := block.ItemMarker
+	if marker == nil || marker.Shape != "square" || marker.Color != "#3333b3" {
+		t.Fatalf("marker = %+v", marker)
 	}
-	words := dropMarkerSpace(block, rec.Map{"type": "text", "text": "One", "space": " "})
-	if words["space"] != "" {
-		t.Fatalf("space kept: %v", words)
+	words := dropMarkerSpace(block, &FlowItem{Type: "text", Text: "One", HasText: true, Space: " ", HasSpace: true})
+	if words.Space != "" {
+		t.Fatalf("space kept: %+v", words)
 	}
 	if itemMarkerTaken(block, item, []any{int64(300), int64(300), int64(0)}) {
 		t.Fatal("a second marked rule in one block is no marker")
@@ -28,16 +24,16 @@ func TestItemMarkerOpensItsBlock(t *testing.T) {
 }
 
 func TestUnmarkedOrLateRulesStayRules(t *testing.T) {
-	if itemMarkerTaken(rec.Map{"content": []any{}}, rec.Map{"type": "unsupported"}, []any{int64(1), int64(1), int64(0)}) {
+	if itemMarkerTaken(&Block{}, &FlowItem{Type: "unsupported"}, []any{int64(1), int64(1), int64(0)}) {
 		t.Fatal("unmarked rule taken")
 	}
-	begun := rec.Map{"content": []any{rec.Map{"type": "text", "text": "x"}}}
-	if itemMarkerTaken(begun, rec.Map{"item_marker": "disc"}, []any{int64(1), int64(1), int64(0)}) {
+	begun := &Block{Content: []*Span{{Type: "text", Text: "x", HasText: true}}}
+	if itemMarkerTaken(begun, &FlowItem{ItemMarker: "disc", HasItemMarker: true}, []any{int64(1), int64(1), int64(0)}) {
 		t.Fatal("a marked rule after text opens no item")
 	}
-	plain := rec.Map{"content": []any{}}
-	words := rec.Map{"type": "text", "text": "x", "space": " "}
-	if dropMarkerSpace(plain, words)["space"] != " " {
+	plain := &Block{}
+	words := &FlowItem{Type: "text", Text: "x", HasText: true, Space: " ", HasSpace: true}
+	if dropMarkerSpace(plain, words).Space != " " {
 		t.Fatal("space dropped without a marker")
 	}
 }

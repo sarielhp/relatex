@@ -14,16 +14,13 @@ import (
 // run is Run with its streams captured: the status, stdout and stderr.
 func run(t *testing.T, arguments ...string) (int, string, string) {
 	t.Helper()
-	if Root == "" {
-		Root, _ = filepath.Abs("../../..")
-	}
 	stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer stderr.Close()
+	defer func() { _ = stderr.Close() }()
 	var stdout bytes.Buffer
-	status := Run(arguments, &stdout, stderr)
+	status := Run(repositoryRoot(t), arguments, &stdout, stderr)
 	messages, err := os.ReadFile(stderr.Name())
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +29,7 @@ func run(t *testing.T, arguments ...string) (int, string, string) {
 }
 
 // commandWords are the words that name every command a user can run, subcommands included.
-func commandWords() [][]string {
+func commandWords(root string) [][]string {
 	var all [][]string
 	var walk func(prefix []string, specs []commandSpec)
 	walk = func(prefix []string, specs []commandSpec) {
@@ -42,12 +39,12 @@ func commandWords() [][]string {
 			walk(words, spec.subcommands)
 		}
 	}
-	walk(nil, newSession(io.Discard, io.Discard).specs())
+	walk(nil, newSession(root, io.Discard, io.Discard).specs())
 	return all
 }
 
 func TestEveryCommandHasAHelp(t *testing.T) {
-	for _, words := range commandWords() {
+	for _, words := range commandWords(repositoryRoot(t)) {
 		for _, flag := range []string{"--help", "-h"} {
 			status, stdout, stderr := run(t, append(append([]string{}, words...), flag)...)
 			if status != 0 || !strings.HasPrefix(stdout, "Usage:") || !strings.Contains(stdout, "relatex "+words[0]) || stderr != "" {
@@ -64,18 +61,18 @@ func TestEveryCommandHasAHelp(t *testing.T) {
 // but for the width of one-line descriptions.
 // TestEveryExampleIsValid: each example names a command and options that exist.
 func TestEveryExampleIsValid(t *testing.T) {
-	if err := newSession(io.Discard, io.Discard).app().ValidateAllExamples(); err != nil {
+	if err := newSession(repositoryRoot(t), io.Discard, io.Discard).app().ValidateAllExamples(); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestCommandTreeIsAudited(t *testing.T) {
-	err := clihelp.Audit(newSession(io.Discard, io.Discard).app())
+	err := clihelp.Audit(newSession(repositoryRoot(t), io.Discard, io.Discard).app())
 	if err == nil {
 		return
 	}
 	// The one-row rule for descriptions is clihelp's ideal; relatex's option texts are longer and wrap.
-	for _, finding := range strings.Split(err.Error(), "\n") {
+	for finding := range strings.SplitSeq(err.Error(), "\n") {
 		if strings.Contains(finding, "layout problems:") || strings.Contains(finding, "columns, ") {
 			continue
 		}
@@ -87,7 +84,7 @@ func TestCommandTreeIsAudited(t *testing.T) {
 // every one of its options, and the archived acceptance suite's options are not shown.
 func TestHelpListsEveryCommandAndOption(t *testing.T) {
 	_, root, _ := run(t, "--help")
-	for _, spec := range newSession(io.Discard, io.Discard).specs() {
+	for _, spec := range newSession(repositoryRoot(t), io.Discard, io.Discard).specs() {
 		if !strings.Contains(root, "\n  "+spec.name+" ") {
 			t.Errorf("the help does not list the command %s", spec.name)
 		}
@@ -106,6 +103,21 @@ func TestHelpListsEveryCommandAndOption(t *testing.T) {
 	}
 }
 
+// TestHelpStatesTheConvertDefaults: the top-level help names the formats written by default, where
+// they go (the current directory, each in its own entry) and where the full product stays, never the
+// stale "output/" directory.
+func TestHelpStatesTheConvertDefaults(t *testing.T) {
+	_, root, _ := run(t, "--help")
+	for _, want := range []string{"Markdown and HTML", "markdown/", "html/", "current directory", "project cache"} {
+		if !strings.Contains(root, want) {
+			t.Errorf("the help's convert defaults lack %q", want)
+		}
+	}
+	if strings.Contains(root, "output/ holding only the formats asked for") {
+		t.Error("the help states the stale output/ default")
+	}
+}
+
 // longOptionNames are the long names the options declare that the help shows (not the hidden ones).
 func longOptionNames(options []clihelp.Option) []string {
 	var names []string
@@ -113,7 +125,7 @@ func longOptionNames(options []clihelp.Option) []string {
 		if option.Hidden {
 			continue
 		}
-		for _, field := range strings.Fields(strings.ReplaceAll(option.Flags, ",", " ")) {
+		for field := range strings.FieldsSeq(strings.ReplaceAll(option.Flags, ",", " ")) {
 			if strings.HasPrefix(field, "--") {
 				names = append(names, field)
 			}
@@ -125,7 +137,7 @@ func longOptionNames(options []clihelp.Option) []string {
 // TestVersionIsTheProgramAndItsVersion: --version names the program and the VERSION file's text.
 func TestVersionIsTheProgramAndItsVersion(t *testing.T) {
 	status, stdout, _ := run(t, "--version")
-	if status != 0 || stdout != "relatex "+version()+"\n" {
+	if status != 0 || stdout != "relatex "+version(repositoryRoot(t))+"\n" {
 		t.Errorf("--version: status %d, stdout %q", status, stdout)
 	}
 }

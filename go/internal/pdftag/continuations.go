@@ -24,6 +24,7 @@ func (t *tagger) completeContinuations(page *prepared) {
 		return
 	}
 	painted := t.painted[page.number]
+	last := map[string]int{}
 	for _, entry := range page.items {
 		if entry.kind != kindShow || entry.font == "" || entry.actual.sequence != 0 {
 			continue
@@ -33,6 +34,7 @@ func (t *tagger) completeContinuations(page *prepared) {
 		for _, shown := range entry.elements {
 			for _, code := range shown.codes {
 				t.completeGlyph(painted, page.mapper.mapping, ordinal, code, values)
+				completeMerged(painted, page.mapper.mapping, ordinal, entry.font+"\x00"+string(code), last)
 				ordinal++
 			}
 		}
@@ -63,7 +65,7 @@ func (t *tagger) toUnicode(font string) map[int]string {
 		t.unicodes = map[string]map[int]string{}
 	}
 	t.unicodes[font] = nil
-	reference, _ := t.file.dict(font)["/ToUnicode"].(string)
+	reference := t.file.refDict(font).text("/ToUnicode")
 	if reference == "" {
 		return nil
 	}
@@ -96,4 +98,24 @@ func utf16Text(digits string) (string, bool) {
 		units[index] = uint16(raw[2*index])<<8 | uint16(raw[2*index+1])
 	}
 	return string(utf16.Decode(units)), true
+}
+
+// completeMerged gives a glyph the layout has no text for the text of the last glyph shown with
+// the same code of the same font (key): MuPDF's structured text keeps one character for a glyph
+// painted again a fraction of its size from one it has (fake bold, svgoutline/merge.go: a PiCTeX
+// dotted line paints a dot every 0.2 pt, so most dots have no layout glyph), and a reader of the
+// tagged PDF reads the font's character for each. last holds each key's last glyph with a text.
+func completeMerged(painted []paintedGlyph, mapping []int, ordinal int, key string, last map[string]int) {
+	if ordinal >= len(mapping) || mapping[ordinal] < 0 || mapping[ordinal] >= len(painted) {
+		return
+	}
+	index := mapping[ordinal]
+	glyph := &painted[index]
+	if glyph.unknown && glyph.text == "" {
+		if before, seen := last[key]; seen {
+			glyph.text = painted[before].text
+		}
+		return
+	}
+	last[key] = index
 }

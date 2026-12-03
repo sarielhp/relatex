@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,7 +14,6 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
@@ -43,147 +41,119 @@ type Derivatives struct {
 	data  []byte
 	mime  string
 	png   *mediamodel.PNG
-	asset rec.Map
+	asset map[string]any
 	pages map[[2]any][]byte
 }
 
 // NewDerivatives is MediaDerivatives.new(bytes, expected).
-func NewDerivatives(data []byte, expected rec.Map) *Derivatives {
-	if !rec.Equal(int64(len(data)), rec.Fetch(expected, "bytes")) || hexDigest(data) != rec.Fetch(expected, "sha256") {
-		rec.Fail("Media source bytes differ from collected identity")
-	}
-	d := &Derivatives{data: data, mime: rec.FetchString(expected, "mime_type"), pages: map[[2]any][]byte{}}
+func NewDerivatives(data []byte, expected map[string]any) *Derivatives {
+	mime, sha := checkExpectedMedia(data, expected)
+	d := &Derivatives{data: data, mime: mime, pages: map[[2]any][]byte{}}
 	if d.mime == "image/png" {
 		d.png = mediamodel.PNGFromBytes(data, expected)
 	}
-	d.asset = rec.Map{"schema_version": mediamodel.MediaVersion, "sha256": rec.Fetch(expected, "sha256"), "metadata": d.metadata(),
-		"placements": rec.Map{}, "representations": rec.Map{"original": mediamodel.Encoded(data, d.mime)}}
+	d.asset = newAssetRecord(sha, d.metadata(), data, d.mime)
 	return d
 }
 
 // Add is MediaDerivatives#add: the asset with one more placement and its display SVG.
-func (d *Derivatives) Add(placement rec.Map) rec.Map {
-	mediamodel.ValidatePlacement(placement)
-	id := rec.FetchString(placement, "id")
-	placements := rec.FetchMap(d.asset, "placements")
-	if _, ok := placements[id]; ok {
+func (d *Derivatives) Add(placement map[string]any) map[string]any {
+	dp := decodePlacement(placement)
+	if assetHasPlacement(d.asset, dp.id) {
 		return d.asset
 	}
-	placements[id] = placement
-	representation := mediamodel.Encoded(d.svg(placement), "image/svg+xml")
-	representation["placement"] = id
-	rec.FetchMap(d.asset, "representations")["display:"+id] = representation
+	assetAddDisplay(d.asset, dp.id, dp.raw, d.svg(dp))
 	return d.asset
 }
 
-func (d *Derivatives) metadata() rec.Map {
+func (d *Derivatives) metadata() map[string]any {
 	switch d.mime {
 	case "image/png":
-		return rec.Map{"pixel_width": d.png.Metadata["pixel_width"], "pixel_height": d.png.Metadata["pixel_height"],
-			"trailing_bytes": d.png.Metadata["trailing_bytes"]}
+		return pngMetadataMap(d.png)
 	case "image/jpeg":
 		width, height := d.jpegDimensions()
 		if width <= 0 || height <= 0 || width*height > mediamodel.PixelLimit {
-			rec.Fail("JPEG source exceeds pixel limit")
+			fail("JPEG source exceeds pixel limit")
 		}
-		return rec.Map{"pixel_width": width, "pixel_height": height}
+		return jpegMetadataMap(width, height)
 	case "application/pdf":
 		if !bytes.HasPrefix(d.data, []byte("%PDF-")) {
-			rec.Fail("Expected a PDF media source")
+			fail("Expected a PDF media source")
 		}
-		return rec.Map{}
+		return emptyMetadataMap()
 	}
-	rec.Fail("Unsupported collected media type")
+	fail("Unsupported collected media type")
 	return nil
 }
 
 func (d *Derivatives) jpegDimensions() (int64, int64) {
 	data := d.data
 	if !bytes.HasPrefix(data, []byte{0xff, 0xd8}) {
-		rec.Fail("Expected a JPEG source")
+		fail("Expected a JPEG source")
 	}
 	position := 2
 	for position < len(data) {
-		if data[position] != 0xff {
-			rec.Fail("Invalid JPEG marker boundary")
-		}
-		for position < len(data) && data[position] == 0xff {
-			position++
-		}
-		if position >= len(data) {
-			rec.Fail("Invalid JPEG segment length")
-		}
-		marker := data[position]
-		position++
-		if marker == 0x01 || (marker >= 0xd0 && marker <= 0xd8) {
-			continue
-		}
-		if marker == 0xda || marker == 0xd9 {
+		marker, payload, stop := jpegNextMarker(data, position)
+		if stop {
 			break
 		}
-		if position+2 > len(data) {
-			rec.Fail("Invalid JPEG segment length")
+		if marker == 0x01 || (marker >= 0xd0 && marker <= 0xd8) {
+			position = payload
+			continue
 		}
-		length := int(binary.BigEndian.Uint16(data[position:]))
-		if length < 2 || position+length > len(data) {
-			rec.Fail("Invalid JPEG segment length")
+		if payload+2 > len(data) {
+			fail("Invalid JPEG segment length")
+		}
+		length := int(binary.BigEndian.Uint16(data[payload:]))
+		if length < 2 || payload+length > len(data) {
+			fail("Invalid JPEG segment length")
 		}
 		if bytes.IndexByte(jpegFrames, marker) >= 0 && length >= 8 {
-			height := int64(binary.BigEndian.Uint16(data[position+3:]))
-			width := int64(binary.BigEndian.Uint16(data[position+5:]))
+			height := int64(binary.BigEndian.Uint16(data[payload+3:]))
+			width := int64(binary.BigEndian.Uint16(data[payload+5:]))
 			return width, height
 		}
-		position += length
+		position = payload + length
 	}
-	rec.Fail("No supported JPEG frame dimensions")
+	fail("No supported JPEG frame dimensions")
 	return 0, 0
 }
 
-// formatG is DecimalFormat.g(number, 12).
-func formatG(value any) string {
-	number, ok := rec.Number(value)
-	if !ok {
-		rec.Fail("can't convert %T into Float", value)
+// jpegNextMarker reads the marker at position; payload is where its length field starts, and stop
+// reports the start of the scan data or the image's end.
+func jpegNextMarker(data []byte, position int) (marker byte, payload int, stop bool) {
+	if data[position] != 0xff {
+		fail("Invalid JPEG marker boundary")
 	}
-	return rec.FormatG(number, 12)
+	for position < len(data) && data[position] == 0xff {
+		position++
+	}
+	if position >= len(data) {
+		fail("Invalid JPEG segment length")
+	}
+	marker = data[position]
+	return marker, position + 1, marker == 0xda || marker == 0xd9
 }
 
-func subtract(left, right any) any {
-	a, isInt := left.(int64)
-	b, isOtherInt := right.(int64)
-	if isInt && isOtherInt {
-		return a - b
-	}
-	x, _ := rec.Number(left)
-	y, _ := rec.Number(right)
-	return x - y
-}
-
-func (d *Derivatives) svg(placement rec.Map) []byte {
-	box := rec.FetchList(placement, "source_box_bp")
-	width := subtract(box[2], box[0])
-	height := subtract(box[3], box[1])
+func (d *Derivatives) svg(placement decodedPlacement) []byte {
+	width := placement.sourceBoxBP[2].sub(placement.sourceBoxBP[0])
+	height := placement.sourceBoxBP[3].sub(placement.sourceBoxBP[1])
 	var content string
 	if d.mime == "application/pdf" {
 		content = d.pdfContent(placement, width, height)
 	} else {
 		content = d.raster(width, height)
 	}
-	matrix := []string{}
-	for _, number := range rec.FetchList(placement, "matrix") {
-		matrix = append(matrix, formatG(number))
+	matrix := make([]string, 6)
+	for index, number := range placement.matrix {
+		matrix[index] = formatFloatG(number)
 	}
-	canvas := []string{}
-	for _, key := range []string{"width_sp", "height_sp"} {
-		value, _ := rec.Number(rec.Fetch(placement, key))
-		canvas = append(canvas, rubyString(geometry.SPToBP(value)))
-	}
+	canvas := []string{rubyFloat(geometry.SPToBP(placement.widthSP)), rubyFloat(geometry.SPToBP(placement.heightSP))}
 	clip := ""
-	if rec.Fetch(placement, "clip") == true {
-		viewport := rec.FetchList(placement, "viewport_bp")
-		left, top, right, bottom := viewport[0], viewport[1], viewport[2], viewport[3]
-		clip = "<defs><clipPath id=\"viewport\"><rect x=\"" + rubyString(left) + "\" y=\"" + rubyString(top) + "\" " +
-			"width=\"" + rubyString(subtract(right, left)) + "\" height=\"" + rubyString(subtract(bottom, top)) + "\"/></clipPath></defs>"
+	if placement.clip {
+		vp := placement.viewportBP
+		clip = "<defs><clipPath id=\"viewport\"><rect x=\"" + vp[0].String() + "\" y=\"" + vp[1].String() + "\" " +
+			"width=\"" + vp[2].sub(vp[0]).String() + "\" height=\"" + vp[3].sub(vp[1]).String() + "\"/></clipPath></defs>"
 		content = "<g clip-path=\"url(#viewport)\">" + content + "</g>"
 	}
 	svg := "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" " +
@@ -194,7 +164,7 @@ func (d *Derivatives) svg(placement rec.Map) []byte {
 
 // pdfContent is vector when it is a reasonable size, a raster otherwise (also when the
 // vector form is beyond the extraction limit).
-func (d *Derivatives) pdfContent(placement rec.Map, width, height any) (content string) {
+func (d *Derivatives) pdfContent(placement decodedPlacement, width, height svgNumber) (content string) {
 	defer d.rasterWhenOversized(placement, width, height, &content)
 	content = d.pdfPage(placement, width, height)
 	if len(content) > svgLimit {
@@ -203,35 +173,31 @@ func (d *Derivatives) pdfContent(placement rec.Map, width, height any) (content 
 	return content
 }
 
-func (d *Derivatives) rasterWhenOversized(placement rec.Map, width, height any, content *string) {
+func (d *Derivatives) rasterWhenOversized(placement decodedPlacement, width, height svgNumber, content *string) {
 	recovered := recover()
 	if recovered == nil {
 		return
 	}
-	if failure, ok := recovered.(rec.Failure); !ok || failure.Message != oversizedPage {
+	if !isOversizedFailure(recovered) {
 		panic(recovered)
 	}
 	*content = d.pdfRaster(placement, width, height)
 }
 
-func imageElement(width, height any, uri string) string {
-	return "<image width=\"" + rubyString(width) + "\" height=\"" + rubyString(height) +
+func imageElement(width, height svgNumber, uri string) string {
+	return "<image width=\"" + width.String() + "\" height=\"" + height.String() +
 		"\" preserveAspectRatio=\"none\" xlink:href=\"" + uri + "\"/>"
 }
 
-func (d *Derivatives) raster(width, height any) string {
-	item := rec.FetchMap(rec.FetchMap(d.asset, "representations"), "original")
-	if d.png != nil {
-		item = mediamodel.Encoded(mediamodel.DataURIBytes(rec.FetchString(d.png.Descriptor(), "data_uri")), d.mime)
-	}
-	return imageElement(width, height, rec.FetchString(item, "data_uri"))
+func (d *Derivatives) raster(width, height svgNumber) string {
+	return imageElement(width, height, assetOriginalURI(d.asset, d.png, d.mime))
 }
 
-func (d *Derivatives) pdfPage(placement rec.Map, width, height any) string {
-	key := [2]any{rec.Fetch(placement, "page"), rec.Fetch(placement, "pagebox")}
+func (d *Derivatives) pdfPage(placement decodedPlacement, width, height svgNumber) string {
+	key := [2]any{placement.page, placement.pagebox}
 	page, ok := d.pages[key]
 	if !ok {
-		page = d.extractPage(key[0], rec.AsString(key[1]))
+		page = d.extractPage(placement.page, placement.pagebox)
 		d.pages[key] = page
 	}
 	root := parseREXML(string(page))
@@ -240,28 +206,27 @@ func (d *Derivatives) pdfPage(placement rec.Map, width, height any) string {
 		for _, name := range []string{"width", "height"} {
 			value, found := root.attribute(name)
 			if !found {
-				panic(rec.Failure{Message: fmt.Sprintf("key not found: %q", name), Lookup: true})
+				lookupFail("key not found: %q", name)
 			}
 			number, err := strconv.ParseFloat(strings.TrimSpace(lengthSuffix.ReplaceAllString(value, "")), 64)
 			if err != nil {
-				rec.Fail("invalid value for Float(): %q", value)
+				fail("invalid value for Float(): %q", value)
 			}
-			size = append(size, rubyString(number))
+			size = append(size, rubyFloat(number))
 		}
 		root.setAttribute("viewBox", "0 0 "+strings.Join(size, " "))
 	}
-	root.setAttribute("width", rubyString(width))
-	root.setAttribute("height", rubyString(height))
+	root.setAttribute("width", width.String())
+	root.setAttribute("height", height.String())
 	root.setAttribute("preserveAspectRatio", "none")
 	var out strings.Builder
 	root.write(&out)
 	return out.String()
 }
 
-func (d *Derivatives) pdfRaster(placement rec.Map, width, height any) string {
-	data := d.renderPage(rec.Fetch(placement, "page"), rec.FetchString(placement, "pagebox"), "png", []string{"-r", strconv.Itoa(rasterDPI)})
-	png := mediamodel.PNGFromBytes(data, rec.Map{})
-	size := rec.AsInt(png.Metadata["png_bytes"])
+func (d *Derivatives) pdfRaster(placement decodedPlacement, width, height svgNumber) string {
+	data := d.renderPage(placement.page, placement.pagebox, "png", []string{"-r", strconv.Itoa(rasterDPI)})
+	size := pngBytesFromRaster(data)
 	return imageElement(width, height, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(data[:size]))
 }
 
@@ -284,7 +249,7 @@ func recoveredSyntax(log string) bool {
 		return false
 	}
 	syntax := false
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		if !recoverableLine.MatchString(line) {
 			return false
 		}
@@ -296,38 +261,38 @@ func recoveredSyntax(log string) bool {
 func (d *Derivatives) renderPage(page any, pagebox, format string, options []string) []byte {
 	helper := command.Resolve("mutool")
 	if helper == "" {
-		rec.Fail("PDF media conversion requires mutool")
+		fail("PDF media conversion requires mutool")
 	}
 	fingerprint := command.FileDigest(helper)
 	directory := command.Scratch("media-pdf-")
 	if err := os.WriteFile(filepath.Join(directory, "source.pdf"), d.data, 0o644); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	box, ok := pageBoxes[pagebox]
 	if !ok {
-		panic(rec.Failure{Message: fmt.Sprintf("key not found: %q", pagebox), Lookup: true})
+		lookupFail("key not found: %q", pagebox)
 	}
 	drawArgs := append([]string{"-F", format}, options...)
-	drawArgs = append(drawArgs, "-b", box, "-o", "page."+format, "source.pdf", rubyString(page))
+	drawArgs = append(drawArgs, "-b", box, "-o", "page."+format, "source.pdf", pageString(page))
 	args := command.MutoolDrawCommand(helper, drawArgs...)
-	stage := command.Run(args, directory, filepath.Join(directory, "media.log"), 120*time.Second, nil)
-	stage["helper_sha256"] = fingerprint
-	writeJSON(filepath.Join(directory, "stage.json"), stage)
-	exited := rec.Equal(stage["exit"], int64(0)) || recoveredSyntax(filepath.Join(directory, "media.log"))
-	if !exited || stage["timeout"] == true || command.FileDigest(helper) != fingerprint {
-		rec.Fail("Selected PDF media page extraction failed")
+	stage := decodeStage(command.Run(args, directory, filepath.Join(directory, "media.log"), 120*time.Second, nil))
+	stage.setHelperSHA(fingerprint)
+	writeJSON(filepath.Join(directory, "stage.json"), stage.raw)
+	exited := stage.exited(0) || recoveredSyntax(filepath.Join(directory, "media.log"))
+	if !exited || stage.timeout || command.FileDigest(helper) != fingerprint {
+		fail("Selected PDF media page extraction failed")
 	}
 	path := filepath.Join(directory, "page."+format)
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		rec.Fail("Selected PDF media page is missing")
+		fail("Selected PDF media page is missing")
 	}
 	if info.Size() > mediamodel.MaxBytes {
-		rec.Fail(oversizedPage)
+		fail(oversizedPage)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return data
 }

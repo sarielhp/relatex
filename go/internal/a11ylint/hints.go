@@ -8,11 +8,8 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/authorhints"
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/mathintent"
-	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablehints"
+	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
 // ambiguous are the operators whose common reading differs between papers: the lint proposes a
@@ -22,11 +19,10 @@ var ambiguous = []string{"Im", "Re", "arg", "deg", "tr"}
 // hintItems reads the author's hints (decision 122) and checks them: an unknown section, a speech
 // hint for a macro the paper neither defines nor uses, a key two hints disagree on, and an operator
 // with an ambiguous reading the author could name.
-func hintItems(paper Paper) []Item {
+func hintItems(paper Paper, hints *authorhints.Hints, err error) []Item {
 	if len(paper.Files) == 0 {
 		return nil
 	}
-	hints, err := readHints(paper)
 	if err != nil {
 		return []Item{{Kind: "hint", File: paper.Files[0].Path, Message: "relatex/hints.json could not be read: " + err.Error(),
 			Fix: "correct relatex/hints.json; its sections are speech and alt (objects of strings) and tables (objects of header_rows and header_columns counts)"}}
@@ -82,7 +78,7 @@ func tableHintItems(paper Paper, hints *authorhints.Hints) []Item {
 				Message: fmt.Sprintf("table hint for %q cannot be read (%v), so it is not applied", key, err),
 				Fix:     `write "header_rows=N header_columns=N" (either may be left out)`})
 		}
-		if base, _ := tablehints.Position(key); !tableNumber.MatchString(base) && !labelDefined(paper.Files, base) {
+		if base, _ := tablemodel.Position(key); !tableNumber.MatchString(base) && !labelDefined(paper.Files, base) {
 			items = append(items, Item{Kind: "hint", File: hint.File, Line: hint.Line,
 				Message: fmt.Sprintf("table hint for %q, neither a label the paper defines nor a table number", key),
 				Fix: "name the \\label of a table or the number its caption prints (for a table inside a figure, add its position: " +
@@ -93,7 +89,7 @@ func tableHintItems(paper Paper, hints *authorhints.Hints) []Item {
 }
 
 // readHints is authorhints.Read over the files the lint already loaded.
-func readHints(paper Paper) (*authorhints.Hints, error) {
+func readHints(paper Paper, root string) (*authorhints.Hints, []byte, error) {
 	sources := make([]authorhints.Source, 0, len(paper.Files))
 	for _, file := range paper.Files {
 		sources = append(sources, authorhints.Source{Path: file.Path, Text: file.Source})
@@ -103,18 +99,15 @@ func readHints(paper Paper) (*authorhints.Hints, error) {
 		var err error
 		data, err = os.ReadFile(filepath.Join(paper.Directory, authorhints.FileName))
 		if err != nil && !os.IsNotExist(err) {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	bytes, err := os.ReadFile(filepath.Join(paperdoc.Root, "schemas", "relatex-hints.schema.json"))
+	bytes, err := os.ReadFile(filepath.Join(root, "schemas", "relatex-hints.schema.json"))
 	if err != nil {
-		return nil, nil
+		return nil, data, err
 	}
-	value, err := canonjson.Decode(strings.NewReader(string(bytes)))
-	if err != nil {
-		return nil, err
-	}
-	return authorhints.Parse(sources, data, rec.AsMap(value))
+	hints, err := parseAuthorHints(sources, data, bytes)
+	return hints, data, err
 }
 
 // labelDefined: the paper labels something key (\label{key}); comments are blanked in Text, so a

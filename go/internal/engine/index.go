@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The index (decision 084): a build whose pass wrote JOB.idx (\makeindex) has makeindex sort
@@ -47,7 +46,7 @@ func (p *Probe) updateIndex(b build, indexed string) string {
 func (p *Probe) runIndex(b build) {
 	executable := command.Sibling(p.doctor.Engine, "makeindex")
 	if !command.IsExecutable(executable) {
-		rec.Fail("Selected TeX installation lacks makeindex")
+		fail("Selected TeX installation lacks makeindex")
 	}
 	arguments := []string{executable, "-q", "-o", b.job + ".ind", "-t", b.job + ".ilg", b.job + ".idx"}
 	environment := p.environment(b, 1)
@@ -56,22 +55,14 @@ func (p *Probe) runIndex(b build) {
 	receipts, err := filepath.Glob(filepath.Join(b.output, "makeindex-*.json"))
 	check(err)
 	log := filepath.Join(b.output, fmt.Sprintf("makeindex-%d", len(receipts)+1))
-	stage := command.Run(wrapped, b.output, log+".log", p.remaining(), environment)
-	command.WriteReceipt(log+".json", stage)
+	stage := runCommand(wrapped, b.output, log+".log", p.remaining(), environment)
+	stage.writeReceipt(log + ".json")
 	if succeeded(stage) && isFile(filepath.Join(b.output, b.job+".ind")) {
 		return
 	}
-	if stage["timeout"] == true {
-		rec.Fail("makeindex timed out; see %s.log", log)
+	if stage.Timeout {
+		fail("makeindex timed out; see %s.log", log)
 	}
-	degradation := rec.Map{"layer": "engine", "level": "alert", "reason": "makeindex failed on the index entries",
-		"effect": "the index is missing or incomplete"}
-	p.lock.Lock()
-	defer p.lock.Unlock()
-	for _, existing := range p.degradations {
-		if rec.Equal(existing, degradation) {
-			return
-		}
-	}
-	p.degradations = append(p.degradations, degradation)
+	p.addDegradation(Degradation{Layer: "engine", Level: "alert", Reason: "makeindex failed on the index entries",
+		Effect: "the index is missing or incomplete"})
 }

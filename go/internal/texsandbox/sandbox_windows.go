@@ -12,6 +12,15 @@ import (
 // sandbox.none diagnostic.
 const Sandboxed = false
 
+// HelperMounts is nil on Windows: without a sandbox every directory is readable.
+func (d *Doctor) HelperMounts() []string { return nil }
+
+// metafontCommand on Windows is mktextfm as it is: Metafont writes only relative names in its
+// scratch directory, which TeX's default limits allow.
+func metafontCommand(_ string, arguments []string, _, _ string, _ map[string]string) []string {
+	return arguments
+}
+
 // WrapWith on Windows runs the program as it is, in working (the caller's Run directory): the
 // run's directories exist, the program's temporary directory is the run's own (TMPDIR, TMP and
 // TEMP), and TeX's file limits are set in environment, which the caller passes to command.Run.
@@ -24,7 +33,7 @@ func (d *Doctor) WrapWith(arguments []string, source, output, working string, en
 			mkdir(absolute)
 		}
 	}
-	temporary := sandboxTemporary(environment)
+	temporary := sandboxTemporary(environment, output)
 	mkdir(temporary)
 	if environment != nil {
 		for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {

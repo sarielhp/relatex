@@ -42,8 +42,8 @@ paper.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `main.ignore` | `["prefix.tex", "prelim.tex"]` | file names never taken as the main file (compared without case, by base name) |
-| `formats` | `["markdown", "html"]` | formats written by default: any of `markdown`, `html`, `typst-source`, `typst`, `json`, `json.gz`, `pdf`, `epub`. Flags such as `--epub` add to the list; `--format` replaces it |
+| `main.ignore` | `["prefix.tex", "prelim.tex"]` | file names skipped during automatic main selection (compared without case, by base name) |
+| `formats` | `["markdown", "html"]` | formats written by default: any of `markdown`, `html`, `typst-source`, `typst`, `json`, `json.gz`, `pdf`, `epub`, `pdf-ua`. Explicit format switches such as `--epub` or `--format` replace the configured list |
 | `author_math` | `null` | your own TeX in Markdown formulas and the meaning your macros give HTML and EPUB formulas (`\norm`, `^\top`): `true`, `false`, or `null` for "whenever Markdown, HTML or EPUB is written" (`--[no-]author-math`) |
 | `output` | `"."` | where results go, relative to the directory reLaTeX runs in (`--output`): by default that directory itself, each format in an entry of its own (`html/`, `markdown/`, `NAME.epub`), and nothing else |
 | `work` | `"cache"` | where attempts and the stage cache go: `"cache"` keeps them in `~/.cache/relatex/projects/`, so the output holds only results; `"output"` keeps them in `_product/` of an output directory given with `-o` (never in the paper's own directory, which keeps using the cache) |
@@ -52,12 +52,14 @@ paper.
 | `browser` | see below | the browser for `--verify-browser` |
 | `alt_text` | see below | the command that drafts figure descriptions (global file only) |
 | `tools` | see below | explicit paths of the programs reLaTeX starts (global file only) |
+| `cache` | `null` | the directory reLaTeX keeps its caches in (the stage cache, the font-name database, the unpacked resources); `null` is `~/.cache/relatex` (`%LOCALAPPDATA%\relatex` on Windows). `RELATEX_CACHE_ROOT`, then `XDG_CACHE_HOME` (as `XDG_CACHE_HOME/relatex`), override it (global file only) |
+| `texlive` | `null` | the TeX Live tree, the directory holding `bin/` and `texmf-dist/`; `null` is the tree of `tools.lualatex`, else `~/.texlive` (on Windows the tree of the `lualatex` on `PATH`, else the newest `texlive\YYYY`). `RELATEX_TEXLIVE` overrides it (global file only) |
 
 ### browser
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `browser.endpoint` | `null` | a remote Chrome's DevTools address, `http://` with host and port, such as `"http://192.0.2.10:9223"`. `null` starts the local Chromium. `RELATEX_BROWSER_ENDPOINT` overrides it |
+| `browser.endpoint` | `null` | a remote Chrome's DevTools address, `http://` with host and port, such as `"http://192.0.2.10:9223"`. `null` starts a local Chromium, Chrome or Edge. `RELATEX_BROWSER_ENDPOINT` overrides it |
 | `browser.sessions` | `null` | the most pages checked at once, 1 to 64; `null` means 6 on a remote endpoint and half the processors (at least 2) locally |
 | `browser.token_file` | `null` | a file holding a bearer token, for an endpoint that requires one |
 
@@ -96,7 +98,7 @@ choose a program to run. See [Figure descriptions](figure-descriptions.md).
 |---|---|---|
 | `alt_text.command` | `null` | the program and its arguments, as a list (`["~/bin/describe-figure"]`); reLaTeX appends the figure file and writes the prompt on its standard input |
 | `alt_text.uploads` | `true` | the command sends figures off this machine; each paper then needs your approval once (`relatex alt draft --allow-upload`). `false` for a local model |
-| `alt_text.model` | `null` | the name drafts record (default: the program's file name) |
+| `alt_text.model` | `null` | the name drafts record (default: the first of `alt_text.models`, otherwise the program's file name) |
 | `alt_text.timeout_seconds` | `120` | per figure, 1 to 3600 |
 
 ### tools
@@ -109,13 +111,24 @@ usual) or the program's path; `~` is your home directory, and on Windows backsla
 
 | Setting | Program | Overridden by |
 |---|---|---|
-| `tools.lualatex` | the engine; TeX Live's other programs (kpsewhich, biber, bibtex, makeindex, epstopdf) are taken from its directory, and its tree is the TeX Live tree | `--engine`, `RELATEX_ENGINE`, `RELATEX_TEXLIVE` (the tree) |
+| `tools.lualatex` | the engine; TeX Live's other programs (kpsewhich, biber, bibtex, makeindex, epstopdf) are taken from its directory, and its tree is the TeX Live tree | `--engine`, `RELATEX_ENGINE` |
 | `tools.mutool` | MuPDF 1.28.x | `RELATEX_MUTOOL` |
 | `tools.qpdf` | qpdf | `RELATEX_QPDF` |
 | `tools.pdfinfo`, `tools.pdftocairo`, `tools.pdftotext`, `tools.pdftoppm` | poppler | `RELATEX_PDFINFO`, ... |
 | `tools.tesseract` | OCR of figure text | `RELATEX_TESSERACT` |
 | `tools.typst` | Typst, for `--compile-typst` and the Typst PDF | `RELATEX_TYPST` |
 | `tools.browser` | Chromium, Chrome or Edge for `--verify-browser` | `RELATEX_CHROMIUM`; `browser.endpoint` uses a remote browser instead |
+| `tools.verapdf` | veraPDF, the PDF/UA-2 validator | `RELATEX_VERAPDF` |
+| `tools.ghostscript` | Ghostscript (`gs`), which epstopdf runs for EPS figures | `RELATEX_GHOSTSCRIPT` |
+| `tools.rsvg-convert` | the rasterizer of the redrawn-figure check | `RELATEX_RSVG_CONVERT` |
+| `tools.zstd` | compression of the project cache | `RELATEX_ZSTD` |
+| `tools.fc-list` | fontconfig's list of installed fonts | `RELATEX_FC_LIST` |
+| `tools.bwrap` | bubblewrap, the TeX sandbox (Linux) | `RELATEX_BWRAP` |
+
+pdfinfo, qpdf and Ghostscript run inside the TeX sandbox. When one of them lives outside the
+directories the sandbox always shows (`/usr`, `/bin`, `/lib`, the TeX Live tree), the sandbox also
+shows its install directory, read-only: `/opt/qpdf` for `/opt/qpdf/bin/qpdf`, `~/.local` for
+`~/.local/bin/pdfinfo`, but only `~/bin` for `~/bin/qpdf`, never your whole home directory.
 
 A path that names no program is reported missing; reLaTeX never falls back to another copy of the
 program. `relatex doctor` lists every program with its path and where it came from (`config`,
@@ -146,13 +159,15 @@ the formula.
 | Variable | Effect |
 |---|---|
 | `RELATEX_BROWSER_ENDPOINT` | overrides `browser.endpoint` |
-| `RELATEX_CHROMIUM` | the local browser to start, overriding `tools.browser` (default `/usr/bin/chromium`; on Windows Microsoft Edge) |
-| `RELATEX_TEXLIVE` | the TeX Live tree (default `~/.texlive`); reLaTeX uses `bin/<platform>/lualatex` in it |
-| `RELATEX_ENGINE` | the `lualatex` to use, overriding the tree (`--engine` overrides both). Without either, reLaTeX uses the tree's `lualatex`, else `lualatex` on `PATH` |
-| `RELATEX_QPDF`, `RELATEX_MUTOOL`, `RELATEX_PDFINFO`, `RELATEX_PDFTOTEXT`, `RELATEX_PDFTOCAIRO`, `RELATEX_PDFTOPPM`, `RELATEX_TESSERACT`, `RELATEX_TYPST` | the path of that helper program, instead of `tools` or the one on `PATH` |
-| `XDG_CACHE_HOME` | the cache root (default `~/.cache`); reLaTeX uses `relatex/` in it |
+| `RELATEX_CHROMIUM` | the local browser to start, overriding `tools.browser` (on Linux, Chromium then Google Chrome in `/usr/bin`; on Windows, Microsoft Edge) |
+| `RELATEX_TEXLIVE` | the TeX Live tree, overriding `texlive` (default `~/.texlive`); reLaTeX uses `bin/<platform>/lualatex` in it |
+| `RELATEX_ENGINE` | the `lualatex` to use, overriding the tree (`--engine` overrides both). Without either, reLaTeX uses `tools.lualatex`, then the selected tree's `lualatex`, then `lualatex` on `PATH` |
+| `RELATEX_QPDF`, `RELATEX_MUTOOL`, `RELATEX_PDFINFO`, `RELATEX_PDFTOTEXT`, `RELATEX_PDFTOCAIRO`, `RELATEX_PDFTOPPM`, `RELATEX_TESSERACT`, `RELATEX_TYPST`, `RELATEX_VERAPDF`, `RELATEX_GHOSTSCRIPT`, `RELATEX_RSVG_CONVERT`, `RELATEX_ZSTD`, `RELATEX_FC_LIST`, `RELATEX_BWRAP` | the path of that helper program, instead of `tools` or the one on `PATH` |
+| `RELATEX_CACHE_ROOT` | the directory reLaTeX keeps its caches in, overriding `XDG_CACHE_HOME` and `cache` |
+| `XDG_CACHE_HOME` | the cache base, overriding `cache` (default `~/.cache`); reLaTeX uses `relatex/` in it |
 | `XDG_CONFIG_HOME` | the configuration root (default `~/.config`) |
 | `SOURCE_DATE_EPOCH`, `FORCE_SOURCE_DATE` | passed to LuaLaTeX (with `FORCE_SOURCE_DATE=1`, `\today` is that date); `SOURCE_DATE_EPOCH` also dates the EPUB. A build with another date never shares a cache entry |
+| `TEXINPUTS`, `BIBINPUTS`, `BSTINPUTS` | search paths for local builds. The TeX and BibTeX build uses `BSTINPUTS` when `TEXINPUTS` or `BIBINPUTS` is also set. The Typst bibliography lookup can use `BSTINPUTS` on its own |
 | `NO_COLOR` | no colour in terminal messages |
 | `RELATEX_TRACE=1` | prints the time of each step |
 

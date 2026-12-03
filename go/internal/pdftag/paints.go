@@ -29,7 +29,7 @@ func (p *tracePaints) append(inner tracePaints) {
 
 // span is the paints from glyph ordinal first up to the paint of ordinal end (the total at the
 // end).
-func (p tracePaints) span(first, end int) int {
+func (p *tracePaints) span(first, end int) int {
 	if first >= len(p.of) {
 		return 0
 	}
@@ -40,7 +40,7 @@ func (p tracePaints) span(first, end int) int {
 }
 
 // trailing is the paints after the last glyph's fill: the strokes of the last flush.
-func (p tracePaints) trailing() int {
+func (p *tracePaints) trailing() int {
 	if len(p.of) == 0 {
 		return 0
 	}

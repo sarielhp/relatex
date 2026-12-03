@@ -6,15 +6,17 @@ import (
 	"io"
 	"maps"
 	"math"
-	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/sarielhp/relatex/internal/assets"
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/glyphowner"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/reading"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The glyph owners (decision 105, glyphowner): each glyph of the glyph map with the node it belongs
@@ -29,94 +31,127 @@ var leafPreference = map[string]int{"paragraph": 1, "heading": 2, "float_caption
 
 // ownerIndex finds the nodes glyphs belong to.
 type ownerIndex struct {
-	blocks   map[reading.SlotKey]string // reading block by flow item
-	formulas map[[2]int64]string        // math occurrence by formula and page
-	nodes    map[string]string          // node id by inspection key
-	leaves   map[string]int
-	owners   *glyphowner.Owners
+	blocks map[reading.SlotKey]string // reading block by flow item
+	// decorations are the flow items excluded as page decoration: no node owns their glyphs.
+	decorations map[reading.SlotKey]bool
+	// qedAliases maps a QED mark's inner box owner (e.g. \qedsymbol set in math) to the symbol
+	// flow items that carry it into a reading block.
+	qedAliases map[int64][]slotRef
+	formulas   map[[2]int64]string // math occurrence by formula and page
+	nodes      map[string]string   // node id by inspection key
+	leaves     map[string]int
+	owners     *glyphowner.Owners
 }
 
 // glyphMapPage is the part of a glyph map page the owners read.
 type glyphMapPage struct {
 	Page   int `json:"page"`
 	Glyphs struct {
-		Text    []string `json:"text"`
-		DX      []int64  `json:"dx"`
-		DY      []int64  `json:"dy"`
-		Formula []int64  `json:"formula"`
-		Owner   []int64  `json:"owner"`
-		Slot    []int64  `json:"slot"`
-		Flags   []int64  `json:"flags"`
-		Font    []int64  `json:"font"`
-		Char    []int64  `json:"char"`
+		Text      []string `json:"text"`
+		DX        []int64  `json:"dx"`
+		DY        []int64  `json:"dy"`
+		EX        []int64  `json:"ex"`
+		Formula   []int64  `json:"formula"`
+		Owner     []int64  `json:"owner"`
+		Slot      []int64  `json:"slot"`
+		Flags     []int64  `json:"flags"`
+		Font      []int64  `json:"font"`
+		Char      []int64  `json:"char"`
+		BoxEntity []int64  `json:"box_entity"`
 	} `json:"glyphs"`
-	// Metrics is each glyph's {width, height, depth} in sp by "font:char".
+	// Metrics is each glyph's {width, height, depth} in sp before expansion, by "font:char".
 	Metrics map[string][]int64 `json:"metrics"`
 	// Matrices holds the glyphs (1-based) drawn under a graphicx transform.
 	Matrices map[string]any `json:"matrices"`
 }
 
-// GlyphOwners are the owners of every glyph of the final pass's glyph map; nil when the build has
-// no glyph map or the collector recorded no owners (a glyph map from before decision 105).
-func (s *Source) GlyphOwners(document rec.Map) *glyphowner.Owners {
+// GlyphOwners are the owners of every glyph of the final pass's glyph map; nil when the build
+// has no glyph map or the collector recorded no owners (a glyph map from before decision 105).
+func (s *Source) GlyphOwners(document *paperdoc.Document) (*glyphowner.Owners, error) {
 	name := s.streamPath + ".glyphs.jsonl"
-	if _, inventoried := s.manifest[name]; !inventoried || s.slotBlocks == nil {
-		return nil
+	if _, inventoried := s.manifest[name]; !inventoried || s.slotBlocks == nil || document == nil {
+		return nil, nil
 	}
-	index := newOwnerIndex(document, s.retention, s.slotBlocks)
-	if !s.eachGlyphPage(func(page glyphMapPage) bool {
+	index := newOwnerIndex(document, s.retention, s.slotBlocks, s.leads)
+	index.decorations = s.ownerHints.decorations
+	index.qedAliases = s.ownerHints.qedAliases
+	entities, err := s.printTree()
+	if err != nil {
+		return nil, err
+	}
+	tree := newTreeFill(ownerTreeNodes(document), entities)
+	complete, err := s.eachGlyphPage(func(page glyphMapPage) (bool, error) {
 		if len(page.Glyphs.Owner) != len(page.Glyphs.Text) {
-			return false
+			return false, nil
 		}
-		index.page(page)
-		return true
-	}) {
-		return nil
+		if pageErr := index.page(page); pageErr != nil {
+			return false, pageErr
+		}
+		if tree != nil {
+			tree.boxes = append(tree.boxes, boxColumn(page))
+			tree.formulas = append(tree.formulas, page.Glyphs.Formula)
+			tree.decorated = append(tree.decorated, index.decorated(page))
+		}
+		return true, nil
+	})
+	if err != nil || !complete {
+		return nil, err
+	}
+	if tree != nil {
+		tree.tagTexts = s.ownerHints.tags
+		tree.claimTags(index)
+		tree.reown(index)
+		tree.fillRounds(index)
 	}
 	index.owners.Pictures = drawnPictures(document, s.pictures)
-	return index.owners
+	return index.owners, nil
 }
 
 // eachGlyphPage reads the final pass's glyph map page by page until visit says stop; false when it
 // stopped.
-func (s *Source) eachGlyphPage(visit func(glyphMapPage) bool) bool {
-	file, err := os.Open(s.artifactPath(s.streamPath + ".glyphs.jsonl"))
-	check(err)
-	defer file.Close()
+func (s *Source) eachGlyphPage(visit func(glyphMapPage) (bool, error)) (bool, error) {
+	file, err := s.openArtifact(s.streamPath + ".glyphs.jsonl")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = file.Close() }()
 	decoder := json.NewDecoder(file)
 	for {
 		var page glyphMapPage
 		err := decoder.Decode(&page)
 		if errors.Is(err, io.EOF) {
-			return true
+			return true, nil
 		}
 		if err != nil {
-			rec.Fail("Invalid glyph map: %v", err)
+			return false, failuref("Invalid glyph map: %v", err)
 		}
-		if !visit(page) {
-			return false
+		ok, err := visit(page)
+		if err != nil || !ok {
+			return false, err
 		}
 	}
 }
 
 // drawnPictures are the document's images cropped from a drawn picture, with the picture's page
 // and box: an image node takes its file's next picture, in the order of the nodes' ids.
-func drawnPictures(document rec.Map, cropped map[string][]assets.DrawnPicture) []glyphowner.Picture {
-	if len(cropped) == 0 {
+func drawnPictures(document *paperdoc.Document, cropped map[string][]assets.DrawnPicture) []glyphowner.Picture {
+	if len(cropped) == 0 || document == nil {
 		return nil
 	}
 	cropped = maps.Clone(cropped)
 	var pictures []glyphowner.Picture
-	nodes, _ := document["nodes"].(rec.Map)
-	for _, id := range slices.Sorted(maps.Keys(nodes)) {
-		for _, image := range imageItems(rec.AsMap(nodes[id])["content"], nil) {
-			source, _ := image["source"].(string)
-			node, _ := image["id"].(string)
+	for _, id := range slices.Sorted(maps.Keys(document.Nodes)) {
+		node := document.Nodes[id]
+		if node == nil {
+			continue
+		}
+		for _, image := range imageItems(node.Content, nil) {
+			source, imageID := strPtr(image.Source), strPtr(image.ID)
 			queue := cropped[source]
-			if len(queue) == 0 || node == "" {
+			if len(queue) == 0 || imageID == "" {
 				continue
 			}
-			pictures = append(pictures, glyphowner.Picture{Node: node, Page: queue[0].Page, Box: queue[0].Box})
+			pictures = append(pictures, glyphowner.Picture{Node: imageID, Page: queue[0].Page, Box: queue[0].Box})
 			cropped[source] = queue[1:]
 		}
 	}
@@ -124,56 +159,93 @@ func drawnPictures(document rec.Map, cropped map[string][]assets.DrawnPicture) [
 }
 
 // imageItems are the image items of a node's content, table cells' content included.
-func imageItems(content any, into []rec.Map) []rec.Map {
-	items, _ := content.([]any)
-	for _, value := range items {
-		item, _ := value.(rec.Map)
-		if item["type"] == "image" {
+func imageItems(content []*paperdoc.Span, into []*paperdoc.Span) []*paperdoc.Span {
+	for _, item := range content {
+		if item == nil {
+			continue
+		}
+		if item.Type == "image" {
 			into = append(into, item)
 		}
-		if grid, ok := item["grid"].(rec.Map); ok {
-			cells, _ := grid["cells"].([]any)
-			for _, cell := range cells {
-				into = imageItems(rec.AsMap(cell)["content"], into)
+		if item.Grid != nil {
+			for _, cell := range item.Grid.Cells {
+				if cell != nil {
+					into = imageItems(cell.Content, into)
+				}
 			}
 		}
 	}
 	return into
 }
 
-func newOwnerIndex(document, retention rec.Map, blocks map[reading.SlotKey]string) *ownerIndex {
+func newOwnerIndex(document *paperdoc.Document, occurrences []MathOccurrence,
+	blocks map[reading.SlotKey]string, leads map[string]string) *ownerIndex {
 	index := &ownerIndex{blocks: blocks, formulas: map[[2]int64]string{}, nodes: map[string]string{},
 		leaves: map[string]int{}, owners: &glyphowner.Owners{SchemaVersion: glyphowner.Version, Leaves: []string{}}}
-	for _, value := range rec.FetchList(retention, "occurrences") {
-		occurrence := rec.AsMap(value)
-		for _, page := range rec.AsList(occurrence["pages"]) {
-			key := [2]int64{rec.AsInt(occurrence["formula"]), rec.AsInt(page)}
-			if _, seen := index.formulas[key]; !seen {
-				index.formulas[key] = rec.AsString(occurrence["id"])
+	index.addOccurrences(occurrences, leads)
+	index.rankNodes(document)
+	return index
+}
+
+// addOccurrences gives each formula page its occurrence's node, following continuations to their lead.
+func (o *ownerIndex) addOccurrences(occurrences []MathOccurrence, leads map[string]string) {
+	for _, occurrence := range occurrences {
+		id := occurrence.ID
+		// A line of a multline read into another formula's display belongs to that display's node.
+		if lead, continued := leads[id]; continued {
+			id = lead
+		}
+		for _, page := range occurrence.Pages {
+			key := [2]int64{occurrence.Formula, page}
+			if _, seen := o.formulas[key]; !seen {
+				o.formulas[key] = id
 			}
 		}
 	}
+}
+
+// rankNodes prefers, for each inspection key, the node whose type is nearest a leaf.
+func (o *ownerIndex) rankNodes(document *paperdoc.Document) {
 	rank := map[string]int{}
-	nodes, _ := document["nodes"].(rec.Map)
-	for _, id := range slices.Sorted(maps.Keys(nodes)) {
-		node := rec.AsMap(nodes[id])
-		key, _ := rec.AsMap(node["provenance"])["inspection_key"].(string)
-		preference, ranked := leafPreference[rec.AsString(node["type"])]
-		if node["type"] == "math" {
+	if document == nil {
+		return
+	}
+	for _, id := range slices.Sorted(maps.Keys(document.Nodes)) {
+		node := document.Nodes[id]
+		if node == nil {
+			continue
+		}
+		key := nodeInspectionKey(node)
+		preference, ranked := leafPreference[node.Type]
+		if node.Type == "math" {
 			preference, ranked = 0, true
 		}
 		if key == "" || !ranked {
 			continue
 		}
 		if previous, seen := rank[key]; !seen || preference < previous {
-			index.nodes[key], rank[key] = id, preference
+			o.nodes[key], rank[key] = id, preference
 		}
 	}
-	return index
+}
+
+// continuationLeads are the reading's math_continuations by continuing occurrence: the first
+// occurrence of its display.
+func continuationLeads(rv ReadingView) map[string]string {
+	leads := map[string]string{}
+	for _, entry := range rv.MathContinuations {
+		for _, row := range entry.Rows {
+			leads[row] = entry.Occurrence
+		}
+	}
+	return leads
 }
 
 // owner is the node of a glyph: its formula's, else its flow item's block's.
 func (o *ownerIndex) owner(page int, formula, owner, slot int64) string {
+	if o.decorations[reading.SlotKey{Owner: owner, Slot: slot, Page: int64(page)}] {
+		return ""
+	}
 	if formula > 0 {
 		if node := o.nodes[o.formulas[[2]int64{formula, int64(page)}]]; node != "" {
 			return node
@@ -183,6 +255,9 @@ func (o *ownerIndex) owner(page int, formula, owner, slot int64) string {
 		return ""
 	}
 	block := o.blocks[reading.SlotKey{Owner: owner, Slot: slot, Page: int64(page)}]
+	if block == "" {
+		block = o.qedBlock(page, owner)
+	}
 	// A run-in title's glyphs belong to the title of their paragraph (decision 088, amendment 1).
 	if base, title := strings.CutSuffix(block, reading.TitleSuffix); title {
 		if node := o.nodes[base]; node != "" {
@@ -192,12 +267,22 @@ func (o *ownerIndex) owner(page int, formula, owner, slot int64) string {
 	return o.nodes[block]
 }
 
+// qedBlock finds the reading block holding the symbol item of a QED mark's inner box owner.
+func (o *ownerIndex) qedBlock(page int, owner int64) string {
+	for _, ref := range o.qedAliases[owner] {
+		if block := o.blocks[reading.SlotKey{Owner: ref.Owner, Slot: ref.Slot, Page: int64(page)}]; block != "" {
+			return block
+		}
+	}
+	return ""
+}
+
 // page adds one glyph map page.
-func (o *ownerIndex) page(page glyphMapPage) {
+func (o *ownerIndex) page(page glyphMapPage) error {
 	g := page.Glyphs
 	size := len(g.Text)
 	if len(g.DX) != size || len(g.DY) != size || len(g.Formula) != size || len(g.Slot) != size || len(g.Flags) != size {
-		rec.Fail("Glyph map columns differ in length")
+		return failuref("Glyph map columns differ in length")
 	}
 	result := glyphowner.Page{Number: page.Page, X: make([]float64, size), Y: make([]float64, size),
 		Text: g.Text, Leaf: make([]int, size)}
@@ -208,20 +293,28 @@ func (o *ownerIndex) page(page glyphMapPage) {
 		if g.Flags[at]&unknownPosition != 0 {
 			result.Unknown = append(result.Unknown, at)
 		}
-		node := o.owner(page.Page, g.Formula[at], g.Owner[at], g.Slot[at])
-		if node == "" {
-			continue
+		if node := o.owner(page.Page, g.Formula[at], g.Owner[at], g.Slot[at]); node != "" {
+			result.Leaf[at] = o.leaf(node)
 		}
-		leaf, seen := o.leaves[node]
-		if !seen {
-			o.owners.Leaves = append(o.owners.Leaves, node)
-			leaf = len(o.owners.Leaves)
-			o.leaves[node] = leaf
-		}
-		result.Leaf[at] = leaf
 	}
 	inheritBroken(result.Leaf, g.Owner, g.Formula)
+	inheritLineEndHyphens(result, g.Owner, g.Formula)
+	inheritPageBreakLigature(result, g.Owner, g.Formula)
+	result.Text = compatibleGlyphTexts(g.Text)
 	o.owners.Pages = append(o.owners.Pages, result)
+	return nil
+}
+
+// compatibleGlyphTexts spells each glyph's text as NFKC does, the form the native checks read: one
+// glyph can paint several characters (an ellipsis "…" is three periods, a ligature "ﬁ" two letters).
+// The owners keep one entry per glyph, so it must hold the characters that entry stands for;
+// otherwise the alignment finds a second character of the glyph with no owner and fails.
+func compatibleGlyphTexts(texts []string) []string {
+	result := make([]string, len(texts))
+	for at, text := range texts {
+		result[at] = norm.NFKC.String(text)
+	}
+	return result
 }
 
 // brokenRun bounds the glyphs without a flow item that take the node around them.
@@ -250,4 +343,223 @@ func inheritBroken(leaves []int, owners, formulas []int64) {
 // bigPoints is a length in sp as bp, to the hundredth.
 func bigPoints(sp int64) float64 {
 	return math.Round(geometry.SPToBP(float64(sp))*100) / 100
+}
+
+// leaf is the 1-based leaf of node, added when new.
+func (o *ownerIndex) leaf(node string) int {
+	leaf, seen := o.leaves[node]
+	if !seen {
+		o.owners.Leaves = append(o.owners.Leaves, node)
+		leaf = len(o.owners.Leaves)
+		o.leaves[node] = leaf
+	}
+	return leaf
+}
+
+// inheritLineEndHyphens gives a hyphen TeX made at a line break without a flow item (a discretionary's pre-break
+// text) the node of the glyph before it when the next glyph starts another line or the page ends: the break led
+// into a footnote or float, not back into the paragraph, so inheritBroken finds no node on both sides.
+func inheritLineEndHyphens(page glyphowner.Page, owners, formulas []int64) {
+	for at := 1; at < len(page.Leaf); at++ {
+		if page.Leaf[at] != 0 || page.Leaf[at-1] == 0 || owners[at] != 0 || formulas[at] != 0 || !lineHyphen(page.Text[at]) {
+			continue
+		}
+		if at+1 == len(page.Leaf) || page.Y[at+1] != page.Y[at] {
+			page.Leaf[at] = page.Leaf[at-1]
+		}
+	}
+}
+
+// inheritPageBreakLigature gives a ligature glyph that carries a flow item but no node the node of the glyph after it
+// when both are one flow item's: the fi after a hyphen at a page break ("ef-" / "ficient") keeps the flow slot of the
+// word's first page, so no block of the new page holds it, while the word's later glyphs do.
+func inheritPageBreakLigature(page glyphowner.Page, owners, formulas []int64) {
+	for at := 0; at+1 < len(page.Leaf); at++ {
+		if page.Leaf[at] != 0 || owners[at] <= 0 || formulas[at] != 0 || utf8.RuneCountInString(page.Text[at]) < 2 {
+			continue
+		}
+		if owners[at+1] == owners[at] && formulas[at+1] == 0 {
+			page.Leaf[at] = page.Leaf[at+1]
+		}
+	}
+}
+
+// lineHyphen says whether a glyph's text is a hyphen a line break sets.
+func lineHyphen(text string) bool { return text == "-" || text == "\u2010" || text == "\u00ad" }
+
+// ownerTreeNodes reads the document for the tree fill (treeNodes).
+func ownerTreeNodes(document *paperdoc.Document) treeNodes {
+	result := treeNodes{math: map[string]bool{}, tagged: map[string]string{}, cells: map[int64]string{}}
+	if document == nil {
+		return result
+	}
+	for id, node := range document.Nodes {
+		if node == nil {
+			continue
+		}
+		if node.Type == "math" {
+			result.math[id] = true
+		}
+		result.addCells(id, node)
+		if node.Type == "display_math" && printsText(node) {
+			for _, span := range node.Content {
+				if span != nil && span.Type == "math" && span.Node != nil {
+					result.tagged[*span.Node] = id
+				}
+			}
+		}
+	}
+	return result
+}
+
+// printsText says whether a node's content holds a text span with a printable character.
+func printsText(node *paperdoc.Node) bool {
+	for _, span := range node.Content {
+		if span == nil || span.Type != "text" || span.Text == nil {
+			continue
+		}
+		for _, char := range *span.Text {
+			if char > ' ' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// addCells records the rich cells of a block's table grids.
+func (n treeNodes) addCells(id string, node *paperdoc.Node) {
+	for _, span := range node.Content {
+		if span == nil || span.Type != "table_grid" || span.Grid == nil {
+			continue
+		}
+		for _, cell := range span.Grid.Cells {
+			serial := cellSourceSerial(cell)
+			if serial <= 0 {
+				continue
+			}
+			if previous, seen := n.cells[serial]; seen && previous != id {
+				n.cells[serial] = ""
+				continue
+			}
+			n.cells[serial] = id
+		}
+	}
+}
+
+// slotRef names a flow item (owner, 1-based slot) independent of the page it ships on.
+type slotRef struct{ Owner, Slot int64 }
+
+// qedBox is the inner flow candidate captured right before a QED symbol_candidate.
+type qedBox struct {
+	owner int64
+	text  string
+}
+
+// ownerHints are the records the glyph owners read beside the reading: the flow items (owner, slot, page) the
+// collector excluded as page decoration (excluded_page_decoration: a running head, a folio), whose glyphs belong to
+// no node whatever block the reading bound them to; per box entity, the texts of the display tags TeX set in
+// it (flow items all marked tag, \maketag@@@ and \@eqnnum), whose glyphs the display_math block prints; and
+// qedAliases mapping a QED symbol's inner box owner to the symbol flow item that carries it into a block.
+type ownerHints struct {
+	decorations map[reading.SlotKey]bool
+	tags        map[int64][]string
+	qedAliases  map[int64][]slotRef
+}
+
+func readOwnerHints(records []OwnerStreamRecord) ownerHints {
+	hints := ownerHints{
+		decorations: map[reading.SlotKey]bool{},
+		tags:        map[int64][]string{},
+		qedAliases:  map[int64][]slotRef{},
+	}
+	qedSources := map[int64]qedBox{}
+	var lastBox qedBox
+	for _, record := range records {
+		switch {
+		case record.Code == "excluded_page_decoration":
+			if record.HasOwner && record.HasSlot && record.HasPage {
+				hints.decorations[reading.SlotKey{Owner: record.Owner, Slot: record.Slot, Page: record.Page}] = true
+			}
+		case record.Kind == "symbol_candidate" && record.Name == "qed":
+			if record.HasSymbol && record.Symbol > 0 && lastBox.owner > 0 {
+				qedSources[record.Symbol] = lastBox
+			}
+			lastBox = qedBox{}
+		case record.Kind == "flow_candidate":
+			if box, text := tagText(record); text != "" {
+				hints.tags[box] = append(hints.tags[box], text)
+			}
+			addQEDAliases(hints.qedAliases, qedSources, record)
+			lastBox = qedBoxCandidate(record)
+		}
+	}
+	return hints
+}
+
+// qedBoxCandidate returns the owner and text of a math/hbox flow candidate holding only text items
+// (the inner box of a \qedsymbol set in math, e.g. $\blacksquare$), zero otherwise.
+func qedBoxCandidate(record OwnerStreamRecord) qedBox {
+	if (record.Group != "math" && record.Group != "hbox") || record.Owner <= 0 || len(record.Items) == 0 {
+		return qedBox{}
+	}
+	var text strings.Builder
+	for _, item := range record.Items {
+		if item.Type != "text" {
+			return qedBox{}
+		}
+		text.WriteString(item.Text)
+	}
+	if text.Len() == 0 {
+		return qedBox{}
+	}
+	return qedBox{owner: record.Owner, text: text.String()}
+}
+
+// addQEDAliases links a QED mark's inner box owner to every flow item carrying that symbol with matching text.
+func addQEDAliases(aliases map[int64][]slotRef, sources map[int64]qedBox, record OwnerStreamRecord) {
+	if record.Owner <= 0 || len(sources) == 0 {
+		return
+	}
+	for idx, item := range record.Items {
+		if item.Type != "symbol" || !item.HasSymbol {
+			continue
+		}
+		if src, found := sources[item.Symbol]; found && item.Text == src.text {
+			aliases[src.owner] = append(aliases[src.owner], slotRef{Owner: record.Owner, Slot: int64(idx + 1)})
+		}
+	}
+}
+
+// tagText is the box entity and text of a flow item that holds only tag material, "" otherwise.
+func tagText(record OwnerStreamRecord) (int64, string) {
+	if record.BoxEntity <= 0 || len(record.Items) == 0 {
+		return 0, ""
+	}
+	var text strings.Builder
+	for _, item := range record.Items {
+		if !item.Tag {
+			return 0, ""
+		}
+		text.WriteString(item.Text)
+	}
+	return record.BoxEntity, text.String()
+}
+
+// decorated marks the glyphs of a page whose flow item the collector excluded as page decoration.
+func (o *ownerIndex) decorated(page glyphMapPage) []bool {
+	marks := make([]bool, len(page.Glyphs.Text))
+	for at := range marks {
+		if at < len(page.Glyphs.Owner) && at < len(page.Glyphs.Slot) {
+			marks[at] = o.decorations[reading.SlotKey{Owner: page.Glyphs.Owner[at], Slot: page.Glyphs.Slot[at], Page: int64(page.Page)}]
+		}
+	}
+	return marks
+}
+
+func strPtr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

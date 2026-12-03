@@ -8,8 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The files a published page loads: its scripts and images (src), its stylesheets (link href)
@@ -61,13 +59,13 @@ func pageReferences(text string) []string {
 func missingReferences(directory string) []string {
 	pages, err := filepath.Glob(filepath.Join(directory, "*.html"))
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	missing := []string{}
 	for _, page := range pages {
 		text, err := os.ReadFile(page)
 		if err != nil {
-			rec.Fail("%v", err)
+			fail("%v", err)
 		}
 		for _, reference := range pageReferences(string(text)) {
 			target := filepath.Join(directory, filepath.FromSlash(reference))
@@ -88,6 +86,6 @@ func checkPublishedReferences(staged string) {
 		missing = append(missing, "html/"+line)
 	}
 	if len(missing) > 0 {
-		rec.Fail("Published pages load files the output does not hold: %s", strings.Join(missing, ", "))
+		fail("Published pages load files the output does not hold: %s", strings.Join(missing, ", "))
 	}
 }

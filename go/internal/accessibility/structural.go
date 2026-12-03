@@ -5,15 +5,16 @@
 package accessibility
 
 import (
-	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 
 	"github.com/sarielhp/relatex/internal/gaplocate"
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/sourcemap"
 )
 
 // itemLimit is how many items a structural row lists; its count keeps them all.
@@ -22,38 +23,57 @@ const itemLimit = 50
 // walk is the document read once for the structural checks: its blocks in reading order with
 // their ancestors' types, and the spans of each, table cells included.
 type walk struct {
-	document rec.Map
-	nodes    rec.Map
+	root     string
+	document *paperdoc.Document
+	nodes    map[string]*paperdoc.Node
 	parents  map[string]string
 	images   []placedSpan
-	tables   []rec.Map
-	parts    []rec.Map
+	tables   []*paperdoc.Span
+	parts    []*paperdoc.Span
 	// places locates items in the author's source (decision 184).
 	places *gaplocate.Locator
+	input  documentRecord
 }
 
-// placedSpan is an image span with the types of the nodes that hold it, nearest first.
+// placedSpan is an image span, the block that holds it and the types of the nodes that hold it,
+// nearest first.
 type placedSpan struct {
-	span      rec.Map
+	span      *paperdoc.Span
+	block     string
 	ancestors []string
 }
 
-func newWalk(document, sourceMap rec.Map) *walk {
-	w := &walk{document: document, nodes: rec.FetchMap(document, "nodes"), parents: map[string]string{},
-		places: gaplocate.New(document, sourceMap)}
-	for _, id := range sortedKeys(w.nodes) {
-		children, _ := rec.AsMap(w.nodes[id])["children"].([]any)
-		for _, child := range children {
-			if name, ok := child.(string); ok {
-				w.parents[name] = id
-			}
+func newWalkTyped(document *paperdoc.Document, sourceMap *sourcemap.Map, places *gaplocate.Locator) *walk {
+	nodes := map[string]*paperdoc.Node{}
+	if document != nil && document.Nodes != nil {
+		nodes = document.Nodes
+	}
+	w := &walk{document: document, nodes: nodes, parents: map[string]string{}, places: places}
+	var gapNodes map[string]*gaplocate.Node
+	if places == nil {
+		gapNodes = make(map[string]*gaplocate.Node, len(w.nodes))
+	}
+	for _, id := range slices.Sorted(maps.Keys(w.nodes)) {
+		node := w.nodes[id]
+		if node == nil {
+			continue
+		}
+		for _, child := range node.Children {
+			w.parents[child] = id
+		}
+		if gapNodes != nil {
+			gapNodes[id] = &gaplocate.Node{Type: node.Type, Children: node.Children, Content: locateSpans(node.Content)}
 		}
 	}
-	for _, value := range rec.FetchList(document, "block_order") {
-		id, _ := value.(string)
-		node := rec.AsMap(w.nodes[id])
-		content, _ := node["content"].([]any)
-		w.spans(content, w.ancestors(id))
+	if w.places == nil {
+		w.places = buildLocator(document, gapNodes, sourceMap)
+	}
+	if document != nil {
+		for _, id := range document.BlockOrder {
+			if node := w.nodes[id]; node != nil {
+				w.spans(node.Content, id, w.ancestors(id))
+			}
+		}
 	}
 	return w
 }
@@ -62,69 +82,80 @@ func newWalk(document, sourceMap rec.Map) *walk {
 func (w *walk) ancestors(id string) []string {
 	types := []string{}
 	for seen := 0; id != "" && seen < 1000; seen++ {
-		types = append(types, str(rec.AsMap(w.nodes[id])["type"]))
+		nodeType := ""
+		if node := w.nodes[id]; node != nil {
+			nodeType = node.Type
+		}
+		types = append(types, nodeType)
 		id = w.parents[id]
 	}
 	return types
 }
 
-func (w *walk) spans(content []any, ancestors []string) {
-	for _, value := range content {
-		span := rec.AsMap(value)
-		if _, ok := span["lang"]; ok {
+func (w *walk) spans(content []*paperdoc.Span, block string, ancestors []string) {
+	for _, span := range content {
+		if span == nil {
+			continue
+		}
+		if span.Lang != nil {
 			w.parts = append(w.parts, span)
 		}
-		if mark, ok := span["image"].(rec.Map); ok && span["type"] == "symbol" {
-			span = mark // a QED mark's image (decision 176) is an image of the page
+		if span.Image != nil && span.Type == "symbol" {
+			span = span.Image // a QED mark's image (decision 176) is an image of the page
 		}
-		switch span["type"] {
+		switch span.Type {
 		case "image":
-			w.images = append(w.images, placedSpan{span: span, ancestors: ancestors})
+			w.images = append(w.images, placedSpan{span: span, block: block, ancestors: ancestors})
 		case "table_grid":
 			w.tables = append(w.tables, span)
 			// A rich grid holds its cells; a legacy grid's cells are text runs only.
-			cells, _ := rec.AsMap(span["grid"])["cells"].([]any)
-			for _, cell := range cells {
-				cellContent, _ := rec.AsMap(cell)["content"].([]any)
-				w.spans(cellContent, ancestors)
+			if span.Grid == nil {
+				continue
+			}
+			for _, cell := range span.Grid.Cells {
+				if cell != nil {
+					w.spans(cell.Content, block, ancestors)
+				}
 			}
 		}
 	}
 }
 
-// Structural is the report's structural list: one row {"criterion", "check", "status", "count",
-// "items"} per check axe cannot make. htmlRoot is the HTML export, read for its <html lang> and
-// its figure originals. A document the checks cannot read is returned as the error: phase 0 never
-// fails a conversion over a measurement.
-func Structural(document, sourceMap rec.Map, htmlRoot string) (rows []any, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			rows, err = nil, fmt.Errorf("%v", recovered)
-		}
-	}()
-	w := newWalk(document, sourceMap)
-	// A page that cannot be read has no formulas or headings to measure: the language row says so.
-	page, _ := os.ReadFile(filepath.Join(htmlRoot, "index.html"))
-	return []any{
-		languageRow(document, htmlRoot),
-		row("3.1.2", "language_parts", partItems(w.parts)),
-		imageRow(w.images),
-		row("1.1.1", "image_drafts_reviewed", draftItems(w.images)),
-		row("1.1.1", "formula_alternatives", formulaItems(page)),
-		tableRow(w.tables, w.nodes, w.places),
-		row("2.4.6", "heading_levels", headingItems(page)),
-		row("1.4.5", "images_of_text", textImageItems(document, w.images, htmlRoot)),
-		row("1.3.1", "landmarks", landmarkItems(document, page)),
-		row("1.3.1", "named_groups", groupItems(page)),
-		row("2.4.7", "focus_visible", styleItems("focus_visible", page)),
-		row("2.3.3", "reduced_motion", styleItems("reduced_motion", page)),
-		row("1.4.11", "forced_colors", styleItems("forced_colors", page)),
-		row("1.4.11", "non_text_contrast", contrastItems(page)),
-		colourRow(document, w),
-	}, nil
+// StructuralTyped computes the typed structural rows for a typed document and source map.
+func StructuralTyped(root string, document *paperdoc.Document, sourceMap *sourcemap.Map, htmlRoot string) (rows []StructuralRow, err error) {
+	defer recoverMeasurement(&err)
+	w := newWalkTyped(document, sourceMap, nil)
+	w.root = root
+	return structuralRows(w, htmlRoot)
 }
 
-func row(criterion, check string, items []any) rec.Map {
+func structuralRows(w *walk, htmlRoot string) ([]StructuralRow, error) {
+	// A page that cannot be read has no formulas or headings to measure: the language row says so.
+	page, _ := os.ReadFile(filepath.Join(htmlRoot, "index.html"))
+	rows := []StructuralRow{
+		languageRow(w.document, htmlRoot),
+		makeRow("3.1.2", "language_parts", partItems(w.parts)),
+		imageRow(w.images),
+		draftRow(w.images),
+		makeRow("1.1.1", "formula_alternatives", formulaItems(page)),
+	}
+	tables, err := tableRow(w.tables, w)
+	if err != nil {
+		return nil, err
+	}
+	return append(rows, tables,
+		makeRow("2.4.6", "heading_levels", headingItems(page)),
+		makeRow("1.4.5", "images_of_text", textImageItems(w, w.images, htmlRoot)),
+		makeRow("1.3.1", "landmarks", landmarkItems(w.landmarkDocument(), page)),
+		makeRow("1.3.1", "named_groups", groupItems(page)),
+		makeRow("2.4.7", "focus_visible", styleItems("focus_visible", page)),
+		makeRow("2.3.3", "reduced_motion", styleItems("reduced_motion", page)),
+		makeRow("1.4.11", "forced_colors", styleItems("forced_colors", page)),
+		makeRow("1.4.11", "non_text_contrast", contrastItems(page)),
+		colourRow(w.document, w)), nil
+}
+
+func makeRow(criterion, check string, items []Item) StructuralRow {
 	status := "pass"
 	if len(items) > 0 {
 		status = "gap"
@@ -133,19 +164,19 @@ func row(criterion, check string, items []any) rec.Map {
 	if len(listed) > itemLimit {
 		listed = listed[:itemLimit]
 	}
-	return rec.Map{"criterion": criterion, "check": check, "status": status, "count": int64(len(items)), "items": listed}
+	return StructuralRow{Criterion: criterion, Check: check, Status: status, Count: int64(len(items)), Items: listed}
 }
 
 // colourRow is the use_of_color row: the captions that name colours and nothing else says, as
 // gaps, and the ones the author attested (decision 188) as attested, which are listed and never a
 // gap. A row with attested captions and no gap has the status attested.
-func colourRow(document rec.Map, w *walk) rec.Map {
+func colourRow(document *paperdoc.Document, w *walk) StructuralRow {
 	gaps, attested := colourItems(document, w)
-	result := row("1.4.1", "use_of_color", gaps)
+	result := makeRow("1.4.1", "use_of_color", gaps)
 	if len(attested) > 0 {
-		result["attested"] = attested
+		result.Attested = attested
 		if len(gaps) == 0 {
-			result["status"] = "attested"
+			result.Status = "attested"
 		}
 	}
 	return result
@@ -154,36 +185,37 @@ func colourRow(document rec.Map, w *walk) rec.Map {
 var htmlLang = regexp.MustCompile(`<html\b[^>]*\blang="([^"]*)"`)
 
 // tableRow is the table_headers row with how the tables' headers are known (decision 111).
-func tableRow(tables []rec.Map, nodes rec.Map, places *gaplocate.Locator) rec.Map {
-	items, headers := tableItems(tables, nodes, places)
-	result := row("1.3.1", "table_headers", items)
-	if len(headers) > 0 {
-		result["headers"] = headers
+func tableRow(tables []*paperdoc.Span, w *walk) (StructuralRow, error) {
+	items, headers, err := tableItems(tables, w)
+	if err != nil {
+		return StructuralRow{}, err
 	}
-	return result
+	result := makeRow("1.3.1", "table_headers", items)
+	if len(headers) > 0 {
+		result.Headers = headers
+	}
+	return result, nil
 }
 
 // languageRow is the language_declared row with where the language came from (decision 111: a
 // language detected with certainty counts, and the row says it was detected).
-func languageRow(document rec.Map, htmlRoot string) rec.Map {
-	result := row("3.1.1", "language_declared", languageItems(document, htmlRoot))
-	if source := str(rec.AsMap(document["language"])["source"]); source != "" {
-		result["source"] = source
-	}
+func languageRow(document *paperdoc.Document, htmlRoot string) StructuralRow {
+	_, source, _ := docLanguage(document)
+	result := makeRow("3.1.1", "language_declared", languageItems(document, htmlRoot))
+	result.Source = source
 	return result
 }
 
 // languageItems: the source declares its language (babel, polyglossia or a class option), it is
 // known, and the page's <html lang> is that language.
-func languageItems(document rec.Map, htmlRoot string) []any {
-	language, _ := document["language"].(rec.Map)
-	tag, source := str(language["tag"]), str(language["source"])
-	items := []any{}
+func languageItems(document *paperdoc.Document, htmlRoot string) []Item {
+	tag, source, name := docLanguage(document)
+	items := []Item{}
 	if source == "" || source == "default" {
-		items = append(items, rec.Map{"problem": "undeclared", "tag": tag})
+		items = append(items, Item{Kind: ItemLanguage, Problem: "undeclared", Tag: tag})
 	}
 	if tag == "und" {
-		items = append(items, rec.Map{"problem": "unknown", "name": str(language["name"])})
+		items = append(items, Item{Kind: ItemLanguage, Problem: "unknown", Name: name})
 	}
 	page, err := os.ReadFile(filepath.Join(htmlRoot, "index.html"))
 	declared := ""
@@ -191,17 +223,17 @@ func languageItems(document rec.Map, htmlRoot string) []any {
 		declared = string(match[1])
 	}
 	if declared != tag {
-		items = append(items, rec.Map{"problem": "page_language", "page": declared, "document": tag})
+		items = append(items, Item{Kind: ItemLanguage, Problem: "page_language", Page: declared, Document: tag})
 	}
 	return items
 }
 
 // partItems: every span in another language names a known one.
-func partItems(parts []rec.Map) []any {
-	items := []any{}
+func partItems(parts []*paperdoc.Span) []Item {
+	items := []Item{}
 	for _, span := range parts {
-		if span["lang"] == "und" {
-			items = append(items, rec.Map{"id": span["id"], "text": clip(str(span["text"]), 80)})
+		if spanText(span.Lang) == "und" {
+			items = append(items, Item{Kind: ItemPart, ID: copyID(span.ID), Text: clip(spanText(span.Text), 80)})
 		}
 	}
 	return items
@@ -209,14 +241,14 @@ func partItems(parts []rec.Map) []any {
 
 // imageItems: images without an author's alternative text. The page's alt is then a placeholder.
 // The ORCID logo needs none: its link is named "ORCID iD <iD>" and the logo inside is decorative.
-func imageItems(images []placedSpan) []any {
-	items := []any{}
+func imageItems(images []placedSpan) []Item {
+	items := []Item{}
 	for _, image := range images {
-		if _, linked := image.span["external_link"]; linked {
+		if image.span.ExternalLink != nil {
 			continue
 		}
-		if htmlkit.Undescribed(image.span) {
-			items = append(items, rec.Map{"id": image.span["id"]})
+		if htmlkit.UndescribedSpan(image.span) {
+			items = append(items, Item{Kind: ItemImage, ID: copyID(image.span.ID)})
 		}
 	}
 	return items
@@ -225,29 +257,28 @@ func imageItems(images []placedSpan) []any {
 // imageRow is the image_alternatives row with how many images are decorative (decision 096): an
 // empty alternative the author asked for (artifact, alt={}) is no gap, nor a mark relatex inferred
 // (decision 111), counted apart.
-func imageRow(images []placedSpan) rec.Map {
-	result := row("1.1.1", "image_alternatives", imageItems(images))
+func imageRow(images []placedSpan) StructuralRow {
+	result := makeRow("1.1.1", "image_alternatives", imageItems(images))
 	decorative, inferred := int64(0), int64(0)
 	for _, image := range images {
-		if image.span["decorative"] == true {
+		if image.span.Decorative != nil && *image.span.Decorative {
 			decorative++
-			inferred += boolCount(image.span["alt_provenance"] == "inferred")
+			inferred += boolCount(spanText(image.span.AltProvenance) == "inferred")
 		}
 	}
-	result["decorative"] = decorative
-	if inferred > 0 {
-		result["inferred"] = inferred // decision 111: marks relatex inferred
-	}
+	result.HasDecorative = true
+	result.Decorative = decorative
+	result.Inferred = inferred
 	return result
 }
 
 // draftItems: images whose alternative is a model's draft nobody has reviewed (decision 086). They
 // have a text, so image_alternatives passes them, but no claim may rest on an unreviewed draft.
-func draftItems(images []placedSpan) []any {
-	items := []any{}
+func draftItems(images []placedSpan) []Item {
+	items := []Item{}
 	for _, image := range images {
-		if image.span["alt_provenance"] == "model" {
-			items = append(items, rec.Map{"id": image.span["id"], "alt": clip(str(image.span["alt"]), 80)})
+		if spanText(image.span.AltProvenance) == "model" {
+			items = append(items, Item{Kind: ItemDraft, ID: copyID(image.span.ID), Alt: clip(spanText(image.span.Alt), 80)})
 		}
 	}
 	return items
@@ -261,18 +292,96 @@ func clip(text string, limit int) string {
 	return string(runes[:limit])
 }
 
-func sortedKeys(m rec.Map) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
 func boolCount(value bool) int64 {
 	if value {
 		return 1
 	}
 	return 0
+}
+
+func spanText(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func buildLocator(doc *paperdoc.Document, gapNodes map[string]*gaplocate.Node, sm *sourcemap.Map) *gaplocate.Locator {
+	var gapDoc *gaplocate.Document
+	if doc != nil {
+		labels := make(map[string]string, len(doc.Labels))
+		for name, entry := range doc.Labels {
+			if entry != nil {
+				labels[name] = entry.Target
+			}
+		}
+		gapDoc = &gaplocate.Document{Nodes: gapNodes, Labels: labels}
+	}
+	return gaplocate.NewTyped(gapDoc, locateWords(sm))
+}
+
+func locateSpans(content []*paperdoc.Span) []gaplocate.Span {
+	if len(content) == 0 {
+		return nil
+	}
+	spans := make([]gaplocate.Span, 0, len(content))
+	for _, span := range content {
+		if span == nil {
+			continue
+		}
+		spans = append(spans, locateSpan(span))
+	}
+	return spans
+}
+
+func locateSpan(span *paperdoc.Span) gaplocate.Span {
+	out := gaplocate.Span{Type: span.Type}
+	switch span.Type {
+	case "text", "reference":
+		out.Text = spanText(span.Text)
+	case "table_grid":
+		out.ID = spanText(span.ID)
+		if span.Grid != nil {
+			out.Cells = make([][]gaplocate.Span, len(span.Grid.Cells))
+			for at, cell := range span.Grid.Cells {
+				if cell != nil {
+					out.Cells[at] = locateSpans(cell.Content)
+				}
+			}
+		}
+	}
+	if span.SourceFile != nil && span.SourceLine != nil {
+		out.SourceFile, out.SourceLine = *span.SourceFile, int(*span.SourceLine)
+	}
+	return out
+}
+
+func locateWords(sm *sourcemap.Map) []gaplocate.Word {
+	if sm == nil {
+		return nil
+	}
+	words := make([]gaplocate.Word, len(sm.Words))
+	for index, word := range sm.Words {
+		item := gaplocate.Word{Text: word.Text}
+		for _, origin := range word.Origins {
+			if origin.File != "" && origin.Line > 0 {
+				item.File, item.Line = origin.File, int(origin.Line)
+				break
+			}
+		}
+		words[index] = item
+	}
+	return words
+}
+
+// draftRow is the image_drafts_reviewed row: the unreviewed drafts as gaps, and how many drafts are
+// closed as reviewed by AI and sampled by the author (decision 202), which are no gap.
+func draftRow(images []placedSpan) StructuralRow {
+	result := makeRow("1.1.1", "image_drafts_reviewed", draftItems(images))
+	for _, image := range images {
+		if spanText(image.span.AltProvenance) == "sampled" {
+			result.Sampled++
+		}
+	}
+	return result
 }

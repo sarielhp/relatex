@@ -1,6 +1,9 @@
 package mathtokens
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func tokensOf(source string) ([]rune, []Token) {
 	text := []rune(source)
@@ -8,11 +11,12 @@ func tokensOf(source string) ([]rune, []Token) {
 }
 
 func spelled(tokens []Token) string {
-	result := ""
+	var result strings.Builder
 	for _, token := range tokens {
-		result += token.Glyph + "|"
+		result.WriteString(token.Glyph)
+		result.WriteString("|")
 	}
-	return result
+	return result.String()
 }
 
 func TestTokenizeKeepsGlyphsAndDropsMarkup(t *testing.T) {

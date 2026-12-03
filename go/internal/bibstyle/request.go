@@ -55,7 +55,7 @@ func ReadRequest(output, job string, directories ...string) Request {
 
 func splitNames(list string) []string {
 	names := []string{}
-	for _, name := range strings.Split(list, ",") {
+	for name := range strings.SplitSeq(list, ",") {
 		if name = strings.TrimSpace(name); name != "" {
 			names = append(names, name)
 		}
@@ -86,7 +86,7 @@ func biblatexStyles(recorder string, directories []string) []string {
 	names := []string{}
 	seen := map[string]bool{}
 	bbx := ""
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		file, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "INPUT ")
 		if !ok {
 			continue

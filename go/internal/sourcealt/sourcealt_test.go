@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func evidence() *Evidence {
-	return Read([]rec.Map{
+	return Read([]map[string]any{
 		{"code": "graphic_alternative", "use": int64(1), "alt": "A red  square", "figure": int64(1)},
 		{"code": "graphic_alternative", "use": int64(2), "artifact": true},
 		{"code": "graphic_alternative", "use": int64(3), "alt": ""},
@@ -74,12 +73,12 @@ func TestLeadClipsALongSentenceAtAWord(t *testing.T) {
 }
 
 func TestApplySetsTheSpanFields(t *testing.T) {
-	span := rec.Map{"type": "image"}
+	span := map[string]any{"type": "image"}
 	Apply(span, Description{Alt: "A", Long: "A long text."})
 	if span["alt"] != "A" || span["long_description"] != "A long text." || !figdesc.FromSource(span) {
 		t.Errorf("described: %v", span)
 	}
-	decorative := rec.Map{"type": "image"}
+	decorative := map[string]any{"type": "image"}
 	Apply(decorative, Description{Decorative: true})
 	if decorative["decorative"] != true || decorative["alt"] != nil || !figdesc.FromSource(decorative) {
 		t.Errorf("decorative: %v", decorative)
@@ -87,7 +86,7 @@ func TestApplySetsTheSpanFields(t *testing.T) {
 }
 
 func TestOriginOfIsWhereTheSourceIncludesTheGraphic(t *testing.T) {
-	evidence := Read([]rec.Map{
+	evidence := Read([]map[string]any{
 		{"code": "graphic_origin", "use": int64(1), "file": "36_frechet/frechet.tex", "line": int64(120)},
 		{"code": "graphic_origin", "use": int64(2), "file": "a.tex", "line": int64(0)},
 	})

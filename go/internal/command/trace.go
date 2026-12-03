@@ -51,8 +51,8 @@ func traceMemory(label string) {
 	line := fmt.Sprintf("%3d +%.1fs hwm=%dMB rss=%dMB heap=%dMB sys=%dMB %s\n", memoryCount,
 		time.Since(traceStart).Seconds(), statusMB("VmHWM"), statusMB("VmRSS"), stats.HeapAlloc>>20, stats.Sys>>20, label)
 	if log, err := os.OpenFile(filepath.Join(memoryDirectory, "memory.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-		log.WriteString(line)
-		log.Close()
+		_, _ = log.WriteString(line)
+		_ = log.Close()
 	}
 	name := fmt.Sprintf("%03d-%s.pprof", memoryCount, strings.Trim(unsafeLabel.ReplaceAllString(label, "-"), "-"))
 	if len(name) > 100 {
@@ -60,8 +60,8 @@ func traceMemory(label string) {
 	}
 	if file, err := os.Create(filepath.Join(memoryDirectory, name)); err == nil {
 		runtime.GC()
-		pprof.Lookup("heap").WriteTo(file, 0)
-		file.Close()
+		_ = pprof.Lookup("heap").WriteTo(file, 0)
+		_ = file.Close()
 	}
 }
 
@@ -71,10 +71,10 @@ func statusMB(field string) int {
 	if err != nil {
 		return 0
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if rest, ok := strings.CutPrefix(line, field+":"); ok {
 			var kb int
-			fmt.Sscanf(strings.TrimSpace(rest), "%d", &kb)
+			_, _ = fmt.Sscanf(strings.TrimSpace(rest), "%d", &kb)
 			return kb >> 10
 		}
 	}

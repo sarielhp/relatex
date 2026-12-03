@@ -3,9 +3,6 @@ package language
 import (
 	"strings"
 	"unicode"
-
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/rubynum"
 )
 
 // Detection (decision 111). When the source declares no language, relatex reads the language
@@ -34,6 +31,29 @@ type Certainty struct {
 	ScriptShare float64
 }
 
+// Spec is one language entry in profiles/language-detection.json.
+type Spec struct {
+	Tag    string
+	Name   string
+	Script string
+	Words  []string
+}
+
+// ProfileSpec is the typed input for constructing a detection Profile.
+type ProfileSpec struct {
+	Certainty Certainty
+	Languages []Spec
+}
+
+// DetectionEvidence is the typed evidence record stored on a detected Language.
+type DetectionEvidence struct {
+	Words        int64
+	Hits         int64
+	RunnerUp     string
+	RunnerUpHits int64
+	ScriptWords  int64
+}
+
 // Profile is the detection profile: the thresholds and the languages' frequent words.
 type Profile struct {
 	Certainty Certainty
@@ -45,22 +65,13 @@ type spoken struct {
 	tag, name, script string
 }
 
-// NewProfile reads the profile's data (profiles/language-detection.json).
-func NewProfile(data rec.Map) Profile {
-	certainty := rec.FetchMap(data, "certainty")
-	profile := Profile{Certainty: Certainty{
-		MinimumWords: int(rubynum.Float(rec.Fetch(certainty, "minimum_words"))),
-		MinimumHits:  int(rubynum.Float(rec.Fetch(certainty, "minimum_hits"))),
-		MinimumShare: rubynum.Float(rec.Fetch(certainty, "minimum_share")),
-		Margin:       int(rubynum.Float(rec.Fetch(certainty, "margin"))),
-		ScriptShare:  rubynum.Float(rec.Fetch(certainty, "script_share")),
-	}, index: map[string]int{}}
-	for number, value := range rec.FetchList(data, "languages") {
-		entry := rec.AsMap(value)
-		profile.languages = append(profile.languages, spoken{tag: rec.FetchString(entry, "tag"), name: rec.FetchString(entry, "name"),
-			script: rec.FetchString(entry, "script")})
-		for _, word := range rec.FetchList(entry, "words") {
-			profile.index[rec.AsString(word)] = number
+// NewProfileSpec builds a Profile from a typed ProfileSpec.
+func NewProfileSpec(spec ProfileSpec) Profile {
+	profile := Profile{Certainty: spec.Certainty, index: map[string]int{}}
+	for number, entry := range spec.Languages {
+		profile.languages = append(profile.languages, spoken{tag: entry.Tag, name: entry.Name, script: entry.Script})
+		for _, word := range entry.Words {
+			profile.index[word] = number
 		}
 	}
 	return profile
@@ -75,10 +86,21 @@ type Detection struct {
 	Certain                   bool
 }
 
-// Evidence is the detection as document.json's language.evidence.
-func (d Detection) Evidence() rec.Map {
-	return rec.Map{"words": int64(d.Words), "hits": int64(d.Hits), "runner_up": d.RunnerUp,
-		"runner_up_hits": int64(d.RunnerUpHits), "script_words": int64(d.ScriptWords)}
+// TypedEvidence returns the detection's typed evidence record.
+func (d Detection) TypedEvidence() DetectionEvidence {
+	return DetectionEvidence{
+		Words:        int64(d.Words),
+		Hits:         int64(d.Hits),
+		RunnerUp:     d.RunnerUp,
+		RunnerUpHits: int64(d.RunnerUpHits),
+		ScriptWords:  int64(d.ScriptWords),
+	}
+}
+
+// DetectedLanguage returns a typed Language for a certain detection.
+func DetectedLanguage(d Detection) Language {
+	ev := d.TypedEvidence()
+	return Language{Tag: d.Tag, Source: SourceDetected, Evidence: &ev}
 }
 
 // Detect counts the frequent words of each language in texts and tells whether the winner is
@@ -152,41 +174,4 @@ func letterScript(letter rune) string {
 		return "Greek"
 	}
 	return ""
-}
-
-// Detected is document.json's language for a certain detection: the tag, its source and the
-// evidence.
-func Detected(detection Detection) rec.Map {
-	return rec.Map{"tag": detection.Tag, "source": SourceDetected, "evidence": detection.Evidence()}
-}
-
-// Texts are the text spans' texts of a document's nodes, table cells included, in no
-// particular order (the counts do not depend on it).
-func Texts(nodes rec.Map) []string {
-	texts := []string{}
-	for _, value := range nodes {
-		content, _ := rec.AsMap(value)["content"].([]any)
-		texts = spanTexts(content, texts)
-	}
-	return texts
-}
-
-func spanTexts(content []any, texts []string) []string {
-	for _, value := range content {
-		span, _ := value.(rec.Map)
-		switch span["type"] {
-		case "text":
-			if text, ok := span["text"].(string); ok {
-				texts = append(texts, text)
-			}
-		case "table_grid":
-			grid, _ := span["grid"].(rec.Map)
-			cells, _ := grid["cells"].([]any)
-			for _, cell := range cells {
-				cellContent, _ := rec.AsMap(cell)["content"].([]any)
-				texts = spanTexts(cellContent, texts)
-			}
-		}
-	}
-	return texts
 }

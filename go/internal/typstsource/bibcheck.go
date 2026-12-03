@@ -18,7 +18,6 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The check of a styled bibliography (decision 172, the plan's decision C): typst evaluates a document
@@ -47,6 +46,14 @@ const (
 	mathStart   = ''
 	mathEnd     = ''
 )
+
+// BibDiff records the first difference between LaTeX and Typst for one bibliography entry.
+type BibDiff struct {
+	Key   string
+	Field string
+	Latex string
+	Typst string
+}
 
 // printedEntry is one entry as Pergamon printed it: its key and each cell's runs.
 type printedEntry struct {
@@ -93,12 +100,12 @@ func hasPlaceholders(printed []printedEntry) bool {
 func runCheck(typst, directory string) ([]printedEntry, string) {
 	document := filepath.Join(directory, SupportDirectory, checkFile)
 	writeFile(document, checkDocument)
-	defer os.Remove(document)
+	defer func() { _ = os.Remove(document) }()
 	empty, err := os.MkdirTemp("", "relatex-typst-packages-")
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
-	defer os.RemoveAll(empty)
+	defer func() { _ = os.RemoveAll(empty) }()
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	// No package directory and no network: the export must compile from its own files.
@@ -185,18 +192,20 @@ func (e *exporter) modelTexts(entries []bibEntry) []modelText {
 	texts := make([]modelText, len(entries))
 	for index, entry := range entries {
 		segments := []segment{}
-		for _, span := range content(entry.node) {
+		for _, span := range entry.node.Content {
 			if shown, isURL := e.urlFormula(span); isURL {
 				segments = append(segments, segment{text: shown})
 				continue
 			}
-			if span["type"] == "math" {
+			if span.Type == "math" {
 				segments = append(segments, segment{text: foldMath(e.mathText(span)), math: true})
 				continue
 			}
-			style, _ := span["style"].(rec.Map)
-			shape, series := toS(dig(style, "shape")), toS(dig(style, "series"))
-			segments = append(segments, segment{text: toS(span["text"]), italic: shape == "it" || shape == "sl",
+			shape, series := "", ""
+			if span.Style != nil {
+				shape, series = ptrText(span.Style.Shape), ptrText(span.Style.Series)
+			}
+			segments = append(segments, segment{text: ptrText(span.Text), italic: shape == "it" || shape == "sl",
 				bold: strings.Contains(series, "b")})
 		}
 		texts[index] = modelText{key: entry.key, bibKey: entry.bibKey, text: normalize(segments)}
@@ -313,16 +322,16 @@ func bold(char styledRune) bool   { return char.bold }
 
 // compareEntries: the printed entries against the model's, in order; the reason they differ ("" when
 // they do not) and the first differing entries.
-func compareEntries(model []modelText, printed []printedEntry) (string, []any) {
+func compareEntries(model []modelText, printed []printedEntry) (string, []BibDiff) {
 	if len(printed) != len(model) {
 		return fmt.Sprintf("Pergamon printed %d entries, the paper %d", len(printed), len(model)), nil
 	}
-	differing := []any{}
+	differing := []BibDiff{}
 	count := 0
 	for index, want := range model {
 		got := printed[index]
-		difference := compareEntry(want, got)
-		if difference == nil {
+		difference, differs := compareEntry(want, got)
+		if !differs {
 			continue
 		}
 		count++
@@ -336,15 +345,15 @@ func compareEntries(model []modelText, printed []printedEntry) (string, []any) {
 	return fmt.Sprintf("%d of %d entries differ from the paper's", count, len(model)), differing
 }
 
-// compareEntry is the first difference of one entry (order, text, italic, bold), nil when equal.
-func compareEntry(want modelText, got printedEntry) rec.Map {
+// compareEntry is the first difference of one entry (order, text, italic, bold), false when equal.
+func compareEntry(want modelText, got printedEntry) (BibDiff, bool) {
 	if !strings.EqualFold(got.Key, want.bibKey) {
-		return rec.Map{"key": want.key, "field": "order", "latex": want.key, "typst": got.Key}
+		return BibDiff{Key: want.key, Field: "order", Latex: want.key, Typst: got.Key}, true
 	}
 	text := normalize(got.segments())
 	if latex, typst := plainText(want.text), plainText(text); latex != typst {
 		before, after := differingSpan(latex, typst)
-		return rec.Map{"key": want.key, "field": "text", "latex": before, "typst": after}
+		return BibDiff{Key: want.key, Field: "text", Latex: before, Typst: after}, true
 	}
 	for _, field := range []struct {
 		name  string
@@ -352,11 +361,11 @@ func compareEntry(want modelText, got printedEntry) rec.Map {
 	}{{"italic", italic}, {"bold", bold}} {
 		latex, typst := runs(want.text, field.style), runs(text, field.style)
 		if !slices.Equal(latex, typst) {
-			return rec.Map{"key": want.key, "field": field.name, "latex": strings.Join(latex, " | "),
-				"typst": strings.Join(typst, " | ")}
+			return BibDiff{Key: want.key, Field: field.name, Latex: strings.Join(latex, " | "),
+				Typst: strings.Join(typst, " | ")}, true
 		}
 	}
-	return nil
+	return BibDiff{}, false
 }
 
 // differingSpan: both texts from 20 characters before their first difference, 50 characters long.
@@ -370,11 +379,12 @@ func differingSpan(latex, typst string) (string, string) {
 	return string(a[start:min(len(a), at+50)]), string(b[start:min(len(b), at+50)])
 }
 
-func fileSHA256(path string) any {
+func fileSHA256(path string) *string {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	digest := hex.EncodeToString(sum[:])
+	return &digest
 }

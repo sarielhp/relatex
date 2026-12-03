@@ -11,7 +11,7 @@ import (
 // paints (a figure's text, form XObjects, fill and stroke) so the two numberings differ.
 func TestLinkHoldingTextSortsByItsMarkedContent(t *testing.T) {
 	p := &selem{role: "P", leaf: "p", mcrs: []mcr{{page: 1, mcid: 0, first: 0}, {page: 1, mcid: 20, first: 20}}}
-	link := &selem{role: "Link", leaf: "p#a0", objr: map[string]any{}, first: glyphRef{1, 3},
+	link := &selem{role: "Link", leaf: "p#a0", objr: &objectReference{}, first: glyphRef{1, 3},
 		mcrs: []mcr{{page: 1, mcid: 10, first: 10}}}
 	p.kids = []*selem{link}
 	if page, first := position(link); page != 1 || first != 10 {
@@ -31,7 +31,7 @@ func TestLinkHoldingTextSortsByItsMarkedContent(t *testing.T) {
 // ordinal, so it still sorts by element.first.
 func TestLinkWithoutMarkedContentSortsByItsPaintIndex(t *testing.T) {
 	p := &selem{role: "P", leaf: "p", mcrs: []mcr{{page: 1, mcid: 0, first: 0}, {page: 1, mcid: 5, first: 5}}}
-	link := &selem{role: "Link", leaf: "p#a0", objr: map[string]any{}, first: glyphRef{1, 3}}
+	link := &selem{role: "Link", leaf: "p#a0", objr: &objectReference{}, first: glyphRef{1, 3}}
 	p.kids = []*selem{link}
 	if page, first := position(link); page != 1 || first != 3 {
 		t.Fatalf("the OBJR-only Link begins at %d:%d, want 1:3", page, first)
@@ -46,13 +46,13 @@ func TestLinkWithoutMarkedContentSortsByItsPaintIndex(t *testing.T) {
 }
 
 // kidOrder names the written /K entries: an MCR by its MCID, a kid element as Link.
-func kidOrder(values []any) []string {
+func kidOrder(values pdfArray) []string {
 	var order []string
 	for _, value := range values {
 		switch entry := value.(type) {
-		case string:
+		case pdfStringValue:
 			order = append(order, "Link")
-		case map[string]any:
+		case pdfDict:
 			order = append(order, "MCR"+fmt.Sprint(entry["/MCID"]))
 		}
 	}

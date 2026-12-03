@@ -15,7 +15,7 @@ func TestExportTableCropsAtItsCaption(t *testing.T) {
 		t.Fatalf("crops = %+v", crops)
 	}
 	paper := exportPaper(t, exportReport())
-	page, _ := ReviewPage(paper, Lint(paper, Options{}), "")
+	page, _ := ReviewPage(paper, Lint(paper, Options{Root: testRepoRoot}), "")
 	if !strings.Contains(page, "the export earns the WCAG claim") {
 		t.Error("the review page has no export summary")
 	}

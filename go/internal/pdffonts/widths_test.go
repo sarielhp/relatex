@@ -1,6 +1,7 @@
 package pdffonts
 
 import (
+	"bytes"
 	"math"
 	"testing"
 )
@@ -129,5 +130,33 @@ func TestStandardFontGlyphsAreNotStretched(t *testing.T) {
 	fixer.Fix("1 0 R", Use{Codes: map[int]bool{65: true, 66: true}, Advanced: map[int]bool{65: true}, Compensated: true})
 	if len(fixer.Stretched) != 0 || fixer.Report.Stretched != 0 || fixer.Moved["1 0 R"][65] == 0 {
 		t.Fatalf("a standard font stretched %v, moved %v", fixer.Stretched, fixer.Moved)
+	}
+}
+
+// A standard font without a program is embedded as MuPDF's own CFF program (the one it draws the font
+// with), as a FontFile3 /Type1C: that is what keeps the tagged page's pixels equal to the ordinary one's.
+func TestStandardFontEmbedsMuPDFProgram(t *testing.T) {
+	if (&programs{}).load("Helvetica-Oblique") == nil {
+		t.Skip("no URW standard-font program for Helvetica-Oblique")
+	}
+	store := newMemoryStore()
+	store.objects["1 0 R"] = map[string]any{"/Type": "/Font", "/Subtype": "/Type1", "/BaseFont": "/Helvetica-Oblique"}
+	fixer := NewFixer(store, testTable())
+	fixer.Fix("1 0 R", Use{Codes: map[int]bool{65: true}})
+	descriptor, _ := store.Resolve(store.objects["1 0 R"].(map[string]any)["/FontDescriptor"]).(map[string]any)
+	ref, _ := descriptor["/FontFile3"].(string)
+	data, _ := store.StreamData(ref)
+	if ref == "" || descriptor["/FontFile"] != nil || len(data) < 1000 || !bytes.Contains(data[:64], []byte("NimbusSans-Italic")) {
+		t.Fatalf("descriptor %v, program of %d bytes", descriptor, len(data))
+	}
+}
+
+// Every standard font has its MuPDF program, a bare CFF named for it.
+func TestEveryStandardFontHasMuPDFProgram(t *testing.T) {
+	for standard := range standardFonts {
+		data := mupdfProgram(standard)
+		if len(data) < 1000 || data[0] != 1 || data[1] != 0 {
+			t.Errorf("%s: no CFF program (%d bytes)", standard, len(data))
+		}
 	}
 }

@@ -273,86 +273,121 @@ func (t *tagger) pageFrames() map[int]pageFrame {
 // leave a glyph open, and reports how the two agree.
 func (t *tagger) bindOwners(owners *glyphowner.Owners) OwnerCheck {
 	check := OwnerCheck{Source: "owners"}
-	aligned := t.binding.leafOf
-	bound := map[glyphRef]string{}
+	state := &bindState{
+		owners: owners, aligned: t.binding.leafOf, bound: map[glyphRef]string{}, spans: pageSpans{},
+		fallbackLeaf: map[glyphRef]string{}, placed: map[string]int{}, owned: map[string]int{},
+		named: map[glyphRef]bool{}, cursors: map[string]*runCursor{}, check: &check,
+	}
 	pages := map[int]glyphowner.Page{}
 	for _, p := range owners.Pages {
 		pages[p.Number] = p
 	}
-	cells := t.tableCells(owners, &check.Cells)
-	cuts := map[string]bool{}
+	state.cells = t.tableCells(owners, &check.Cells)
+	state.cuts = map[string]bool{}
 	for _, block := range t.builder.cutBlock {
-		cuts[block] = true
+		state.cuts[block] = true
 	}
 	frames := t.pageFrames()
-	spans := pageSpans{}
-	var fallbacks []glyphRef
-	fallbackLeaf := map[glyphRef]string{}
-	placed := map[string]int{} // characters the tables' geometry bound, by cell
 	t.placedOwners = map[glyphRef]string{}
-	cursors := map[string]*runCursor{}
+	var fallbacks []glyphRef
 	for _, number := range slices.Sorted(maps.Keys(t.painted)) {
-		painted, page := t.painted[number], pages[number]
-		matcher := &ownerMatcher{page: page, painted: painted, frame: frames[number], unknown: map[int]bool{}}
-		for _, index := range page.Unknown {
-			matcher.unknown[index] = true
-		}
-		pairs := matcher.match()
-		leaves, decisions, blocks := make([]string, len(painted)), make([]bool, len(painted)), make([]string, len(painted))
-		for index := range painted {
-			var node string
-			leaves[index], decisions[index], node = t.ownerLeaf(owners, page, pairs, index, &check)
-			if at, ok := pairs[index]; ok && leaves[index] != "" && !matcher.unknown[at] {
-				t.placedOwners[glyphRef{number, index}] = leaves[index]
-			}
-			if cell := t.cellLeaf(cells[number], pairs, index, node); cell != "" {
-				leaves[index], decisions[index] = cell, true
-				if t.builder.artifacts[cell] {
-					leaves[index] = ""
-				}
-				check.Cells.Glyphs++
-				placed[cell] += len(normalized(painted[index].text))
-			} else if cuts[node] {
-				blocks[index] = node
-			}
-		}
-		t.shareRuns(cursors, painted, pairs, blocks, leaves, decisions)
-		filled := completeLigatures(matcher, pairs, leaves, decisions)
-		check.Filled += len(filled)
-		t.placeLigatures(number, leaves, filled)
-		check.Filled += fillGaps(leaves, decisions)
-		open := t.openLeaves(number, blocks, aligned)
-		for index := range painted {
-			ref := glyphRef{number, index}
-			check.Glyphs++
-			leaf, decided := leaves[index], decisions[index]
-			if !decided {
-				leaf = open[index]
-			}
-			check.compare(ref, leaf, aligned[ref], decided)
-			if leaf == "" {
-				continue
-			}
-			if decided {
-				bound[ref] = leaf
-				spans.add(leaf, number)
-			} else {
-				fallbacks = append(fallbacks, ref)
-				fallbackLeaf[ref] = leaf
-			}
-		}
+		fallbacks = append(fallbacks, t.bindPage(state, number, pages[number], frames[number])...)
 	}
 	for _, ref := range fallbacks {
-		if leaf := fallbackLeaf[ref]; spans.near(leaf, ref.page) {
-			bound[ref] = leaf
+		if leaf := state.fallbackLeaf[ref]; state.spans.near(leaf, ref.page) {
+			state.bound[ref] = leaf
 			check.Fallback++
 		} else {
 			check.Stray++
 		}
 	}
-	check.Fallback -= t.dropSurplus(bound, fallbacks, placed)
-	t.binding.leafOf = bound
+	check.Fallback -= t.dropSurplus(state.bound, fallbacks, state.placed)
+	check.Fallback -= t.dropOwnedSurplus(state.bound, fallbacks, state.owned, state.named)
+	t.binding.leafOf = state.bound
 	return check
+}
+
+// bindState carries bindOwners' page-independent accumulators.
+type bindState struct {
+	owners       *glyphowner.Owners
+	cells        cellIndex
+	cuts         map[string]bool
+	cursors      map[string]*runCursor
+	aligned      map[glyphRef]string
+	bound        map[glyphRef]string
+	spans        pageSpans
+	fallbackLeaf map[glyphRef]string
+	placed       map[string]int    // characters the tables' geometry bound, by cell
+	owned        map[string]int    // characters the owners bound, by leaf
+	named        map[glyphRef]bool // glyphs the owners give to a node that is no leaf
+	check        *OwnerCheck
+}
+
+// bindPage binds one painted page's glyphs to the owners' leaves, returning its fallbacks.
+func (t *tagger) bindPage(state *bindState, number int, page glyphowner.Page, frame pageFrame) []glyphRef {
+	painted := t.painted[number]
+	check := state.check
+	matcher := &ownerMatcher{page: page, painted: painted, frame: frame, unknown: map[int]bool{}}
+	for _, index := range page.Unknown {
+		matcher.unknown[index] = true
+	}
+	pairs := matcher.match()
+	leaves, decisions, blocks := make([]string, len(painted)), make([]bool, len(painted)), make([]string, len(painted))
+	for index := range painted {
+		var node string
+		leaves[index], decisions[index], node = t.ownerLeaf(state.owners, page, pairs, index, check)
+		state.named[glyphRef{number, index}] = node != "" && !decisions[index]
+		if cell := t.cellLeaf(state.cells[number], pairs, index, node); cell != "" {
+			leaves[index], decisions[index] = cell, true
+			if t.builder.artifacts[cell] {
+				leaves[index] = ""
+			}
+			check.Cells.Glyphs++
+			state.placed[cell] += len(normalized(painted[index].text))
+		} else if state.cuts[node] {
+			blocks[index] = node
+		}
+		if at, ok := pairs[index]; ok && leaves[index] != "" && !matcher.unknown[at] {
+			t.placedOwners[glyphRef{number, index}] = leaves[index]
+		}
+	}
+	t.shareRuns(state.cursors, painted, pairs, blocks, leaves, decisions)
+	filled := completeLigatures(matcher, pairs, leaves, decisions)
+	check.Filled += len(filled)
+	t.placeLigatures(number, leaves, filled)
+	check.Filled += fillGaps(leaves, decisions)
+	check.Filled += t.completeLeafText(painted, leaves, decisions)
+	check.Filled += fillCopies(painted, leaves, decisions)
+	open := t.openLeaves(number, blocks, state.aligned)
+	return t.recordGlyphs(number, painted, leaves, decisions, open, state.aligned, state.bound, state.spans,
+		state.fallbackLeaf, state.owned, check)
+}
+
+// recordGlyphs records a page's bound glyphs and their leaves, returning the alignment's fallbacks.
+func (t *tagger) recordGlyphs(number int, painted []paintedGlyph, leaves []string, decisions []bool, open []string,
+	aligned, bound map[glyphRef]string, spans pageSpans, fallbackLeaf map[glyphRef]string, owned map[string]int, check *OwnerCheck) []glyphRef {
+	var fallbacks []glyphRef
+	for index := range painted {
+		ref := glyphRef{number, index}
+		check.Glyphs++
+		leaf, decided := leaves[index], decisions[index]
+		if !decided {
+			leaf = open[index]
+		}
+		check.compare(ref, leaf, aligned[ref], decided)
+		if leaf == "" {
+			continue
+		}
+		if decided {
+			owned[leaf] += len([]rune(withoutHyphens(string(normalized(painted[index].text)))))
+			bound[ref] = leaf
+			spans.add(leaf, number)
+		} else {
+			fallbacks = append(fallbacks, ref)
+			fallbackLeaf[ref] = leaf
+		}
+	}
+	return fallbacks
 }
 
 // dropSurplus unbinds the glyphs the alignment gave a cell whose own glyphs the tables' geometry
@@ -364,6 +399,26 @@ func (t *tagger) dropSurplus(bound map[glyphRef]string, fallback []glyphRef, pla
 	for _, ref := range fallback {
 		leaf := bound[ref]
 		if have := placed[leaf]; have > 0 && have >= len([]rune(t.leafText[leaf].text)) {
+			delete(bound, ref)
+			dropped++
+		}
+	}
+	return dropped
+}
+
+// dropOwnedSurplus unbinds the glyphs the alignment gave a leaf whose own glyphs the owners already
+// bound in full, when the owners give the glyph to a node that is no leaf: the alignment, its ")"
+// taken by a formula, found the next ")" in the equation number "(1)" (a display no leaf holds) and
+// the paragraph read back with a stray ")" (papers5 1210).
+// It returns how many glyphs it unbound.
+func (t *tagger) dropOwnedSurplus(bound map[glyphRef]string, fallback []glyphRef, owned map[string]int, named map[glyphRef]bool) int {
+	dropped := 0
+	for _, ref := range fallback {
+		leaf, ok := bound[ref]
+		if !ok || !named[ref] {
+			continue
+		}
+		if want := len([]rune(withoutHyphens(string(normalized(t.leafText[leaf].text))))); want > 0 && owned[leaf] >= want {
 			delete(bound, ref)
 			dropped++
 		}
@@ -387,6 +442,12 @@ func (t *tagger) ownerLeaf(owners *glyphowner.Owners, page glyphowner.Page, pair
 	check.Owned++
 	if _, isLeaf := t.builder.leaves[node]; isLeaf {
 		return node, true, node
+	}
+	if host := t.builder.noteMarkLeaf(node); host != "" {
+		return host, true, node
+	}
+	if formula := t.builder.equationNumberLeaf(node); formula != "" {
+		return formula, true, node
 	}
 	return "", false, node
 }
@@ -443,7 +504,7 @@ func completeLigatures(m *ownerMatcher, pairs map[int]int, leaves []string, deci
 	var filled []int
 	for index := range leaves {
 		at, matched := pairs[index]
-		if !matched || m.unknown[at] || leaves[index] == "" || !decided[index] {
+		if !matched || m.unknown[at] || !decided[index] {
 			continue
 		}
 		rest := ownerText(m.page.Text[at])
@@ -470,6 +531,9 @@ func completeLigatures(m *ownerMatcher, pairs map[int]int, leaves []string, deci
 // it by the leaf's text (papers6 1124).
 func (t *tagger) placeLigatures(number int, leaves []string, filled []int) {
 	for _, index := range filled {
+		if leaves[index] == "" {
+			continue
+		}
 		t.placedOwners[glyphRef{number, index}] = leaves[index]
 	}
 }
@@ -482,7 +546,7 @@ const gapLength = 4
 // many it gave.
 func fillGaps(leaves []string, decided []bool) int {
 	filled := 0
-	for start := 0; start < len(leaves); start++ {
+	for start := range len(leaves) {
 		if decided[start] || start == 0 || !decided[start-1] || leaves[start-1] == "" {
 			continue
 		}
@@ -497,6 +561,23 @@ func fillGaps(leaves []string, decided []bool) int {
 			leaves[at], decided[at] = leaves[start-1], true
 			filled++
 		}
+	}
+	return filled
+}
+
+// fillCopies gives an open glyph the layout has no record of the leaf of the glyph painted just
+// before it. MuPDF's structured text drops a glyph it reads as a copy of the one it has (a PiCTeX
+// dotted line paints a dot every 0.2 pt; svgoutline/merge.go): the copy is painted after the glyph
+// it merges into, and fillGaps only reaches it between two glyphs of one leaf, not at the end of a
+// line of dots. It returns how many it gave.
+func fillCopies(painted []paintedGlyph, leaves []string, decided []bool) int {
+	filled := 0
+	for index := 1; index < len(leaves); index++ {
+		if decided[index] || !painted[index].unknown || !decided[index-1] || leaves[index-1] == "" {
+			continue
+		}
+		leaves[index], decided[index] = leaves[index-1], true
+		filled++
 	}
 	return filled
 }

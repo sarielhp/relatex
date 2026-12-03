@@ -49,13 +49,13 @@ function M.begin_index()
   local text = handle and handle:read('a')
   if handle then handle:close() end
   if not text then
-    emit('diagnostic', {code = 'index_source', file = file or '', missing = true})
+    emit('index', {type = 'source', file = file or '', missing = true})
     return
   end
   local size = 900000
   local parts = math.max(1, math.ceil(#text / size))
   for part = 1, parts do
-    emit('diagnostic', {code = 'index_source', file = file, part = part, parts = parts,
+    emit('index', {type = 'source', file = file, part = part, parts = parts,
       text = text:sub((part - 1) * size + 1, part * size)})
   end
 end
@@ -65,7 +65,7 @@ function M.item(level)
   if not emit then return end
   items = items + 1
   tex.setattribute(item_attr, items)
-  emit('diagnostic', {code = 'index_item', item = items, level = level})
+  emit('index', {type = 'item', item = items, level = level})
 end
 
 -- Anchors bind to the glyphs a line holds itself (top): a glyph inside a box in the line belongs to
@@ -87,7 +87,7 @@ local function scan(head, state, line, top, owner_attr, slot_attr, decoration_at
           local key = item .. ':' .. owner
           if not item_owners[key] then
             item_owners[key] = true
-            emit('diagnostic', {code = 'index_item_owner', item = item, owner = owner})
+            emit('index', {type = 'item_owner', item = item, owner = owner})
           end
         end
       end

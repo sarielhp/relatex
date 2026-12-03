@@ -1,0 +1,395 @@
+{
+  "comment": "Conformance vectors of the text folds (decision 196 item 4). go/internal/fold/fold_test.go runs every fold that lists \"go\"; test/fold_test.rb runs every fold that lists \"ruby\" against lib/relatex/fold.rb. A vector with \"ruby_out\" is a known difference: Ruby expects ruby_out where Go expects out. The call sites of each fold are named in \"sites\"; two folds that look alike are separate entries because their call sites need different sets.",
+  "folds": {
+    "asterisk": {
+      "languages": [
+        "go",
+        "ruby"
+      ],
+      "about": "U+2217 asterisk operator prints as the plain asterisk",
+      "sites": [
+        "evidence.SameMark",
+        "notes.markKey",
+        "notes.printedMark (twice)",
+        "Relatex::NotesPrintedText.compact"
+      ],
+      "vectors": [
+        {
+          "in": "",
+          "out": ""
+        },
+        {
+          "in": "*",
+          "out": "*"
+        },
+        {
+          "in": "∗",
+          "out": "*"
+        },
+        {
+          "in": "a∗b∗",
+          "out": "a*b*"
+        },
+        {
+          "in": "∗*",
+          "out": "**"
+        },
+        {
+          "in": "†",
+          "out": "†"
+        },
+        {
+          "in": "*⋆",
+          "out": "*⋆"
+        },
+        {
+          "in": "x",
+          "out": "x"
+        }
+      ]
+    },
+    "minus": {
+      "languages": [
+        "go",
+        "ruby"
+      ],
+      "about": "U+2212 minus sign reads as hyphen-minus",
+      "sites": [
+        "reading targets.go page/tag use",
+        "reading splituses.go",
+        "Relatex::MathRows tag text",
+        "typstsource urlFormula, mathRun"
+      ],
+      "vectors": [
+        {
+          "in": "",
+          "out": ""
+        },
+        {
+          "in": "−",
+          "out": "-"
+        },
+        {
+          "in": "1−2",
+          "out": "1-2"
+        },
+        {
+          "in": "1-2",
+          "out": "1-2"
+        },
+        {
+          "in": "–",
+          "out": "–"
+        }
+      ]
+    },
+    "hyphen_variants": {
+      "languages": [
+        "go",
+        "ruby"
+      ],
+      "about": "U+2010 hyphen and U+2011 non-breaking hyphen read as hyphen-minus",
+      "sites": [
+        "frontmatter.compactProse",
+        "Relatex::PaperFrontmatter#compact_prose"
+      ],
+      "vectors": [
+        {
+          "in": "",
+          "out": ""
+        },
+        {
+          "in": "‐",
+          "out": "-"
+        },
+        {
+          "in": "‑",
+          "out": "-"
+        },
+        {
+          "in": "a‐b‑c",
+          "out": "a-b-c"
+        },
+        {
+          "in": "­",
+          "out": "­"
+        },
+        {
+          "in": "−",
+          "out": "−"
+        },
+        {
+          "in": "-",
+          "out": "-"
+        }
+      ]
+    },
+    "plain_tag": {
+      "languages": [
+        "go",
+        "ruby"
+      ],
+      "about": "a printed tag and its recorded number: NFKC, hyphens (hyphen-minus, minus, U+2010) dropped, primes to apostrophe, the asterisk operator U+2217 to the asterisk",
+      "sites": [
+        "reading mathrows.go tag comparison",
+        "Relatex::LabelsObserved#same_number?"
+      ],
+      "vectors": [
+        {
+          "in": "",
+          "out": ""
+        },
+        {
+          "in": "I-RI1",
+          "out": "IRI1"
+        },
+        {
+          "in": "I‐RI1",
+          "out": "IRI1"
+        },
+        {
+          "in": "I−RI1",
+          "out": "IRI1"
+        },
+        {
+          "in": "A′",
+          "out": "A'"
+        },
+        {
+          "in": "A’",
+          "out": "A'"
+        },
+        {
+          "in": "𝐴",
+          "out": "A"
+        },
+        {
+          "in": "(𝐴-1)",
+          "out": "(A1)"
+        },
+        {
+          "in": "‑",
+          "out": ""
+        },
+        {
+          "in": "­",
+          "out": "­"
+        },
+        {
+          "in": "(∗)",
+          "out": "(*)"
+        }
+      ]
+    },
+    "trim_line_break_hyphen": {
+      "languages": [
+        "go",
+        "ruby"
+      ],
+      "about": "one trailing line-break hyphen character (hyphen-minus, U+2010, soft hyphen); Ruby sources/source_map use [-soft hyphen] without U+2010 (a known difference, not mirrored)",
+      "sites": [
+        "sourcemap.validate",
+        "synchronize.capture (hyphen word end)",
+        "pdftag.isHyphen",
+        "Relatex::SourceMapValidation (typeset word end)"
+      ],
+      "vectors": [
+        {
+          "in": "",
+          "out": ""
+        },
+        {
+          "in": "-",
+          "out": ""
+        },
+        {
+          "in": "‐",
+          "out": ""
+        },
+        {
+          "in": "­",
+          "out": ""
+        },
+        {
+          "in": "ab-",
+          "out": "ab"
+        },
+        {
+          "in": "ab‐",
+          "out": "ab"
+        },
+        {
+          "in": "ab­",
+          "out": "ab"
+        },
+        {
+          "in": "ab--",
+          "out": "ab-"
+        },
+        {
+          "in": "-‑",
+          "out": "-‑"
+        },
+        {
+          "in": "ab−",
+          "out": "ab−"
+        },
+        {
+          "in": "-ab",
+          "out": "-ab"
+        }
+      ]
+    },
+    "squeeze_space": {
+      "languages": [
+        "go",
+        "ruby"
+      ],
+      "about": "gsub(/[[:space:]]+/, replacement): every Unicode white-space run, ends included",
+      "sites": [
+        "reading squeeze (page references, name references, targets, split uses)",
+        "Relatex::ReadingEvidence",
+        "Relatex::A11ySpeech"
+      ],
+      "vectors": [
+        {
+          "in": "",
+          "out": "",
+          "replacement": " "
+        },
+        {
+          "in": "a  b",
+          "out": "a b",
+          "replacement": " "
+        },
+        {
+          "in": "  a \t b\n",
+          "out": " a b ",
+          "replacement": " "
+        },
+        {
+          "in": "a\u000bb\fc　d",
+          "out": "abcd",
+          "replacement": ""
+        },
+        {
+          "in": "a b c",
+          "out": "abc",
+          "replacement": ""
+        },
+        {
+          "in": "a​b",
+          "out": "a​b",
+          "replacement": " "
+        }
+      ]
+    },
+    "squeeze_ascii_space": {
+      "languages": [
+        "go",
+        "ruby"
+      ],
+      "about": "gsub(/\\s+/, replacement): Go regexp \\s is space, tab, newline, form feed, carriage return; Ruby \\s adds the vertical tab; neither folds the no-break space (a known Go/Ruby difference on the vertical tab)",
+      "sites": [
+        "frontmatter.squeezeSpace",
+        "Relatex::PaperFrontmatter#compact_prose",
+        "sourcealt, figdesc, bookindex (\\s+ to one space)"
+      ],
+      "vectors": [
+        {
+          "in": "",
+          "out": "",
+          "replacement": " "
+        },
+        {
+          "in": "a  b",
+          "out": "a b",
+          "replacement": " "
+        },
+        {
+          "in": "  a\t b\r\n",
+          "out": " a b ",
+          "replacement": " "
+        },
+        {
+          "in": "a\fb",
+          "out": "ab",
+          "replacement": ""
+        },
+        {
+          "in": "a b",
+          "out": "a b",
+          "replacement": " "
+        },
+        {
+          "in": "a\u000bb",
+          "out": "a\u000bb",
+          "replacement": "",
+          "ruby_out": "ab"
+        },
+        {
+          "in": "a　b",
+          "out": "a　b",
+          "replacement": ""
+        }
+      ]
+    },
+    "printed_text": {
+      "languages": [
+        "go",
+        "ruby"
+      ],
+      "about": "the text a label number or note mark printed (collector step 3), as the product stores and reads it: NFKC, prime and typographic apostrophe as the apostrophe, minus and U+2010 as the hyphen-minus, white space runs as one space, trimmed",
+      "sites": [
+        "evidence.ObservedPrinted",
+        "Relatex::PrintedNumbers.labels"
+      ],
+      "vectors": [
+        {
+          "in": "",
+          "out": ""
+        },
+        {
+          "in": "3",
+          "out": "3"
+        },
+        {
+          "in": "  IV - A ",
+          "out": "IV - A"
+        },
+        {
+          "in": "Pτ",
+          "out": "Pτ"
+        },
+        {
+          "in": "A′",
+          "out": "A'"
+        },
+        {
+          "in": "A’",
+          "out": "A'"
+        },
+        {
+          "in": "A−1",
+          "out": "A-1"
+        },
+        {
+          "in": "IV‐A",
+          "out": "IV-A"
+        },
+        {
+          "in": "𝑃",
+          "out": "P"
+        },
+        {
+          "in": "a  \n b",
+          "out": "a b"
+        },
+        {
+          "in": "†",
+          "out": "†"
+        }
+      ]
+    }
+  }
+}

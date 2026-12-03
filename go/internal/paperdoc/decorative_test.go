@@ -3,11 +3,37 @@ package paperdoc
 import (
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/links"
 )
 
-func image(id, asset, source string, width, height int64) rec.Map {
-	return rec.Map{"type": "image", "id": id, "asset": asset, "source": source, "width_sp": width, "height_sp": height}
+func TestOnlyTheGeneratedLogoOfANamedOrcidLinkIsDecorative(t *testing.T) {
+	size := int64(7 * 65536)
+	logo := Span{
+		Type: "image", Source: new(links.OrcidSource), ExternalLink: new("profile"),
+		WidthSP: &size, HeightSP: &size,
+	}
+	unlinked, described, other := logo, logo, logo
+	unlinked.ExternalLink = nil
+	described.Alt, described.AltProvenance = new("Author profile"), new("author")
+	other.Source = new("author/orcid.pdf")
+	nodes := map[string]*Node{"authors": {Content: []*Span{&logo, &unlinked, &described, &other}}}
+
+	if got := InferDecorative(nodes); got != 1 {
+		t.Fatalf("marked %d images decorative, want the linked logo alone", got)
+	}
+	if logo.Decorative == nil || !*logo.Decorative || textOf(logo.AltProvenance) != Inferred || textOf(logo.ExternalLink) != "profile" {
+		t.Errorf("linked logo = %v", logo.Map())
+	}
+	if unlinked.Decorative != nil || other.Decorative != nil || described.Decorative != nil || textOf(described.AltProvenance) != "author" {
+		t.Error("an independent image or an author's alternative changed")
+	}
+	if got := InferDecorative(nodes); got != 0 {
+		t.Errorf("second pass marked %d images", got)
+	}
+}
+
+func image(id, asset, source string, width, height int64) map[string]any {
+	return map[string]any{"type": "image", "id": id, "asset": asset, "source": source, "width_sp": width, "height_sp": height}
 }
 
 // Decision 111: an invisible image, a tiny drawn mark repeated three times and a drawn rule are
@@ -16,12 +42,12 @@ func image(id, asset, source string, width, height int64) rec.Map {
 func TestInferDecorative(t *testing.T) {
 	point := int64(65_536)
 	pt := func(value float64) int64 { return int64(value * 65_536) }
-	bullet := func(id string) rec.Map { return image(id, "b", "rendered/b.pdf", 4*point, 4*point) }
+	bullet := func(id string) map[string]any { return image(id, "b", "rendered/b.pdf", 4*point, 4*point) }
 	described := image("d", "e", "", point, point)
 	described["alt"], described["alt_provenance"] = "A dot", "source"
 	describedRule := image("r6", "r6", "rendered/r6.pdf", pt(220.8), pt(1))
 	describedRule["alt"], describedRule["alt_provenance"] = "A rule", "source"
-	images := []rec.Map{bullet("b1"), bullet("b2"), bullet("b3"),
+	images := []map[string]any{bullet("b1"), bullet("b2"), bullet("b3"),
 		image("i", "i", "rendered/i.pdf", point, 2*point),
 		image("t1", "t", "rendered/t.pdf", 4*point, 4*point), image("t2", "t", "rendered/t.pdf", 4*point, 4*point),
 		image("f1", "f", "icon.png", 4*point, 4*point), image("f2", "f", "icon.png", 4*point, 4*point), image("f3", "f", "icon.png", 4*point, 4*point),
@@ -36,8 +62,8 @@ func TestInferDecorative(t *testing.T) {
 	for _, span := range images {
 		content = append(content, span)
 	}
-	nodes := rec.Map{"p": rec.Map{"content": content}}
-	if marked := InferDecorative(nodes); marked != 6 {
+	nodes := map[string]any{"p": map[string]any{"content": content}}
+	if marked := typedPass(nodes, InferDecorative); marked != 6 {
 		t.Fatalf("marked %d, want 6", marked)
 	}
 	for _, span := range images {
@@ -46,7 +72,7 @@ func TestInferDecorative(t *testing.T) {
 			t.Errorf("%s: decorative %v", span["id"], got)
 		}
 	}
-	for _, span := range []rec.Map{described, describedRule} {
+	for _, span := range []map[string]any{described, describedRule} {
 		if span["alt_provenance"] != "source" {
 			t.Errorf("%s: a described image keeps its description", span["id"])
 		}
@@ -57,20 +83,20 @@ func TestInferDecorative(t *testing.T) {
 // navigation dots, the current frame's dot unique); a pair, or a row broken by words, is not.
 func TestInferDecorativeRowOfMarks(t *testing.T) {
 	pt := func(value float64) int64 { return int64(value * 65_536) }
-	dot := func(id string) rec.Map { return image(id, id, "rendered/"+id+".pdf", pt(4), pt(4.3)) }
-	space := rec.Map{"type": "text", "text": " "}
-	word := rec.Map{"type": "text", "text": "and"}
-	row := rec.Map{"content": []any{dot("a"), space, dot("b"), dot("c")}}
-	pair := rec.Map{"content": []any{dot("d"), dot("e")}}
-	broken := rec.Map{"content": []any{dot("f"), word, dot("g"), dot("h")}}
-	mixed := rec.Map{"content": []any{dot("i"), dot("j"), image("k", "k", "rendered/k.pdf", pt(5.9), pt(4.3))}}
-	nodes := rec.Map{"row": row, "pair": pair, "broken": broken, "mixed": mixed}
-	if marked := InferDecorative(nodes); marked != 3 {
+	dot := func(id string) map[string]any { return image(id, id, "rendered/"+id+".pdf", pt(4), pt(4.3)) }
+	space := map[string]any{"type": "text", "text": " "}
+	word := map[string]any{"type": "text", "text": "and"}
+	row := map[string]any{"content": []any{dot("a"), space, dot("b"), dot("c")}}
+	pair := map[string]any{"content": []any{dot("d"), dot("e")}}
+	broken := map[string]any{"content": []any{dot("f"), word, dot("g"), dot("h")}}
+	mixed := map[string]any{"content": []any{dot("i"), dot("j"), image("k", "k", "rendered/k.pdf", pt(5.9), pt(4.3))}}
+	nodes := map[string]any{"row": row, "pair": pair, "broken": broken, "mixed": mixed}
+	if marked := typedPass(nodes, InferDecorative); marked != 3 {
 		t.Fatalf("marked %d, want 3 (the row a, b, c)", marked)
 	}
 	for _, node := range nodes {
-		for _, item := range rec.AsMap(node)["content"].([]any) {
-			span := item.(rec.Map)
+		for _, item := range node.(map[string]any)["content"].([]any) {
+			span := item.(map[string]any)
 			if span["type"] != "image" {
 				continue
 			}
@@ -85,9 +111,11 @@ func TestInferDecorativeRowOfMarks(t *testing.T) {
 // A navigation row whose current dot is a point narrower (4x4, 3x4, 4x4) is one row (amendment 4).
 func TestInferDecorativeRowWithNarrowDot(t *testing.T) {
 	pt := func(value float64) int64 { return int64(value * 65_536) }
-	dot := func(id string, width float64) rec.Map { return image(id, id, "rendered/"+id+".pdf", pt(width), pt(4)) }
+	dot := func(id string, width float64) map[string]any {
+		return image(id, id, "rendered/"+id+".pdf", pt(width), pt(4))
+	}
 	spans := []any{dot("a", 4), dot("b", 3), dot("c", 4)}
-	if marked := InferDecorative(rec.Map{"p": rec.Map{"content": spans}}); marked != 3 {
+	if marked := typedPass(map[string]any{"p": map[string]any{"content": spans}}, InferDecorative); marked != 3 {
 		t.Fatalf("marked %d, want 3", marked)
 	}
 }
@@ -97,10 +125,10 @@ func TestInferDecorativeRowWithNarrowDot(t *testing.T) {
 // not, and a 2 pt rule boxed at 2 bp is a rule.
 func TestInferDecorativeBars(t *testing.T) {
 	pt := func(value float64) int64 { return int64(value * 65_536) }
-	bar := func(id string, height float64) rec.Map {
+	bar := func(id string, height float64) map[string]any {
 		return image(id, id, "rendered/"+id+".pdf", pt(364.4), pt(height))
 	}
-	spans := []rec.Map{bar("b1", 4.015), bar("b2", 4.015), bar("b3", 4.015),
+	spans := []map[string]any{bar("b1", 4.015), bar("b2", 4.015), bar("b3", 4.015),
 		bar("t1", 5.02), bar("t2", 5.02), bar("t3", 5.02), bar("lone", 3.01),
 		image("s1", "s1", "rendered/s1.pdf", pt(50), pt(3)), image("s2", "s2", "rendered/s2.pdf", pt(50), pt(3)),
 		image("s3", "s3", "rendered/s3.pdf", pt(50), pt(3)),
@@ -110,7 +138,7 @@ func TestInferDecorativeBars(t *testing.T) {
 	for _, span := range spans {
 		content = append(content, span)
 	}
-	if marked := InferDecorative(rec.Map{"p": rec.Map{"content": content}}); marked != 4 {
+	if marked := typedPass(map[string]any{"p": map[string]any{"content": content}}, InferDecorative); marked != 4 {
 		t.Fatalf("marked %d, want 4", marked)
 	}
 	for _, span := range spans {
@@ -127,7 +155,7 @@ func TestInferIconAlt(t *testing.T) {
 	pt := func(value float64) int64 { return int64(value * 65_536) }
 	described := image("described", "x", "orcid.pdf", pt(9), pt(9))
 	described["alt"], described["alt_provenance"] = "ORCID profile", "source"
-	spans := []rec.Map{
+	spans := []map[string]any{
 		image("aas", "a", "Orcid-ID.png", pt(9), pt(9)), image("lipics", "b", "orcid", pt(9), pt(9)),
 		image("beamer", "c", "images/orcid.pdf", pt(10), pt(10)),
 		image("mail", "d", "relatex-texmf/tex/latex/els-cas-templates/thumbnails/cas-email.jpeg", pt(8), pt(8)),
@@ -138,7 +166,7 @@ func TestInferIconAlt(t *testing.T) {
 	for _, span := range spans {
 		content = append(content, span)
 	}
-	if named := InferIconAlt(rec.Map{"p": rec.Map{"content": content}}); named != 5 {
+	if named := typedPass(map[string]any{"p": map[string]any{"content": content}}, InferIconAlt); named != 5 {
 		t.Fatalf("named %d, want 5", named)
 	}
 	want := map[string]string{"aas": "ORCID iD", "lipics": "ORCID iD", "beamer": "ORCID iD", "mail": "Email", "url": "URL"}

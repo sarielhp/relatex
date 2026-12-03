@@ -8,12 +8,13 @@ package figdesc
 import (
 	"errors"
 	"fmt"
-	"github.com/sarielhp/relatex/internal/authordir"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/authordir"
 )
 
 // FileName is the sidecar, relative to the paper directory (decision 124).
@@ -25,6 +26,10 @@ const (
 	Author   = "author"
 	Model    = "model"
 	Reviewed = "reviewed"
+	// Sampled is a model draft two AI judges accepted and the author closed by a bulk accept after
+	// a clean random sample of its review round (decision 202): reviewed by AI, sampled by the
+	// author, never the author's own review.
+	Sampled = "sampled"
 	// Source is the provenance of a description the LaTeX source gives (decision 096), which no
 	// sidecar entry or model draft replaces.
 	Source = "source"
@@ -43,7 +48,7 @@ const figuresTable = "figs"
 
 // entryKeys are the settings of a figure entry; approvalKeys those of [approval].
 var (
-	entryKeys    = []string{"alt", "long", "details", "decorative", "provenance", "model", "sha256", "prompt", "drafted", "rested_on", "reviewed"}
+	entryKeys    = []string{"alt", "long", "details", "decorative", "provenance", "model", "sha256", "view", "prompt", "drafted", "rested_on", "reviewed", "judges", "sample"}
 	approvalKeys = []string{"upload", "approved", "command"}
 )
 
@@ -59,12 +64,17 @@ type Entry struct {
 	Provenance string
 	Model      string // the drafting model's name, for a draft
 	SHA256     string // the figure the text describes
+	View       string // "whole" records that a bare hash described the default whole view
 	Prompt     string // the prompt version a draft was made with
 	Drafted    string // dates, YYYY-MM-DD
 	Reviewed   string
 	// RestedOn is what a draft was made from (decision 123): ipe, trace, bitmap or image; empty in
 	// a draft from before it was recorded.
 	RestedOn string
+	// Judges and Sample name, for a sampled entry (decision 202), the AI judges that accepted the
+	// draft and the review sample that closed it.
+	Judges string
+	Sample string
 }
 
 // Approval is the author's recorded consent to send this paper's figures off the machine.
@@ -132,7 +142,8 @@ func Parse(text string) (*Sidecar, error) {
 func (s *Sidecar) readEntry(table *section) error {
 	entry := &Entry{Key: table.path[1], Provenance: Author}
 	targets := map[string]*string{"alt": &entry.Alt, "long": &entry.Long, "details": &entry.Details, "provenance": &entry.Provenance, "model": &entry.Model,
-		"sha256": &entry.SHA256, "prompt": &entry.Prompt, "drafted": &entry.Drafted, "rested_on": &entry.RestedOn, "reviewed": &entry.Reviewed}
+		"sha256": &entry.SHA256, "view": &entry.View, "prompt": &entry.Prompt, "drafted": &entry.Drafted, "rested_on": &entry.RestedOn, "reviewed": &entry.Reviewed,
+		"judges": &entry.Judges, "sample": &entry.Sample}
 	for _, key := range table.order {
 		value := table.fields[key]
 		if key == "decorative" {
@@ -163,8 +174,8 @@ func (s *Sidecar) readEntry(table *section) error {
 // checkEntry checks what an entry's keys say together: a known provenance, and details only beside
 // the short description they extend (decision 125).
 func checkEntry(entry *Entry, table *section) error {
-	if !slices.Contains([]string{Author, Model, Reviewed}, entry.Provenance) {
-		return lineError(table.fields["provenance"].start, `provenance is "author", "model" or "reviewed"`)
+	if !slices.Contains([]string{Author, Model, Reviewed, Sampled}, entry.Provenance) {
+		return lineError(table.fields["provenance"].start, `provenance is "author", "model", "reviewed" or "sampled"`)
 	}
 	if Normalize(entry.Details) != "" && Normalize(entry.Long) == "" {
 		return lineError(table.fields["details"].start, "details extend the short description: an entry with details also has long")
@@ -209,13 +220,38 @@ func (s *Sidecar) Keys() []string {
 	return keys
 }
 
+// Matches checks the recorded view as well as its bytes. Older model drafts
+// used the same bare hash for a crop and a whole first page.
+func (e *Entry) Matches(identity string) bool {
+	return e.SHA256 == identity && (strings.Contains(identity, "#") || e.View == "whole" || e.Provenance == Author)
+}
+
+// LegacyCropDrafts excludes bare hashes when the entry's known placement is
+// another view or it cannot be identified among the views of those bytes.
+func (s *Sidecar) LegacyCropDrafts(figures []*Figure) map[string]string {
+	otherViews, current := map[string]bool{}, map[string]string{}
+	for _, figure := range figures {
+		current[figure.Key] = figure.Identity()
+		if current[figure.Key] != figure.SHA256 {
+			otherViews[figure.SHA256] = true
+		}
+	}
+	ambiguous := map[string]string{}
+	for key, entry := range s.Entries {
+		if otherViews[entry.SHA256] && current[key] != entry.SHA256 {
+			ambiguous[key] = entry.SHA256
+		}
+	}
+	return ambiguous
+}
+
 // BySHA is an entry with drafted or reviewed text for the figure identity (its SHA-256, page and
 // box, decision 123) other than key; nil when there is none. A renamed figure, or another view of
 // the same page, reuses it instead of being sent again; another page or box does not.
-func (s *Sidecar) BySHA(identity, key string) *Entry {
+func (s *Sidecar) BySHA(identity, key string, ambiguous map[string]string) *Entry {
 	for _, name := range s.Keys() {
 		entry := s.Entries[name]
-		if name != key && entry.SHA256 == identity && entry.Alt != "" && entry.Provenance != Author {
+		if name != key && (entry.View == "whole" || ambiguous[name] != identity) && entry.Matches(identity) && entry.Alt != "" && entry.Provenance != Author {
 			return entry
 		}
 	}

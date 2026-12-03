@@ -1,17 +1,15 @@
 package extlinks
 
-import (
-	"testing"
+import "testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
-)
-
-func TestValidateWithoutLinks(_ *testing.T) {
-	Validate(rec.Map{"block_order": []any{}, "nodes": rec.Map{}})
+func TestValidateWithoutLinks(t *testing.T) {
+	if err := CheckRecord("../../..", map[string]any{"block_order": []any{}, "nodes": map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestProjectWithoutCollection(t *testing.T) {
-	if Project(rec.Map{"diagnostics": []any{}}, rec.Map{}, nil) != nil {
+	if graph, err := ProjectRecord("../../..", map[string]any{"diagnostics": []any{}}, map[string]any{}, nil); graph != nil || err != nil {
 		t.Error("a paper without external links projects no graph")
 	}
 }

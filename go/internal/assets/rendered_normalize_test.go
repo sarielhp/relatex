@@ -13,7 +13,7 @@ import (
 // A drawn picture's region (sp from the page's lower-left corner) is its box in bp from the
 // top-left corner, as the glyph owners' positions are.
 func TestPictureBoxIsTopLeftBigPoints(t *testing.T) {
-	region := []any{int64(100 * spPerBP), int64(200 * spPerBP), int64(300 * spPerBP), 250.5 * spPerBP}
+	region := [4]float64{float64(int64(100 * spPerBP)), float64(int64(200 * spPerBP)), float64(int64(300 * spPerBP)), 250.5 * spPerBP}
 	if got := pictureBox(region, 792); got != [4]float64{100, 541.5, 300, 592} {
 		t.Fatalf("box %v", got)
 	}

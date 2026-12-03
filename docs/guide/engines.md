@@ -1,14 +1,14 @@
 # pdfLaTeX and XeLaTeX sources
 
 reLaTeX builds everything with **LuaLaTeX**, because its recording packages are written in Lua.
-You do not choose the engine. Most sources written for pdfLaTeX or XeLaTeX build under LuaLaTeX
+Use `--engine PATH` to choose a LuaLaTeX executable. Most sources written for pdfLaTeX or XeLaTeX build under LuaLaTeX
 unchanged: `inputenc` (UTF-8), `fontenc`, `fontspec`, `unicode-math`, `polyglossia` and `iftex`
 all work. For the rest reLaTeX has two fallbacks.
 
 ## The compatibility layer
 
-Every build first runs your source exactly as it is. Only when the first LuaLaTeX pass fails
-does reLaTeX read its log for one of these causes:
+The first build starts without the compatibility layer. reLaTeX checks the first-pass log for
+these causes after a failed build. Certain warnings can also trigger a retry after a successful build.
 
 | The log shows | Typical cause | Shim |
 |---|---|---|
@@ -32,7 +32,8 @@ undefined:
   nothing; `xunicode` treated as loaded;
 - `fontspec`: the font commands load `fontspec` when first used.
 
-At most three restarts happen. A source that builds without the layer never gets it.
+Each available shim can be added once. If a warning-driven retry breaks an otherwise successful
+build, reLaTeX drops the new shims and rebuilds with the earlier settings.
 
 The layer is part of the build that the export is read from and checked against, so it is not a
 loss. It is recorded: the terminal shows a line such as
@@ -64,8 +65,9 @@ with `{\v Z}` for such names, keeps the letter.
 
 ## What still does not work
 
-- `inputenc` encodings other than UTF-8 (`latin1`, `cp1252`, …): LuaTeX reads UTF-8 only.
-  Convert the files to UTF-8.
+- The input encoding shim can convert working files to UTF-8 when the source declares a single
+  recognised legacy encoding, such as `latin1` or `cp1252`. Convert the files yourself when
+  the shim cannot handle their encoding.
 - XeTeX-only packages beyond `xunicode`, such as `xeCJK` and `xgreek`.
 - pdfTeX's `\pdfmdfivesum` and `\pdffilemoddate`.
 - Packages that need shell escape or Python: `minted`, `pythontex`.

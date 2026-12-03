@@ -11,7 +11,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/split"
 )
 
@@ -70,7 +69,7 @@ func stageRecord(name string) bool {
 func copyDeliverable(from, to string, top bool) {
 	info, err := os.Lstat(from)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if !info.IsDir() {
 		copyFile(from, to, info.Mode().Perm())
@@ -79,7 +78,7 @@ func copyDeliverable(from, to string, top bool) {
 	mkdirAll(to)
 	entries, err := os.ReadDir(from)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	for _, entry := range entries {
 		if !top || !stageRecord(entry.Name()) {
@@ -211,7 +210,7 @@ func (c *conversion) outputExclusions() []string {
 func checkDeliveries(output string, list []delivery, owned []string) {
 	for _, item := range list {
 		if _, err := os.Lstat(filepath.Join(output, item.name)); err == nil && !slices.Contains(owned, item.name) {
-			rec.Fail("%s exists in %s and relatex did not write it; move it away or choose another output directory with -o DIR",
+			fail("%s exists in %s and relatex did not write it; move it away or choose another output directory with -o DIR",
 				item.name, output)
 		}
 	}

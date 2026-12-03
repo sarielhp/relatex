@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,18 +11,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/lockfile"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
 // seedFiles are the convergence files and the generated bibliography: what a settled build
 // hands to relatex's builds.
-var seedFiles = regexp.MustCompile(`\.(?:aux|toc|out|lof|lot|bcf|run\.xml|nav|snm|bbl|ind)\z`)
+var seedFiles = regexp.MustCompile(`\.(?:aux|toc|out|lof|lot|bcf|run\.xml|nav|snm|spl|bbl|ind)\z`)
 
 // settleVersion names the settled-build state's format.
-const settleVersion = "relatex-settle-4"
+const settleVersion = "relatex-settle-7"
 
 // Seed is the paper settled before relatex's own builds: a plain LuaLaTeX build, with its
 // bibliography, run until the cross-reference files stop changing, in a directory of
@@ -28,36 +29,53 @@ const settleVersion = "relatex-settle-4"
 // converged files seed both builds: a build whose first pass leaves them unchanged needs no
 // second one, and one that rewrites them just converges as it would have without the seed.
 type Seed struct {
-	files map[string]string
-	names []string
+	retryPlain    bool // A partial seed can contain cross-references written by a different backend.
+	compatibility []CompatRequest
+	files         map[string]string
+	names         []string
 }
 
-// seedDirectory is the settled build's directory: one per set of file names and main file.
-func seedDirectory(manifest rec.Map, main string) string {
-	names := []any{}
-	for _, value := range rec.FetchList(manifest, "files") {
-		names = append(names, rec.Fetch(rec.AsMap(value), "path"))
+// lockedSeed is the paper's seed, settled or reused while this process holds the settled
+// directory's lock (conversions of one paper run side by side: two settling builds in one
+// directory wrote one JOB.out between them), and copied into the probe's own directory before
+// the lock goes, so a later settle cannot change the files the builds start from.
+func (p *Probe) lockedSeed(externalOnly bool) *Seed {
+	unlock := lockSettled(p.seedDir)
+	defer unlock()
+	var seed *Seed
+	if externalOnly {
+		seed = p.prepareIncrementalSeed(p.seedDir)
+	} else {
+		seed = p.prepareSeed(filepath.Join(p.seedDir, "plain"))
 	}
-	slices.SortFunc(names, func(a, b any) int { return strings.Compare(rec.AsString(a), rec.AsString(b)) })
-	key, err := canonjson.Marshal([]any{main, names})
-	check(err)
-	return filepath.Join(command.CacheRoot(), "settled", hexDigest(key)[:16])
+	if seed == nil {
+		return nil
+	}
+	return seed.snapshot(filepath.Join(p.Directory, "seed"))
 }
 
-// settleKey is what a settled build depends on: the main file, every source file's content
-// and the toolchain. An unchanged paper reuses its settled build without running TeX.
-func (p *Probe) settleKey() string {
-	files := []any{}
-	for _, value := range rec.FetchList(p.manifest, "files") {
-		file := rec.AsMap(value)
-		if file["directory"] == true {
-			continue
-		}
-		files = append(files, []any{rec.Fetch(file, "path"), rec.Fetch(file, "sha256")})
-	}
-	key, err := canonjson.Marshal([]any{settleVersion, p.main, files, p.doctor.Fingerprint()})
+// lockSettled takes the exclusive lock of a settled directory (a file beside it) and returns its release.
+func lockSettled(directory string) func() {
+	check(os.MkdirAll(filepath.Dir(directory), 0o755))
+	file, err := os.OpenFile(directory+".lock", os.O_RDWR|os.O_CREATE, 0o644)
 	check(err)
-	return hexDigest(key)
+	if err := lockfile.Lock(file); err != nil {
+		_ = file.Close()
+		fail("%v", err)
+	}
+	return func() { _ = file.Close() }
+}
+
+// snapshot copies the seed's files into directory: the seed the builds apply.
+func (s *Seed) snapshot(directory string) *Seed {
+	check(os.MkdirAll(directory, 0o755))
+	copied := &Seed{retryPlain: s.retryPlain, files: map[string]string{}, names: slices.Clone(s.names), compatibility: slices.Clone(s.compatibility)}
+	for _, name := range s.names {
+		target := filepath.Join(directory, name)
+		check(copyFile(s.files[name], target))
+		copied.files[name] = target
+	}
+	return copied
 }
 
 // prepareSeed settles the paper in directory, or reuses its settled build; nil when the
@@ -66,15 +84,15 @@ func (p *Probe) prepareSeed(directory string) *Seed {
 	check(os.MkdirAll(directory, 0o755))
 	key := p.settleKey()
 	started := time.Now()
-	report := rec.Map{"schema_version": settleVersion, "key": key}
+	report := settleReport{SchemaVersion: settleVersion, Key: key}
 	seed := reusedSeed(directory, key)
 	if seed != nil {
-		report["status"] = "reused"
+		report.Status = "reused"
 	} else {
-		seed = p.settle(directory, key, report)
+		seed = p.settle(directory, key, &report)
 	}
-	report["seconds"] = time.Since(started).Seconds()
-	writeJSON(filepath.Join(directory, "settle.json"), report)
+	report.Seconds = time.Since(started).Seconds()
+	writeSettleReport(filepath.Join(directory, "settle.json"), report)
 	if seed == nil || len(seed.files) == 0 {
 		return nil
 	}
@@ -84,20 +102,21 @@ func (p *Probe) prepareSeed(directory string) *Seed {
 // reusedSeed is the settled build of an earlier conversion with the same key, when its files
 // are still those it recorded.
 func reusedSeed(directory, key string) *Seed {
-	state, err := os.ReadFile(filepath.Join(directory, "settled.json"))
-	if err != nil {
+	recorded, ok := readSettledState(filepath.Join(directory, "settled.json"))
+	if !ok || recorded.SchemaVersion != settleVersion || recorded.Key != key {
 		return nil
 	}
-	value, err := canonjson.Decode(strings.NewReader(string(state)))
-	recorded, ok := value.(rec.Map)
-	if err != nil || !ok || recorded["schema_version"] != settleVersion || recorded["key"] != key {
-		return nil
-	}
-	files, _ := recorded["files"].(rec.Map)
+	return verifiedSeed(directory, recorded)
+}
+
+func verifiedSeed(directory string, recorded settledState) *Seed {
 	seed := &Seed{files: map[string]string{}}
-	for _, name := range sortedNames(files) {
+	for _, name := range slices.Sorted(maps.Keys(recorded.Files)) {
+		if filepath.Base(name) != name || !seedFiles.MatchString(name) {
+			return nil
+		}
 		path := filepath.Join(directory, "build", name)
-		if !isFile(path) || command.FileDigest(path) != files[name] {
+		if !isFile(path) || command.FileDigest(path) != recorded.Files[name] {
 			return nil
 		}
 		seed.files[name] = path
@@ -106,69 +125,42 @@ func reusedSeed(directory, key string) *Seed {
 	return seed
 }
 
-func sortedNames(files rec.Map) []string {
-	names := make([]string, 0, len(files))
-	for name := range files {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
-}
-
 // settle builds the paper plainly (no collector) in directory/build until it converges, in
 // the builds' own sandbox, and records the settled files under key.
-func (p *Probe) settle(directory, key string, report rec.Map) (seed *Seed) {
-	defer p.unsettled(&seed, report)
+func (p *Probe) settle(directory, key string, report *settleReport) (seed *Seed) {
+	defer unsettled(&seed, report)
 	check(os.RemoveAll(filepath.Join(directory, "settled.json")))
 	b := p.settleBuild(directory)
 	passes, converged := p.settlePasses(b)
-	report["passes"] = int64(passes)
+	report.Passes = new(int64(passes))
 	if !converged {
-		report["status"] = "failed"
-		report["reason"] = "the build did not converge"
+		report.Status = "failed"
+		report.Reason = "the build did not converge"
 		return nil
 	}
-	seed = collectSeed(b, isFile(filepath.Join(b.working, b.job+".bbl")) && p.bibliographyRequest(b) == nil)
-	files := rec.Map{}
+	seed = collectSeed(b, shippedBibliography(b))
+	files := map[string]string{}
 	for _, name := range seed.names {
 		files[name] = command.FileDigest(seed.files[name])
 	}
-	writeJSON(filepath.Join(directory, "settled.json"), rec.Map{"schema_version": settleVersion, "key": key, "files": files})
-	report["status"] = "settled"
-	report["files"] = len(seed.names)
+	writeSettledState(filepath.Join(directory, "settled.json"), settledState{SchemaVersion: settleVersion, Key: key, Files: files})
+	report.Status = "settled"
+	report.Files = new(len(seed.names))
 	return seed
 }
 
-// unsettled turns a failed settling build into no seed: relatex's builds converge without one.
-func (p *Probe) unsettled(seed **Seed, report rec.Map) {
-	recovered := recover()
-	if recovered == nil {
-		return
-	}
-	failure, ok := recovered.(rec.Failure)
-	if !ok || failure.Lookup {
-		panic(recovered)
-	}
-	report["status"], report["reason"] = "failed", failure.Message
-	*seed = nil
-}
-
-// settleBuild is the settling build's working copy (fresh) and output (kept between
-// conversions, so a paper that changed a little converges from its last state).
+// A cache miss starts the plain settle with fresh inputs and output. In particular, a previous
+// processor's JOB.bbl in the output would shadow the bibliography shipped by the new snapshot.
 func (p *Probe) settleBuild(directory string) build {
 	source := filepath.Join(directory, "working")
 	output := filepath.Join(directory, "build")
 	check(os.RemoveAll(source))
+	check(os.RemoveAll(output))
 	check(os.MkdirAll(output, 0o755))
 	copyTree(filepath.Join(p.Directory, "input", "files"), source)
 	job := JobName(p.main)
 	for _, extension := range stale {
 		check(os.RemoveAll(filepath.Join(p.workingIn(source), job+"."+extension)))
-	}
-	stalePasses, err := filepath.Glob(filepath.Join(output, "pass-*"))
-	check(err)
-	for _, path := range stalePasses {
-		check(os.Remove(path))
 	}
 	check(os.WriteFile(filepath.Join(output, "inject.tex"), []byte(p.wrapper("control")), 0o644))
 	return build{strategy: "settle", source: source, output: output, collector: filepath.Join(source, "_relatex_probe"), job: job,
@@ -192,10 +184,10 @@ func (p *Probe) settlePasses(b build) (int, bool) {
 		p.recordGeneratedFonts(fonts.Generated)
 	}()
 	previous := convergenceState(b)
-	var bibliography []string
+	var bibliography, requested []string
 	indexed := ""
 	for pass := 1; pass <= 6; pass++ {
-		readIndex := indexDigest(b)
+		read, readIndex := bibliographyDigest(b), indexDigest(b)
 		if !succeeded(p.texPass(b, pass, fonts)) {
 			return pass, false
 		}
@@ -203,30 +195,35 @@ func (p *Probe) settlePasses(b build) (int, bool) {
 			previous = nil
 		}
 		state := convergenceState(b)
-		if signature := p.bibliographyRequest(b); signature != nil && !slices.Equal(signature, bibliography) {
-			p.runBibliography(b, signature[0])
-			bibliography = signature
+		log := readLog(filepath.Join(b.output, fmt.Sprintf("pass-%d.log", pass)))
+		bibliography = p.updateBibliography(b, bibliography, log)
+		if bibliographyDigest(b) != read {
 			previous = nil
 		}
-		log := readLog(filepath.Join(b.output, fmt.Sprintf("pass-%d.log", pass)))
-		if previous != nil && rec.Equal(state, previous) && !rerunRequest.MatchString(log) {
+		asked := rerunLines(log)
+		if previous != nil && maps.Equal(state, previous) && settledRequest(asked, requested) {
 			return pass, true
 		}
-		previous = state
+		previous, requested = state, asked
 	}
 	return 6, false
 }
 
 // collectSeed is the settled build's files. A bibliography the builds read from the paper
-// (supplied: its own JOB.bbl, with no processor to run) is not seeded: the source map can
-// point into the paper's file.
+// (its own JOB.bbl) is not seeded: the source map can
+// point into the paper's file. When the build recorded its files (JOB.fls), only those its last
+// pass read or wrote are seeded: a file another build left in a kept directory is not this paper's.
 func collectSeed(b build, supplied bool) *Seed {
 	matches, err := filepath.Glob(filepath.Join(b.output, globEscape(b.job)+".*"))
 	check(err)
 	slices.Sort(matches)
+	recorded, hasRecord := recordedNames(filepath.Join(b.output, b.job+".fls"))
 	seed := &Seed{files: map[string]string{}}
 	for _, path := range matches {
 		if supplied && filepath.Base(path) == b.job+".bbl" {
+			continue
+		}
+		if hasRecord && !recorded[filepath.Base(path)] {
 			continue
 		}
 		if isFile(path) && seedFiles.MatchString(path) {
@@ -237,21 +234,39 @@ func collectSeed(b build, supplied bool) *Seed {
 	return seed
 }
 
+// recordedNames are the base names of the files a TeX recorder file (-recorder) lists as read or
+// written; false when there is no such file.
+func recordedNames(path string) (map[string]bool, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	names := map[string]bool{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		for _, prefix := range []string{"INPUT ", "OUTPUT "} {
+			if name, found := strings.CutPrefix(strings.TrimRight(line, "\r"), prefix); found {
+				names[filepath.Base(filepath.FromSlash(name))] = true
+			}
+		}
+	}
+	return names, true
+}
+
 // globEscape quotes the glob metacharacters of a literal name.
 func globEscape(name string) string {
 	return strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`).Replace(name)
 }
 
-// Apply copies the seed into a build's output directory.
-func (s *Seed) Apply(output string) {
+// apply copies the seed into a build's output directory.
+func (s *Seed) apply(output string) {
 	for _, name := range s.names {
 		check(copyFile(s.files[name], filepath.Join(output, name)))
 	}
 }
 
-// BibliographySignature is the bibliography request the seed answers, so a build whose
+// bibliographySignature is the bibliography request the seed answers, so a build whose
 // control file is unchanged does not run biber again.
-func (s *Seed) BibliographySignature(job string) []string {
+func (s *Seed) bibliographySignature(job string) []string {
 	bcf, hasControl := s.files[job+".bcf"]
 	if _, hasBibliography := s.files[job+".bbl"]; !hasControl || !hasBibliography {
 		return nil
@@ -264,48 +279,94 @@ func (s *Seed) BibliographySignature(job string) []string {
 // were (a build that finds them stale just goes on to another pass). Without one, the paper is
 // settled plainly as for any build.
 func (p *Probe) prepareIncrementalSeed(directory string) *Seed {
-	if seed := keptSeed(directory, p.bibliographyInputs()); seed != nil {
+	if p.options.CompatibilityKey == "" {
+		return p.prepareSeed(filepath.Join(p.Directory, "plain"))
+	}
+	if seed := p.keptSeed(directory); seed != nil {
 		return seed
 	}
-	return p.prepareSeed(directory)
+	if p.options.SearchHintOnly {
+		return p.prepareSeed(filepath.Join(p.Directory, "plain"))
+	}
+	return p.prepareSeed(filepath.Join(directory, "plain"))
 }
 
 // bibliographyInputs is what the bibliography is made from besides the build's own requests: the
 // databases and styles. A kept seed holds a bibliography made from other ones is of no use, because
 // the processor reruns only when the build's request changes.
 func (p *Probe) bibliographyInputs() string {
-	parts := []any{}
-	for _, value := range rec.FetchList(p.manifest, "files") {
-		file := rec.AsMap(value)
-		path := rec.AsString(rec.Fetch(file, "path"))
-		if file["directory"] != true && bibliographyFile.MatchString(path) {
-			parts = append(parts, []any{path, rec.Fetch(file, "sha256")})
+	var files []Dependency
+	for _, file := range p.manifest.Files {
+		if !file.Directory && bibliographyFile.MatchString(file.Path) {
+			files = append(files, Dependency{Path: file.Path, SHA256: file.SHA256})
 		}
 	}
-	key, err := canonjson.Marshal(parts)
-	check(err)
-	return hexDigest(key)
+	return seedDigest(dependencyPairs(files))
 }
 
 // bibliographyFile names the files a bibliography is made from.
 var bibliographyFile = regexp.MustCompile(`\.(?:bib|bst|bbx|cbx|lbx|dbx)\z`)
 
-// keptSeed is the files recorded in directory/settled.json when they are all still there.
-func keptSeed(directory, bibliography string) *Seed {
-	state, err := os.ReadFile(filepath.Join(directory, "settled.json"))
-	if err != nil {
+// The main preamble and the other source files can select different packages or
+// fonts. For the usual begin-document line, body text can change
+// independently. Ambiguous boundaries use the digest of the entire main file.
+var documentStart = regexp.MustCompile(`(?m)^[ \t]*\\begin\{document\}`)
+
+func (p *Probe) layerInputs() []Dependency {
+	job := filepath.ToSlash(filepath.Join(filepath.Dir(p.main), JobName(p.main)))
+	var files []Dependency
+	for _, file := range p.manifest.Files {
+		extension, jobFile := strings.CutPrefix(file.Path, job+".")
+		if file.Directory || (jobFile && slices.Contains(stale, extension)) || strings.HasSuffix(file.Path, "~") || strings.HasSuffix(file.Path, ".log") {
+			continue
+		}
+		sum := file.SHA256
+		if file.Path == p.main {
+			sum = p.preambleDigest(file.SHA256)
+		}
+
+		files = append(files, Dependency{Path: file.Path, SHA256: sum})
+	}
+	return files
+}
+
+func (p *Probe) preambleDigest(whole string) string {
+	data, err := os.ReadFile(filepath.Join(p.Directory, "input", "files", p.main))
+	if err != nil || bytes.Count(data, []byte(`\begin{document}`)) != 1 {
+		return whole
+	}
+	if at := documentStart.FindIndex(data); at != nil {
+		return hexDigest(data[:at[1]])
+	}
+	return whole
+}
+
+func (p *Probe) keptSeed(directory string) *Seed {
+	recorded, ok := readSettledState(filepath.Join(directory, "settled.json"))
+	if !ok || recorded.SchemaVersion != settleVersion || len(recorded.Files) == 0 ||
+		recorded.CompatibilityKey != p.keptLayerKey(recorded.Compatibility) || recorded.Bibliography != p.bibliographyInputs() {
 		return nil
 	}
-	value, err := canonjson.Decode(strings.NewReader(string(state)))
-	recorded, ok := value.(rec.Map)
-	if err != nil || !ok || recorded["schema_version"] != settleVersion {
-		return nil
+	// A changed source can switch bibliography backends without changing any
+	// database. Let the first pass make its own processor request from fresh
+	// control files, while starting cross-reference convergence from the .aux.
+	partial := p.options.SearchHintOnly || recorded.Key != p.settleKey()
+	if partial {
+		maps.DeleteFunc(recorded.Files, func(name, _ string) bool { return processorFile(name) })
+		if len(recorded.Files) == 0 && len(recorded.Compatibility) == 0 {
+			return nil
+		}
 	}
-	files, _ := recorded["files"].(rec.Map)
-	if len(files) == 0 || recorded["bibliography"] != bibliography {
-		return nil
+	seed := verifiedSeed(directory, recorded)
+	if seed != nil {
+		seed.retryPlain = partial
+		seed.compatibility = recorded.Compatibility
 	}
-	return reusedSeed(directory, rec.AsString(recorded["key"]))
+	return seed
+}
+
+func processorFile(name string) bool {
+	return strings.HasSuffix(name, ".bcf") || strings.HasSuffix(name, ".bbl") || strings.HasSuffix(name, ".run.xml") || strings.HasSuffix(name, ".ind")
 }
 
 // keepSeed records the instrumented build's converged files as the next build's seed.
@@ -314,16 +375,25 @@ func (p *Probe) keepSeed() {
 	job := JobName(p.main)
 	source := filepath.Join(p.Directory, "external", "working")
 	b := build{strategy: "external", source: source, output: output, job: job, working: p.workingIn(source)}
-	seed := collectSeed(b, isFile(filepath.Join(b.working, job+".bbl")) && p.bibliographyRequest(b) == nil)
-	if len(seed.names) == 0 {
+	seed := collectSeed(b, shippedBibliography(b))
+	if len(seed.names) == 0 || p.options.CompatibilityKey == "" {
 		return
 	}
+	unlock := lockSettled(p.seedDir)
+	defer unlock()
 	kept := filepath.Join(p.seedDir, "build")
 	check(os.MkdirAll(kept, 0o755))
-	files := rec.Map{}
+	files := map[string]string{}
 	for _, name := range seed.names {
 		check(copyFile(seed.files[name], filepath.Join(kept, name)))
 		files[name] = command.FileDigest(filepath.Join(kept, name))
 	}
-	writeJSON(filepath.Join(p.seedDir, "settled.json"), rec.Map{"schema_version": settleVersion, "key": p.settleKey(), "bibliography": p.bibliographyInputs(), "files": files})
+	writeSettledState(filepath.Join(p.seedDir, "settled.json"), settledState{
+		SchemaVersion:    settleVersion,
+		Key:              p.settleKey(),
+		Bibliography:     p.bibliographyInputs(),
+		Compatibility:    p.compatibility,
+		CompatibilityKey: p.keptLayerKey(p.compatibility),
+		Files:            files,
+	})
 }

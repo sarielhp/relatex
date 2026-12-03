@@ -16,9 +16,9 @@ func TestDemoSyncNeedsAFullProductAndAnOutput(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer errs.Close()
+		defer func() { _ = errs.Close() }()
 		var out bytes.Buffer
-		status := Run(append([]string{"demo-sync"}, arguments...), &out, errs)
+		status := Run(repositoryRoot(t), append([]string{"demo-sync"}, arguments...), &out, errs)
 		message, _ := os.ReadFile(errs.Name())
 		return string(message), status
 	}

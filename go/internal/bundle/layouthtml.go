@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/sourcemap"
 )
 
@@ -29,33 +28,34 @@ func difference(left, right any) any {
 	if aInt && bInt {
 		return a - b
 	}
-	x, okLeft := rec.Number(left)
-	y, okRight := rec.Number(right)
+	x, okLeft := numberOf(left)
+	y, okRight := numberOf(right)
 	if !okLeft || !okRight {
-		rec.Fail("undefined method '-' for %T", left)
+		fail("undefined method '-' for %T", left)
 	}
 	return x - y
 }
 
 // WriteLayoutHTML is LayoutHTML.write: layout.html (the page graphics with a button per
-// word), viewer.js and viewer-data.js.
-func WriteLayoutHTML(layout, sourceMap rec.Map, directory string) {
-	selections := map[string]rec.Map{}
+// word), viewer.js and viewer-data.js. root is the repository root, where source_viewer.js is read.
+func WriteLayoutHTML(layout, sourceMap map[string]any, directory, root string) {
+	record, source := layoutFromRecord(layout), sourceFromRecord(sourceMap)
+	var selections map[string]object
 	if sourceMap != nil {
-		selections = sourcemap.Membership(sourceMap)
+		selections = sourceMapValue(sourcemap.Membership(sourceMap))
 	}
 	var pages strings.Builder
-	for _, value := range rec.FetchList(layout, "pages") {
-		page := rec.AsMap(value)
-		graphics := decodeSVG(rec.FetchString(page, "svg"))
+	for _, value := range record.pages.required() {
+		page := pageFromRecord(asMap(value))
+		graphics := decodeSVG(page.svg.required())
 		mediamodel.ValidateSVG(graphics)
 		uri := "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(graphics)
 		var words strings.Builder
-		for _, entry := range pageWords(page, sourceMap, selections) {
-			words.WriteString(wordButton(entry.word, rec.Fetch(entry.selected, "origins"), rec.FetchString(entry.selected, "id")))
+		for _, entry := range pageWords(page, source, selections) {
+			words.WriteString(wordButton(entry.word, entry.selected.origins.requireValue(), entry.selected.id.required()))
 		}
-		pages.WriteString(`<section class="page" aria-label="Page ` + toS(rec.Fetch(page, "number")) + `" style="width:` +
-			toS(rec.Fetch(page, "width")) + "pt;height:" + toS(rec.Fetch(page, "height")) + `pt">` +
+		pages.WriteString(`<section class="page" aria-label="Page ` + toS(page.number.requireValue()) + `" style="width:` +
+			toS(page.width.requireValue()) + "pt;height:" + toS(page.height.requireValue()) + `pt">` +
 			`<img alt="Original page graphics" src="` + uri + `"/>` + words.String() + "</section>")
 	}
 	html := `<!doctype html><html lang="en"><meta charset="utf-8">` +
@@ -71,79 +71,54 @@ func WriteLayoutHTML(layout, sourceMap rec.Map, directory string) {
 		sourceForm() + `<details><summary>Source snapshot</summary><pre id="source-text"></pre></details></aside>` + pages.String() +
 		`<script src="viewer-data.js"></script><script src="viewer.js"></script></html>`
 	check(os.WriteFile(filepath.Join(directory, "layout.html"), []byte(html), 0o644))
-	script, err := os.ReadFile(filepath.Join(Root, "lib", "relatex", "source_viewer.js"))
+	script, err := os.ReadFile(filepath.Join(root, "lib", "relatex", "source_viewer.js"))
 	check(err)
 	check(os.WriteFile(filepath.Join(directory, "viewer.js"), script, 0o644))
-	check(os.WriteFile(filepath.Join(directory, "viewer-data.js"), viewerData(layout, sourceMap), 0o644))
+	check(os.WriteFile(filepath.Join(directory, "viewer-data.js"), viewerData(record, source), 0o644))
 }
 
-func viewerData(layout, sourceMap rec.Map) []byte {
-	m := sourceMap
-	if m == nil {
-		words := []any{}
-		for _, page := range rec.FetchList(layout, "pages") {
-			for _, value := range rec.FetchList(rec.AsMap(page), "words") {
-				word := rec.Map{}
-				for key, field := range rec.AsMap(value) {
-					word[key] = field
-				}
-				word["origins"] = []any{}
-				words = append(words, word)
-			}
-		}
-		m = rec.Map{"words": words}
+func viewerData(layout layoutRecord, source sourceRecord) []byte {
+	if source.base == nil {
+		source = viewerSource(layout)
 	}
-	data := rec.Map{}
-	if sources, ok := m["sources"]; ok {
-		data["sources"] = sources
+	data := viewerRecord{words: sourceMapValue(sourcemap.Selection(source.base)),
+		sources: source.sources, index: source.index}
+	if !data.index.present {
+		data.index.set(sourceMapValue(sourcemap.Index(source.base)))
 	}
-	selected := []any{}
-	for _, word := range sourcemap.Selection(m) {
-		selected = append(selected, word)
-	}
-	data["words"] = selected
-	if index, ok := m["index"]; ok {
-		data["index"] = index
-	} else {
-		data["index"] = sourcemap.Index(m)
-	}
-	return append(append([]byte("window.RelatexData="), marshal(data)...), ";\n"...)
+	return append(append([]byte("window.RelatexData="), marshal(data.record())...), ";\n"...)
 }
 
-type pageWord struct{ word, selected rec.Map }
+type pageWord struct{ word, selected wordRecord }
 
-// pageWords: the page's word buttons with their selections: from a source map 2 its own
-// words, placed by TeX in the same page coordinates (decision 066); otherwise the layout's.
-func pageWords(page, sourceMap rec.Map, selections map[string]rec.Map) []pageWord {
+// A source map 2 has its own positioned words. Older maps bind to the layout's words.
+func pageWords(page pageRecord, source sourceRecord, selections map[string]object) []pageWord {
 	result := []pageWord{}
-	number := rec.Fetch(page, "number")
-	if sourceMap != nil && sourceMap["schema_version"] == sourcemap.Schema {
-		for _, value := range rec.FetchList(sourceMap, "words") {
-			word := rec.AsMap(value)
-			if !rec.Equal(rec.Fetch(word, "page"), number) {
+	number := page.number.requireValue()
+	if source.version.raw == sourcemap.Schema {
+		for _, value := range source.words.required() {
+			word := wordFromRecord(asMap(value))
+			if !equalValues(word.page.requireValue(), number) {
 				continue
 			}
-			selected, ok := selections[rec.FetchString(word, "id")]
-			if !ok {
-				selected = word
-			}
+			selected := selectedWord(word, selections, word)
 			result = append(result, pageWord{word, selected})
 		}
 		return result
 	}
-	for _, value := range rec.FetchList(page, "words") {
-		word := rec.AsMap(value)
-		selected, ok := selections[rec.FetchString(word, "id")]
-		if !ok {
-			selected = rec.Map{}
-			for key, field := range word {
-				selected[key] = field
-			}
-			selected["origins"] = []any{}
-		}
+	for _, value := range page.words.required() {
+		word := wordFromRecord(asMap(value))
+		selected := selectedWord(word, selections, word.withoutOrigins())
 		result = append(result, pageWord{word, selected})
 	}
 	return result
+}
+
+func selectedWord(word wordRecord, selections map[string]object, fallback wordRecord) wordRecord {
+	if m, found := selections[word.id.required()]; found {
+		return wordFromRecord(m)
+	}
+	return fallback
 }
 
 func sourceForm() string {
@@ -160,15 +135,15 @@ func sourceForm() string {
 		` <button type="submit">Find words</button></form>`
 }
 
-func wordButton(word rec.Map, origins any, selectionID string) string {
-	text := htmlEscape.Replace(rec.FetchString(word, "text"))
+func wordButton(word wordRecord, origins any, selectionID string) string {
+	text := htmlEscape.Replace(word.text.required())
 	var buttons strings.Builder
-	for _, value := range rec.FetchList(word, "boxes") {
-		box := rec.AsList(value)
+	for _, value := range word.boxes.required() {
+		box := asList(value)
 		css := "left:" + toS(box[0]) + "pt;top:" + toS(box[1]) + "pt;width:" + toS(difference(box[2], box[0])) +
 			"pt;height:" + toS(difference(box[3], box[1])) + "pt"
 		buttons.WriteString(`<button class="word" data-word="` + htmlEscape.Replace(selectionID) + `" data-fragment="` +
-			htmlEscape.Replace(rec.FetchString(word, "id")) + `" data-origins="` + htmlEscape.Replace(string(marshal(origins))) +
+			htmlEscape.Replace(word.id.required()) + `" data-origins="` + htmlEscape.Replace(string(marshal(origins))) +
 			`" style="` + css + `" aria-label="` + text + `" title="` + text + `"></button>`)
 	}
 	return buttons.String()

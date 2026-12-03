@@ -32,6 +32,12 @@ th, td { border: 1px solid #555555; padding: 0.2em 0.5em; }
 <table id="table-1"><caption>Table 1: Values.</caption><thead><tr><th scope="col">Name</th><th scope="col">Value</th></tr></thead>
 <tbody><tr><td><p id="cell-1">a</p></td><td>1</td></tr><tr><td>b</td><td>2</td></tr></tbody></table>
 <p id="p-three">Back to <a href="#h1">Section 1</a>.</p>
+<div id="block" data-structure="theorem" role="group" aria-labelledby="block-title" data-relatex-repeat="beamer-title">
+<p id="block-title" data-block="paragraph">The second value</p>
+<div id="outer-proof" data-structure="proof" role="group" aria-label="Proof"><p>Consider the two rows.</p>
+<div id="inner-proof" data-structure="proof" role="group" aria-label="Proof" data-relatex-repeat="nested-proof">
+<p>The second row gives the value two.</p></div></div></div>
+<p>See reference <a href="#b1" data-citation-link="1" data-kind="text" aria-label="Reference 1: A. Lovelace, Notes on the analytical engine, 1843." data-relatex-repeat="citation-excerpt">1</a>.</p>
 <p id="b1"><span data-bibliography-entry="1">[1] A. Lovelace, Notes on the analytical engine, 1843.</span></p>
 </section></div>
 <aside id="note-1" data-note="1" aria-label="Footnote 1"><p>A note. <a href="#call-1" aria-label="back to text">↩</a></p></aside>

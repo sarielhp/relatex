@@ -16,10 +16,10 @@ func TestStartUsesRunScratchForUserData(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "seen")
 	t.Setenv("RELATEX_CHROMIUM", stubChromium(t, t.TempDir(), seen))
 
-	b := &Browser{pending: map[int64]chan reply{}, done: make(chan struct{})}
+	b := &connection{pending: map[int64]chan reply{}, done: make(chan struct{})}
 	_, _ = b.start()
 	userData := b.userData
-	b.Close()
+	b.close()
 
 	resolved, _ := filepath.EvalSymlinks(base)
 	if !strings.HasPrefix(userData, base) && !strings.HasPrefix(userData, resolved) {

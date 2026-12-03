@@ -3,11 +3,11 @@ package a11yreport
 import (
 	"fmt"
 	"html"
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/a11ylint"
 	"github.com/sarielhp/relatex/internal/pdfua"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // checkTitles name relatex's structural checks (accessibility.json's structural rows) for a reader,
@@ -64,6 +64,7 @@ func checkTitle(id string) string {
 
 // Page is accessibility.html.
 func Page(in Inputs) string {
+	web := resolveWeb(in)
 	var out strings.Builder
 	title := "Accessibility report"
 	if in.Title != "" {
@@ -76,8 +77,8 @@ func Page(in Inputs) string {
 		"every automatic check passes; a person reading the outputs with a screen reader remains the final test.</p>\n",
 		html.EscapeString(in.Version), html.EscapeString(in.Date), html.EscapeString(in.Main))
 	writeClaims(&out, Claims(in))
-	writeOpenItems(&out, in)
-	writeAttested(&out, in)
+	writeOpenItems(&out, web, in)
+	writeAttested(&out, web)
 	writeSourceItems(&out, in)
 	writeProvenance(&out, ProvenanceRows(in))
 	out.WriteString("<h2>Files</h2>\n<p><code>accessibility.json</code> holds the web page's measurements (axe-core in both " +
@@ -94,9 +95,11 @@ func writeClaims(out *strings.Builder, claims []Claim) {
 		result := "<strong class=\"pass\">Claimed: " + html.EscapeString(claim.Reached) + "</strong>"
 		if claim.Reached == "" {
 			result = "<strong class=\"open\">Not claimed</strong><ul>"
+			var resultSb97 strings.Builder
 			for _, reason := range claim.Reasons {
-				result += "<li>" + html.EscapeString(reason) + "</li>"
+				resultSb97.WriteString("<li>" + html.EscapeString(reason) + "</li>")
 			}
+			result += resultSb97.String()
 			result += "</ul>"
 		}
 		output := html.EscapeString(claim.Output)
@@ -109,24 +112,24 @@ func writeClaims(out *strings.Builder, claims []Claim) {
 }
 
 // writeOpenItems lists the measured outputs' open items with what to do.
-func writeOpenItems(out *strings.Builder, in Inputs) {
+func writeOpenItems(out *strings.Builder, web *WebReport, in Inputs) {
 	out.WriteString("<h2>Open items in the outputs</h2>\n")
 	rows := []string{}
-	for _, value := range listOf(in.Web, "open_items") {
-		item := rec.AsMap(value)
-		count, _ := rec.Number(item["count"])
-		action := ownGap
-		if known, ok := checkActions[rec.ToS(item["id"])]; ok && item["source"] != "axe" {
-			action = known
+	if web != nil {
+		for _, item := range web.OpenItems {
+			action := ownGap
+			if known, ok := checkActions[item.ID]; ok && item.Source != "axe" {
+				action = known
+			}
+			rows = append(rows, itemRow("Web page, EPUB", itemName(item), strconv.FormatInt(item.Count, 10), action))
 		}
-		rows = append(rows, itemRow("Web page, EPUB", itemName(item), fmt.Sprint(int64(count)), action))
 	}
 	for _, found := range pdfua.Diagnostics(in.Tagged) {
 		action := ownGap
 		if known, ok := taggedActions[found.Code]; ok {
 			action = known
 		}
-		rows = append(rows, itemRow("Tagged PDF", found.Code+": "+found.Message, fmt.Sprint(found.Magnitude), action))
+		rows = append(rows, itemRow("Tagged PDF", found.Code+": "+found.Message, strconv.FormatInt(found.Magnitude, 10), action))
 	}
 	if len(rows) == 0 {
 		out.WriteString("<p>None.</p>\n")
@@ -154,9 +157,13 @@ func writeSourceItems(out *strings.Builder, in Inputs) {
 		out.WriteString("<p>The accessibility lint found nothing for you to supply.</p>\n")
 		return
 	}
-	fmt.Fprintf(out, "<p>%d items from <code>relatex lint --accessibility</code>: only you can supply them. Each names the file "+
+	word := "items"
+	if len(in.Lint) == 1 {
+		word = "item"
+	}
+	fmt.Fprintf(out, "<p>%d %s from <code>relatex lint --accessibility</code>: only you can supply them. Each names the file "+
 		"and line, and the exact text to add where relatex can say it. <code>relatex lint --accessibility --annotate DIR</code> "+
-		"writes a copy of the source with each place marked.</p>\n", len(in.Lint))
+		"writes a copy of the source with each place marked.</p>\n", len(in.Lint), word)
 	if in.LintSummary != "" {
 		out.WriteString("<p><strong>" + html.EscapeString(in.LintSummary) + "</strong></p>\n")
 	}
@@ -209,7 +216,7 @@ func kindTitle(kind string) string {
 
 func writeProvenance(out *strings.Builder, rows []Provenance) {
 	out.WriteString("<h2>Where the descriptions came from</h2>\n<table><caption>Counts by origin: your source, your " +
-		"relatex/alt.toml entries, model drafts you reviewed, unreviewed drafts, what relatex inferred or detected, and none" +
+		"relatex/alt.toml entries, model drafts you reviewed, drafts reviewed by AI and sampled by you (sampled), unreviewed drafts, what relatex inferred or detected, and none" +
 		"</caption>\n<thead><tr><th scope=\"col\">What</th>")
 	for _, origin := range Origins {
 		out.WriteString("<th scope=\"col\">" + origin + "</th>")
@@ -222,7 +229,8 @@ func writeProvenance(out *strings.Builder, rows []Provenance) {
 		}
 		out.WriteString("</tr>\n")
 	}
-	out.WriteString("</tbody></table>\n<p>Only the source, your entries and the drafts you reviewed count as yours; an " +
+	out.WriteString("</tbody></table>\n<p>Only the source, your entries and the drafts you reviewed count as yours; a " +
+		"sampled draft was reviewed by AI judges and closed after a clean random sample you checked, not read by you one by one; an " +
 		"unreviewed draft keeps the web page and the EPUB from their claim.</p>\n")
 }
 

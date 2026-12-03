@@ -104,6 +104,9 @@ func writeNodes(b *strings.Builder, nodes []*Node, depth int) {
 			line += fmt.Sprintf(" (drawn %d times over each other)", n.Repeats)
 		}
 		fmt.Fprintf(b, "%s%s %s\n", indent, n.ID, line)
+		for _, fit := range n.Fits {
+			fmt.Fprintf(b, "%s  %s\n", indent, fitLine(fit))
+		}
 		if n.Kind == KindGroup && n.Count == 0 {
 			writeNodes(b, n.Children, depth+1)
 			writeCut(b, n.Cut, depth+1)
@@ -157,8 +160,36 @@ func clipText(clip []Part) string {
 	return ", clipped to " + strings.Join(texts, "; ")
 }
 
+// runNotes qualifies a run's count: places when coinciding marks make them fewer, marks drawn
+// several times over themselves, legend swatches left out.
+func runNotes(n *Node) string {
+	var notes []string
+	if n.Positions == 1 {
+		notes = append(notes, "at 1 distinct place")
+	} else if n.Positions > 1 {
+		notes = append(notes, fmt.Sprintf("at %d distinct places", n.Positions))
+	}
+	if n.Copies > 1 {
+		notes = append(notes, fmt.Sprintf("each drawn %d times over itself", n.Copies))
+	}
+	if n.Legend > 0 {
+		notes = append(notes, fmt.Sprintf("plus %d in the legend", n.Legend))
+	}
+	if n.ColourCount > 0 {
+		note := fmt.Sprintf("in %d colours, most often %s", n.ColourCount, strings.Join(n.Colours, ", "))
+		if len(n.ColourRange) == 2 {
+			note += fmt.Sprintf(", darkest %s, lightest %s", n.ColourRange[0], n.ColourRange[1])
+		}
+		notes = append(notes, note)
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(notes, "; ") + ")"
+}
+
 func runLine(n *Node) string {
-	line := fmt.Sprintf("%d alike %s%s, box %s", n.Count, plural(n.Shape), styleText(n.Style, n.Size), boxText(n.Box))
+	line := fmt.Sprintf("%d alike %s%s%s, box %s", n.Count, plural(n.Shape), runNotes(n), styleText(n.Style, n.Size), boxText(n.Box))
 	if len(n.Members) == 0 || len(n.Members) > textMembers {
 		return line
 	}

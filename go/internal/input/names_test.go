@@ -3,8 +3,6 @@ package input
 import (
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // D9 (decision 129): the names NTFS cannot store are refused on Windows with input.unsafe,
@@ -31,8 +29,8 @@ func TestRefuseUnstorableNamesTheFile(t *testing.T) {
 	refuseUnstorable("sub/aux.tex", []string{"sub", "aux.tex"})
 	storableOnly = true
 	defer func() {
-		failure, ok := recover().(rec.Failure)
-		if !ok || !strings.HasPrefix(failure.Message, "input.unsafe: ") || !strings.Contains(failure.Message, "sub/aux.tex") {
+		failure, ok := recover().(error)
+		if !ok || !strings.HasPrefix(failure.Error(), "input.unsafe: ") || !strings.Contains(failure.Error(), "sub/aux.tex") {
 			t.Fatalf("failure %+v", failure)
 		}
 	}()

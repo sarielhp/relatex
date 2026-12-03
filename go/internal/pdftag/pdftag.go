@@ -7,9 +7,11 @@
 package pdftag
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/command"
@@ -20,10 +22,21 @@ import (
 
 // Options say what to tag.
 type Options struct {
+	Root   string // repository root where schemas/ lives; default: grandparent of Glyphs
 	Output string // the conversion's output directory
 	PDF    string // the ordinary PDF; default: the only *.pdf in Output
 	Target string // the tagged PDF to write; default Output/pdf-ua2/JOB.pdf
-	Glyphs string // the reviewed glyph names, tex/relatex-symbol-glyphs.txt
+	Glyphs string // the glyph-name table, tex/relatex-glyph-names.tsv
+}
+
+func (o Options) schemaRoot() string {
+	if o.Root != "" {
+		return o.Root
+	}
+	if o.Glyphs != "" {
+		return filepath.Dir(filepath.Dir(o.Glyphs))
+	}
+	return ""
 }
 
 // Report is what the tagging did.
@@ -105,10 +118,10 @@ func Tag(options Options) (Report, error) {
 	if err := t.load(); err != nil {
 		return Report{}, err
 	}
-	defer os.Remove(t.file.path)
+	defer func() { _ = os.Remove(t.file.path) }()
 	root := t.builder.build(t.doc.Root)
 	if len(root) != 1 {
-		return Report{}, fmt.Errorf("the document tree has no single root")
+		return Report{}, errors.New("the document tree has no single root")
 	}
 	root[0].role = "Document"
 	root[0].kids = append(root[0].kids, t.builder.notes()...)
@@ -162,7 +175,7 @@ func Tag(options Options) (Report, error) {
 func (t *tagger) load() error {
 	qpdf := command.Resolve("qpdf")
 	if qpdf == "" {
-		return fmt.Errorf("qpdf is required to tag a PDF")
+		return errors.New("qpdf is required to tag a PDF")
 	}
 	if t.options.PDF == "" {
 		found, _ := filepath.Glob(filepath.Join(t.options.Output, "*.pdf"))
@@ -191,6 +204,7 @@ func (t *tagger) load() error {
 		return err
 	}
 	t.builder = newBuilder(t.doc)
+	t.builder.root = t.options.schemaRoot()
 	t.report.PDF, t.report.Source = t.options.Target, t.options.PDF
 	return nil
 }
@@ -249,7 +263,7 @@ func (t *tagger) summarize(writer *treeWriter) {
 	t.report.Links = writer.links
 	t.report.Title, t.report.Language = writer.title, writer.language
 	if len(b.misses) > 40 {
-		t.report.Misses = append(b.misses[:40:40], fmt.Sprintf("… %d more", len(b.misses)-40))
+		t.report.Misses = slices.Concat(b.misses[:40:40], []string{fmt.Sprintf("… %d more", len(b.misses)-40)})
 	} else {
 		t.report.Misses = b.misses
 	}

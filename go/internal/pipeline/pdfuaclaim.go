@@ -4,7 +4,6 @@ import (
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/pdftag"
 	"github.com/sarielhp/relatex/internal/pdfua"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // EarnedClaim keeps the PDF/UA-2 identification in the tagged PDF's metadata only when the report
@@ -17,7 +16,7 @@ import (
 // identification cannot be taken out gets the pdfua.claimed diagnostic: it states a conformance it
 // did not earn.
 func EarnedClaim(report ojson.Object, pdf, webClaim string) ojson.Object {
-	status := rec.ToS(report.Get("status"))
+	status := toS(report.Get("status"))
 	if status == "failed" || !isFile(pdf) {
 		return report
 	}

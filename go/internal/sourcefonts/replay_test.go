@@ -9,7 +9,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/fontmodel"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // The replay compares SourceFonts with Ruby's calls dumped by the scratch script
@@ -17,11 +17,12 @@ import (
 // path (each evidence file is compared with it replaced), the vftovp logs' bytes.
 
 func load(t *testing.T, path string) any {
+	t.Helper()
 	file, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	value, err := canonjson.Decode(file)
 	if err != nil {
 		t.Fatal(err)
@@ -30,6 +31,7 @@ func load(t *testing.T, path string) any {
 }
 
 func canonical(t *testing.T, value any) string {
+	t.Helper()
 	data, err := canonjson.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +42,7 @@ func canonical(t *testing.T, value any) string {
 func failure(fn func()) (message string) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			caught, ok := recovered.(rec.Failure)
+			caught, ok := recovered.(stagefail.Failure)
 			if !ok {
 				panic(recovered)
 			}
@@ -52,6 +54,7 @@ func failure(fn func()) (message string) {
 }
 
 func same(t *testing.T, label, expected, actual string) bool {
+	t.Helper()
 	if expected == actual {
 		return true
 	}
@@ -73,7 +76,6 @@ func TestReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	Root, fontmodel.Root = repository, repository
 	papers, err := os.ReadDir(root)
 	if err != nil {
 		t.Fatal(err)
@@ -81,45 +83,50 @@ func TestReplay(t *testing.T) {
 	for _, entry := range papers {
 		dump := filepath.Join(root, entry.Name())
 		blob := func(key string) any { return load(t, filepath.Join(dump, "blobs", key+".json")) }
-		calls := rec.AsMap(load(t, filepath.Join(dump, "calls.json")))
-		for _, value := range rec.FetchList(calls, "calls") {
-			call := rec.AsMap(value)
+		calls := load(t, filepath.Join(dump, "calls.json")).(map[string]any)
+		for _, value := range calls["calls"].([]any) {
+			call := value.(map[string]any)
 			expected, _ := call["failure"].(string)
-			label := entry.Name() + " " + rec.FetchString(call, "kind")
+			label := entry.Name() + " " + call["kind"].(string)
 			switch call["kind"] {
 			case "validate_fonts":
-				document := rec.AsMap(blob(rec.FetchString(call, "document")))
-				same(t, label, expected, failure(func() { fontmodel.Validate(document) }))
+				document := blob(call["document"].(string)).(map[string]any)
+				same(t, label, expected, failure(func() {
+					if err := fontmodel.Validate(document, repository); err != nil {
+						panic(err)
+					}
+				}))
 			case "source_fonts":
-				replayCapture(t, label, filepath.Join(root, "..", "probes", entry.Name()), call, expected, blob)
+				replayCapture(t, label, filepath.Join(root, "..", "probes", entry.Name()), repository, call, expected, blob)
 			}
 		}
 	}
 }
 
-func replayCapture(t *testing.T, label, probe string, call rec.Map, expected string, blob func(string) any) {
-	document := rec.AsMap(blob(rec.FetchString(call, "document")))
-	sources := []rec.Map{}
-	for _, row := range rec.FetchList(call, "font_sources") {
-		sources = append(sources, rec.AsMap(row))
+func replayCapture(t *testing.T, label, probe, repository string, call map[string]any, expected string, blob func(string) any) {
+	t.Helper()
+	document := blob(call["document"].(string)).(map[string]any)
+	sources := []map[string]any{}
+	for _, row := range call["font_sources"].([]any) {
+		sources = append(sources, row.(map[string]any))
 	}
 	started := time.Now()
-	var fonts rec.Map
+	var fonts map[string]any
 	var directory string
 	message := failure(func() {
-		fonts, directory = Capture(filepath.Join(probe, rec.FetchString(call, "pdf")), document, sources, "")
+		fonts, directory = Capture(filepath.Join(probe, call["pdf"].(string)), document, sources, "", repository)
 	})
 	if !same(t, label+" failure", expected, message) || message != "" {
 		return
 	}
-	result := rec.FetchMap(call, "result")
+	result := call["result"].(map[string]any)
 	same(t, label, canonical(t, result["fonts"]), canonical(t, fonts))
 	origins := map[string]int{}
-	for _, item := range rec.FetchList(fonts, "items") {
-		origins[rec.FetchString(rec.AsMap(item), "origin")]++
+	for _, item := range fonts["items"].([]any) {
+		origins[item.(map[string]any)["origin"].(string)]++
 	}
-	t.Logf("%s: %d fonts %v in %.2fs", label, len(rec.FetchList(fonts, "items")), origins, time.Since(started).Seconds())
-	evidence := rec.FetchMap(result, "evidence")
+	t.Logf("%s: %d fonts %v in %.2fs", label, len(fonts["items"].([]any)), origins, time.Since(started).Seconds())
+	evidence := result["evidence"].(map[string]any)
 	actual := map[string]bool{}
 	_ = filepath.WalkDir(directory, func(path string, entry os.DirEntry, err error) error {
 		if err == nil && !entry.IsDir() {
@@ -133,15 +140,15 @@ func replayCapture(t *testing.T, label, probe string, call rec.Map, expected str
 			t.Errorf("%s: evidence %s missing", label, name)
 			continue
 		}
-		reference, isJSON := value.(rec.Map)
+		reference, isJSON := value.(map[string]any)
 		if !isJSON {
 			continue // vftovp's logs and property lists: bytes of the TeX tools, not of this port.
 		}
-		want := blob(rec.FetchString(reference, "json"))
+		want := blob(reference["json"].(string))
 		got := load(t, filepath.Join(directory, name))
 		// The evidence directory is the run's: Ruby's and Go's differ by path only.
 		normal := func(value any) string {
-			if stage, ok := value.(rec.Map); ok {
+			if stage, ok := value.(map[string]any); ok {
 				delete(stage, "seconds") // vftovp's run time
 			}
 			text := canonical(t, value)

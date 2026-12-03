@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/sarielhp/relatex/internal/pagetree"
@@ -35,7 +36,7 @@ func PrintSource(pdf string) string {
 	if err != nil {
 		return ""
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
 		return ""
@@ -234,7 +235,7 @@ func collectPlaces(n *pagetree.Node, path []*pagetree.Node, document int, body *
 	if n.Name == "math" || n.Name == "svg" {
 		return
 	}
-	path = append(path[:len(path):len(path)], n)
+	path = append(slices.Clip(path), n)
 	for _, child := range n.Children {
 		collectPlaces(child, path, document, body, places)
 	}

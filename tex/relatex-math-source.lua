@@ -31,6 +31,10 @@ end
 
 -- \everymath and \everydisplay call this in the new math list.
 function M.open()
+  -- The print tree's math entity, when its guarded opener in the primitive \everymath is not installed
+  -- (relatex-external.sty, \ltd@tree@redirect): the step-C path, which a cleared \everymath skips.
+  local tree = _G.ltd and _G.ltd.tree
+  if tree and not tree.primitive_open then tree.math_open() end
   stack[#stack + 1] = {ptr = tex.nest.ptr, file = source_name(status.filename), line = tex.inputlineno,
     environment = token.get_macro('@currenvir')}
 end

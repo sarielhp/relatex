@@ -8,94 +8,63 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/command"
 )
 
 // Table spells glyph names.
 type Table struct {
-	Adobe map[string]string            // the Adobe Glyph List: the names a validator reads without a map
-	TeX   map[string]string            // name -> characters, the reviewed names first
-	Fonts map[string]map[string]string // the reviewed names that hold for one font (tfm:FONT/NAME)
+	Adobe   map[string]string            // the names a validator reads without a map (the Adobe Glyph List)
+	TeX     map[string]string            // name -> characters, as a ToUnicode map spells it
+	Fonts   map[string]map[string]string // the reviewed names that hold for one font (tfm:FONT/NAME), the font lower-cased
+	Aliases map[string]string            // PDF font name -> the TFM whose reviewed names it takes (font:PDFFONT=TFM)
 }
 
-// fontAliases are the TFM names whose reviewed names a PDF font of another name takes: the
-// standard fonts and their URW equivalents are the TFMs PSNFSS maps to them; bbding10.pfb's
-// FontName is bbding (books 0004: its enc-97, \CircleSolid, read U+FFFD before).
-var fontAliases = map[string]string{"ZapfDingbats": "pzdr", "Dingbats": "pzdr", "D050000L": "pzdr",
-	"Symbol": "psyr", "StandardSymL": "psyr", "StandardSymbolsPS": "psyr", "bbding": "bbding10"}
-
-var glyphToUnicode = regexp.MustCompile(`\\pdfglyphtounicode\{([^}]+)\}\{([0-9A-Fa-f ]+)\}`)
-
-// Load reads the tables through kpsewhich and the reviewed names from reviewed
-// (tex/relatex-symbol-glyphs.txt). As the collector reads them (relatex-glyph-names.lua), a name
-// keeps its first printable reading: the reviewed names, cmex's table before the kernel's (whose
-// brace pieces are private use), then TeX's extension of the Adobe Glyph List.
-func Load(reviewed string) Table {
-	table := Table{Adobe: map[string]string{}, TeX: map[string]string{}, Fonts: map[string]map[string]string{}}
-	readLines(kpseFind("glyphlist.txt"), func(line string) {
-		if name, codes, found := strings.Cut(line, ";"); found && !strings.HasPrefix(line, "#") {
-			table.Adobe[name] = SpellCodes(strings.Fields(codes))
-		}
-	})
-	readLines(reviewed, table.readReviewed)
-	for _, name := range []string{"glyphtounicode-cmex.tex", "glyphtounicode.tex"} {
-		readLines(kpseFind(name), func(line string) {
-			if match := glyphToUnicode.FindStringSubmatch(line); match != nil && table.TeX[match[1]] == "" {
-				table.TeX[match[1]] = SpellCodes(withoutSelectors(strings.Fields(match[2])))
-			}
-		})
-	}
-	readLines(kpseFind("texglyphlist.txt"), func(line string) {
-		name, codes, found := strings.Cut(line, ";")
-		if found && !strings.HasPrefix(line, "#") && table.TeX[name] == "" && table.Adobe[name] == "" {
-			table.TeX[name] = SpellCodes(strings.Fields(codes))
-		}
-	})
+// Load reads the one glyph-name table (tex/relatex-glyph-names.tsv, written by tools/generate_glyph_names from the reviewed
+// names and TeX Live's lists; the collector and the checks read the same file). A row is NAME, READING, TOUNICODE, FLAGS: the
+// ToUnicode column is what a tagged PDF spells (as the collector's M.tounicode: the reviewed names, cmex's table before the
+// kernel's, the Adobe Glyph List, TeX's extension of it; fi is "fi" here, U+FB01 in the collector's reading), the flag A
+// marks the names of the Adobe Glyph List, S a name for one TFM font and F a font alias.
+func Load(names string) Table {
+	table := Table{Adobe: map[string]string{}, TeX: map[string]string{}, Fonts: map[string]map[string]string{},
+		Aliases: map[string]string{}}
+	readLines(names, table.readRow)
 	return table
 }
 
-// readReviewed reads one line of the reviewed names: NAME;HEX, tfm:FONT/NAME;HEX or NAME;none
-// (no character: left to the published tables, else unspelled).
-func (t Table) readReviewed(line string) {
-	name, code, found := strings.Cut(strings.TrimSpace(line), ";")
-	if !found || strings.HasPrefix(name, "#") || code == "none" {
+// readRow reads one row of the table (see Load); a comment, a malformed row and a name with no character add nothing.
+func (t Table) readRow(line string) {
+	fields := strings.Split(line, "\t")
+	if len(fields) != 4 || strings.HasPrefix(line, "#") {
 		return
 	}
-	qualified, ok := strings.CutPrefix(name, "tfm:")
-	if !ok {
-		t.TeX[name] = SpellCodes([]string{code})
+	name, reading, spelled, flags := fields[0], fields[1], SpellCodes(strings.Fields(fields[2])), fields[3]
+	switch {
+	case strings.Contains(flags, "F"):
+		t.Aliases[strings.TrimPrefix(name, "font:")] = reading
+	case strings.Contains(flags, "S"):
+		t.readScoped(strings.TrimPrefix(name, "tfm:"), SpellCodes(strings.Fields(reading)))
+	case spelled == "":
 		return
+	default:
+		t.TeX[name] = spelled
+		if strings.Contains(flags, "A") {
+			t.Adobe[name] = spelled
+		}
 	}
+}
+
+// readScoped adds a reviewed name of one font, FONT/NAME; a name that paints none adds nothing.
+func (t Table) readScoped(qualified, spelled string) {
 	font, glyph, _ := strings.Cut(qualified, "/")
 	font = strings.ToLower(font)
+	if spelled == "" {
+		return
+	}
 	if t.Fonts[font] == nil {
 		t.Fonts[font] = map[string]string{}
 	}
-	t.Fonts[font][glyph] = SpellCodes([]string{code})
-}
-
-// withoutSelectors drops variation selectors (cmex's parenleftbig is "(" with U+FE01).
-func withoutSelectors(codes []string) []string {
-	kept := make([]string, 0, len(codes))
-	for _, code := range codes {
-		if value, err := strconv.ParseUint(code, 16, 32); err != nil || value < 0xFE00 || value > 0xFE0F {
-			kept = append(kept, code)
-		}
-	}
-	return kept
-}
-
-func kpseFind(name string) string {
-	output, err := exec.Command(command.TeXLiveBin("kpsewhich"), name).Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(output))
+	t.Fonts[font][glyph] = spelled
 }
 
 // readLines calls each with every line of the file at path; a file that cannot be opened has none.
@@ -104,25 +73,36 @@ func readLines(path string, each func(string)) {
 	if err != nil {
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		each(scanner.Text())
 	}
 }
 
-// SpellCodes is the characters of hexadecimal code points, "" when one is not a character or is
-// in the private use area (which a validator reads as unmapped).
+// SpellCodes is the characters of hexadecimal code points, "" when one is not a character (a
+// surrogate: texglyphlist's private markers D801-D80D, the kernel's Digamma D875 DFCB, which Go
+// would write as U+FFFD) or is in the private use area (which a validator reads as unmapped).
 func SpellCodes(codes []string) string {
 	var spelled strings.Builder
 	for _, code := range codes {
 		value, err := strconv.ParseUint(code, 16, 32)
-		if err != nil || value < 0x20 || privateUse(rune(value)) || value > 0x10FFFF {
+		if err != nil || unprintable(value) || privateUse(rune(value)) || value > 0x10FFFF || surrogate(value) {
 			return ""
 		}
 		spelled.WriteRune(rune(value))
 	}
 	return spelled.String()
+}
+
+// unprintable is a C0 control, DEL or a C1 control: the collector's printable rule (relatex-glyph-names.lua) and the
+// generated table's.
+func unprintable(value uint64) bool {
+	return value < 0x20 || (value >= 0x7F && value < 0xA0)
+}
+
+func surrogate(value uint64) bool {
+	return value >= 0xD800 && value <= 0xDFFF
 }
 
 func privateUse(r rune) bool {
@@ -150,7 +130,7 @@ func (t Table) Spell(name string) string {
 // names that hold for that font, or for the TFM it stands for, first. The font's case does not
 // matter: a PDF font names lasy10 "LASY10".
 func (t Table) SpellIn(font, name string) string {
-	if alias, ok := fontAliases[font]; ok {
+	if alias, ok := t.Aliases[font]; ok {
 		font = alias
 	}
 	if spelled := t.Fonts[strings.ToLower(font)][name]; spelled != "" {
@@ -184,7 +164,7 @@ func (t Table) composed(name string) string {
 		return t.plain(base)
 	}
 	var joined strings.Builder
-	for _, part := range strings.Split(base, "_") {
+	for part := range strings.SplitSeq(base, "_") {
 		spelled := t.plain(part)
 		if spelled == "" {
 			return ""

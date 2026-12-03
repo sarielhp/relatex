@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/command"
 )
 
 // Decision 194: an .ipe graphic is the PDF or EPS Ipe wrote under another name; anything else becomes a placeholder
@@ -27,18 +27,18 @@ func TestIpeFiguresConvertByContent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run := func(tool string, arguments []string, _ string) rec.Map {
+	run := func(tool string, arguments []string, _ string) Stage {
 		switch tool {
 		case "epstopdf":
 			_ = os.WriteFile(strings.TrimPrefix(arguments[0], "--outfile="), []byte("%PDF-1.5"), 0o644)
 		case "qpdf":
 			_ = os.WriteFile(arguments[len(arguments)-1], []byte("%PDF-1.5 normalized"), 0o644)
 		}
-		return rec.Map{"exit": int64(0), "timeout": false}
+		return Stage{Receipt: command.Receipt{Exit: 0, HasExit: true}}
 	}
 	got := map[string]string{}
 	for _, entry := range ipeRecord(prepareEPSAssets(source, run)) {
-		got[rec.ToS(rec.AsMap(entry)["path"])] = rec.ToS(rec.AsMap(entry)["how"])
+		got[entry.Path] = entry.How
 	}
 	want := map[string]string{"a.ipe": "PDF", "b.ipe": "EPS", "c.ipe": "placeholder", "d.ipe": "EPS"}
 	if len(got) != len(want) {
@@ -75,7 +75,7 @@ func TestMissingOldPackagesRequestTheirShims(t *testing.T) {
 	for shim, name := range map[string]string{"psfig": "psfig.sty", "ltexpprt": "ltexpprt.sty"} {
 		log := "! LaTeX Error: File `" + name + "' not found.\n\nType X to quit or <RETURN> to proceed,\n"
 		requests := compatibilityRequests(log)
-		if len(requests) != 1 || requests[0]["shim"] != shim {
+		if len(requests) != 1 || requests[0].Shim != shim {
 			t.Errorf("%s: requests = %v", name, requests)
 		}
 		if got := (&Probe{compatibility: requests}).compatibilityLine(); got != "\\RequirePackage["+shim+"]{relatex-compat}\n" {

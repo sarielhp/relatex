@@ -6,14 +6,14 @@ package bundle
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/zgzip"
 )
 
@@ -36,8 +36,13 @@ const expandedLimit = "Bundle exceeds expanded byte limit"
 // Fields is DocumentBundle::FIELDS, in the order Ruby's payload holds them.
 var Fields = []string{"document", "layout", "source_map", "losses", "capabilities"}
 
-// Root is the repository root (source_viewer.js); set it before WriteLayoutHTML.
-var Root string
+func fail(format string, args ...any) { stagefail.Fail(format, args...) }
+func lookupFail(message string)       { panic(stagefail.Failure{Message: message, Lookup: true}) }
+func equalValues(a, b any) bool       { return canonjson.Equal(a, b) }
+func numberOf(v any) (float64, bool)  { return canonjson.AsNumber(v) }
+func lookupMissing(format string, args ...any) {
+	lookupFail(fmt.Sprintf(format, args...))
+}
 
 func hexSum(data []byte) string {
 	sum := sha256.Sum256(data)
@@ -47,73 +52,45 @@ func hexSum(data []byte) string {
 func marshal(value any) []byte {
 	bytes, err := canonjson.Marshal(value)
 	if err != nil {
-		rec.Fail("%v", err)
+		stagefail.Fail("%v", err)
 	}
 	return bytes
 }
 
 // Payload is the bundle payload Ruby's write builds: document, layout, source map, losses
 // and capabilities, with Ruby's defaults for the absent ones.
-func Payload(payload rec.Map) rec.Map {
-	losses, ok := payload["losses"]
-	if !ok {
-		losses = []any{}
-	}
-	capabilities, ok := payload["capabilities"]
-	if !ok {
-		capabilities = rec.Map{}
-	}
-	return rec.Map{"document": rec.Fetch(payload, "document"), "layout": payload["layout"], "source_map": payload["source_map"],
-		"losses": losses, "capabilities": capabilities}
+func Payload(payload map[string]any) map[string]any {
+	return cloneObject(payloadFromRecord(payload).defaults().record())
 }
 
-// CanonicalEnvelope is DocumentBundle.canonical_envelope: the canonical JSON of { payload,
-// schema_version, sha256 }, each part serialized once.
-func CanonicalEnvelope(payload rec.Map) []byte {
-	parts := map[string][]byte{}
-	hashes := rec.Map{}
-	for _, key := range Fields {
-		parts[key] = marshal(payload[key])
-		hashes[key] = hexSum(parts[key])
-	}
-	keys := slices.Clone(Fields)
-	slices.Sort(keys)
-	var body []byte
-	for index, key := range keys {
-		if index > 0 {
-			body = append(body, ',')
-		}
-		body = append(body, marshal(key)...)
-		body = append(body, ':')
-		body = append(body, parts[key]...)
-	}
-	envelope := append([]byte(`{"payload":{`), body...)
-	envelope = append(envelope, `},"schema_version":`...)
-	envelope = append(envelope, marshal(Version)...)
-	envelope = append(envelope, `,"sha256":`...)
-	envelope = append(envelope, marshal(hashes)...)
-	return append(envelope, '}')
+// CanonicalEnvelope serializes and hashes each of the five payload parts.
+func CanonicalEnvelope(payload map[string]any) []byte {
+	return payloadFromRecord(payload).envelope()
 }
 
 // Write is DocumentBundle.write: the envelope, gzip-compressed when path ends in .gz, with its
 // layout's part files beside it (WriteBook without chapters).
-func Write(path string, payload rec.Map) rec.Map { return WriteBook(path, payload, nil) }
+func Write(root, path string, payload map[string]any) map[string]any {
+	return WriteBook(root, path, payload, nil)
+}
 
 // WriteBook is Write with the pages a book's parts and chapters begin on, where its layout is cut
 // into part files (decision 087).
-func WriteBook(path string, payload rec.Map, chapters []int64) rec.Map {
-	payload = Payload(payload)
-	paperdoc.Validate(rec.AsMap(payload["document"]))
+func WriteBook(root, path string, payload map[string]any, chapters []int64) map[string]any {
+	record := payloadFromRecord(payload).defaults()
+	paperdoc.Validate(record.document.required(), root)
 	if _, err := os.Lstat(path); err == nil {
-		rec.Fail("Bundle destination exists")
+		stagefail.Fail("Bundle destination exists")
 	}
 	absolute, err := filepath.Abs(path)
 	check(err)
 	check(os.MkdirAll(filepath.Dir(absolute), 0o755))
-	payload["layout"] = storeLayout(payload["layout"], filepath.Dir(absolute), chapters)
-	bytes := append(CanonicalEnvelope(payload), '\n')
+	if layout, _ := record.layout.typed(); layout != nil {
+		record.layout.set(storeLayout(layoutFromRecord(layout), filepath.Dir(absolute), chapters).record())
+	}
+	bytes := append(record.envelope(), '\n')
 	if len(bytes) > maxBytes {
-		rec.Fail("%s: %d bytes, limit %d", expandedLimit, len(bytes), maxBytes)
+		stagefail.Fail("%s: %d bytes, limit %d", expandedLimit, len(bytes), maxBytes)
 	}
 	stored := bytes
 	if strings.HasSuffix(path, ".gz") {
@@ -125,7 +102,7 @@ func WriteBook(path string, payload rec.Map, chapters []int64) rec.Map {
 	check(err)
 	written, err := os.ReadFile(path)
 	check(err)
-	return rec.Map{"sha256": hexSum(written), "bytes": info.Size(), "expanded_bytes": int64(len(bytes))}
+	return storageReceipt{sha256: hexSum(written), bytes: info.Size(), expandedBytes: int64(len(bytes))}.record()
 }
 
 // systemError is an operating-system error, which Ruby raises as SystemCallError.
@@ -138,12 +115,12 @@ func check(err error) {
 }
 
 // Read is DocumentBundle.read: the payload of a bundle, or of a bare paper document.
-func Read(path string) (payload rec.Map) {
+func Read(root, path string) map[string]any {
 	defer invalidBundle()
 	info, err := os.Stat(path)
 	check(err)
 	if info.Size() > maxBytes {
-		rec.Fail("Bundle exceeds compressed byte limit")
+		stagefail.Fail("Bundle exceeds compressed byte limit")
 	}
 	bytes, err := os.ReadFile(path)
 	check(err)
@@ -154,40 +131,11 @@ func Read(path string) (payload rec.Map) {
 		}
 	}
 	if len(bytes) > maxBytes {
-		rec.Fail("Bundle exceeds expanded byte limit")
-	}
-	parsed, err := canonjson.Decode(strings.NewReader(string(bytes)))
-	if err != nil {
-		panic(bundleError{err})
-	}
-	value := rec.AsMap(parsed)
-	if version := value["schema_version"]; version == "paper-0.1" || version == "paper-0.2" {
-		paperdoc.Validate(value)
-		return rec.Map{"document": value, "layout": nil, "source_map": nil, "losses": []any{}, "capabilities": rec.Map{}}
-	}
-	version := rec.Fetch(value, "schema_version")
-	if version != Version && !slices.Contains(inlineVersions, version) {
-		rec.Fail("Unsupported bundle schema version")
-	}
-	payload = rec.FetchMap(value, "payload")
-	hashes := rec.FetchMap(value, "sha256")
-	if !rec.SameKeys(payload, Fields) || !rec.SameKeys(hashes, Fields) {
-		rec.Fail("Bundle payload fields differ")
-	}
-	for _, key := range Fields {
-		if hexSum(marshal(payload[key])) != rec.Fetch(hashes, key) {
-			rec.Fail("Bundle content hash differs: %s", key)
-		}
-	}
-	paperdoc.Validate(rec.FetchMap(payload, "document"))
-	if version != Version {
-		payload["layout"] = expandLayout(payload["layout"])
-		return payload
+		stagefail.Fail("Bundle exceeds expanded byte limit")
 	}
 	directory, err := filepath.Abs(filepath.Dir(path))
 	check(err)
-	payload["layout"] = attachLayout(payload["layout"], directory)
-	return payload
+	return decodePayload(root, bytes, directory).record()
 }
 
 // bundleError is a JSON or zlib error, which Ruby's read rescues.
@@ -202,10 +150,10 @@ func invalidBundle() {
 	}
 	switch failure := recovered.(type) {
 	case bundleError:
-		panic(rec.Failure{Message: "Invalid document bundle: " + failure.Error()})
-	case rec.Failure:
+		panic(stagefail.Failure{Message: "Invalid document bundle: " + failure.Error()})
+	case stagefail.Failure:
 		if failure.Lookup {
-			panic(rec.Failure{Message: "Invalid document bundle: " + failure.Message})
+			panic(stagefail.Failure{Message: "Invalid document bundle: " + failure.Message})
 		}
 	}
 	panic(recovered)

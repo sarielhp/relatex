@@ -4,21 +4,20 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
 // cellTable is a rich table span whose cells hold content, each with its colortbl fill ("" none).
-func cellTable(cells ...rec.Map) rec.Map {
+func cellTable(cells ...map[string]any) map[string]any {
 	list := []any{}
 	for _, cell := range cells {
 		list = append(list, cell)
 	}
-	return rec.Map{"type": "table_grid", "grid": rec.Map{"schema_version": tablemodel.Version, "cells": list}}
+	return map[string]any{"type": "table_grid", "grid": map[string]any{"schema_version": tablemodel.Version, "cells": list}}
 }
 
-func filledCell(fill string, content ...any) rec.Map {
-	cell := rec.Map{"content": content}
+func filledCell(fill string, content ...any) map[string]any {
+	cell := map[string]any{"content": content}
 	if fill != "" {
 		cell["fill"] = fill
 	}
@@ -29,7 +28,7 @@ func filledCell(fill string, content ...any) rec.Map {
 // table nested in a filled cell sets its unfilled cells on the outer fill (the browser shows that
 // cell's background through them), and a malformed fill is none.
 func TestCellFillsAreBehindTheirContent(t *testing.T) {
-	if CellFill(rec.Map{"fill": "#333333"}) != "#333333" || CellFill(rec.Map{"fill": "red"}) != "" || CellFill(rec.Map{}) != "" {
+	if CellFill(map[string]any{"fill": "#333333"}) != "#333333" || CellFill(map[string]any{"fill": "red"}) != "" || CellFill(map[string]any{}) != "" {
 		t.Error("CellFill reads only a #rrggbb fill")
 	}
 	on := BehindOn([]any{colored("#ffffff"), fillRule("#ffff00", 400000), colored("#000080"), colored("#000080")}, "#333333", nil)
@@ -38,7 +37,7 @@ func TestCellFillsAreBehindTheirContent(t *testing.T) {
 	}
 	nested := cellTable(filledCell("", colored("#ffffff")))
 	outer := cellTable(filledCell("#1f3864", colored("#ffffff"), nested), filledCell("", colored("#808080")))
-	document := rec.Map{"nodes": rec.Map{"t": rec.Map{"type": "paragraph", "content": []any{outer}}}}
+	document := map[string]any{"nodes": map[string]any{"t": map[string]any{"type": "paragraph", "content": []any{outer}}}}
 	inks := Inks(document)
 	if !slices.Equal(inks["#ffffff"], []string{"fill:#1f3864"}) || !slices.Equal(inks["#808080"], []string{"page"}) {
 		t.Errorf("inks = %v", inks)
@@ -52,20 +51,20 @@ func TestCellFillsAreBehindTheirContent(t *testing.T) {
 // there and is adjusted against that fill (darker, decision 099), apart from its page use.
 func TestInksOnCellFillsAreAdjustedAgainstTheCell(t *testing.T) {
 	table := cellTable(filledCell("#333333", colored("#ffffff")), filledCell("#dfdfdf", colored("#808080")))
-	document := rec.Map{"nodes": rec.Map{
-		"t": rec.Map{"type": "paragraph", "content": []any{table}},
-		"p": rec.Map{"type": "paragraph", "content": []any{colored("#808080")}},
+	document := map[string]any{"nodes": map[string]any{
+		"t": map[string]any{"type": "paragraph", "content": []any{table}},
+		"p": map[string]any{"type": "paragraph", "content": []any{colored("#808080")}},
 	}}
 	record := Adjustments(document)
-	items := rec.FetchList(record, "items")
+	items := record["items"].([]any)
 	if len(items) != 2 {
 		t.Fatalf("items = %v", items)
 	}
-	onFill := rec.AsMap(items[1])
+	onFill := items[1].(map[string]any)
 	if onFill["fill"] != "#dfdfdf" || onFill["ink"] != "#808080" {
 		t.Fatalf("fill item = %v", onFill)
 	}
-	adjusted, _ := Parse(rec.FetchString(onFill, "adjusted"))
+	adjusted, _ := Parse(onFill["adjusted"].(string))
 	fill, _ := Parse("#dfdfdf")
 	if Ratio(adjusted, fill) < TextRatio {
 		t.Errorf("adjusted %v reads %.2f on the cell", onFill["adjusted"], Ratio(adjusted, fill))
@@ -79,8 +78,8 @@ func TestInksOnCellFillsAreAdjustedAgainstTheCell(t *testing.T) {
 // cell, text in an unfilled cell and outside the table on the canvas.
 func TestCellFillIsInsideThePageCanvas(t *testing.T) {
 	table := cellTable(filledCell("#ffff00", colored("#808080")), filledCell("", colored("#202020")))
-	document := rec.Map{"text_paint": rec.Map{"canvas": "#23373b"}, "nodes": rec.Map{
-		"t": rec.Map{"type": "paragraph", "content": []any{table, colored("#ffffff")}},
+	document := map[string]any{"text_paint": map[string]any{"canvas": "#23373b"}, "nodes": map[string]any{
+		"t": map[string]any{"type": "paragraph", "content": []any{table, colored("#ffffff")}},
 	}}
 	inks := Inks(document)
 	if !slices.Equal(inks["#808080"], []string{"fill:#ffff00"}) || !slices.Equal(inks["#202020"], []string{"fill:#23373b"}) ||

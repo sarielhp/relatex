@@ -9,8 +9,11 @@ package main
 
 import (
 	"context"
+	crand "crypto/rand"
+	"errors"
 	"flag"
 	"fmt"
+	"math/big"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -51,9 +54,20 @@ func run(arguments []string) error {
 	client := tryarxiv.NewClient(time.Duration(*delay) * time.Second)
 	options := tryarxiv.Options{IDs: ids, Random: *random, Category: "cs", Dest: *dest, Relatex: program}
 	pick := func(all []string, n int) []string {
-		return tryarxiv.Pick(all, n, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())))
+		return tryarxiv.Pick(all, n, rand.New(rand.NewPCG(randomSeed(), randomSeed())))
 	}
 	return tryarxiv.Run(context.Background(), client, options, os.Stdout, pick)
+}
+
+// randomSeed draws a uniformly random PCG seed from crypto/rand; if that fails the clock's
+// nanoseconds stand in, so sampling stays random rather than failing the run.
+func randomSeed() uint64 {
+	limit := new(big.Int).Lsh(big.NewInt(1), 64)
+	value, err := crand.Int(crand.Reader, limit)
+	if err != nil {
+		return uint64(time.Now().UnixNano())
+	}
+	return value.Uint64()
 }
 
 func findRelatex(explicit string) (string, error) {
@@ -68,7 +82,7 @@ func findRelatex(explicit string) (string, error) {
 	}
 	found, err := exec.LookPath("relatex")
 	if err != nil {
-		return "", fmt.Errorf("relatex not found beside try_arxiv or on PATH (build it with make build, or pass --relatex)")
+		return "", errors.New("relatex not found beside try_arxiv or on PATH (build it with make build, or pass --relatex)")
 	}
 	return found, nil
 }

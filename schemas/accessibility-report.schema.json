@@ -53,6 +53,7 @@
           "status": {"description": "attested (use_of_color only, decision 188): every caption naming a colour is one the author attested, bound to its text; listed in attested, no gap.", "enum": ["pass", "gap", "attested"]},
           "count": {"type": "integer", "minimum": 0},
           "decorative": {"type": "integer", "minimum": 0},
+          "sampled": {"description": "image_drafts_reviewed: model drafts closed as reviewed by AI judges and sampled by the author (decision 202, provenance sampled); no gap, never the author's own review.", "type": "integer", "minimum": 0},
           "inferred": {"description": "image_alternatives: decorative marks relatex inferred (decision 111).", "type": "integer", "minimum": 0},
           "source": {"description": "language_declared: where the document language came from (decision 111: detected counts).", "enum": ["babel", "polyglossia", "class_option", "metadata", "detected", "default"]},
           "attested": {"description": "use_of_color: the captions that name colours which the author attested in relatex/hints.json colour_captions (decision 188), each with the key that holds and the sha256 of the caption text.", "type": "array", "items": {"type": "object"}},

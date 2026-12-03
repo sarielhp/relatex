@@ -4,9 +4,6 @@ import (
 	"path"
 	"regexp"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/inline"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Known icons (decision 111, amendment 2026-11-14): a small included file whose name is a standard icon
@@ -26,16 +23,15 @@ var knownIcons = []struct {
 }
 
 // InferIconAlt names the document's undescribed small icons by their file names; it returns how many it named.
-func InferIconAlt(nodes rec.Map) int {
+func InferIconAlt(nodes map[string]*Node) int {
 	named := 0
-	for _, value := range nodes {
-		content, _ := rec.AsMap(value)["content"].([]any)
-		for _, image := range inline.OfType(content, "image") {
-			if !undescribed(image) || !within(image, iconSP) {
+	for _, node := range nodes {
+		for _, image := range spansOfType(node.Content, "image") {
+			if image.ExternalLink != nil || hasImageAlternative(image) || !within(image, iconSP) {
 				continue
 			}
 			if alt := iconAlt(image); alt != "" {
-				image["alt"], image["alt_provenance"] = alt, Inferred
+				image.Alt, image.AltProvenance = new(alt), new(Inferred)
 				named++
 			}
 		}
@@ -45,8 +41,8 @@ func InferIconAlt(nodes rec.Map) int {
 
 // iconAlt is the word a known icon's file name stands for, or "" for any other image (a drawn one has
 // no file name of its own).
-func iconAlt(image rec.Map) string {
-	source, _ := image["source"].(string)
+func iconAlt(image *Span) string {
+	source := textOf(image.Source)
 	if source == "" || drawn(image) {
 		return ""
 	}

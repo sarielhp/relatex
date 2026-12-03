@@ -155,6 +155,28 @@ func TestCompleteLigatures(t *testing.T) {
 	}
 }
 
+// A running head's "ff" is an artifact: the first f is decided with no leaf, and the second f must
+// follow it, not stay open for the next block to take (papers6 0741, "Diffusion").
+func TestCompleteLigaturesFollowsAnArtifactPiece(t *testing.T) {
+	page := glyphowner.Page{Number: 1, X: []float64{0, 20}, Y: []float64{9, 9}, Text: []string{"i", "ff"}}
+	painted := []paintedGlyph{
+		{text: "i", baseline: [2]float64{0, 9}}, {text: "f", baseline: [2]float64{20, 9}},
+		{text: "f", baseline: [2]float64{25, 9}},
+	}
+	matcher := &ownerMatcher{page: page, painted: painted, unknown: map[int]bool{}}
+	pairs := map[int]int{0: 0, 1: 1}
+	leaves := []string{"", "", ""}
+	decided := []bool{true, true, false}
+	if filled := completeLigatures(matcher, pairs, leaves, decided); len(filled) != 1 || filled[0] != 2 || leaves[2] != "" || !decided[2] {
+		t.Fatalf("filled %v: %v %v", filled, leaves, decided)
+	}
+	tagger := &tagger{placedOwners: map[glyphRef]string{}}
+	tagger.placeLigatures(1, leaves, []int{2})
+	if len(tagger.placedOwners) != 0 {
+		t.Fatalf("an artifact piece was placed as a leaf's: %v", tagger.placedOwners)
+	}
+}
+
 // A cell whose glyphs the table geometry bound in full takes no glyph from the text alignment: the
 // alignment found "5min" in the tail of "27.5 min" as well (papers3 0829).
 func TestDropSurplus(t *testing.T) {
@@ -164,5 +186,37 @@ func TestDropSurplus(t *testing.T) {
 	dropped := tagger.dropSurplus(bound, fallback, map[string]int{"full": 4, "short": 2})
 	if _, ok := bound[glyphRef{8, 1}]; dropped != 1 || ok || len(bound) != 2 {
 		t.Fatalf("dropped %d: %v", dropped, bound)
+	}
+}
+
+// A paragraph whose glyphs the owners bound in full takes no glyph from the text alignment that the
+// owners give to a node that is no leaf: the alignment's ")" went to the equation number "(1)" after
+// a formula took the paragraph's own (papers5 1210). A glyph the owners leave unnamed keeps its leaf.
+func TestDropOwnedSurplus(t *testing.T) {
+	tagger := &tagger{leafText: map[string]expectedText{"p": {text: "state ( ) for"}, "q": {text: "a b"}}}
+	bound := map[glyphRef]string{{1, 1}: "p", {1, 2}: "q", {1, 3}: "none"}
+	fallback := []glyphRef{{1, 1}, {1, 2}, {1, 3}}
+	named := map[glyphRef]bool{{1, 1}: true}
+	dropped := tagger.dropOwnedSurplus(bound, fallback, map[string]int{"p": 10, "q": 2}, named)
+	if _, ok := bound[glyphRef{1, 1}]; dropped != 1 || ok || len(bound) != 2 {
+		t.Fatalf("dropped %d: %v", dropped, bound)
+	}
+}
+
+// The layout has no record of a glyph MuPDF merged into the one before it (a PiCTeX dotted line),
+// and one that ends a run of dots has no glyph of its leaf after it: it takes the leaf before it.
+// An unknown glyph after an artifact, and a glyph the layout does record, stay open.
+func TestFillCopiesGivesTheCopyItsOriginalsLeaf(t *testing.T) {
+	painted := []paintedGlyph{{text: "."}, {unknown: true}, {unknown: true}, {text: "x"}, {unknown: true}}
+	leaves := []string{"dots", "", "", "", ""}
+	decided := []bool{true, false, false, false, false}
+	if got := fillCopies(painted, leaves, decided); got != 2 {
+		t.Fatalf("filled %d glyphs, want 2", got)
+	}
+	want := []string{"dots", "dots", "dots", "", ""}
+	for index := range want {
+		if leaves[index] != want[index] {
+			t.Fatalf("leaves %q, want %q", leaves, want)
+		}
 	}
 }

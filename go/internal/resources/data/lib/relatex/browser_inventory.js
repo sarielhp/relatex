@@ -18,7 +18,7 @@ if (type === 'table_grid') {
   if (element.dataset.schema === 'table-2') {
     const copies = [...element.tBodies].flatMap(body => [...body.rows]).flatMap(row => [...row.cells]).map(cell => ({
       ...JSON.parse(cell.dataset.cellMeta),
-      content: spanList([...cell.querySelector(':scope > [data-cell-content]').children]),
+      content: spanList((g => g(g, cell.querySelector(':scope > [data-cell-content]')))((g, el) => [...el.children].flatMap(c => c.hasAttribute('data-cell-block') ? g(g, c) : [c]))),
       rules: [...cell.querySelectorAll(':scope > [data-rich-rule]')].map(rule => JSON.parse(rule.dataset.richRule))
     }));
     const unique = new Map();
@@ -72,7 +72,7 @@ if (type === 'image') return {type, id: element.id, asset: element.dataset.asset
     return nested.length ? {description_details: [...nested].map(d => d.querySelector(':scope > p')?.textContent ?? '').join('\n')} : {};
   })()};
     // A formula inside a \hyperref text is the link itself: its label and the target it opens.
-    if (type === 'math') return {type, node: element.querySelector('math').id,
+    if (type === 'math') return {type, node: element.querySelector('math').id || element.dataset.repeatOf,
       ...(element.dataset.referenceLabel ? {link_label: element.dataset.referenceLabel, link_target: element.getAttribute('href').slice(1)} : {})};
     if (type === 'note_reference') return {type, text: element.textContent, target: element.getAttribute('href').slice(1), callsite: element.id};
     // An author's QED mark (decision 176) shows its glyphs or its image; a drawn one shows the open square.
@@ -106,6 +106,11 @@ if (type === 'image') return {type, id: element.id, asset: element.dataset.asset
       const painted = getComputedStyle(element).textDecorationLine.split(' ');
       result.decoration = line && painted.includes(line) ? element.dataset.decoration : 'unpainted ' + element.dataset.decoration;
     }
+    // A superscript span (a citation number TeX set raised) reads back as such only when the browser raises it.
+    if (element.dataset.script) {
+      const raised = getComputedStyle(element).verticalAlign === element.dataset.script;
+      result.script = raised ? element.dataset.script : 'unraised ' + element.dataset.script;
+    }
     // The break between two lines of one heading (decision 126).
     if (element.hasAttribute('data-line-break')) result.line_break = true;
     // The span's language (plan accessibility 7.3) and text the author hid, hidden from screen
@@ -133,9 +138,9 @@ if (type === 'image') return {type, id: element.id, asset: element.dataset.asset
   // A figure's long description (decision 110) follows the block that holds the figure; it is no
   // node of the document.
   // A bibliography run's wrapper (decision 111) is no node of the document: its children are the
-  // parent's, in their order.
+  // parent's, in their order. So are the unnamed <pre> runs of a listing split by a float (code.go, code-split).
   const structures = [...document.querySelectorAll('main [data-structure]')].map(e => ({id: e.id, type: e.dataset.structure,
-    children: [...e.children].flatMap(c => c.matches('div[role="doc-bibliography"]') ? [...c.children] : [c])
+    children: [...e.children].flatMap(c => c.matches('div[role="doc-bibliography"], .code-split > pre.code:not([id])') ? [...c.children] : [c])
       .filter(c => c.dataset.kind !== 'long-description' && !pageBreak(c)).map(c => c.id)}));
   const math = [...document.querySelectorAll('main math')].map(e => ({id: e.id, tree: tree(e), rows: [...e.querySelectorAll('mtr[id]')].map(r => r.id)}));
   const ids = [...document.querySelectorAll('[id]')].filter(e => !pageBreak(e)).map(e => e.id);
@@ -158,7 +163,8 @@ if (type === 'image') return {type, id: element.id, asset: element.dataset.asset
     invisible: [...document.querySelectorAll('main [data-block], main math, main mtr[id]')].filter(e =>
       !visible(e) && ![...e.querySelectorAll('*')].some(visible) &&
       !(e.textContent.trim() === '' && !e.querySelector('img, svg, mglyph'))).map(e => e.id),
-    mathNamespaces: [...document.querySelectorAll('math, math *')].every(e => e.namespaceURI === 'http://www.w3.org/1998/Math/MathML'),
+    mathNamespaces: [...document.querySelectorAll('math, math *')].every(e => e.namespaceURI === 'http://www.w3.org/1998/Math/MathML' ||
+      (e.namespaceURI === 'http://www.w3.org/1999/xhtml' && e.matches('mtext > a[href^="#"]'))),
     nativeMath: CSS.supports('display', 'math'),
     unsafeNodes: document.querySelectorAll('script, iframe, object, embed, img, link, merror, annotation-xml').length,
     resources: performance.getEntriesByType('resource').map(e => e.name),

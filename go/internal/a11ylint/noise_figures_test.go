@@ -71,7 +71,7 @@ func TestFigureItemsOncePerFigure(t *testing.T) {
 		{Key: "fig-1", Places: []figdesc.Place{{File: "sets.pdf_t", Line: 1}}},
 		{Key: "fig-2", Places: []figdesc.Place{{File: "sets.pdf_t", Line: 4}}},
 	}}
-	items := Lint(paper, Options{})
+	items := Lint(paper, Options{Root: testRepoRoot})
 	got := summary(items)
 	want := []string{"language main.tex:1", "figure main.tex:2", "drawing sets.pdf_t:1", "drawing sets.pdf_t:4"}
 	if !slices.Equal(got, want) {

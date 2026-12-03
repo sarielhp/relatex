@@ -10,7 +10,7 @@ import (
 func TestPatchKeepsCRLFLineEnds(t *testing.T) {
 	source := "\\documentclass{article}\r\n\\begin{document}\r\nSome text.\r\n\\end{document}\r\n"
 	directory := writePaper(t, map[string]string{"main.tex": source})
-	diff := patched(t, directory, Lint(patchPaper(t, directory), Options{}))
+	diff := patched(t, directory, Lint(patchPaper(t, directory), Options{Root: testRepoRoot}))
 	want := "--- a/main.tex\n+++ b/main.tex\n@@ -1,4 +1,4 @@\n-\\documentclass{article}\r\n" +
 		"+\\documentclass[english]{article}\r\n \\begin{document}\r\n Some text.\r\n \\end{document}\r\n"
 	if diff != want {

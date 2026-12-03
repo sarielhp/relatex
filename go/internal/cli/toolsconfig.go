@@ -7,7 +7,6 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The "tools" section (decision 129, amendment 2): explicit paths for the programs relatex
@@ -30,14 +29,14 @@ func toolDefaults() ojson.Object {
 func validateTools(value any, path string) {
 	section, ok := value.(ojson.Object)
 	if !ok {
-		rec.Fail("%s: \"tools\" must be an object", path)
+		failRuntime("%s: \"tools\" must be an object", path)
 	}
 	for _, pair := range section {
 		if !slices.Contains(command.ToolNames, pair.Key()) {
-			rec.Fail("%s: unknown setting \"tools.%s\"", path, pair.Key())
+			failRuntime("%s: unknown setting \"tools.%s\"", path, pair.Key())
 		}
 		if text, isString := pair.Value().(string); pair.Value() != nil && (!isString || text == "") {
-			rec.Fail("%s: \"tools.%s\" must be null or the program's path", path, pair.Key())
+			failRuntime("%s: \"tools.%s\" must be null or the program's path", path, pair.Key())
 		}
 	}
 }
@@ -45,18 +44,22 @@ func validateTools(value any, path string) {
 // refuseProjectTools stops a paper's own file from choosing programs.
 func refuseProjectTools(values ojson.Object, path string) {
 	if values.Has("tools") {
-		rec.Fail("%s: \"tools\" may be set only in the global configuration (%s)", path, globalConfigPath())
+		failRuntime("%s: \"tools\" may be set only in the global configuration (%s)", path, globalConfigPath())
 	}
 }
 
-// configureTools hands the global file's "tools" paths to the tool lookup, before a command looks
+// configureTools hands the global file's "tools" paths to the tool lookup, and its "cache" and
+// "texlive" settings to the directory lookup (decision 129, amendment 6), before a command looks
 // for any program. Without a global file nothing changes.
 func configureTools() {
 	path := globalConfigPath()
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		configureBrowser(nil)
 		return
 	}
-	section, _ := readConfig(path).Get("tools").(ojson.Object)
+	values := readConfig(path)
+	configureBrowser(values)
+	section, _ := values.Get("tools").(ojson.Object)
 	paths := map[string]string{}
 	for _, pair := range section {
 		if text, isString := pair.Value().(string); isString {
@@ -64,4 +67,47 @@ func configureTools() {
 		}
 	}
 	command.ConfigureTools(paths)
+	cache, _ := values.Get("cache").(string)
+	texlive, _ := values.Get("texlive").(string)
+	command.ConfigureDirectories(cache, texlive)
+}
+
+// ConfigureEarly is configureTools for the program's start, before it unpacks its resources into
+// the cache: a global file that does not read leaves the defaults, and the command reports it
+// when it reads the file again.
+func ConfigureEarly() {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if _, failure := anyFailureMessage(recovered); !failure {
+				panic(recovered)
+			}
+		}
+	}()
+	configureTools()
+}
+
+// The "cache" and "texlive" settings (amendment 6): the cache root and the TeX Live tree, each
+// null or a directory, global file only (a paper's file may not choose the TeX relatex runs or
+// where it writes).
+var directorySettings = []string{"cache", "texlive"}
+
+// validateDirectory checks a "cache" or "texlive" setting: null or a directory name.
+func validateDirectory(values ojson.Object, path string) {
+	for _, name := range directorySettings {
+		if !values.Has(name) {
+			continue
+		}
+		if text, isString := values.Get(name).(string); values.Get(name) != nil && (!isString || text == "") {
+			failRuntime("%s: \"%s\" must be null or a directory", path, name)
+		}
+	}
+}
+
+// refuseProjectDirectories stops a paper's own file from choosing the cache or the TeX Live tree.
+func refuseProjectDirectories(values ojson.Object, path string) {
+	for _, name := range directorySettings {
+		if values.Has(name) {
+			failRuntime("%s: \"%s\" may be set only in the global configuration (%s)", path, name, globalConfigPath())
+		}
+	}
 }

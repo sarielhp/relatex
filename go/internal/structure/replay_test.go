@@ -1,13 +1,13 @@
 package structure
 
 import (
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/stream"
 )
 
@@ -29,25 +29,26 @@ func TestReplay(t *testing.T) {
 }
 
 func replayPaper(t *testing.T, dump, paper string) {
+	t.Helper()
 	streams := filepath.Join(dump, "..", "streams", paper)
-	stage := decode(t, readFile(t, filepath.Join(streams, "stage.json"))).(rec.Map)
+	stage := decode(t, readFile(t, filepath.Join(streams, "stage.json"))).(map[string]any)
 	loaded, err := stream.Load(filepath.Join(streams, "stream.jsonl"), filepath.Join("..", "..", ".."), stage)
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := decode(t, readFile(t, filepath.Join(dump, paper, "calls.json"))).([]any)
 	for number, value := range calls {
-		call := value.(rec.Map)
+		call := value.(map[string]any)
 		if call["call"] != "structure" {
 			continue
 		}
-		records := []rec.Map{}
+		records := []map[string]any{}
 		for _, index := range call["records"].([]any) {
 			records = append(records, loaded.Records[index.(int64)])
 		}
-		blocks := []rec.Map{}
+		blocks := []map[string]any{}
 		for _, block := range decode(t, call["blocks"].(string)).([]any) {
-			blocks = append(blocks, block.(rec.Map))
+			blocks = append(blocks, block.(map[string]any))
 		}
 		got, failure := report(records, blocks)
 		if want, ok := call["failure"]; ok {
@@ -69,9 +70,9 @@ func replayPaper(t *testing.T, dump, paper string) {
 	}
 }
 
-func report(records, blocks []rec.Map) (result rec.Map, err error) {
-	defer rec.Recover(&err)
-	return Report(records, blocks), nil
+func report(records, blocks []map[string]any) (result map[string]any, err error) {
+	defer stagefail.Recover(&err)
+	return Report(records, nil, blocks), nil
 }
 
 func readFile(t *testing.T, path string) string {

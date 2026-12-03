@@ -46,13 +46,13 @@ func TestLiteralBytes(t *testing.T) {
 // interpretTest interprets content with one simple font F1 and one Type0 font F2.
 func interpretTest(t *testing.T, content string) []item {
 	t.Helper()
-	resources := map[string]any{"/Font": map[string]any{"/F1": map[string]any{"/Subtype": "/Type1"},
-		"/F2": map[string]any{"/Subtype": "/Type0", "/Encoding": "/Identity-H"}}}
+	resources := pdfDict{"/Font": pdfDict{"/F1": pdfDict{"/Subtype": pdfStringValue("/Type1")},
+		"/F2": pdfDict{"/Subtype": pdfStringValue("/Type0"), "/Encoding": pdfStringValue("/Identity-H")}}}
 	operations, err := parseContent([]byte(content))
 	if err != nil {
 		t.Fatal(err)
 	}
-	items, err := newInterpreter(&pdfFile{objects: map[string]any{}}, resources).run(operations)
+	items, err := newInterpreter(&pdfFile{objects: qpdfObjects{}}, resources).run(operations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,9 +107,8 @@ func TestRewriteSplitsAShowOperatorBetweenLeaves(t *testing.T) {
 }
 
 func TestDrawingFontGlyphsAreDrawingWithoutText(t *testing.T) {
-	file := &pdfFile{objects: map[string]any{objectKey("9 0 R"): map[string]any{
-		"value": map[string]any{"/Subtype": "/Type1", "/BaseFont": "/LINEW10"}}}}
-	resources := map[string]any{"/Font": map[string]any{"/F1": map[string]any{"/Subtype": "/Type1"}, "/F3": "9 0 R"}}
+	file := &pdfFile{objects: qpdfObjects{objectKey("9 0 R"): qpdfObject{value: pdfDict{"/Subtype": pdfStringValue("/Type1"), "/BaseFont": pdfStringValue("/LINEW10")}}}}
+	resources := pdfDict{"/Font": pdfDict{"/F1": pdfDict{"/Subtype": pdfStringValue("/Type1")}, "/F3": pdfStringValue("9 0 R")}}
 	operations, err := parseContent([]byte("BT /F1 10 Tf (ab)Tj /F3 10 Tf (c)Tj (d)Tj ET"))
 	if err != nil {
 		t.Fatal(err)
@@ -125,8 +124,8 @@ func TestDrawingFontGlyphsAreDrawingWithoutText(t *testing.T) {
 		roleOf: func(leaf string) string { return map[string]string{"p1": "P", "f1": "Formula"}[leaf] },
 		drawn:  map[string]bool{"9 0 R": true}, owns: func(leaf string) bool { return leaf == "f1" }}
 	content, _ := rewrite(items, tags)
-	want := "/P <</MCID 0>> BDC\n(ab)Tj\n/F3 10 Tf\nEMC\n/Artifact BMC\n" + drawingText + "(c)Tj\nEMC\nEMC\n" +
-		"/Formula <</MCID 1>> BDC\n" + drawingText + "(d)Tj\nEMC\nEMC\nET"
+	want := "/P <</MCID 0>> BDC\n(ab)Tj\n/F3 10 Tf\nEMC\n/Artifact BMC\n" + drawingText + "(c)Tj\nEMC\n" + "EMC\n" +
+		"/Formula <</MCID 1>> BDC\n" + drawingText + "(d)Tj\nEMC\n" + "EMC\nET"
 	if !strings.Contains(string(content), want) {
 		t.Fatalf("rewritten content lacks %q:\n%s", want, content)
 	}
@@ -182,8 +181,8 @@ func TestMapGlyphsAllowsAFormTheLayoutLeftOut(t *testing.T) {
 }
 
 func TestInterpreterKnowsWhichAdvancesPlaceAGlyph(t *testing.T) {
-	file := &pdfFile{objects: map[string]any{"obj:5 0 R": map[string]any{"value": map[string]any{"/Subtype": "/Type1"}}}}
-	resources := map[string]any{"/Font": map[string]any{"/F1": "5 0 R"}}
+	file := &pdfFile{objects: qpdfObjects{"obj:5 0 R": qpdfObject{value: pdfDict{"/Subtype": pdfStringValue("/Type1")}}}}
+	resources := pdfDict{"/Font": pdfDict{"/F1": pdfStringValue("5 0 R")}}
 	operations, err := parseContent([]byte("BT /F1 10 Tf 1 0 0 1 10 20 Tm (AB) Tj 0 -12 Td (C) Tj [(D) 50] TJ (E) Tj " +
 		"1 0 0 1 0 0 Tm (F) Tj (G) ' ET BT (H) Tj ET"))
 	if err != nil {

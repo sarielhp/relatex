@@ -5,12 +5,67 @@
 % This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
 \ProvidesPackage{relatex-external-citations}[2026/10/15 Native Natbib evidence]
 \directlua{ltd.citations = require('relatex-external-citations');ltd.flow.citations = ltd.citations}
+% A run-in heading (\paragraph) is typeset by \everypar when the next paragraph starts, which a citation's own first material
+% would start inside the call's scope: the title's glyphs would carry the call's mark (papers6/1388). The paragraph starts
+% first, as the citation's first glyph would have started it (\leavevmode), so the heading prints before the call begins.
+\def\ltd@runin@open{\ifvmode\if@noskipsec\leavevmode\fi\fi}
 % \ltd@citex@hook{NAME}{LUA BEGIN}: observe a call of the macro NAME, which takes natbib's \@citex
 % arguments [#1][#2]#3.
 \def\ltd@citex@hook#1#2{%
+  \expandafter\let\csname ltd@orig@#1\expandafter\endcsname\csname #1\endcsname
   \AddToHookWithArguments{cmd/#1/before}{%
+    \ltd@runin@open
     \directlua{ltd.citations.#2('\luaescapestring{\detokenize{##3}}')}}%
-  \AddToHook{cmd/#1/after}{\directlua{ltd.citations.finish_call()}}}
+  \AddToHook{cmd/#1/after}{\directlua{ltd.citations.finish_call()}}%
+  \ltd@citex@verify{#1}{#2}}
+% The kernel patches the hooked macro at once (begindocument/end), and cannot when the macro holds a
+% token it cannot rescan: natbib 7.1 (shipped with a paper) has a control-space-and-newline
+% (\unskip\<newline>) in its \@citex (arXiv 2412.10633). An unpatched macro is wrapped instead,
+% around the same two points the hooks mark.
+\def\ltd@citex@verify#1#2{%
+  \ifcsname #1\endcsname
+    \expandafter\ifx\csname #1\expandafter\endcsname\csname ltd@orig@#1\endcsname
+      \ltd@citex@wrap{#1}{#2}%
+    \fi
+  \fi}
+\def\ltd@citex@wrap#1#2{%
+  \expandafter\def\csname #1\endcsname[##1][##2]##3{%
+    \ltd@runin@open
+    \directlua{ltd.citations.#2('\luaescapestring{\detokenize{##3}}')}%
+    \csname ltd@orig@#1\endcsname[##1][##2]{##3}%
+    \directlua{ltd.citations.finish_call()}}}
+% \ltd@natbib@number{KEY}: \ltd@cite@num is the number natbib prints in KEY's link, read from b@KEY as natbib's
+% \NAT@parse reads it (its first field; empty is 0). A link of a sorted and compressed list (sort&compress, REVTeX)
+% is often printed later than its key is parsed: natbib keeps "--5" or ", 10" in \NAT@last@yr, with KEY and its
+% number expanded, and prints it when the next number breaks the run, while \NAT@num holds that next number
+% (papers:0020 printed [9, 10, 20, 21], and \NAT@num gave 20 for the link of 10). A key natbib never defined keeps
+% \NAT@num. The macro is local to the hook and typesets nothing.
+\def\ltd@natbib@number#1{%
+  \ifcsname b@#1\endcsname
+    \begingroup
+      \let\protect\@unexpandable@protect
+      \let~\relax
+      \let\active@prefix\@gobble
+      \edef\ltd@tempa{\csname b@#1\endcsname}%
+      \expandafter\ltd@natbib@split\ltd@tempa{}{}{}{}{}@@%
+    \expandafter\endgroup\expandafter\def\expandafter\ltd@cite@num\expandafter{\ltd@tempa}%
+  \else
+    \let\ltd@cite@num\NAT@num
+  \fi}
+\def\ltd@natbib@split#1#2#3#4#5@@{\def\ltd@tempa{#1}\ifx\ltd@tempa\@empty\def\ltd@tempa{0}\fi}
+% 1 when the link natbib is about to print shows the number (\NAT@citexnum: \NAT@hyper@{{\citenumfont{\NAT@num}}}),
+% 0 when it shows a name or year: an author-year citation, and in numbers mode \citeauthor, \citeyear (a citation
+% with the number after the name, \NAT@swafalse, links its number only for \NAT@ctype 0, the others for at most 1).
+\def\ltd@nat@numberlink{%
+  \expandafter\ifx\csname ifNAT@numbers\expandafter\endcsname\csname iftrue\endcsname
+    \ifdefined\NAT@ctype
+      \expandafter\ifx\csname ifNAT@swa\expandafter\endcsname\csname iftrue\endcsname
+        \ifnum\NAT@ctype>\@ne 0\else 1\fi
+      \else
+        \ifnum\NAT@ctype=\z@ 1\else 0\fi
+      \fi
+    \else 1\fi
+  \else 0\fi}
 % Natbib assigns its actual citex alias during begin-document initialization.
 % achemso's natmove (superscript mode) replaces \@citex by an argument-free dispatcher, \nmv@citex,
 % which calls natbib's \@citex, saved as \nmv@citex@nat, at once or after the punctuation it moves.
@@ -25,14 +80,57 @@
   \ifdefined\NAT@citexnum
     \ltd@citex@hook{NAT@citexnum}{begin_direct}%
   \fi
+  % \bibpunct and \setcitestyle run natbib's \NAT@set@cites again, which assigns \@citex a fresh copy
+  % of the author-year \NAT@citex, unhooked: every citation after them was unobserved (arXiv
+  % 2209.13694, \bibpunct before the appendix). The copy is wrapped as the hooked one is.
+  \ifdefined\NAT@@setcites\ifdefined\NAT@citex
+    \let\ltd@native@setcites\NAT@@setcites
+    \def\NAT@@setcites{%
+      \ltd@native@setcites
+      \ifx\@citex\NAT@citex
+        \let\ltd@orig@@citex\NAT@citex
+        \ltd@citex@wrap{@citex}{begin}%
+      \fi}%
+  \fi\fi
   \AddToHookWithArguments{cmd/NAT@sort@cites/after}{%
     \directlua{ltd.citations.sorted(token.get_macro('NAT@cite@list'))}}%
-  \AddToHookWithArguments{cmd/hyper@natlinkstart/before}{%
-    \directlua{ltd.citations.link_begin('\luaescapestring{#1}')}}%
-  \AddToHook{cmd/hyper@natlinkend/after}{\directlua{ltd.citations.link_end()}}%
+  % hyperref links a natbib citation from its own hook here: \hyper@linkstart opens a colour group, which
+  % \hyper@natlinkbreak closes (\hyper@linkend) between an author-year citation's name and its year before it
+  % links the year apart. The link attribute is set before hyperref's hook, outside that group, so it covers the
+  % name, the separator and the year to \hyper@natlinkend, as the one link natbib makes (decision 196,
+  % "Author-year citations: one link, two annotations"; papers:0016 lost every year's link).
+  \DeclareHookRule{cmd/hyper@natlinkstart/before}{relatex-citations}{before}{hyperref}%
+  \AddToHookWithArguments{cmd/hyper@natlinkstart/before}[relatex-citations]{%
+    \ltd@natbib@number{#1}%
+    \ltd@probe@cite
+    \directlua{ltd.citations.link_begin('\luaescapestring{#1}', token.get_macro('ltd@cite@num'))}}%
+  % The link ends after hyperref's \hyper@linkend has closed its group (an after hook runs the later code first):
+  % ended inside it, the attribute came back at the group's end and linked the closing parenthesis.
+  \DeclareHookRule{cmd/hyper@natlinkend/after}{relatex-citations}{after}{hyperref}%
+  \AddToHook{cmd/hyper@natlinkend/after}[relatex-citations]{\directlua{ltd.citations.link_end()}}%
+  % natbib before 8.0 (a copy shipped with the paper) prints an item through \item[..\@biblabel{\NAT@num}..]
+  % and has no \NAT@anchor: the first \@biblabel of an item anchors it with the number it prints (aastex,
+  % svjour3 and elsarticle papers with their own old natbib.sty). Wrapped by hand, as the cite
+  % package's variant does: a cmd hook after \@lbibitem broke papers whose \label clashes (cleveref, ntheorem).
+  \ifdefined\NAT@anchor\else\ltd@ifhookable\@biblabel{1|}{%
+    \let\ltd@natbib@biblabel\@biblabel
+    \def\@biblabel#1{%
+      \ltd@probe@print{\ltd@natbib@biblabel{#1}}%
+      \directlua{ltd.citations.label_anchor(token.get_macro('NAT@num'))}%
+      \ltd@natbib@biblabel{#1}}}{}%
+  \fi
+  % Guarded (\ltd@ifhookable, step B): a cmd hook where the kernel can count the arguments, else by hand (a macro
+  % without parameters, apacite; or a nested parameter first in its body, aaai20 loaded after natbib). The entry code
+  % runs under the hook class @lbibitem, so an error it raises names the class for the crash fallback.
+  \ltd@ifhookable\@lbibitem{*}{%
   \AddToHookWithArguments{cmd/@lbibitem/before}{%
-    \directlua{ltd.citations.entry('\luaescapestring{#2}')}}%
+    \ltd@ifhookon{@lbibitem}{\directlua{ltd.citations.entry('\luaescapestring{#2}')}}{}}}{%
+    \let\ltd@orig@lbibitem\@lbibitem
+    \def\@lbibitem[#1]#2{%
+      \ltd@ifhookon{@lbibitem}{\directlua{ltd.citations.entry('\luaescapestring{#2}')}}{}%
+      \ltd@orig@lbibitem[{#1}]{#2}}}%
   \AddToHookWithArguments{cmd/NAT@anchor/before}{%
+    \ltd@probe@natanchor{#2}%
     \directlua{ltd.citations.anchor('\luaescapestring{#1}','\luaescapestring{#2}')}}}
 \AddToHook{env/thebibliography/begin}{\directlua{ltd.citations.bibliography_begin()}}
 \AddToHook{env/thebibliography/after}{\directlua{ltd.citations.bibliography_end()}}

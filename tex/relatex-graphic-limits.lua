@@ -100,6 +100,8 @@ function M.begin(kind)
   contexts[total] = {filename=source_name(status.filename) or tex.jobname, line=tex.inputlineno, kind=kind or 'tikz',
     table=table_attribute() and tex.getattribute(table_attr)}
   stack[#stack + 1] = {id=total, prior=tex.getattribute(attr) or -2147483647}
+  local tree = package.loaded['relatex-tree']
+  if tree then tree.open_box('picture', {picture = total, picture_kind = kind or 'tikz'}) end
   tex.setattribute(attr, total)
 end
 local pictures = {}
@@ -209,12 +211,18 @@ end
 function M.finish_picture()
   local frame = assert(table.remove(stack), 'Unbalanced unsupported graphics context')
   tex.setattribute(frame.frame and link_attr or attr, frame.prior)
+  local tree = package.loaded['relatex-tree']
+  if tree and frame.id then tree.close_box('picture') end
   if frame.id then M.text_only(frame.id) end
 end
 -- The picture being drawn: its context number, nil outside a picture or in a frame's drawing.
 function M.current()
   local frame = stack[#stack]
   return frame and frame.id
+end
+function M.kind(id)
+  local context = contexts[id]
+  return context and context.kind or nil
 end
 function M.clip()
   local frame = stack[#stack]
@@ -323,6 +331,11 @@ function M.text_only(id)
   local context = contexts[id]
   if not context or context.kind ~= 'tikz' or context.painted or not tex.nest then return end
   local tail = tex.nest[tex.nest.ptr].tail
+  -- In math the finished picture box is the nucleus of the appended noad.
+  if tail and tail.id == noad then
+    local nucleus = tail.nucleus
+    tail = nucleus and nucleus.id == sub_box and nucleus.head
+  end
   if not (tail and (tail.id == hlist or tail.id == vlist) and node.has_attribute(tail, attr) == id and tail.head) then return end
   local found = ink(tail.head, id, {})
   if not found.text or found.paint then return end
@@ -421,25 +434,54 @@ end
 -- declares (papers3/0768 sets a label at x=0 of a picture whose origin is at x=2.8): its region is
 -- the box grown to the ink of its glyphs and rules, measured from the box's left baseline.
 local running = -1073741824
+local identity = {1, 0, 0, 1, 0, 0}
+local pdf_save, pdf_restore, pdf_setmatrix = node.subtype('pdf_save'), node.subtype('pdf_restore'), node.subtype('pdf_setmatrix')
+-- graphicx sets a matrix about the current TeX point. Save and restore follow paint order,
+-- including across child lists, so a later \put label uses its own graphics state.
+local function matrix_step(stack, n, x, y)
+  local m = stack[#stack]
+  if n.subtype == pdf_save then stack[#stack + 1] = m
+  elseif n.subtype == pdf_restore and #stack > 1 then stack[#stack] = nil
+  elseif n.subtype == pdf_setmatrix then
+    local a, b, c, d = (n.data or ''):match('^%s*(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s*$')
+    a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+    if not (a and b and c and d) then return end
+    local e, f = x - a*x - c*y, y - b*x - d*y
+    stack[#stack] = {m[1]*a + m[3]*b, m[2]*a + m[4]*b, m[1]*c + m[3]*d, m[2]*c + m[4]*d,
+                     m[1]*e + m[3]*f + m[5], m[2]*e + m[4]*f + m[6]}
+  end
+end
+local function mapped_bounds(left, bottom, right, top, a, b, c, d, e, f)
+  local xmin, ymin, xmax, ymax = math.huge, math.huge, -math.huge, -math.huge
+  for _, corner in ipairs({{left, bottom}, {right, bottom}, {left, top}, {right, top}}) do
+    local x, y = a * corner[1] + c * corner[2] + e, b * corner[1] + d * corner[2] + f
+    xmin, ymin, xmax, ymax = math.min(xmin, x), math.min(ymin, y), math.max(xmax, x), math.max(ymax, y)
+  end
+  return xmin, ymin, xmax, ymax
+end
 local function grow(found, left, low, right, high)
   found[1], found[2] = math.min(found[1], left), math.min(found[2], low)
   found[3], found[4] = math.max(found[3], right), math.max(found[4], high)
 end
 local ink_extent
-local function ink_item(n, x, y, found)
-  if n.id == glyph then
-    grow(found, x, y - n.depth, x + n.width, y + n.height)
-  elseif n.id == rule and n.width ~= running and n.height ~= running and n.depth ~= running then
-    grow(found, x, y - n.depth, x + n.width, y + n.height)
+local function ink_item(n, x, y, found, stack)
+  if n.id == glyph or (n.id == rule and n.width ~= running and n.height ~= running and n.depth ~= running) then
+    local left, low, right, high = x, y - n.depth, x + n.width, y + n.height
+    if stack[#stack] ~= identity then
+      left, low, right, high = mapped_bounds(left, low, right, high, table.unpack(stack[#stack]))
+    end
+    grow(found, left, low, right, high)
+  elseif n.id == whatsit then
+    matrix_step(stack, n, x, y)
   elseif (n.id == hlist or n.id == vlist) and n.head then
-    ink_extent(n, x, y, found)
+    ink_extent(n, x, y, found, stack)
   end
 end
 -- The ink of box `box` whose left baseline is at (x, y), y upwards, into found {left, low, right, high}.
-function ink_extent(box, x, y, found)
+function ink_extent(box, x, y, found, stack)
   if box.id == hlist then
     for n in node.traverse(box.head) do
-      ink_item(n, x, y - ((n.id == hlist or n.id == vlist) and n.shift or 0), found)
+      ink_item(n, x, y - ((n.id == hlist or n.id == vlist) and n.shift or 0), found, stack)
       if n.id == glue then x = x + node.effective_glue(n, box)
       elseif n.id == kern then x = x + n.kern
       elseif n.id == glyph or n.id == hlist or n.id == vlist then x = x + n.width
@@ -450,9 +492,10 @@ function ink_extent(box, x, y, found)
     for n in node.traverse(box.head) do
       if n.id == glue then top = top - node.effective_glue(n, box)
       elseif n.id == kern then top = top - n.kern
+      elseif n.id == whatsit then matrix_step(stack, n, x, top)
       elseif n.id == hlist or n.id == vlist or n.id == rule then
         local height = n.height ~= running and n.height or 0
-        ink_item(n, x + ((n.id == hlist or n.id == vlist) and n.shift or 0), top - height, found)
+        ink_item(n, x + ((n.id == hlist or n.id == vlist) and n.shift or 0), top - height, found, stack)
         top = top - height - (n.depth ~= running and n.depth or 0)
       end
     end
@@ -462,7 +505,7 @@ end
 -- The region to record for an outermost picture box: its own size, grown to its ink for a picture.
 local function region(n, id)
   if contexts[id].kind ~= 'picture' or n.id ~= hlist then return 0, n.width, n.height, n.depth end
-  local found = ink_extent(n, 0, 0, {0, -n.depth, n.width, n.height})
+  local found = ink_extent(n, 0, 0, {0, -n.depth, n.width, n.height}, {identity})
   -- Stretched or shrunk glue moves ink by fractions of a scaled point (slides/0013): the region is
   -- recorded in whole sp.
   local function sp(x) return math.floor(x + 0.5) end
@@ -499,11 +542,7 @@ local function transformed(x, y, width, height, depth, kind)
   if not a or (a == 1 and b == 0 and c == 0 and d == 1 and e == 0 and f == 0) then return end
   local top = kind == 'hlist' and y + height or y
   local bottom = top - height - depth
-  local left, right, low, high = math.huge, -math.huge, math.huge, -math.huge
-  for _, corner in ipairs({{x, bottom}, {x + width, bottom}, {x, top}, {x + width, top}}) do
-    local px, py = a * corner[1] + c * corner[2] + e, b * corner[1] + d * corner[2] + f
-    left, right, low, high = math.min(left, px), math.max(right, px), math.min(low, py), math.max(high, py)
-  end
+  local left, low, right, high = mapped_bounds(x, bottom, x + width, top, a, b, c, d, e, f)
   left, right, low, high = math.floor(left), math.ceil(right), math.floor(low), math.ceil(high)
   return left, low, right - left, high - low
 end
@@ -516,7 +555,7 @@ function M.position(id, page, width, height, depth, kind, left_offset)
     x, y, width, height, depth, kind = left, low, across, tall, 0, 'hlist'
   end
   if writer then
-    writer('diagnostic', {code = 'graphic_position', source = 'native-graphic-limits', context = id, page = page,
+    writer('graphic', {type = 'position', context = id, page = page,
       x_sp = x, y_sp = y, width_sp = width, height_sp = height, depth_sp = depth, box = kind})
   end
 end

@@ -9,7 +9,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/rubynum"
 )
 
 // The ToUnicode CMaps of PDFFontEncoding: their bfchar and bfrange blocks, the slots they map
@@ -24,40 +24,38 @@ var (
 	inherited = regexp.MustCompile(`(?i)usecmap|begincidchar|begincidrange`)
 )
 
-// validateMaps is PDFFontEncoding.validate_maps!.
-func validateMaps(value any) {
-	maps, ok := value.(rec.Map)
-	if !ok {
-		rec.Fail("Invalid PDF font encoding inventory")
+// validateStringMaps checks a typed font->slot->text encoding inventory.
+func validateStringMaps(maps map[string]map[string]string) error {
+	if maps == nil {
+		return refusal("Invalid PDF font encoding inventory")
 	}
-	for name, item := range maps {
-		mapping, isMap := item.(rec.Map)
-		if name == "" || FontName(name) != name || !isMap || len(mapping) == 0 {
-			rec.Fail("Invalid PDF font encoding face")
+	for name, mapping := range maps {
+		if name == "" || FontName(name) != name || len(mapping) == 0 {
+			return refusal("Invalid PDF font encoding face")
 		}
-		for slot, value := range mapping {
-			text, isString := value.(string)
-			valid := slotText.MatchString(slot) && rec.ToI(slot) <= 255 && isString && utf8.ValidString(text) && text != ""
+		for slot, text := range mapping {
+			valid := slotText.MatchString(slot) && toInt(slot) <= 255 && utf8.ValidString(text) && text != ""
 			if !valid {
-				rec.Fail("Invalid PDF font slot encoding")
+				return refusal("Invalid PDF font slot encoding")
 			}
 		}
 	}
+	return nil
 }
 
 // parseCMap is PDFFontEncoding.parse_cmap: a Type1 font's ToUnicode CMap as slot to text.
-func parseCMap(data []byte) rec.Map {
+func parseCMap(data []byte) (map[string]string, error) {
 	if len(data) > 1_048_576 || !ascii(data) {
-		rec.Fail("PDF CMap is too large or not ASCII")
+		return nil, refusal("PDF CMap is too large or not ASCII")
 	}
 	text := string(data)
 	if inherited.MatchString(text) {
-		rec.Fail("Inherited or CID CMaps are unsupported")
+		return nil, refusal("Inherited or CID CMaps are unsupported")
 	}
-	result := rec.Map{}
+	result := map[string]string{}
 	blocks := cmapBlocks(text)
 	if len(blocks) == 0 {
-		rec.Fail("Missing or unsupported PDF Unicode CMap")
+		return nil, refusal("Missing or unsupported PDF Unicode CMap")
 	}
 	for _, block := range blocks {
 		pattern := cmapTriple
@@ -65,16 +63,18 @@ func parseCMap(data []byte) rec.Map {
 			pattern = cmapPair
 		}
 		entries := pattern.FindAllStringSubmatch(block.body, -1)
-		consumed := rec.Strip(pattern.ReplaceAllString(block.body, ""))
+		consumed := stripText(pattern.ReplaceAllString(block.body, ""))
 		count, err := strconv.ParseInt(block.count, 10, 64)
 		if consumed != "" || err != nil || int64(len(entries)) != count {
-			rec.Fail("Unsupported PDF Unicode CMap block")
+			return nil, refusal("Unsupported PDF Unicode CMap block")
 		}
 		for _, entry := range entries {
-			addMapping(result, block.kind, entry[1:])
+			if err := addMapping(result, block.kind, entry[1:]); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return result
+	return result, nil
 }
 
 func ascii(data []byte) bool {
@@ -144,44 +144,57 @@ func cmapBody(text string, from int, count, kind string) (cmapBlock, int, bool) 
 	return cmapBlock{}, 0, false
 }
 
-func addMapping(result rec.Map, kind string, entry []string) {
-	first := hexInteger(entry[0])
+func addMapping(result map[string]string, kind string, entry []string) error {
+	first, err := hexInteger(entry[0])
+	if err != nil {
+		return err
+	}
 	last := first
 	if kind != "bfchar" {
-		last = hexInteger(entry[1])
+		last, err = hexInteger(entry[1])
+		if err != nil {
+			return err
+		}
 	}
 	target := entry[len(entry)-1]
 	if first.Sign() < 0 || first.Cmp(big.NewInt(255)) > 0 || last.Cmp(first) < 0 || last.Cmp(big.NewInt(255)) > 0 {
-		rec.Fail("Unsupported PDF Type1 slot range")
+		return refusal("Unsupported PDF Type1 slot range")
 	}
 	if len(target) == 0 || len(target)%4 != 0 {
-		rec.Fail("Invalid PDF Unicode target")
+		return refusal("Invalid PDF Unicode target")
 	}
-	base := hexInteger(target)
+	base, err := hexInteger(target)
+	if err != nil {
+		return err
+	}
 	for slot := first.Int64(); slot <= last.Int64(); slot++ {
 		code := new(big.Int).Add(base, big.NewInt(slot-first.Int64())).Text(16)
 		if len(code) < len(target) {
 			code = strings.Repeat("0", len(target)-len(code)) + code
 		}
-		text := utf16Text(code)
+		text, err := utf16Text(code)
+		if err != nil {
+			return err
+		}
 		key := strconv.FormatInt(slot, 10)
 		if previous, ok := result[key]; ok && previous != text {
-			rec.Fail("Conflicting PDF Unicode slot")
+			return refusal("Conflicting PDF Unicode slot")
 		}
 		result[key] = text
 	}
+	return nil
 }
 
-func hexInteger(text string) *big.Int {
+func hexInteger(text string) (*big.Int, error) {
 	value, ok := new(big.Int).SetString(text, 16)
 	if !ok {
-		rec.Fail("Invalid PDF Unicode slot: invalid value for Integer(): %q", text)
+		return nil, refusal("Invalid PDF Unicode slot: invalid value for Integer(): %q", text)
 	}
-	return value
+	return value, nil
 }
 
 // utf16Text is [code].pack('H*') read as UTF-16BE and encoded as UTF-8.
-func utf16Text(code string) string {
+func utf16Text(code string) (string, error) {
 	if len(code)%2 == 1 {
 		code += "0"
 	}
@@ -191,7 +204,7 @@ func utf16Text(code string) string {
 		data[index] = byte(value)
 	}
 	if len(data)%2 == 1 {
-		rec.Fail("Invalid PDF Unicode slot: incomplete \"\\x%02X\" on UTF-16BE", data[len(data)-1])
+		return "", refusal("Invalid PDF Unicode slot: incomplete \"\\x%02X\" on UTF-16BE", data[len(data)-1])
 	}
 	units := make([]uint16, len(data)/2)
 	for index := range units {
@@ -201,31 +214,21 @@ func utf16Text(code string) string {
 		unit := units[index]
 		if utf16.IsSurrogate(rune(unit)) {
 			if unit >= 0xDC00 || index+1 >= len(units) || units[index+1] < 0xDC00 || units[index+1] > 0xDFFF {
-				rec.Fail("Invalid PDF Unicode slot: invalid surrogate in UTF-16BE")
+				return "", refusal("Invalid PDF Unicode slot: invalid surrogate in UTF-16BE")
 			}
 			index++
 		}
 	}
-	return string(utf16.Decode(units))
+	return string(utf16.Decode(units)), nil
 }
 
-func decodeBase64(text string) []byte {
+func decodeBase64(text string) ([]byte, error) {
 	data, err := base64.StdEncoding.Strict().DecodeString(text)
 	if err != nil || strings.ContainsAny(text, "\r\n") {
-		rec.RaiseArgument("invalid base64")
+		return nil, refusal("Malformed PDF font binding: invalid base64")
 	}
-	return data
+	return data, nil
 }
+func stripText(s string) string { return strings.Trim(s, " \t\n\v\f\r\x00") }
 
-// rescueArgumentOnly is rescue ArgumentError: an argumentError becomes a Failure with
-// prefix; a lookup failure (Ruby's KeyError) continues.
-func rescueArgumentOnly(prefix string) {
-	recovered := recover()
-	if recovered == nil {
-		return
-	}
-	if failure, ok := recovered.(rec.ArgumentError); ok {
-		panic(rec.Failure{Message: prefix + failure.Message})
-	}
-	panic(recovered)
-}
+func toInt(s string) int64 { return rubynum.ToI(s) }

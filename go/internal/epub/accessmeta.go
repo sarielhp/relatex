@@ -12,10 +12,13 @@ type Accessibility struct {
 	Images    int // displayed images (figures)
 	Described int // images with a text alternative (an unreviewed draft is one)
 	Drafts    int // figure descriptions a model drafted that nobody has reviewed yet (decision 086)
-	Long      int // figures with a long description, a disclosure after the figure (decision 110)
-	Formulas  int // formulas, written as MathML
-	Headings  int // headings, the structure a reader navigates
-	Pages     int // page-break markers of the print edition, listed in the page list
+	// Sampled are drafts AI judges accepted and the author closed after a clean random sample (decision
+	// 202): reviewed by AI, sampled by the author, never the author's own review.
+	Sampled  int
+	Long     int // figures with a long description, a disclosure after the figure (decision 110)
+	Formulas int // formulas, written as MathML
+	Headings int // headings, the structure a reader navigates
+	Pages    int // page-break markers of the print edition, listed in the page list
 	// Claim is the WCAG conformance the accessibility report establishes (WCAGClaim); "" claims none.
 	Claim string
 }
@@ -118,8 +121,7 @@ func figureSummary(access Accessibility) []string {
 		parts = append(parts, "Every figure has a text alternative.")
 	}
 	if access.Long > 0 {
-		parts = append(parts, fmt.Sprintf("%s a long description after the figure, shown on demand.",
-			plural(access.Long, "figure has", "figures have")))
+		parts = append(parts, plural(access.Long, "figure has", "figures have")+" a long description after the figure, shown on demand.")
 	}
 	if access.Drafts > 0 {
 		verb := "were"
@@ -128,6 +130,9 @@ func figureSummary(access Accessibility) []string {
 		}
 		parts = append(parts, fmt.Sprintf("%s %s drafted by a model and not yet reviewed by the author.",
 			plural(access.Drafts, "figure description", "figure descriptions"), verb))
+	}
+	if access.Sampled > 0 {
+		parts = append(parts, plural(access.Sampled, "figure description was drafted by a model,", "figure descriptions were drafted by a model,")+" reviewed by AI and closed after the author checked a random sample of them.")
 	}
 	return parts
 }

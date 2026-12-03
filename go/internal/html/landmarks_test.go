@@ -5,31 +5,30 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // landmarkPaper is a document with a theorem, a proof and a references section whose entries
 // sit in a list.
 func landmarkPaper() *Paper {
-	text := func(value string) []any { return []any{rec.Map{"type": "text", "text": value}} }
-	nodes := rec.Map{
-		"root":  rec.Map{"id": "root", "type": "document", "children": []any{"s1", "s2"}},
-		"s1":    rec.Map{"id": "s1", "type": "section", "children": []any{"h1", "th", "pf"}},
-		"h1":    rec.Map{"id": "h1", "type": "heading", "content": text("1 Intro"), "semantics": rec.Map{"counter": "section", "entity": int64(1)}},
-		"th":    rec.Map{"id": "th", "type": "theorem", "children": []any{"thp"}, "semantics": rec.Map{"title": "Theorem"}},
-		"thp":   rec.Map{"id": "thp", "type": "paragraph", "content": text("Theorem  3.2. Let x be")},
-		"pf":    rec.Map{"id": "pf", "type": "proof", "children": []any{"pfp"}},
-		"pfp":   rec.Map{"id": "pfp", "type": "paragraph", "content": text(" Proof. Clear.")},
-		"s2":    rec.Map{"id": "s2", "type": "section", "children": []any{"h2", "list"}},
-		"h2":    rec.Map{"id": "h2", "type": "heading", "content": text("References"), "semantics": rec.Map{"counter": "section", "entity": int64(2)}},
-		"list":  rec.Map{"id": "list", "type": "unordered_list", "children": []any{"item1", "e2"}},
-		"item1": rec.Map{"id": "item1", "type": "list_item", "children": []any{"e1"}},
-		"e1":    rec.Map{"id": "e1", "type": "paragraph", "content": text("[1] A. Author")},
-		"e2":    rec.Map{"id": "e2", "type": "paragraph", "content": text("[2] B. Author")},
+	text := func(value string) []any { return []any{map[string]any{"type": "text", "text": value}} }
+	nodes := map[string]any{
+		"root":  map[string]any{"id": "root", "type": "document", "children": []any{"s1", "s2"}},
+		"s1":    map[string]any{"id": "s1", "type": "section", "children": []any{"h1", "th", "pf"}},
+		"h1":    map[string]any{"id": "h1", "type": "heading", "content": text("1 Intro"), "semantics": map[string]any{"counter": "section", "entity": int64(1)}},
+		"th":    map[string]any{"id": "th", "type": "theorem", "children": []any{"thp"}, "semantics": map[string]any{"title": "Theorem"}},
+		"thp":   map[string]any{"id": "thp", "type": "paragraph", "content": text("Theorem  3.2. Let x be")},
+		"pf":    map[string]any{"id": "pf", "type": "proof", "children": []any{"pfp"}},
+		"pfp":   map[string]any{"id": "pfp", "type": "paragraph", "content": text(" Proof. Clear.")},
+		"s2":    map[string]any{"id": "s2", "type": "section", "children": []any{"h2", "list"}},
+		"h2":    map[string]any{"id": "h2", "type": "heading", "content": text("References"), "semantics": map[string]any{"counter": "section", "entity": int64(2)}},
+		"list":  map[string]any{"id": "list", "type": "unordered_list", "children": []any{"item1", "e2"}},
+		"item1": map[string]any{"id": "item1", "type": "list_item", "children": []any{"e1"}},
+		"e1":    map[string]any{"id": "e1", "type": "paragraph", "content": text("[1] A. Author")},
+		"e2":    map[string]any{"id": "e2", "type": "paragraph", "content": text("[2] B. Author")},
 	}
-	document := rec.Map{"root": "root", "nodes": nodes, "main_block_order": []any{"h1", "thp", "pfp", "h2", "e1", "e2"},
-		"citations": rec.Map{"entries": []any{rec.Map{"blocks": []any{"e1"}}, rec.Map{"blocks": []any{"e2"}}}}}
-	return &Paper{document: document, nodes: nodes}
+	document := map[string]any{"root": "root", "nodes": nodes, "main_block_order": []any{"h1", "thp", "pfp", "h2", "e1", "e2"},
+		"citations": map[string]any{"entries": []any{map[string]any{"blocks": []any{"e1"}}, map[string]any{"blocks": []any{"e2"}}}}}
+	return testPaper(document, nodes)
 }
 
 // The status notice and the contents link are the page's banner.
@@ -57,9 +56,36 @@ func TestTheoremsAndProofsAreNamedGroups(t *testing.T) {
 			t.Errorf("%q: %q, want %q", text, got, want)
 		}
 	}
-	untitled := rec.Map{"type": "theorem", "children": []any{}}
+	untitled := testNode(map[string]any{"type": "theorem", "children": []any{}})
 	if attributes := landmarkPaper().groupAttributes(untitled, "theorem"); attributes != "" {
 		t.Errorf("untitled theorem %q", attributes)
+	}
+}
+
+// The theorem-head switch: a theorem whose head the collector saw print is named from it, past its ornament
+// (papers4/1021's "▶ Lemma 2.1."), not from its first paragraph; without printed_head the paragraph names it.
+func TestTheoremIsNamedByItsPrintedHead(t *testing.T) {
+	paper := landmarkPaper()
+	theorem := paper.doc.Nodes["th"]
+	paper.doc.Nodes["thp"].Content = testSpans([]any{map[string]any{"type": "text", "text": "▶ Theorem 3.2. Let x be"}})
+	if got := paper.groupAttributes(theorem, "theorem"); got != ` role="group" aria-label="Theorem"` {
+		t.Errorf("derived from the paragraph: %q", got)
+	}
+	theorem.Semantics = testNode(map[string]any{"semantics": map[string]any{"title": "Theorem", "printed_head": "▶ Theorem 3.2."}}).Semantics
+	if got := paper.groupAttributes(theorem, "theorem"); got != ` role="group" aria-label="Theorem 3.2"` {
+		t.Errorf("printed head: %q", got)
+	}
+	theorem.Semantics = testNode(map[string]any{"semantics": map[string]any{"title": "", "printed_head": "Claim 4 (Key)."}}).Semantics
+	if got := paper.groupAttributes(theorem, "theorem"); got != ` role="group" aria-label="Claim 4"` {
+		t.Errorf("untitled printed head: %q", got)
+	}
+	// \newtheorem{point}{}: the printed head is the number alone, or the note alone; it names the group.
+	for head, want := range map[string]string{"2.1.": ` role="group" aria-label="2.1"`, "Lemma.": ` role="group" aria-label="Lemma"`,
+		"▶ 4.": ` role="group" aria-label="4"`, "▶ .": ""} {
+		theorem.Semantics = testNode(map[string]any{"semantics": map[string]any{"title": "", "printed_head": head}}).Semantics
+		if got := paper.groupAttributes(theorem, "theorem"); got != want {
+			t.Errorf("printed head %q: %q, want %q", head, got, want)
+		}
 	}
 }
 
@@ -87,32 +113,32 @@ func TestBibliographySectionIsALandmark(t *testing.T) {
 	}
 	// Rows: the section's children, then the list's; "fl" is a float, "ad" an address paragraph.
 	for _, row := range []struct {
-		children, list []any
+		children, list []string
 		want           string
 	}{
-		{[]any{"h2", "list", "ad"}, []any{"item1", "e2"}, "s2"},       // end matter after the entries
-		{[]any{"h2", "fl", "list", "ad"}, []any{"item1", "e2"}, "s2"}, // a float among them
-		{[]any{"h2", "ad", "list"}, []any{"item1", "e2"}, ""},         // prose before the entries
-		{[]any{"h2", "list", "ad", "e2"}, []any{"item1"}, ""},         // an entry after the end matter
-		{[]any{"h2", "list", "sx"}, []any{"item1", "e2"}, ""},         // a section after the entries
-		{[]any{"ad", "list"}, []any{"item1", "e2"}, ""},               // no heading
+		{[]string{"h2", "list", "ad"}, []string{"item1", "e2"}, "s2"},       // end matter after the entries
+		{[]string{"h2", "fl", "list", "ad"}, []string{"item1", "e2"}, "s2"}, // a float among them
+		{[]string{"h2", "ad", "list"}, []string{"item1", "e2"}, ""},         // prose before the entries
+		{[]string{"h2", "list", "ad", "e2"}, []string{"item1"}, ""},         // an entry after the end matter
+		{[]string{"h2", "list", "sx"}, []string{"item1", "e2"}, ""},         // a section after the entries
+		{[]string{"ad", "list"}, []string{"item1", "e2"}, ""},               // no heading
 	} {
 		paper := landmarkPaper()
-		paper.nodes["fl"] = rec.Map{"id": "fl", "type": "figure_float", "children": []any{}}
-		paper.nodes["ad"] = rec.Map{"id": "ad", "type": "paragraph", "content": []any{}}
-		paper.nodes["sx"] = rec.Map{"id": "sx", "type": "section", "children": []any{}}
-		rec.AsMap(paper.nodes["s2"])["children"] = row.children
-		rec.AsMap(paper.nodes["list"])["children"] = row.list
-		if got := htmlkit.BibliographySection(paper.document); got != row.want {
+		paper.doc.Nodes["fl"] = testNode(map[string]any{"id": "fl", "type": "figure_float", "children": []any{}})
+		paper.doc.Nodes["ad"] = testNode(map[string]any{"id": "ad", "type": "paragraph", "content": []any{}})
+		paper.doc.Nodes["sx"] = testNode(map[string]any{"id": "sx", "type": "section", "children": []any{}})
+		paper.doc.Nodes["s2"].Children = row.children
+		paper.doc.Nodes["list"].Children = row.list
+		if got := htmlkit.BibliographySectionOf(paper.doc); got != row.want {
 			t.Errorf("%v: %q, want %q", row.children, got, row.want)
 		}
 	}
 	split := landmarkPaper()
-	split.document["citations"] = rec.Map{"entries": []any{rec.Map{"blocks": []any{"e1", "thp"}}}}
-	if htmlkit.BibliographySection(split.document) != "" {
+	split.doc.Citations = map[string]any{"entries": []any{map[string]any{"blocks": []any{"e1", "thp"}}}}
+	if htmlkit.BibliographySectionOf(split.doc) != "" {
 		t.Error("entries in two sections make a bibliography")
 	}
-	if htmlkit.BibliographySection(rec.Map{"nodes": rec.Map{}}) != "" {
+	if htmlkit.BibliographySection(map[string]any{"nodes": map[string]any{}}) != "" {
 		t.Error("a document without citations has a bibliography")
 	}
 }
@@ -124,7 +150,7 @@ func TestPalettesMeetTheContrastWCAGAsks(t *testing.T) {
 	}
 	weak := strings.Replace(pageStyle, "--rule: #858585;", "--rule: #cfcfcf;", 1)
 	gaps := htmlkit.ThemeContrastGaps(weak)
-	if len(gaps) != 2 || rec.AsMap(gaps[0])["foreground"] != "--rule" || rec.AsMap(gaps[0])["theme"] != "light" {
+	if len(gaps) != 2 || asMap(gaps[0])["foreground"] != "--rule" || asMap(gaps[0])["theme"] != "light" {
 		t.Errorf("weak rule gaps %v", gaps)
 	}
 	if gaps := htmlkit.ThemeContrastGaps(""); len(gaps) != 2 {

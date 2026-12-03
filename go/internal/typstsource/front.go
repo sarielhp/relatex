@@ -5,43 +5,47 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // Front matter of the source-faithful writer: the title, the author grid and the blocks they
 // replace.
 
+type frontMatterData struct {
+	title          string
+	abstractBlocks []string
+	authors        []authorInfo
+}
+
+type authorInfo struct {
+	name         string
+	affiliations []string
+	emails       []string
+}
+
 func (e *exporter) indexFrontmatter() {
-	front, _ := e.document["frontmatter"].(rec.Map)
-	e.abstractBlocks = stringList(front["abstract_blocks"])
+	front := decodeFrontmatter(e.document)
+	e.abstractBlocks = front.abstractBlocks
 	e.frontBlocks = []string{}
-	for _, id := range children(e.node(rec.Fetch(e.document, "root"))) {
-		if e.node(id)["type"] == "section" {
+	for _, id := range e.node(e.document.Root).Children {
+		if e.node(id).Type == "section" {
 			break
 		}
 		e.frontBlocks = append(e.frontBlocks, id)
 	}
-	e.titleBlocks = e.findTitleBlocks(comparableText(toS(front["title"])))
+	e.titleBlocks = e.findTitleBlocks(comparableText(front.title))
 	for _, id := range e.titleBlocks {
 		e.consumed[id] = true
 	}
 	for _, id := range e.frontBlocks {
-		if abstractHeading.MatchString(rec.Strip(plain(e.node(id)))) {
+		if abstractHeading.MatchString(strip(plain(e.node(id)))) {
 			if len(e.abstractBlocks) > 0 {
 				e.consumed[id] = true
 			}
 			break
 		}
 	}
-	e.indexAuthors(maps(front["authors"]))
-}
-
-func stringList(value any) []string {
-	result := []string{}
-	for _, item := range list(value) {
-		result = append(result, toS(item))
-	}
-	return result
+	e.indexAuthors(front.authors)
 }
 
 // findTitleBlocks: the title as one front block, or a few consecutive ones (a title broken
@@ -55,7 +59,7 @@ func (e *exporter) findTitleBlocks(title string) []string {
 			run := e.frontBlocks[start : start+width]
 			var joined strings.Builder
 			for _, id := range run {
-				joined.WriteString(plain(e.node(id)))
+				joined.WriteString(e.textWithMath(e.node(id).Content))
 			}
 			if comparableText(joined.String()) == title {
 				return slices.Clone(run)
@@ -67,14 +71,14 @@ func (e *exporter) findTitleBlocks(title string) []string {
 
 // indexAuthors: the blocks printing the authors (names, affiliations, emails, "and" and
 // affiliation marks, nothing else) give way to an author block written from the front matter.
-func (e *exporter) indexAuthors(authors []rec.Map) {
+func (e *exporter) indexAuthors(authors []authorInfo) {
 	vocabulary := []string{}
 	names := []string{}
 	for _, author := range authors {
-		vocabulary = append(vocabulary, toS(author["name"]))
-		vocabulary = append(vocabulary, stringList(author["affiliations"])...)
-		vocabulary = append(vocabulary, stringList(author["emails"])...)
-		names = append(names, wordPattern.FindAllString(downcase(toS(author["name"])), -1)...)
+		vocabulary = append(vocabulary, author.name)
+		vocabulary = append(vocabulary, author.affiliations...)
+		vocabulary = append(vocabulary, author.emails...)
+		names = append(names, wordPattern.FindAllString(downcase(author.name), -1)...)
 	}
 	known := map[string]bool{"and": true}
 	for _, word := range wordPattern.FindAllString(downcase(strings.Join(vocabulary, " ")), -1) {
@@ -100,19 +104,21 @@ func (e *exporter) indexAuthors(authors []rec.Map) {
 	}
 }
 
-func blockWords(node rec.Map) []string {
+func blockWords(node *paperdoc.Node) []string {
 	texts := []string{}
-	for _, span := range content(node) {
-		spans := []rec.Map{span}
-		if span["type"] == "table_grid" {
-			spans = []rec.Map{}
-			for _, cell := range maps(dig(span, "grid", "cells")) {
-				spans = append(spans, content(cell)...)
+	for _, span := range node.Content {
+		spans := []*paperdoc.Span{span}
+		if span.Type == "table_grid" {
+			spans = []*paperdoc.Span{}
+			if span.Grid != nil {
+				for _, cell := range span.Grid.Cells {
+					spans = append(spans, cell.Content...)
+				}
 			}
 		}
 		for _, item := range spans {
-			if item["type"] == "text" {
-				texts = append(texts, rec.FetchString(item, "text"))
+			if item.Type == "text" {
+				texts = append(texts, ptrText(item.Text))
 			}
 		}
 	}
@@ -137,10 +143,10 @@ func (e *exporter) frontMatter() string {
 	titles := []string{}
 	for _, id := range e.titleBlocks {
 		node := e.node(id)
-		titles = append(titles, rec.Strip(e.inline(content(node), node, 0, false)))
+		titles = append(titles, strip(e.inline(node.Content, node.ID, 0)))
 	}
 	var notes strings.Builder
-	for _, id := range stringList(e.document["note_order"]) {
+	for _, id := range e.document.NoteOrder {
 		if !e.footnotesWritten[id] {
 			notes.WriteString(e.footnote(e.node(id)))
 		}
@@ -176,10 +182,10 @@ func (e *exporter) authorGrid() (string, bool) {
 	}
 	details := make([][]authorDetail, len(e.authors))
 	for index, author := range e.authors {
-		for _, line := range stringList(author["affiliations"]) {
+		for _, line := range author.affiliations {
 			details[index] = append(details[index], authorDetail{false, line})
 		}
-		for _, line := range stringList(author["emails"]) {
+		for _, line := range author.emails {
 			details[index] = append(details[index], authorDetail{true, line})
 		}
 	}
@@ -189,7 +195,7 @@ func (e *exporter) authorGrid() (string, bool) {
 	}
 	cells := make([]string, len(e.authors))
 	for index, author := range e.authors {
-		parts := []string{escape(toS(author["name"]))}
+		parts := []string{escape(author.name)}
 		for _, detail := range details[index] {
 			if !slices.Contains(shared, detail) {
 				parts = append(parts, formatDetail(detail))

@@ -33,8 +33,52 @@
         },
         "source_hint": {
           "const": "unavailable"
+        },
+        "flow": {
+          "description": "The flow items of the reading block this node was made from (plan step F5), by the TeX-time ids the glyph map stamps on each shipped glyph: runs [owner, first slot, last slot]. The checks bind the node to its glyphs by them; pages, text and order are judged from the glyph map and the PDF (decisions 196, 200).",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "entity": {
+          "description": "The print-tree entity of the context of the reading block or structure node this node was made from (plan step F5; decision 200): the tree entity whose info.context the context is. A TeX-time id the checks bind a float, caption, or framed node to its glyphs by.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "formula": {
+          "description": "A math node: its formula, the TeX-time id of the glyph map formula column (plan step F5).",
+          "type": "integer",
+          "minimum": 1
         }
       }
+    },
+    "range": {
+      "description": "A block of a table cell (cell_paragraph, cell_table, cell_list, cell_item; decision 198): the span range [start, end) of the cell's content it covers. A block of a cell owns no text of its own.",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "caption": {
+      "description": "The caption_context entity of a cell_paragraph that is a numbered caption TeX set in the cell (the caption of a figure inside a minipage of a table cell).",
+      "type": "integer"
+    },
+    "list": {
+      "description": "The kind of a cell_list.",
+      "enum": [
+        "ordered_list",
+        "unordered_list"
+      ]
+    },
+    "continues": {
+      "type": "string",
+      "description": "A proof or theorem a heading set inside it interrupted (the collector's block_interrupted and block_continued records): this later part of it continues the node of its first part, of the same type. It has no head of its own."
     },
     "content": {
       "type": "array",
@@ -162,6 +206,9 @@
           },
           "block": {
             "type": "string"
+          },
+          "math": {
+            "type": "string"
           }
         }
       }
@@ -231,8 +278,17 @@
             "heading",
             "theorem",
             "equation",
-            "float"
+            "float",
+            "caption"
           ]
+        },
+        "printed_number": {
+          "type": "string",
+          "description": "A heading's number as the collector saw it print (collector step 7), without its trailing period; empty for a heading observed unnumbered. Absent where the probe did not observe it: readers then derive the number from the heading's text."
+        },
+        "printed_head": {
+          "type": "string",
+          "description": "A theorem's or a float caption's head as the collector saw it print (collector step 7), as folded text: a theorem's name, number, note and punctuation, an ornament included; a caption's kind and number. Empty for a head observed empty. Absent where the probe did not observe it: readers then derive the head from the first paragraph's or the caption's text."
         }
       }
     }

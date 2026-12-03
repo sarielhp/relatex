@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 const claimTestPacket = `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/">` +
@@ -119,7 +118,7 @@ func TestTagPDFClaimReadsTheExportRootFirst(t *testing.T) {
 	}
 	report := tagPDFClaim(claimTestReport(pdf, "conforming"), root, claimTestFile(t, "WCAG 2.1 Level A"))
 	identification, _ := report.Get("identification").(ojson.Object)
-	if identification.Get("pdfuaid") != "kept" || !strings.Contains(rec.ToS(identification.Get("reason")), "WCAG 2.2 Level AA") {
+	if identification.Get("pdfuaid") != "kept" || !strings.Contains(ojson.ToS(identification.Get("reason")), "WCAG 2.2 Level AA") {
 		t.Fatalf("identification %v, want kept against the export root's claim", identification)
 	}
 }

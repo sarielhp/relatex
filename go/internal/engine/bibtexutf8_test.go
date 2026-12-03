@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // BibTeX takes the first byte of "Željko" as its initial (fresh arXiv run, 2611.18355); the .bbl
@@ -27,7 +25,7 @@ func TestBibtexUTF8CutIsRepairedAndRecorded(t *testing.T) {
 	if want := "Samec, �.~Stipčević, R.~Ursin\n"; string(got) != want {
 		t.Fatalf("repaired %q, want %q", got, want)
 	}
-	if len(p.degradations) != 1 || !strings.Contains(rec.AsMap(p.degradations[0])["reason"].(string), "multibyte") {
+	if len(p.degradations) != 1 || !strings.Contains(p.degradations[0].Reason, "multibyte") {
 		t.Fatalf("degradations %v", p.degradations)
 	}
 	clean := &Probe{}

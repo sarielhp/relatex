@@ -92,7 +92,7 @@ func inkCentre(data string) (float64, bool) {
 	command, count := byte(0), 0
 	for _, token := range pathTokens(data) {
 		if len(token) == 1 && unicode.IsLetter(rune(token[0])) {
-			if !strings.Contains("MLCQHVZ", token) {
+			if strings.IndexByte("MLCQHVZ", token[0]) < 0 {
 				return 0, false
 			}
 			command, count = token[0], 0
@@ -124,7 +124,7 @@ func pathTokens(data string) []string {
 			current.Reset()
 		}
 	}
-	for index := 0; index < len(data); index++ {
+	for index := range len(data) {
 		char := data[index]
 		switch {
 		case char == ' ' || char == ',' || char == '\n' || char == '\t' || char == '\r':

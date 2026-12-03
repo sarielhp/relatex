@@ -1,7 +1,7 @@
 package pdftag
 
 import (
-	"encoding/json"
+	"slices"
 	"strconv"
 	"testing"
 )
@@ -16,7 +16,7 @@ import (
 func TestLinkHoldsTheRunBetweenItsGlyphs(t *testing.T) {
 	first := linkLine("abc", 10, 100)
 	second := linkLine("de", 36, 88)
-	glyphs := append(first, second...)
+	glyphs := slices.Concat(first, second)
 	tagger := linkTagger(glyphs, sameLeaves(glyphs, "p"), map[string]string{"p": "P"})
 	rects := []bounds{box(first, 0, 2), box(second, 0, 2)}
 	if insideRect(glyphs[2].baseline, rects[0]) || insideRect(glyphs[2].baseline, rects[1]) {
@@ -40,18 +40,20 @@ func TestLinkHoldsTheRunBetweenItsGlyphs(t *testing.T) {
 	if len(expected) != 1 || expected[0] != p {
 		t.Fatalf("the order check lists %v", expected)
 	}
-	pdf := func(value int) json.Number { return json.Number(strconv.Itoa(value)) }
+	pdf := func(value int) pdfNumber { return pdfNumber(strconv.Itoa(value)) }
 	texts := map[int]map[int]readText{1: {0: glyphText(glyphs, newGlyphRoles(glyphs), []int{0, 1, 2, 3, 4})}}
-	tree := map[string]any{
-		"/S": "/Document",
-		"/K": []any{map[string]any{"/Type": "/StructElem", "/S": "/P", "/K": []any{
-			map[string]any{"/Type": "/StructElem", "/S": "/Link", "/K": []any{
-				map[string]any{"/Type": "/MCR", "/Pg": "6 0 R", "/MCID": pdf(0)},
+	tree := pdfDict{
+		"/S": pdfStringValue("/Document"),
+		"/K": pdfArray{pdfDict{"/Type": pdfStringValue("/StructElem"), "/S": pdfStringValue("/P"), "/K": pdfArray{
+			pdfDict{"/Type": pdfStringValue("/StructElem"), "/S": pdfStringValue("/Link"), "/K": pdfArray{
+				pdfDict{"/Type": pdfStringValue("/MCR"), "/Pg": pdfStringValue("6 0 R"), "/MCID": pdf(0)},
 			}},
 		}}},
 	}
 	reader := &treeReader{file: &pdfFile{}, pageIndex: map[string]int{"6 0 R": 1}, texts: texts}
-	reader.walk(tree, 0)
+	if err := reader.walk(tree, 0); err != nil {
+		t.Fatal(err)
+	}
 	if len(reader.found) != 1 || reader.found[0].role != "P" || reader.found[0].text.plain != "abcde" {
 		t.Fatalf("the P reads back %+v, want %q", reader.found, "abcde")
 	}

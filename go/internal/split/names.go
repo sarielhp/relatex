@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/sarielhp/relatex/internal/pagetree"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // ContentsName is the contents page, the entry of a split book.
@@ -18,10 +18,12 @@ const ContentsName = "index.html"
 type namer struct {
 	taken map[string]bool
 	parts int
+	// printed are the numbers the collector saw the headings print, by node id (printedNumbers).
+	printed map[string]string
 }
 
-func newNamer() *namer {
-	return &namer{taken: map[string]bool{ContentsName: true}}
+func newNamer(printed map[string]string) *namer {
+	return &namer{taken: map[string]bool{ContentsName: true}, printed: printed}
 }
 
 func (n *namer) name(p *piece) (name, title string) {
@@ -44,15 +46,26 @@ func (n *namer) name(p *piece) (name, title string) {
 	if len(headings) == 0 {
 		return n.unique(slug(title)), title
 	}
-	number := chapterNumber(headings[0].TextContent())
+	number := paperdoc.ChapterNumber(n.numberText(headings[0]))
 	switch {
-	case isNumber(number):
+	case paperdoc.IsChapterDigits(number):
 		value, _ := strconv.Atoi(number)
 		return n.unique(fmt.Sprintf("chapter-%02d", value)), title
-	case isLetter(number):
+	case paperdoc.IsChapterLetter(number):
 		return n.unique("appendix-" + strings.ToLower(number)), title
 	}
 	return n.unique(slug(title)), title
+}
+
+// numberText is what a unit's first heading is read for its number: the number the collector saw the heading print
+// where it observed one ("Chapter 1", "1"; "" for an unnumbered chapter, which is named by its title), else the
+// heading's text, the frozen legacy reading.
+func (n *namer) numberText(heading *pagetree.Node) string {
+	id, _ := heading.Attr("id")
+	if printed, observed := n.printed[id]; observed {
+		return printed
+	}
+	return heading.TextContent()
 }
 
 func (n *namer) unique(stem string) string {
@@ -74,22 +87,6 @@ func headingTitle(section *pagetree.Node, fallback string) string {
 		return fallback
 	}
 	return strings.Join(words, " ")
-}
-
-func isNumber(text string) bool {
-	if text == "" || len(text) > 4 {
-		return false
-	}
-	for _, c := range text {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func isLetter(text string) bool {
-	return len(text) == 1 && text[0] >= 'A' && text[0] <= 'Z'
 }
 
 // slug is a file stem from a title: lower-case ASCII letters and digits joined by hyphens, at most
@@ -114,36 +111,4 @@ func slug(title string) string {
 		stem = "book-index"
 	}
 	return stem
-}
-
-// chapterNumber is the number a chapter heading opens with: the whole heading ("1", "A"), its
-// first word when a period ends it ("1. Introduction", "A. Proofs") or when it is a number
-// ("1 Introduction"), or the number or letter after a word such as the standard classes'
-// "Chapter 1" and "Appendix A" (in any language: "Kapitel 1"); "" otherwise.
-func chapterNumber(heading string) string {
-	words := strings.Fields(heading)
-	switch {
-	case len(words) == 1:
-		return words[0]
-	case len(words) > 1 && strings.HasSuffix(words[0], "."):
-		return strings.TrimSuffix(words[0], ".")
-	case len(words) > 1 && isNumber(words[0]):
-		return words[0]
-	case len(words) > 1 && isWord(words[0]):
-		number := strings.TrimRight(words[1], ".:")
-		if isNumber(number) || isLetter(number) {
-			return number
-		}
-	}
-	return ""
-}
-
-// isWord is a word of letters only, such as "Chapter".
-func isWord(text string) bool {
-	for _, c := range text {
-		if !unicode.IsLetter(c) {
-			return false
-		}
-	}
-	return text != ""
 }

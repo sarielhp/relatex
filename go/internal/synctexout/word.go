@@ -4,10 +4,11 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/geometry"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/bundle"
+	"github.com/sarielhp/relatex/internal/sourcemap"
 )
 
 // spPerBP is WordSynctex::SP_PER_BP, divided at run time as Ruby does.
@@ -16,13 +17,13 @@ var spPerBP = spPerTeXPoint / (bigPoints / texPoints)
 var spPerTeXPoint, bigPoints, texPoints = 65_536.0, 72.0, 72.27
 
 // placed is WordSynctex::PLACED: source map 2 precisions whose first column is placed.
-var placed = []any{"exact", "macro", "math"}
+var placed = []string{"exact", "macro", "math"}
 
 // wordSynctex is WordSynctex: measured PDF word boxes with honest native source hints.
 // Inferred character spans remain in JSON; they are never relabelled as native columns.
 type wordSynctex struct {
-	pages                      []any
-	words                      []rec.Map
+	pages                      []sourcemap.Page
+	words                      []sourcemap.Word
 	tags                       []string
 	tagOf                      map[string]int
 	mapped, unmapped, boxCount int64
@@ -30,29 +31,30 @@ type wordSynctex struct {
 	inputName func(name string) string
 }
 
-func newWordSynctex(layout, sourceMap rec.Map) *wordSynctex {
-	pages, ok := sourceMap["pages"].([]any)
-	if !ok || pages == nil {
-		if layout != nil {
-			pages = rec.FetchList(layout, "pages")
+// newWordSynctex reads the source map's own pages, else the layout's (decoded with its pages then).
+func newWordSynctex(layout *bundle.PageGeometry, sourceMap *sourcemap.Map) *wordSynctex {
+	pages, found := sourceMap.Pages, sourceMap.HasPages
+	if !found && layout != nil {
+		if !layout.HasPages {
+			lookupFail(fmt.Sprintf("key not found: %q", "pages"))
 		}
+		pages, found = layout.Pages, true
 	}
-	if pages == nil {
-		rec.Fail("Word SyncTeX has no pages")
+	if !found {
+		fail("Word SyncTeX has no pages")
 	}
-	if layout != nil && !rec.Equal(rec.Fetch(layout, "pdf_sha256"), rec.Fetch(sourceMap, "pdf_sha256")) {
-		rec.Fail("Word SyncTeX PDF bindings differ")
+	if layout != nil && layout.PDFSHA256 != sourceMap.PDFSHA256 {
+		fail("Word SyncTeX PDF bindings differ")
 	}
-	w := &wordSynctex{pages: pages, tagOf: map[string]int{}, inputName: func(name string) string { return "sources/" + name }}
+	w := &wordSynctex{pages: pages, words: sourceMap.Words, tagOf: map[string]int{},
+		inputName: func(name string) string { return "sources/" + name }}
 	referenced := map[string]bool{}
-	for _, value := range rec.FetchList(sourceMap, "words") {
-		word := rec.AsMap(value)
-		w.words = append(w.words, word)
-		for _, origin := range rec.FetchList(word, "origins") {
-			referenced[rec.FetchString(rec.AsMap(origin), "file")] = true
+	for _, word := range sourceMap.Words {
+		for _, origin := range word.Origins {
+			referenced[origin.File] = true
 		}
 	}
-	for name := range rec.FetchMap(sourceMap, "source_files") {
+	for name := range sourceMap.SourceFiles {
 		if referenced[name] {
 			w.tags = append(w.tags, name)
 		}
@@ -74,7 +76,7 @@ func (w *wordSynctex) generate() *SynctexFile {
 	}
 	count := 0
 	for _, page := range w.pages {
-		pageRecords := w.pageRecords(rec.AsMap(page))
+		pageRecords := w.pageRecords(page)
 		records = append(records, pageRecords...)
 		for _, line := range pageRecords {
 			if !strings.HasPrefix(string(line), "x") && !strings.HasPrefix(string(line), "Input:") {
@@ -83,7 +85,7 @@ func (w *wordSynctex) generate() *SynctexFile {
 		}
 	}
 	if w.mapped == 0 {
-		rec.Fail("Word SyncTeX has no source-linked boxes")
+		fail("Word SyncTeX has no source-linked boxes")
 	}
 	for _, line := range []string{"!0\n", "Postamble:\n", fmt.Sprintf("Count:%d\n", count+1), "!0\n", "Post scriptum:\n"} {
 		records = append(records, []byte(line))
@@ -92,40 +94,34 @@ func (w *wordSynctex) generate() *SynctexFile {
 }
 
 // coordinate is (Float(value) * SP_PER_BP).round.
-func coordinate(value any) int64 {
-	number, ok := rec.Number(value)
-	if !ok {
-		rec.Fail("can't convert %T into Float", value)
-	}
-	return int64(math.Round(number * spPerBP))
+func coordinate(value float64) int64 {
+	return int64(math.Round(value * spPerBP))
 }
 
-func (w *wordSynctex) pageRecords(page rec.Map) [][]byte {
+func (w *wordSynctex) pageRecords(page sourcemap.Page) [][]byte {
 	if len(w.tags) == 0 {
-		rec.Fail("Word SyncTeX has no source file catalog")
+		fail("Word SyncTeX has no source file catalog")
 	}
 	tag := w.tagOf[w.tags[0]]
-	height := coordinate(rec.Fetch(page, "height"))
-	number := toS(rec.Fetch(page, "number"))
+	height := coordinate(page.Height)
+	number := strconv.FormatInt(page.Number, 10)
 	records := [][]byte{[]byte("!0\n"), []byte("{" + number + "\n"),
-		fmt.Appendf(nil, "[%d,1:0,%d:%d,%d,0\n", tag, height, coordinate(rec.Fetch(page, "width")), height)}
-	for _, word := range w.words {
-		if rec.Equal(rec.Fetch(word, "page"), rec.Fetch(page, "number")) {
-			records = append(records, w.wordRecords(word)...)
+		fmt.Appendf(nil, "[%d,1:0,%d:%d,%d,0\n", tag, height, coordinate(page.Width), height)}
+	for index := range w.words {
+		if w.words[index].Page == page.Number {
+			records = append(records, w.wordRecords(&w.words[index])...)
 		}
 	}
 	return append(records, []byte("]\n"), []byte("!0\n"), []byte("}"+number+"\n"))
 }
 
-func (w *wordSynctex) wordRecords(word rec.Map) [][]byte {
-	letters := lettersOf(word)
-	if len(letters) == 0 {
-		return w.boxRecords(word, word)
+func (w *wordSynctex) wordRecords(word *sourcemap.Word) [][]byte {
+	if len(word.Letters) == 0 {
+		return w.boxRecords(word, word.Boxes, word.Origins)
 	}
 	records := [][]byte{}
-	for _, value := range letters {
-		letter := rec.AsMap(value)
-		records = append(records, w.boxRecords(word, letter)...)
+	for _, letter := range word.Letters {
+		records = append(records, w.boxRecords(word, letter.Boxes, letter.Origins)...)
 	}
 	if len(records) == 0 {
 		w.unmapped++
@@ -135,32 +131,30 @@ func (w *wordSynctex) wordRecords(word rec.Map) [][]byte {
 	return records
 }
 
-// boxRecords are the records of one word, or of one letter of it: the letter's own boxes and
-// origins on the word's baseline.
-func (w *wordSynctex) boxRecords(word, shape rec.Map) [][]byte {
-	origins := []rec.Map{}
-	for _, value := range rec.FetchList(shape, "origins") {
-		origin := rec.AsMap(value)
-		if _, known := w.tagOf[rec.FetchString(origin, "file")]; known && positiveNumber(rec.Fetch(origin, "line")) {
+// boxRecords are the records of one word, or of one letter of it (boxes and origins are the letter's):
+// the shape's boxes, one per usable origin, on the word's baseline.
+func (w *wordSynctex) boxRecords(word *sourcemap.Word, boxes [][]float64, shapeOrigins []sourcemap.Origin) [][]byte {
+	origins := []sourcemap.Origin{}
+	for _, origin := range shapeOrigins {
+		if _, known := w.tagOf[origin.File]; known && origin.Line > 0 {
 			origins = append(origins, origin)
 		}
 	}
 	if len(origins) == 0 {
-		if len(lettersOf(word)) == 0 {
+		if len(word.Letters) == 0 {
 			w.unmapped++
 		}
 		return nil
 	}
-	if len(lettersOf(word)) == 0 {
+	if len(word.Letters) == 0 {
 		w.mapped++
 	}
 	records := [][]byte{}
 	for _, origin := range origins {
 		link := w.link(origin)
-		for _, bounds := range rec.FetchList(shape, "boxes") {
-			box := geometry.Box(rec.AsList(bounds))
-			x0, y0, x1, y1 := box[0], box[1], box[2], box[3]
-			baseline := clamp(rec.FetchList(word, "baseline"), y0, y1)
+		for _, bounds := range boxes {
+			x0, y0, x1, y1 := orderedBox(bounds)
+			baseline := clamp(word.Baseline, y0, y1)
 			w.boxCount++
 			// Conventional inverse lookup indexes full horizontal boxes. A void h record alone
 			// can resolve to the enclosing page's source instead.
@@ -175,6 +169,22 @@ func (w *wordSynctex) boxRecords(word, shape rec.Map) [][]byte {
 	return records
 }
 
+// orderedBox is Geometry.box on a decoded box: four finite numbers, x0 <= x1 and y0 <= y1.
+func orderedBox(bounds []float64) (x0, y0, x1, y1 float64) {
+	if len(bounds) != 4 {
+		fail("Invalid geometry vector")
+	}
+	for _, value := range bounds {
+		if math.IsInf(value, 0) || math.IsNaN(value) {
+			fail("Nonfinite geometry coordinate")
+		}
+	}
+	if !(bounds[0] <= bounds[2] && bounds[1] <= bounds[3]) {
+		fail("Reversed geometry box")
+	}
+	return bounds[0], bounds[1], bounds[2], bounds[3]
+}
+
 // columnMarkers are the math records inside a word box that carry its source column. A reader's
 // inverse lookup answers with the node nearest the point, and a box boundary has no column but a
 // math record has; markers one unit inside each edge are nearer than a boundary to every point of the
@@ -186,52 +196,44 @@ func columnMarkers(link string, left, right, baseline int64) [][]byte {
 	return [][]byte{fmt.Appendf(nil, "$%s:%d,%d\n", link, left+1, baseline), fmt.Appendf(nil, "$%s:%d,%d\n", link, right-1, baseline)}
 }
 
-func positiveNumber(value any) bool {
-	number, ok := rec.Number(value)
-	if !ok {
-		rec.Fail("undefined method 'positive?' for %T", value)
+// clamp is baseline.last.clamp(y0, y1); a word without a baseline (nil) fails.
+func clamp(baseline []float64, low, high float64) float64 {
+	if baseline == nil {
+		lookupFail(fmt.Sprintf("key not found: %q", "baseline"))
 	}
-	return number > 0
+	if len(baseline) == 0 {
+		fail("comparison failed")
+	}
+	return math.Min(math.Max(baseline[len(baseline)-1], low), high)
 }
 
-// clamp is baseline.last.clamp(y0, y1), as a float.
-func clamp(baseline []any, low, high float64) float64 {
-	value, ok := rec.Number(baseline[len(baseline)-1])
-	if !ok {
-		rec.Fail("comparison failed")
+// link is a record's source: the tag, the line and, when known, the column: the native hint's (source
+// map 1), else for a placed precision the origin's first character.
+func (w *wordSynctex) link(origin sourcemap.Origin) string {
+	tag := w.tagOf[origin.File]
+	column := int64(0)
+	switch {
+	case origin.NativeHint != nil && origin.NativeHint.Column != nil:
+		column = *origin.NativeHint.Column
+	case origin.NativeColumn != nil:
+		column = *origin.NativeColumn
 	}
-	return math.Min(math.Max(value, low), high)
-}
-
-func (w *wordSynctex) link(origin rec.Map) string {
-	tag := w.tagOf[rec.FetchString(origin, "file")]
-	hint, _ := origin["native_hint"].(rec.Map)
-	column := hint["column"]
-	if column == nil {
-		column = origin["native_column"]
-		if column == nil {
-			column = int64(0)
+	if slices.Contains(placed, origin.Precision) && column == 0 {
+		if origin.Characters == nil {
+			lookupFail(fmt.Sprintf("key not found: %q", "characters"))
 		}
+		if len(origin.Characters) == 0 {
+			lookupFail("index 0 outside of array bounds: 0...0")
+		}
+		column = origin.Characters[0] + 1
 	}
-	columnNumber, _ := rec.Number(column)
-	if slices.Contains(placed, origin["precision"]) && columnNumber == 0 {
-		first, _ := rec.Number(rec.Index(rec.FetchList(origin, "characters"), 0))
-		column = int64(first) + 1
-		columnNumber = first + 1
+	line := origin.Line
+	if origin.NativeHint != nil && origin.NativeHint.Line != nil {
+		line = *origin.NativeHint.Line
 	}
-	line := hint["line"]
-	if line == nil {
-		line = rec.Fetch(origin, "line")
-	}
-	link := fmt.Sprintf("%d,%s", tag, toS(line))
-	if columnNumber > 0 {
-		link += "," + toS(column)
+	link := strconv.Itoa(tag) + "," + strconv.FormatInt(line, 10)
+	if column > 0 {
+		link += "," + strconv.FormatInt(column, 10)
 	}
 	return link
-}
-
-// lettersOf are a word's per-glyph rows; only math words matched token by token have them.
-func lettersOf(word rec.Map) []any {
-	letters, _ := word["letters"].([]any)
-	return letters
 }

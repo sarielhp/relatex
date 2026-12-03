@@ -22,12 +22,21 @@ const (
 // speechScriptIntents are the symbols a speech engine reads as operators where they stand in a
 // script (d^∗ "d super times", t^⊥ "t to the is perpendicular to-th power", A^⊤ "a to the top-th
 // power", P^♯ "p to the sharp-th power"), with the word a reader says.
-var speechScriptIntents = map[string]string{"∗": "star", "⋆": "star", "⊥": "perp", "⊤": "top", "♯": "sharp", "♭": "flat"}
+var speechScriptIntents = map[string]string{"∗": "star", "⋆": "star", "⊥": "perp", "⊤": "top", "♯": "sharp", "♭": "flat", "∧": "wedge"}
 
 // speechToken fixes one token: an italic h as h, a word of styled letters as a literal, a symbol in
 // a script as its name, the double-struck one of a subscript as the indicator.
 func speechToken(node *Node) {
 	text := tokenString(node)
+	// TeX writes \| and \lVert as ordinary symbols (an mi); a norm bar is an operator, never an
+	// identifier (brief a11y-norm-fences). The norm pass then pairs the matched ones. A bare
+	// operator would stretch, so the token keeps it fixed as the mi drew it.
+	if node.Name == "mi" && text == normBar {
+		node.Name = "mo"
+		node.RemoveAttribute("mathvariant")
+		node.SetAttribute("stretchy", "false")
+		return
+	}
 	if node.Name == "mi" && text == planck && len(node.Attrs) == 0 {
 		node.SetText("h")
 		return

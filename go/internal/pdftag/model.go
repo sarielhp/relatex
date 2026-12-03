@@ -1,16 +1,12 @@
 package pdftag
 
 import (
-	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-
-	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The model as route 2 reads it: the document's nodes from document.json.gz and the painted
@@ -27,6 +23,7 @@ type contentItem struct {
 	Alt             string       `json:"alt"`
 	LongDescription string       `json:"long_description"`
 	Decorative      bool         `json:"decorative"`
+	ExternalLink    string       `json:"external_link"` // the link an image sits in (the ORCID logo): the link names it
 	Grid            *tableGrid   `json:"grid"`
 	WidthSp         float64      `json:"width_sp"`
 	HeightSp        float64      `json:"height_sp"`
@@ -41,7 +38,7 @@ type contentItem struct {
 type tableGrid struct {
 	Cells           []tableCell      `json:"cells"`
 	NativeFragments []nativeFragment `json:"native_fragments"`
-	raw             rec.Map
+	raw             json.RawMessage
 }
 
 // UnmarshalJSON reads the grid's cells and keeps the whole grid.
@@ -50,11 +47,7 @@ func (g *tableGrid) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, (*cells)(g)); err != nil {
 		return err
 	}
-	raw, err := canonjson.Decode(bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	g.raw, _ = raw.(rec.Map)
+	g.raw = append(g.raw[:0], data...)
 	return nil
 }
 
@@ -97,13 +90,18 @@ type node struct {
 		Runin      bool   `json:"runin"`
 		TitleSpans int    `json:"title_spans"` // a run-in heading's title: its paragraph's first spans
 	} `json:"semantics"`
-	Alt             string `json:"alt"`
-	LongDescription string `json:"long_description"`
-	Decorative      bool   `json:"decorative"`
-	Labels          []struct {
-		Block string `json:"block"`
-		Text  string `json:"text"`
-	} `json:"labels"` // a note's number, typeset at the start of its block
+	Alt             string      `json:"alt"`
+	LongDescription string      `json:"long_description"`
+	Decorative      bool        `json:"decorative"`
+	Labels          []noteLabel `json:"labels"` // a note's number, typeset at the start of its block
+}
+
+// noteLabel is a note's number: the block that typesets it, the math node when it is set as a formula,
+// and its text.
+type noteLabel struct {
+	Block string `json:"block"`
+	Math  string `json:"math"`
+	Text  string `json:"text"`
 }
 
 // document is the part of document.json route 2 uses.
@@ -154,7 +152,7 @@ func readGzipJSON(path string, into any) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	reader, err := gzip.NewReader(file)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
@@ -198,10 +196,7 @@ func readLayout(output string) (map[int][]paintedGlyph, map[int]layoutPage, erro
 			return nil, nil, err
 		}
 		for _, p := range content.Pages {
-			painted, err := paintOrder(p)
-			if err != nil {
-				return nil, nil, err
-			}
+			painted := paintOrder(p)
 			glyphs[p.Number] = painted
 			p.Glyphs = nil
 			pages[p.Number] = p
@@ -211,7 +206,7 @@ func readLayout(output string) (map[int][]paintedGlyph, map[int]layoutPage, erro
 }
 
 // paintOrder lists a page's painted glyphs by paint index.
-func paintOrder(p layoutPage) ([]paintedGlyph, error) {
+func paintOrder(p layoutPage) []paintedGlyph {
 	var painted []paintedGlyph
 	for _, glyph := range p.Glyphs {
 		paint := glyph.OutlineBinding.Paint
@@ -223,7 +218,7 @@ func paintOrder(p layoutPage) ([]paintedGlyph, error) {
 		}
 		painted[paint.Index] = paintedGlyph{text: glyph.Text, baseline: paint.Baseline, advance: paint.Advance[0]}
 	}
-	return painted, nil
+	return painted
 }
 
 // linkLeftSlack is how far left of a link's box a glyph may begin and still be inside it, in bp.

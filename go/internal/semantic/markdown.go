@@ -1,9 +1,11 @@
 package semantic
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -13,18 +15,11 @@ import (
 	"github.com/sarielhp/relatex/internal/authortex"
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/inline"
 	"github.com/sarielhp/relatex/internal/mathexport"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/roles"
 )
-
-// Root is the repository root, where profiles/katex-support.json is read; set it before use.
-var Root string
-
-var groupTags = map[string]string{"document": "div", "section": "section", "theorem": "section", "proof": "section",
-	"ordered_list": "ol", "unordered_list": "ul", "list_item": "li", "code": "div",
-	"figure_float": "figure", "table_float": "figure", "float_caption": "figcaption"}
 
 // mathEnd marks where inline math closes; Pandoc does not close it at a `$` a digit follows
 // ($\leq$500), so an empty comment goes between. Only with the author's math (decision 064).
@@ -55,39 +50,40 @@ func closeInlineMath(text string) string {
 type markdown struct {
 	*export
 	translator *mathexport.TeX
-	groupRows  map[any][]rec.Map
+	groupRows  map[any][]*paperdoc.Node
 }
 
 func (m *markdown) header() string {
 	notice := "<!-- Math uses normalized export TeX or native MathML derived from retained presentation evidence. -->\n\n"
-	if _, ok := m.document["math_macros"]; ok {
+	if _, ok := m.doc.Extra["math_macros"]; ok {
 		notice = "<!-- Math is the author's TeX where retypesetting verified it, else normalized export TeX or " +
 			"native MathML derived from retained presentation evidence. -->\n\n" + m.macroBlock()
 	}
-	fonts := htmlkit.SourceFontsCSS(m.document) + mathexport.AccentFontCSS(m.document)
+	fonts := htmlkit.SourceFontsCSSOf(m.doc) + mathexport.AccentFontCSS(m.rawDoc(), m.root)
 	if fonts == "" {
 		return notice
 	}
 	return notice + "<style>" + fonts + htmlkit.LinkCSS + "</style>\n\n"
 }
 
-func (m *markdown) renderGroup(node rec.Map, children []string) string {
+func (m *markdown) renderGroup(node *paperdoc.Node, children []string) string {
 	body := strings.Join(children, "\n\n")
-	id := toS(rec.Fetch(node, "id"))
-	if node["type"] == "note" {
+	id := node.ID
+	if node.Type == "note" {
 		return "<aside id=\"" + id + "\">\n\n" + body + "\n\n</aside>"
 	}
-	tag, ok := groupTags[rec.FetchString(node, "type")]
-	if !ok {
-		rec.Fail("Unsupported Markdown structure: %s", toS(node["type"]))
+	role, _ := roles.Lookup(node.Type)
+	tag := role.Markdown
+	if tag == "" || tag == roles.Special {
+		fail("Unsupported Markdown structure: %s", node.Type)
 	}
 	style := ""
 	if tag == "ol" || tag == "ul" {
 		style = ` style="list-style-type:none"`
 	}
 	// An item whose marker a beamer theme draws (decision 127) shows it as its list style.
-	if marker, marked := node["marker"].(rec.Map); marked && tag == "li" {
-		style = ` style="list-style-type:` + rec.FetchString(marker, "shape") + `"`
+	if node.Marker != nil && tag == "li" {
+		style = ` style="list-style-type:` + node.Marker.Shape + `"`
 	}
 	return "<" + tag + " id=\"" + id + "\"" + style + ">\n\n" + body + "\n\n</" + tag + ">"
 }
@@ -96,31 +92,55 @@ func (m *markdown) renderGroup(node rec.Map, children []string) string {
 // regexp picks the submatch a backtracking engine would.
 var sectionNumber = regexp.MustCompile(`\A(\d+(?:\.\d+)*\.?)([\p{L}<*_])`)
 
-func (m *markdown) block(node rec.Map, body string) string {
-	anchor := "<a id=\"" + toS(rec.Fetch(node, "id")) + "\"></a>\n\n"
-	switch node["type"] {
-	case "heading":
+// separatedNumber is the heading's text with a space after its number where the reading glued the two
+// ("2.1Results"). The number is the one the collector saw the heading print where it observed one (the
+// semantics' printed_number, the heading-number switch): an observed unnumbered heading has none to separate
+// (\section*{3D models} keeps "3D"), and a number ending in a letter is not separated from a word it may begin
+// ("A" and "Appendix"). A heading the probe did not observe is read with sectionNumber, the frozen legacy reading.
+func separatedNumber(node *paperdoc.Node, body string) string {
+	if node == nil || node.Semantics == nil || node.Semantics.PrintedNumber == nil {
 		if match := sectionNumber.FindStringSubmatchIndex(body); match != nil {
-			body = body[:match[3]] + " " + body[match[3]:]
+			return body[:match[3]] + " " + body[match[3]:]
 		}
-		return anchor + "## " + body
+		return body
+	}
+	printed := *node.Semantics.PrintedNumber
+	last, _ := utf8.DecodeLastRuneInString(printed)
+	if printed == "" || unicode.IsLetter(last) {
+		return body
+	}
+	for _, number := range []string{printed + ".", printed} {
+		if rest, found := strings.CutPrefix(body, number); found && glued.MatchString(rest) {
+			return number + " " + rest
+		}
+	}
+	return body
+}
+
+// glued is a heading text that runs on from its number without a space.
+var glued = regexp.MustCompile(`\A[\p{L}<*_]`)
+
+func (m *markdown) block(node *paperdoc.Node, body string) string {
+	anchor := "<a id=\"" + node.ID + "\"></a>\n\n"
+	switch node.Type {
+	case "heading":
+		return anchor + "## " + separatedNumber(node, body)
 	case "paragraph", "display_math":
 		return anchor + body
 	}
-	rec.Fail("Unsupported Markdown block: %s", toS(node["type"]))
+	fail("Unsupported Markdown block: %s", node.Type)
 	return ""
 }
 
 var markdownSpecial = strings.NewReplacer(`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`, "[", `\[`, "]", `\]`, "<", `\<`, ">", `\>`, "$", `\$`)
 
-func (m *markdown) styledText(span rec.Map) string {
+func (m *markdown) styledText(span *paperdoc.Span) string {
 	value := markdownSpecial.Replace(spokenText(span))
-	style, ok := span["style"].(rec.Map)
-	if rec.Strip(value) == "" {
+	if strip(value) == "" {
 		return value
 	}
-	if !ok {
-		return underlined(span, value)
+	if span.Style == nil {
+		return scripted(span, underlined(span, value))
 	}
 	trimmed := strings.TrimLeft(value, spaceCharacters)
 	before := value[:len(value)-len(trimmed)]
@@ -128,28 +148,42 @@ func (m *markdown) styledText(span rec.Map) string {
 	if strings.TrimRight(value, spaceCharacters) == "" {
 		after = ""
 	}
-	value = rec.Strip(value)
-	if strings.HasPrefix(rec.FetchString(style, "series"), "b") {
+	value = strip(value)
+	if strings.HasPrefix(mustString(span.Style.Series, "series"), "b") {
 		value = "**" + value + "**"
 	}
-	if shape := rec.FetchString(style, "shape"); shape == "it" || shape == "sl" {
+	shape := mustString(span.Style.Shape, "shape")
+	if shape == "it" || shape == "sl" {
 		value = "*" + value + "*"
 	}
-	if rec.FetchString(style, "shape") == "sc" {
+	if shape == "sc" {
 		value = `<span style="font-variant:small-caps">` + value + "</span>"
 	}
-	return before + underlined(span, value) + after
+	return before + scripted(span, underlined(span, value)) + after
 }
 
 // markdownDecorations is the CSS line of each text decoration: text-mode \underline and soul's \ul
 // underline, soul's \st strikes out (decision 134).
 var markdownDecorations = map[string]string{"underline": "underline", "strike": "line-through"}
 
+// scripted: a citation number TeX set raised (script super) is a superscript, written as HTML (Markdown has
+// none of its own). Leading white space stays outside it.
+func scripted(span *paperdoc.Span, value string) string {
+	if span.Script == nil || *span.Script != "super" {
+		return value
+	}
+	trimmed := strings.TrimLeft(value, spaceCharacters)
+	return value[:len(value)-len(trimmed)] + "<sup>" + trimmed + "</sup>"
+}
+
 // underlined: decorated text (an underline, a strike-out) is written like small caps, as the page's
 // own CSS (Markdown has no underline of its own, and CommonMark no strike-out). Leading white space
 // stays outside the line.
-func underlined(span rec.Map, value string) string {
-	line, decorated := markdownDecorations[rec.ToS(span["decoration"])]
+func underlined(span *paperdoc.Span, value string) string {
+	if span.Decoration == nil {
+		return value
+	}
+	line, decorated := markdownDecorations[*span.Decoration]
 	if !decorated {
 		return value
 	}
@@ -157,21 +191,21 @@ func underlined(span rec.Map, value string) string {
 	return value[:len(value)-len(trimmed)] + `<span style="text-decoration:` + line + `">` + trimmed + "</span>"
 }
 
-func (m *markdown) reference(span rec.Map) string {
-	return m.internalLink(htmlkit.Escape(rec.FetchString(span, "text")), rec.Fetch(span, "target"))
+func (m *markdown) reference(span *paperdoc.Span) string {
+	return m.internalLink(htmlkit.Escape(mustString(span.Text, "text")), mustString(span.Target, "target"))
 }
 
-func (m *markdown) internalLink(content string, id any) string {
-	return "[" + content + "](#" + toS(id) + ")"
+func (m *markdown) internalLink(content string, id string) string {
+	return "[" + content + "](#" + id + ")"
 }
 
-func (m *markdown) externalLink(content string, href any) string {
-	return "[" + content + "](" + strings.NewReplacer("(", "%28", ")", "%29").Replace(rec.AsString(href)) + ")"
+func (m *markdown) externalLink(content string, href string) string {
+	return "[" + content + "](" + strings.NewReplacer("(", "%28", ")", "%29").Replace(href) + ")"
 }
 
-func (m *markdown) noteReference(span rec.Map) string {
-	return "<a id=\"" + toS(rec.Fetch(span, "callsite")) + "\" href=\"#" + toS(rec.Fetch(span, "target")) + "\"><sup>" +
-		htmlkit.Escape(rec.FetchString(span, "text")) + "</sup></a>"
+func (m *markdown) noteReference(span *paperdoc.Span) string {
+	return "<a id=\"" + mustString(span.Callsite, "callsite") + "\" href=\"#" + mustString(span.Target, "target") + "\"><sup>" +
+		htmlkit.Escape(mustString(span.Text, "text")) + "</sup></a>"
 }
 
 func (m *markdown) convert(xml string) string {
@@ -185,34 +219,22 @@ func (m *markdown) mathFormat() string { return "tex" }
 
 // nativeMath is MarkdownExport#native_math_projection: the formula as native MathML, or ok
 // false when even that fails.
-func (m *markdown) nativeMath(node rec.Map, id, failure string) (result string, ok bool) {
+func (m *markdown) nativeMath(node *paperdoc.Node, id, failure string) (result string, ok bool) {
 	defer withoutProjection(&result, &ok)
-	xml := mathexport.ParsePaper(rec.FetchString(node, "mathml"))
+	mathml := mustString(node.MathML, "mathml")
+	xml := mathexport.ParsePaper(mathml)
 	xml.SetAttribute("id", id)
-	for _, child := range rec.FetchList(node, "children") {
+	for _, child := range node.Children {
 		row := m.node(child)
-		element := xml.Path(rec.FetchString(row, "mathml_path"))
+		element := xml.Path(mustString(row.MathMLPath, "mathml_path"))
 		if element == nil {
 			panic(errNilElement)
 		}
-		element.SetAttribute("id", rec.AsString(child))
+		element.SetAttribute("id", child)
 	}
 	m.representations = m.representations.Set(id, ojson.Object{{"kind", "native_mathml"}, {"format", "mathml"},
-		{"source_mathml_sha256", digest(rec.FetchString(node, "mathml"))}, {"reason", failure}, {"rendering", "unverified"}})
+		{"source_mathml_sha256", digest(mathml)}, {"reason", failure}, {"rendering", "unverified"}})
 	return mathexport.Project(xml), true
-}
-
-// withoutProjection is native_math_projection's rescue: a Failure means no native MathML.
-func withoutProjection(result *string, ok *bool) {
-	recovered := recover()
-	if recovered == nil {
-		return
-	}
-	if caught, isFailure := recovered.(rec.Failure); isFailure && !caught.Lookup {
-		*result, *ok = "", false
-		return
-	}
-	panic(recovered)
 }
 
 var errNilElement = errorString("undefined method 'add_attribute' for nil")
@@ -227,7 +249,7 @@ func (m *markdown) math(value string, display bool, id string) string {
 		return anchors + "\n\n$$\n" + value + "\n$$\n\n"
 	}
 	end := ""
-	if _, ok := m.document["math_macros"]; ok {
+	if _, ok := m.doc.Extra["math_macros"]; ok {
 		end = mathEnd
 	}
 	return anchors + "$" + value + "$" + end
@@ -235,20 +257,20 @@ func (m *markdown) math(value string, display bool, id string) string {
 
 func (m *markdown) rowAnchors(id string) string {
 	var builder strings.Builder
-	for _, child := range rec.FetchList(m.node(id), "children") {
+	for _, child := range m.node(id).Children {
 		builder.WriteString(m.rowAnchor(m.node(child)))
 	}
 	return builder.String()
 }
 
 // image is a figure with its description from relatex/alt.toml, else "Source figure".
-func (m *markdown) image(span rec.Map) string {
+func (m *markdown) image(span *paperdoc.Span) string {
 	alt := "Source figure"
-	if text, ok := span["alt"].(string); ok && strings.TrimSpace(text) != "" {
-		alt = markdownAlt.Replace(text)
+	if span.Alt != nil && strings.TrimSpace(*span.Alt) != "" {
+		alt = markdownAlt.Replace(*span.Alt)
 	}
 	// A decorative image (decision 096) has an empty alternative.
-	if span["decorative"] == true {
+	if span.Decorative != nil && *span.Decorative {
 		alt = ""
 	}
 	return "![" + alt + "](" + m.assetFile(span) + ")"
@@ -266,85 +288,115 @@ func (m *markdown) fallbackImage(path, _ string) string {
 	return "![Formula rendered from retained MathML](" + path + ")"
 }
 
-func (m *markdown) table(grid, span rec.Map) string {
-	for _, item := range inline.Flat([]any{span}, false) {
-		if item["type"] != "math" {
-			continue
-		}
-		id := rec.FetchString(item, "node")
+func (m *markdown) table(grid *paperdoc.Grid, span *paperdoc.Span) string {
+	for _, item := range flatMathSpans(grid) {
+		id := mustString(item.Node, "node")
 		m.representations = m.representations.Set(id, ojson.Object{{"kind", "native_mathml"}, {"format", "mathml"},
-			{"source_mathml_sha256", digest(rec.FetchString(m.node(id), "mathml"))},
+			{"source_mathml_sha256", digest(mustString(m.node(id).MathML, "mathml"))},
 			{"reason", "Native MathML in a structured HTML table cell"}, {"rendering", "unverified"}})
 	}
-	return "\n\n" + m.tableGridHTML(rec.Merge(span, rec.Map{"grid": grid})) + "\n\n"
+	return "\n\n" + m.tableGridHTML(span) + "\n\n"
+}
+
+func flatMathSpans(grid *paperdoc.Grid) []*paperdoc.Span {
+	if grid == nil {
+		return nil
+	}
+	cells := slices.Clone(grid.Cells)
+	slices.SortStableFunc(cells, func(a, b *paperdoc.Cell) int {
+		return cmp.Or(cmp.Compare(intOr(a.Row), intOr(b.Row)), cmp.Compare(intOr(a.Column), intOr(b.Column)))
+	})
+	var result []*paperdoc.Span
+	for _, cell := range cells {
+		for _, item := range cell.Content {
+			switch item.Type {
+			case "math":
+				result = append(result, item)
+			case "table_grid":
+				result = append(result, flatMathSpans(item.Grid)...)
+			}
+		}
+	}
+	return result
+}
+
+func intOr(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 // symbol: the open square, or an author's QED mark as drawn (decision 176): its glyphs or its image without alt text.
-func (m *markdown) symbol(span rec.Map) string {
+func (m *markdown) symbol(span *paperdoc.Span) string {
+	name := ""
+	if span.Name != nil {
+		name = *span.Name
+	}
 	switch {
-	case span["name"] == "qed_open_square":
+	case name == "qed_open_square":
 		return "□"
-	case span["name"] != "qed":
-		rec.Fail("Unsupported Markdown symbol")
+	case name != "qed":
+		fail("Unsupported Markdown symbol")
 	}
-	if image, ok := span["image"].(rec.Map); ok {
-		return m.image(image)
+	if span.Image != nil {
+		return m.image(span.Image)
 	}
-	if text, ok := span["text"].(string); ok {
-		return markdownSpecial.Replace(text)
+	if span.Text != nil {
+		return markdownSpecial.Replace(*span.Text)
 	}
 	return "□"
 }
 
 // rule: Markdown has no rule inline; raw HTML keeps the bar at its size.
-func (m *markdown) rule(span rec.Map) string {
-	return "<span style=\"" + htmlkit.RuleCSS(span) + "\"></span>"
+func (m *markdown) rule(span *paperdoc.Span) string {
+	return "<span style=\"" + htmlkit.RuleCSSSpan(span) + "\"></span>"
 }
 
-func (m *markdown) pageTotal(node rec.Map) string {
-	value := toS(rec.Fetch(node, "count"))
+func (m *markdown) pageTotal(node *paperdoc.Node) string {
+	value := toS(mustInt(node.Count, "count"))
 	if rendered, ok := renderedContent(node, m.renderSpan); ok {
 		value = rendered
 	}
-	return "<a id=\"" + toS(rec.Fetch(node, "id")) + "\"></a>Source PDF: " + value + " pages."
+	return "<a id=\"" + node.ID + "\"></a>Source PDF: " + value + " pages."
 }
 
-func (m *markdown) rowAnchor(node rec.Map) string {
-	return "<a id=\"" + toS(rec.Fetch(node, "id")) + "\"></a>"
+func (m *markdown) rowAnchor(node *paperdoc.Node) string {
+	return "<a id=\"" + node.ID + "\"></a>"
 }
 
 // mathSpan is MarkdownAuthorMath#math_span: a verified formula as its author wrote it.
-func (m *markdown) mathSpan(span, owner rec.Map) string {
-	id := rec.FetchString(span, "node")
+func (m *markdown) mathSpan(span *paperdoc.Span, owner *paperdoc.Node) string {
+	id := mustString(span.Node, "node")
 	node := m.node(id)
+	mathml := mustString(node.MathML, "mathml")
 	text, ok := m.authorMath(node)
 	if !ok {
 		if formula, proven := m.formulaMath(node); proven {
 			m.representations = m.representations.Set(id, ojson.Object{{"kind", "formula_tex"}, {"format", "tex"},
-				{"source_mathml_sha256", digest(rec.FetchString(node, "mathml"))}})
-			return m.math(formula, owner["type"] == "display_math", id)
+				{"source_mathml_sha256", digest(mathml)}})
+			return m.math(formula, owner.Type == "display_math", id)
 		}
 		return m.semanticMath(span, owner)
 	}
-	representation := ojson.Object{{"kind", "author_tex"}, {"format", "tex"}, {"source_mathml_sha256", digest(rec.FetchString(node, "mathml"))}}
+	representation := ojson.Object{{"kind", "author_tex"}, {"format", "tex"}, {"source_mathml_sha256", digest(mathml)}}
 	if text == "" {
 		m.representations = m.representations.Set(id, append(representation, ojson.Pair{"written_in", "first_row"}))
 		return m.rowAnchors(id)
 	}
 	m.representations = m.representations.Set(id, representation)
-	return m.math(text, owner["type"] == "display_math", id)
+	return m.math(text, owner.Type == "display_math", id)
 }
 
 // formulaMath is the formula TeX written from the node's MathML (decision 141), when the round trip
 // proved it and Markdown's renderers take it: an alignment as its inner environment, without row
 // numbers (the row anchors serve references), and no "$" that would end Markdown's math.
-func (m *markdown) formulaMath(node rec.Map) (string, bool) {
-	field, ok := node["formula_tex"].(rec.Map)
-	if !ok {
+func (m *markdown) formulaMath(node *paperdoc.Node) (string, bool) {
+	if node == nil || node.FormulaTeX == nil {
 		return "", false
 	}
-	text := rec.FetchString(field, "text")
-	if environment, has := field["environment"].(string); has && environment != "" {
+	text := fetchString(node.FormulaTeX, "text")
+	if environment, has := node.FormulaTeX["environment"].(string); has && environment != "" {
 		name, known := inner[environment]
 		if !known || hasTag(text) {
 			return "", false
@@ -381,19 +433,18 @@ var (
 
 // authorMath is the author's TeX for a math node: "" for a row another row already wrote;
 // ok false to fall back.
-func (m *markdown) authorMath(node rec.Map) (string, bool) {
-	tex, ok := node["tex"].(rec.Map)
-	if !ok || tex["status"] != "verified" {
+func (m *markdown) authorMath(node *paperdoc.Node) (string, bool) {
+	if node == nil || node.Tex == nil || node.Tex["status"] != "verified" {
 		return "", false
 	}
-	if truthy(tex["group"]) {
+	if truthy(node.Tex["group"]) {
 		return m.groupMath(node)
 	}
-	macros, _ := m.document["math_macros"].(rec.Map)
-	text := authortex.Shipped(rec.FetchString(tex, "text"))
+	macros, _ := m.doc.Extra["math_macros"].(map[string]any)
+	text := authortex.Shipped(fetchString(node.Tex, "text"))
 	usable := true
-	if tex["form"] == "environment" {
-		text, usable = singleEnvironment(tex, text)
+	if node.Tex["form"] == "environment" {
+		text, usable = singleEnvironment(node.Tex, text)
 	}
 	if usable {
 		text, usable = authortex.ExpandPairedVariants(text, macros)
@@ -401,14 +452,14 @@ func (m *markdown) authorMath(node rec.Map) (string, bool) {
 	if !usable || !m.katex(text) {
 		return "", false
 	}
-	if tex["form"] == "inline" {
+	if node.Tex["form"] == "inline" {
 		text = inlineBreak.ReplaceAllString(text, " ")
 	}
 	return text, true
 }
 
-func singleEnvironment(tex rec.Map, text string) (string, bool) {
-	environment := rec.FetchString(tex, "environment")
+func singleEnvironment(tex map[string]any, text string) (string, bool) {
+	environment := fetchString(tex, "environment")
 	if contains(singleEnvironments, environment) {
 		return text, true
 	}
@@ -443,7 +494,7 @@ func isWord(character rune) bool {
 // unnumbered: without numbering commands, and without the blank lines they leave (a blank
 // line ends Markdown math).
 func unnumbered(text string) string {
-	return rec.Strip(rec.WithoutBlankLines(removeWordMatches(text, numbering)))
+	return strip(withoutBlankLines(removeWordMatches(text, numbering)))
 }
 
 // removeWordMatches is gsub(/\\(?:nonumber|notag)\b/, ”): a match counts only at a word
@@ -462,15 +513,15 @@ func removeWordMatches(text string, pattern *regexp.Regexp) string {
 	return builder.String() + text[cursor:]
 }
 
-func (m *markdown) groupMath(node rec.Map) (string, bool) {
-	tex := rec.FetchMap(node, "tex")
-	rows := m.rowsOf(rec.Fetch(tex, "group"))
-	name, known := inner[rec.FetchString(tex, "environment")]
-	macros, _ := m.document["math_macros"].(rec.Map)
+func (m *markdown) groupMath(node *paperdoc.Node) (string, bool) {
+	tex := node.Tex
+	rows := m.rowsOf(fetch(tex, "group"))
+	name, known := inner[fetchString(tex, "environment")]
+	macros, _ := m.doc.Extra["math_macros"].(map[string]any)
 	texts := []string{}
-	usable := known && rec.Equal(int64(len(rows)), rec.Fetch(tex, "rows"))
+	usable := known && equalValues(int64(len(rows)), fetch(tex, "rows"))
 	for _, row := range rows {
-		rowText := unnumbered(authortex.Shipped(rec.FetchString(rec.FetchMap(row, "tex"), "text")))
+		rowText := unnumbered(authortex.Shipped(fetchString(row.Tex, "text")))
 		expanded, ok := authortex.ExpandPairedVariants(rowText, macros)
 		if !ok {
 			usable = false
@@ -478,42 +529,41 @@ func (m *markdown) groupMath(node rec.Map) (string, bool) {
 		texts = append(texts, expanded)
 	}
 	for index, row := range rows {
-		usable = usable && rec.FetchMap(row, "tex")["status"] == "verified" && !hasTag(texts[index]) && m.katex(texts[index])
+		usable = usable && row.Tex["status"] == "verified" && !hasTag(texts[index]) && m.katex(texts[index])
 	}
 	if !usable {
 		return "", false
 	}
-	if !rec.Equal(rec.Fetch(tex, "row"), int64(1)) {
+	if !equalValues(fetch(tex, "row"), int64(1)) {
 		return "", true
 	}
 	return "\\begin{" + name + "}\n" + strings.Join(texts, "\\\\\n") + "\n\\end{" + name + "}", true
 }
 
-func (m *markdown) rowsOf(group any) []rec.Map {
+func (m *markdown) rowsOf(group any) []*paperdoc.Node {
 	if m.groupRows == nil {
-		m.groupRows = map[any][]rec.Map{}
-		for _, id := range sortedIDs(m.nodes) {
-			node := rec.AsMap(m.nodes[id])
-			tex, _ := node["tex"].(rec.Map)
-			if node["type"] == "math" && tex != nil && truthy(tex["group"]) {
-				m.groupRows[tex["group"]] = append(m.groupRows[tex["group"]], node)
+		m.groupRows = map[any][]*paperdoc.Node{}
+		for _, id := range sortedNodeIDs(m.doc.Nodes) {
+			node := m.doc.Nodes[id]
+			if node != nil && node.Type == "math" && node.Tex != nil && truthy(node.Tex["group"]) {
+				m.groupRows[node.Tex["group"]] = append(m.groupRows[node.Tex["group"]], node)
 			}
 		}
 		for key, rows := range m.groupRows {
 			sort.SliceStable(rows, func(a, b int) bool {
-				return rec.FetchInt(rec.FetchMap(rows[a], "tex"), "row") < rec.FetchInt(rec.FetchMap(rows[b], "tex"), "row")
+				return fetchInt(rows[a].Tex, "row") < fetchInt(rows[b].Tex, "row")
 			})
 			m.groupRows[key] = rows
 		}
 	}
 	rows, ok := m.groupRows[group]
 	if !ok {
-		panic(rec.Failure{Message: "key not found: " + toS(group), Lookup: true})
+		failLookup(toS(group))
 	}
 	return rows
 }
 
-func sortedIDs(nodes rec.Map) []string {
+func sortedNodeIDs(nodes map[string]*paperdoc.Node) []string {
 	ids := make([]string, 0, len(nodes))
 	for id := range nodes {
 		ids = append(ids, id)
@@ -522,32 +572,45 @@ func sortedIDs(nodes rec.Map) []string {
 	return ids
 }
 
+// katexSupport is the command and environment names one root's KaTeX profile knows.
+type katexSupport struct {
+	commands map[string]bool
+	envs     map[string]bool
+}
+
 var (
-	katexOnce     sync.Once
-	katexCommands map[string]bool
-	katexEnvs     map[string]bool
+	katexMu     sync.Mutex
+	katexByRoot = map[string]*katexSupport{}
 )
 
-func loadKaTeX() {
-	katexOnce.Do(func() {
-		file, err := os.Open(filepath.Join(Root, "profiles", "katex-support.json"))
-		if err != nil {
-			rec.Fail("%v", err)
-		}
-		defer file.Close()
-		value, err := canonjson.Decode(file)
-		if err != nil {
-			rec.Fail("%v", err)
-		}
-		profile := rec.AsMap(value)
-		katexCommands, katexEnvs = map[string]bool{}, map[string]bool{}
-		for _, name := range rec.FetchList(profile, "commands") {
-			katexCommands[rec.AsString(name)] = true
-		}
-		for _, name := range rec.FetchList(profile, "environments") {
-			katexEnvs[rec.AsString(name)] = true
-		}
-	})
+func loadKaTeX(root string) *katexSupport {
+	katexMu.Lock()
+	defer katexMu.Unlock()
+	if support, ok := katexByRoot[root]; ok {
+		return support
+	}
+	file, err := os.Open(filepath.Join(root, "profiles", "katex-support.json"))
+	if err != nil {
+		fail("%v", err)
+	}
+	defer func() { _ = file.Close() }()
+	value, err := canonjson.Decode(file)
+	if err != nil {
+		fail("%v", err)
+	}
+	profile, ok := value.(map[string]any)
+	if !ok {
+		fail("expected an object, got %T", value)
+	}
+	support := &katexSupport{commands: map[string]bool{}, envs: map[string]bool{}}
+	for _, name := range fetchList(profile, "commands") {
+		support.commands[asString(name)] = true
+	}
+	for _, name := range fetchList(profile, "environments") {
+		support.envs[asString(name)] = true
+	}
+	katexByRoot[root] = support
+	return support
 }
 
 // used is MathMacros.used: the control-sequence names a TeX text uses.
@@ -562,7 +625,7 @@ func used(text string) []string {
 }
 
 // usedBy is MathMacros.used_by: the kept macros a set of texts uses, closed under use.
-func usedBy(kept rec.Map, texts []string) rec.Map {
+func usedBy(kept map[string]any, texts []string) map[string]any {
 	wanted := []string{}
 	for _, text := range texts {
 		for _, name := range used(text) {
@@ -574,7 +637,7 @@ func usedBy(kept rec.Map, texts []string) rec.Map {
 	for {
 		more := []string{}
 		for _, name := range wanted {
-			for _, inner := range used(rec.FetchString(rec.FetchMap(kept, name), "body")) {
+			for _, inner := range used(fetchString(fetchMap(kept, name), "body")) {
 				if _, ok := kept[inner]; ok && !contains(wanted, inner) && !contains(more, inner) {
 					more = append(more, inner)
 				}
@@ -585,7 +648,7 @@ func usedBy(kept rec.Map, texts []string) rec.Map {
 		}
 		wanted = append(wanted, more...)
 	}
-	result := rec.Map{}
+	result := map[string]any{}
 	for _, name := range wanted {
 		result[name] = kept[name]
 	}
@@ -595,11 +658,11 @@ func usedBy(kept rec.Map, texts []string) rec.Map {
 // katex: KaTeX knows every command and environment the formula uses, and those of its
 // macros, and Pandoc's TeX reader does too.
 func (m *markdown) katex(text string) bool {
-	loadKaTeX()
-	macros, _ := m.document["math_macros"].(rec.Map)
+	support := loadKaTeX(m.root)
+	macros, _ := m.doc.Extra["math_macros"].(map[string]any)
 	texts := []string{text}
 	for _, name := range sortedKeys(usedBy(macros, []string{text})) {
-		texts = append(texts, rec.FetchString(rec.FetchMap(macros, name), "body"))
+		texts = append(texts, fetchString(fetchMap(macros, name), "body"))
 	}
 	for _, part := range texts {
 		if authortex.PairedVariant(part, macros) {
@@ -609,12 +672,12 @@ func (m *markdown) katex(text string) bool {
 			if _, macro := macros[name]; macro {
 				continue
 			}
-			if !katexCommands[name] || contains(pandocUnsupported, name) {
+			if !support.commands[name] || contains(pandocUnsupported, name) {
 				return false
 			}
 		}
 		for _, match := range beginEnvironment.FindAllStringSubmatch(part, -1) {
-			if !katexEnvs[match[1]] {
+			if !support.envs[match[1]] {
 				return false
 			}
 		}
@@ -625,7 +688,7 @@ func (m *markdown) katex(text string) bool {
 	return true
 }
 
-func sortedKeys(m rec.Map) []string {
+func sortedKeys(m map[string]any) []string {
 	keys := make([]string, 0, len(m))
 	for key := range m {
 		keys = append(keys, key)
@@ -638,16 +701,15 @@ func sortedKeys(m rec.Map) []string {
 // KaTeX read.
 func (m *markdown) macroBlock() string {
 	texts := []string{}
-	for _, id := range sortedIDs(m.nodes) {
-		node := rec.AsMap(m.nodes[id])
-		tex, _ := node["tex"].(rec.Map)
-		if node["type"] == "math" && tex != nil && tex["status"] == "verified" {
-			if text, ok := tex["text"].(string); ok {
+	for _, id := range sortedNodeIDs(m.doc.Nodes) {
+		node := m.doc.Nodes[id]
+		if node != nil && node.Type == "math" && node.Tex != nil && node.Tex["status"] == "verified" {
+			if text, ok := node.Tex["text"].(string); ok {
 				texts = append(texts, text)
 			}
 		}
 	}
-	macros, _ := m.document["math_macros"].(rec.Map)
+	macros, _ := m.doc.Extra["math_macros"].(map[string]any)
 	kept := usedBy(macros, texts)
 	if len(kept) == 0 {
 		return ""

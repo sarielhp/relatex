@@ -1,33 +1,33 @@
 package papersource
 
 import (
+	"github.com/sarielhp/relatex/internal/ojson"
 	"slices"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/diagnostics"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func TestRecordCompatibilityReportsSubstitutesAndIpeGraphics(t *testing.T) {
-	diags := diagnostics.New(rec.Map{
-		"codes": rec.Map{
-			"source.package_substituted": rec.Map{"level": "warning"},
-			"figure.ipe_converted":       rec.Map{"level": "warning"},
-			"figure.ipe_placeholder":     rec.Map{"level": "alert"},
+	diags := diagnostics.New(map[string]any{
+		"codes": map[string]any{
+			"source.package_substituted": map[string]any{"level": "warning"},
+			"figure.ipe_converted":       map[string]any{"level": "warning"},
+			"figure.ipe_placeholder":     map[string]any{"level": "alert"},
 		},
 	}, nil, false)
 	source := &Source{
 		diagnostics: diags,
-		report: rec.Map{
-			"compatibility": []any{rec.Map{"shim": "psfig", "cause": "missing"}},
-			"ipe_graphics":  []any{rec.Map{"path": "a.ipe", "how": "EPS"}, rec.Map{"path": "b.ipe", "how": "placeholder"}},
-			"results":       rec.Map{},
+		report: ProbeReport{
+			Compatibility: []CompatibilityEntry{{Shim: "psfig", Cause: "missing"}},
+			IpeGraphics:   []IpeGraphic{{Path: "a.ipe", How: "EPS"}, {Path: "b.ipe", How: "placeholder"}},
+			Results:       map[string]StrategyResult{},
 		},
 	}
 	source.recordCompatibility()
 	codes := []string{}
 	for _, entry := range diags.Entries() {
-		codes = append(codes, rec.ToS(rec.AsMap(entry)["code"])+"/"+rec.ToS(rec.AsMap(entry)["level"]))
+		codes = append(codes, ojson.ToS(entry.(map[string]any)["code"])+"/"+ojson.ToS(entry.(map[string]any)["level"]))
 	}
 	want := []string{"source.package_substituted/warning", "figure.ipe_converted/warning", "figure.ipe_placeholder/alert"}
 	if !slices.Equal(codes, want) {

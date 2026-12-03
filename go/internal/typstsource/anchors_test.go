@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // Tests of the Typst acceptance's writer gaps (decision 154, item C-TY): every label of the model
@@ -12,56 +12,58 @@ import (
 
 const blockX = `<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mi>x</mi></math>`
 
-func text(value string) rec.Map { return rec.Map{"type": "text", "text": value} }
+// testRoot is the checkout the tests read their resources from.
+const testRoot = "../../.."
 
-func boldText(value string) rec.Map {
-	return rec.Map{"type": "text", "text": value, "style": rec.Map{"series": "bx"}}
+func text(value string) map[string]any { return map[string]any{"type": "text", "text": value} }
+
+func boldText(value string) map[string]any {
+	return map[string]any{"type": "text", "text": value, "style": map[string]any{"series": "bx"}}
 }
 
 // testDocument is a document of the given top-level nodes (each with an "id") and labels
 // (name => target id, number).
-func testDocument(top []rec.Map, extra []rec.Map, labels map[string][2]string) rec.Map {
-	nodes := rec.Map{}
+func testDocument(top []map[string]any, extra []map[string]any, labels map[string][2]string) map[string]any {
+	nodes := map[string]any{}
 	ids := []any{}
 	for _, node := range top {
-		nodes[toS(node["id"])] = node
+		nodes[jsonToS(node["id"])] = node
 		ids = append(ids, node["id"])
 	}
 	for _, node := range extra {
-		nodes[toS(node["id"])] = node
+		nodes[jsonToS(node["id"])] = node
 	}
 	// The nodes are a section's: blocks before the first section are front matter.
-	nodes["root"] = rec.Map{"id": "root", "type": "document", "children": []any{"section"}}
-	nodes["section"] = rec.Map{"id": "section", "type": "section", "children": ids}
+	nodes["root"] = map[string]any{"id": "root", "type": "document", "children": []any{"section"}}
+	nodes["section"] = map[string]any{"id": "section", "type": "section", "children": ids}
 	for _, node := range nodes {
-		if _, ok := node.(rec.Map)["children"]; !ok {
-			node.(rec.Map)["children"] = []any{}
+		if _, ok := node.(map[string]any)["children"]; !ok {
+			node.(map[string]any)["children"] = []any{}
 		}
 	}
-	recorded := rec.Map{}
+	recorded := map[string]any{}
 	for name, label := range labels {
-		recorded[name] = rec.Map{"target": label[0], "number": label[1]}
+		recorded[name] = map[string]any{"target": label[0], "number": label[1]}
 	}
-	return rec.Map{"root": "root", "nodes": nodes, "labels": recorded}
+	return map[string]any{"root": "root", "nodes": nodes, "labels": recorded}
 }
 
 // renderTest writes the document's body (no preamble) and returns it with the labels it placed.
-func renderTest(t *testing.T, document rec.Map) (string, map[string]string) {
+func renderTest(t *testing.T, document map[string]any) (string, map[string]string) {
 	t.Helper()
-	e := &exporter{document: document, nodes: rec.FetchMap(document, "nodes"), directory: t.TempDir(), math: &mathWriter{}}
+	doc := paperdoc.FromMap(document)
+	e := &exporter{document: doc, rawDoc: document, nodes: doc.Nodes, directory: t.TempDir(), root: testRoot, math: &mathWriter{}}
 	e.index()
 	return e.render(), e.placed
 }
 
-func display(id, math string, spans ...rec.Map) rec.Map {
-	content := []any{rec.Map{"type": "math", "node": math}}
-	for _, span := range spans {
-		content = append(content, span)
-	}
-	return rec.Map{"id": id, "type": "display_math", "content": content}
+func display(id, math string) map[string]any {
+	return map[string]any{"id": id, "type": "display_math", "content": []any{map[string]any{"type": "math", "node": math}}}
 }
 
-func mathNode(id string) rec.Map { return rec.Map{"id": id, "type": "math", "mathml": blockX} }
+func mathNode(id string) map[string]any {
+	return map[string]any{"id": id, "type": "math", "mathml": blockX}
+}
 
 func wantPlaced(t *testing.T, placed map[string]string, want map[string]string) {
 	t.Helper()
@@ -75,8 +77,8 @@ func wantPlaced(t *testing.T, placed map[string]string, want map[string]string) 
 // A heading with two \labels (papers/0060, 0073): the first labels the heading, the second
 // follows it as a link target.
 func TestHeadingKeepsEverySecondLabel(t *testing.T) {
-	heading := rec.Map{"id": "h", "type": "heading", "content": []any{text("1 Introduction")}}
-	document := testDocument([]rec.Map{heading}, nil, map[string][2]string{"sec:a": {"h", "1"}, "sec:b": {"h", "1"}})
+	heading := map[string]any{"id": "h", "type": "heading", "content": []any{text("1 Introduction")}}
+	document := testDocument([]map[string]any{heading}, nil, map[string][2]string{"sec:a": {"h", "1"}, "sec:b": {"h", "1"}})
 	output, placed := renderTest(t, document)
 	if !strings.Contains(output, "= Introduction <sec:a>\n#metadata(none) <sec:b>") {
 		t.Errorf("heading:\n%s", output)
@@ -88,10 +90,10 @@ func TestHeadingKeepsEverySecondLabel(t *testing.T) {
 // untagged display (books/0002) are all placed.
 func TestDisplayPlacesTagParagraphAndSecondLabels(t *testing.T) {
 	tagged := display("d1", "m1")
-	tagged["semantics"] = rec.Map{"entity": int64(1)}
-	tag := rec.Map{"id": "t1", "type": "paragraph", "content": []any{text("(16)")}, "semantics": rec.Map{"entity": int64(1)}}
+	tagged["semantics"] = map[string]any{"entity": int64(1)}
+	tag := map[string]any{"id": "t1", "type": "paragraph", "content": []any{text("(16)")}, "semantics": map[string]any{"entity": int64(1)}}
 	untagged := display("d2", "m2")
-	document := testDocument([]rec.Map{tagged, tag, untagged}, []rec.Map{mathNode("m1"), mathNode("m2")},
+	document := testDocument([]map[string]any{tagged, tag, untagged}, []map[string]any{mathNode("m1"), mathNode("m2")},
 		map[string][2]string{"eq:own": {"d1", "16"}, "eq:tag": {"t1", "16"}, "eq:untagged": {"d2", "17"}})
 	output, placed := renderTest(t, document)
 	if !strings.Contains(output, "$ x $ <eq:own>\n#metadata(none) <eq:tag>") {
@@ -106,10 +108,10 @@ func TestDisplayPlacesTagParagraphAndSecondLabels(t *testing.T) {
 // A subequation row (9a) labels its display rather than the group's (9) (papers2/0245); the
 // group's label follows as a link target.
 func TestDisplayPrefersTheLabelOfItsPrintedTag(t *testing.T) {
-	row := rec.Map{"id": "r1", "type": "math_row", "tag": "(9a)"}
+	row := map[string]any{"id": "r1", "type": "math_row", "tag": "(9a)"}
 	math := mathNode("m1")
 	math["children"] = []any{"r1"}
-	document := testDocument([]rec.Map{display("d1", "m1")}, []rec.Map{math, row},
+	document := testDocument([]map[string]any{display("d1", "m1")}, []map[string]any{math, row},
 		map[string][2]string{"eq:group": {"d1", "9"}, "eq:row": {"r1", "9a"}})
 	output, placed := renderTest(t, document)
 	if !strings.Contains(output, `$x$) <eq:row>`+"\n#metadata(none) <eq:group>") {
@@ -121,10 +123,10 @@ func TestDisplayPrefersTheLabelOfItsPrintedTag(t *testing.T) {
 // Labels on a theorem's head paragraph whose number LaTeX wrote with braces (36.4.{5},
 // books/0003) and a second label on the theorem are link targets at its body's start.
 func TestTheoremHeadParagraphLabelsAreLinkTargets(t *testing.T) {
-	head := rec.Map{"id": "p1", "type": "paragraph", "content": []any{boldText("Claim 8.2.6."), text(" Every x is y.")}}
-	theorem := rec.Map{"id": "th", "type": "theorem", "children": []any{"p1"},
-		"semantics": rec.Map{"environment": "claim", "kind": "claim"}}
-	document := testDocument([]rec.Map{theorem}, []rec.Map{head},
+	head := map[string]any{"id": "p1", "type": "paragraph", "content": []any{boldText("Claim 8.2.6."), text(" Every x is y.")}}
+	theorem := map[string]any{"id": "th", "type": "theorem", "children": []any{"p1"},
+		"semantics": map[string]any{"environment": "claim", "kind": "claim"}}
+	document := testDocument([]map[string]any{theorem}, []map[string]any{head},
 		map[string][2]string{"claim:a": {"p1", "8.2.{6}"}, "claim:b": {"th", "8.2.6"}})
 	output, placed := renderTest(t, document)
 	if !strings.Contains(output, "[#metadata(none) <claim:a> Every x is y.] <claim:b>") {
@@ -135,13 +137,41 @@ func TestTheoremHeadParagraphLabelsAreLinkTargets(t *testing.T) {
 
 // A \label in a bibliography entry (\label{LastBibItem}, papers/0210) is a link target there.
 func TestBibliographyEntryLabelIsALinkTarget(t *testing.T) {
-	entry := rec.Map{"id": "b1", "type": "paragraph", "content": []any{text("[1] A. Author, A title.")}}
-	document := testDocument([]rec.Map{entry}, nil, map[string][2]string{"LastBibItem": {"b1", "1"}})
-	document["citations"] = rec.Map{"entries": []any{rec.Map{"id": "e1", "key": "a", "number": "1", "blocks": []any{"b1"}}},
+	entry := map[string]any{"id": "b1", "type": "paragraph", "content": []any{text("[1] A. Author, A title.")}}
+	document := testDocument([]map[string]any{entry}, nil, map[string][2]string{"LastBibItem": {"b1", "1"}})
+	document["citations"] = map[string]any{"entries": []any{map[string]any{"id": "e1", "key": "a", "number": "1", "blocks": []any{"b1"}}},
 		"calls": []any{}}
 	output, placed := renderTest(t, document)
 	if !strings.Contains(output, `#bibitem("1")[A. Author, A title. #metadata(none) <LastBibItem>] <a>`) {
 		t.Errorf("bibliography:\n%s", output)
 	}
 	wantPlaced(t, placed, map[string]string{"LastBibItem": anchor})
+}
+
+// An author-year item prints no label, so its entry's number is "" (decision 196, citations rule 2;
+// papers3:0599): the item is written without one, its text whole.
+func TestAnAuthorYearItemHasNoLabel(t *testing.T) {
+	entry := map[string]any{"id": "b1", "type": "paragraph", "content": []any{text("Author, A. (1999). A title.")}}
+	document := testDocument([]map[string]any{entry}, nil, map[string][2]string{"LastBibItem": {"b1", "402"}})
+	document["citations"] = map[string]any{"entries": []any{map[string]any{"id": "e1", "key": "a", "number": "", "blocks": []any{"b1"}}},
+		"calls": []any{}}
+	output, _ := renderTest(t, document)
+	if !strings.Contains(output, `#bibitem(none)[Author, A. (1999). A title. #metadata(none) <LastBibItem>]`) {
+		t.Errorf("bibliography:\n%s", output)
+	}
+}
+
+// The page total (lastpage's \label{TotPages}, papers/0097, 14 stored items) places its label, and a
+// reference to it links there with the printed total.
+func TestPageTotalPlacesItsLabel(t *testing.T) {
+	total := map[string]any{"id": "total", "type": "document_page_total", "count": 9,
+		"content": []any{map[string]any{"type": "reference", "label": "TotPages", "target": "total", "text": "9"}}}
+	cite := map[string]any{"id": "p", "type": "paragraph", "content": []any{text("ACM, 2020, "),
+		map[string]any{"type": "reference", "label": "TotPages", "target": "total", "text": "9"}, text(" pages.")}}
+	document := testDocument([]map[string]any{cite, total}, nil, map[string][2]string{"TotPages": {"total", "9"}})
+	output, placed := renderTest(t, document)
+	wantPlaced(t, placed, map[string]string{"TotPages": anchor})
+	if !strings.Contains(output, "#link(<TotPages>)[9] pages.") {
+		t.Errorf("the reference does not link to the page total:\n%s", output)
+	}
 }

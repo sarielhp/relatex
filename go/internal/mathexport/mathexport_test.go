@@ -39,3 +39,11 @@ func TestConversionsMatchRuby(t *testing.T) {
 		t.Errorf("Typst = %q", got)
 	}
 }
+
+func TestTypstNumericGroupingComma(t *testing.T) {
+	source := `<math xmlns="http://www.w3.org/1998/Math/MathML"><mn>10</mn><mn>,</mn><mn>000</mn></math>`
+	want := `10/**/class("normal", ",")/**/000`
+	if got := NewTypst().Convert(source); got != want {
+		t.Errorf("Typst = %q, want %q", got, want)
+	}
+}

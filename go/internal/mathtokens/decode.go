@@ -1,6 +1,7 @@
 package mathtokens
 
 import (
+	"maps"
 	"regexp"
 	"strings"
 )
@@ -43,7 +44,7 @@ func buildOML() map[int]string {
 	runes(table, 48, "0123456789")
 	table[58], table[59], table[60], table[61], table[62], table[63] = ".", ",", "<", "/", ">", "⋆"
 	table[64] = "∂"
-	for letter := 0; letter < 26; letter++ {
+	for letter := range 26 {
 		table[65+letter] = string(rune('A' + letter))
 		table[97+letter] = string(rune('a' + letter))
 	}
@@ -54,7 +55,7 @@ func buildOML() map[int]string {
 func buildOMS() map[int]string {
 	table := map[int]string{}
 	runes(table, 0, "−·×∗÷⋄±∓⊕⊖⊗⊘⊙○∘•≍≡⊆⊇≤≥≼≽∼≈⊂⊃≪≫≺≻←→↑↓↔↗↙≃⇐⇒⇑⇓⇔↖↘∝′∞∈∋△▽/'∀∃¬∅ℜℑ⊤⊥ℵ")
-	for letter := 0; letter < 26; letter++ {
+	for letter := range 26 {
 		table[65+letter] = string(rune('A' + letter))
 	}
 	runes(table, 91, "∪∩⊎∧∨⊢⊣⌊⌋⌈⌉{}⟨⟩|‖↕⇕∖≀√∐∇∫⊔⊓⊑⊒§†‡¶♣♢♡♠")
@@ -65,8 +66,6 @@ func buildOMX() map[int]string {
 	table := map[int]string{}
 	big := map[int]string{80: "∑", 88: "∑", 81: "∏", 89: "∏", 82: "∫", 90: "∫", 72: "∮", 73: "∮", 83: "⋃", 91: "⋃", 84: "⋂", 92: "⋂",
 		85: "⊔", 93: "⊔", 86: "⋁", 94: "⋁", 87: "⋀", 95: "⋀", 96: "∐", 97: "∐", 112: "√", 113: "√", 114: "√", 115: "√", 116: "√"}
-	for code, glyph := range big {
-		table[code] = glyph
-	}
+	maps.Copy(table, big)
 	return table
 }

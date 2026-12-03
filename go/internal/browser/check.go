@@ -1,9 +1,8 @@
 package browser
 
 import (
-	"bytes"
-	"github.com/sarielhp/relatex/internal/bookindex"
-	"github.com/sarielhp/relatex/internal/htmlkit"
+	"cmp"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,21 +10,111 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/bookindex"
+	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/contrast"
+	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/inline"
 	"github.com/sarielhp/relatex/internal/mathexport"
 	"github.com/sarielhp/relatex/internal/mathintent"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/reportclone"
+	"github.com/sarielhp/relatex/internal/rubynum"
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/stylemodel"
 )
 
-// Root is the repository root: the inventory scripts are read from lib/relatex.
-var Root string
+func fail(format string, args ...any) { stagefail.Fail(format, args...) }
+func refuse(err error) {
+	if err != nil {
+		fail("%v", err)
+	}
+}
 
-// The inventories PaperBrowserCheck adds to BrowserCheck's (FLOATS, LISTS, PAGE_TOTALS,
-// IMAGES, NOTES).
+func checked[T any](value T, err error) T {
+	refuse(err)
+	return value
+}
+
+func rejectIf(invalid bool, message string) {
+	if invalid {
+		fail("%s", message)
+	}
+}
+
+func expectEqual(observed, expected any, message string) {
+	if !equalValues(observed, expected) {
+		fail("%s", message)
+	}
+}
+
+func lookupFail(message string) { panic(stagefail.Failure{Message: message, Lookup: true}) }
+func failureMessage(value any) (string, bool) {
+	f, ok := value.(stagefail.Failure)
+	return f.Message, ok
+}
+func equalValues(a, b any) bool                { return canonjson.Equal(a, b) }
+func numberOf(v any) (float64, bool)           { return canonjson.AsNumber(v) }
+func roundFloat(v float64, digits int) float64 { return rubynum.Round(v, digits) }
+func toS(v any) string                         { return ojson.ToS(v) }
+func inspectValue(v any) string                { return ojson.Inspect(v) }
+func inspectString(s string) string            { return ojson.InspectString(s) }
+func stripText(s string) string                { return strings.Trim(s, " \t\n\v\f\r\x00") }
+func mergeMaps(items ...map[string]any) map[string]any {
+	result := map[string]any{}
+	for _, m := range items {
+		maps.Copy(result, m)
+	}
+	return result
+}
+func pickKeys(m map[string]any, keys ...string) map[string]any {
+	result := map[string]any{}
+	for _, key := range keys {
+		if value, ok := m[key]; ok {
+			result[key] = value
+		}
+	}
+	return result
+}
+func fetchOr(m map[string]any, key string, fb any) any {
+	if value, ok := m[key]; ok {
+		return value
+	}
+	return fb
+}
+func fetch(m map[string]any, key string) any               { return readField(m, key).required() }
+func fetchMap(m map[string]any, key string) map[string]any { return asMap(fetch(m, key)) }
+func fetchList(m map[string]any, key string) []any         { return asListVal(fetch(m, key)) }
+func require[T any](raw any, kind string) T {
+	v, ok := raw.(T)
+	if !ok {
+		fail("expected %s, got %T", kind, raw)
+	}
+	return v
+}
+func fetchString(m map[string]any, key string) string {
+	return require[string](fetch(m, key), "a string")
+}
+func fetchInt(m map[string]any, key string) int64 { return require[int64](fetch(m, key), "an integer") }
+func asMap(v any) map[string]any                  { return require[map[string]any](v, "an object") }
+func asListVal(v any) []any                       { return require[[]any](v, "an array") }
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+
+func nodeByID(nodes map[string]any, id any) map[string]any {
+	key := ojson.ToS(id)
+	node, ok := nodes[key].(map[string]any)
+	if !ok {
+		panic(stagefail.Failure{Message: "key not found: " + ojson.InspectString(key), Lookup: true})
+	}
+	return node
+}
+
 const (
 	floatsScript = `[...document.querySelectorAll('main [data-structure]')]
   .filter(e => ['figure_float','table_float','float_caption'].includes(e.dataset.structure))
@@ -81,11 +170,12 @@ const (
   labels: [...e.querySelectorAll('[data-note-label]')].map(c => {
     const styled = c.querySelector('[data-text-style]');
     return {text:c.textContent, block:c.dataset.blockTarget,
-            ...(styled ? {style:JSON.parse(styled.dataset.textStyle)} : {})};
+            ...(styled ? {style:JSON.parse(styled.dataset.textStyle)} : {}),
+            ...(c.id ? {math:c.id} : {})};
   }),
   backlinks: [...e.querySelectorAll('[data-note-backref]')].map(c => c.getAttribute('href').slice(1))
 }))`
-	// textPaintScript is PDFTextPaint::INVENTORY.
+
 	textPaintScript = `[...document.querySelectorAll('main [data-kind="text"],main [data-kind="text"] *,main [data-kind="reference"],main [data-kind="reference"] *,main [data-kind="note_reference"],main math,main math *,main [data-page-decoration]')]
   .map(e => {const s=getComputedStyle(e);return {color:s.color,opacity:s.opacity}})`
 	// continuationsScript flags the styled nodes that are a continuation piece (data-join-cont), in node order.
@@ -94,87 +184,76 @@ const (
 		"some(e => getComputedStyle(e).fontFamily.startsWith('ltd-'))"
 )
 
-// Checker is PaperBrowserCheck: the checks on one page.
-type Checker struct{ browser *Browser }
+type checker struct {
+	browser      *connection
+	resourceRoot string
+	// allFonts reads the faces of every styled node even on a page without a linked family: a book's
+	// check pages are joined, and the whole page lists every node once any of its pages uses one.
+	allFonts bool
+}
 
-// CheckPaper is PaperBrowserCheck.open { |browser| browser.check(html_root, document) }: the check
-// on a fresh page of the configured browser, its session in the report. A browser that times out
-// or cannot be reached on every attempt is returned as *Unavailable; a failed check is raised.
-func CheckPaper(htmlRoot string, document rec.Map) (rec.Map, error) {
-	report, session, err := withPage(htmlRoot, func(browser *Browser) rec.Map {
-		return (&Checker{browser: browser}).Check(htmlRoot, document)
+// CheckPaper verifies the offline page and records its browser session. Fatal marks a failed check.
+func CheckPaper(resourceRoot, htmlRoot string, document map[string]any) (_ Verification, _ Measurement, err error) {
+	defer verificationError(&err)
+	page, err := os.ReadFile(filepath.Join(htmlRoot, "index.html"))
+	if err != nil {
+		return Verification{}, Measurement{}, err
+	}
+	if gated := gatePage("index.html", string(page)); gated != nil {
+		return Verification{}, Measurement{}, gated
+	}
+	result, session, err := withPage(htmlRoot, func(browser *connection) checkedPage {
+		return (&checker{browser: browser, resourceRoot: resourceRoot}).check(htmlRoot, readPaper(resourceRoot, document))
 	})
 	if err != nil {
-		return nil, err
+		return Verification{}, Measurement{}, err
 	}
-	return rec.Merge(report, session.Evidence()), nil
+	result.verification.session = session
+	return result.verification, result.measurement, nil
 }
 
-func script(name string) string {
-	bytes, err := os.ReadFile(filepath.Join(Root, "lib", "relatex", name))
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	return string(bytes)
+func script(resourceRoot, name string) string {
+	return string(checked(os.ReadFile(filepath.Join(resourceRoot, "lib", "relatex", name))))
 }
 
-// Check is PaperBrowserCheck#check (BrowserCheck#check underneath): the HTML in directory
-// loaded offline, its DOM inventory written as dom.json and verified against the document.
-func (c *Checker) Check(directory string, document rec.Map) rec.Map {
-	shrunkCells = []any{}
+type checkedPage struct {
+	verification Verification
+	measurement  Measurement
+}
+
+func (c *checker) check(directory string, document paperView) checkedPage {
 	verifyImageFiles(document, directory)
-	c.browser.GoTo(pageURL("index.html"))
-	inventory := c.inventory()
-	writeOrdered(filepath.Join(directory, "dom.json"), inventory)
-	// A recorded ink adjustment (plan accessibility §7.4 decision 1) reads as the PDF ink it stands for.
-	plain := contrast.Restore(inventory.Plain(), document)
-	observedMath, _ := inventory.Get("math").([]any)
-	verifyPaper(plain, observedMath, document)
-	result := report(plain, document)
-	// Phase 0 measures accessibility: axe-core's verdict is recorded, and a failed run only leaves it unmeasured.
-	accessibility, err := c.Accessibility()
-	if err != nil {
-		accessibility = rec.Map{"status": "unmeasured", "reason": err.Error()}
-	}
-	result["accessibility"] = accessibility
-	return result
+	c.browser.goTo(pageURL("index.html"))
+	result := verifyInventory(directory, c.inventory(), document)
+	return checkedPage{result, c.measureAccessibility()}
 }
 
-func writeOrdered(path string, value any) {
-	if err := ojson.WriteFile(path, value); err != nil {
-		rec.Fail("%v", err)
-	}
+func verifyInventory(directory string, inventory ojson.Object, document paperView) Verification {
+	refuse(ojson.WriteFile(filepath.Join(directory, "dom.json"), inventory))
+	plain := readDOM(contrast.Restore(inventory.Plain(), document.record))
+	cells := verifyPaper(plain, asList(inventory.Get("math")), document)
+	return report(plain, document, cells)
 }
 
-// evaluateJSON is BrowserCheck#evaluate_json: the script's value serialized in the browser
-// (CDP drops -0 array entries), read in its key order.
-func (c *Checker) evaluateJSON(source string) any {
+// Stringifying in Chromium retains negative zero and JavaScript object order.
+func (c *checker) evaluateJSON(source string) any {
 	expression := strings.TrimSuffix(strings.TrimSpace(source), ";")
-	text, ok := c.browser.Evaluate("JSON.stringify(" + expression + ")").(string)
-	if !ok {
-		rec.Fail("Browser inventory is not JSON")
-	}
-	value, err := ojson.Decode(bytes.NewReader([]byte(text)))
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	return value
+	text, ok := c.browser.evaluate("JSON.stringify(" + expression + ")").(string)
+	rejectIf(!ok, "Browser inventory is not JSON")
+	return checked(ojson.Decode(strings.NewReader(text)))
 }
 
-// inventory is PaperBrowserCheck#browser_inventory, in Ruby's key order.
-func (c *Checker) inventory() ojson.Object {
+func (c *checker) inventory() ojson.Object {
 	// The checks measure the light theme: its ink is the PDF's text paint. Without a choice the page follows the system.
-	c.browser.Page("Runtime.evaluate", rec.Map{"expression": "document.documentElement.setAttribute('data-theme', 'light')"})
-	c.browser.Page("Runtime.evaluate", rec.Map{"expression": "document.fonts.ready.then(() => true)", "awaitPromise": true})
-	base, ok := c.evaluateJSON(script("browser_inventory.js")).(ojson.Object)
-	if !ok {
-		rec.Fail("Browser inventory is not an object")
-	}
+	c.browser.page("Runtime.evaluate", ojson.Object{{"expression", "document.documentElement.setAttribute('data-theme', 'light')"}})
+	c.browser.page("Runtime.evaluate", ojson.Object{{"expression", "document.fonts.ready.then(() => true)"}, {"awaitPromise", true}})
+	base, ok := c.evaluateJSON(script(c.resourceRoot, "browser_inventory.js")).(ojson.Object)
+	rejectIf(!ok, "Browser inventory is not an object")
 	extra := []struct {
 		key    string
 		source string
 	}{{"lists", listsScript}, {"floats", floatsScript}, {"notes", notesScript}, {"images", imagesScript},
-		{"tables", script("table_inventory.js")}, {"page_totals", pageTotalsScript}, {"text_styles", textStylesScript},
+		{"tables", script(c.resourceRoot, "table_inventory.js")}, {"page_totals", pageTotalsScript}, {"text_styles", textStylesScript},
 		{"citations", citationsScript}, {"frontmatter", frontmatterScript}}
 	for _, entry := range extra {
 		base = base.Set(entry.key, c.evaluateJSON(entry.source))
@@ -183,26 +262,25 @@ func (c *Checker) inventory() ojson.Object {
 	return base.Set("text_paint", c.evaluateJSON(textPaintScript))
 }
 
-// platformFonts is PaperBrowserCheck#source_platform_fonts: the faces Chromium used for each
-// styled span, when a linked font family is in use.
-func (c *Checker) platformFonts() any {
-	if present, _ := c.browser.Evaluate(platformFontsScript).(bool); !present {
+// platformFonts reads the faces Chromium used when a linked family appears on the page.
+func (c *checker) platformFonts() any {
+	if present, _ := c.browser.evaluate(platformFontsScript).(bool); !present && !c.allFonts {
 		return []any{}
 	}
-	c.browser.Page("DOM.enable", nil)
-	c.browser.Page("CSS.enable", nil)
-	document := rec.AsMap(ojson.Plain(c.browser.Page("DOM.getDocument", nil)))
-	root := rec.FetchMap(document, "root")["nodeId"]
-	nodes := rec.AsMap(ojson.Plain(c.browser.Page("DOM.querySelectorAll",
-		rec.Map{"nodeId": root, "selector": "main [data-text-style]"})))
-	continuations, _ := c.browser.Evaluate(continuationsScript).([]any)
+	c.browser.page("DOM.enable", nil)
+	c.browser.page("CSS.enable", nil)
+	document := cdpFields(c.browser.page("DOM.getDocument", nil))
+	root := document("root").object()["nodeId"]
+	nodes := cdpFields(c.browser.page("DOM.querySelectorAll",
+		ojson.Object{{"nodeId", root}, {"selector", "main [data-text-style]"}}))
+	continuations, _ := c.browser.evaluate(continuationsScript).([]any)
 	result := []any{}
-	for index, node := range rec.FetchList(nodes, "nodeIds") {
-		fonts, _ := c.browser.Page("CSS.getPlatformFontsForNode", rec.Map{"nodeId": node}).(ojson.Object)
-		faces := rec.AsList(ojson.Plain(fonts.Get("fonts")))
+	for index, node := range nodes("nodeIds").list() {
+		fonts, _ := c.browser.page("CSS.getPlatformFontsForNode", ojson.Object{{"nodeId", node}}).(ojson.Object)
+		faces := asListVal(ojson.Plain(fonts.Get("fonts")))
 		if joined, _ := continuations[index].(bool); joined && len(result) > 0 {
 			// a piece cut after a formula (data-join-cont) is part of the run before it
-			result[len(result)-1] = append(rec.AsList(result[len(result)-1]), faces...)
+			result[len(result)-1] = append(asListVal(result[len(result)-1]), faces...)
 			continue
 		}
 		result = append(result, faces)
@@ -210,139 +288,127 @@ func (c *Checker) platformFonts() any {
 	return result
 }
 
-// report is BrowserCheck#check's report as PaperBrowserCheck#check rewrites it.
-func report(inventory, document rec.Map) rec.Map {
-	nodes := rec.FetchMap(document, "nodes")
+func report(inventory *domSnapshot, document paperView, cells []shrunkCell) Verification {
 	references := int64(0)
+	nodes := document.nodes()
 	for _, id := range sortedKeys(nodes) {
-		content, _ := rec.AsMap(nodes[id])["content"].([]any)
+		content := asList(asMap(nodes[id])["content"])
 		for _, span := range content {
-			if rec.AsMap(span)["type"] == "reference" {
+			if asMap(span)["type"] == "reference" {
 				references++
 			}
 		}
 	}
 	rows := int64(0)
-	for _, math := range rec.FetchList(inventory, "math") {
-		rows += int64(len(rec.FetchList(rec.AsMap(math), "rows")))
+	for _, math := range inventory.math.list() {
+		rows += int64(len(fetchList(asMap(math), "rows")))
 	}
-	assets := rec.Map{"count": int64(len(imageSpans(document)))}
-	if status, ok := rec.FetchMap(document, "assets")["status"]; ok {
-		assets["status"] = status
-	}
-	return rec.Map{"status": "diagnostic", "ferrum": ferrumVersion, "offline": true, "browser_sandbox": true,
-		"blocks": int64(len(rec.FetchList(inventory, "blocks"))), "math": int64(len(rec.FetchList(inventory, "math"))),
-		"rows": rows, "references": references, "labels": int64(len(rec.FetchMap(document, "labels"))),
-		"qualified": false, "scope": "DOM retention and browser rendering only",
-		"notes": int64(len(rec.FetchList(document, "note_order"))), "dom_status": "verified", "assets": assets,
-		"unverified_requirements": rec.Fetch(document, "unverified_requirements"),
-		"shrunk_cells":            shrunkCells}
+	images := int64(len(imageSpans(document)))
+	status := readField(document.assets.object(), "status")
+	status.raw = reportclone.Clone(status.raw, nil)
+	return Verification{blocks: int64(len(inventory.blocks.list())), math: int64(len(inventory.math.list())), rows: rows, references: references,
+		labels: int64(len(document.labels.object())), notes: int64(len(document.noteOrder.list())), images: images, assetStatus: status,
+		requirements: reportclone.Clone(document.requirements.required(), nil), cells: slices.Clone(cells)}
 }
 
-func sortedKeys(m rec.Map) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
+func sortedKeys[K cmp.Ordered, V any](m map[K]V) []K { return slices.Sorted(maps.Keys(m)) }
 
-// nodeValues is document.fetch('nodes').values, in the order a parsed document holds them.
-func nodeValues(document rec.Map) []rec.Map {
-	nodes := rec.FetchMap(document, "nodes")
-	result := []rec.Map{}
+type paperNode struct{ kind, content, id, count, sourceLabel, digest, anchor field }
+
+// nodeValues reads all node objects in key order before checking their contents.
+func (p paperView) nodeValues() []paperNode {
+	nodes := p.nodes()
+	values := make([]paperNode, 0, len(nodes))
 	for _, id := range sortedKeys(nodes) {
-		result = append(result, rec.AsMap(nodes[id]))
+		r := fieldsOf(nodes[id])
+		values = append(values, paperNode{r("type"), r("content"), r("id"), r("count"), r("source_label"), r("pdf_sha256"), r("anchor")})
 	}
-	return result
+	return values
 }
 
-// verifyPaper is PaperBrowserCheck#verify!.
 // observedMath is the inventory's math in the browser's key order, for the failure message.
-func verifyPaper(inventory rec.Map, observedMath []any, document rec.Map) {
-	paperdoc.Validate(document)
+func verifyPaper(inventory *domSnapshot, observedMath []any, document paperView) []shrunkCell {
+	paperdoc.Validate(document.record, document.resourceRoot)
 	verifyTextStyles(inventory, document)
 	verifyPlatformFonts(inventory, document)
 	verifyTextPaint(inventory, document)
 	verifyCitations(inventory, document)
 	verifyFrontmatter(inventory, document)
-	nodes := rec.FetchMap(document, "nodes")
-	blocks := []rec.Map{}
-	hidden, backdrops := contrast.Hidden(document), contrast.DocumentBackdrops(document)
-	for _, id := range rec.FetchList(document, "block_order") {
-		block := rec.Pick(rec.Node(nodes, id), "id", "type", "content")
-		blocks = append(blocks, rec.Merge(block, rec.Map{"content": hiddenMarks(rec.FetchList(block, "content"), hidden, backdrops)}))
+	nodes := document.nodes()
+	blocks := []projectedNode{}
+	hidden, backdrops := contrast.Hidden(document.record), contrast.DocumentBackdrops(document.record)
+	for _, id := range document.blocks() {
+		block := readNode(nodeByID(nodes, id), "content")
+		block.body.raw = hiddenMarks(block.body.list(), hidden, backdrops)
+		blocks = append(blocks, block)
 	}
 	structures := orderedStructures(document)
 	validateLists(inventory, structures, nodes)
-	validateFloats(inventory, structures, nodes)
-	verifyBlocksAndMath(inventory, observedMath, blocks, structures, nodes, mathintent.MacrosOf(document), stylemodel.BaseSize(document))
-	notes := verifyNotes(inventory, document)
+	validateFloats(document.resourceRoot, inventory, structures, nodes)
+	verifyBlocksAndMath(document.resourceRoot, inventory, observedMath, blocks, structures, nodes, mathintent.MacrosOf(document.record), stylemodel.BaseSize(document.record))
+	backlinks := verifyNotes(inventory, document)
 	verifyPageTotals(inventory, document)
-	callsites := []string{}
-	for _, note := range notes {
-		for _, id := range rec.FetchList(note, "backlinks") {
-			callsites = append(callsites, rec.ToS(id))
-		}
+	callsites := make([]string, len(backlinks))
+	for i, id := range backlinks {
+		callsites[i] = toS(id)
 	}
 	imageIDs, shownImages := validateImages(inventory, document)
-	tableIDs := validateTables(inventory, document)
+	tableIDs, cells := validateTables(inventory, document)
 	ids := append(append(append(append(sortedKeys(nodes), callsites...), imageIDs...), tableIDs...), pageAnchors(document)...)
 	validateRendering(safeInventory(inventory, document, shownImages), ids)
+	return cells
 }
 
-// hiddenMarks marks the spans of one content list that the page hides from screen readers, as the
-// HTML writer does (html.Paper.hiddenText): text in an ink the author hid (contrast.Hidden), off
-// an author's fill. The inventory reads the mark back with the span's lang.
+// hiddenMarks projects the screen-reader mark for hidden ink outside an author-provided fill.
 func hiddenMarks(content []any, hidden map[string]bool, backdrops contrast.Backdrops) []any {
 	fills := contrast.BehindOn(content, "", backdrops)
 	marked := make([]any, len(content))
 	for index, value := range content {
-		span := rec.AsMap(value)
+		span := asMap(value)
 		color, _ := span["color"].(string)
 		if span["type"] != "rule" && fills[index] == "" && hidden[color] {
-			span = rec.Merge(span, rec.Map{"aria_hidden": "true"})
+			span = mergeMaps(span, map[string]any{"aria_hidden": "true"})
 		}
 		marked[index] = span
 	}
 	return marked
 }
 
-func verifyBlocksAndMath(inventory rec.Map, observedMath []any, blocks, structures []rec.Map, nodes rec.Map, macros mathintent.Macros, base int64) {
+func verifyBlocksAndMath(root string, inventory *domSnapshot, observedMath []any, blocks, structures []projectedNode, nodes map[string]any, macros mathintent.Macros, base int64) {
 	expectedMath := []any{}
 	projected := []any{}
 	for _, block := range blocks {
-		for _, span := range inline.Flat(rec.FetchList(block, "content"), true) {
-			if span["type"] == "math" {
-				expectedMath = append(expectedMath, mathInventory(rec.Node(nodes, span["node"]), macros, base))
+		for _, shown := range inline.FlatShown(root, block.body.list()) {
+			if shown.Span["type"] == "math" {
+				expectedMath = append(expectedMath, shownMath(mathInventory(nodeByID(nodes, shown.Span["node"]), macros, base), shown.Repeat))
 			}
 		}
 		content := []any{}
-		for _, span := range rec.FetchList(block, "content") {
-			content = append(content, withoutSources(browserSpan(rec.AsMap(span))))
+		for _, span := range block.body.list() {
+			content = append(content, withoutSources(browserSpan(root, asMap(span))))
 		}
-		projected = append(projected, rec.Merge(block, rec.Map{"content": content}))
+		block.body.raw = content
+		projected = append(projected, block.record())
 	}
-	if !rec.Equal(rec.FetchList(inventory, "blocks"), projected) {
-		rec.Fail("Browser changed paper blocks")
+	expectEqual(inventory.blocks.list(), projected, "Browser changed paper blocks")
+	records := make([]any, len(structures))
+	for i, n := range structures {
+		records[i] = n.record()
 	}
-	if !rec.Equal(rec.FetchList(inventory, "structures"), maps(structures)) {
-		rec.Fail("Browser changed paper structures")
-	}
-	observed := rec.FetchList(inventory, "math")
-	if rec.Equal(observed, plainList(expectedMath)) {
+	expectEqual(inventory.structures.list(), records, "Browser changed paper structures")
+	observed := inventory.math.list()
+	if equalValues(observed, ojson.Plain(expectedMath)) {
 		return
 	}
 	index := 0
-	for index < len(observed) && index < len(expectedMath) && rec.Equal(observed[index], ojson.Plain(expectedMath[index])) {
+	for index < len(observed) && index < len(expectedMath) && equalValues(observed[index], ojson.Plain(expectedMath[index])) {
 		index++
 	}
 	// Ruby's zip(...).index finds no pair when the inventory is a prefix: nil.to_i is 0.
 	if index == len(observed) {
 		index = 0
 	}
-	rec.Fail("Browser changed paper MathML (formula %d): %s for %s", index, prefix(generate(at(observedMath, index)), 300),
+	fail("Browser changed paper MathML (formula %d): %s for %s", index, prefix(generate(at(observedMath, index)), 300),
 		prefix(generate(at(expectedMath, index)), 300))
 }
 
@@ -353,44 +419,32 @@ func at(list []any, index int) any {
 	return nil
 }
 
-func plainList(list []any) []any {
-	result := make([]any, len(list))
-	for index, item := range list {
-		result[index] = ojson.Plain(item)
-	}
-	return result
-}
-
-func maps(list []rec.Map) []any {
-	result := make([]any, len(list))
-	for index, item := range list {
-		result[index] = item
-	}
-	return result
-}
-
 // generate is JSON.generate of a value (objects in their order).
 func generate(value any) string { return string(ojson.Marshal(value)) }
 
 func prefix(text string, count int) string {
 	runes := []rune(text)
-	if len(runes) <= count {
-		return text
-	}
-	return string(runes[:count])
+	return string(runes[:min(count, len(runes))])
 }
 
-// mathInventory is BrowserCheck#math_inventory with PaperMathML: the formula's projected
-// MathML as the browser inventory reads a tree.
-func mathInventory(node rec.Map, macros mathintent.Macros, base int64) ojson.Object {
-	root := mathexport.ParsePaper(rec.FetchString(node, "mathml"))
+// shownMath is a formula's expected inventory where the page shows it: a repeated table row's copy
+// holds it without ids (html.Paper.repeatCopy), so its id is "" and it has no rows with ids.
+func shownMath(inventory ojson.Object, repeat bool) ojson.Object {
+	if !repeat {
+		return inventory
+	}
+	return ojson.Object{{"id", ""}, {"tree", inventory.Get("tree")}, {"rows", []any{}}}
+}
+
+func mathInventory(node map[string]any, macros mathintent.Macros, base int64) ojson.Object {
+	root := mathexport.ParsePaper(fetchString(node, "mathml"))
 	if alt := mathexport.AltText(root); alt != "" {
 		root.SetAttribute("alttext", alt)
 	}
 	mathexport.FitToPage(root, base)
 	projected := mathexport.ParseRaw(mathexport.ProjectPage(root, node, macros))
-	return ojson.Object{{"id", rec.Fetch(node, "id")}, {"tree", mathTree(projected)},
-		{"rows", rec.Fetch(node, "children")}}
+	return ojson.Object{{"id", fetch(node, "id")}, {"tree", mathTree(projected)},
+		{"rows", fetch(node, "children")}}
 }
 
 // mathTree is BrowserCheck#math_tree: as the browser inventory's trim(), a text of Unicode
@@ -414,35 +468,25 @@ func mathTree(element *mathexport.Node) ojson.Object {
 		{"children", children}}
 }
 
-func validateRendering(inventory rec.Map, ids []string) {
+func validateRendering(inventory *domSnapshot, ids []string) {
 	observed := []string{}
-	for _, id := range rec.FetchList(inventory, "ids") {
-		observed = append(observed, rec.ToS(id))
+	for _, id := range inventory.ids.list() {
+		observed = append(observed, toS(id))
 	}
 	sort.Strings(observed)
-	sort.Strings(ids)
-	if !slices.Equal(observed, ids) {
-		rec.Fail("Browser changed or duplicated anchors")
-	}
+	ids = slices.Sorted(slices.Values(ids))
+	rejectIf(!slices.Equal(observed, ids), "Browser changed or duplicated anchors")
 	verifyPageBreaks(inventory, ids)
-	if !rec.Equal(rec.Fetch(inventory, "brokenLinks"), int64(0)) {
-		rec.Fail("Broken browser references")
+	expectEqual(inventory.brokenLinks.required(), int64(0), "Broken browser references")
+	rejectIf(len(inventory.invisible.list()) > 0, "Invisible browser content")
+	rejectIf(!truthy(inventory.nativeMath.required()) || !truthy(inventory.mathNamespaces.required()), "Native MathML unavailable or invalid")
+	for _, fraction := range inventory.fractions.list() {
+		rejectIf(!truthy(fraction), "Fraction layout failed")
 	}
-	if len(rec.FetchList(inventory, "invisible")) > 0 {
-		rec.Fail("Invisible browser content")
-	}
-	if !truthy(rec.Fetch(inventory, "nativeMath")) || !truthy(rec.Fetch(inventory, "mathNamespaces")) {
-		rec.Fail("Native MathML unavailable or invalid")
-	}
-	for _, fraction := range rec.FetchList(inventory, "fractions") {
-		if !truthy(fraction) {
-			rec.Fail("Fraction layout failed")
-		}
-	}
-	if len(rec.FetchList(inventory, "resources")) == 0 && rec.Equal(rec.Fetch(inventory, "unsafeNodes"), int64(0)) {
+	if len(inventory.resources.list()) == 0 && equalValues(inventory.unsafeNodes.required(), int64(0)) {
 		return
 	}
-	rec.Fail("Unexpected resources or unsafe browser markup")
+	fail("Unexpected resources or unsafe browser markup")
 }
 
 func truthy(value any) bool { return value != nil && value != false }
@@ -450,77 +494,73 @@ func truthy(value any) bool { return value != nil && value != false }
 // pageBreakID is a page-break marker's id (epub.MarkWebPages).
 var pageBreakID = regexp.MustCompile(`\Apage-[1-9][0-9]*(?:-[1-9][0-9]*)?\z`)
 
-// verifyPageBreaks: the print pages' markers (plan accessibility A8) are empty spans in the main
-// text, out of the flow and at most a pixel, each named "Page " and its label, with ids of their
-// own (ids are the page's other anchors).
-func verifyPageBreaks(inventory rec.Map, ids []string) {
+// Page markers must be named, empty, out of flow, and distinct from other anchors.
+func verifyPageBreaks(inventory *domSnapshot, ids []string) {
 	seen := map[string]bool{}
 	for _, id := range ids {
 		seen[id] = true
 	}
-	breaks, _ := inventory["pageBreaks"].([]any)
+	breaks, _ := inventory.pageBreaks.raw.([]any)
 	for _, value := range breaks {
-		row := rec.AsMap(value)
+		row := asMap(value)
 		id, _ := row["id"].(string)
 		label, _ := row["label"].(string)
-		size, _ := rec.Number(row["size"])
+		size, _ := numberOf(row["size"])
 		rest, named := strings.CutPrefix(label, "Page ")
 		if seen[id] || !pageBreakID.MatchString(id) || !named || strings.TrimSpace(rest) == "" || !truthy(row["empty"]) ||
 			!truthy(row["main"]) || !truthy(row["flow"]) || size > 1 {
-			rec.Fail("Invalid page-break markers")
+			fail("Invalid page-break markers")
 		}
 		seen[id] = true
 	}
 }
 
-// orderedStructures is PaperBrowserCheck#ordered_structures: the structural nodes in reading
-// order, notes' own roots left out.
-func orderedStructures(document rec.Map) []rec.Map {
-	nodes := rec.FetchMap(document, "nodes")
-	var walk func(id any) []rec.Map
-	walk = func(id any) []rec.Map {
-		node := rec.Node(nodes, id)
-		if !slices.Contains(paperdoc.Structures, rec.FetchString(node, "type")) {
-			return nil
+// orderedStructures walks the document and notes in reading order, omitting note roots.
+func orderedStructures(document paperView) []projectedNode {
+	nodes := document.nodes()
+	var result []projectedNode
+	var walk func(any)
+	walk = func(id any) {
+		node := readNode(nodeByID(nodes, id), "children")
+		if !slices.Contains(paperdoc.Structures, node.kind.stringValue()) {
+			return
 		}
-		own := []rec.Map{}
-		if node["type"] != "note" {
-			own = append(own, rec.Pick(node, "id", "type", "children"))
+		if node.kind.raw != "note" {
+			result = append(result, node)
 		}
-		for _, child := range rec.FetchList(node, "children") {
-			own = append(own, walk(child)...)
+		for _, child := range node.body.list() {
+			walk(child)
 		}
-		return own
 	}
-	result := walk(rec.Fetch(document, "root"))
-	for _, root := range rec.FetchList(document, "note_order") {
-		result = append(result, walk(root)...)
+	walk(document.root.required())
+	for _, root := range document.noteOrder.list() {
+		walk(root)
 	}
 	return result
 }
 
 // pageAnchors are the page's own anchors beyond the document's nodes: the table of contents when the
 // main text has headings, the main element and the index anchors.
-func pageAnchors(document rec.Map) []string {
-	nodes := rec.FetchMap(document, "nodes")
+func pageAnchors(document paperView) []string {
+	nodes := document.nodes()
 	// The main element, which the skip link targets (decision 088).
 	anchors := []string{htmlkit.MainID}
-	for _, id := range rec.FetchList(document, "main_block_order") {
-		if rec.Node(nodes, id)["type"] == "heading" {
+	for _, id := range document.mainOrder.list() {
+		if nodeByID(nodes, id)["type"] == "heading" {
 			anchors = append(anchors, htmlkit.ContentsID)
 			break
 		}
 	}
 	// The linked index's anchors (decision 084).
-	for _, list := range bookindex.Anchors(document) {
+	for _, list := range bookindex.Anchors(document.record) {
 		for _, anchor := range list {
-			anchors = append(anchors, rec.FetchString(anchor, "id"))
+			anchors = append(anchors, fetchString(anchor, "id"))
 		}
 	}
 	// The long descriptions of figures (decisions 096, 110): each a disclosure and its text.
 	for _, span := range imageSpans(document) {
-		if _, described := htmlkit.LongDescription(span); described {
-			anchors = append(anchors, htmlkit.DescriptionID(span), htmlkit.DetailsID(span))
+		if _, described := htmlkit.LongDescription(span.record); described {
+			anchors = append(anchors, htmlkit.DescriptionID(span.record), htmlkit.DetailsID(span.record))
 		}
 	}
 	// The bibliography run's wrapper (decision 111), when the page writes it: the English page's
@@ -533,12 +573,12 @@ func pageAnchors(document rec.Map) []string {
 
 // bibliographyWrapperID is the run's wrapper id, or "" when no run applies or the page is not
 // English (the wrapper's name is the English word).
-func bibliographyWrapperID(document rec.Map) string {
-	if !htmlkit.English(document) {
+func bibliographyWrapperID(document paperView) string {
+	if !htmlkit.English(document.record) {
 		return ""
 	}
-	if _, _, _, ok := htmlkit.BibliographyRun(document); !ok {
+	if _, _, _, ok := htmlkit.BibliographyRun(document.record); !ok {
 		return ""
 	}
-	return htmlkit.BibliographyID(document)
+	return htmlkit.BibliographyID(document.record)
 }

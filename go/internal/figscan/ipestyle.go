@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"maps"
 	"math"
 	"strconv"
 	"strings"
@@ -72,9 +73,7 @@ var ipeDefaultColors = map[string]string{
 func readStyles(root *element) styles {
 	s := styles{colors: map[string]string{}, pens: map[string]float64{"normal": 0.4, "heavier": 0.8, "fat": 1.2, "ultrafat": 2},
 		opacities: map[string]float64{"opaque": 1}}
-	for name, value := range ipeDefaultColors {
-		s.colors[name] = value
-	}
+	maps.Copy(s.colors, ipeDefaultColors)
 	for i := range root.Children {
 		sheet := &root.Children[i]
 		if sheet.XMLName.Local != "ipestyle" {
@@ -116,8 +115,7 @@ func (s styles) colorName(value string) string {
 }
 
 func numericColorName(values []float64) string {
-	switch len(values) {
-	case 1:
+	if len(values) == 1 {
 		switch values[0] {
 		case 0:
 			return "black"
@@ -125,7 +123,8 @@ func numericColorName(values []float64) string {
 			return "white"
 		}
 		return fmt.Sprintf("gray %.0f%%", values[0]*100)
-	case 3:
+	}
+	if len(values) >= 3 {
 		return fmt.Sprintf("#%02x%02x%02x", channel(values[0]), channel(values[1]), channel(values[2]))
 	}
 	return "unknown"

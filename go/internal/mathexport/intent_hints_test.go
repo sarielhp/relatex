@@ -7,13 +7,12 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/mathintent"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // TestSpeechHint (decision 122): the author's hint gives \Im the intent of an operator applied to
 // its argument; without one the page is unchanged.
 func TestSpeechHint(t *testing.T) {
-	node := rec.Map{"tex": rec.Map{"status": "verified", "text": `\Im f`}}
+	node := map[string]any{"tex": map[string]any{"status": "verified", "text": `\Im f`}}
 	math := speechMath + `<mi>Im</mi><mi>f</mi></math>`
 	got := ProjectFormula(ParsePaper(math), node, mathintent.Macros{}, mathintent.Speech{"Im": "image"})
 	want := "<mrow intent='image($a1)'><mi>Im</mi><mi arg='a1'>f</mi></mrow>"
@@ -28,7 +27,7 @@ func TestSpeechHint(t *testing.T) {
 // TestSpeechHintWrappedOperator: the collector writes \mathrm{Im} as an mrow of one mi, so the
 // operator the hint wraps is that row, and its argument is the next sibling of the row.
 func TestSpeechHintWrappedOperator(t *testing.T) {
-	node := rec.Map{"tex": rec.Map{"status": "verified", "text": `\mathrm{Im} f`}}
+	node := map[string]any{"tex": map[string]any{"status": "verified", "text": `\mathrm{Im} f`}}
 	math := speechMath + `<mrow><mi>Im</mi></mrow><mspace width='0.167em'/><mi>f</mi></math>`
 	got := ProjectFormula(ParsePaper(math), node, mathintent.Macros{}, mathintent.Speech{"Im": "image"})
 	want := "<mrow intent='image($a1)'><mrow><mi>Im</mi></mrow><mspace width='0.167em'/><mi arg='a1'>f</mi></mrow>"
@@ -40,8 +39,8 @@ func TestSpeechHintWrappedOperator(t *testing.T) {
 // TestSpeechHintFromDocument: MacrosOf carries the document's hints into every ProjectFormula call,
 // as the conversion does (document.json math_speech).
 func TestSpeechHintFromDocument(t *testing.T) {
-	node := rec.Map{"tex": rec.Map{"status": "verified", "text": `\Im f`}}
-	macros := mathintent.MacrosOf(rec.Map{"math_speech": rec.Map{"Im": "image"}})
+	node := map[string]any{"tex": map[string]any{"status": "verified", "text": `\Im f`}}
+	macros := mathintent.MacrosOf(map[string]any{"math_speech": map[string]any{"Im": "image"}})
 	got := ProjectFormula(ParsePaper(speechMath+`<mi>Im</mi><mi>f</mi></math>`), node, macros)
 	if !strings.Contains(got, "intent='image($a1)'") {
 		t.Fatalf("document hint: %s", got)
@@ -51,7 +50,7 @@ func TestSpeechHintFromDocument(t *testing.T) {
 // TestSpeechHintMathCAT: MathCAT reads the hinted formula "image of f", not "imaginary".
 func TestSpeechHintMathCAT(t *testing.T) {
 	mathcat := "../../../tools/mathcat"
-	node := rec.Map{"tex": rec.Map{"status": "verified", "text": `\Im f`}}
+	node := map[string]any{"tex": map[string]any{"status": "verified", "text": `\Im f`}}
 	math := speechMath + `<mi>Im</mi><mi>f</mi></math>`
 	projected := ProjectFormula(ParsePaper(math), node, mathintent.Macros{}, mathintent.Speech{"Im": "image"})
 	input, err := json.Marshal([]string{projected})
@@ -75,7 +74,7 @@ func TestSpeechHintMathCAT(t *testing.T) {
 
 // TestSpeechHintNeedsArgument: a hinted operator with nothing to apply to keeps its plain reading.
 func TestSpeechHintNeedsArgument(t *testing.T) {
-	node := rec.Map{"tex": rec.Map{"status": "verified", "text": `\Im`}}
+	node := map[string]any{"tex": map[string]any{"status": "verified", "text": `\Im`}}
 	math := speechMath + `<mi>Im</mi></math>`
 	got := ProjectFormula(ParsePaper(math), node, mathintent.Macros{}, mathintent.Speech{"Im": "image"})
 	if strings.Contains(got, "image(") {
@@ -86,7 +85,7 @@ func TestSpeechHintNeedsArgument(t *testing.T) {
 // TestSpeechHintWords: a spoken name of several words joins with hyphens, and words that cannot
 // name an intent concept set none.
 func TestSpeechHintWords(t *testing.T) {
-	node := rec.Map{"tex": rec.Map{"status": "verified", "text": `\Im f`}}
+	node := map[string]any{"tex": map[string]any{"status": "verified", "text": `\Im f`}}
 	math := speechMath + `<mi>Im</mi><mi>f</mi></math>`
 	got := ProjectFormula(ParsePaper(math), node, mathintent.Macros{}, mathintent.Speech{"Im": "image  set"})
 	if !strings.Contains(got, "intent='image-set($a1)'") {

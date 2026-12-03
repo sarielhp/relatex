@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A mathtools paired delimiter (\DeclarePairedDelimiter, ...X, ...XPP; decision 114) is a robust
@@ -29,16 +28,16 @@ var (
 
 // pairedMacro reads a paired delimiter's starred meaning into the kept macro of its plain form;
 // ok is false for anything else.
-func pairedMacro(name, inner string, meanings *omap.Map[string, any]) (Macro, bool) {
+func pairedMacro(name, inner string, meanings *omap.Map[string, MacroRecord]) (Macro, bool) {
 	choice := pairedChoice.FindStringSubmatch(inner)
 	if choice == nil || choice[1] != name {
 		return Macro{}, false
 	}
-	value, found := meanings.Get(name + "* ")
-	star, isText := value.(string)
-	if !found || !isText {
+	row, found := meanings.Get(name + "* ")
+	if !found || !row.HasMeaning {
 		return Macro{}, false
 	}
+	star := row.Meaning
 	match := pairedStar.FindStringSubmatch(star)
 	// The X forms open a group the plain form closes; the simple form has neither.
 	grouped := strings.Contains(star, `->\begingroup `)
@@ -50,7 +49,7 @@ func pairedMacro(name, inner string, meanings *omap.Map[string, any]) (Macro, bo
 		return Macro{}, false
 	}
 	body := strings.TrimSpace(match[2]) + side(`\mathopen`, open) + match[5] + side(`\mathclose`, closing) + strings.TrimSpace(match[7])
-	body = rec.Strip(body)
+	body = stripText(body)
 	if forbidden(body) || !balanced(body) {
 		return Macro{}, false
 	}
@@ -65,11 +64,6 @@ type Paired struct {
 	Before, Open, Close, After, Inner string
 }
 
-// Map is the declaration as document.json keeps it (math_macros' paired).
-func (p Paired) Map() rec.Map {
-	return rec.Map{"before": p.Before, "open": p.Open, "close": p.Close, "after": p.After, "inner": p.Inner}
-}
-
 // declaration is the mathtools command that defines the macro again: the simple form where it is
 // one (one parameter, nothing before or after), else the XPP form with the same parts.
 func (p Paired) declaration(name string, parameters int64) string {
@@ -80,10 +74,8 @@ func (p Paired) declaration(name string, parameters int64) string {
 		p.After, p.Inner)
 }
 
-// PairedBlock is the verification's declarations of the kept paired delimiters, after the
-// definitions of authortex.Block: each macro is made undefined, then declared with mathtools as
-// the paper did, so \abs*{x} and \abs[\big]{x} typeset as in the paper.
-func PairedBlock(kept rec.Map) string {
+// PairedBlock redeclares kept paired delimiters with mathtools in macro-name order.
+func PairedBlock(kept map[string]Macro) string {
 	names := make([]string, 0, len(kept))
 	for name := range kept {
 		names = append(names, name)
@@ -91,14 +83,11 @@ func PairedBlock(kept rec.Map) string {
 	sort.Strings(names)
 	lines := []string{}
 	for _, name := range names {
-		macro := rec.AsMap(kept[name])
-		paired, ok := macro["paired"].(rec.Map)
-		if !ok {
+		macro := kept[name]
+		if macro.Paired.Open == "" {
 			continue
 		}
-		form := Paired{Before: rec.FetchString(paired, "before"), Open: rec.FetchString(paired, "open"),
-			Close: rec.FetchString(paired, "close"), After: rec.FetchString(paired, "after"), Inner: rec.FetchString(paired, "inner")}
-		lines = append(lines, `\let\`+name+`\relax`+form.declaration(name, rec.FetchInt(macro, "parameters")))
+		lines = append(lines, `\let\`+name+`\relax`+macro.Paired.declaration(name, macro.Parameters))
 	}
 	if len(lines) == 0 {
 		return ""

@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 func TestChapterSpansCutAtTheChapters(t *testing.T) {
@@ -33,10 +33,10 @@ func TestBudgetSpansKeepEachPartWithinTheBudget(t *testing.T) {
 }
 
 // bookLayout is codecLayout with count numbered pages.
-func bookLayout(t *testing.T, count int) rec.Map {
+func bookLayout(t *testing.T, count int) map[string]any {
 	t.Helper()
 	layout := codecLayout(t)
-	template := rec.AsMap(rec.FetchList(layout, "pages")[0])
+	template := asMap(fetchList(layout, "pages")[0])
 	pages := make([]any, count)
 	for index := range pages {
 		page := maps.Clone(template)
@@ -49,25 +49,25 @@ func bookLayout(t *testing.T, count int) rec.Map {
 }
 
 // throughJSON is a value as a reader decodes it.
-func throughJSON(t *testing.T, value any) rec.Map {
+func throughJSON(t *testing.T, value any) map[string]any {
 	t.Helper()
 	decoded, err := canonjson.Decode(bytes.NewReader(canonical(t, value)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rec.AsMap(decoded)
+	return asMap(decoded)
 }
 
 // storedBook writes a seven-page book with chapters on pages 3 and 6, the part budget small
 // enough that the first chapter (pages 3 to 5) takes two parts.
-func storedBook(t *testing.T, directory string) (rec.Map, rec.Map) {
+func storedBook(t *testing.T, directory string) (map[string]any, map[string]any) {
 	t.Helper()
 	layout := bookLayout(t, 7)
-	page := rec.AsMap(rec.FetchList(mapLayoutPages(rec.Map{"pages": rec.FetchList(layout, "pages")[:1]}, compactGlyph).(rec.Map), "pages")[0])
+	page := codePageGlyphs(pageFromRecord(asMap(fetchList(layout, "pages")[0])), compactGlyph)
 	previous := partBudget
 	partBudget = 2 * len(canonical(t, page))
 	defer func() { partBudget = previous }()
-	return layout, rec.AsMap(storeLayout(layout, directory, []int64{3, 6}))
+	return layout, storeLayout(layoutFromRecord(layout), directory, []int64{3, 6}).record()
 }
 
 func TestStoredLayoutIsReadBackPartByPart(t *testing.T) {
@@ -77,15 +77,15 @@ func TestStoredLayoutIsReadBackPartByPart(t *testing.T) {
 		t.Fatalf("reference %v", reference)
 	}
 	files := []string{}
-	for _, part := range rec.FetchList(reference, "parts") {
-		files = append(files, rec.FetchString(rec.AsMap(part), "file"))
+	for _, part := range fetchList(reference, "parts") {
+		files = append(files, fetchString(asMap(part), "file"))
 	}
 	want := []string{"layout/pages-0001-0002.json.gz", "layout/pages-0003-0004.json.gz", "layout/pages-0005-0005.json.gz",
 		"layout/pages-0006-0007.json.gz"}
 	if !slices.Equal(files, want) {
 		t.Fatalf("parts %v, want %v", files, want)
 	}
-	read := rec.AsMap(attachLayout(throughJSON(t, reference), directory))
+	read := AttachLayout(throughJSON(t, reference), directory)
 	if !Stored(read) || LayoutPageCount(read) != 7 {
 		t.Fatalf("read %v", read)
 	}
@@ -105,13 +105,13 @@ func TestStoredLayoutIsReadBackPartByPart(t *testing.T) {
 func TestStoredLayoutPartsAreCopiedBesideAnotherBundle(t *testing.T) {
 	first, second := t.TempDir(), t.TempDir()
 	_, reference := storedBook(t, first)
-	read := rec.AsMap(attachLayout(throughJSON(t, reference), first))
-	copied := storeLayout(read, second, nil)
+	read := AttachLayout(throughJSON(t, reference), first)
+	copied := storeLayout(layoutFromRecord(read), second, nil).record()
 	if !bytes.Equal(canonical(t, copied), canonical(t, reference)) {
 		t.Fatalf("copied reference differs:\n%s\n%s", canonical(t, copied), canonical(t, reference))
 	}
-	for _, part := range rec.FetchList(reference, "parts") {
-		name := filepath.FromSlash(rec.FetchString(rec.AsMap(part), "file"))
+	for _, part := range fetchList(reference, "parts") {
+		name := filepath.FromSlash(fetchString(asMap(part), "file"))
 		original, _ := os.ReadFile(filepath.Join(first, name))
 		if copied, err := os.ReadFile(filepath.Join(second, name)); err != nil || !bytes.Equal(copied, original) {
 			t.Fatalf("part %s not copied: %v", name, err)
@@ -122,8 +122,8 @@ func TestStoredLayoutPartsAreCopiedBesideAnotherBundle(t *testing.T) {
 func TestAChangedPartIsRefused(t *testing.T) {
 	directory := t.TempDir()
 	_, reference := storedBook(t, directory)
-	part := rec.AsMap(rec.FetchList(reference, "parts")[1])
-	path := filepath.Join(directory, filepath.FromSlash(rec.FetchString(part, "file")))
+	part := asMap(fetchList(reference, "parts")[1])
+	path := filepath.Join(directory, filepath.FromSlash(fetchString(part, "file")))
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestAChangedPartIsRefused(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	read := rec.AsMap(attachLayout(throughJSON(t, reference), directory))
+	read := AttachLayout(throughJSON(t, reference), directory)
 	failure := catchFailure(func() { EachLayoutPages(read, func(int, []any) {}) })
 	if failure == nil || !strings.HasPrefix(failure.Message, "Layout part hash differs") {
 		t.Fatalf("got %v", failure)
@@ -141,26 +141,26 @@ func TestAChangedPartIsRefused(t *testing.T) {
 
 func TestPartsMustCoverThePagesInOrder(t *testing.T) {
 	_, reference := storedBook(t, t.TempDir())
-	cases := map[string]func(rec.Map){
-		"gap":       func(r rec.Map) { r["parts"] = slices.Delete(rec.FetchList(r, "parts"), 1, 2) },
-		"count":     func(r rec.Map) { r["page_count"] = int64(8) },
-		"escape":    func(r rec.Map) { rec.AsMap(rec.FetchList(r, "parts")[0])["file"] = "../pages-0001-0002.json.gz" },
-		"directory": func(r rec.Map) { r[directoryKey] = "/tmp" },
+	cases := map[string]func(map[string]any){
+		"gap":       func(r map[string]any) { r["parts"] = slices.Delete(fetchList(r, "parts"), 1, 2) },
+		"count":     func(r map[string]any) { r["page_count"] = int64(8) },
+		"escape":    func(r map[string]any) { asMap(fetchList(r, "parts")[0])["file"] = "../pages-0001-0002.json.gz" },
+		"directory": func(r map[string]any) { r[directoryKey] = "/tmp" },
 	}
 	for name, change := range cases {
 		changed := throughJSON(t, reference)
 		change(changed)
-		if failure := catchFailure(func() { attachLayout(changed, "/nonexistent") }); failure == nil {
+		if failure := catchFailure(func() { AttachLayout(changed, "/nonexistent") }); failure == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
 }
 
 // catchFailure runs run and returns its Failure, nil when it returns; other panics go on.
-func catchFailure(run func()) (caught *rec.Failure) {
+func catchFailure(run func()) (caught *stagefail.Failure) {
 	defer func() {
 		if value := recover(); value != nil {
-			failure, ok := value.(rec.Failure)
+			failure, ok := value.(stagefail.Failure)
 			if !ok {
 				panic(value)
 			}

@@ -6,8 +6,6 @@ import (
 	"encoding/binary"
 	"hash/crc32"
 	"os"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // entry is one file of the ZIP container.
@@ -53,7 +51,7 @@ func writeArchive(path string, entries []entry) {
 	count := uint16(len(all))
 	archive.Write(le(uint32(0x06054b50), uint16(0), uint16(0), count, count, uint32(directory.Len()), uint32(start), uint16(0)))
 	if err := os.WriteFile(path, archive.Bytes(), 0o644); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }
 
@@ -61,7 +59,7 @@ func writeArchive(path string, entries []entry) {
 // (UTF-8 names), method, time, date, CRC-32, sizes, name length and an empty extra field.
 func entryHeader(file entry, method uint16, data []byte) []byte {
 	if len(file.data) > 0xFFFFFFFE || len(data) > 0xFFFFFFFE {
-		rec.Fail("EPUB entry too large for ZIP: %s", file.name)
+		fail("EPUB entry too large for ZIP: %s", file.name)
 	}
 	return le(uint16(0x800), method, uint16(dosTime), uint16(dosDate), crc32.ChecksumIEEE(file.data),
 		uint32(len(data)), uint32(len(file.data)), uint16(len(file.name)), uint16(0))
@@ -72,7 +70,7 @@ func le(values ...any) []byte {
 	var buffer bytes.Buffer
 	for _, value := range values {
 		if err := binary.Write(&buffer, binary.LittleEndian, value); err != nil {
-			rec.Fail("%v", err)
+			fail("%v", err)
 		}
 	}
 	return buffer.Bytes()
@@ -82,13 +80,13 @@ func deflate(data []byte) []byte {
 	var buffer bytes.Buffer
 	writer, err := flate.NewWriter(&buffer, flate.BestCompression)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if _, err := writer.Write(data); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if err := writer.Close(); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return buffer.Bytes()
 }

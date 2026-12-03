@@ -1,23 +1,17 @@
 package reading
 
-import (
-	"testing"
+import "testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablemodel"
-)
-
-func rowEvidence(indent int64) (*Evidence, rec.Map, rec.Map, rec.Map) {
-	e := &Evidence{scopes: newScopes(nil), origins: map[uintptr]rec.Map{}, rowIndents: map[ruleKey]int64{},
-		lastBlocks: map[partition]rec.Map{}, lastKeys: map[partition]blockKey{}}
+func rowEvidence(indent int64) (*Evidence, *FlowCandidate, *Block, *FlowItem) {
+	e := testEvidence(nil, nil)
 	e.activeTable, e.activeCell = int64(1), int64(5)
-	owner := rec.Map{"owner": int64(7), "entity": int64(0), "role": "paragraph"}
-	text := rec.Map{"type": "text", "text": "violate"}
-	e.origins[rec.Identity(text)] = e.tableOrigin()
-	block := rec.Map{"id": "b1", "type": "paragraph", "content": []any{text}}
+	owner := &FlowCandidate{Owner: int64(7), Entity: int64(0), Role: "paragraph"}
+	text := &Span{Type: "text", Text: "violate", HasText: true}
+	e.origins[text] = e.tableOrigin()
+	block := &Block{ID: "b1", Type: "paragraph", Content: []*Span{text}}
 	e.lastBlocks[partition{}] = block
 	e.rowIndents[ruleKey{int64(7), int64(3)}] = indent
-	return e, owner, block, rec.Map{"type": "text", "table": int64(1), "table_cell": int64(5)}
+	return e, owner, block, &FlowItem{Type: "text", Table: int64(1), TableCell: int64(5)}
 }
 
 // A row of a box outside every table (an \fbox around a minipage of tabbing, walk Figure 9.1) ends
@@ -25,9 +19,9 @@ func rowEvidence(indent int64) (*Evidence, rec.Map, rec.Map, rec.Map) {
 func TestRowOfABoxOutsideATableBreaksTheLine(t *testing.T) {
 	e, owner, block, _ := rowEvidence(1966080)
 	e.activeTable, e.activeCell = nil, nil
-	e.origins = map[uintptr]rec.Map{}
+	e.origins = map[*Span]*SpanOrigin{}
 	e.breakRow(owner, 3)
-	if got := len(rec.FetchList(block, "content")); got != 2 {
+	if got := len(block.Content); got != 2 {
 		t.Errorf("a row outside a table: block has %d spans, want 2", got)
 	}
 }
@@ -37,49 +31,52 @@ func TestRowOfABoxOutsideATableBreaksTheLine(t *testing.T) {
 func TestRowOfABoxInATableCellBreaksTheLine(t *testing.T) {
 	e, owner, block, _ := rowEvidence(1966080)
 	e.breakRow(owner, 3)
-	content := rec.FetchList(block, "content")
-	if len(content) != 2 {
-		t.Fatalf("a break joins the block, got %v", content)
+	if len(block.Content) != 2 {
+		t.Fatalf("a break joins the block, got %v", block.Content)
 	}
-	brk := rec.AsMap(content[1])
-	if brk["line_break"] != true || brk["text"] != " " {
-		t.Errorf("the break is one space marked line_break, got %v", brk)
+	brk := block.Content[1]
+	if !brk.LineBreak || brk.Text != " " {
+		t.Errorf("the break is one space marked line_break, got %+v", brk)
 	}
-	if got := e.origins[rec.Identity(brk)][tablemodel.LineIndentKey]; got != int64(1966080) {
-		t.Errorf("indent = %v, want 1966080", got)
+	origin := e.origins[brk]
+	if origin == nil || !origin.HasLineIndent || origin.LineIndentSP != 1966080 {
+		t.Errorf("indent = %+v, want 1966080", origin)
 	}
-	if !rec.Equal(e.origins[rec.Identity(brk)]["cell"], int64(5)) {
-		t.Errorf("the break belongs to the item's cell, got %v", e.origins[rec.Identity(brk)])
+	if !origin.HasCell || !equalValues(origin.Cell, int64(5)) {
+		t.Errorf("the break belongs to the item's cell, got %+v", origin)
 	}
 }
 
 // No row opens at the slot, the item sits in no table, a formula is open, the last line is a break
 // already or belongs to another cell: no break.
 func TestNoRowBreakWithoutARowInTheCell(t *testing.T) {
-	cases := map[string]func(*Evidence, rec.Map, rec.Map) (int64, rec.Map){
-		"slot opens no row": func(*Evidence, rec.Map, rec.Map) (int64, rec.Map) { return 4, nil },
-		"table line, item outside": func(e *Evidence, _, _ rec.Map) (int64, rec.Map) {
+	cases := map[string]func(*Evidence, *FlowCandidate, *FlowItem) (int64, *FlowItem){
+		"slot opens no row": func(*Evidence, *FlowCandidate, *FlowItem) (int64, *FlowItem) { return 4, nil },
+		"table line, item outside": func(e *Evidence, _ *FlowCandidate, _ *FlowItem) (int64, *FlowItem) {
 			e.activeTable, e.activeCell = nil, nil
 			return 3, nil
 		},
-		"formula open": func(e *Evidence, _, _ rec.Map) (int64, rec.Map) {
+		"formula open": func(e *Evidence, _ *FlowCandidate, _ *FlowItem) (int64, *FlowItem) {
 			e.pending = &pendingMath{}
 			return 3, nil
 		},
-		"another cell": func(e *Evidence, _, _ rec.Map) (int64, rec.Map) { e.activeCell = int64(6); return 3, nil },
+		"another cell": func(e *Evidence, _ *FlowCandidate, _ *FlowItem) (int64, *FlowItem) {
+			e.activeCell = int64(6)
+			return 3, nil
+		},
 	}
 	for name, setup := range cases {
 		e, owner, block, item := rowEvidence(0)
 		slot, _ := setup(e, owner, item)
 		e.breakRow(owner, slot)
-		if got := len(rec.FetchList(block, "content")); got != 1 {
+		if got := len(block.Content); got != 1 {
 			t.Errorf("%s: block has %d spans, want 1", name, got)
 		}
 	}
 	e, owner, block, _ := rowEvidence(0)
 	e.breakRow(owner, 3)
 	e.breakRow(owner, 3)
-	if got := len(rec.FetchList(block, "content")); got != 2 {
+	if got := len(block.Content); got != 2 {
 		t.Errorf("a break after a break: block has %d spans, want 2", got)
 	}
 }

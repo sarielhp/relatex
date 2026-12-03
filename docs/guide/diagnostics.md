@@ -15,16 +15,17 @@ where it happened.
 | `whatever` | Not visible, or informational; hidden by default. |
 
 A conversion that fails outright (TeX error, missing main file) is not a diagnostic: reLaTeX stops
-with `relatex: error: ...` and exit status 1 ([Troubleshooting](troubleshooting.md)).
+with `Conversion failed:` in human mode or `relatex: error:` with `--report`, and exit status 1 ([Troubleshooting](troubleshooting.md)).
 
 ## Reading the report
 
-Diagnostics of level `warning` and above print on stderr, most severe first, identical ones once
-with a count:
+The default terminal summary shows up to ten `fatal` or `error` diagnostics on stderr and counts
+errors and warnings. With `--report`, diagnostics at `warning` and above print on stderr, most
+severe first. Identical lines are grouped with a count:
 
 ```text
 page 3 · label sec:x: alert[label.unresolved_owner]: ...
-paper: warning[language.undeclared]: the source declares no language with a known tag (babel, polyglossia or a class option); the export is marked as English (en)
+paper: warning[language.undeclared]: the source declares no language with a known tag (babel, polyglossia or a class option), and the text is not certainly in one; the export is marked as English (en)
 page 1: warning[figure.source_unsupported]: a picture the converter cannot read is not reproduced (...) (×2)
 ```
 
@@ -33,10 +34,10 @@ On a colour terminal only the level word is coloured; set `NO_COLOR` to turn col
 
 The JSON run report on stdout repeats the counts per level (`"diagnostics"`) and these lines
 (`"diagnostic_lines"`). The complete list, including `whatever` entries, is in the attempt
-directory (printed as `Conversion attempt:`), in `layers/03-reconcile/diagnostics.json`.
+directory named by the report path, in `layers/03-reconcile/diagnostics.json`.
 
-The exit status is 3 whenever the run has diagnostics or unverified parts; that is the normal
-result of a successful conversion. `rlx` exits 0 instead.
+The default human output returns 0 when the products were written. With `--report`, a full
+conversion normally returns 3 for unverified parts, even with no warnings.
 
 ## What to do about the common ones
 
@@ -62,7 +63,7 @@ message, and set it with a font or package that gives it a Unicode mapping.
 source; it is a converter limitation.
 
 **`figure.rendered_from_pdf`** (warning). A TikZ or other drawing without an image file is shown as
-a crop of the PDF: correct to look at, but its labels are not text.
+a crop of the PDF. Labels are selectable where `figure.picture_text` reports verified SVG text.
 
 **`color.low_contrast`** (warning). A text colour of yours is too light to read on the page, or on the coloured box it is set on; the
 light theme shows it slightly darker. See [Accessibility](accessibility.md#7-what-relatex-does-without-you).
@@ -80,17 +81,17 @@ gaps. Read `accessibility.json` in the product ([Accessibility](accessibility.md
 accepted yet. Run `relatex alt review`, then `relatex alt accept`
 ([Figure descriptions](figure-descriptions.md)).
 
-## All codes
+## Code reference
 
-Generated from `profiles/diagnostics.json` (77 codes), grouped by subject, most severe first in
-each group.
+The codes below are grouped by subject, most severe first in each group. The full registry is
+`profiles/diagnostics.json`.
 
 ### `accessibility`
 
 | Code | Level | Meaning |
 |---|---|---|
 | `accessibility.unmeasured` | whatever | axe-core could not finish on the page (an exception, or longer than its time limit); the export carries no accessibility measurement. |
-| `accessibility.violations` | whatever | axe-core found WCAG 2.x A/AA violations in the light or dark theme, or a structural check (alternatives, table headers, heading levels, language, images of text) has gaps; the export is not yet accessible. Phase 0 measures only: the level rises to alert once phase 1 is done. |
+| `accessibility.violations` | whatever | axe-core found WCAG 2.x A/AA violations in the light or dark theme, or a structural check (alternatives, table headers, heading levels, language, images of text) has gaps; the report lists the gaps. |
 
 ### `alt`
 
@@ -132,7 +133,7 @@ each group.
 
 | Code | Level | Meaning |
 |---|---|---|
-| `figure.rendered_from_pdf` | warning | A figure without an inspectable source (such as a TikZ picture) is a crop of the PDF: drawn as in the paper, but its labels are not text in the reading copy. |
+| `figure.rendered_from_pdf` | warning | A figure without an inspectable source (such as a TikZ picture) is a crop of the PDF. Labels are text where `figure.picture_text` reports verified SVG text. |
 | `figure.source_unsupported` | warning | A picture whose source the converter cannot bind (a class's own image outside the paper, an unsupported format) is not reproduced. |
 
 ### `float`
@@ -152,8 +153,9 @@ each group.
 
 | Code | Level | Meaning |
 |---|---|---|
-| `frontmatter.unsupported` | alert | Title, authors and abstract were not typed; they remain in the body as ordinary text. |
-| `frontmatter.abstract_missing` | warning | The source declares an abstract that reads as empty; title and authors are typed without it, and the body keeps whatever is printed. |
+| `frontmatter.unsupported` | alert | Title, authors and abstract were not typed (no class profile of `tex/relatex-roles.json` matches, or the role marks cannot give a value); they remain in the body as ordinary text. A value left out names its printed text ("printed text «…»"). |
+| `frontmatter.abstract_missing` | warning | The abstract TeX printed holds a formula no block binds; title and authors are typed without it, the message names the abstract's printed beginning, and the body keeps whatever is printed. |
+| `frontmatter.email_unbound` | warning | An e-mail printed in the front matter is typed for no author: no mark, name or order on the page says whose it is. |
 | `frontmatter.decoration_unowned` | warning | Header or footer glyphs without a reading owner (a URL in a running foot) are not kept as page decorations. |
 
 ### `graphic`
@@ -180,6 +182,7 @@ each group.
 | `label.unresolved_owner` | alert | The numbered element a label names was not found; references to it print as unlinked text. |
 | `label.multiply_defined` | warning | A label name is defined more than once; as in LaTeX, references use the last definition. |
 | `label.unowned_unreferenced` | whatever | A label without a numbered owner (often a class's page label) that nothing references; nothing visible is lost. |
+| `label.unowned_marker` | warning | A label TeX set on no element (a class's affiliation mark, a counter stepped by a paper's own macro) whose uses print its number; the export has no target for it and names its printed text. |
 
 ### `language`
 
@@ -240,9 +243,9 @@ each group.
 | `pdfua.font_unidentified` | alert | An included figure's font subset has no character map (no cmap, post names or ToUnicode), and reLaTeX could not identify some of its glyphs from the original font installed on the machine: they read as U+FFFD in the tagged PDF. The message names the font; installing it lets reLaTeX identify the glyphs. |
 | `pdfua.font_cmap_added` | warning | An included figure embedded a non-symbolic TrueType font whose program has only the Unicode platform's cmap subtable, which PDF/UA-2 (8.4.5.7) does not accept; the tagged PDF's copy names that same subtable as Microsoft Unicode (3,1) as well (glyphs, widths and outlines unchanged, the figure file untouched). The message names the figure and the font so the author can re-export. |
 | `pdfua.font_unwrapped` | warning | An included figure embedded a font as a whole TrueType collection, which PDF does not allow; the tagged PDF embeds the one face the font names instead (glyphs and their data unchanged, the figure file untouched). The message names the figure and the font so the author can re-export. |
-| `pdfua.undescribed` | warning | Graphics of the tagged PDF have no description in relatex/alt.toml; they are tagged with their file name as alternative text, which does not meet WCAG 1.1.1. |
+| `pdfua.undescribed` | warning | One or more graphics lack a usable text alternative. The tagger uses the file name as a placeholder. Supply a meaningful description in the source or the sidecar. |
 | `pdfua.unfaithful` | warning | Route 2's own checks fail for the tagged PDF: a page could not be bound to the layout and is all artifact, the structure does not read back as the document, or a page does not look as the ordinary PDF's; it is not called conforming. |
-| `pdfua.claimed` | alert | The tagged PDF does not conform, but reLaTeX could not take the PDF/UA-2 identification out of its metadata: the file states a conformance it did not earn; trust pdf-ua/export.json, not the file. |
+| `pdfua.claimed` | alert | The tagged PDF still has unearned PDF/UA-2 identification because reLaTeX could not remove it. This can happen when the PDF passes validation but lacks the web claim. Read `pdf-ua/export.json` for the verdict. |
 | `pdfua.unverified` | whatever | The tagged PDF was not validated: veraPDF is not installed (tools.verapdf in the global configuration, RELATEX_VERAPDF, or verapdf on PATH) or gave no report. |
 
 ### `proof`
@@ -279,9 +282,9 @@ each group.
 
 | Code | Level | Meaning |
 |---|---|---|
-| `split.unfaithful` | error | The chapter files cut from the verified page differ from it; they are left out and the book is published as one page. |
+| `split.unfaithful` | error | The chapter files cut from the whole page differ from it; they are left out and the book is published as one page. |
 | `split.whole` | warning | The book could not be cut into chapter files (a reference that cannot cross files, an element to continue without an id); it is published as one page. |
-| `split.chapters` | whatever | The book is published as a contents page and one file per chapter, cut from the verified page and checked faithful to it ([why](../design-faq.md#books)); the whole page stays in html/. |
+| `split.chapters` | whatever | The book is published as a contents page and one file per chapter, cut from the whole page and checked faithful to it ([why](../design-faq.md#books)); the whole page stays in html/. |
 
 ### `structure`
 
@@ -296,6 +299,7 @@ each group.
 | Code | Level | Meaning |
 |---|---|---|
 | `table.unmodeled` | alert | A table's layout could not be modeled; its cells are read as plain text without the grid. |
+| `table.tabularray_formula` | alert | A tabularray table (tblr) reads as one formula of positioned text, without its cells, spans and rules: the collector records no cells for tabularray. |
 | `table.inside_formula` | warning | A table set inside a formula (a tabular in an equation) is read as part of the formula, not as a modeled table. |
 | `table.paint_unverified` | warning | A table's painted rules and text could not be bound to the PDF; it renders from its cell grid, so spacing may differ. |
 | `table.span_flattened` | warning | A table cell spanning the rows above it (\multirow{-n}) prints in its own row instead. |

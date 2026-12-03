@@ -8,9 +8,6 @@ import (
 )
 
 func TestResumedKeysDropAcceptanceAndKeepSplit(t *testing.T) {
-	if Root == "" {
-		Root, _ = filepath.Abs("../../..")
-	}
 	for _, stale := range []string{"verification_profile", "authored_proof", "frozen_pdf"} {
 		if slices.Contains(resumedKeys, stale) {
 			t.Fatalf("resumedKeys still contains %q", stale)
@@ -32,7 +29,7 @@ func TestResumedKeysDropAcceptanceAndKeepSplit(t *testing.T) {
 			t.Fatalf("resumedSettings copied stale key %q", stale)
 		}
 	}
-	if got := conversionOptions(options, t.TempDir(), t.TempDir(), t.TempDir(), nil); got.Split != "none" {
+	if got := conversionOptions(repositoryRoot(t), options, t.TempDir(), t.TempDir(), t.TempDir(), nil); got.Split != "none" {
 		t.Fatalf("Split = %q, want none", got.Split)
 	}
 }

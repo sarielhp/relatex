@@ -12,7 +12,8 @@ import (
 
 	"github.com/sarielhp/relatex/internal/bibclean"
 	"github.com/sarielhp/relatex/internal/bibstyle"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/fold"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/typstvendor"
 )
 
@@ -43,6 +44,30 @@ const (
 // maxReported bounds the differing entries a report lists.
 const maxReported = 20
 
+// BibReport records whether the export shipped a styled bibliography or kept literal entries.
+type BibReport struct {
+	Status    string
+	Processor string
+	Names     []string
+	Path      string
+	Style     *BibStyleRecord
+	Databases []BibDatabaseRecord
+	Entries   int64
+	Differing []BibDiff
+	Reason    string
+}
+
+// BibStyleRecord describes the Typst bibliography style selected for the export.
+type BibStyleRecord struct {
+	Name, Path, SHA256, Origin string
+}
+
+// BibDatabaseRecord describes one .bib database file used for the export.
+type BibDatabaseRecord struct {
+	Path   string
+	SHA256 *string
+}
+
 // Bibliography is what a styled bibliography is made from; nil (a bundle export) writes literal
 // entries and records nothing.
 type Bibliography struct {
@@ -63,6 +88,8 @@ type Bibliography struct {
 	Root string
 	// Sources is the sources' root: a file inside it is recorded by its path there, not where the run put it.
 	Sources string
+	// Document holds text macros defined by local TeX files in the build recorder.
+	Document bibclean.DocumentMacros
 }
 
 // styledBibliography is a bibliography written by Pergamon: the block that prints it, every entry
@@ -81,7 +108,7 @@ type bibEntry struct {
 	key      string
 	bibKey   string
 	block    string
-	node     rec.Map
+	node     *paperdoc.Node
 	cited    bool
 	numbered bool
 	element  bool
@@ -92,26 +119,32 @@ func (e *exporter) styleBibliography(b *Bibliography) {
 	if b == nil {
 		return
 	}
-	e.bibReport = rec.Map{"status": statusLiteral, "processor": b.Processor, "names": stringsToAny(b.Names),
-		"path": b.Path, "style": b.styleRecord(), "databases": b.databaseRecords()}
+	e.bibReport = &BibReport{
+		Status:    statusLiteral,
+		Processor: b.Processor,
+		Names:     slices.Clone(b.Names),
+		Path:      b.Path,
+		Style:     b.styleRecord(),
+		Databases: b.databaseRecords(),
+	}
 	entries, reason := e.bibliographyEntries()
 	if reason == "" {
 		reason = b.unusable()
 	}
 	if reason == "" {
-		var differing []any
+		var differing []BibDiff
 		reason, differing = e.attemptStyled(b, entries)
 		if len(differing) > 0 {
-			e.bibReport["differing"] = differing
+			e.bibReport.Differing = differing
 		}
 	}
-	e.bibReport["entries"] = int64(len(maps(dig(e.document, "citations", "entries"))))
+	e.bibReport.Entries = int64(len(e.citations.entries))
 	if reason != "" {
-		e.bibReport["reason"] = reason
+		e.bibReport.Reason = reason
 		removeStyledFiles(e.directory)
 		return
 	}
-	e.bibReport["status"] = statusStyled
+	e.bibReport.Status = statusStyled
 	e.styledBib = newStyled(entries)
 }
 
@@ -158,23 +191,21 @@ func newStyled(entries []bibEntry) *styledBibliography {
 // bibliography: one key per item, unique keys, the items one run of siblings, all with a printed label
 // or none.
 func (e *exporter) bibliographyEntries() ([]bibEntry, string) {
-	listed := maps(dig(e.document, "citations", "entries"))
 	entries := []bibEntry{}
 	seen := map[string]bool{}
-	for _, entry := range listed {
-		blocks := rec.FetchList(entry, "blocks")
-		if len(blocks) == 0 || blocks[0] == nil {
+	for _, entry := range e.citations.entries {
+		if entry.firstBlock == "" {
 			continue
 		}
-		block := toS(blocks[0])
-		key := toS(rec.Fetch(entry, "key"))
+		block := entry.firstBlock
+		key := entry.key
 		if len(e.bibliography[block]) != 1 || seen[strings.ToLower(key)] || key == "" {
 			return nil, "an item holds several keys, or a key names several items"
 		}
 		seen[strings.ToLower(key)] = true
 		node := e.node(block)
 		entries = append(entries, bibEntry{key: key, block: block, node: node, cited: e.cited(entry),
-			numbered: bracketLabel.MatchString(marked(node)), element: printedLabel(node, toS(rec.Fetch(entry, "number"))) >= 0})
+			numbered: bracketLabel.MatchString(marked(node)), element: printedLabel(node, entry.number) >= 0})
 	}
 	if len(entries) == 0 {
 		return nil, "the paper printed no bibliography entry"
@@ -196,7 +227,7 @@ func (e *exporter) oneRun(entries []bibEntry) bool {
 	if !ok {
 		return false
 	}
-	siblings := children(e.node(parent))
+	siblings := e.node(parent).Children
 	start := slices.Index(siblings, entries[0].block)
 	if start < 0 || start+len(entries) > len(siblings) {
 		return false
@@ -213,7 +244,10 @@ func (e *exporter) oneRun(entries []bibEntry) bool {
 var bracketLabel = regexp.MustCompile(`\A[ \t\n\v\f\r]*\[[^\]]+\]`)
 
 // printedLabel is where the item's text starts after its printed label ([12] or 12), -1 without one.
-func printedLabel(node rec.Map, printed string) int {
+func printedLabel(node *paperdoc.Node, printed string) int {
+	if printed == "" {
+		return -1 // an item that prints no label (author-year)
+	}
 	pattern := regexp.MustCompile(`\A[ \t\n\v\f\r]*\[?` + regexp.QuoteMeta(printed) + `\]?[ \t\n\v\f\r]*`)
 	text := marked(node)
 	location := pattern.FindStringIndex(text)
@@ -225,13 +259,13 @@ func printedLabel(node rec.Map, printed string) int {
 
 // attemptStyled writes the styled files and checks them; the reason it failed ("" when it did not)
 // and the entries that differ.
-func (e *exporter) attemptStyled(b *Bibliography, entries []bibEntry) (string, []any) {
+func (e *exporter) attemptStyled(b *Bibliography, entries []bibEntry) (string, []BibDiff) {
 	keys := make([]string, len(entries))
 	for index, entry := range entries {
 		keys[index] = entry.key
 	}
 	placeholders := func(_ string, index int, _ string) (string, bool) { return placeholder(index), true }
-	cleaned, report, err := bibclean.CleanFiles(b.Databases, bibclean.Options{Keys: keys, Math: placeholders})
+	cleaned, report, err := bibclean.CleanFiles(b.Databases, bibclean.Options{Keys: keys, Math: placeholders, Document: b.Document})
 	if err != nil {
 		return "bibclean: " + err.Error(), nil
 	}
@@ -264,7 +298,7 @@ func (e *exporter) substituteMath(b *Bibliography, entries []bibEntry, keys []st
 	route := func(key string, index int, _ string) (string, bool) {
 		return formulas[strings.ToLower(key)][index], true
 	}
-	cleaned, report, err := bibclean.CleanFiles(b.Databases, bibclean.Options{Keys: keys, Math: route})
+	cleaned, report, err := bibclean.CleanFiles(b.Databases, bibclean.Options{Keys: keys, Math: route, Document: b.Document})
 	if err != nil {
 		return nil, "bibclean: " + err.Error()
 	}
@@ -307,11 +341,11 @@ func (e *exporter) mapFormulas(entries []bibEntry, printed []printedEntry) (map[
 }
 
 // entryFormulas are the math nodes of an entry, in order; a URL url.sty set in math mode is text.
-func (e *exporter) entryFormulas(node rec.Map) []rec.Map {
-	formulas := []rec.Map{}
-	for _, span := range content(node) {
-		if _, isURL := e.urlFormula(span); span["type"] == "math" && !isURL {
-			formulas = append(formulas, e.node(rec.Fetch(span, "node")))
+func (e *exporter) entryFormulas(node *paperdoc.Node) []*paperdoc.Node {
+	formulas := []*paperdoc.Node{}
+	for _, span := range node.Content {
+		if _, isURL := e.urlFormula(span); span.Type == "math" && !isURL {
+			formulas = append(formulas, e.node(reqStr(span.Node, "node")))
 		}
 	}
 	return formulas
@@ -325,35 +359,34 @@ const minURLText = 4
 // fields, \url, \nolinkurl), with the characters it shows. Its text is an address (scheme://...), or the
 // end of the target of the link it is in (an eprint's 2001.00001 in https://arxiv.org/abs/2001.00001).
 // The .bib field holds no formula there, and Pergamon prints the characters as text (decision 173).
-func (e *exporter) urlFormula(span rec.Map) (string, bool) {
-	if span["type"] != "math" {
+func (e *exporter) urlFormula(span *paperdoc.Span) (string, bool) {
+	if span.Type != "math" {
 		return "", false
 	}
-	shown := strings.ReplaceAll(strings.ReplaceAll(e.mathText(span), " ", ""), "−", "-")
+	shown := fold.Minus(strings.ReplaceAll(e.mathText(span), " ", ""))
 	if urlText.MatchString(shown) {
 		return shown, true
 	}
-	link := span["external_link"]
-	if len(shown) < minURLText || !truthy(link) {
+	if len(shown) < minURLText || span.ExternalLink == nil {
 		return "", false
 	}
-	if href := toS(e.externalHref(link)); href == "" || !strings.HasSuffix(href, shown) {
+	if href := e.externalHref(*span.ExternalLink); href == "" || !strings.HasSuffix(href, shown) {
 		return "", false
 	}
 	return shown, true
 }
 
 // bibMath is a formula as Typst math, false when the writer cannot express it.
-func (e *exporter) bibMath(node rec.Map) (typst string, ok bool) {
+func (e *exporter) bibMath(node *paperdoc.Node) (typst string, ok bool) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			if failure, isFailure := recovered.(rec.Failure); !isFailure || failure.Lookup {
+			if _, isLoss := recoverLoss(recovered); !isLoss {
 				panic(recovered)
 			}
 			typst, ok = "", false
 		}
 	}()
-	return e.math.convert(rec.FetchString(node, "mathml")), true
+	return e.math.convert(reqStr(node.MathML, "mathml")), true
 }
 
 // placeholder is a formula's stand-in in the first check: one private-use character per index, which no
@@ -447,13 +480,13 @@ func removeStyledFiles(directory string) {
 	for _, name := range []string{referencesFile, path.Join(SupportDirectory, styleFile), path.Join(SupportDirectory, bibliographyFile),
 		path.Join(SupportDirectory, checkFile), typstvendor.ExportDirectory} {
 		if err := os.RemoveAll(filepath.Join(directory, name)); err != nil {
-			rec.Fail("%v", err)
+			fail("%v", err)
 		}
 	}
 	support := filepath.Join(directory, SupportDirectory)
 	if left, err := os.ReadDir(support); err == nil && len(left) == 0 {
 		if err := os.Remove(support); err != nil {
-			rec.Fail("%v", err)
+			fail("%v", err)
 		}
 	}
 }
@@ -503,54 +536,46 @@ func (e *exporter) styledCitation(key string) (string, bool) {
 
 // ---- records ----
 
-func stringsToAny(values []string) []any {
-	result := make([]any, len(values))
-	for index, value := range values {
-		result[index] = value
-	}
-	return result
-}
-
-func (b *Bibliography) styleRecord() any {
+func (b *Bibliography) styleRecord() *BibStyleRecord {
 	style := b.Style
 	if style == nil {
 		return nil
 	}
-	path := b.recorded(style.Path)
+	recordedPath := b.recorded(style.Path)
 	if style.Origin == bibstyle.OriginLibrary {
 		// The library is a resource: its path names the resource, not where this binary unpacked it.
-		path = bibstyle.Library + "/" + style.Name + ".typ"
+		recordedPath = bibstyle.Library + "/" + style.Name + ".typ"
 	}
-	return rec.Map{"name": style.Name, "path": path, "sha256": style.SHA256, "origin": style.Origin}
+	return &BibStyleRecord{Name: style.Name, Path: recordedPath, SHA256: style.SHA256, Origin: style.Origin}
 }
 
-func (b *Bibliography) databaseRecords() []any {
-	records := make([]any, len(b.Databases))
-	for index, path := range b.Databases {
-		records[index] = rec.Map{"path": b.recorded(path), "sha256": fileSHA256(path)}
+func (b *Bibliography) databaseRecords() []BibDatabaseRecord {
+	records := make([]BibDatabaseRecord, len(b.Databases))
+	for index, file := range b.Databases {
+		records[index] = BibDatabaseRecord{Path: b.recorded(file), SHA256: fileSHA256(file)}
 	}
 	return records
 }
 
 // recorded is how the report names a file: by its path in the sources when it is one of them, else
 // with the home directory as "~".
-func (b *Bibliography) recorded(path string) string {
+func (b *Bibliography) recorded(file string) string {
 	if b.Sources != "" {
-		if relative, err := filepath.Rel(b.Sources, path); err == nil && filepath.IsLocal(relative) {
+		if relative, err := filepath.Rel(b.Sources, file); err == nil && filepath.IsLocal(relative) {
 			return filepath.ToSlash(relative)
 		}
 	}
-	return homeRelative(path)
+	return homeRelative(file)
 }
 
 // homeRelative writes the home directory "~", as the run's configuration does.
-func homeRelative(path string) string {
+func homeRelative(file string) string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return path
+		return file
 	}
-	if rest, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
+	if rest, ok := strings.CutPrefix(file, home+string(filepath.Separator)); ok {
 		return "~/" + filepath.ToSlash(rest)
 	}
-	return path
+	return file
 }

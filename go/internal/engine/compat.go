@@ -6,76 +6,18 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/command"
 )
-
-// Decision 082: a source written for pdfLaTeX or XeLaTeX is built again with the compatibility
-// layer (tex/relatex-compat.sty) after its plain first pass failed on something the layer supplies.
-// A source whose plain build compiles never gets the layer.
-
-// compatibilityShims are the layer's options in the order the wrapper passes them.
-var compatibilityShims = []string{"pdftex", "xetex", "fontspec", "t1text", "inputenc", "textmap", "microtype", "hyperref", "fontawesome", "psfig", "ltexpprt"}
-
-// pdfPrimitives are the pdfTeX names the pdftex shim defines.
-var pdfPrimitives = strings.Fields(`pdfoutput pdfpagewidth pdfpageheight pdfminorversion pdfcompresslevel
-	pdfobjcompresslevel pdfinfo pdfcatalog pdfpageattr pdfpagesattr pdfpageresources pdfadjustspacing pdfprotrudechars
-	pdfmapfile pdfmapline pdfsuppresswarningpagegroup pdfstrcmp pdffilesize pdfliteral pdfsavepos pdflastxpos pdflastypos
-	pdfelapsedtime pdfresettimer pdfshellescape pdfpkresolution pdfdraftmode pdfinclusionerrorlevel pdfinclusioncopyfonts
-	pdfimageresolution pdfdecimaldigits pdfhorigin pdfvorigin pdfximage pdfrefximage pdflastximage pdfxform pdfrefxform
-	pdflastxform pdfannot pdfdest pdfobj pdfrefobj pdflastobj pdfuniformdeviate pdfnormaldeviate pdfrandomseed
-	pdfsetrandomseed pdfsave pdfrestore pdfsetmatrix pdfcolorstack pdfstartlink pdfendlink pdfoutline pdfnames pdftrailer
-	pdfpkmode pdfprimitive pdfcreationdate pdfpxdimen pdfoptionpdfminorversion pdfoptionpdfinclusionerrorlevel`)
-
-// fontCommands are fontspec's commands the fontspec shim stands in for.
-var fontCommands = []string{"setmainfont", "setsansfont", "setmonofont", "newfontfamily", "defaultfontfeatures"}
-
-var (
-	// xetexPrimitive is an XeTeX primitive other than the two that identify the engine.
-	xetexPrimitive = regexp.MustCompile(`\AXeTeX[a-z]+\z`)
-	// lastName is the undefined name that ends the first context line after the error.
-	lastName = regexp.MustCompile(`\\([A-Za-z@]+)\s*\z`)
-	// packageRefusals are packages that refuse LuaTeX, with the shim that satisfies them.
-	packageRefusals = []struct {
-		shim    string
-		pattern *regexp.Regexp
-	}{
-		{"pdftex", regexp.MustCompile(`Package xypdf Error: pdfTeX version[^\n]*`)},
-		{"xetex", regexp.MustCompile(`this package currently works only with XeTeX[^\n]*`)},
-		// An 8-bit input encoding: the builds re-encode the source to UTF-8 (decision 143, legacyinput.go).
-		{"inputenc", regexp.MustCompile(`Package inputenc Error: inputenc is not designed for xetex or luatex[^\n]*`)},
-		// microtype's pdfTeX-only features: switched off with a warning (decision 143).
-		{"microtype", regexp.MustCompile(`Package microtype Error: The (?:spacing|kerning) feature only works with pdftex[^\n]*`)},
-		// hyperref's DVI driver options (dvipdfmx, dvips, hypertex): dropped from its options (decision 143,
-		// amendment 1).
-		{"hyperref", regexp.MustCompile("Package hyperref Error: Wrong DVI mode driver option `[a-z]+'")},
-		// fontawesome5's [pro] option: its commercial Pro fonts are not in TeX Live; Free stands in.
-		{"fontawesome", regexp.MustCompile(`! Font \\TU/fontawesomepro/[^\n]*`)},
-		// LaTeX 2.09 packages TeX Live no longer has: psfig (epsfig's \psfig) and ltexpprt (the SIAM proceedings
-		// option) are taken as loaded (decision 194).
-		{"psfig", regexp.MustCompile("LaTeX Error: File `psfig\\.sty' not found[^\n]*")},
-		{"ltexpprt", regexp.MustCompile("LaTeX Error: File `ltexpprt\\.sty' not found[^\n]*")},
-	}
-)
-
-const undefinedControlSequence = "! Undefined control sequence.\n"
-
-// tuFallback is NFSS's substitution of an 8-bit text family with no TU shapes (times' ptm, txfonts' txr)
-// by Latin Modern regular: a warning in a pass that compiles (decision 082, amendment 1).
-var tuFallback = regexp.MustCompile("Font shape `TU/[A-Za-z0-9]+/[^']*' undefined")
 
 // compatibilityRequests are the shims a failed pass's log asks for, each with the error that asked.
-func compatibilityRequests(log string) []rec.Map {
-	requests := []rec.Map{}
+func compatibilityRequests(log string) []CompatRequest {
+	requests := []CompatRequest{}
 	add := func(shim, cause string) {
-		for _, request := range requests {
-			if request["shim"] == shim {
-				return
-			}
+		if !hasShim(requests, shim) {
+			requests = append(requests, CompatRequest{Shim: shim, Cause: cause})
 		}
-		requests = append(requests, rec.Map{"shim": shim, "cause": cause})
 	}
 	for _, name := range undefinedNames(log) {
 		if shim := shimForName(name); shim != "" {
@@ -90,36 +32,10 @@ func compatibilityRequests(log string) []rec.Map {
 	return append(requests, warningRequests(log)...)
 }
 
-// unmappedCharacter is a typed character LuaTeX passed unmapped to an 8-bit font (a TFM name, not an
-// OpenType one in brackets or with features), which pdfLaTeX's inputenc mapped (decision 143).
-var unmappedCharacter = regexp.MustCompile(`(?m)^Missing character: There is no .+? \(U\+([0-9A-F]{4,6})\) in font [a-z0-9-]+!$`)
+const undefinedControlSequence = "! Undefined control sequence.\n"
 
-// warningRequests are the shims a first pass's warnings ask for, whether or not it compiled: t1text for a
-// text family that fell back to Latin Modern, textmap for a typed character an 8-bit font got unmapped.
-func warningRequests(log string) []rec.Map {
-	requests := []rec.Map{}
-	for _, match := range tuFallback.FindAllString(log, -1) {
-		if !strings.HasPrefix(match, "Font shape `TU/lmr/") {
-			requests = append(requests, rec.Map{"shim": "t1text", "cause": match})
-			break
-		}
-	}
-	if cause := unmappedNonASCII(log); cause != "" {
-		requests = append(requests, rec.Map{"shim": "textmap", "cause": cause})
-	}
-	return requests
-}
-
-// unmappedNonASCII is the first missing character beyond ASCII in an 8-bit font, else "". U+FFFD is
-// LuaTeX's stand-in for bytes that are not UTF-8, which no mapping can print.
-func unmappedNonASCII(log string) string {
-	for _, match := range unmappedCharacter.FindAllStringSubmatch(log, -1) {
-		if code, err := strconv.ParseUint(match[1], 16, 32); err == nil && code >= 0x80 && code != 0xFFFD {
-			return match[0]
-		}
-	}
-	return ""
-}
+// lastName is the undefined name that ends the first context line after the error.
+var lastName = regexp.MustCompile(`\\([A-Za-z@]+)\s*\z`)
 
 func undefinedNames(log string) []string {
 	names := []string{}
@@ -136,27 +52,12 @@ func undefinedNames(log string) []string {
 	}
 }
 
-func shimForName(name string) string {
-	switch {
-	case slices.Contains(pdfPrimitives, name):
-		return "pdftex"
-	case xetexPrimitive.MatchString(name) && name != "XeTeXrevision" && name != "XeTeXversion":
-		return "xetex"
-	case slices.Contains(fontCommands, name):
-		return "fontspec"
-	}
-	return ""
-}
-
 // compatibilityLine loads the layer with the shims applied so far; "" without any.
 func (p *Probe) compatibilityLine() string {
 	options := []string{}
 	for _, shim := range compatibilityShims {
-		for _, request := range p.compatibility {
-			if request["shim"] == shim {
-				options = append(options, shim)
-				break
-			}
+		if hasShim(p.compatibility, shim) {
+			options = append(options, shim)
 		}
 	}
 	if len(options) == 0 {
@@ -165,10 +66,22 @@ func (p *Probe) compatibilityLine() string {
 	return "\\RequirePackage[" + strings.Join(options, ",") + "]{relatex-compat}\n"
 }
 
-// newCompatibilityRequests reads the first pass of each build that did not compile for shims not
-// yet applied.
-func (p *Probe) newCompatibilityRequests(built []rec.Map) []rec.Map {
-	found := []rec.Map{}
+func hasShim(requests []CompatRequest, shim string) bool {
+	return slices.ContainsFunc(requests, func(request CompatRequest) bool { return request.Shim == shim })
+}
+
+func validCompatibility(requests []CompatRequest) bool {
+	for i, request := range requests {
+		if request.Cause == "" || !slices.Contains(compatibilityShims, request.Shim) || hasShim(requests[:i], request.Shim) {
+			return false
+		}
+	}
+	return true
+}
+
+// newCompatibilityRequests checks each build's first pass for shims it still needs (decision 082).
+func (p *Probe) newCompatibilityRequests(built []BuildResult) []CompatRequest {
+	found := []CompatRequest{}
 	for index, strategy := range p.strategies() {
 		path := filepath.Join(p.Directory, strategy, "output", "pass-1.log")
 		if !isFile(path) {
@@ -176,11 +89,11 @@ func (p *Probe) newCompatibilityRequests(built []rec.Map) []rec.Map {
 		}
 		// A build that compiled asks only for what its first pass's warnings show (decision 082, amendment 1).
 		asked := warningRequests
-		if built[index]["compiled"] != true {
+		if !built[index].Compiled {
 			asked = compatibilityRequests
 		}
 		for _, request := range asked(readLog(path)) {
-			if !hasShim(p.compatibility, request["shim"]) && !hasShim(found, request["shim"]) {
+			if !hasShim(p.compatibility, request.Shim) && !hasShim(found, request.Shim) {
 				found = append(found, request)
 			}
 		}
@@ -188,19 +101,24 @@ func (p *Probe) newCompatibilityRequests(built []rec.Map) []rec.Map {
 	return found
 }
 
-func hasShim(requests []rec.Map, shim any) bool {
-	for _, request := range requests {
-		if request["shim"] == shim {
-			return true
+// buildWithCompatibility tries an exact kept layer once. A rejected attempt leaves no
+// auxiliary files, private TeX caches or diagnostics for ordinary discovery to inherit.
+func (p *Probe) buildWithCompatibility(buildAll func() []BuildResult) []BuildResult {
+	if p.options.ExternalOnly && p.seed != nil && (len(p.seed.compatibility) != 0 || p.seed.retryPlain) {
+		command.Trace("engine: trying kept seed and compatibility layer")
+		p.compatibility = slices.Clone(p.seed.compatibility)
+		alerts, fonts := len(p.degradations), slices.Clone(p.generatedFonts)
+		built := buildAll()
+		result := built[0]
+		if result.Compiled && !result.UnresolvedReferencesOrRerun && result.ExtractionError == "" && len(p.newCompatibilityRequests(built)) == 0 {
+			return built
 		}
+		command.Trace("engine: retrying plain compatibility discovery")
+		check(os.RemoveAll(filepath.Join(p.Directory, "external")))
+		p.compatibility, p.seed, p.reencoded = nil, nil, nil
+		p.degradations, p.generatedFonts = p.degradations[:alerts], fonts
 	}
-	return false
-}
-
-// buildWithCompatibility is the plain builds, then, while their failed first passes ask for shims
-// not yet applied, the builds again from nothing with the layer.
-func (p *Probe) buildWithCompatibility() []rec.Map {
-	built := p.buildAll()
+	built := buildAll()
 	for range compatibilityShims {
 		requests := p.newCompatibilityRequests(built)
 		if len(requests) == 0 {
@@ -208,27 +126,27 @@ func (p *Probe) buildWithCompatibility() []rec.Map {
 		}
 		p.compatibility = append(p.compatibility, requests...)
 		for _, request := range requests {
-			fmt.Fprintf(os.Stderr, "engine: compatibility layer %s (%s)\n", request["shim"], request["cause"])
+			fmt.Fprintf(os.Stderr, "engine: compatibility layer %s (%s)\n", request.Shim, request.Cause)
 		}
 		p.removeBuilds()
 		before, shims := built, p.compatibility[:len(p.compatibility)-len(requests)]
-		built = p.buildAll()
+		built = buildAll()
 		if allCompiled(before) && !allCompiled(built) {
 			// A layer that only a warning asked for must not break a build that compiled (cite keys with
 			// accented letters under t1text's luainputenc): the plain build stands.
 			fmt.Fprintln(os.Stderr, "engine: compatibility layer dropped, the build with it does not compile")
 			p.compatibility = shims
 			p.removeBuilds()
-			built = p.buildAll()
+			built = buildAll()
 			break
 		}
 	}
 	return built
 }
 
-func allCompiled(built []rec.Map) bool {
-	for _, build := range built {
-		if build["compiled"] != true {
+func allCompiled(built []BuildResult) bool {
+	for _, b := range built {
+		if !b.Compiled {
 			return false
 		}
 	}
@@ -242,13 +160,4 @@ func (p *Probe) removeBuilds() {
 			check(os.RemoveAll(filepath.Join(p.Directory, strategy, part)))
 		}
 	}
-}
-
-// compatibilityRecord is probe.json's compatibility: each shim applied with its cause.
-func (p *Probe) compatibilityRecord() []any {
-	record := []any{}
-	for _, request := range p.compatibility {
-		record = append(record, request)
-	}
-	return record
 }

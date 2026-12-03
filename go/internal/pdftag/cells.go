@@ -89,28 +89,9 @@ func (t *tagger) tableCells(owners *glyphowner.Owners, report *TableCells) cellI
 		}
 		block := gridBlock(t.builder, cells)
 		for _, fragment := range grid.NativeFragments {
-			glyphs, leaves := cellGlyphs(fragment, cells)
-			if len(glyphs) == 0 {
-				continue
+			if fix := t.placeCellsFragment(fragment, pages, cells, block, owners, index, report); fix != nil {
+				fixes = append(fixes, *fix)
 			}
-			if index[fragment.Page] == nil {
-				index[fragment.Page] = map[int]string{}
-			}
-			if placed, fix := placeFragmentBlock(glyphs, pages[fragment.Page], cells, index[fragment.Page], owners, block); placed {
-				report.Fragments++
-				if fix != nil {
-					fixes = append(fixes, *fix)
-				}
-				continue
-			}
-			if page := pages[fragment.Page]; block != "" && page != nil {
-				if placed := sequencePlace(glyphs, leaves, blockGlyphs(owners, page.page, block), page.text); placed != nil {
-					maps.Copy(index[fragment.Page], placed)
-					report.Fragments++
-					continue
-				}
-			}
-			report.Unplaced++
 		}
 	}
 	for _, fix := range fixes {
@@ -119,6 +100,33 @@ func (t *tagger) tableCells(owners *glyphowner.Owners, report *TableCells) cellI
 		}
 	}
 	return index
+}
+
+// placeCellsFragment places one rich table fragment's glyphs in the owners' glyphs, counting it and
+// returning the sequence correction its block needs, if any.
+func (t *tagger) placeCellsFragment(fragment nativeFragment, pages map[int]*positionIndex, cells map[int]string, block string, owners *glyphowner.Owners, index cellIndex, report *TableCells) *sequenceFix {
+	glyphs, leaves := cellGlyphs(fragment, cells)
+	if len(glyphs) == 0 {
+		return nil
+	}
+	if index[fragment.Page] == nil {
+		index[fragment.Page] = map[int]string{}
+	}
+	if placed, fix := placeFragmentBlock(glyphs, pages[fragment.Page], cells, index[fragment.Page], owners, block); placed {
+		report.Fragments++
+		return fix
+	}
+	if page := pages[fragment.Page]; block != "" && page != nil {
+		if placed := sequencePlace(glyphs, leaves, blockGlyphs(owners, page.page, block), page.text); placed != nil {
+			maps.Copy(index[fragment.Page], placed)
+			report.Fragments++
+		} else {
+			report.Unplaced++
+		}
+		return nil
+	}
+	report.Unplaced++
+	return nil
 }
 
 // cellGlyphs are a fragment's glyphs set by a cell of the grid, their baselines in bp and their
@@ -269,22 +277,29 @@ func (p *positionIndex) find(glyph nativeGlyph, at placement, skip map[int]bool)
 	key := bucket(point[0], point[1])
 	for dx := -1; dx <= 1; dx++ {
 		for dy := -1; dy <= 1; dy++ {
-			for _, index := range p.buckets[[2]int{key[0] + dx, key[1] + dy}] {
-				if skip[index] {
-					continue
-				}
-				if math.Abs(p.page.X[index]-point[0]) > cellTolerance || math.Abs(p.page.Y[index]-point[1]) > cellTolerance {
-					continue
-				}
-				spelled := glyph.Text == "" || p.text[index] == glyph.Text
-				distance := math.Hypot(p.page.X[index]-point[0], p.page.Y[index]-point[1])
-				if found < 0 || (spelled && !same) || (spelled == same && distance < best) {
-					found, same, best = index, spelled, distance
-				}
-			}
+			found, same, best = p.searchBucket(p.buckets[[2]int{key[0] + dx, key[1] + dy}], glyph, point, skip, found, same, best)
 		}
 	}
 	return found, same
+}
+
+// searchBucket extends the best match over one bucket's glyphs.
+func (p *positionIndex) searchBucket(indices []int, glyph nativeGlyph, point [2]float64, skip map[int]bool,
+	found int, same bool, best float64) (int, bool, float64) {
+	for _, index := range indices {
+		if skip[index] {
+			continue
+		}
+		if math.Abs(p.page.X[index]-point[0]) > cellTolerance || math.Abs(p.page.Y[index]-point[1]) > cellTolerance {
+			continue
+		}
+		spelled := glyph.Text == "" || p.text[index] == glyph.Text
+		distance := math.Hypot(p.page.X[index]-point[0], p.page.Y[index]-point[1])
+		if found < 0 || (spelled && !same) || (spelled == same && distance < best) {
+			found, same, best = index, spelled, distance
+		}
+	}
+	return found, same, best
 }
 
 // spelling lists the owners' glyphs whose text is the glyph's (every glyph for one without text),
@@ -403,13 +418,14 @@ func (s *placementSearch) scaled(from, to nativeGlyph, skip map[int]bool) bool {
 	for _, at := range s.index.spelling(from, skip) {
 		for _, onto := range targets {
 			scale := [2]float64{1, 1}
-			if math.Abs(span[0]) < 1 {
+			switch {
+			case math.Abs(span[0]) < 1:
 				scale[1] = (s.index.page.Y[onto] - s.index.page.Y[at]) / span[1]
 				scale[0] = scale[1]
-			} else if math.Abs(span[1]) < 1 {
+			case math.Abs(span[1]) < 1:
 				scale[0] = (s.index.page.X[onto] - s.index.page.X[at]) / span[0]
 				scale[1] = scale[0]
-			} else {
+			default:
 				scale = [2]float64{(s.index.page.X[onto] - s.index.page.X[at]) / span[0], (s.index.page.Y[onto] - s.index.page.Y[at]) / span[1]}
 			}
 			if !plausibleScale(scale[0]) || !plausibleScale(scale[1]) {

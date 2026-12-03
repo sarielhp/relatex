@@ -5,22 +5,23 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/figures"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // imageHTML is the page's markup for the first figure of document.
-func imageHTML(document rec.Map) string {
-	displayed, _ := figures.Plan(document)
-	p := &Paper{document: document, figures: displayed}
-	node := rec.AsMap(rec.FetchMap(document, "nodes")["n-0"])
-	return p.imageSpan(rec.AsMap(rec.FetchList(node, "content")[0]))
+func imageHTML(document map[string]any) string {
+	displayed, _ := figures.Plan("../../..", document)
+	p := testPaper(document, nil)
+	p.figures = displayed
+	return p.imageSpan(p.doc.Nodes["n-0"].Content[0])
 }
 
 // paragraphHTML is the page's markup for the first figure's block, as a paragraph.
-func paragraphHTML(document rec.Map) string {
-	rec.AsMap(rec.FetchMap(document, "nodes")["n-0"])["type"] = "paragraph"
-	displayed, _ := figures.Plan(document)
-	return (&Paper{document: document, nodes: rec.FetchMap(document, "nodes"), figures: displayed}).RenderNode("n-0")
+func paragraphHTML(document map[string]any) string {
+	asMap(fetchMap(document, "nodes")["n-0"])["type"] = "paragraph"
+	displayed, _ := figures.Plan("../../..", document)
+	p := testPaper(document, fetchMap(document, "nodes"))
+	p.figures = displayed
+	return p.RenderNode("n-0")
 }
 
 // TestImageSpanWritesDecorativeAndLongDescriptions: a decorative image (decision 096) has an
@@ -50,7 +51,7 @@ func TestImageSpanWritesDecorativeAndLongDescriptions(t *testing.T) {
 	if page := paragraphHTML(document); !strings.HasSuffix(page, disclosure) {
 		t.Errorf("described paragraph %s", page)
 	}
-	document["language"] = rec.Map{"tag": "de"}
+	document["language"] = map[string]any{"tag": "de"}
 	if german := paragraphHTML(document); !strings.Contains(german, `<summary lang="en">`) {
 		t.Errorf("a German page's disclosure label %s", german)
 	}
@@ -74,7 +75,7 @@ func TestImageDetailsAreADisclosureInsideTheDescription(t *testing.T) {
 	if got := imageHTML(document); !strings.Contains(got, `aria-describedby="n-0-image-description" aria-details="n-0-image-details"`) {
 		t.Errorf("image %s", got)
 	}
-	document["language"] = rec.Map{"tag": "de"}
+	document["language"] = map[string]any{"tag": "de"}
 	if german := paragraphHTML(document); strings.Count(german, `<summary lang="en">`) != 2 {
 		t.Errorf("a German page's labels %s", german)
 	}
@@ -106,15 +107,17 @@ func TestRelatexAltWritesTheSameDisclosures(t *testing.T) {
 // takes the caption's label as its alt and takes it as its label.
 func TestImageInACaptionedFloatIsNamedByItsCaption(t *testing.T) {
 	document := figurePaper(figure("figs/plot.pdf", "10"))
-	nodes := rec.FetchMap(document, "nodes")
-	rec.AsMap(nodes["n-0"])["type"] = "paragraph"
-	caption := rec.Map{"id": "cap", "type": "float_caption", "children": []any{"cap-text"}}
+	nodes := fetchMap(document, "nodes")
+	asMap(nodes["n-0"])["type"] = "paragraph"
+	caption := map[string]any{"id": "cap", "type": "float_caption", "children": []any{"cap-text"}}
 	nodes["cap"] = caption
-	nodes["cap-text"] = rec.Map{"id": "cap-text", "type": "paragraph", "children": []any{},
-		"content": []any{rec.Map{"type": "text", "text": "Figure 3: A plot."}}}
-	nodes["f"] = rec.Map{"id": "f", "type": "figure_float", "children": []any{"cap", "n-0"}}
-	displayed, _ := figures.Plan(document)
-	page := (&Paper{document: document, nodes: nodes, figures: displayed}).RenderNode("f")
+	nodes["cap-text"] = map[string]any{"id": "cap-text", "type": "paragraph", "children": []any{},
+		"content": []any{map[string]any{"type": "text", "text": "Figure 3: A plot."}}}
+	nodes["f"] = map[string]any{"id": "f", "type": "figure_float", "children": []any{"cap", "n-0"}}
+	displayed, _ := figures.Plan("../../..", document)
+	p := testPaper(document, nodes)
+	p.figures = displayed
+	page := p.RenderNode("f")
 	for _, want := range []string{`alt="Figure 3"`, ` data-undescribed="true"`,
 		`<figcaption id="cap" data-structure="float_caption">`} {
 		if !strings.Contains(page, want) {

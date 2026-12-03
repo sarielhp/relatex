@@ -28,7 +28,7 @@ func TestInlineElementsOwnTheirMarkedContent(t *testing.T) {
 	if link == nil {
 		t.Fatal("the link over [12] holds no text")
 	}
-	link.objr, link.key = map[string]any{"/Type": "/OBJR", "/Obj": "20 0 R"}, 1
+	link.objr, link.key = &objectReference{object: "20 0 R"}, 1
 
 	items := interpretTest(t, fmt.Sprintf("BT /F1 10 Tf 1 0 0 1 0 0 Tm [(%s)]TJ ET", text))
 	tags := &pageTags{number: 1, objects: map[int]string{}, roleOf: tagger.roleOf,

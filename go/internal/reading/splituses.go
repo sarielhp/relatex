@@ -1,18 +1,16 @@
 package reading
 
 import (
-	"strings"
-
 	"github.com/sarielhp/relatex/internal/evidence"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/fold"
 )
 
 // splitUse is one printed use of a label whose number is partly text and partly math: its
 // reference spans in print order (the block's text pieces and the pieces inside its formulas)
 // and the block's formulas set wholly inside it.
 type splitUse struct {
-	pieces   []rec.Map
-	formulas []rec.Map
+	pieces   []*Span
+	formulas []*Span
 	text     bool
 }
 
@@ -21,17 +19,17 @@ type splitUse struct {
 // the formulas inside it. The use resolves as one unit when its pieces, in print order, spell the
 // label's number; its pieces then link the target and its formulas take the link. It returns the
 // references it resolved, which the span-by-span pass leaves alone.
-func (e *Evidence) resolveSplitUses(targets map[any]rec.Map) map[any]bool {
-	inner := map[any][]rec.Map{}
+func (e *Evidence) resolveSplitUses(targets map[any]*Target) map[any]bool {
+	inner := map[any][]*Span{}
 	for _, entry := range e.mathReferences {
-		inner[entry["occurrence"]] = append(inner[entry["occurrence"]], content(entry)...)
+		inner[entry.Occurrence] = append(inner[entry.Occurrence], entry.Content...)
 	}
 	handled := map[any]bool{}
 	for _, block := range e.blocks {
 		uses, order := e.blockSplitUses(block, inner)
 		for _, reference := range order {
 			use := uses[reference]
-			if len(use.formulas) > 0 && use.text && e.resolveSplitUse(targets, use) {
+			if splitCandidate(use) && e.resolveSplitUse(targets, use) {
 				handled[reference] = true
 			}
 		}
@@ -40,7 +38,7 @@ func (e *Evidence) resolveSplitUses(targets map[any]rec.Map) map[any]bool {
 }
 
 // blockSplitUses gathers, by reference, the pieces of the uses a block prints.
-func (e *Evidence) blockSplitUses(block rec.Map, inner map[any][]rec.Map) (map[any]*splitUse, []any) {
+func (e *Evidence) blockSplitUses(block *Block, inner map[any][]*Span) (map[any]*splitUse, []any) {
 	uses := map[any]*splitUse{}
 	order := []any{}
 	use := func(reference any) *splitUse {
@@ -50,20 +48,20 @@ func (e *Evidence) blockSplitUses(block rec.Map, inner map[any][]rec.Map) (map[a
 		}
 		return uses[reference]
 	}
-	for _, span := range content(block) {
-		switch span["type"] {
+	for _, span := range block.Content {
+		switch span.Type {
 		case "reference":
-			current := use(span["reference"])
+			current := use(span.Reference)
 			current.pieces = append(current.pieces, span)
 			current.text = true
 		case "math":
-			link, ok := e.enclosingLinks[span["occurrence"]]
+			link, ok := e.enclosingLinks[span.Occurrence]
 			if !ok {
 				continue
 			}
 			current := use(link.reference)
-			for _, piece := range inner[span["occurrence"]] {
-				if rec.Equal(piece["reference"], link.reference) {
+			for _, piece := range inner[span.Occurrence] {
+				if equalValues(piece.Reference, link.reference) {
 					current.pieces = append(current.pieces, piece)
 				}
 			}
@@ -74,36 +72,50 @@ func (e *Evidence) blockSplitUses(block rec.Map, inner map[any][]rec.Map) (map[a
 }
 
 // resolveSplitUse binds a split use whose joined pieces print the label's number exactly.
-func (e *Evidence) resolveSplitUse(targets map[any]rec.Map, use *splitUse) bool {
-	target := targets[use.pieces[0]["target"]]
+func (e *Evidence) resolveSplitUse(targets map[any]*Target, use *splitUse) bool {
+	target := targets[use.pieces[0].Target]
 	if target == nil {
 		return false
 	}
 	for _, piece := range use.pieces {
-		if !rec.Equal(piece["target"], use.pieces[0]["target"]) {
+		if !equalValues(piece.Target, use.pieces[0].Target) {
 			return false
 		}
 	}
-	// Only a number typeset as math is printed in pieces; a literal number keeps the span-by-span
-	// reading (a \hyperref text around a formula, "$c$-packed").
-	number := rec.FetchString(target, "number")
-	if evidence.LiteralNumber(number) != nil {
+	// A number typeset as math is printed in pieces; a literal number keeps the span-by-span reading
+	// (a \hyperref text around a formula, "$c$-packed") unless its text pieces alone spell it: a font
+	// change within the number ({(\emph{a})} prints "(", "a", ")" in three faces).
+	if len(use.formulas) > 0 && evidence.LiteralNumber(e.printedLabelNumber(target)) != nil {
 		return false
 	}
-	definition, _ := e.references.Get(use.pieces[0]["reference"])
-	expected := evidence.MathNumber(number)
-	printed := rec.Strip(squeeze(strings.ReplaceAll(joinedText(use.pieces), "−", "-"), " "))
-	if expected == nil || !printedUse(rec.Fetch(definition, "selector"), printed, *expected) {
+	expected := e.labelPrints(target)
+	definition, _ := e.references.Get(use.pieces[0].Reference)
+	printed := stripSpace(fold.SqueezeSpace(fold.Minus(joinedText(use.pieces)), " "))
+	selector := ""
+	if definition != nil {
+		selector = definition.Selector
+	}
+	if !linkedHyperrefText(selector, target, printed) && (expected == nil || !printedUse(selector, printed, *expected)) {
 		return false
 	}
 	for _, piece := range use.pieces {
-		piece["target_block"] = rec.Fetch(target, "block")
-		if truthy(target["row"]) {
-			piece["target_row"] = rec.Fetch(target, "row")
+		piece.TargetBlock, piece.HasTargetBlock = target.Block, true
+		if target.HasRow && truthy(target.Row) {
+			piece.TargetRow, piece.HasTargetRow = target.Row, true
 		}
 	}
 	for _, formula := range use.formulas {
 		linkFormula(formula, use.pieces[0])
 	}
 	return true
+}
+
+// splitCandidate reports whether a use printed in pieces may name one number: a formula with text
+// or several pieces (a math number, \tag text in several formulas), or several text pieces that
+// may spell a literal number set in several faces.
+func splitCandidate(use *splitUse) bool {
+	if len(use.formulas) > 0 {
+		return use.text || len(use.pieces) > 1
+	}
+	return len(use.pieces) > 1 && use.text
 }

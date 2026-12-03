@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -64,7 +65,7 @@ func (c *Client) get(ctx context.Context, address string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("arXiv answered %s", response.Status)
 	}
@@ -93,7 +94,7 @@ func (c *Client) Recent(ctx context.Context, category string, count int) ([]stri
 	query.Set("search_query", "cat:"+category+".*")
 	query.Set("sortBy", "submittedDate")
 	query.Set("sortOrder", "descending")
-	query.Set("max_results", fmt.Sprint(count))
+	query.Set("max_results", strconv.Itoa(count))
 	body, err := c.get(ctx, c.APIBase+"/api/query?"+query.Encode())
 	if err != nil {
 		return nil, err

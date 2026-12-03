@@ -1,0 +1,58 @@
+package reading
+
+// pageAnchorBlocks: a label on a user counter that only \pageref uses (the HoTT book's \symlabel,
+// \refstepcounter{symindex}\label{..}, for its index of symbols, books/0007) marks a place in the
+// text, not a numbered element: nothing prints its number, and every use prints the page. It names
+// the paragraph it runs in: the first paragraph of its context recorded after it (a paragraph's
+// candidate is recorded when the paragraph ends, and a label set between paragraphs belongs to the
+// one that follows it). The page references then verify the target: each use must print a page the
+// paragraph is set on (resolvePageReference).
+func (e *Evidence) pageAnchorBlocks(label *LabelRecord) []*Block {
+	if !customCounterLabel(label) || !e.pageAnchorCounter(label) {
+		return []*Block{}
+	}
+	var owner any
+	for _, row := range e.input.FlowCandidates {
+		if row.Group == "paragraph" && equalValues(row.Entity, label.Entity) && !less(row.Seq, label.Seq) {
+			owner = row.Owner
+			break
+		}
+	}
+	if owner == nil {
+		return []*Block{}
+	}
+	return one(e.blocksWhere(func(block *Block) bool { return equalValues(block.Owner, owner) }))
+}
+
+// pageAnchorCounter: the label's uses are all \pageref, at least one; or it has none (two \symlabel of
+// books/0007 nothing uses) and the other labels of its counter are used only by \pageref, at least once:
+// the counter marks places, none of its labels is a numbered element.
+func (e *Evidence) pageAnchorCounter(label *LabelRecord) bool {
+	if used, pages := e.pageUses(map[any]bool{label.Name: true}); used {
+		return pages
+	}
+	names := map[any]bool{}
+	for _, row := range e.input.Labels {
+		if row.Counter == label.Counter {
+			names[row.Name] = true
+		}
+	}
+	used, pages := e.pageUses(names)
+	return used && pages
+}
+
+// pageUses: whether some reference record targets one of the labels, and whether every one such is a
+// \pageref (the collector's reference records by their \@setref selector).
+func (e *Evidence) pageUses(names map[any]bool) (used, pages bool) {
+	pages = true
+	for _, row := range e.input.References {
+		if !names[row.Target] {
+			continue
+		}
+		used = true
+		if row.Selector != pageSelector {
+			pages = false
+		}
+	}
+	return used, pages
+}

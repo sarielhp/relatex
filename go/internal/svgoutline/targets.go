@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/geometry"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A glyph use's target is the outline it draws. MuPDF writes a glyph of an ordinary font as one
@@ -41,7 +40,7 @@ func outlinePieces(target *element) []*element {
 		return []*element{target}
 	}
 	if target.name != "g" || len(target.attrs) != 1 {
-		rec.Fail("Unsupported SVG glyph outline target")
+		fail("Unsupported SVG glyph outline target")
 	}
 	return groupPieces(target, nil, nil)
 }
@@ -53,17 +52,17 @@ func groupPieces(group *element, clips []*element, pieces []*element) []*element
 		case "mask", "clipPath":
 			continue
 		case "g":
-			inner := append(clips[:len(clips):len(clips)], groupClip(child, group)...)
+			inner := slices.Concat(clips, groupClip(child, group))
 			pieces = groupPieces(child, inner, pieces)
 			continue
 		case "rect":
 			stencilImage(stencilMask(child, group), child)
 		case "path":
 			if len(child.children) > 0 || !onlyAttributes(child, pieceAttributes) || !filledPiece(child) {
-				rec.Fail("Unsupported SVG glyph outline target")
+				fail("Unsupported SVG glyph outline target")
 			}
 		default:
-			rec.Fail("Unsupported SVG glyph outline target")
+			fail("Unsupported SVG glyph outline target")
 		}
 		child.clips = clips
 		pieces = append(pieces, child)
@@ -76,13 +75,13 @@ func groupPieces(group *element, clips []*element, pieces []*element) []*element
 func groupClip(nested, parent *element) []*element {
 	for name := range nested.attrs {
 		if name != "clip-path" {
-			rec.Fail("Unsupported SVG glyph outline target")
+			fail("Unsupported SVG glyph outline target")
 		}
 	}
 	reference, clipped := nested.attrs["clip-path"]
 	if !clipped {
 		if !slices.ContainsFunc(nested.children, func(child *element) bool { return child.name == "clipPath" }) {
-			rec.Fail("Unsupported SVG glyph outline target")
+			fail("Unsupported SVG glyph outline target")
 		}
 		return nil
 	}
@@ -92,7 +91,7 @@ func groupClip(nested, parent *element) []*element {
 			return []*element{sibling}
 		}
 	}
-	rec.Fail("Unsupported SVG glyph outline target")
+	fail("Unsupported SVG glyph outline target")
 	return nil
 }
 
@@ -104,7 +103,7 @@ func clipBounds(box []float64, matrix []float64, piece *element) []float64 {
 		}
 		if len(clip.children) != 1 || clip.children[0].name != "path" ||
 			!onlyAttributes(clip.children[0], pieceAttributes) {
-			rec.Fail("Unsupported SVG glyph outline target")
+			fail("Unsupported SVG glyph outline target")
 		}
 		path := clip.children[0]
 		cut := newPathBounds(path.attrs["d"]).bounds(pieceMatrix(matrix, path))

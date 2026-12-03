@@ -87,6 +87,9 @@ func annotate(t *testing.T, directory, destination string, options Options) []Ma
 		t.Fatal(err)
 	}
 	paper := Paper{Files: files, Sidecar: sidecar}
+	if options.Root == "" {
+		options.Root = testRepoRoot
+	}
 	marks, err := Annotate(paper, Lint(paper, options), directory, destination, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +143,7 @@ func TestAnnotateMarksACopyAndLeavesTheOriginal(t *testing.T) {
 	if len(marks) != 6 || marks[1].CopyLine != 9 {
 		t.Errorf("marks %+v", marks)
 	}
-	got := strings.Join(placeholderSummary(lint(t, destination, Options{}, nil)), ",")
+	got := strings.Join(placeholderSummary(lint(t, destination, Options{Root: testRepoRoot}, nil)), ",")
 	if got != "language main.tex:2,figure main.tex:10,draft main.tex:14,link main.tex:18,table table.tex:2" {
 		t.Errorf("lint of the copy: %s", got)
 	}
@@ -164,7 +167,7 @@ func TestAnnotatePlaceholdersOnlyWhereKeysCompile(t *testing.T) {
 	source := "\\documentclass[english]{article}\n\\usepackage{graphics}\n\\begin{document}\n\\includegraphics{a}\n\\end{document}\n"
 	directory := writePaper(t, map[string]string{"main.tex": source})
 	destination := filepath.Join(t.TempDir(), "review")
-	annotate(t, directory, destination, Options{})
+	annotate(t, directory, destination, Options{Root: testRepoRoot})
 	if got := read(t, filepath.Join(destination, "main.tex")); !strings.HasSuffix(got, "\\includegraphics{a}\n\\end{document}\n") ||
 		!strings.Contains(got, MarkPrefix+" figure 1") {
 		t.Errorf("graphics package:\n%s", got)
@@ -179,7 +182,7 @@ func TestAnnotatePlaceholdersOnlyWhereKeysCompile(t *testing.T) {
 		t.Fatal(err)
 	}
 	paper := Paper{Files: files, Sidecar: &figdesc.Sidecar{Entries: map[string]*figdesc.Entry{}}, Drawings: []Drawing{{Key: "figure-1"}}}
-	marks, err := Annotate(paper, Lint(paper, Options{}), directory, destination, nil)
+	marks, err := Annotate(paper, Lint(paper, Options{Root: testRepoRoot}), directory, destination, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

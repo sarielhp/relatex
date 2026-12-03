@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 var typstStyles = map[string]string{"normal": "upright", "italic": "italic", "bold": "bold",
@@ -47,7 +46,7 @@ func (t *Typst) Convert(xml string) string { return t.convert(xml) }
 func quote(value string) string {
 	text, err := canonjson.Marshal(value)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return string(text)
 }
@@ -71,26 +70,37 @@ func (t *Typst) decorate(node *Node, value string) string {
 		value = "#context text(size: l2d-length(" + NewLength(size, false).Typst() + ", natural: 1em), " + t.equation(value, node) + ")"
 	}
 	if color, ok := node.Attribute("mathcolor"); ok {
-		value = "#text(fill: " + colorValue(color) + ", " + t.equation(value, node) + ")"
+		prefix, fill := typstFill(node, color)
+		value = prefix + "text(fill: " + fill + ", " + t.equation(value, node) + ")"
 	}
 	if background, ok := node.Attribute("mathbackground"); ok && node.Name != "mspace" {
-		value = "#box(fill: " + colorValue(background) + ", " + t.equation(value, node) + ")"
+		prefix, fill := typstFill(node, background)
+		value = prefix + "box(fill: " + fill + ", " + t.equation(value, node) + ")"
 	}
 	return value
 }
 
-func colorValue(value string) string {
+// typstFill returns the call prefix and paint. currentColor is the element's foreground.
+// Without a local color, Typst must read text.fill in the surrounding style context.
+func typstFill(node *Node, value string) (prefix, fill string) {
+	if strings.EqualFold(value, "currentColor") {
+		local, ok := node.Attribute("mathcolor")
+		if !ok || strings.EqualFold(local, "currentColor") {
+			return "#context ", "text.fill"
+		}
+		value = local
+	}
 	if value == "transparent" {
-		return "none"
+		return "#", "none"
 	}
 	color, ok := typstColors[value]
 	if !ok {
 		color = value
 	}
 	if !hexColor.MatchString(color) {
-		rec.Fail("Unsupported mathematical color")
+		fail("Unsupported mathematical color")
 	}
-	return "rgb(" + quote(color) + ")"
+	return "#", "rgb(" + quote(color) + ")"
 }
 
 func (t *Typst) group(node *Node) string {
@@ -182,7 +192,7 @@ func (t *Typst) styleIdentifier(text, style string, hasStyle bool) string {
 	}
 	function, ok := typstStyles[style]
 	if !ok {
-		rec.Fail("Unsupported Typst math variant: %s", style)
+		fail("Unsupported Typst math variant: %s", style)
 	}
 	return function + "(" + value + ")"
 }
@@ -192,12 +202,18 @@ func (t *Typst) number(node *Node) string {
 	if text == "" {
 		return t.empty(node)
 	}
-	value := ""
-	for _, part := range runs(text, "", false) {
-		value += part.text
+	// TeX's {,} in 10{,}000 produces a separate mn with ordinary-atom spacing.
+	if text == "," {
+		return `class("normal", ` + t.alphabet(node, "", false) + ")"
 	}
+	value := ""
+	var valueSb210 strings.Builder
+	for _, part := range runs(text, "", false) {
+		valueSb210.WriteString(part.text)
+	}
+	value += valueSb210.String()
 	if !typstNumeral.MatchString(value) {
-		rec.Fail("Unsupported Typst numeric token")
+		fail("Unsupported Typst numeric token")
 	}
 	return t.alphabet(node, "", false)
 }
@@ -205,7 +221,7 @@ func (t *Typst) number(node *Node) string {
 func (t *Typst) operator(node *Node) string {
 	text := t.token(node)
 	fence := boolean(node, "fence", strings.Contains(fences, text))
-	value := ""
+	var value string
 	if fence && utf8.RuneCountInString(text) == 1 {
 		value = "#symbol(" + quote(text) + ")"
 	} else {
@@ -249,7 +265,7 @@ func (t *Typst) fraction(node *Node) string {
 		style := t.presentation.Style(node)
 		level, has := style["scriptlevel"]
 		if !has {
-			panic(rec.Failure{Message: `key not found: "scriptlevel"`, Lookup: true})
+			lookupFail(`key not found: "scriptlevel"`)
 		}
 		return fmt.Sprintf("#l2d-frac($%s$, $%s$, %s, display: %t, level: %d)", parts[0], parts[1], length,
 			style["displaystyle"] == "true", rubyInteger(level))
@@ -365,34 +381,15 @@ func (t *Typst) bottomAccent(value string, decoration *Node) string {
 	case "underrightarrow":
 		return "attach(" + value + ", b: stretch(" + decorationText(decoration) + "))"
 	}
-	rec.Fail("Unsupported native Typst under-accent")
+	fail("Unsupported native Typst under-accent")
 	return ""
 }
 
 func (t *Typst) matrix(node *Node) string {
 	rows := t.matrixRows(node)
-	alignment, vertical, cells := [][]string{}, [][]string{}, [][]string{}
-	for _, row := range rows {
-		line := []string{}
-		for index, cell := range t.children(row, -1) {
-			line = append(line, Alignment(node, row, cell, index, "columnalign"))
-		}
-		alignment = append(alignment, line)
-	}
-	for _, row := range rows {
-		line := []string{}
-		for index, cell := range t.children(row, -1) {
-			line = append(line, Alignment(node, row, cell, index, "rowalign"))
-		}
-		vertical = append(vertical, line)
-	}
-	for _, row := range rows {
-		line := []string{}
-		for _, cell := range t.children(row, -1) {
-			line = append(line, t.renderMatrixCell(cell, row))
-		}
-		cells = append(cells, line)
-	}
+	alignment := t.matrixAlignments(node, rows, "columnalign")
+	vertical := t.matrixAlignments(node, rows, "rowalign")
+	cells := t.matrixCells(rows)
 	if uniform(alignment) && onlyBaseline(vertical) && !node.Has("columnspacing") && !node.Has("rowspacing") {
 		lines := []string{}
 		for _, line := range cells {
@@ -400,6 +397,37 @@ func (t *Typst) matrix(node *Node) string {
 		}
 		return "mat(delim: #none, align: #" + alignment[0][0] + ", " + strings.Join(lines, "; ") + ")"
 	}
+	values := t.matrixValues(rows, cells)
+	fields := []string{"alignments: " + stringRows(alignment), "vertical-alignments: " + stringRows(vertical)}
+	fields = append(fields, t.matrixSpacing(node)...)
+	return "#l2d-matrix((" + strings.Join(values, ", ") + ",), " + strings.Join(fields, ", ") + ")"
+}
+
+func (t *Typst) matrixAlignments(node *Node, rows []*Node, name string) [][]string {
+	result := [][]string{}
+	for _, row := range rows {
+		line := []string{}
+		for index, cell := range t.children(row, -1) {
+			line = append(line, Alignment(node, row, cell, index, name))
+		}
+		result = append(result, line)
+	}
+	return result
+}
+
+func (t *Typst) matrixCells(rows []*Node) [][]string {
+	result := [][]string{}
+	for _, row := range rows {
+		line := []string{}
+		for _, cell := range t.children(row, -1) {
+			line = append(line, t.renderMatrixCell(cell, row))
+		}
+		result = append(result, line)
+	}
+	return result
+}
+
+func (t *Typst) matrixValues(rows []*Node, cells [][]string) []string {
 	values := []string{}
 	for index, line := range cells {
 		bodies := []string{}
@@ -408,14 +436,18 @@ func (t *Typst) matrix(node *Node) string {
 		}
 		values = append(values, "("+strings.Join(bodies, ", ")+",)")
 	}
-	fields := []string{"alignments: " + stringRows(alignment), "vertical-alignments: " + stringRows(vertical)}
+	return values
+}
+
+func (t *Typst) matrixSpacing(node *Node) []string {
+	fields := []string{}
 	for _, name := range []string{"columnspacing", "rowspacing"} {
 		value, ok := node.Attribute(name)
 		if !ok {
 			continue
 		}
 		lengths := []string{}
-		for _, length := range strings.Fields(value) {
+		for length := range strings.FieldsSeq(value) {
 			lengths = append(lengths, NewLength(length, false).Typst())
 		}
 		label := "row-gaps"
@@ -424,7 +456,7 @@ func (t *Typst) matrix(node *Node) string {
 		}
 		fields = append(fields, label+": ("+strings.Join(lengths, ", ")+",)")
 	}
-	return "#l2d-matrix((" + strings.Join(values, ", ") + ",), " + strings.Join(fields, ", ") + ")"
+	return fields
 }
 
 func uniform(rows [][]string) bool {
@@ -474,14 +506,17 @@ func (t *Typst) space(node *Node) string {
 			fields = append(fields, name+": "+NewLength(value, false).Typst())
 		}
 	}
+	prefix := "#"
 	if color, ok := node.Attribute("mathbackground"); ok {
-		fields = append(fields, "fill: "+colorValue(color))
+		var fill string
+		prefix, fill = typstFill(node, color)
+		fields = append(fields, "fill: "+fill)
 	}
 	extra := ""
 	if len(fields) > 0 {
 		extra = ", " + strings.Join(fields, ", ")
 	}
-	return "#l2d-space(" + widthValue + extra + ")"
+	return prefix + "l2d-space(" + widthValue + extra + ")"
 }
 
 func (t *Typst) phantom(node *Node) string {
@@ -490,7 +525,7 @@ func (t *Typst) phantom(node *Node) string {
 
 func (t *Typst) padded(node *Node) string {
 	fence, size := FenceBox(node)
-	value := ""
+	var value string
 	if fence != nil {
 		value = "#l2d-fenced(" + t.equation(t.operator(fence), node) + ", minsize: " + size.Typst() + ", maxsize: " + size.Typst() + ")"
 	} else {

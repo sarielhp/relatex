@@ -66,6 +66,6 @@ func Decompress(compressed []byte, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	return io.ReadAll(io.LimitReader(reader, limit+1))
 }

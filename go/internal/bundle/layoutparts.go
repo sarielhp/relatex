@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/zgzip"
 )
 
@@ -76,26 +75,20 @@ func budgetSpans(sizes []int, budget int) []span {
 	return spans
 }
 
-// storeLayout writes the layout's pages as part files into directory/layout and returns the
-// reference the bundle stores; a layout read from a bundle has its part files copied, each
-// checked. The layout itself is not changed (the export formats read it meanwhile).
-func storeLayout(layout any, directory string, chapters []int64) any {
-	source, ok := layout.(rec.Map)
-	if !ok || source == nil {
-		return layout
-	}
+// storeLayout writes a layout or copies its existing parts, without changing the source.
+func storeLayout(layout layoutRecord, directory string, chapters []int64) layoutRecord {
 	target := filepath.Join(directory, LayoutDirectory)
 	if _, err := os.Lstat(target); err == nil {
-		rec.Fail("Layout parts destination exists")
+		fail("Layout parts destination exists")
 	}
 	check(os.MkdirAll(target, 0o755))
-	if Stored(source) {
-		return copyParts(source, directory)
+	if layout.parts.present {
+		return copyParts(layout, directory)
 	}
-	pages := rec.FetchList(source, "pages")
-	parts := []any{}
+	pages := layout.pages.required()
+	parts := []partReceipt{}
 	for _, chapter := range chapterSpans(len(pages), chapters) {
-		compacted := rec.FetchList(rec.AsMap(mapLayoutPages(rec.Map{"pages": pages[chapter.first:chapter.last]}, compactGlyph)), "pages")
+		compacted := codePages(pages[chapter.first:chapter.last], compactGlyph)
 		sizes := make([]int, len(compacted))
 		for index, page := range compacted {
 			sizes[index] = len(marshal(page))
@@ -104,47 +97,44 @@ func storeLayout(layout any, directory string, chapters []int64) any {
 			parts = append(parts, writePart(directory, compacted[cut.first:cut.last], chapter.first+cut.first+1))
 		}
 	}
-	reference := without(source, "pages")
-	reference["storage"], reference["page_count"], reference["parts"] = storedVersion, int64(len(pages)), parts
-	return reference
+	return layout.withParts(len(pages), parts)
 }
 
 // writePart writes one part file, its pages numbered from first, and returns its reference.
-func writePart(directory string, pages []any, first int) rec.Map {
+func writePart(directory string, pages []any, first int) partReceipt {
 	last := first + len(pages) - 1
-	stored := rec.AsMap(shareLayoutSVG(rec.Map{"pages": pages}))
-	stored["schema_version"], stored["first_page"], stored["last_page"] = partVersion, int64(first), int64(last)
-	expanded := append(marshal(stored), '\n')
+	stored, shared := sharePageSVGs(pages)
+	expanded := append(marshal(partBody{first: int64(first), last: int64(last), pages: stored, shared: shared}.record()), '\n')
 	if len(expanded) > maxBytes {
-		rec.Fail("Layout part exceeds expanded byte limit: pages %d-%d, %d bytes", first, last, len(expanded))
+		fail("Layout part exceeds expanded byte limit: pages %d-%d, %d bytes", first, last, len(expanded))
 	}
 	compressed, err := zgzip.Compress(expanded)
 	check(err)
 	name := fmt.Sprintf("%s/pages-%04d-%04d.json.gz", LayoutDirectory, first, last)
 	writeNew(filepath.Join(directory, filepath.FromSlash(name)), compressed)
-	return rec.Map{"file": name, "first_page": int64(first), "last_page": int64(last), "sha256": hexSum(compressed),
-		"bytes": int64(len(compressed)), "expanded_bytes": int64(len(expanded))}
+	return partReceipt{file: name, first: int64(first), last: int64(last), sha256: hexSum(compressed),
+		bytes: int64(len(compressed)), expandedBytes: int64(len(expanded))}
 }
 
-// copyParts copies the part files of a layout read from a bundle beside another bundle, each
-// checked against its reference, and returns the reference to store.
-func copyParts(layout rec.Map, directory string) rec.Map {
-	from := rec.FetchString(layout, directoryKey)
-	for _, value := range rec.FetchList(layout, "parts") {
-		part := rec.AsMap(value)
-		name := rec.FetchString(part, "file")
+// copyParts copies the part files of a layout read from a bundle beside another bundle.
+func copyParts(layout layoutRecord, directory string) layoutRecord {
+	from := layout.directory.required()
+	for _, value := range layout.parts.required() {
+		part := partFromRecord(value)
+		name := part.file.required()
 		writeNew(filepath.Join(directory, filepath.FromSlash(name)), readPartFile(from, part))
 	}
-	return without(layout, directoryKey)
+	layout.directory.clear()
+	return layout
 }
 
 // writeNew writes data to a new file, through a temporary file linked into place.
 func writeNew(path string, data []byte) {
 	if _, err := os.Lstat(path); err == nil {
-		rec.Fail("Bundle destination exists")
+		fail("Bundle destination exists")
 	}
 	temporary := fmt.Sprintf("%s.tmp-%d", path, os.Getpid())
-	defer os.Remove(temporary)
+	defer func() { _ = os.Remove(temporary) }()
 	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	check(err)
 	_, err = file.Write(data)

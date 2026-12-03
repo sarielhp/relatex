@@ -3,6 +3,7 @@ package evidence
 import (
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sort"
@@ -10,31 +11,146 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/stream"
 )
 
 const mathMLNamespace = "http://www.w3.org/1998/Math/MathML"
 
-// mathEvidence is the port of Relatex::MathEvidence: it reconciles execution identities and
-// full fragment coverage, never formula strings.
+// MathCandidate is a typed math_candidate record.
+type MathCandidate struct {
+	Formula         int64
+	Seq             int64
+	Entity          int64
+	HasTrial        bool
+	Trial           bool
+	HasTrialProv    bool
+	TrialProvenance string
+}
+
+// MathFragment is a typed math_fragment record.
+type MathFragment struct {
+	Fragment int64
+	Formula  int64
+	Seq      int64
+	Nodes    int64
+	Trial    bool
+}
+
+// MathRecord is a typed math record.
+type MathRecord struct {
+	Formula int64
+	MathML  string
+}
+
+// MathOccurrenceRec is a typed math_occurrence record.
+type MathOccurrenceRec struct {
+	Fragment int64
+	Formula  int64
+	First    int64
+	Last     int64
+	Seq      int64
+	Page     int64
+}
+
+// MathChoiceDiscard is a typed math_choice_discard diagnostic.
+type MathChoiceDiscard struct {
+	Seq                int64
+	Formula            int64
+	HasFormula         bool
+	Source             string
+	ChosenStyle        int64
+	HasStyle           bool
+	Choice             int64
+	HasChoice          bool
+	DiscardedFragments []int64
+	DiscardedValid     bool
+	KeptFragments      []int64
+	KeptValid          bool
+	wire               choiceJSON
+}
+
+// MathComposition is a typed external_math_composition diagnostic.
+type MathComposition struct {
+	Seq           int64
+	Formula       int64
+	HasFormula    bool
+	Source        string
+	Children      []int64
+	ChildrenValid bool
+}
+
+// MathInvisible is a typed external_math_without_ink diagnostic.
+type MathInvisible struct {
+	Seq        int64
+	Formula    int64
+	Source     string
+	ValidKeys  bool
+	ValidZeros bool
+}
+
+// EquationContext is a typed equation_context record.
+type EquationContext struct {
+	Entity int64
+	Seq    int64
+}
+
+// MathStreamInput holds all typed records required to verify math retention.
+type MathStreamInput struct {
+	Retained     bool
+	Adapter      string
+	Candidates   []MathCandidate
+	Fragments    []MathFragment
+	Maths        []MathRecord
+	Occurrences  []MathOccurrenceRec
+	Choices      []MathChoiceDiscard
+	Compositions []MathComposition
+	Invisibles   []MathInvisible
+	Equations    []EquationContext
+}
+
+// MathOccurrenceResult is one completed formula occurrence in a MathReportResult.
+type MathOccurrenceResult struct {
+	ID        string
+	Formula   int64
+	Fragments []int64
+	Pages     []int64
+}
+
+// MathDiagnostic is one diagnostic emitted by math verification.
+type MathDiagnostic struct {
+	Code         string
+	Formulas     []int64
+	Formula      int64
+	HasFormula   bool
+	MissingNodes map[string]int64
+}
+
+// MathReportResult is the typed output of BuildMathReport.
+type MathReportResult struct {
+	Status              string
+	Occurrences         []MathOccurrenceResult
+	DiscardedCandidates []int64
+	TrialFragments      []int64
+	Diagnostics         []MathDiagnostic
+	ChoiceDiscards      []MathChoiceDiscard
+}
+
 type mathEvidence struct {
-	records       []rec.Map
-	candidates    *omap.Map[int64, rec.Map]
-	fragments     *omap.Map[int64, rec.Map]
-	math          *omap.Map[int64, rec.Map]
-	diagnostics   []any
+	in            MathStreamInput
+	candidates    *omap.Map[int64, MathCandidate]
+	fragments     *omap.Map[int64, MathFragment]
+	math          *omap.Map[int64, MathRecord]
+	diagnostics   []MathDiagnostic
 	open          *omap.Map[int64, *mathOccurrence]
 	completed     []*mathOccurrence
 	started       int
-	choiceDiscard []any
+	choiceDiscard []MathChoiceDiscard
 	choiceTrials  map[int64]bool
 }
 
 type mathOccurrence struct {
 	formula int64
 	seen    *omap.Map[int64, *fragmentSeen]
-	pages   []any
+	pages   []int64
 	start   int
 }
 
@@ -43,25 +159,42 @@ type fragmentSeen struct {
 	last  int64
 }
 
-// MathReport is MathEvidence.new(records).report.
-func MathReport(records []rec.Map) rec.Map {
-	m := &mathEvidence{records: records, candidates: omap.New[int64, rec.Map](), fragments: omap.New[int64, rec.Map](),
-		math: omap.New[int64, rec.Map](), open: omap.New[int64, *mathOccurrence](), choiceTrials: map[int64]bool{},
-		diagnostics: []any{}}
+// BuildMathReport reconciles execution identities and full fragment coverage on typed inputs.
+func BuildMathReport(in MathStreamInput) (MathReportResult, error) {
+	if !in.Retained {
+		return MathReportResult{
+			Status:              "unavailable",
+			Occurrences:         []MathOccurrenceResult{},
+			DiscardedCandidates: []int64{},
+			TrialFragments:      []int64{},
+			Diagnostics:         []MathDiagnostic{},
+		}, nil
+	}
+	m := &mathEvidence{
+		in:           in,
+		candidates:   omap.New[int64, MathCandidate](),
+		fragments:    omap.New[int64, MathFragment](),
+		math:         omap.New[int64, MathRecord](),
+		open:         omap.New[int64, *mathOccurrence](),
+		choiceTrials: map[int64]bool{},
+		diagnostics:  []MathDiagnostic{},
+	}
 	return m.report()
 }
 
-func (m *mathEvidence) report() rec.Map {
-	if !stream.Retained(m.records[0]) {
-		return rec.Map{"status": "unavailable", "occurrences": []any{}, "discarded_candidates": []any{},
-			"trial_fragments": []any{}, "diagnostics": []any{}}
+func (m *mathEvidence) report() (MathReportResult, error) {
+	if err := m.inventory(); err != nil {
+		return MathReportResult{}, err
 	}
-	m.inventory()
-	m.inventoryCompositions()
-	m.inventoryChoices()
-	for _, record := range m.records {
-		if record["kind"] == "math_occurrence" {
-			m.observe(record)
+	if err := m.inventoryCompositions(); err != nil {
+		return MathReportResult{}, err
+	}
+	if err := m.inventoryChoices(); err != nil {
+		return MathReportResult{}, err
+	}
+	for _, record := range m.in.Occurrences {
+		if err := m.observe(record); err != nil {
+			return MathReportResult{}, err
 		}
 	}
 	for m.open.Len() > 0 {
@@ -69,31 +202,36 @@ func (m *mathEvidence) report() rec.Map {
 		m.incomplete(entry)
 	}
 	occurrences, retained := m.occurrences()
-	m.missingDiagnostics()
+	if err := m.missingDiagnostics(); err != nil {
+		return MathReportResult{}, err
+	}
 	status := "verified"
-	// Formulas with no visible nodes (a paragraph inside the math box) are listed but do not
-	// make the retention unresolved: the export prints them from their MathML and says so.
-	for _, row := range m.diagnostics {
-		if rec.AsMap(row)["code"] != "math_without_visible_nodes" {
+	for _, diag := range m.diagnostics {
+		if diag.Code != "math_without_visible_nodes" {
 			status = "unresolved"
 		}
 	}
-	result := rec.Map{"status": status, "occurrences": occurrences,
-		"discarded_candidates": ints(subtract(m.candidates.Keys(), retained)), "trial_fragments": ints(m.trialFragments()),
-		"diagnostics": m.diagnostics}
-	if len(m.choiceDiscard) > 0 {
-		result["choice_discards"] = m.choiceDiscard
-	}
-	return result
+	return MathReportResult{
+		Status:              status,
+		Occurrences:         occurrences,
+		DiscardedCandidates: subtract(m.candidates.Keys(), retained),
+		TrialFragments:      m.trialFragments(),
+		Diagnostics:         m.diagnostics,
+		ChoiceDiscards:      m.choiceDiscard,
+	}, nil
 }
 
-func (m *mathEvidence) occurrences() ([]any, []int64) {
+func (m *mathEvidence) occurrences() ([]MathOccurrenceResult, []int64) {
 	sort.SliceStable(m.completed, func(i, j int) bool { return m.completed[i].start < m.completed[j].start })
-	occurrences := make([]any, 0, len(m.completed))
+	occurrences := make([]MathOccurrenceResult, 0, len(m.completed))
 	retained := []int64{}
 	for index, entry := range m.completed {
-		occurrences = append(occurrences, rec.Map{"id": "m" + strconv.Itoa(index+1), "formula": entry.formula,
-			"fragments": ints(entry.seen.Keys()), "pages": uniqueValues(entry.pages)})
+		occurrences = append(occurrences, MathOccurrenceResult{
+			ID:        "m" + strconv.Itoa(index+1),
+			Formula:   entry.formula,
+			Fragments: entry.seen.Keys(),
+			Pages:     uniquePages(entry.pages),
+		})
 		if !slices.Contains(retained, entry.formula) {
 			retained = append(retained, entry.formula)
 		}
@@ -101,7 +239,7 @@ func (m *mathEvidence) occurrences() ([]any, []int64) {
 	return occurrences, retained
 }
 
-func (m *mathEvidence) missingDiagnostics() {
+func (m *mathEvidence) missingDiagnostics() error {
 	missing := []int64{}
 	for _, id := range m.candidates.Keys() {
 		if !m.math.Has(id) {
@@ -109,23 +247,32 @@ func (m *mathEvidence) missingDiagnostics() {
 		}
 	}
 	if len(missing) > 0 {
-		m.diagnostics = append(m.diagnostics, rec.Map{"code": "missing_mathml", "formulas": ints(missing)})
+		m.diagnostics = append(m.diagnostics, MathDiagnostic{Code: "missing_mathml", Formulas: missing})
 	}
 	visible := []int64{}
-	m.fragments.Each(func(_ int64, fragment rec.Map) {
+	m.fragments.Each(func(_ int64, fragment MathFragment) {
 		if !m.trial(fragment) {
-			visible = append(visible, rec.FetchInt(fragment, "formula"))
+			visible = append(visible, fragment.Formula)
 		}
 	})
-	empty := subtract(subtract(subtract(m.candidates.Keys(), visible), m.externalTrials()), m.nativeInvisible())
-	if len(empty) > 0 {
-		m.diagnostics = append(m.diagnostics, rec.Map{"code": "math_without_visible_nodes", "formulas": ints(empty)})
+	trials, err := m.externalTrials()
+	if err != nil {
+		return err
 	}
+	invisible, err := m.nativeInvisible()
+	if err != nil {
+		return err
+	}
+	empty := subtract(subtract(subtract(m.candidates.Keys(), visible), trials), invisible)
+	if len(empty) > 0 {
+		m.diagnostics = append(m.diagnostics, MathDiagnostic{Code: "math_without_visible_nodes", Formulas: empty})
+	}
+	return nil
 }
 
 func (m *mathEvidence) trialFragments() []int64 {
 	trials := []int64{}
-	m.fragments.Each(func(id int64, fragment rec.Map) {
+	m.fragments.Each(func(id int64, fragment MathFragment) {
 		if m.trial(fragment) {
 			trials = append(trials, id)
 		}
@@ -133,80 +280,85 @@ func (m *mathEvidence) trialFragments() []int64 {
 	return trials
 }
 
-func (m *mathEvidence) nativeInvisible() []int64 {
+func (m *mathEvidence) nativeInvisible() ([]int64, error) {
 	result := []int64{}
-	for _, record := range m.records {
-		if record["code"] != "external_math_without_ink" {
-			continue
-		}
-		id := rec.FetchInt(record, "formula")
-		candidate, known := m.candidates.Get(id)
-		keys := sortedKeys(record)
-		valid := m.records[0]["adapter"] == "external" && record["source"] == "native-math-boxes" &&
-			slices.Equal(keys, []string{"code", "formula", "glyphs", "kind", "rules", "seq", "source"}) &&
-			rec.Equal(record["glyphs"], int64(0)) && rec.Equal(record["rules"], int64(0)) && known && m.math.Has(id) &&
-			rec.FetchInt(candidate, "seq") < rec.FetchInt(record, "seq") && !m.hasFragmentOf(id)
+	for _, record := range m.in.Invisibles {
+		candidate, known := m.candidates.Get(record.Formula)
+		valid := m.in.Adapter == "external" && record.Source == "native-math-boxes" &&
+			record.ValidKeys && record.ValidZeros && known && m.math.Has(record.Formula) &&
+			candidate.Seq < record.Seq && !m.hasFragmentOf(record.Formula)
 		if !valid {
-			rec.Fail("Invalid native invisible-math provenance")
+			return nil, failError("Invalid native invisible-math provenance")
 		}
-		result = append(result, id)
+		result = append(result, record.Formula)
 	}
-	return result
+	return result, nil
 }
 
 func (m *mathEvidence) hasFragmentOf(formula int64) bool {
 	found := false
-	m.fragments.Each(func(_ int64, fragment rec.Map) {
-		if rec.FetchInt(fragment, "formula") == formula {
+	m.fragments.Each(func(_ int64, fragment MathFragment) {
+		if fragment.Formula == formula {
 			found = true
 		}
 	})
 	return found
 }
 
-func (m *mathEvidence) inventory() {
-	for _, record := range m.records {
-		switch rec.Fetch(record, "kind") {
-		case "math_candidate":
-			m.validateExternalTrial(record)
-			unique(m.candidates, rec.FetchInt(record, "formula"), record)
-		case "math_fragment":
-			if !m.candidates.Has(rec.FetchInt(record, "formula")) {
-				rec.Fail("Unknown formula in fragment")
-			}
-			unique(m.fragments, rec.FetchInt(record, "fragment"), record)
-		case "math":
-			id := rec.FetchInt(record, "formula")
-			if !m.candidates.Has(id) {
-				rec.Fail("MathML has no execution candidate")
-			}
-			validateMathML(rec.FetchString(record, "mathml"))
-			unique(m.math, id, record)
+func (m *mathEvidence) inventory() error {
+	for _, cand := range m.in.Candidates {
+		if err := m.validateExternalTrial(cand); err != nil {
+			return err
 		}
+		if m.candidates.Has(cand.Formula) {
+			return failError("Duplicate math identity")
+		}
+		m.candidates.Set(cand.Formula, cand)
 	}
+	for _, frag := range m.in.Fragments {
+		if !m.candidates.Has(frag.Formula) {
+			return failError("Unknown formula in fragment")
+		}
+		if m.fragments.Has(frag.Fragment) {
+			return failError("Duplicate math identity")
+		}
+		m.fragments.Set(frag.Fragment, frag)
+	}
+	for _, rec := range m.in.Maths {
+		if !m.candidates.Has(rec.Formula) {
+			return failError("MathML has no execution candidate")
+		}
+		if err := validateMathML(rec.MathML); err != nil {
+			return err
+		}
+		if m.math.Has(rec.Formula) {
+			return failError("Duplicate math identity")
+		}
+		m.math.Set(rec.Formula, rec)
+	}
+	return nil
 }
 
-func (m *mathEvidence) validateExternalTrial(record rec.Map) {
-	_, trial := record["trial"]
-	_, provenance := record["trial_provenance"]
-	if !trial && !provenance {
-		return
+func (m *mathEvidence) validateExternalTrial(cand MathCandidate) error {
+	if !cand.HasTrial && !cand.HasTrialProv {
+		return nil
 	}
-	valid := m.records[0]["adapter"] == "external" && record["trial"] == true && record["trial_provenance"] == "amsmath-ifmeasuring"
-	if !valid {
-		rec.Fail("Invalid external math trial provenance")
+	if m.in.Adapter == "external" && cand.Trial && cand.TrialProvenance == "amsmath-ifmeasuring" {
+		return nil
 	}
+	return failError("Invalid external math trial provenance")
 }
 
-func (m *mathEvidence) externalTrials() []int64 {
+func (m *mathEvidence) externalTrials() ([]int64, error) {
 	result := []int64{}
-	m.candidates.Each(func(id int64, candidate rec.Map) {
-		if candidate["trial"] != true {
+	var trialErr error
+	m.candidates.Each(func(id int64, candidate MathCandidate) {
+		if trialErr != nil || !candidate.Trial {
 			return
 		}
-		fragments := []rec.Map{}
-		m.fragments.Each(func(_ int64, fragment rec.Map) {
-			if rec.FetchInt(fragment, "formula") == id {
+		fragments := []MathFragment{}
+		m.fragments.Each(func(_ int64, fragment MathFragment) {
+			if fragment.Formula == id {
 				fragments = append(fragments, fragment)
 			}
 		})
@@ -214,19 +366,19 @@ func (m *mathEvidence) externalTrials() []int64 {
 			return
 		}
 		for _, fragment := range fragments {
-			if !truthy(rec.Fetch(fragment, "trial")) {
-				rec.Fail("Declared external math trial has nontrial fragments")
+			if !fragment.Trial {
+				trialErr = failError("Declared external math trial has nontrial fragments")
+				return
 			}
 		}
 		result = append(result, id)
 	})
-	return result
+	return result, trialErr
 }
 
-// validateMathML requires well-formed XML whose root is MathML's math element.
-func validateMathML(text string) {
+func validateMathML(text string) error {
 	if strings.Contains(text, "<!") {
-		rec.Fail("MathML declarations are unsupported")
+		return failError("MathML declarations are unsupported")
 	}
 	decoder := xml.NewDecoder(strings.NewReader(text))
 	var root *xml.StartElement
@@ -236,7 +388,7 @@ func validateMathML(text string) {
 			break
 		}
 		if err != nil {
-			rec.Fail("Invalid MathML: %s", err.Error())
+			return failErrorf("Invalid MathML: %s", err.Error())
 		}
 		if start, ok := token.(xml.StartElement); ok && root == nil {
 			element := start
@@ -244,197 +396,190 @@ func validateMathML(text string) {
 		}
 	}
 	if root == nil || root.Name.Local != "math" || root.Name.Space != mathMLNamespace {
-		rec.Fail("Expected MathML root and namespace")
+		return failError("Expected MathML root and namespace")
 	}
+	return nil
 }
 
-func (m *mathEvidence) inventoryChoices() {
+func (m *mathEvidence) inventoryChoices() error {
 	choices := map[int64]bool{}
-	for _, record := range m.records {
-		if record["kind"] != "diagnostic" || rec.Fetch(record, "code") != "math_choice_discard" {
-			continue
-		}
-		formula, known := m.candidates.Get(asInt(record["formula"]))
-		style, styled := record["chosen_style"].(int64)
-		choice, chosen := record["choice"].(int64)
-		valid := record["source"] == "luatex-mlist-style" && styled && style >= 0 && style <= 7 && chosen && choice > 0 &&
-			!choices[choice] && known && rec.FetchInt(formula, "seq") < rec.FetchInt(record, "seq")
+	for _, record := range m.in.Choices {
+		formula, known := m.candidates.Get(record.Formula)
+		valid := record.HasFormula && record.Source == "luatex-mlist-style" &&
+			record.HasStyle && record.ChosenStyle >= 0 && record.ChosenStyle <= 7 &&
+			record.HasChoice && record.Choice > 0 && !choices[record.Choice] &&
+			known && formula.Seq < record.Seq
 		if !valid {
-			rec.Fail("Invalid math-choice provenance")
+			return failError("Invalid math-choice provenance")
 		}
-		discarded := m.choiceFragments(record, "discarded_fragments")
-		kept := m.choiceFragments(record, "kept_fragments")
+		discarded, err := m.choiceFragments(record, record.DiscardedFragments, record.DiscardedValid)
+		if err != nil {
+			return err
+		}
+		kept, err := m.choiceFragments(record, record.KeptFragments, record.KeptValid)
+		if err != nil {
+			return err
+		}
 		if len(discarded) == 0 || intersects(discarded, kept) {
-			rec.Fail("Empty or overlapping math-choice discard")
+			return failError("Empty or overlapping math-choice discard")
 		}
 		for _, id := range discarded {
 			m.choiceTrials[id] = true
 		}
 		m.choiceDiscard = append(m.choiceDiscard, record)
-		choices[rec.FetchInt(record, "choice")] = true
+		choices[record.Choice] = true
 	}
+	return nil
 }
 
-func (m *mathEvidence) inventoryCompositions() {
-	for _, record := range m.records {
-		if record["code"] != "external_math_composition" {
-			continue
-		}
-		parent, known := m.candidates.Get(asInt(record["formula"]))
-		children, isList := record["children"].([]any)
-		valid := m.records[0]["adapter"] == "external" && record["source"] == "native-alignment-cells" && known &&
-			rec.FetchInt(parent, "seq") < rec.FetchInt(record, "seq") && isList && len(children) > 0 && uniqueList(children)
+func (m *mathEvidence) inventoryCompositions() error {
+	for _, record := range m.in.Compositions {
+		parent, known := m.candidates.Get(record.Formula)
+		valid := m.in.Adapter == "external" && record.Source == "native-alignment-cells" &&
+			record.HasFormula && known && parent.Seq < record.Seq &&
+			record.ChildrenValid && len(record.Children) > 0 && uniqueInt64s(record.Children)
 		if !valid {
-			rec.Fail("Invalid native math composition")
+			return failError("Invalid native math composition")
 		}
-		for _, child := range children {
-			m.validateChild(child, parent)
+		for _, child := range record.Children {
+			if err := m.validateChild(child, parent); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
 }
 
-func (m *mathEvidence) validateChild(child any, parent rec.Map) {
-	id, isInt := child.(int64)
+func (m *mathEvidence) validateChild(id int64, parent MathCandidate) error {
 	candidate, known := m.candidates.Get(id)
-	if !isInt || !known || id >= rec.FetchInt(parent, "formula") || rec.FetchInt(candidate, "seq") >= rec.FetchInt(parent, "seq") ||
-		!m.adoptable(candidate, parent) {
-		rec.Fail("Foreign or premature native matrix cell")
+	if !known || id >= parent.Formula || candidate.Seq >= parent.Seq || !m.adoptable(candidate, parent) {
+		return failError("Foreign or premature native matrix cell")
 	}
+	return nil
 }
 
-// adoptable reports whether a composed formula may take the candidate as a cell: it lies in the
-// parent's entity, or in an equation context of its own that closed before the parent (empheq sets its
-// alignat in a box, then the box in an equation of the enclosing paragraph, paper 414).
-func (m *mathEvidence) adoptable(candidate, parent rec.Map) bool {
-	entity := rec.Fetch(candidate, "entity")
-	if rec.Equal(entity, rec.Fetch(parent, "entity")) {
+func (m *mathEvidence) adoptable(candidate, parent MathCandidate) bool {
+	if candidate.Entity == parent.Entity {
 		return true
 	}
-	for _, record := range m.records {
-		if record["code"] == "equation_context" && rec.Equal(rec.Fetch(record, "entity"), entity) &&
-			rec.FetchInt(record, "seq") < rec.FetchInt(candidate, "seq") {
+	for _, eq := range m.in.Equations {
+		if eq.Entity == candidate.Entity && eq.Seq < candidate.Seq {
 			return true
 		}
 	}
 	return false
 }
 
-func (m *mathEvidence) choiceFragments(record rec.Map, field string) []int64 {
-	list, ok := record[field].([]any)
-	if !ok || !uniqueList(list) {
-		rec.Fail("Invalid math-choice fragment list")
+func (m *mathEvidence) choiceFragments(record MathChoiceDiscard, list []int64, validList bool) ([]int64, error) {
+	if !validList || !uniqueInt64s(list) {
+		return nil, failError("Invalid math-choice fragment list")
 	}
-	ids := make([]int64, 0, len(list))
-	for _, item := range list {
-		id, isInt := item.(int64)
+	for _, id := range list {
 		fragment, known := m.fragments.Get(id)
-		if !isInt || id <= 0 || !known || !rec.Equal(rec.Fetch(fragment, "formula"), rec.Fetch(record, "formula")) ||
-			rec.FetchInt(fragment, "seq") >= rec.FetchInt(record, "seq") {
-			rec.Fail("Dangling, foreign, or premature math-choice fragment")
+		if id <= 0 || !known || fragment.Formula != record.Formula || fragment.Seq >= record.Seq {
+			return nil, failError("Dangling, foreign, or premature math-choice fragment")
 		}
-		ids = append(ids, id)
 	}
-	return ids
+	return list, nil
 }
 
-func (m *mathEvidence) trial(fragment rec.Map) bool {
-	return truthy(rec.Fetch(fragment, "trial")) || m.choiceTrials[rec.FetchInt(fragment, "fragment")]
+func (m *mathEvidence) trial(fragment MathFragment) bool {
+	return fragment.Trial || m.choiceTrials[fragment.Fragment]
 }
 
-func unique(inventory *omap.Map[int64, rec.Map], id int64, record rec.Map) {
-	if inventory.Has(id) {
-		rec.Fail("Duplicate math identity")
-	}
-	inventory.Set(id, record)
-}
-
-func (m *mathEvidence) observe(record rec.Map) {
-	fragment, known := m.fragments.Get(rec.FetchInt(record, "fragment"))
-	if !known || !rec.Equal(rec.Fetch(fragment, "formula"), rec.Fetch(record, "formula")) {
-		rec.Fail("Dangling math fragment")
+func (m *mathEvidence) observe(record MathOccurrenceRec) error {
+	fragment, known := m.fragments.Get(record.Fragment)
+	if !known || fragment.Formula != record.Formula {
+		return failError("Dangling math fragment")
 	}
 	if m.trial(fragment) {
-		rec.Fail("Trial mathematics survived shipout")
+		return failError("Trial mathematics survived shipout")
 	}
-	validateRange(record, fragment)
-	formula := rec.FetchInt(record, "formula")
-	entry, open := m.open.Get(formula)
+	if err := validateRange(record, fragment); err != nil {
+		return err
+	}
+	entry, open := m.open.Get(record.Formula)
 	if !open {
-		entry = m.startOccurrence(formula)
-		m.open.Set(formula, entry)
+		entry = m.startOccurrence(record.Formula)
+		m.open.Set(record.Formula, entry)
 	}
-	fragmentID := rec.FetchInt(record, "fragment")
-	first, last := rec.FetchInt(record, "first"), rec.FetchInt(record, "last")
-	// A range that does not continue the open occurrence starts a new one (a box shown
-	// partly, then again in full); the partial one is incomplete.
-	if seenFragment(entry, fragmentID).last >= first {
-		if first != 1 {
-			rec.Fail("Overlapping or reversed math ranges before a complete occurrence")
+	seen, err := seenFragment(entry, record.Fragment)
+	if err != nil {
+		return err
+	}
+	if seen.last >= record.First {
+		if record.First != 1 {
+			return failError("Overlapping or reversed math ranges before a complete occurrence")
 		}
 		m.incomplete(entry)
-		entry = m.startOccurrence(formula)
-		m.open.Set(formula, entry)
+		entry = m.startOccurrence(record.Formula)
+		m.open.Set(record.Formula, entry)
+		seen, err = seenFragment(entry, record.Fragment)
+		if err != nil {
+			return err
+		}
 	}
-	seen := seenFragment(entry, fragmentID)
-	seen.count += last - first + 1
-	seen.last = last
-	entry.pages = append(entry.pages, rec.Fetch(record, "page"))
+	seen.count += record.Last - record.First + 1
+	seen.last = record.Last
+	entry.pages = append(entry.pages, record.Page)
 	if m.covered(entry) {
 		m.completed = append(m.completed, entry)
 		m.open.Delete(entry.formula)
 	}
+	return nil
 }
 
-func seenFragment(entry *mathOccurrence, id int64) *fragmentSeen {
+func seenFragment(entry *mathOccurrence, id int64) (*fragmentSeen, error) {
 	seen, ok := entry.seen.Get(id)
 	if !ok {
-		rec.Fail("key not found: %d", id)
+		return nil, fmt.Errorf("key not found: %d", id)
 	}
-	return seen
+	return seen, nil
 }
 
 func (m *mathEvidence) covered(entry *mathOccurrence) bool {
 	complete := true
 	entry.seen.Each(func(id int64, found *fragmentSeen) {
 		fragment, _ := m.fragments.Get(id)
-		if found.count != rec.FetchInt(fragment, "nodes") {
+		if found.count != fragment.Nodes {
 			complete = false
 		}
 	})
 	return complete
 }
 
-// startOccurrence: occurrences of several formulas can be open at once (a formula inside
-// \text{} inside another formula is printed between the outer formula's pieces); each
-// completes on its own, and occurrences keep the order in which they started.
 func (m *mathEvidence) startOccurrence(formula int64) *mathOccurrence {
 	m.started++
-	entry := &mathOccurrence{formula: formula, seen: omap.New[int64, *fragmentSeen](), pages: []any{}, start: m.started}
-	m.fragments.Each(func(id int64, fragment rec.Map) {
-		if rec.FetchInt(fragment, "formula") == formula && !m.trial(fragment) {
+	entry := &mathOccurrence{formula: formula, seen: omap.New[int64, *fragmentSeen](), pages: []int64{}, start: m.started}
+	m.fragments.Each(func(id int64, fragment MathFragment) {
+		if fragment.Formula == formula && !m.trial(fragment) {
 			entry.seen.Set(id, &fragmentSeen{})
 		}
 	})
 	return entry
 }
 
-func validateRange(record, fragment rec.Map) {
-	first, last := rec.FetchInt(record, "first"), rec.FetchInt(record, "last")
-	if first <= 0 || first > last || last > rec.FetchInt(fragment, "nodes") {
-		rec.Fail("Invalid retained math range")
+func validateRange(record MathOccurrenceRec, fragment MathFragment) error {
+	if record.First <= 0 || record.First > record.Last || record.Last > fragment.Nodes {
+		return failError("Invalid retained math range")
 	}
-	if rec.FetchInt(record, "seq") <= rec.FetchInt(fragment, "seq") {
-		rec.Fail("Math occurrence precedes fragment definition")
+	if record.Seq <= fragment.Seq {
+		return failError("Math occurrence precedes fragment definition")
 	}
+	return nil
 }
 
 func (m *mathEvidence) incomplete(entry *mathOccurrence) {
-	missing := rec.Map{}
+	missing := map[string]int64{}
 	entry.seen.Each(func(id int64, seen *fragmentSeen) {
 		fragment, _ := m.fragments.Get(id)
-		missing[strconv.FormatInt(id, 10)] = rec.FetchInt(fragment, "nodes") - seen.count
+		missing[strconv.FormatInt(id, 10)] = fragment.Nodes - seen.count
 	})
-	m.diagnostics = append(m.diagnostics, rec.Map{"code": "incomplete_math_occurrence", "formula": entry.formula,
-		"missing_nodes": missing})
+	m.diagnostics = append(m.diagnostics, MathDiagnostic{
+		Code:         "incomplete_math_occurrence",
+		Formula:      entry.formula,
+		HasFormula:   true,
+		MissingNodes: missing,
+	})
 	m.open.Delete(entry.formula)
 }

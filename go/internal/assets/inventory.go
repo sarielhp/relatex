@@ -5,153 +5,145 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/sarielhp/relatex/internal/inline"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
-// readingImages are the image spans of a reading's blocks and note blocks, table cells included.
-func readingImages(reading rec.Map) []rec.Map {
-	blocks := rec.FetchList(reading, "blocks")
-	for _, note := range rec.FetchList(rec.FetchMap(reading, "notes"), "notes") {
-		blocks = append(slices.Clip(blocks), rec.FetchList(rec.AsMap(note), "blocks")...)
-	}
-	content := []any{}
-	for _, block := range blocks {
-		content = append(content, rec.FetchList(rec.AsMap(block), "content")...)
-	}
-	images := []rec.Map{}
-	for _, span := range inline.Deep(content) {
-		if rec.Fetch(span, "type") == "image" {
-			images = append(images, span)
-		}
-	}
-	return images
-}
-
-// FromReading is PaperMediaAssets.from_reading: the verified assets of a reading's images,
-// read through read (a filename the probe recorded).
-func FromReading(reading rec.Map, read func(name string) []byte) rec.Map {
-	images := readingImages(reading)
-	placed := slices.ContainsFunc(images, func(image rec.Map) bool { _, ok := image["placement"]; return ok })
+// ReadInventory verifies the reading's images against their artifact bytes.
+func ReadInventory(reading map[string]any, read func(string) ([]byte, error)) (_ *mediamodel.Inventory, err error) {
+	defer stagefail.Recover(&err)
+	images := decodeReadingImages(reading)
+	placed := slices.ContainsFunc(images, func(image readingImage) bool { return image.hasPlacement })
 	if !placed {
 		return pngFromReading(images, read)
 	}
-	groups := omap.New[any, []rec.Map]()
+	groups := omap.New[string, []readingImage]()
 	for _, image := range images {
-		sha := rec.Fetch(image, "sha256")
+		sha := image.fetchSHA()
 		uses, _ := groups.Get(sha)
 		groups.Set(sha, append(uses, image))
 	}
 	type group struct {
-		sha  any
-		uses []rec.Map
+		sha  string
+		uses []readingImage
 	}
 	ordered := []group{}
-	groups.Each(func(sha any, uses []rec.Map) { ordered = append(ordered, group{sha, uses}) })
+	groups.Each(func(sha string, uses []readingImage) { ordered = append(ordered, group{sha, uses}) })
 	// Each source is turned into its representations by programs of its own: the groups run side by
 	// side, and the first failure in order is the one raised.
-	descriptors := make([]rec.Map, len(ordered))
-	failures := make([]any, len(ordered))
+	descriptors := make([]map[string]any, len(ordered))
+	failures := make([]error, len(ordered))
+	unexpected := make([]any, len(ordered))
 	limit := make(chan struct{}, runtime.NumCPU())
 	var wait sync.WaitGroup
 	for index, item := range ordered {
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
+		wait.Go(func() {
 			limit <- struct{}{}
 			defer func() { <-limit }()
-			defer func() { failures[index] = recover() }()
-			descriptors[index] = describeUses(item.uses, read)
-		}()
+			defer func() { unexpected[index] = recover() }()
+			descriptors[index], failures[index] = describeUses(item.uses, read)
+		})
 	}
 	wait.Wait()
-	for _, failure := range failures {
+	for i, failure := range failures {
+		if unexpected[i] != nil {
+			panic(unexpected[i])
+		}
 		if failure != nil {
-			panic(failure)
+			return nil, failure
 		}
 	}
-	items := rec.Map{}
+	items := make(map[string]map[string]any, len(ordered))
 	for index, item := range ordered {
-		items[rec.AsString(item.sha)] = descriptors[index]
+		items[item.sha] = descriptors[index]
 	}
-	return rec.Map{"status": "source_verified", "items": items}
+	return &mediamodel.Inventory{Status: "source_verified", Items: items}, nil
 }
 
 // describeUses is the asset of one source: its descriptor with every placement of its uses.
-func describeUses(uses []rec.Map, read func(name string) []byte) rec.Map {
+func describeUses(uses []readingImage, read func(string) ([]byte, error)) (_ map[string]any, err error) {
+	defer stagefail.Recover(&err)
 	for _, image := range uses {
-		if _, ok := image["placement"]; !ok {
-			rec.Fail("Mixed legacy and placement-aware media in one producer")
+		if !image.hasPlacement {
+			return nil, stagefail.Failure{Message: "Mixed legacy and placement-aware media in one producer"}
 		}
 	}
-	data := readSources(uses, read)
+	data, err := readSources(uses, read)
+	if err != nil {
+		return nil, err
+	}
 	if allSimplePNG(uses) {
-		return mediamodel.PNGFromBytes(data, uses[0]).Descriptor()
+		return mediamodel.PNGFromBytes(data, uses[0].raw).Descriptor(), nil
 	}
-	builder := NewDerivatives(data, uses[0])
-	var asset rec.Map
+	builder := NewDerivatives(data, uses[0].raw)
+	var asset map[string]any
 	for _, image := range uses {
-		asset = builder.Add(rec.FetchMap(image, "placement"))
+		asset = builder.Add(image.fetchPlacement())
 	}
-	return asset
+	return asset, nil
 }
 
-func allSimplePNG(uses []rec.Map) bool {
+func allSimplePNG(uses []readingImage) bool {
 	for _, image := range uses {
-		if rec.Fetch(image, "mime_type") != "image/png" || !mediamodel.SimplePlacement(rec.FetchMap(image, "placement")) {
+		if !image.isSimplePNG() {
 			return false
 		}
 	}
 	return true
 }
 
-func readSources(uses []rec.Map, read func(name string) []byte) []byte {
+func readSources(uses []readingImage, read func(string) ([]byte, error)) ([]byte, error) {
 	files := map[string][]byte{}
 	for _, image := range uses {
-		path := rec.FetchString(image, "filename")
-		if _, ok := files[path]; !ok {
-			files[path] = read(path)
+		path := image.fetchFilename()
+		if _, ok := files[path]; ok {
+			continue
 		}
+		data, err := read(path)
+		if err != nil {
+			return nil, err
+		}
+		files[path] = data
 	}
 	for _, image := range uses {
-		data := files[rec.FetchString(image, "filename")]
-		if !rec.Equal(int64(len(data)), rec.Fetch(image, "bytes")) || hexDigest(data) != rec.Fetch(image, "sha256") {
-			rec.Fail("Repeated media source declaration differs from original bytes")
+		data := files[image.fetchFilename()]
+		if !image.matchesBytes(data) {
+			fail("Repeated media source declaration differs from original bytes")
 		}
-		if !rec.Equal(rec.Fetch(image, "mime_type"), rec.Fetch(uses[0], "mime_type")) {
-			rec.Fail("Repeated media MIME declarations differ")
+		if !image.sameMime(uses[0]) {
+			fail("Repeated media MIME declarations differ")
 		}
 	}
-	return files[rec.FetchString(uses[0], "filename")]
+	return files[uses[0].fetchFilename()], nil
 }
 
 // pngFromReading is PaperPNGAssets.from_reading: each observed file resolved through
 // immutable probe evidence.
-func pngFromReading(images []rec.Map, read func(name string) []byte) rec.Map {
+func pngFromReading(images []readingImage, read func(string) ([]byte, error)) (*mediamodel.Inventory, error) {
 	if len(images) == 0 {
-		return rec.Map{"status": "unverified"}
+		return &mediamodel.Inventory{Status: "unverified"}, nil
 	}
 	files := map[string]*mediamodel.PNG{}
-	items := rec.Map{}
+	items := map[string]map[string]any{}
 	for _, image := range images {
-		path := rec.FetchString(image, "filename")
+		path := image.fetchFilename()
 		png, ok := files[path]
 		if !ok {
-			png = mediamodel.NewPNG(read(path), image)
+			data, err := read(path)
+			if err != nil {
+				return nil, err
+			}
+			png = mediamodel.NewPNG(data, image.raw)
 			files[path] = png
 		}
-		for _, key := range []string{"sha256", "bytes", "pixel_width", "pixel_height"} {
-			declared, has := image[key]
-			if !has || !rec.Equal(png.Metadata[key], declared) {
-				rec.Fail("Conflicting PNG source declarations")
-			}
+		if !image.matchesPNGMetadata(png) {
+			fail("Conflicting PNG source declarations")
 		}
-		sha := rec.FetchString(image, "sha256")
+		sha := image.fetchSHA()
 		if _, seen := items[sha]; !seen {
 			items[sha] = png.Descriptor()
 		}
 	}
-	return rec.Map{"status": "source_verified", "items": items}
+	return &mediamodel.Inventory{Status: "source_verified", Items: items}, nil
 }

@@ -9,9 +9,6 @@ import (
 	"path"
 	"regexp"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/inline"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Numbered is FigureNames::NUMBERED: the name a figure without a source name takes.
@@ -30,6 +27,12 @@ var (
 	contentName = regexp.MustCompile(`^[0-9a-f]{32,}$`)
 	unsafeStem  = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 )
+
+// SpanRef identifies one image occurrence by its asset id and optional LaTeX source path.
+type SpanRef struct {
+	Asset  string
+	Source string
+}
 
 // Names is one output's naming state: the stem every asset's files share and the names its
 // files have taken.
@@ -53,56 +56,22 @@ func New() *Names {
 	return &Names{stems: map[string]string{}, taken: map[string]string{}, named: map[string]string{}}
 }
 
-// Occurrences is PaperImages.occurrences: the images of the reading order, rich cells in
-// display order, QED marks' images included.
-func Occurrences(document rec.Map) []rec.Map {
-	nodes := rec.FetchMap(document, "nodes")
-	images := []rec.Map{}
-	for _, id := range rec.FetchList(document, "block_order") {
-		for _, span := range inline.Flat(rec.FetchList(rec.Node(nodes, id), "content"), true) {
-			if rec.Fetch(span, "type") == "image" {
-				images = append(images, span)
-			}
-			// The image an author's QED mark shows (decision 176).
-			if mark, ok := span["image"].(rec.Map); ok && span["type"] == "symbol" {
-				images = append(images, mark)
-			}
-		}
-	}
-	return images
-}
-
-// SymbolImages are the images the document's symbols show: the author's QED marks (decision 176).
-func SymbolImages(document rec.Map) []rec.Map {
-	nodes := rec.FetchMap(document, "nodes")
-	marks := []rec.Map{}
-	for _, id := range rec.FetchList(document, "block_order") {
-		for _, span := range inline.Flat(rec.FetchList(rec.Node(nodes, id), "content"), true) {
-			if mark, ok := span["image"].(rec.Map); ok && span["type"] == "symbol" {
-				marks = append(marks, mark)
-			}
-		}
-	}
-	return marks
-}
-
-// Stems is PaperImages.stems: every figure of the document named in reading order, the state
-// each output starts from.
-func Stems(document rec.Map) *Names {
+// StemsOf names every figure in spans in reading order.
+func StemsOf(spans []SpanRef) *Names {
 	names := New()
-	for _, span := range Occurrences(document) {
-		names.Stem(rec.FetchString(span, "asset"), span)
+	for _, span := range spans {
+		names.StemOf(span.Asset, span.Source)
 	}
 	return names
 }
 
-// Stem is the stem every file of a figure shares, assigned once per asset: its LaTeX source
+// StemOf is the stem every file of a figure shares, assigned once per asset: its LaTeX source
 // name, or the next figure number.
-func (n *Names) Stem(asset string, span rec.Map) string {
+func (n *Names) StemOf(asset, source string) string {
 	if stem, known := n.stems[asset]; known {
 		return stem
 	}
-	stem, named := SourceStem(span)
+	stem, named := SourceStemOf(source)
 	if !named {
 		stem = n.nextNumber()
 	}
@@ -133,11 +102,10 @@ func (n *Names) Claim(digest string, candidates ...string) string {
 	}
 }
 
-// SourceStem is the figure's name as the author wrote it: the file it was included from,
-// without its directory or extension. It reports false when the paper holds no such name.
-func SourceStem(span rec.Map) (string, bool) {
-	origin, ok := span["source"].(string)
-	if !ok {
+// SourceStemOf is the figure's name as the author wrote it: the file it was included from,
+// without its directory or extension. It reports false when origin holds no such name.
+func SourceStemOf(origin string) (string, bool) {
+	if origin == "" {
 		return "", false
 	}
 	name := stemOf(origin)

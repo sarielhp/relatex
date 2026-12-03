@@ -1,26 +1,31 @@
 package paperdoc
 
 import (
+	"github.com/sarielhp/relatex/internal/stagefail"
+	"maps"
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // TestImageSpanTakesAFigureDescription: a span may carry a description from relatex/alt.toml
 // (decision 086), always with a known provenance and never empty.
 func TestImageSpanTakesAFigureDescription(t *testing.T) {
-	base := func() rec.Map {
-		return rec.Map{"type": "image", "id": "n-" + strings.Repeat("a", 64), "asset": strings.Repeat("b", 64),
+	base := func() map[string]any {
+		return map[string]any{"type": "image", "id": "n-" + strings.Repeat("a", 64), "asset": strings.Repeat("b", 64),
 			"width_sp": int64(10), "height_sp": int64(10)}
 	}
-	check := func(span rec.Map) (message string) {
+	check := func(span map[string]any) (message string) {
 		defer func() {
 			if value := recover(); value != nil {
-				message = value.(rec.Failure).Message
+				switch err := value.(type) {
+				case PaperError:
+					message = err.Message
+				case stagefail.Failure:
+					message = err.Message
+				}
 			}
 		}()
-		(&validation{data: rec.Map{"schema_version": "paper-0.2"}}).validateImageSpan(span)
+		(&validation{doc: &Document{SchemaVersion: "paper-0.2"}}).validateImageSpan(SpanFromMap(span))
 		return ""
 	}
 	if got := check(base()); got != "" {
@@ -31,12 +36,10 @@ func TestImageSpanTakesAFigureDescription(t *testing.T) {
 	if got := check(described); got != "" {
 		t.Errorf("a described span fails: %s", got)
 	}
-	for _, broken := range []rec.Map{{"alt": "A disk."}, {"alt": " ", "alt_provenance": "author"},
+	for _, broken := range []map[string]any{{"alt": "A disk."}, {"alt": " ", "alt_provenance": "author"},
 		{"alt": "A disk.", "alt_provenance": "guess"}, {"alt_provenance": "model"}} {
 		span := base()
-		for key, value := range broken {
-			span[key] = value
-		}
+		maps.Copy(span, broken)
 		if check(span) == "" {
 			t.Errorf("accepted %v", broken)
 		}
@@ -46,21 +49,19 @@ func TestImageSpanTakesAFigureDescription(t *testing.T) {
 // TestImageSpanTakesASourceDescription: the source's alt, long description and decorative mark
 // (decision 096) are valid only in their shapes.
 func TestImageSpanTakesASourceDescription(t *testing.T) {
-	check := func(fields rec.Map) (valid bool) {
-		span := rec.Map{"type": "image", "id": "n-" + strings.Repeat("a", 64), "asset": strings.Repeat("b", 64),
+	check := func(fields map[string]any) (valid bool) {
+		span := map[string]any{"type": "image", "id": "n-" + strings.Repeat("a", 64), "asset": strings.Repeat("b", 64),
 			"width_sp": int64(10), "height_sp": int64(10)}
-		for key, value := range fields {
-			span[key] = value
-		}
+		maps.Copy(span, fields)
 		defer func() {
 			if recover() != nil {
 				valid = false
 			}
 		}()
-		(&validation{data: rec.Map{"schema_version": "paper-0.2"}}).validateImageSpan(span)
+		(&validation{doc: &Document{SchemaVersion: "paper-0.2"}}).validateImageSpan(SpanFromMap(span))
 		return true
 	}
-	for _, valid := range []rec.Map{
+	for _, valid := range []map[string]any{
 		{"alt": "A disk.", "alt_provenance": "source"},
 		{"alt": "A disk.", "alt_provenance": "source", "long_description": "A disk of radius r around p."},
 		{"alt": "A disk.", "alt_provenance": "reviewed", "long_description": "A disk.", "description_details": "Built in two steps."},
@@ -73,7 +74,7 @@ func TestImageSpanTakesASourceDescription(t *testing.T) {
 			t.Errorf("rejected %v", valid)
 		}
 	}
-	for _, broken := range []rec.Map{
+	for _, broken := range []map[string]any{
 		{"decorative": true},
 		{"decorative": false, "alt_provenance": "source"},
 		{"decorative": true, "alt_provenance": "model"},

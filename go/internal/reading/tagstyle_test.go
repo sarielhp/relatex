@@ -1,10 +1,10 @@
 package reading
 
 import (
+	"github.com/sarielhp/relatex/internal/canonjson"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/textstyle"
 )
 
@@ -13,25 +13,26 @@ import (
 // body's most common style. Without that evidence the body style stays the fallback.
 func TestFlushLeftNumberKeepsItsGlyphStyle(t *testing.T) {
 	const tag = `<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><mtext> (4)</mtext></math>`
-	body := rec.Map{"font_id": int64(1), "family": "ptm", "series": "m", "shape": "n", "size_sp": int64(655360)}
-	small := rec.Map{"font_id": int64(2), "family": "ptm", "series": "m", "shape": "n", "size_sp": int64(589824)}
-	for name, item := range map[string]rec.Map{
-		"glyph style": {"tag": true, "formula": int64(2), "tag_style": int64(2)},
-		"no evidence": {"tag": true, "formula": int64(2)},
+	body := map[string]any{"font_id": int64(1), "family": "ptm", "series": "m", "shape": "n", "size_sp": int64(655360)}
+	small := map[string]any{"font_id": int64(2), "family": "ptm", "series": "m", "shape": "n", "size_sp": int64(589824)}
+	for name, item := range map[string]*FlowItem{
+		"glyph style": {Tag: true, Formula: int64(2), TagStyle: 2, HasTagStyle: true},
+		"no evidence": {Tag: true, Formula: int64(2)},
 	} {
-		prose := rec.Map{"id": "p", "type": "paragraph", "entity": int64(1), "pages": []any{int64(1)}, "content": []any{rec.Map{"type": "text", "text": "Body", "style": body}}}
-		e := &Evidence{records: tagRecords(2, tag), textStyles: textstyle.Catalog{1: body, 2: small},
-			blocks: []rec.Map{prose, mathBlock("f", "paragraph", int64(3), 1, "o1"), mathBlock("n", "display_math", int64(3), 2, "o2")}}
+		prose := &Block{ID: "p", Type: "paragraph", Entity: int64(1), Pages: []any{int64(1)},
+			Content: []*Span{{Type: "text", Text: "Body", HasText: true, Style: testStyle(body)}}}
+		e := testEvidence(tagRecords(2, tag), []*Block{prose, mathBlock("f", "paragraph", int64(3), 1, "o1"), mathBlock("n", "display_math", int64(3), 2, "o2")})
+		e.textStyles = testCatalog(textstyle.Catalog{1: body, 2: small})
 		e.markTagFormula(item)
 		e.attachFlushLeftNumbers()
-		content := rec.FetchList(e.blocks[1], "content")
-		number := rec.AsMap(content[len(content)-1])
+		spans := e.blocks[1].Content
+		number := spans[len(spans)-1]
 		want := body
-		if item["tag_style"] != nil {
+		if item.HasTagStyle {
 			want = small
 		}
-		if number["text"] != " (4)" || !rec.Equal(number["style"], want) {
-			t.Errorf("%s: number %v, want style %v", name, number, want)
+		if number.Text != " (4)" || number.Style == nil || !canonjson.Equal(number.Style.record(), want) {
+			t.Errorf("%s: number %+v, want style %v", name, number, want)
 		}
 	}
 }
@@ -41,21 +42,21 @@ func TestFlushLeftNumberKeepsItsGlyphStyle(t *testing.T) {
 // formula's MathML when the formula opens, before its tag glyphs arrive. When the formula closes,
 // the number takes the style its glyphs named, not the most common style read so far.
 func TestDisplayTagTakesItsGlyphStyleWhenTheFormulaCloses(t *testing.T) {
-	small := rec.Map{"font_id": int64(1), "family": "lmr", "series": "m", "shape": "n", "size_sp": int64(655360)}
-	body := rec.Map{"font_id": int64(2), "family": "lmr", "series": "m", "shape": "n", "size_sp": int64(717619)}
+	small := map[string]any{"font_id": int64(1), "family": "lmr", "series": "m", "shape": "n", "size_sp": int64(655360)}
+	body := map[string]any{"font_id": int64(2), "family": "lmr", "series": "m", "shape": "n", "size_sp": int64(717619)}
 	e := &Evidence{
-		textStyles: textstyle.Catalog{1: small, 2: body},
-		retention:  rec.Map{"occurrences": []any{rec.Map{"id": "m-6", "formula": int64(6), "fragments": []any{"f6"}}}},
-		fragments:  omap.New[any, rec.Map](),
+		textStyles: testCatalog(textstyle.Catalog{1: small, 2: body}),
+		retention:  &MathRetention{Occurrences: []RetentionOccurrence{{ID: "m-6", Formula: int64(6), Fragments: []any{"f6"}}}},
+		fragments:  omap.New[any, *MathFragment](),
 		mathNodes:  []nodeKey{{int64(6), "f6", int64(1)}, {int64(6), "f6", int64(2)}},
 	}
-	e.fragments.Set("f6", rec.Map{"nodes": int64(2)})
-	tag := rec.Map{"type": "text", "text": " (1.2)", "style": small}
-	e.pending = &pendingMath{formula: int64(6), remaining: 2, nested: map[any]int64{}, block: rec.Map{"pages": []any{}}, tag: tag}
-	e.observeMath(rec.Map{"formula": int64(6), "fragment": "f6", "position": int64(1)}, rec.Map{}, int64(1))
-	e.observeMath(rec.Map{"formula": int64(6), "fragment": "f6", "position": int64(2), "tag": true, "tag_style": int64(2)},
-		rec.Map{}, int64(1))
-	if e.pending != nil || !rec.Equal(tag["style"], body) {
-		t.Errorf("number style %v, want %v (pending %v)", tag["style"], body, e.pending)
+	e.fragments.Set("f6", &MathFragment{Fragment: "f6", Nodes: 2})
+	tag := &Span{Type: "text", Text: " (1.2)", HasText: true, Style: testStyle(small)}
+	e.pending = &pendingMath{formula: int64(6), remaining: 2, nested: map[any]int64{}, block: &Block{Pages: []any{}}, tag: tag}
+	requireReadingSuccess(t, e.observeMath(&FlowItem{Formula: int64(6), Fragment: "f6", Position: int64(1)}, &FlowCandidate{}, int64(1)))
+	requireReadingSuccess(t, e.observeMath(&FlowItem{Formula: int64(6), Fragment: "f6", Position: int64(2), Tag: true, TagStyle: 2, HasTagStyle: true},
+		&FlowCandidate{}, int64(1)))
+	if e.pending != nil || tag.Style == nil || !canonjson.Equal(tag.Style.record(), body) {
+		t.Errorf("number style %v, want %v (pending %v)", tag.Style, body, e.pending)
 	}
 }

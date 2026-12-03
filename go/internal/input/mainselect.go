@@ -23,6 +23,8 @@ var (
 	readmeLine   = regexp.MustCompile(`^\s*([^\s:]+)\s*:?\s+toplevelfile\b`)
 )
 
+type sourceDirectory string
+
 // mainRule is one narrowing rule's verdict: the pool that remains (empty: the rule says nothing)
 // and the words recording it.
 type mainRule struct {
@@ -32,11 +34,11 @@ type mainRule struct {
 
 // narrowMain applies the rules to the candidates. It returns the single main file with the
 // recording words, or "" and the narrowed pool when the choice stays ambiguous.
-func (a *Archive) narrowMain(files, candidates, ignored []string) (string, string, []string) {
+func (d sourceDirectory) narrowMain(files, candidates, ignored []string) (string, string, []string) {
 	pool := slices.Clone(candidates)
 	rules := []func([]string) mainRule{
-		func(pool []string) mainRule { return a.readmeRule(files, pool, ignored) },
-		a.includedRule,
+		func(pool []string) mainRule { return d.readmeRule(files, pool, ignored) },
+		d.includedRule,
 		rootRule,
 	}
 	for _, rule := range rules {
@@ -53,9 +55,9 @@ func (a *Archive) narrowMain(files, candidates, ignored []string) (string, strin
 }
 
 // readmeRule keeps the candidates arXiv's README marks as top level.
-func (a *Archive) readmeRule(files, pool, ignored []string) mainRule {
+func (d sourceDirectory) readmeRule(files, pool, ignored []string) mainRule {
 	marked := []string{}
-	for _, name := range a.readmeTopLevel(files) {
+	for _, name := range d.readmeTopLevel(files) {
 		if slices.Contains(pool, name) && !slices.Contains(ignored, lower.String(filepath.Base(name))) {
 			marked = append(marked, name)
 		}
@@ -64,12 +66,12 @@ func (a *Archive) readmeRule(files, pool, ignored []string) mainRule {
 }
 
 // readmeTopLevel is the file names the README in the archive's root marks as top level.
-func (a *Archive) readmeTopLevel(files []string) []string {
+func (d sourceDirectory) readmeTopLevel(files []string) []string {
 	if slices.Contains(files, "00README.json") {
-		return jsonTopLevel(a.read("00README.json"))
+		return jsonTopLevel(d.read("00README.json"))
 	}
 	if slices.Contains(files, "00README.XXX") {
-		return xxxTopLevel(a.read("00README.XXX"))
+		return xxxTopLevel(d.read("00README.XXX"))
 	}
 	return nil
 }
@@ -95,7 +97,7 @@ func jsonTopLevel(text string) []string {
 
 func xxxTopLevel(text string) []string {
 	names := []string{}
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if match := readmeLine.FindStringSubmatch(line); match != nil {
 			names = append(names, path.Clean(match[1]))
 		}
@@ -105,10 +107,10 @@ func xxxTopLevel(text string) []string {
 
 // includedRule drops the candidates another candidate inputs or includes. When every candidate
 // is dropped (a cycle) the rule says nothing.
-func (a *Archive) includedRule(pool []string) mainRule {
+func (d sourceDirectory) includedRule(pool []string) mainRule {
 	included := map[string]bool{}
 	for _, name := range pool {
-		for _, target := range inputTargets(a.read(name)) {
+		for _, target := range inputTargets(d.read(name)) {
 			if other := resolveInput(target, name, pool); other != "" && other != name {
 				included[other] = true
 			}
@@ -140,7 +142,7 @@ func rootRule(pool []string) mainRule {
 // inputTargets is the file names the \input and \include commands of text name, comments removed.
 func inputTargets(text string) []string {
 	targets := []string{}
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		for _, match := range inputCommand.FindAllStringSubmatch(stripComment(line), -1) {
 			targets = append(targets, strings.TrimSpace(match[1]+match[2]))
 		}
@@ -175,8 +177,8 @@ func resolveInput(target, from string, pool []string) string {
 	return ""
 }
 
-func (a *Archive) read(name string) string {
-	text, err := os.ReadFile(filepath.Join(a.Directory, "files", name))
+func (d sourceDirectory) read(name string) string {
+	text, err := os.ReadFile(filepath.Join(string(d), name))
 	check(err)
 	return string(text)
 }

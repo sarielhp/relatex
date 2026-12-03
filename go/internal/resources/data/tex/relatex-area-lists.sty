@@ -1,0 +1,60 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-area-lists}[2026/11/25 collector module: every document (area: lists)]
+% A collector module (tex/relatex-modules.json): loaded by the kernel for every document (area: lists).
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+\directlua{ltd.external_lists = require('relatex-external-lists');ltd.external_lists.install(ltd)}
+\AddToHook{env/itemize/after}{\directlua{ltd.external_lists.finish('itemize')}}
+\AddToHook{env/enumerate/begin}{\directlua{ltd.external_lists.begin('enumerate',\number\@listdepth)}}
+\AddToHook{env/enumerate/after}{\directlua{ltd.external_lists.finish('enumerate')}}
+\AddToHook{env/description/begin}{\directlua{ltd.external_lists.begin('description',\number\@listdepth)}}
+\AddToHook{env/description/after}{\directlua{ltd.external_lists.finish('description')}}
+% A list environment under another name (decision 046, amendment 1): its base kind is recorded
+% at each declaration (a later \renewlist may change it), its lifetime hooks are added once.
+\def\ltd@observe@list#1#2#3{%
+  \directlua{ltd.external_lists.alias('\luaescapestring{#1}','\luaescapestring{#2}'%
+    \if\relax\detokenize{#3}\relax\else,'\luaescapestring{#3}'\fi)}%
+  \ifcsname ltd@list@observed@#1\endcsname\else
+    \expandafter\let\csname ltd@list@observed@#1\endcsname\@empty
+    \AddToHook{env/#1/begin}[relatex-external-list]%
+      {\directlua{ltd.external_lists.begin('\luaescapestring{#1}',\number\@listdepth)}}%
+    \AddToHook{env/#1/after}[relatex-external-list]%
+      {\directlua{ltd.external_lists.finish('\luaescapestring{#1}')}}%
+  \fi}
+% enumitem's \newlist{NAME}{TYPE}{DEPTH} and \renewlist (an inline TYPE ends with *), declared in
+% the preamble and kept by relatex-preamble.lua in order; a later one is observed at once.
+\directlua{
+  for _, list in ipairs(ltd_preamble and ltd_preamble.lists or {}) do
+    tex.sprint(luatexbase.registernumber('catcodetable@atletter'),
+      '\string\\ltd@observe@list{' .. list.name .. '}{' .. list.base .. '}{' .. (list.counter or '') .. '}')
+  end}
+\def\ltd@declare@list#1#2{\ltd@observe@list{#1}{#2}{}}
+% mdwlist's \makecompactlist after the collector starts (relatex-preamble.lua declares the earlier ones).
+\def\ltd@declare@compactlist#1#2{\def\ltd@compact@base{#2}\def\ltd@compact@enum{enumerate}%
+  \ifx\ltd@compact@base\ltd@compact@enum\ltd@observe@list{#1}{#2}{enum}\else\ltd@observe@list{#1}{#2}{}\fi}
+% An item without text leaves its label pending: \@item sets it in a paragraph of its own
+% when the next item comes. Set it now, before the next item's context opens.
+\def\ltd@item@observe{%
+  \if@noparitem\else\if@inlabel\indent\par\fi\fi
+  \directlua{ltd.external_lists.item('\luaescapestring{\@currenvir}',\number\@listdepth
+    \ifx\@currenvir\ltd@rawlist
+      ,\if@nmbrlist true,'\luaescapestring{\@listctr}'\else false,''\fi,\ifx\@itemlabel\@empty false\else true\fi
+    \fi)}}
+% A raw \begin{list}{LABEL}{DECLARATIONS} (papers4:1098's compactEnumerate): observed from its first item, when
+% its declarations have run (relatex-external-lists.lua raw_item).
+\def\ltd@rawlist{list}
+\AddToHook{env/list/begin}{\directlua{ltd.external_lists.begin('list',\number\@listdepth)}}
+\AddToHook{env/algorithmic/begin}{\directlua{ltd.external_lists.algorithm(1)}}
+\AddToHook{env/algorithmic/after}{\directlua{ltd.external_lists.algorithm(-1)}}
+\AddToHook{env/list/after}{\directlua{ltd.external_lists.finish('list')}}
+\ltd@ifhookable\@item{+}{\AddToHook{cmd/@item/before}{\ltd@item@observe}}{}
+% algorithmic's environment sets \@item to its own copy \ALC@item, so no list inside an algorithm
+% (an enumerate of steps) reaches the hook above: that copy is observed alike (arXiv 2603.00580).
+\AddToHook{begindocument/end}[relatex-algorithmic-item]{%
+  \ifdefined\ALC@item\ltd@ifhookable\ALC@item{+}{\AddToHook{cmd/ALC@item/before}{\ltd@item@observe}}{}\fi}
+\PopDefaultHookLabel
+\endinput

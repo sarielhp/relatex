@@ -24,6 +24,10 @@
       "level": "alert",
       "summary": "A reference has no verified target or printed number; it prints as unlinked text."
     },
+    "frontmatter.email_unbound": {
+      "level": "warning",
+      "summary": "An e-mail printed in the front matter is typed for no author: the page does not say whose it is (no mark, name or order binds it)."
+    },
     "frontmatter.unsupported": {
       "level": "alert",
       "summary": "Title, authors and abstract were not typed; they remain in the body as ordinary text."
@@ -31,6 +35,34 @@
     "sandbox.none": {
       "level": "alert",
       "summary": "TeX ran without an operating-system sandbox (Windows has none for it): only TeX's own limits applied (no shell escape, files read and written only below the run, openin_any and openout_any p), so a paper's code could still read the user's files."
+    },
+    "collector.printed_shadow": {
+      "level": "whatever",
+      "summary": "Collector shadow mode: the label numbers and the note marks (calls and bodies, each counted apart) the collector saw print, counted against the source reading (agree, disagree, unobserved, unread). Each fact the product has switched to (label numbers, note marks, page and heading numbers, theorem and caption heads) uses the printed value where it was observed; the counts say what that changed."
+    },
+    "collector.printed_page_number": {
+      "level": "warning",
+      "summary": "A page printed a number other than the one \\label writes for it (its \\thepage expanded); the printed number is used for the EPUB page list and page references."
+    },
+    "collector.printed_heading_number": {
+      "level": "warning",
+      "summary": "A heading printed a number other than the one its text is read to open with; the printed number is used for the heading's numbering (Typst, Markdown, the book split's file names, label targets)."
+    },
+    "collector.printed_theorem_head": {
+      "level": "warning",
+      "summary": "A theorem printed a head (name, number, note) other than the one its first paragraph is read to open with; the printed head is used for the theorem's Typst head and its HTML group name where the paragraph opens with it."
+    },
+    "collector.printed_caption_head": {
+      "level": "warning",
+      "summary": "A caption printed a head (kind and number) other than the one its text is read to open with; the printed head is used for the Typst figure head, the HTML image label and whether the caption is its float's own."
+    },
+    "collector.hook_disabled": {
+      "level": "alert",
+      "summary": "A collector hook stopped the build where the ordinary build compiles; the build ran again without that hook class, and what it records is missing (architecture plan step B3)."
+    },
+    "collector.hook_unattached": {
+      "level": "warning",
+      "summary": "A collector hook did not attach: its target macro has another shape than the hook expects, or the crash fallback switched its hook class off; what it records is missing (architecture plan step B2)."
     },
     "source.engine_compatibility": {
       "level": "whatever",
@@ -160,6 +192,10 @@
       "level": "whatever",
       "summary": "The browser timed out or could not be reached on every attempt; the export is published without its browser verification."
     },
+    "browser.page_too_large": {
+      "level": "error",
+      "summary": "A page the browser checks would load is over the size one browser tab is known to handle (16 MiB or 160,000 elements); it is never sent to the browser, and the export is published without its browser verification. A book is checked one chapter at a time, so only a single chapter, or a book whose split failed, reaches this."
+    },
     "split.chapters": {
       "level": "whatever",
       "summary": "The book is published as a contents page and one file per chapter, cut from the verified page and checked faithful to it (decision 081); the whole page stays in html/."
@@ -208,6 +244,10 @@
       "level": "error",
       "summary": "A glyph has no Unicode mapping; its character is lost and prints as U+FFFD."
     },
+    "table.untreed": {
+      "level": "alert",
+      "summary": "A table whose cell membership the print tree does not record (a build without the tree file): the text its column template sets beside the cells (an @{...} insertion) stays outside the cells, and each text keeps the cell whose hook was open when TeX set it."
+    },
     "table.unmodeled": {
       "level": "alert",
       "summary": "A table's layout could not be modeled; its cells are read as plain text without the grid."
@@ -231,6 +271,10 @@
     "citation.repeated_key": {
       "level": "warning",
       "summary": "A bibliography key names more than one item (a repeated or empty \\bibitem key); as in LaTeX, its citations link to the last of them."
+    },
+    "citation.undefined": {
+      "level": "alert",
+      "summary": "A cited key has no bibliography item, as in the ordinary build: TeX printed «?» for it, kept as unlinked text."
     },
     "structure.displaced_block": {
       "level": "warning",
@@ -292,6 +336,10 @@
       "level": "alert",
       "summary": "A float keeps its caption, but its body (an image format or content the reading did not retain) is missing."
     },
+    "float.untreed": {
+      "level": "alert",
+      "summary": "A float whose membership the print tree does not record (a build without the tree file): the lists, theorems, displays and body paragraphs set in it read in the main flow, after the float, not grouped with it."
+    },
     "float.split": {
       "level": "warning",
       "summary": "A float broken across pages (a figure in a beamer frame with allowframebreaks, its image on one slide and its caption on the next) is kept as its parts where they were set; its caption is not joined to its body."
@@ -316,6 +364,14 @@
       "level": "warning",
       "summary": "A table cell spanning the rows above it (\\multirow{-n}) prints in its own row instead."
     },
+    "table.columns_dropped": {
+      "level": "warning",
+      "summary": "A table column that measures a scaled point and holds no cell of its own is not in the grid; spans across it narrow by it."
+    },
+    "table.span_shortened": {
+      "level": "warning",
+      "summary": "A \\multirow runs into a row that prints its own text in its columns; the cell spans only the rows before it."
+    },
     "proof.qed_untyped": {
       "level": "whatever",
       "summary": "A customized end-of-proof mark prints as its own content (text, math or a rule) without the end-of-proof type."
@@ -332,6 +388,22 @@
       "level": "alert",
       "summary": "A list in an unexpected environment (itemize inside center) reads without its list structure."
     },
+    "heading.untreed": {
+      "level": "alert",
+      "summary": "Sectioning labels whose heading the print tree does not record (a build without the tree file): each names the block of its counter's last heading context, which after an unnumbered heading or in a class's own sectioning may be another heading."
+    },
+    "list.untreed": {
+      "level": "alert",
+      "summary": "Lists whose places the print tree does not record (a build without the tree file): a list set inside a drawing is not found there, so it is not declared drawn and its printed text is not named."
+    },
+    "list.in_drawing": {
+      "level": "warning",
+      "summary": "A list set inside a drawing (an enumerate in a TikZ node) prints only in the drawing's image; the diagnostic names its printed text."
+    },
+    "table.tabularray_formula": {
+      "level": "alert",
+      "summary": "A tabularray table (tblr) reads as one formula of positioned text, without its cells, spans and rules: the collector records no cells for tabularray."
+    },
     "table.inside_formula": {
       "level": "warning",
       "summary": "A table set inside a formula (a tabular in an equation) is read as part of the formula, not as a modeled table."
@@ -343,6 +415,10 @@
     "structure.heading_in_block": {
       "level": "warning",
       "summary": "A heading set inside an open list or block stays text of it, outside the outline and the contents."
+    },
+    "note.untreed": {
+      "level": "alert",
+      "summary": "A footnote body the print tree has no note entity for (a build without the tree file) cannot be told from the main text: it reads as main text and its call prints its mark, unlinked."
     },
     "note.unlinked_call": {
       "level": "warning",
@@ -380,9 +456,17 @@
       "level": "warning",
       "summary": "Some nodes of a formula were not met in the reading flow; the formula prints in full from its MathML."
     },
+    "math.untreed": {
+      "level": "alert",
+      "summary": "Formulas whose places the print tree does not record (a build without the tree file): a multline the collector finished in parts reads as several displays, unlabelled gather rows have no rows of their own, a row label keeps the row it recorded, and a flow shipped beside an open formula is read into it."
+    },
     "label.unowned_unreferenced": {
       "level": "whatever",
       "summary": "A label without a numbered owner (often a class's page label) that nothing references; nothing visible is lost."
+    },
+    "label.unowned_marker": {
+      "level": "warning",
+      "summary": "A label TeX set on no element (a class's affiliation mark, a counter stepped by a paper's own macro) whose uses print its number; the export has no target for it and names its printed text."
     },
     "label.multiply_defined": {
       "level": "warning",
@@ -390,7 +474,7 @@
     },
     "frontmatter.abstract_missing": {
       "level": "warning",
-      "summary": "The source declares an abstract that reads as empty; title and authors are typed without it, and the body keeps whatever is printed."
+      "summary": "The page prints an abstract that no role mark types; the record names its printed beginning (an abstract role holding a formula no block binds) or, for an abstract set by hand in no role, its full printed text; and the body keeps whatever is printed."
     },
     "math.formula_tex_unverified": {
       "level": "whatever",

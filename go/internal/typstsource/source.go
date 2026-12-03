@@ -11,13 +11,23 @@ import (
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
-
-	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // markup is TypstSource::MARKUP: characters with a meaning of their own in Typst markup.
 const markup = "\\#*_`$<>@[]~\"'"
+
+// rubySpace is the whitespace Ruby's String#strip removes (NUL included, on both sides).
+const rubySpace = " \t\n\v\f\r\x00"
+
+func strip(text string) string  { return strings.Trim(text, rubySpace) }
+func rstrip(text string) string { return strings.TrimRight(text, rubySpace) }
+
+func ptrText(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
 
 // typstString is TypstSource.string: a Typst string literal.
 func typstString(value string) string {
@@ -120,10 +130,10 @@ var (
 // comparableNumber is TypstSource.comparable_number: a printed number as references compare
 // it: TeX spaces as spaces, no trailing dot, no parentheses around it. A counter reset a
 // class leaves in \@currentlabel and an "Appendix" prefix are not the number.
-func comparableNumber(value any) string {
-	number := counterReset.ReplaceAllString(toS(value), "")
+func comparableNumber(value string) string {
+	number := counterReset.ReplaceAllString(value, "")
 	number = appendixPrefix.ReplaceAllString(number, "")
-	number = rec.Strip(squeeze(texSpaces.ReplaceAllString(number, " "), ' '))
+	number = strip(squeeze(texSpaces.ReplaceAllString(number, " "), ' '))
 	number = strings.TrimSuffix(number, ".")
 	return parenthesized.ReplaceAllString(number, "$1")
 }
@@ -209,46 +219,3 @@ var lower = cases.Lower(language.Und)
 
 // downcase is String#downcase: full Unicode case mapping.
 func downcase(text string) string { return lower.String(text) }
-
-func truthy(value any) bool { return value != nil && value != false }
-
-// toS is Ruby's to_s on a JSON value.
-func toS(value any) string {
-	switch typed := value.(type) {
-	case nil:
-		return ""
-	case string:
-		return typed
-	}
-	bytes, err := canonjson.Marshal(value)
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	return string(bytes)
-}
-
-// dig is Hash#dig over nested objects.
-func dig(value any, keys ...string) any {
-	for _, key := range keys {
-		m, ok := value.(rec.Map)
-		if !ok {
-			return nil
-		}
-		value = m[key]
-	}
-	return value
-}
-
-func list(value any) []any {
-	items, _ := value.([]any)
-	return items
-}
-
-func maps(value any) []rec.Map {
-	items := list(value)
-	result := make([]rec.Map, 0, len(items))
-	for _, item := range items {
-		result = append(result, rec.AsMap(item))
-	}
-	return result
-}

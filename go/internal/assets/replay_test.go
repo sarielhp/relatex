@@ -9,7 +9,7 @@ import (
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/diagnostics"
 	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // The replay compares the Go media code with Ruby's calls dumped by the scratch script
@@ -31,7 +31,7 @@ func (r *replay) blob(key string) any {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	value, err := canonjson.Decode(file)
 	if err != nil {
 		r.t.Fatal(err)
@@ -48,6 +48,7 @@ func (r *replay) bytes(key string) []byte {
 }
 
 func canonical(t *testing.T, value any) string {
+	t.Helper()
 	data, err := canonjson.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +62,7 @@ func run(fn func()) (message string) {
 	defer func() { elapsed += time.Since(started) }()
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			failure, ok := recovered.(rec.Failure)
+			failure, ok := recovered.(stagefail.Failure)
 			if !ok {
 				panic(recovered)
 			}
@@ -101,11 +102,11 @@ func TestReplay(t *testing.T) {
 		r := &replay{t: t, dump: filepath.Join(root, entry.Name()), probe: filepath.Join(root, "..", "probes", entry.Name()),
 			paper: entry.Name(), times: map[string]time.Duration{}}
 		started := time.Now()
-		calls := rec.AsMap(r.blobFile("calls.json"))
+		calls := mustObj(r.blobFile("calls.json"))
 		counts := map[string]int{}
-		for _, value := range rec.FetchList(calls, "calls") {
-			call := rec.AsMap(value)
-			kind := rec.FetchString(call, "kind")
+		for _, value := range fieldArr(calls, "calls") {
+			call := mustObj(value)
+			kind := fieldStr(call, "kind")
 			counts[kind]++
 			before := elapsed
 			r.call(kind, call)
@@ -120,7 +121,7 @@ func (r *replay) blobFile(name string) any {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	value, err := canonjson.Decode(file)
 	if err != nil {
 		r.t.Fatal(err)
@@ -128,12 +129,12 @@ func (r *replay) blobFile(name string) any {
 	return value
 }
 
-func expectation(call rec.Map) (any, string) {
+func expectation(call map[string]any) (any, string) {
 	failure, _ := call["failure"].(string)
 	return call["result"], failure
 }
 
-func (r *replay) call(kind string, call rec.Map) {
+func (r *replay) call(kind string, call map[string]any) {
 	switch kind {
 	case "rendered":
 		r.rendered(call)
@@ -145,39 +146,39 @@ func (r *replay) call(kind string, call rec.Map) {
 		r.representation(call)
 	case "validate_png_assets":
 		_, failure := expectation(call)
-		images := []rec.Map{}
-		for _, image := range rec.AsList(r.blob(rec.FetchString(call, "images"))) {
-			images = append(images, rec.AsMap(image))
+		images := []map[string]any{}
+		for _, image := range mustArr(r.blob(fieldStr(call, "images"))) {
+			images = append(images, mustObj(image))
 		}
-		assets := rec.AsMap(r.blob(rec.FetchString(call, "assets")))
+		assets := mustObj(r.blob(fieldStr(call, "assets")))
 		r.same(kind, failure, run(func() { mediamodel.ValidatePNGAssets(assets, images) }))
 	}
 }
 
-func (r *replay) rendered(call rec.Map) {
+func (r *replay) rendered(call map[string]any) {
 	result, failure := expectation(call)
-	reading := rec.AsMap(r.blob(rec.FetchString(call, "reading")))
+	reading := mustObj(r.blob(fieldStr(call, "reading")))
 	diags := diagnostics.New(mustProfile(r.t), nil, false)
 	var files map[string][]byte
-	message := run(func() { files = ApplyRendered(reading, filepath.Join(r.probe, rec.FetchString(call, "pdf")), diags) })
+	message := run(func() { files = ApplyRendered(reading, filepath.Join(r.probe, fieldStr(call, "pdf")), diags) })
 	r.same("rendered failure", failure, message)
 	if message != "" || failure != "" {
 		return
 	}
-	expected := rec.AsMap(result)
-	names := rec.Map{}
+	expected := mustObj(result)
+	names := map[string]any{}
 	for name := range files {
 		names[name] = true
 	}
-	wantNames := rec.Map{}
-	for name := range rec.FetchMap(expected, "files") {
+	wantNames := map[string]any{}
+	for name := range fieldObj(expected, "files") {
 		wantNames[name] = true
 	}
-	want := rec.AsMap(r.blob(rec.FetchString(expected, "reading")))
+	want := mustObj(r.blob(fieldStr(expected, "reading")))
 	// A crop's bytes are run-dependent (cairo's font subsets): compare its spans without them.
 	if canonical(r.t, names) != canonical(r.t, wantNames) {
 		r.t.Logf("%s: %d crops; their bytes differ from Ruby's, as from run to run", r.paper, len(files))
-		for _, value := range []rec.Map{want, reading} {
+		for _, value := range []map[string]any{want, reading} {
 			for _, span := range renderedImages(value) {
 				delete(span, "filename")
 				delete(span, "sha256")
@@ -189,45 +190,51 @@ func (r *replay) rendered(call rec.Map) {
 	r.same("rendered diagnostics", canonical(r.t, expected["diagnostics"]), canonical(r.t, diags.Entries()))
 }
 
-func (r *replay) fromReading(call rec.Map) {
+func (r *replay) fromReading(call map[string]any) {
 	result, failure := expectation(call)
-	reading := rec.AsMap(r.blob(rec.FetchString(call, "reading")))
-	reads := rec.FetchMap(call, "reads")
-	var assets rec.Map
+	reading := mustObj(r.blob(fieldStr(call, "reading")))
+	reads := fieldObj(call, "reads")
+	var assets map[string]any
 	message := run(func() {
-		assets = FromReading(reading, func(name string) []byte { return r.bytes(rec.FetchString(reads, name)) })
+		inventory, err := ReadInventory(reading, func(name string) ([]byte, error) {
+			return r.bytes(fieldStr(reads, name)), nil
+		})
+		if err != nil {
+			panic(err)
+		}
+		assets = inventory.Map()
 	})
 	r.same("from_reading failure", failure, message)
 	if message == "" && failure == "" {
-		r.same("from_reading", canonical(r.t, r.blob(rec.AsString(result))), canonical(r.t, assets))
+		r.same("from_reading", canonical(r.t, r.blob(mustStr(result))), canonical(r.t, assets))
 	}
 }
 
-func (r *replay) pageCount(call rec.Map) {
+func (r *replay) pageCount(call map[string]any) {
 	result, failure := expectation(call)
 	output := filepath.Join(r.t.TempDir(), "count")
-	var proof rec.Map
-	message := run(func() { proof = CapturePageCount(filepath.Join(r.probe, rec.FetchString(call, "pdf")), output) })
+	var proof map[string]any
+	message := run(func() { proof = CapturePageCount(filepath.Join(r.probe, fieldStr(call, "pdf")), output) })
 	r.same("page_count failure", failure, message)
 	if message != "" || failure != "" {
 		return
 	}
-	expected := rec.AsMap(result)
-	for _, value := range []rec.Map{expected, proof} {
-		stage := rec.FetchMap(value, "stage")
+	expected := mustObj(result)
+	for _, value := range []map[string]any{expected, proof} {
+		stage := fieldObj(value, "stage")
 		delete(stage, "command")
 		delete(stage, "seconds")
 	}
 	r.same("page_count", canonical(r.t, expected), canonical(r.t, proof))
 }
 
-func (r *replay) representation(call rec.Map) {
+func (r *replay) representation(call map[string]any) {
 	result, failure := expectation(call)
-	descriptor := rec.AsMap(r.blob(rec.FetchString(call, "descriptor")))
-	placement, _ := call["placement"].(rec.Map)
-	var item rec.Map
+	descriptor := mustObj(r.blob(fieldStr(call, "descriptor")))
+	placement, _ := call["placement"].(map[string]any)
+	var item map[string]any
 	message := run(func() {
-		item = mediamodel.NewMediaAsset(descriptor).Representation(rec.FetchString(call, "format"), placement)
+		item = mediamodel.NewMediaAsset(descriptor).Representation(fieldStr(call, "format"), placement)
 	})
 	r.same("representation failure", failure, message)
 	if message == "" && failure == "" {
@@ -235,7 +242,8 @@ func (r *replay) representation(call rec.Map) {
 	}
 }
 
-func mustProfile(t *testing.T) rec.Map {
+func mustProfile(t *testing.T) map[string]any {
+	t.Helper()
 	root, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)
@@ -247,12 +255,12 @@ func mustProfile(t *testing.T) rec.Map {
 	return profile
 }
 
-func renderedImages(reading rec.Map) []rec.Map {
-	result := []rec.Map{}
-	for _, block := range rec.FetchList(reading, "blocks") {
-		for _, span := range rec.FetchList(rec.AsMap(block), "content") {
-			if _, ok := rec.AsMap(span)["rendered_from"]; ok {
-				result = append(result, rec.AsMap(span))
+func renderedImages(reading map[string]any) []map[string]any {
+	result := []map[string]any{}
+	for _, block := range fieldArr(reading, "blocks") {
+		for _, span := range fieldArr(mustObj(block), "content") {
+			if _, ok := mustObj(span)["rendered_from"]; ok {
+				result = append(result, mustObj(span))
 			}
 		}
 	}

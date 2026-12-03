@@ -4,14 +4,14 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/textstyle"
 )
 
-func markedParagraph(e *Evidence, items ...rec.Map) rec.Map {
-	block := rec.Map{"type": "paragraph", "entity": int64(7), "content": []any{}}
+func markedParagraph(t *testing.T, e *Evidence, items ...*FlowItem) *Block {
+	t.Helper()
+	block := &Block{Type: "paragraph", Entity: int64(7)}
 	for _, item := range items {
-		e.appendText(block, item, spanPaint{}, nil)
+		requireReadingSuccess(t, e.appendText(block, item, spanPaint{}, nil))
 	}
 	return block
 }
@@ -20,16 +20,18 @@ func markedParagraph(e *Evidence, items ...rec.Map) rec.Map {
 // (\tag{by computation}); one that mixes tag material and other text is not; an unmarked paragraph is
 // judged by its shape, as before the mark.
 func TestMarkedTagIsAnEquationNumber(t *testing.T) {
-	e := &Evidence{textStyles: textstyle.Catalog{}}
-	long := markedParagraph(e, rec.Map{"text": "(by computation)", "space": "", "tag": true})
+	e := &Evidence{textStyles: testCatalog(textstyle.Catalog{})}
+	long := markedParagraph(t, e, &FlowItem{Text: "(by computation)", HasText: true, Space: "", HasSpace: true, Tag: true})
 	if isEquationNumber(long) || !e.isMarkedEquationNumber(long) {
 		t.Error("a marked long tag is not read as the number")
 	}
-	mixed := markedParagraph(e, rec.Map{"text": "(1)", "space": "", "tag": true}, rec.Map{"text": "and", "space": " "})
+	mixed := markedParagraph(t, e,
+		&FlowItem{Text: "(1)", HasText: true, Space: "", HasSpace: true, Tag: true},
+		&FlowItem{Text: "and", HasText: true, Space: " ", HasSpace: true})
 	if e.isMarkedEquationNumber(mixed) {
 		t.Error("tag material mixed with text is read as a number")
 	}
-	shaped := markedParagraph(e, rec.Map{"text": "(2)", "space": ""})
+	shaped := markedParagraph(t, e, &FlowItem{Text: "(2)", HasText: true, Space: "", HasSpace: true})
 	if !e.isMarkedEquationNumber(shaped) {
 		t.Error("an unmarked (2) lost the shape fallback")
 	}
@@ -38,13 +40,13 @@ func TestMarkedTagIsAnEquationNumber(t *testing.T) {
 // A display whose marked tag holds no math (\tag*{x}, attached before the formula) prints "x" by the
 // mark; the same spans unmarked do not (a text-only tag is taggedDisplays').
 func TestMarkedTextTagPrintsOnItsDisplay(t *testing.T) {
-	formulas := omap.New[any, rec.Map]()
-	formulas.Set(int64(3), rec.Map{"formula": int64(3), "display": true})
+	formulas := omap.New[any, *FormulaCandidate]()
+	formulas.Set(int64(3), &FormulaCandidate{Formula: int64(3), Display: true})
 	for _, marked := range []bool{true, false} {
-		e := &Evidence{textStyles: textstyle.Catalog{}, formulas: formulas}
-		tag := markedParagraph(e, rec.Map{"text": "(B)", "space": "", "tag": marked})
-		display := rec.Map{"type": "display_math", "entity": int64(7),
-			"content": append(rec.FetchList(tag, "content"), rec.Map{"type": "math", "formula": int64(3)})}
+		e := &Evidence{textStyles: testCatalog(textstyle.Catalog{}), formulas: formulas}
+		tag := markedParagraph(t, e, &FlowItem{Text: "(B)", HasText: true, Space: "", HasSpace: true, Tag: marked})
+		display := &Block{Type: "display_math", Entity: int64(7),
+			Content: append(append([]*Span{}, tag.Content...), &Span{Type: "math", Formula: int64(3)})}
 		if got := e.printsMathDisplayTag(display, "B"); got != marked {
 			t.Errorf("marked=%v: display prints (B) = %v", marked, got)
 		}

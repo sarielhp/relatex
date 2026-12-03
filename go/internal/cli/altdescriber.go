@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // describerSettings are the describing service's settings in alt_text (endpoint, models,
@@ -24,7 +23,7 @@ func readDescriberSettings(section ojson.Object) describerSettings {
 	result.endpoint, _ = section.Get("endpoint").(string)
 	list, _ := section.Get("models").([]any)
 	for _, item := range list {
-		result.models = append(result.models, rec.AsString(item))
+		result.models = append(result.models, requireString(item))
 	}
 	if file, ok := section.Get("key_file").(string); ok && file != "" {
 		result.keyFile = expandPath(file)
@@ -55,10 +54,10 @@ func (s describerSettings) checkKeyFile() {
 	}
 	info, err := os.Stat(s.keyFile)
 	if err != nil {
-		rec.Fail("alt_text.key_file %s does not exist: create it with the API key alone, then %s", s.keyFile, keyFileRemedy(s.keyFile))
+		failRuntime("alt_text.key_file %s does not exist: create it with the API key alone, then %s", s.keyFile, keyFileRemedy(s.keyFile))
 	}
 	if exposure := keyFileExposure(s.keyFile, info); exposure != "" {
-		rec.Fail("alt_text.key_file %s %s: %s", s.keyFile, exposure, keyFileRemedy(s.keyFile))
+		failRuntime("alt_text.key_file %s %s: %s", s.keyFile, exposure, keyFileRemedy(s.keyFile))
 	}
 }
 

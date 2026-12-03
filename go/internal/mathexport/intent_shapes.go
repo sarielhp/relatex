@@ -465,7 +465,7 @@ func varianceSign(node *Node) bool {
 // partial-derivative($f,$x,order,$y,order...).
 //
 // Off by default (a11y night run B5a): MathCAT 0.7.7 has no reading of the Core derivative, so it
-// speaks the shape as a prefix and its arguments run on, "partial f of X X 1" for
+// speaks the shape as a prefix and its arguments run on: "partial f of X" with X twice, then "1", for
 // \frac{\partial f(X)}{\partial X} (papers2/0310), "derivative of f of x comma x comma 1" for
 // dy/dx, where the page without intent says "the fraction with numerator ... and denominator ...".
 // RELATEX_LEIBNIZ_INTENT=1 writes the shape for a reader that implements it.

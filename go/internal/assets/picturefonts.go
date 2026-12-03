@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/sourcefonts"
 )
 
@@ -84,22 +83,15 @@ var subsetTag = regexp.MustCompile(`\A[A-Z]{6}\+`)
 // pictureFonts maps a PDF font's PostScript name to its face: the document's own fonts first (the
 // stacks the page names, decision 058), then TeX's programs by name.
 type pictureFonts struct {
-	document map[string]rec.Map
+	root     string
+	document map[string]documentFontItem
 }
 
-func newPictureFonts(document rec.Map) pictureFonts {
-	fonts := pictureFonts{document: map[string]rec.Map{}}
-	documentFonts, _ := document["fonts"].(rec.Map)
-	items, _ := documentFonts["items"].([]any)
-	for _, value := range items {
-		item := rec.AsMap(value)
-		names := []any{item["postscript_name"]}
-		more, _ := item["postscript_names"].([]any)
-		names = append(names, more...)
-		for _, name := range names {
-			if text, ok := name.(string); ok && text != "" {
-				fonts.document[text] = item
-			}
+func newPictureFonts(root string, items []documentFontItem) pictureFonts {
+	fonts := pictureFonts{root: root, document: map[string]documentFontItem{}}
+	for _, item := range items {
+		for _, name := range item.names {
+			fonts.document[name] = item
 		}
 	}
 	return fonts
@@ -124,7 +116,7 @@ func (f pictureFonts) face(font string) (pictureFace, bool) {
 	if !isTeX {
 		return pictureFace{}, false
 	}
-	stack := cssStack(sourcefonts.TeXFamilies(known.family), "serif")
+	stack := cssStack(stringSlice(sourcefonts.TeXFamilies(known.family, f.root)), "serif")
 	if stack == "" {
 		return pictureFace{}, false
 	}
@@ -175,10 +167,8 @@ func opticalFamily(known texFace, lower string) string {
 	return `"` + optical.family + " " + size + `", `
 }
 
-func documentFace(name string, item rec.Map) (pictureFace, bool) {
-	generic, _ := item["generic"].(string)
-	families, _ := item["families"].([]any)
-	stack := cssStack(families, generic)
+func documentFace(name string, item documentFontItem) (pictureFace, bool) {
+	stack := cssStack(item.families, item.generic)
 	if stack == "" {
 		return pictureFace{}, false
 	}
@@ -226,10 +216,10 @@ func nameWeight(part string) string {
 }
 
 // cssStack is the families quoted and joined, the generic class last; empty without a family.
-func cssStack(families []any, generic string) string {
-	parts := []string{}
-	for _, family := range families {
-		if name, ok := family.(string); ok && name != "" {
+func cssStack(families []string, generic string) string {
+	parts := make([]string, 0, len(families))
+	for _, name := range families {
+		if name != "" {
 			parts = append(parts, `"`+strings.NewReplacer(`"`, "", `\`, "", "&", "", "<", "").Replace(name)+`"`)
 		}
 	}

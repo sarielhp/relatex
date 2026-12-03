@@ -1,9 +1,6 @@
 package assets
 
 import (
-	"fmt"
-	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
 	"slices"
 	"strings"
 )
@@ -31,18 +28,18 @@ func parseREXML(source string) *rxNode {
 		p.skipSpace()
 		switch {
 		case p.at >= len(p.source):
-			rec.Fail("Invalid MathML: no root element")
+			fail("Invalid MathML: no root element")
 		case strings.HasPrefix(p.source[p.at:], "<?"):
 			p.until("?>")
 		case strings.HasPrefix(p.source[p.at:], "<!--"):
 			p.until("-->")
 		case strings.HasPrefix(p.source[p.at:], "<!"):
-			rec.Fail("SVG declarations/entities are forbidden")
+			fail("SVG declarations/entities are forbidden")
 		case p.source[p.at] == '<':
 			p.at++
 			return p.element()
 		default:
-			rec.Fail("Invalid SVG: content before the root element")
+			fail("Invalid SVG: content before the root element")
 		}
 	}
 }
@@ -57,7 +54,7 @@ func (p *rxParser) skipSpace() {
 func (p *rxParser) until(marker string) string {
 	index := strings.Index(p.source[p.at:], marker)
 	if index < 0 {
-		rec.Fail("Invalid SVG: unterminated %s", marker)
+		fail("Invalid SVG: unterminated %s", marker)
 	}
 	text := p.source[p.at : p.at+index]
 	p.at += index + len(marker)
@@ -70,7 +67,7 @@ func (p *rxParser) name() string {
 		p.at++
 	}
 	if p.at == start {
-		rec.Fail("Invalid SVG: missing name")
+		fail("Invalid SVG: missing name")
 	}
 	return p.source[start:p.at]
 }
@@ -90,12 +87,12 @@ func (p *rxParser) element() *rxNode {
 		name := p.name()
 		p.skipSpace()
 		if p.at >= len(p.source) || p.source[p.at] != '=' {
-			rec.Fail("Invalid SVG: attribute without value")
+			fail("Invalid SVG: attribute without value")
 		}
 		p.at++
 		p.skipSpace()
 		if p.at >= len(p.source) || (p.source[p.at] != '"' && p.source[p.at] != '\'') {
-			rec.Fail("Invalid SVG: unquoted attribute")
+			fail("Invalid SVG: unquoted attribute")
 		}
 		quote := string(p.source[p.at])
 		p.at++
@@ -130,7 +127,7 @@ func (p *rxParser) content(node *rxNode) {
 			p.text(node)
 		}
 	}
-	rec.Fail("Invalid SVG: unclosed element %s", node.name)
+	fail("Invalid SVG: unclosed element %s", node.name)
 }
 
 func (p *rxParser) text(node *rxNode) {
@@ -207,23 +204,4 @@ func (n *rxNode) write(out *strings.Builder) {
 		child.write(out)
 	}
 	out.WriteString("</" + n.name + ">")
-}
-
-// rubyString is Ruby's to_s of a JSON number (Integer or Float#to_s).
-func rubyString(value any) string {
-	switch typed := value.(type) {
-	case int64:
-		return fmt.Sprint(typed)
-	case canonjson.Integer:
-		return string(typed)
-	}
-	number, ok := rec.Number(value)
-	if !ok {
-		return fmt.Sprint(value)
-	}
-	text, err := canonjson.Marshal(number)
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	return string(text)
 }

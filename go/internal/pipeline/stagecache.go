@@ -13,12 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sarielhp/relatex/internal/artifacts"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/lockfile"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
@@ -53,7 +51,7 @@ type StageCache struct {
 func NewStageCache(root, kpsewhich, tex string) *StageCache {
 	absolute, err := filepath.Abs(root)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return &StageCache{root: absolute, kpsewhich: kpsewhich, tex: tex}
 }
@@ -69,18 +67,18 @@ type cached struct {
 // or the products made by produce, kept for the next run.
 func (c *StageCache) stage(key, destination, name string, force bool, previous string, produce func(string) any) cached {
 	if !stageKeyPattern.MatchString(key) {
-		rec.Fail("Unsafe stage cache identity")
+		fail("Unsafe stage cache identity")
 	}
 	mkdirAll(c.root)
 	if symlink(c.root) {
-		rec.Fail("Stage cache root must not be a symlink")
+		fail("Stage cache root must not be a symlink")
 	}
 	lockPath := filepath.Join(c.root, key+".lock")
 	if symlink(lockPath) {
-		rec.Fail("Stage cache lock must not be a symlink")
+		fail("Stage cache lock must not be a symlink")
 	}
 	lock := lockFile(lockPath, true)
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	entry := filepath.Join(c.root, key)
 	if isDirectory(entry) && !symlink(entry) {
 		ExpandAtRest(filepath.Join(entry, "files"))
@@ -91,7 +89,7 @@ func (c *StageCache) stage(key, destination, name string, force bool, previous s
 		metadata, reason = c.validEntry(entry, key)
 	}
 	if metadata != nil {
-		c.copyFiles(filepath.Join(entry, "files"), destination, rec.AsMap(ojson.Plain(metadata.Get("files"))))
+		c.copyFiles(filepath.Join(entry, "files"), destination, asMap(ojson.Plain(metadata.Get("files"))))
 		touch(entry) // eviction keeps the recently used entries
 		return result(metadata, "hit", reason, entry)
 	}
@@ -101,7 +99,7 @@ func (c *StageCache) stage(key, destination, name string, force bool, previous s
 		prior, priorReason = c.validPrevious(previous, key)
 	}
 	if prior != nil {
-		c.copyFiles(previous, destination, rec.AsMap(ojson.Plain(prior.Get("files"))))
+		c.copyFiles(previous, destination, asMap(ojson.Plain(prior.Get("files"))))
 		return result(prior, "resumed", reason, previous)
 	}
 	produced := produce(destination)
@@ -171,7 +169,7 @@ func (c *StageCache) holding(entry string, work func()) {
 	if lock == nil {
 		return
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	work()
 }
 
@@ -179,7 +177,7 @@ func (c *StageCache) holding(entry string, work func()) {
 func lockFile(path string, wait bool) *os.File {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	held := true
 	if wait {
@@ -188,26 +186,15 @@ func lockFile(path string, wait bool) *os.File {
 		held, err = lockfile.TryLock(file)
 	}
 	if err != nil || !held {
-		file.Close()
+		_ = file.Close()
 	}
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if !held {
 		return nil
 	}
 	return file
-}
-
-// rejected is the reason an entry or a previous stage is not reused; nil when it is.
-func rejected(prefix string, recovered any) string {
-	if failure, ok := recovered.(rec.Failure); ok {
-		return prefix + failure.Message
-	}
-	if err, ok := recovered.(error); ok {
-		return prefix + err.Error()
-	}
-	panic(recovered)
 }
 
 func (c *StageCache) validEntry(entry, key string) (metadata ojson.Object, reason string) {
@@ -216,15 +203,15 @@ func (c *StageCache) validEntry(entry, key string) (metadata ojson.Object, reaso
 	}
 	defer c.rejection("cache rejected: ", &metadata, &reason)
 	if symlink(entry) {
-		rec.Fail("Stage cache entry must not be a symlink")
+		fail("Stage cache entry must not be a symlink")
 	}
 	path := filepath.Join(entry, "manifest.json")
 	if symlink(path) {
-		rec.Fail("Stage cache manifest must not be a symlink")
+		fail("Stage cache manifest must not be a symlink")
 	}
 	object, ok := readPlain(path).(ojson.Object)
 	if !ok {
-		rec.Fail("Invalid stage cache metadata")
+		fail("Invalid stage cache metadata")
 	}
 	c.validateMetadata(object, key, filepath.Join(entry, "files"))
 	return object, ""
@@ -244,14 +231,14 @@ func (c *StageCache) validPrevious(previous, key string) (metadata ojson.Object,
 	defer c.rejection("previous stage rejected: ", &metadata, &reason)
 	receipt, ok := readPlain(filepath.Join(previous, "stage.json")).(ojson.Object)
 	if !ok {
-		rec.Fail("Invalid previous stage receipt")
+		fail("Invalid previous stage receipt")
 	}
 	if receipt.Get("status") != "complete" || receipt.Get("identity") != key {
 		return nil, "previous stage is incomplete or its identity changed"
 	}
 	object, ok := receipt.Get("cache_metadata").(ojson.Object)
 	if !ok {
-		panic(rec.Failure{Message: `key not found: "cache_metadata"`, Lookup: true})
+		lookupFail(`key not found: "cache_metadata"`)
 	}
 	c.validateMetadata(object, key, previous)
 	return object, ""
@@ -265,38 +252,38 @@ func (c *StageCache) validateMetadata(metadata ojson.Object, key, files string) 
 		valid = valid && isObject
 	}
 	if !valid {
-		rec.Fail("Invalid stage cache metadata")
+		fail("Invalid stage cache metadata")
 	}
-	expected := rec.AsMap(ojson.Plain(metadata.Get("files")))
-	if !rec.Equal(metadata.Get("version"), stageCacheVersion) || metadata.Get("key") != key || len(expected) == 0 {
-		rec.Fail("Stage cache contract or key differs")
+	expected := asMap(ojson.Plain(metadata.Get("files")))
+	if !equalValues(metadata.Get("version"), stageCacheVersion) || metadata.Get("key") != key || len(expected) == 0 {
+		fail("Stage cache contract or key differs")
 	}
-	if !rec.Equal(stageInventory(files), expected) {
-		rec.Fail("Stage cache products differ")
+	if !equalValues(stageInventory(files), expected) {
+		fail("Stage cache products differ")
 	}
-	recorded := rec.AsMap(ojson.Plain(metadata.Get("dependencies")))
+	recorded := asMap(ojson.Plain(metadata.Get("dependencies")))
 	paths := sortedKeys(recorded)
-	if !rec.Equal(dependencyHashes(paths), recorded) {
-		rec.Fail("Stage external dependency changed")
+	if !equalValues(dependencyHashes(paths), recorded) {
+		fail("Stage external dependency changed")
 	}
-	producerDirectory := metadata.Get("producer_directory").(string)
+	producerDirectory := asString(metadata.Get("producer_directory"))
 	dependencies := externalDependencies(files, producerDirectory)
-	if !rec.Equal(stringList(dependencies), stringList(paths)) {
-		rec.Fail("Stage dependency inventory differs")
+	if !equalValues(stringList(dependencies), stringList(paths)) {
+		fail("Stage dependency inventory differs")
 	}
-	if len(dependencies) > 0 && !rec.Equal(ojson.Plain(c.resolution(dependencies, producerDirectory)), ojson.Plain(metadata.Get("resolution"))) {
-		rec.Fail("Stage dependency search resolution changed")
+	if len(dependencies) > 0 && !equalValues(ojson.Plain(c.resolution(dependencies, producerDirectory)), ojson.Plain(metadata.Get("resolution"))) {
+		fail("Stage dependency search resolution changed")
 	}
 }
 
 func (c *StageCache) metadata(key, name, directory string, produced any) ojson.Object {
 	files := stageInventory(directory)
 	if len(files) == 0 {
-		rec.Fail("Stage produced no reusable artifacts")
+		fail("Stage produced no reusable artifacts")
 	}
 	absolute, err := filepath.Abs(directory)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	dependencies := externalDependencies(directory, absolute)
 	resolution := any(ojson.Object{})
@@ -309,24 +296,24 @@ func (c *StageCache) metadata(key, name, directory string, produced any) ojson.O
 }
 
 // stageInventory is every file under root but its receipt, with its SHA-256.
-func stageInventory(root string) rec.Map {
+func stageInventory(root string) map[string]any {
 	inventory := cacheInventory(root)
 	delete(inventory, "stage.json")
 	return inventory
 }
 
 // cacheInventory is ArtifactCache#inventory: every file under root, dot files included.
-func cacheInventory(root string) rec.Map {
+func cacheInventory(root string) map[string]any {
 	if symlink(root) {
-		rec.Fail("Symlink cache root")
+		fail("Symlink cache root")
 	}
-	result := rec.Map{}
+	result := map[string]any{}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {
-			rec.Fail("Symlink in cached artifacts")
+			fail("Symlink in cached artifacts")
 		}
 		if entry.Type().IsRegular() {
 			result[fspath.Name(root, path)] = command.FileDigest(path)
@@ -334,7 +321,7 @@ func cacheInventory(root string) rec.Map {
 		return nil
 	})
 	if err != nil && !os.IsNotExist(err) {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return result
 }
@@ -351,7 +338,7 @@ func externalDependencies(directory, producer string) []string {
 		pwd := ""
 		for _, line := range lines {
 			if value, ok := strings.CutPrefix(line, "PWD "); ok {
-				pwd = rec.Strip(value)
+				pwd = stripText(value)
 				break
 			}
 		}
@@ -363,7 +350,7 @@ func externalDependencies(directory, producer string) []string {
 			if !ok {
 				continue
 			}
-			path := artifacts.ExpandPath(rec.Strip(value), pwd)
+			path := fspath.ExpandPath(stripText(value), pwd)
 			if fspath.Within(producer, path) || seen[path] {
 				continue
 			}
@@ -408,7 +395,7 @@ func globRecursive(root, suffix string) []string {
 		return nil
 	})
 	if err != nil && !os.IsNotExist(err) {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	sort.Strings(result)
 	return result
@@ -417,9 +404,9 @@ func globRecursive(root, suffix string) []string {
 func readLines(path string) []string {
 	file, err := os.Open(path)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	lines := []string{}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 1<<20), 1<<26)
@@ -427,13 +414,13 @@ func readLines(path string) []string {
 		lines = append(lines, scanner.Text())
 	}
 	if err := scanner.Err(); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return lines
 }
 
-func dependencyHashes(paths []string) rec.Map {
-	result := rec.Map{}
+func dependencyHashes(paths []string) map[string]any {
+	result := map[string]any{}
 	for _, path := range paths {
 		result[path] = command.FileDigest(path)
 	}
@@ -472,7 +459,7 @@ func (c *StageCache) texResolution(names []string) []any {
 	lines := []string{}
 	for _, line := range strings.SplitAfter(output.String(), "\n") {
 		if line != "" {
-			lines = append(lines, rec.Strip(line))
+			lines = append(lines, stripText(line))
 		}
 	}
 	lines = padLastMiss(lines, len(names)) // kpsewhich prints no line for a missing last name
@@ -487,14 +474,14 @@ func (c *StageCache) texResolution(names []string) []any {
 	valid := status != nil && status.Exited() && errorOutput.Len() == 0 && len(lines) == len(names) &&
 		status.ExitCode() == missing%256
 	if !valid {
-		detail := rec.Strip(errorOutput.String())
+		detail := stripText(errorOutput.String())
 		if runErr != nil && status == nil {
 			detail = runErr.Error()
 		}
 		if detail == "" {
 			detail = lookupMismatch(status, len(lines), len(names), missing)
 		}
-		rec.Fail("Cache dependency lookup failed: %s", detail)
+		fail("Cache dependency lookup failed: %s", detail)
 	}
 	result := make([]any, len(lines))
 	for index, line := range lines {
@@ -517,7 +504,7 @@ func fontInventory(paths []string) string {
 	}
 	roots = append(roots, systemFontRoots()...)
 	sort.Strings(roots)
-	inventory := rec.Map{}
+	inventory := map[string]any{}
 	for _, root := range roots {
 		inventory[root] = stringList(globEntries(root))
 	}
@@ -544,33 +531,33 @@ func globEntries(root string) []string {
 		return nil
 	})
 	if err != nil && !os.IsNotExist(err) {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	sort.Strings(result)
 	return result
 }
 
 // copyFiles restores a stage's products from source into destination, read-write.
-func (c *StageCache) copyFiles(source, destination string, expected rec.Map) {
+func (c *StageCache) copyFiles(source, destination string, expected map[string]any) {
 	mkdirAll(destination)
 	for _, relative := range sortedKeys(expected) {
-		artifacts.Relative(relative)
+		fspath.Relative(relative)
 		target := filepath.Join(destination, relative)
 		if _, err := os.Lstat(target); err == nil {
-			rec.Fail("Stage restore would overwrite a product")
+			fail("Stage restore would overwrite a product")
 		}
 		mkdirAll(filepath.Dir(target))
 		copyFile(filepath.Join(source, relative), target, 0o644)
 	}
-	if !rec.Equal(stageInventory(destination), expected) {
-		rec.Fail("Restored stage differs from cache inventory")
+	if !equalValues(stageInventory(destination), expected) {
+		fail("Restored stage differs from cache inventory")
 	}
 }
 
 func (c *StageCache) publish(entry, directory string, metadata ojson.Object) {
 	staging := command.MakeTemp(c.root, ".stage-publish-")
 	defer removeAll(staging)
-	c.copyFiles(directory, filepath.Join(staging, "files"), rec.AsMap(ojson.Plain(metadata.Get("files"))))
+	c.copyFiles(directory, filepath.Join(staging, "files"), asMap(ojson.Plain(metadata.Get("files"))))
 	writeOrdered(filepath.Join(staging, "manifest.json"), metadata)
 	err := filepath.WalkDir(staging, func(path string, item fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -582,7 +569,7 @@ func (c *StageCache) publish(entry, directory string, metadata ojson.Object) {
 		return nil
 	})
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if _, statErr := os.Lstat(entry); statErr == nil {
 		holder := command.MakeTemp(c.root, ".rejected-stage-")
@@ -591,7 +578,7 @@ func (c *StageCache) publish(entry, directory string, metadata ojson.Object) {
 	rename(staging, entry)
 }
 
-func sortedKeys(m rec.Map) []string {
+func sortedKeys(m map[string]any) []string {
 	keys := make([]string, 0, len(m))
 	for key := range m {
 		keys = append(keys, key)
@@ -610,7 +597,7 @@ func stringList(values []string) []any {
 
 func mkdirAll(path string) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }
 
@@ -635,13 +622,13 @@ func modified(path string) time.Time {
 func touch(path string) {
 	now := time.Now()
 	if err := os.Chtimes(path, now, now); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }
 
 func rename(from, to string) {
 	if err := os.Rename(from, to); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }
 
@@ -658,7 +645,7 @@ func removeAll(path string) {
 		return nil
 	})
 	if err := os.RemoveAll(path); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }
 
@@ -666,25 +653,14 @@ func removeAll(path string) {
 func copyFile(from, to string, mode os.FileMode) {
 	data, err := os.ReadFile(from)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if err := os.WriteFile(to, data, mode); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if err := os.Chmod(to, mode); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
-}
-
-// failureClass is the class Ruby names for a failure in a receipt.
-func failureClass(recovered any) string {
-	if failure, ok := recovered.(rec.Failure); ok {
-		if failure.Lookup {
-			return "KeyError"
-		}
-		return "Relatex::Failure"
-	}
-	return fmt.Sprintf("%T", recovered)
 }
 
 // lookupMismatch names why a kpsewhich answer was rejected when it printed nothing on stderr.

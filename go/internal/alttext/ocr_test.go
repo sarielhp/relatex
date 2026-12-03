@@ -15,12 +15,11 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // pngFigureDocument is a document whose one figure is a PNG with printed text: a gnuplot figure
 // rendered by pdftocairo.
-func pngFigureDocument(t *testing.T) rec.Map {
+func pngFigureDocument(t *testing.T) map[string]any {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join("..", "figscan", "testdata", "gnuplot-Fig3.pdf")); err != nil {
 		t.Skip("the figure fixtures are not in this tree (they are not published)")
@@ -37,15 +36,18 @@ func pngFigureDocument(t *testing.T) rec.Map {
 	}
 	original := mediamodel.Encoded(data, "image/png")
 	sha := original["sha256"].(string)
-	asset := rec.Map{"schema_version": mediamodel.MediaVersion, "sha256": sha, "representations": rec.Map{"original": original,
+	asset := map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": sha, "representations": map[string]any{"original": original,
 		"html": original}}
-	return rec.Map{"language": rec.Map{"tag": "en"}, "assets": rec.Map{"items": rec.Map{sha: asset}},
+	return map[string]any{"language": map[string]any{"tag": "en"}, "assets": map[string]any{"items": map[string]any{sha: asset}},
 		"block_order": []any{"p1"},
-		"nodes": rec.Map{"p1": rec.Map{"id": "p1", "type": "paragraph", "content": []any{
-			rec.Map{"type": "image", "id": "i1", "asset": sha, "source": "figs/plot.png"}}}}}
+		"nodes": map[string]any{"p1": map[string]any{"id": "p1", "type": "paragraph", "content": []any{
+			map[string]any{"type": "image", "id": "i1", "asset": sha, "source": "figs/plot.png"}}}}}
 }
 
 func TestDrafterSendsTheTextOCRReadInARasterFigure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a real TeX or OCR run: the full gate runs it (go test without -short)")
+	}
 	if command.Resolve("tesseract") == "" || command.Resolve("pdftocairo") == "" {
 		t.Skip("tesseract or pdftocairo missing")
 	}
@@ -117,19 +119,22 @@ func bitmapPDF(t *testing.T, data []byte) []byte {
 // A PDF figure that is one bitmap is read by OCR like a PNG figure (decision 133): its geometry is
 // the text in the picture.
 func TestScanFigureReadsTheTextOfABitmapPDF(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a real TeX or OCR run: the full gate runs it (go test without -short)")
+	}
 	if command.Resolve("tesseract") == "" || command.Resolve("pdftocairo") == "" || command.Resolve("mutool") == "" {
 		t.Skip("tesseract, pdftocairo or mutool missing")
 	}
-	picture, _ := figdesc.Figures(pngFigureDocument(t))[0].Image(pngFigureDocument(t))
+	picture, _ := figdesc.Figures("../../..", pngFigureDocument(t))[0].Image(pngFigureDocument(t))
 	original := mediamodel.Encoded(bitmapPDF(t, picture), "application/pdf")
 	sha := original["sha256"].(string)
-	asset := rec.Map{"schema_version": mediamodel.MediaVersion, "sha256": sha, "representations": rec.Map{"original": original,
+	asset := map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": sha, "representations": map[string]any{"original": original,
 		"html": mediamodel.Encoded(picture, "image/png")}}
-	document := rec.Map{"language": rec.Map{"tag": "en"}, "assets": rec.Map{"items": rec.Map{sha: asset}},
+	document := map[string]any{"language": map[string]any{"tag": "en"}, "assets": map[string]any{"items": map[string]any{sha: asset}},
 		"block_order": []any{"p1"},
-		"nodes": rec.Map{"p1": rec.Map{"id": "p1", "type": "paragraph", "content": []any{
-			rec.Map{"type": "image", "id": "i1", "asset": sha, "source": "figs/plot.pdf"}}}}}
-	scanned, err := ScanFigure(document, figdesc.Figures(document)[0], t.TempDir())
+		"nodes": map[string]any{"p1": map[string]any{"id": "p1", "type": "paragraph", "content": []any{
+			map[string]any{"type": "image", "id": "i1", "asset": sha, "source": "figs/plot.pdf"}}}}}
+	scanned, err := ScanFigure(document, figdesc.Figures("../../..", document)[0], t.TempDir())
 	if err != nil || scanned == nil {
 		t.Fatalf("scan %v %v", scanned, err)
 	}

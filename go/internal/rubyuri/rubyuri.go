@@ -6,10 +6,11 @@
 package rubyuri
 
 import (
-	"github.com/sarielhp/relatex/internal/rec"
 	"net"
 	"regexp"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/ojson"
 )
 
 // URI holds the parsed components; a nil pointer field is Ruby's nil.
@@ -35,7 +36,7 @@ var mailtoTo = regexp.MustCompile(`\A(?:[^@,;]+@[^@,;]+(?:\z|[,;]))*\z`)
 
 // Parse is URI.parse.
 func Parse(text string) (*URI, error) {
-	for index := 0; index < len(text); index++ {
+	for index := range len(text) {
 		if text[index] >= 0x80 {
 			return nil, InvalidURIError{Message: "URI must be ascii only " + Dump(text)}
 		}
@@ -68,8 +69,6 @@ func checked(uri *URI) (*URI, error) {
 	return uri, nil
 }
 
-func pointer(text string) *string { return &text }
-
 // absolute is RFC3986_URI: scheme ":" hier-part ["?" query] ["#" fragment].
 func absolute(text string) (*URI, bool) {
 	scheme := schemeLength(text)
@@ -96,15 +95,8 @@ func absolute(text string) (*URI, bool) {
 	}
 	// path-rootless: segments, not starting with "/"; it is the opaque part.
 	if !strings.HasPrefix(rest, "/") {
-		path := segments(rest, true)
-		if path > 0 {
-			if query, ok := tail(rest[path:]); ok {
-				opaque := rest[:path]
-				if query != nil {
-					opaque += "?" + *query
-				}
-				return &URI{Scheme: &name, Opaque: &opaque}, true
-			}
+		if uri, ok := rootlessForm(name, rest); ok {
+			return uri, true
 		}
 	}
 	// path-empty.
@@ -112,6 +104,23 @@ func absolute(text string) (*URI, bool) {
 		return &URI{Scheme: &name, Query: query}, true
 	}
 	return nil, false
+}
+
+// rootlessForm is the path-rootless opaque part of an absolute URI with the named scheme.
+func rootlessForm(name, rest string) (*URI, bool) {
+	path := segments(rest, true)
+	if path == 0 {
+		return nil, false
+	}
+	query, ok := tail(rest[path:])
+	if !ok {
+		return nil, false
+	}
+	opaque := rest[:path]
+	if query != nil {
+		opaque += "?" + *query
+	}
+	return &URI{Scheme: &name, Opaque: &opaque}, true
 }
 
 // relative is RFC3986_relative_ref (no scheme): only whether it matches matters here.
@@ -149,7 +158,7 @@ func authorityForm(text string) (*URI, bool) {
 	if user := userinfoLength(rest); user < len(rest) && rest[user] == '@' {
 		// URI::Generic splits the userinfo at ":"; an empty one leaves no user (nil).
 		if user > 0 {
-			uri.Userinfo = pointer(rest[:user])
+			uri.Userinfo = new(rest[:user])
 		}
 		rest = rest[user+1:]
 	}
@@ -157,7 +166,7 @@ func authorityForm(text string) (*URI, bool) {
 	if !ok {
 		return nil, false
 	}
-	uri.Host = pointer(rest[:host])
+	uri.Host = new(rest[:host])
 	rest = rest[host:]
 	if strings.HasPrefix(rest, ":") {
 		port := 1
@@ -185,7 +194,7 @@ func tail(text string) (*string, bool) {
 		if end < 0 {
 			end = len(text)
 		}
-		query = pointer(text[1:end])
+		query = new(text[1:end])
 		text = text[end:]
 	}
 	if strings.HasPrefix(text, "#") {
@@ -309,7 +318,7 @@ func isHex(c byte) bool {
 }
 
 // Inspect is Ruby's String#inspect for the text a link holds.
-func Inspect(text string) string { return rec.InspectString(text) }
+func Inspect(text string) string { return ojson.InspectString(text) }
 
 // Dump is Ruby's String#dump: non-ASCII characters as \u escapes.
-func Dump(text string) string { return rec.DumpString(text) }
+func Dump(text string) string { return ojson.DumpString(text) }

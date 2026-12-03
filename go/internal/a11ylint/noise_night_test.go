@@ -41,14 +41,14 @@ func TestHintSkipsADefinitionTypingItsName(t *testing.T) {
 	}
 	for _, test := range skipped {
 		paper := hintPaper(t, "\\documentclass{article}\n"+test[1]+"\n")
-		if item := hintOf(t, Lint(paper, Options{}), test[0]); item != nil {
+		if item := hintOf(t, Lint(paper, Options{Root: testRepoRoot}), test[0]); item != nil {
 			t.Errorf("%s: a hint %+v", test[1], item)
 		}
 	}
 	kept := map[string]string{`\Im`: `\renewcommand{\Im}{\mathrm{Imag}}`, `\tr`: `\newcommand{\tr}{\operatorname{Tr}\,}`}
 	for name, definition := range kept {
 		paper := hintPaper(t, "\\documentclass{article}\n"+definition+"\n")
-		if item := hintOf(t, Lint(paper, Options{}), name); item == nil {
+		if item := hintOf(t, Lint(paper, Options{Root: testRepoRoot}), name); item == nil {
 			t.Errorf("%s: no hint", definition)
 		}
 	}

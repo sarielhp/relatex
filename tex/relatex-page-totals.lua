@@ -16,11 +16,11 @@ function M.supported()
  local hash = sha2.digest256(bytes):gsub('.',function(c) return string.format('%02x',c:byte()) end)
  return hash == expected
 end
-function M.unsupported()
- writer('diagnostic',{code = 'unsupported_document_page_total', source = 'totpages-2.00-hyperref'})
+function M.unsupported(source)
+ writer('page',{type = 'total_unsupported', source = source or 'totpages-2.00-hyperref'})
 end
-function M.observe(total, cached, anchor)
- writer('diagnostic',{code = 'document_page_total', source = 'totpages-2.00-hyperref',
+function M.observe(total, cached, anchor, source)
+ writer('page',{type = 'total', source = source or 'totpages-2.00-hyperref',
   package_sha256 = expected, label = 'TotPages', total = total, cached = cached,
   shipouts = shipouts(), anchor = anchor})
 end

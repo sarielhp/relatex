@@ -1,0 +1,3510 @@
+{
+  "records": [
+    {
+      "spans": [
+        {
+          "owner": 6,
+          "first": 1,
+          "last": 1
+        },
+        {
+          "owner": 8,
+          "first": 1,
+          "last": 20
+        },
+        {
+          "owner": 12,
+          "first": 1,
+          "last": 1
+        },
+        {
+          "owner": 14,
+          "first": 1,
+          "last": 9
+        },
+        {
+          "owner": 16,
+          "first": 1,
+          "last": 18
+        },
+        {
+          "owner": 18,
+          "first": 1,
+          "last": 19
+        },
+        {
+          "owner": 20,
+          "first": 1,
+          "last": 15
+        },
+        {
+          "owner": 24,
+          "first": 1,
+          "last": 9
+        },
+        {
+          "owner": 26,
+          "first": 1,
+          "last": 18
+        },
+        {
+          "owner": 28,
+          "first": 1,
+          "last": 19
+        },
+        {
+          "owner": 30,
+          "first": 1,
+          "last": 15
+        },
+        {
+          "owner": 34,
+          "first": 1,
+          "last": 10
+        },
+        {
+          "owner": 36,
+          "first": 1,
+          "last": 14
+        },
+        {
+          "owner": 39,
+          "first": 1,
+          "last": 147
+        },
+        {
+          "owner": 41,
+          "first": 1,
+          "last": 9
+        },
+        {
+          "owner": 44,
+          "first": 1,
+          "last": 1
+        },
+        {
+          "owner": 47,
+          "first": 1,
+          "last": 11
+        },
+        {
+          "owner": 50,
+          "first": 1,
+          "last": 1
+        },
+        {
+          "owner": 53,
+          "first": 1,
+          "last": 16
+        }
+      ],
+      "tap": "maketitle",
+      "items": 353,
+      "role": "frontmatter",
+      "kind": "role",
+      "type": "fact",
+      "ran": 1
+    },
+    {
+      "spans": [
+        {
+          "owner": 56,
+          "first": 1,
+          "last": 8
+        },
+        {
+          "owner": 60,
+          "first": 1,
+          "last": 2
+        },
+        {
+          "owner": 61,
+          "first": 1,
+          "last": 21
+        }
+      ],
+      "tap": "abstract",
+      "items": 31,
+      "role": "frontmatter",
+      "kind": "role",
+      "type": "fact",
+      "ran": 1
+    },
+    {
+      "spans": [
+        {
+          "owner": 6,
+          "inst": 1,
+          "first": 1,
+          "last": 1
+        },
+        {
+          "owner": 8,
+          "inst": 1,
+          "first": 1,
+          "last": 20
+        }
+      ],
+      "profile": "kernel",
+      "role": "title",
+      "kind": "role",
+      "type": "fact",
+      "ran": 1,
+      "tap": "slot",
+      "items": 21
+    },
+    {
+      "spans": [
+        {
+          "owner": 12,
+          "inst": 1,
+          "first": 1,
+          "last": 1
+        },
+        {
+          "owner": 14,
+          "inst": 1,
+          "first": 1,
+          "last": 9
+        },
+        {
+          "owner": 16,
+          "inst": 1,
+          "first": 1,
+          "last": 18
+        },
+        {
+          "owner": 18,
+          "inst": 1,
+          "first": 1,
+          "last": 19
+        },
+        {
+          "owner": 20,
+          "inst": 1,
+          "first": 1,
+          "last": 15
+        },
+        {
+          "owner": 24,
+          "inst": 2,
+          "first": 1,
+          "last": 9
+        },
+        {
+          "owner": 26,
+          "inst": 2,
+          "first": 1,
+          "last": 18
+        },
+        {
+          "owner": 28,
+          "inst": 2,
+          "first": 1,
+          "last": 19
+        },
+        {
+          "owner": 30,
+          "inst": 2,
+          "first": 1,
+          "last": 15
+        },
+        {
+          "owner": 34,
+          "inst": 3,
+          "first": 1,
+          "last": 10
+        },
+        {
+          "owner": 36,
+          "inst": 3,
+          "first": 1,
+          "last": 14
+        },
+        {
+          "owner": 39,
+          "inst": 1,
+          "first": 1,
+          "last": 10
+        },
+        {
+          "owner": 39,
+          "inst": 1,
+          "first": 11,
+          "last": 28
+        },
+        {
+          "owner": 39,
+          "inst": 1,
+          "first": 29,
+          "last": 47
+        },
+        {
+          "owner": 39,
+          "inst": 1,
+          "first": 48,
+          "last": 62
+        },
+        {
+          "owner": 39,
+          "inst": 2,
+          "first": 63,
+          "last": 71
+        },
+        {
+          "owner": 39,
+          "inst": 2,
+          "first": 72,
+          "last": 89
+        },
+        {
+          "owner": 39,
+          "inst": 2,
+          "first": 90,
+          "last": 108
+        },
+        {
+          "owner": 39,
+          "inst": 2,
+          "first": 109,
+          "last": 123
+        },
+        {
+          "owner": 39,
+          "inst": 3,
+          "first": 124,
+          "last": 133
+        },
+        {
+          "owner": 39,
+          "inst": 3,
+          "first": 134,
+          "last": 147
+        }
+      ],
+      "profile": "kernel",
+      "role": "authors",
+      "kind": "role",
+      "type": "fact",
+      "ran": 1,
+      "tap": "slot",
+      "items": 294
+    },
+    {
+      "spans": [
+        {
+          "owner": 41,
+          "inst": 1,
+          "first": 1,
+          "last": 9
+        }
+      ],
+      "profile": "kernel",
+      "role": "date",
+      "kind": "role",
+      "type": "fact",
+      "ran": 1,
+      "tap": "slot",
+      "items": 9
+    },
+    {
+      "spans": [
+        {
+          "owner": 44,
+          "inst": 1,
+          "first": 1,
+          "last": 1
+        },
+        {
+          "owner": 47,
+          "inst": 1,
+          "first": 1,
+          "last": 11
+        },
+        {
+          "owner": 50,
+          "inst": 1,
+          "first": 1,
+          "last": 1
+        },
+        {
+          "owner": 53,
+          "inst": 1,
+          "first": 1,
+          "last": 16
+        }
+      ],
+      "profile": "kernel",
+      "role": "thanks",
+      "kind": "role",
+      "type": "fact",
+      "ran": 0,
+      "tap": "notes",
+      "items": 29
+    },
+    {
+      "spans": [
+        {
+          "owner": 56,
+          "inst": 1,
+          "first": 1,
+          "last": 8
+        },
+        {
+          "owner": 60,
+          "inst": 1,
+          "first": 1,
+          "last": 2
+        },
+        {
+          "owner": 61,
+          "inst": 1,
+          "first": 1,
+          "last": 21
+        }
+      ],
+      "profile": "kernel",
+      "role": "abstract",
+      "kind": "role",
+      "type": "fact",
+      "ran": 1,
+      "tap": "env",
+      "items": 31
+    },
+    {
+      "owner": 6,
+      "entity": 0,
+      "group": "hbox",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "type": "text",
+          "text": "∗",
+          "style": 27,
+          "space": "",
+          "note_mark": 1
+        }
+      ]
+    },
+    {
+      "owner": 8,
+      "entity": 0,
+      "group": "paragraph",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "type": "text",
+          "text": "A",
+          "style": 16,
+          "space": " "
+        },
+        {
+          "type": "text",
+          "text": "T",
+          "style": 16,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "i",
+          "style": 16
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "t",
+          "style": 16
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "l",
+          "style": 16
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "e",
+          "style": 16
+        },
+        {
+          "type": "text",
+          "text": "f",
+          "style": 16,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "o",
+          "style": 16
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "r",
+          "style": 16
+        },
+        {
+          "type": "text",
+          "text": "t",
+          "style": 16,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "h",
+          "style": 16
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "e",
+          "style": 16
+        },
+        {
+          "type": "text",
+          "text": "A",
+          "style": 16,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "r",
+          "style": 16
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "t",
+          "style": 16
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "i",
+          "style": 16
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "c",
+          "style": 16
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "l",
+          "style": 16
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "e",
+          "style": 16
+        },
+        {
+          "type": "text",
+          "text": "∗",
+          "style": 27,
+          "space": "",
+          "note_mark": 1
+        }
+      ]
+    },
+    {
+      "owner": 12,
+      "entity": 0,
+      "group": "hbox",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 1,
+          "type": "text",
+          "text": "†",
+          "style": 34,
+          "space": "",
+          "table_cell": 1,
+          "note_mark": 2
+        }
+      ]
+    },
+    {
+      "owner": 14,
+      "entity": 0,
+      "group": "align_set",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 1,
+          "type": "text",
+          "text": "A",
+          "style": 27,
+          "space": " ",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "A",
+          "style": 27,
+          "space": " ",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "u",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        }
+      ]
+    },
+    {
+      "owner": 16,
+      "entity": 0,
+      "group": "align_set",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 1,
+          "type": "text",
+          "text": "D",
+          "style": 27,
+          "space": " ",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "p",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "a",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "m",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": " ",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "f",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "T",
+          "style": 27,
+          "space": " ",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "g",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "s",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        }
+      ]
+    },
+    {
+      "owner": 18,
+      "entity": 0,
+      "group": "align_set",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 1,
+          "type": "text",
+          "text": "S",
+          "style": 27,
+          "space": " ",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "m",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "w",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "U",
+          "style": 27,
+          "space": " ",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "v",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "s",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "y",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        }
+      ]
+    },
+    {
+      "owner": 20,
+      "entity": 0,
+      "group": "align_set",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 1,
+          "type": "text",
+          "text": "a",
+          "style": 35,
+          "space": " ",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "@",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "x",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "a",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "m",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "p",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "l",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": ".",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "o",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "r",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "g",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        }
+      ]
+    },
+    {
+      "owner": 24,
+      "entity": 0,
+      "group": "align_set",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 2,
+          "type": "text",
+          "text": "B",
+          "style": 27,
+          "space": " ",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "b",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "W",
+          "style": 27,
+          "space": " ",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        }
+      ]
+    },
+    {
+      "owner": 26,
+      "entity": 0,
+      "group": "align_set",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 2,
+          "type": "text",
+          "text": "D",
+          "style": 27,
+          "space": " ",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "p",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "a",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "m",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": " ",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "f",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "T",
+          "style": 27,
+          "space": " ",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "g",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "s",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        }
+      ]
+    },
+    {
+      "owner": 28,
+      "entity": 0,
+      "group": "align_set",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 2,
+          "type": "text",
+          "text": "S",
+          "style": 27,
+          "space": " ",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "m",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "w",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "U",
+          "style": 27,
+          "space": " ",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "v",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "s",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "y",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        }
+      ]
+    },
+    {
+      "owner": 30,
+      "entity": 0,
+      "group": "align_set",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 2,
+          "type": "text",
+          "text": "b",
+          "style": 35,
+          "space": " ",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "o",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "b",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "@",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "x",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "a",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "m",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "p",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "l",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": ".",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "o",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "g",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        }
+      ]
+    },
+    {
+      "owner": 34,
+      "entity": 0,
+      "group": "align_set",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 3,
+          "type": "text",
+          "text": "C",
+          "style": 27,
+          "space": " ",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "a",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "l",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "T",
+          "style": 27,
+          "space": " ",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "d",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        }
+      ]
+    },
+    {
+      "owner": 36,
+      "entity": 0,
+      "group": "align_set",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 3,
+          "type": "text",
+          "text": "O",
+          "style": 27,
+          "space": " ",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "I",
+          "style": 27,
+          "space": " ",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "s",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "u",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        }
+      ]
+    },
+    {
+      "owner": 39,
+      "entity": 0,
+      "group": "paragraph",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "table": 1,
+          "type": "text",
+          "text": "A",
+          "style": 27,
+          "space": " ",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "A",
+          "style": 27,
+          "space": " ",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "u",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 1
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "†",
+          "style": 34,
+          "space": "",
+          "table_cell": 1,
+          "note_mark": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "D",
+          "style": 27,
+          "space": " ",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "p",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "a",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "m",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": " ",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "f",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "T",
+          "style": 27,
+          "space": " ",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "g",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "s",
+          "style": 27,
+          "space": "",
+          "table_cell": 2
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "S",
+          "style": 27,
+          "space": " ",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "m",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "w",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "U",
+          "style": 27,
+          "space": " ",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "v",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "s",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "y",
+          "style": 27,
+          "space": "",
+          "table_cell": 3
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "a",
+          "style": 35,
+          "space": " ",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "n",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "@",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "x",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "a",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "m",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "p",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "l",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "e",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": ".",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "o",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "r",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 1,
+          "type": "text",
+          "text": "g",
+          "style": 35,
+          "space": "",
+          "table_cell": 4
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "B",
+          "style": 27,
+          "space": " ",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "b",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "W",
+          "style": 27,
+          "space": " ",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 5
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "D",
+          "style": 27,
+          "space": " ",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "p",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "a",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "m",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": " ",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "f",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "T",
+          "style": 27,
+          "space": " ",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "g",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "s",
+          "style": 27,
+          "space": "",
+          "table_cell": 6
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "S",
+          "style": 27,
+          "space": " ",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "m",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "w",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "U",
+          "style": 27,
+          "space": " ",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "v",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "s",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "y",
+          "style": 27,
+          "space": "",
+          "table_cell": 7
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "b",
+          "style": 35,
+          "space": " ",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "o",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "b",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "@",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "x",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "a",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "m",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "p",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "l",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "e",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": ".",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "o",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "r",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 2,
+          "type": "text",
+          "text": "g",
+          "style": 35,
+          "space": "",
+          "table_cell": 8
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "C",
+          "style": 27,
+          "space": " ",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "a",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "o",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "l",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "T",
+          "style": 27,
+          "space": " ",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "d",
+          "style": 27,
+          "space": "",
+          "table_cell": 9
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "O",
+          "style": 27,
+          "space": " ",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "h",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "r",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "I",
+          "style": 27,
+          "space": " ",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "n",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "s",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "i",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "u",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "t",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        },
+        {
+          "table": 3,
+          "type": "text",
+          "text": "e",
+          "style": 27,
+          "space": "",
+          "table_cell": 10
+        }
+      ]
+    },
+    {
+      "owner": 41,
+      "entity": 0,
+      "group": "paragraph",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "space": "",
+          "type": "text",
+          "text": "M",
+          "style": 27
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "a",
+          "style": 27
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "r",
+          "style": 27
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "c",
+          "style": 27
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "h",
+          "style": 27
+        },
+        {
+          "type": "text",
+          "text": "2",
+          "style": 27,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "0",
+          "style": 27
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "2",
+          "style": 27
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "6",
+          "style": 27
+        }
+      ]
+    },
+    {
+      "owner": 44,
+      "entity": 1,
+      "group": "hbox",
+      "role": "footnote",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "space": "",
+          "type": "text",
+          "text": "∗",
+          "style": 39
+        }
+      ]
+    },
+    {
+      "owner": 47,
+      "entity": 1,
+      "group": "paragraph",
+      "role": "footnote",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "space": "",
+          "type": "text",
+          "text": "∗",
+          "style": 39
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "T",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "i",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "t",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "l",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "e",
+          "style": 34
+        },
+        {
+          "type": "text",
+          "text": "n",
+          "style": 34,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "o",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "t",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "e",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": ".",
+          "style": 34
+        }
+      ]
+    },
+    {
+      "owner": 50,
+      "entity": 2,
+      "group": "hbox",
+      "role": "footnote",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "space": "",
+          "type": "text",
+          "text": "†",
+          "style": 39
+        }
+      ]
+    },
+    {
+      "owner": 53,
+      "entity": 2,
+      "group": "paragraph",
+      "role": "footnote",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "space": "",
+          "type": "text",
+          "text": "†",
+          "style": 39
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "F",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "u",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "n",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "d",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "e",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "d",
+          "style": 34
+        },
+        {
+          "type": "text",
+          "text": "b",
+          "style": 34,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "y",
+          "style": 34
+        },
+        {
+          "type": "text",
+          "text": "a",
+          "style": 34,
+          "space": " "
+        },
+        {
+          "type": "text",
+          "text": "g",
+          "style": 34,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "r",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "a",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "n",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "t",
+          "style": 34
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": ".",
+          "style": 34
+        }
+      ]
+    },
+    {
+      "owner": 56,
+      "entity": 0,
+      "group": "paragraph",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "type": "text",
+          "text": "A",
+          "style": 44,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "b",
+          "style": 44
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "s",
+          "style": 44
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "t",
+          "style": 44
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "r",
+          "style": 44
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "a",
+          "style": 44
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "c",
+          "style": 44
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "t",
+          "style": 44
+        }
+      ]
+    },
+    {
+      "owner": 60,
+      "entity": 0,
+      "group": "math",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "formula": 1,
+          "type": "math",
+          "space": "",
+          "fragment": 1,
+          "position": 1
+        },
+        {
+          "formula": 1,
+          "type": "math",
+          "space": "",
+          "fragment": 1,
+          "position": 2
+        }
+      ]
+    },
+    {
+      "owner": 61,
+      "entity": 0,
+      "group": "paragraph",
+      "role": "paragraph",
+      "kind": "flow_candidate",
+      "items": [
+        {
+          "type": "text",
+          "text": "A",
+          "style": 43,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "n",
+          "style": 43
+        },
+        {
+          "type": "text",
+          "text": "a",
+          "style": 43,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "b",
+          "style": 43
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "s",
+          "style": 43
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "t",
+          "style": 43
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "r",
+          "style": 43
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "a",
+          "style": 43
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "c",
+          "style": 43
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "t",
+          "style": 43
+        },
+        {
+          "type": "text",
+          "text": "w",
+          "style": 43,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "i",
+          "style": 43
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "t",
+          "style": 43
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "h",
+          "style": 43
+        },
+        {
+          "formula": 1,
+          "type": "math",
+          "space": " ",
+          "fragment": 1,
+          "position": 1
+        },
+        {
+          "formula": 1,
+          "type": "math",
+          "space": "",
+          "fragment": 1,
+          "position": 2
+        },
+        {
+          "type": "text",
+          "text": "i",
+          "style": 43,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "n",
+          "style": 43
+        },
+        {
+          "type": "text",
+          "text": "i",
+          "style": 43,
+          "space": " "
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": "t",
+          "style": 43
+        },
+        {
+          "space": "",
+          "type": "text",
+          "text": ".",
+          "style": 43
+        }
+      ]
+    }
+  ],
+  "frontmatter": {
+    "title": "A Title for the Article",
+    "authors": [
+      {
+        "affiliations": [
+          "Department of Things",
+          "Somewhere University",
+          "ann@example.org"
+        ],
+        "emails": [
+
+        ],
+        "name": "Ann Author"
+      },
+      {
+        "affiliations": [
+          "Department of Things",
+          "Somewhere University",
+          "bob@example.org"
+        ],
+        "emails": [
+
+        ],
+        "name": "Bob Writer"
+      },
+      {
+        "affiliations": [
+          "Other Institute"
+        ],
+        "emails": [
+
+        ],
+        "name": "Carol Third"
+      }
+    ],
+    "abstract": "An abstract with x2 in it."
+  }
+}

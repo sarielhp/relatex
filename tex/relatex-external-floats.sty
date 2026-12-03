@@ -15,30 +15,58 @@
    \AddToHook{env/#1/after}[relatex-external-float]{\directlua{ltd.float_end()}}}
 \ExplSyntaxOff
 \RequirePackage{relatex-other-floats}
-\newcommand\ltd@formattercaption[1]{%
-  \AddToHook{cmd/#1/before}[relatex-external-caption]{%
-    \ifdefined\@captype\directlua{ltd.style_caption_begin('\luaescapestring{\@captype}')}\fi}%
-  \AddToHook{cmd/#1/after}[relatex-external-caption]{%
-    \ifdefined\@captype\directlua{ltd.style_caption_end()}\fi}}
+% endfloat's delayed figure or table never reaches env/.../after: \@efloat writes the body to a
+% file and ends as efloat@float. The frame its begin hook opened closes before the marker.
+\AtBeginDocument{%
+  \@ifundefined{@efloat}{}{%
+    \AddToHook{cmd/@efloat/before}[relatex-external-float]{%
+      \directlua{ltd.delayed_float_end('\luaescapestring{\@currenvir}')}}}}
 % With the caption package a listing's caption has no \@captype (its \lst@makecaption does not
 % set one; third cohort 587): relatex-other-floats names it.
-\@ifpackageloaded{caption}{%
-  \AtBeginCaption{\directlua{ltd.caption_begin('\ifdefined\@captype\luaescapestring{\@captype}\else\ltd@listingcaption\fi',\ifcaption@star false\else true\fi)}}%
+% The hand wrapper of a class \@makecaption (below): see there.
+\def\ltd@makecaption@byhand{%
+  \let\ltd@makecaption@wrapped\@makecaption
+  \let\@makecaption\ltd@makecaption@hand}
+\long\def\ltd@makecaption@hand#1{\ltd@hookenter{@makecaption}\ltd@makecaption@hand@{#1}}
+\long\def\ltd@makecaption@hand@#1#2{%
+  \ltd@probe@head{#1}%
+  \ltd@makecaption@begin\ltd@makecaption@wrapped{#1}{#2}\ltd@makecaption@end
+  \ltd@hookleave{@makecaption}}
+% A paper shipping its own old caption.sty (v1.4b, 1995) has no \AtBeginCaption: the native hooks then.
+\@ifpackageloaded{caption}{\@ifundefined{AtBeginCaption}{\@secondoftwo}{\@firstoftwo}}{\@secondoftwo}{%
+  \AtBeginCaption{\directlua{ltd.caption_begin('\ifdefined\@captype\luaescapestring{\@captype}\else\ltd@listingcaption\fi',\ifcaption@star false\else true\fi,nil,\ifdefined\@subcaptype true\else false\fi)}}%
   \AtEndCaption{\directlua{ltd.caption_end()}}%
   % With an unknown class the caption package runs in compatibility mode and keeps the class's
   % own \@makecaption (IEEEtran), which no caption-package hook sees (fifth cohort 1377).
   \ltd@formattercaption{@makecaption}%
+  % A class that \let\@makecaption to its per-type formatter in each float (ifacconf, aipproc) bypasses that hook.
+  \ltd@formattercaption{@makefigurecaption}%
+  \ltd@formattercaption{@maketablecaption}%
 }{%
   % The native two-argument formatter encloses both measurement and retained
   % caption boxes. No class definition or argument tokens are replaced.
   % \@makecaption also runs outside floats (supertabular's \tablecaption), where there is
   % no \@captype and nothing to observe.
-  \AddToHook{cmd/@makecaption/before}[relatex-external-caption]{%
+  \def\ltd@makecaption@begin{%
     \ifdefined\@captype
       \directlua{ltd.caption_begin('\luaescapestring{\@captype}',true,'latex-native-caption-hooks-1')}%
     \fi}%
-  \AddToHook{cmd/@makecaption/after}[relatex-external-caption]{%
-    \ifdefined\@captype\directlua{ltd.caption_end()}\fi}%
+  \def\ltd@makecaption@end{\ifdefined\@captype\directlua{ltd.caption_end()}\fi}%
+  % A class \@makecaption of one argument that passes it on to the kernel's (tacl: \@@makecaption{\small #1}, which
+  % reads the caption text after it as its second argument) takes no after-hook: the kernel puts the hook's code where
+  % that text was (papers6/0291). It is wrapped by hand: it gets both arguments as \@caption gives them, braced.
+  % Guarded (step B): cmd hooks on the kernel's shape (two arguments, or none) when the kernel can patch it; by hand
+  % for one argument, or two the kernel cannot patch; any other shape is hook_unattached. The hand wrapper reads its
+  % second argument under the hook class @makecaption, so a class that calls a one-argument \@makecaption with no
+  % text after it (\mbox{\@makecaption{\fnum@figure}}) names the class for the crash fallback. It probes the head
+  % itself, where the cmd hook of relatex-external.sty did: a hand-wrapped \@makecaption takes no head hook.
+  % A class without \@makecaption (beamer) keeps the cmd hooks, which attach if it is defined later.
+  \ltd@ifhookable\@makecaption{12||?}{%
+    \ltd@ifhookable\@makecaption{+}{%
+      \AddToHook{cmd/@makecaption/before}[relatex-external-caption]{\ltd@makecaption@begin}%
+      \AddToHook{cmd/@makecaption/after}[relatex-external-caption]{\ltd@makecaption@end}}{%
+      \ltd@makecaption@byhand}}{%
+    \ltd@ifhookable\@makecaption{1}{\ltd@makecaption@byhand}{}}%
   % Classes that \let\@makecaption to a per-type formatter at run time (elsart) bypass that
   % hook; the formatters are observed themselves, once inside an open caption.
   \ltd@formattercaption{@makefigurecaption}%
@@ -55,6 +83,27 @@
 \ltd@formattercaption{SFB@makefigurecaption}%
 \ltd@formattercaption{SFB@maketablecaption}%
 \ltd@formattercaption{@makesidecaption}%
+% aipproc's and ifacconf's own formatters (papers3/0852, papers4/0966): the class sets \let\@makecaption to them in each float.
+\ltd@formattercaption{AIP@makefigurecaption}%
+\ltd@formattercaption{AIP@maketablecaption}%
+\ltd@formattercaption{@makealgocaption}%
+% Elsevier cas-common's figure and table environments \cs_set_eq:NN \@makecaption to the expl3 formatters
+% \__make_fig_caption:nn and \__make_tbl_caption:nn at each begin (cas-sc, cas-dc; papers2/0414). The kernel cannot
+% patch those macros (hooks cant-patch), and the copy replaces any hooked \@makecaption: when \caption finds one of them
+% as \@makecaption, it wraps it, in the float's group, with the observer and the head probe the other formatters have.
+\long\def\ltd@caswrapped#1#2{%
+  \directlua{ltd.style_caption_begin('\luaescapestring{\@captype}')}%
+  \ifdefined\ltd@probe@head\ltd@probe@head{#1}\fi
+  \ltd@castarget{#1}{#2}%
+  \directlua{ltd.style_caption_end()}}
+\def\ltd@caswrap{%
+  \ifdefined\@captype
+    \expandafter\ifx\csname __make_fig_caption:nn\endcsname\@makecaption \ltd@caswrapnow\fi
+    \expandafter\ifx\csname __make_tbl_caption:nn\endcsname\@makecaption \ltd@caswrapnow\fi
+  \fi}
+\def\ltd@caswrapnow{\let\ltd@castarget\@makecaption \let\@makecaption\ltd@caswrapped}
+\AddToHook{cmd/caption/before}[relatex-external-caption]{\ltd@caswrap}%
+\AddToHook{cmd/caption/before}[relatex-caption-call]{\directlua{ltd.caption_call()}}%
 % aastex 5's deluxetable \let\@makecaption to \@makecaption@plano before its \tablecaption is set
 % (\startdata, papers5/1245). Its \@makecaption@plano@cont repeats the caption on a continued page and is
 % not observed: the float has one caption.

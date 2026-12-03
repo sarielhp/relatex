@@ -1,11 +1,12 @@
 package contrast
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"sort"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // Field is the document's record of the light theme's adjusted inks.
@@ -28,44 +29,49 @@ var Light = Theme{Name: "light", Backgrounds: map[string]string{"page": "#faf9f6
 // Dark is the reading page's default palette.
 var Dark = Theme{Name: "dark", Lighten: true, Backgrounds: map[string]string{"page": "#1b1d22", "theorem": "#202836", "proof": "#1f2a21"}}
 
-// Inks are the document's text colours (#rrggbb, black excluded), each with the backgrounds it
-// is shown on: "fill:#rrggbb" on an author's fill (FillOf, Behind), else "theorem" or "proof"
+// InksOf are the document's text colours (#rrggbb, black excluded), each with the backgrounds it
+// is shown on: "fill:#rrggbb" on an author's fill (FillOfSpan, BehindSpans), else "theorem" or "proof"
 // inside such a structure (the innermost one), "page" otherwise.
-func Inks(document rec.Map) map[string][]string {
-	nodes := rec.FetchMap(document, "nodes")
-	parents := map[string]string{}
-	for id, value := range nodes {
-		children, _ := rec.AsMap(value)["children"].([]any)
-		for _, child := range children {
-			parents[rec.ToS(child)] = id
-		}
+func InksOf(doc *paperdoc.Document) map[string][]string {
+	inks := map[string][]string{}
+	if doc == nil {
+		return inks
 	}
-	inks, canvas, backdrops := map[string][]string{}, Canvas(document), DocumentBackdrops(document)
-	for id, value := range nodes {
-		node := rec.AsMap(value)
-		content, _ := node["content"].([]any)
-		if len(content) == 0 {
+	parents := map[string]string{}
+	for id, node := range doc.Nodes {
+		if node == nil {
 			continue
 		}
-		structure := backgroundOf(id, nodes, parents)
+		for _, child := range node.Children {
+			parents[child] = id
+		}
+	}
+	canvas, backdrops := CanvasOf(doc), DocumentBackdropsOf(doc)
+	for id, node := range doc.Nodes {
+		if node == nil || len(node.Content) == 0 {
+			continue
+		}
+		structure := backgroundOf(id, doc.Nodes, parents)
 		if canvas != "" {
 			structure = FillKind(canvas)
 		}
 		// a fill rule of the list (099) is innermost, then the PDF's backdrop (113), a cell's own
 		// fill, then the canvas (107)
-		eachList(content, func(list []any, base string) { addInks(inks, list, base, structure, backdrops) }, 0, "")
+		eachSpanList(node.Content, func(list []*paperdoc.Span, base string) { addInks(inks, list, base, structure, backdrops) }, 0, "")
 	}
 	return inks
 }
 
 // addInks adds the text colours of one content list set on base (a table cell's fill, "" for none),
 // each on its fill or else on structure.
-func addInks(inks map[string][]string, list []any, base, structure string, backdrops Backdrops) {
-	fills := BehindOn(list, base, backdrops)
-	for index, value := range list {
-		span := rec.AsMap(value)
-		color, ok := span["color"].(string)
-		if !ok || span["type"] == "rule" || color == "#000000" {
+func addInks(inks map[string][]string, list []*paperdoc.Span, base, structure string, backdrops Backdrops) {
+	fills := BehindSpansOn(list, base, backdrops)
+	for index, span := range list {
+		if span == nil || span.Color == nil || span.Type == "rule" {
+			continue
+		}
+		color := *span.Color
+		if color == "#000000" {
 			continue
 		}
 		kind := structure
@@ -79,9 +85,13 @@ func addInks(inks map[string][]string, list []any, base, structure string, backd
 }
 
 // backgroundOf is the background behind a node's text: its innermost theorem or proof, else the page.
-func backgroundOf(id string, nodes rec.Map, parents map[string]string) string {
+func backgroundOf(id string, nodes map[string]*paperdoc.Node, parents map[string]string) string {
 	for current, seen := id, 0; current != "" && seen <= len(nodes); current, seen = parents[current], seen+1 {
-		switch rec.AsMap(nodes[current])["type"] {
+		node := nodes[current]
+		if node == nil {
+			continue
+		}
+		switch node.Type {
 		case "theorem":
 			return "theorem"
 		case "proof":
@@ -134,21 +144,35 @@ func (t Theme) Shown(color string, kinds []string) string {
 	return adjusted.Hex()
 }
 
-// Adjustments is the record of the light palette's adjusted inks (§7.4 decision 1): each ink
+// AdjustmentsOf is the record of the light palette's adjusted inks (§7.4 decision 1): each ink
 // that fails TextRatio on one of its page backgrounds, with the colour shown instead, the
 // background on which that colour reads worst, and the worst ratios of both; then, for each fill
 // the ink is set on and fails on (decision 099), one item naming that fill, adjusted toward black
-// or white (LightensOn). A hidden ink (Hidden) has no page item. Nil when no ink needs one.
-func Adjustments(document rec.Map) rec.Map {
-	inks := Inks(document)
+// or white (LightensOn). A hidden ink (HiddenOf) has no page item. Nil when no ink needs one.
+func AdjustmentsOf(doc *paperdoc.Document) map[string]any {
+	return ReadAdjustments(doc).Map()
+}
+
+// AdjustmentSet holds the exact light-theme ink changes in document order.
+type AdjustmentSet []Adjustment
+
+// Adjustment is one source ink and its replacement on a page or fill.
+type Adjustment struct {
+	Ink, Adjusted, Background, Fill string
+	Ratio, AdjustedRatio            float64
+}
+
+// ReadAdjustments computes the light-theme adjustments for the document.
+func ReadAdjustments(doc *paperdoc.Document) AdjustmentSet {
+	inks := InksOf(doc)
 	colors := make([]string, 0, len(inks))
 	for color := range inks {
 		colors = append(colors, color)
 	}
 	sort.Strings(colors)
-	taken := takenColors(document, colors)
-	hidden := Hidden(document)
-	items := []any{}
+	taken := takenColors(doc, colors)
+	hidden := HiddenOf(doc)
+	var items AdjustmentSet
 	for _, color := range colors {
 		page := PageKinds(inks[color])
 		if len(page) > 0 && !hidden[color] { // a hidden ink stays invisible on the page
@@ -158,15 +182,31 @@ func Adjustments(document rec.Map) rec.Map {
 			items = appendAdjustment(items, color, []string{FillKind(fill)}, fill, taken)
 		}
 	}
-	if len(items) == 0 {
+	return items
+}
+
+// Map encodes the adjustments for document.json, omitting an empty record.
+func (a AdjustmentSet) Map() map[string]any {
+	if len(a) == 0 {
 		return nil
 	}
-	return rec.Map{"schema_version": Version, "theme": Light.Name, "method": "oklch-lightness-bisection", "items": items}
+	items := make([]any, len(a))
+	for i, adjustment := range a {
+		item := map[string]any{
+			"ink": adjustment.Ink, "adjusted": adjustment.Adjusted, "background": adjustment.Background,
+			"minimum_ratio": TextRatio, "ratio": adjustment.Ratio, "adjusted_ratio": adjustment.AdjustedRatio,
+		}
+		if adjustment.Fill != "" {
+			item["fill"] = adjustment.Fill
+		}
+		items[i] = item
+	}
+	return map[string]any{"schema_version": Version, "theme": Light.Name, "method": "oklch-lightness-bisection", "items": items}
 }
 
 // appendAdjustment appends the item of color on kinds when it fails there; fill names the fill
 // of a fill's item, "" for the page's.
-func appendAdjustment(items []any, color string, kinds []string, fill string, taken map[string]bool) []any {
+func appendAdjustment(items AdjustmentSet, color string, kinds []string, fill string, taken map[string]bool) AdjustmentSet {
 	ink, _ := Parse(color)
 	backgrounds := Light.backgrounds(kinds)
 	lighten := false
@@ -179,45 +219,52 @@ func appendAdjustment(items []any, color string, kinds []string, fill string, ta
 	}
 	adjusted = Distinct(adjusted, ink, lighten, func(hex string) bool { return taken[hex] })
 	taken[adjusted.Hex()] = true
-	item := rec.Map{
-		"ink": color, "adjusted": adjusted.Hex(), "background": Light.Background(adjusted, kinds).Hex(),
-		"minimum_ratio": TextRatio, "ratio": rec.Round(Worst(ink, backgrounds), 2),
-		"adjusted_ratio": rec.Round(Worst(adjusted, backgrounds), 2),
-	}
-	if fill != "" {
-		item["fill"] = fill
-	}
-	return append(items, item)
+	return append(items, Adjustment{
+		Ink: color, Adjusted: adjusted.Hex(), Background: Light.Background(adjusted, kinds).Hex(), Fill: fill,
+		Ratio: round2(Worst(ink, backgrounds)), AdjustedRatio: round2(Worst(adjusted, backgrounds)),
+	})
 }
 
 // takenColors are the colours an adjustment may not become: the document's text colours and the
 // text paint's inks, which the page shows as themselves.
-func takenColors(document rec.Map, colors []string) map[string]bool {
+func takenColors(doc *paperdoc.Document, colors []string) map[string]bool {
 	taken := map[string]bool{}
 	for _, color := range colors {
 		taken[color] = true
 	}
-	if paint, ok := document["text_paint"].(rec.Map); ok {
-		list, _ := paint["inks"].([]any)
-		for _, value := range list {
-			taken[rec.ToS(value)] = true
+	if doc == nil {
+		return taken
+	}
+	paint, _ := doc.Extra["text_paint"].(map[string]any)
+	list, _ := paint["inks"].([]any)
+	for _, value := range list {
+		if text, ok := value.(string); ok {
+			taken[text] = true
+		} else if value != nil {
+			taken[fmt.Sprint(value)] = true
 		}
 	}
 	return taken
 }
 
-// Recorded maps each recorded ink of the document, by its Context, to the colour the light
+// RecordedOf maps each recorded ink of the document, by its Context, to the colour the light
 // palette shows instead.
-func Recorded(document rec.Map) map[string]string {
-	record, ok := document[Field].(rec.Map)
+func RecordedOf(doc *paperdoc.Document) map[string]string {
+	if doc == nil {
+		return nil
+	}
+	record, ok := doc.Extra[Field].(map[string]any)
 	if !ok {
 		return nil
 	}
+	items, _ := record["items"].([]any)
 	result := map[string]string{}
-	for _, value := range rec.FetchList(record, "items") {
-		item := rec.AsMap(value)
+	for _, value := range items {
+		item, _ := value.(map[string]any)
 		fill, _ := item["fill"].(string)
-		result[Context(rec.FetchString(item, "ink"), fill)] = rec.FetchString(item, "adjusted")
+		ink, _ := item["ink"].(string)
+		adjusted, _ := item["adjusted"].(string)
+		result[Context(ink, fill)] = adjusted
 	}
 	return result
 }

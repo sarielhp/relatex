@@ -7,7 +7,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/diagnostics"
 	"github.com/sarielhp/relatex/internal/input"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // books/0003 (decision 136): a ZIP that carries relatex/alt.toml beside its main file (a store
@@ -36,11 +35,11 @@ func TestAZipCarriesItsSidecarBesideTheMainFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &conversion{input: zip, diagnostics: diagnostics.New(profile, nil, false),
-		document: rec.Map{"nodes": rec.Map{}, "block_order": []any{}, "assets": rec.Map{"items": rec.Map{}}}}
+		document: map[string]any{"nodes": map[string]any{}, "block_order": []any{}, "assets": map[string]any{"items": map[string]any{}}}}
 	if got := c.altTextPath(); got != "" {
 		t.Fatalf("before the input is captured: %q, want none", got)
 	}
-	c.archive = &input.Archive{Directory: archive, Manifest: rec.Map{"main": "book/book.tex"}}
+	c.archive = &input.Archive{Directory: archive, Manifest: map[string]any{"main": "book/book.tex"}}
 	if got := c.altTextPath(); got != sidecar {
 		t.Fatalf("sidecar %q, want %q", got, sidecar)
 	}
@@ -61,13 +60,25 @@ func TestCaseTwinFiguresWarn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	image := func(source, asset string) rec.Map {
-		return rec.Map{"type": "image", "asset": asset, "source": source}
+	image := func(source, asset string) map[string]any {
+		return map[string]any{"type": "image", "asset": asset, "source": source}
 	}
-	nodes := rec.Map{"n-1": rec.Map{"id": "n-1", "content": []any{image("figs/Plot.pdf", "a"), image("img/plot.pdf", "b")}}}
-	c := &conversion{diagnostics: diagnostics.New(profile, nil, false), document: rec.Map{"nodes": nodes, "block_order": []any{"n-1"}}}
+	nodes := map[string]any{"n-1": map[string]any{"id": "n-1", "content": []any{image("figs/Plot.pdf", "a"), image("img/plot.pdf", "b")}}}
+	c := &conversion{diagnostics: diagnostics.New(profile, nil, false), document: map[string]any{"nodes": nodes, "block_order": []any{"n-1"}}}
 	c.figureNameDiagnostics()
 	if codes := c.diagnosticCodes(); codes.Get("figures.case_twins") != int64(1) {
 		t.Fatalf("codes %v", codes)
+	}
+}
+
+// A paper directory's snapshot leaves out the figure descriptions and the AI review verdicts beside
+// them (decision 202), so writing either reruns only the export.
+func TestReviewFilesAreLeftOutOfTheSnapshot(t *testing.T) {
+	directory := t.TempDir()
+	c := &conversion{input: directory}
+	files := c.reviewFiles()
+	if len(files) != 2 || filepath.Base(files[0]) != "alt.toml" || filepath.Base(files[1]) != "judge.toml" ||
+		filepath.Dir(files[0]) != filepath.Dir(files[1]) {
+		t.Fatalf("files = %v", files)
 	}
 }

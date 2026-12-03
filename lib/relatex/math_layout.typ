@@ -53,7 +53,8 @@
   else {
     let a = l2d-length(height)
     let d = l2d-length(depth)
-    box(width: calc.max(0pt, w), height: calc.max(0pt, a + d), baseline: (at: top, shift: -a), fill: fill)
+    box(width: calc.max(0pt, w.to-absolute()), height: calc.max(0pt, (a + d).to-absolute()),
+      baseline: (at: top, shift: -a), fill: fill)
   }
 }
 #let l2d-frac(numerator, denominator, thickness, display: false, level: 0) = context {

@@ -21,7 +21,6 @@ import (
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/papersource"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/sourcemap"
 	"github.com/sarielhp/relatex/internal/split"
 	"github.com/sarielhp/relatex/internal/synchronize"
@@ -29,7 +28,7 @@ import (
 )
 
 // sourceMapSchema is GlyphSourceMap::SCHEMA.
-const sourceMapSchema = "source-map-2.0"
+const sourceMapSchema = sourcemap.Schema
 
 var passNumber = regexp.MustCompile(`pass-(\d+)`)
 
@@ -38,8 +37,26 @@ func (c *conversion) helper(name string) ojson.Object {
 	return exportOrdered(identity, "available", "path", "sha256")
 }
 
+// sandboxHelpers is the engine stage's record of the helpers the TeX sandbox mounts from outside its
+// usual trees (decision 129, amendment 6): their install prefixes and identities, and the Ghostscript
+// epstopdf is told to run. It is nil when the sandbox mounts none and no Ghostscript is chosen, so a
+// machine with every helper under /usr keeps its stage keys.
+func (c *conversion) sandboxHelpers(doctor *texsandbox.Doctor) ojson.Object {
+	mounts := doctor.HelperMounts()
+	path, chosen := texsandbox.SandboxGhostscript()
+	if len(mounts) == 0 && !chosen {
+		return nil
+	}
+	ghostscript := ojson.Object{{"available", false}}
+	if path != "" {
+		ghostscript = ojson.Object{{"available", true}, {"path", path}, {"sha256", command.FileDigest(path)}}
+	}
+	return ojson.Object{{"mounts", stringList(mounts)}, {"pdfinfo", c.helper("pdfinfo")}, {"qpdf", c.helper("qpdf")},
+		{"ghostscript", ghostscript}}
+}
+
 // exportOrdered is a map with the keys Ruby writes first in its order, any others sorted after.
-func exportOrdered(m rec.Map, keys ...string) ojson.Object {
+func exportOrdered(m map[string]any, keys ...string) ojson.Object {
 	result := ojson.Object{}
 	for _, key := range keys {
 		if value, ok := m[key]; ok {
@@ -77,18 +94,24 @@ func (c *conversion) reconcileStage() {
 	}
 	configuration = append(configuration, ojson.Pair{"helpers", ojson.Object{{"mutool", c.helper("mutool")}, {"qpdf", c.helper("qpdf")}}})
 	options := papersource.Options{SourceFonts: c.options.SourceFonts, AuthorMath: c.authorMath, Engine: c.options.Engine,
-		Hints: hintSources}
+		Hints: hintSources, Areas: pluggedAreas()}
 	c.pipeline.stage("reconcile", ojson.Object{{"artifacts", manifest}}, configuration, true, func(root string) any {
-		return exportOrdered(papersource.Reconcile(c.options.Root, c.probe, root, options), "nodes", "qualified")
+		result, err := papersource.Reconcile(c.options.Root, c.probe, root, options)
+		if err != nil {
+			raiseReconcileError(err)
+		}
+		return ojson.Object{{"nodes", result.Nodes}, {"qualified", result.Qualified}}
 	})
 	c.document = c.readStageJSON("reconcile", "document.json")
-	paperdoc.Validate(c.document)
+	paperdoc.Validate(c.document, c.options.Root)
 	diagnosticsData := c.readStageJSON("reconcile", "diagnostics.json")
-	papersource.ValidateContracts(c.options.Root, diagnosticsData, c.readStageJSON("reconcile", "provenance.json"))
+	if err := papersource.ValidateContracts(c.options.Root, diagnosticsData, c.readStageJSON("reconcile", "provenance.json")); err != nil {
+		panic(err)
+	}
 	// What reconciling the paper could not keep, compiler-style (profiles/diagnostics.json).
 	profile, err := diagnostics.LoadProfile(c.options.Root)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	c.diagnostics = diagnostics.New(profile, nil, false)
 	if !texsandbox.Sandboxed {
@@ -98,14 +121,14 @@ func (c *conversion) reconcileStage() {
 	c.addSnapshotSkips()
 	c.chapterPages = c.readChapterPages()
 	c.pageList = c.readPageList()
-	for _, value := range rec.FetchList(diagnosticsData, "entries") {
-		entry := rec.AsMap(value)
-		location, _ := entry["location"].(rec.Map)
+	for _, value := range fetchList(diagnosticsData, "entries") {
+		entry := asMap(value)
+		location, _ := entry["location"].(map[string]any)
 		places := []diagnostics.Place{}
 		for _, key := range sortedKeys(location) {
 			places = append(places, diagnostics.Place{Key: key, Value: location[key]})
 		}
-		c.diagnostics.Add(rec.FetchString(entry, "code"), rec.FetchString(entry, "message"), nil, places...)
+		c.diagnostics.Add(fetchString(entry, "code"), fetchString(entry, "message"), nil, places...)
 	}
 }
 
@@ -119,21 +142,21 @@ func (c *conversion) degrade(layer, effect string, run func()) (left bool) {
 		if value == nil {
 			return
 		}
-		failure, ok := isFailure(value)
+		message, ok := failureText(value)
 		if !ok {
 			panic(value)
 		}
-		c.degradations = append(c.degradations, ojson.Object{{"layer", layer}, {"level", "alert"}, {"reason", failure.Message},
+		c.degradations = append(c.degradations, ojson.Object{{"layer", layer}, {"level", "alert"}, {"reason", message},
 			{"effect", effect}})
 		left = true
 		// A recorded diagnostic (profiles/diagnostics.json) reaches the report, its counts and the
 		// compiler-style lines; a products-only run has no diagnostics and says it on stderr alone.
 		if c.diagnostics != nil {
-			c.diagnostics.Add(degradedCodes[layer], failure.Message, nil)
+			c.diagnostics.Add(degradedCodes[layer], message, nil)
 			return
 		}
 		label := map[string]string{"layout": "Layout", "synchronize": "Source synchronization"}[layer]
-		fmt.Fprintf(os.Stderr, "%s left out: %s\n", label, failure.Message)
+		fmt.Fprintf(os.Stderr, "%s left out: %s\n", label, message)
 	}()
 	run()
 	return false
@@ -163,27 +186,27 @@ func (c *conversion) layoutStage() {
 // and layout.json is the reference to them.
 func (c *conversion) captureLayout(directory string) any {
 	var writer *bundle.LayoutWriter
-	data := layout.CaptureTo(c.pdf, directory, func(count int) (func(rec.Map) any, func(any)) {
+	data := layout.CaptureTo(c.pdf, directory, func(count int) (func(map[string]any) any, func(any)) {
 		writer = bundle.NewLayoutWriter(directory, count, c.chapterPages)
 		return writer.Prepare, writer.Add
 	})
 	reference := writer.Finish(data)
 	if err := canonjson.WriteFile(filepath.Join(directory, "layout.json"), reference); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
-	return ojson.Object{{"pages", rec.FetchInt(reference, "page_count")}, {"pdf_sha256", rec.Fetch(reference, "pdf_sha256")}}
+	return ojson.Object{{"pages", fetchInt(reference, "page_count")}, {"pdf_sha256", fetch(reference, "pdf_sha256")}}
 }
 
 // reportRecoveredLayout reports the content errors MuPDF drew the layout's pages past (layout.json's
 // recovered_errors): what failed is missing from the page graphics.
 func (c *conversion) reportRecoveredLayout() {
-	errors, _ := rec.FetchMap(c.layout, "measurement")["recovered_errors"].([]any)
+	errors, _ := fetchMap(c.layout, "measurement")["recovered_errors"].([]any)
 	if len(errors) == 0 {
 		return
 	}
 	messages := make([]string, len(errors))
 	for index, message := range errors {
-		messages[index] = rec.ToS(message)
+		messages[index] = toS(message)
 	}
 	message := fmt.Sprintf("MuPDF left out what it could not read in the PDF (%s); the layout's page graphics lack it",
 		strings.Join(messages, "; "))
@@ -198,7 +221,7 @@ func (c *conversion) glyphMap() string {
 	matches, _ := filepath.Glob(filepath.Join(c.probe, "external/output", "pass-*.jsonl.glyphs.jsonl"))
 	sort.SliceStable(matches, func(i, j int) bool { return passOf(matches[i]) < passOf(matches[j]) })
 	if len(matches) == 0 {
-		rec.Fail("The engine wrote no glyph map")
+		fail("The engine wrote no glyph map")
 	}
 	return matches[len(matches)-1]
 }
@@ -228,7 +251,7 @@ func (c *conversion) synchronizationStage() {
 			inputs = append(inputs, ojson.Pair{"stream", stream})
 			options.Stream = stream
 		}
-		var captured rec.Map
+		var captured map[string]any
 		c.pipeline.stage("synchronize", inputs, ojson.Object{{"schema", sourceMapSchema}}, true, func(root string) any {
 			sourceMap := synchronize.Capture(options)
 			captured = sourceMap
@@ -236,9 +259,9 @@ func (c *conversion) synchronizationStage() {
 				sourceMap["document_sha256"] = digest(c.document)
 			}
 			if err := canonjson.WriteFile(filepath.Join(root, "source-map.json"), sourceMap); err != nil {
-				rec.Fail("%v", err)
+				fail("%v", err)
 			}
-			return ojson.Object{{"words", int64(len(rec.FetchList(sourceMap, "words")))}, {"pdf_sha256", sourceMap["pdf_sha256"]}}
+			return ojson.Object{{"words", int64(len(fetchList(sourceMap, "words")))}, {"pdf_sha256", sourceMap["pdf_sha256"]}}
 		})
 		if c.options.ProductsOnly && captured != nil {
 			// Only the SyncTeX is written from it, in this process: no reading back, no checking of a file.
@@ -246,7 +269,7 @@ func (c *conversion) synchronizationStage() {
 			return
 		}
 		c.sourceMap = c.readStageJSON("synchronize", "source-map.json")
-		sourcemap.Validate(c.sourceMap)
+		validateSourceMap(c.sourceMap)
 	})
 	if left {
 		c.sourceMap = nil
@@ -278,7 +301,7 @@ func (c *conversion) publishStage() {
 		defer removeAll(staged)
 		entries, err := os.ReadDir(c.exportRoot)
 		if err != nil {
-			rec.Fail("%v", err)
+			fail("%v", err)
 		}
 		for _, entry := range entries {
 			// stage.json is the layer receipt; _tmp, _cache and _config are the service directories
@@ -325,7 +348,7 @@ func publishPages(staged string) {
 func copyTree(from, to string) {
 	info, err := os.Lstat(from)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if !info.IsDir() {
 		copyFile(from, to, info.Mode().Perm())
@@ -334,7 +357,7 @@ func copyTree(from, to string) {
 	mkdirAll(to)
 	entries, err := os.ReadDir(from)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	for _, entry := range entries {
 		copyTree(filepath.Join(from, entry.Name()), filepath.Join(to, entry.Name()))
@@ -349,9 +372,9 @@ func (c *conversion) addSnapshotSkips() {
 	}
 	skipped, _ := c.archive.Manifest["skipped"].([]any)
 	for _, value := range skipped {
-		entry := rec.AsMap(value)
-		path := rec.FetchString(entry, "path")
-		message := fmt.Sprintf("%s: %s, left out of the snapshot", path, rec.FetchString(entry, "reason"))
-		c.diagnostics.Add(rec.FetchString(entry, "code"), message, nil, diagnostics.Place{Key: "path", Value: path})
+		entry := asMap(value)
+		path := fetchString(entry, "path")
+		message := fmt.Sprintf("%s: %s, left out of the snapshot", path, fetchString(entry, "reason"))
+		c.diagnostics.Add(fetchString(entry, "code"), message, nil, diagnostics.Place{Key: "path", Value: path})
 	}
 }

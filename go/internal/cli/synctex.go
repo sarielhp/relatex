@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/sarielhp/clihelp"
@@ -13,7 +14,6 @@ import (
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/papersource"
 	"github.com/sarielhp/relatex/internal/pipeline"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/synctexout"
 )
 
@@ -25,6 +25,7 @@ const synctexWaitSeconds = 600
 
 // synctexRun is one relatex synctex: what it was asked, and what its build made.
 type synctexRun struct {
+	root    string
 	started time.Time
 	input   string // the paper's directory, absolute
 	pdf     string // the other tool's PDF, absolute
@@ -51,7 +52,7 @@ type synctexRequest struct {
 }
 
 // synctexSpec is relatex synctex: the word-level SyncTeX for a PDF another tool built.
-func synctexSpec() commandSpec {
+func synctexSpec(root string) commandSpec {
 	request := synctexRequest{wait: synctexWaitSeconds}
 	options := []clihelp.Option{
 		textFlag("--main <file>", "The main .tex file, a path inside the paper", &request.main),
@@ -64,12 +65,12 @@ func synctexSpec() commandSpec {
 	}
 	return commandSpec{name: "synctex", description: "Give a PDF another tool built relatex's word-level SyncTeX file", long: synctexLong,
 		usage: Name + " synctex [DIRECTORY] --main FILE --for PDF [--wait SECONDS] [--replace-pdf]", options: options,
-		args: clihelp.MaximumNArgs(1), run: func(rest []string) ojson.Object { return synctexCommand(rest, request) }}
+		args: clihelp.MaximumNArgs(1), run: func(rest []string) ojson.Object { return synctexCommand(root, rest, request) }}
 }
 
 // synctexCommand runs it.
-func synctexCommand(rest []string, request synctexRequest) ojson.Object {
-	run := &synctexRun{started: time.Now(), replace: request.replace}
+func synctexCommand(root string, rest []string, request synctexRequest) ojson.Object {
+	run := &synctexRun{root: root, started: time.Now(), replace: request.replace}
 	lowerPriority()
 	run.configure(rest, request)
 	stop := stopOnSignal()
@@ -93,7 +94,7 @@ func synctexCommand(rest []string, request synctexRequest) ojson.Object {
 // configure reads the command's request; a .tex file as the input names the main file.
 func (r *synctexRun) configure(rest []string, request synctexRequest) {
 	if request.wait < 0 {
-		fail("--wait takes a number of seconds, not " + fmt.Sprint(request.wait))
+		fail("--wait takes a number of seconds, not " + strconv.FormatInt(request.wait, 10))
 	}
 	input := "."
 	if len(rest) == 1 {
@@ -117,15 +118,16 @@ func (r *synctexRun) configure(rest []string, request synctexRequest) {
 // writer, in the project cache; nothing is published. What it built is kept in memory.
 func (r *synctexRun) build() {
 	r.options["products_only"] = true
-	r.options["product"] = filepath.Join(projectScratch(r.input), "_synctex")
-	stopping.outputDirectory(r.options["product"].(string))
+	product := filepath.Join(projectScratch(r.input), "_synctex")
+	r.options["product"] = product
+	stopping.outputDirectory(product)
 	applyUserConfig(r.options, r.input)
 	engine.Quiet = true
 	adjustConversion = r.adjust
 	defer func() { adjustConversion = nil }()
-	runConversion(r.options, r.input)
+	runConversion(r.root, r.options, r.input)
 	if r.ours == nil || r.synctex == nil {
-		rec.Fail("relatex synctex: the build wrote no PDF or no SyncTeX file")
+		failRuntime("relatex synctex: the build wrote no PDF or no SyncTeX file")
 	}
 }
 

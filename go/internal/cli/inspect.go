@@ -3,6 +3,7 @@ package cli
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -15,7 +16,7 @@ import (
 	"github.com/sarielhp/relatex/internal/mathexport"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
@@ -29,7 +30,7 @@ type selection struct {
 
 // inspectSpec is ProductCLI#inspect_products: read-only inspection of a bundle (or of
 // standalone MathML); no TeX, browser or renderer runs.
-func inspectSpec() commandSpec {
+func inspectSpec(root string) commandSpec {
 	chosen := &selection{projection: "all"}
 	var attempt, products string
 	var raw, standalone bool
@@ -65,7 +66,11 @@ func inspectSpec() commandSpec {
 			if optionsGiven["products"] && !optionsGiven["attempt"] {
 				fail("--products requires --attempt")
 			}
-			return newInspection(rest[0], attempt, products, raw).report(*chosen, selected)
+			result, err := newInspection(root, rest[0], attempt, products, raw).report(*chosen, selected)
+			if err != nil {
+				panic(err)
+			}
+			return result
 		}}
 }
 
@@ -83,42 +88,45 @@ func inspectMathML(path string, chosen selection, selected, options map[string]b
 		panic(systemFailureAt(err, "rb_file_s_size"))
 	}
 	if info.Size() > 1_000_000 {
-		rec.Fail("MathML size limit")
+		failRuntime("MathML size limit")
 	}
 	return ojson.Object{{"status", "inspected"}, {"qualified", false}, {"result", mathematics(string(readFile(path)), chosen.projection)}}
 }
 
 // inspection is ProductInspection.
 type inspection struct {
+	root     string
 	path     string
-	payload  rec.Map
-	document rec.Map
-	nodes    rec.Map
+	payload  map[string]any
+	doc      *paperdoc.Document
+	rawDoc   map[string]any
+	rawNodes map[string]any
 	ids      []string
 	raw      bool
 	products *verificationProducts
 }
 
-func newInspection(path, attempt, products string, raw bool) *inspection {
-	i := &inspection{path: realpath(path), raw: raw}
-	i.payload = readBundle(i.path)
-	bundle.Validate(i.payload)
-	i.document = rec.FetchMap(i.payload, "document")
-	i.nodes = rec.FetchMap(i.document, "nodes")
-	for id := range i.nodes {
+func newInspection(root, path, attempt, products string, raw bool) *inspection {
+	i := &inspection{root: root, path: realpath(path), raw: raw}
+	i.payload = readBundle(root, i.path)
+	bundle.Validate(root, i.payload)
+	i.rawDoc = fetchMap(i.payload, "document")
+	i.doc = paperdoc.FromMap(i.rawDoc)
+	i.rawNodes = fetchMap(i.rawDoc, "nodes")
+	for id := range i.doc.Nodes {
 		i.ids = append(i.ids, id)
 	}
 	sort.Strings(i.ids)
 	if attempt != "" {
-		i.products = newVerificationProducts(attempt, products)
-		if !rec.Equal(i.products.payload, i.payload) {
-			rec.Fail("Inspection attempt belongs to another bundle")
+		i.products = newVerificationProducts(root, attempt, products)
+		if !equalValue(i.products.payload, i.payload) {
+			failRuntime("Inspection attempt belongs to another bundle")
 		}
 	}
 	return i
 }
 
-func (i *inspection) report(chosen selection, selected map[string]bool) ojson.Object {
+func (i *inspection) report(chosen selection, selected map[string]bool) (ojson.Object, error) {
 	count := 0
 	for _, key := range []string{"node", "asset", "cell", "word"} {
 		if selected[key] {
@@ -126,18 +134,22 @@ func (i *inspection) report(chosen selection, selected map[string]bool) ojson.Ob
 		}
 	}
 	if count > 1 {
-		rec.Fail("Select only one node, asset, cell or word")
+		failRuntime("Select only one node, asset, cell or word")
 	}
 	if selected["table"] && !selected["cell"] {
-		rec.Fail("--table requires a cell selector")
+		failRuntime("--table requires a cell selector")
 	}
-	if chosen.projection != "all" && (!selected["node"] || rec.Fetch(rec.Node(i.nodes, chosen.node), "type") != "math") {
-		rec.Fail("--projection requires a math node")
+	if chosen.projection != "all" && (!selected["node"] || fetchValue(requireNode(i.rawNodes, chosen.node), "type") != "math") {
+		failRuntime("--projection requires a math node")
 	}
 	var result any
 	switch {
 	case selected["node"]:
-		result = i.inspectNode(chosen.node, chosen.projection)
+		node, err := i.inspectNode(chosen.node, chosen.projection)
+		if err != nil {
+			return nil, err
+		}
+		result = node
 	case selected["asset"]:
 		result = i.inspectAsset(chosen.asset)
 	case selected["cell"]:
@@ -148,62 +160,72 @@ func (i *inspection) report(chosen selection, selected map[string]bool) ojson.Ob
 		result = i.summary()
 	}
 	return ojson.Object{{"status", "inspected"}, {"qualified", false}, {"bundle", i.path},
-		{"bundle_sha256", command.FileDigest(i.path)}, {"result", result}}
+		{"bundle_sha256", command.FileDigest(i.path)}, {"result", result}}, nil
 }
 
 func (i *inspection) summary() ojson.Object {
 	types := ojson.Object{}
 	for _, id := range i.ids {
-		kind := rec.FetchString(rec.AsMap(i.nodes[id]), "type")
+		kind := i.doc.Nodes[id].Type
 		count, _ := types.Get(kind).(int64)
 		types = types.Set(kind, count+1)
 	}
-	items, _ := rec.FetchMap(i.document, "assets")["items"].(rec.Map)
+	items, _ := i.doc.Assets["items"].(map[string]any)
 	assetIDs := []string{}
 	for id := range items {
 		assetIDs = append(assetIDs, id)
 	}
 	sort.Strings(assetIDs)
-	layout, _ := i.payload["layout"].(rec.Map)
-	sourceMap, _ := i.payload["source_map"].(rec.Map)
+	layout, _ := i.payload["layout"].(map[string]any)
+	sourceMap, _ := i.payload["source_map"].(map[string]any)
 	var pages, wordCount any
 	if layout != nil {
 		pages = int64(bundle.LayoutPageCount(layout))
 	}
 	if sourceMap != nil {
-		wordCount = int64(len(rec.FetchList(sourceMap, "words")))
+		wordCount = int64(len(fetchList(sourceMap, "words")))
 	}
 	losses, ok := i.payload["losses"]
 	if !ok {
 		losses = []any{}
 	}
 	return ojson.Object{
-		{"schemas", ojson.Object{{"document", rec.Fetch(i.document, "schema_version")}, {"layout", layout["schema_version"]},
+		{"schemas", ojson.Object{{"document", i.doc.SchemaVersion}, {"layout", layout["schema_version"]},
 			{"source_map", sourceMap["schema_version"]}}},
-		{"identity", rec.Fetch(i.document, "identity")}, {"node_types", types}, {"nodes", words(i.ids...)},
+		{"identity", fetchValue(i.rawDoc, "identity")}, {"node_types", types}, {"nodes", words(i.ids...)},
 		{"assets", words(assetIDs...)}, {"pages", pages}, {"words", wordCount}, {"losses", losses}}
 }
 
-func (i *inspection) inspectNode(id, projection string) ojson.Object {
-	node, ok := i.nodes[id].(rec.Map)
-	if !ok {
-		rec.Fail("Unknown node: %s", id)
+func (i *inspection) inspectNode(id, projection string) (ojson.Object, error) {
+	node, ok := i.doc.Nodes[id]
+	rawNode, rawOK := i.rawNodes[id].(map[string]any)
+	if !ok || !rawOK {
+		failRuntime("Unknown node: %s", id)
 	}
-	result := ojson.Object{{"node", node}, {"owners", i.nodeOwners(id)}}
-	if node["type"] == "math" {
-		result = append(result, ojson.Pair{"mathematics", mathematics(rec.FetchString(node, "mathml"), projection)})
-		if i.products != nil {
-			result = append(result, ojson.Pair{"native_evidence", i.products.mathEvidence(node)})
+	result := ojson.Object{{"node", rawNode}, {"owners", i.nodeOwners(id)}}
+	if node.Type != "math" {
+		return result, nil
+	}
+	mathml := fetchString(rawNode, "mathml")
+	if node.MathML != nil {
+		mathml = *node.MathML
+	}
+	result = append(result, ojson.Pair{"mathematics", mathematics(mathml, projection)})
+	if i.products != nil {
+		evidence, err := i.products.mathEvidence(node)
+		if err != nil {
+			return nil, err
 		}
+		result = append(result, ojson.Pair{"native_evidence", evidence})
 	}
-	return result
+	return result, nil
 }
 
 func (i *inspection) inspectAsset(id string) ojson.Object {
-	items, _ := rec.FetchMap(i.document, "assets")["items"].(rec.Map)
-	asset, ok := items[id].(rec.Map)
+	items, _ := i.doc.Assets["items"].(map[string]any)
+	asset, ok := items[id].(map[string]any)
 	if !ok {
-		rec.Fail("Unknown asset: %s", id)
+		failRuntime("Unknown asset: %s", id)
 	}
 	data := mediamodel.NewMediaAsset(asset).Data
 	if !i.raw {
@@ -211,23 +233,20 @@ func (i *inspection) inspectAsset(id string) ojson.Object {
 	}
 	uses := []any{}
 	for _, use := range i.inlineUses() {
-		if span, _ := use.Get("span").(rec.Map); span["asset"] == id {
-			uses = append(uses, use)
+		if use.span != nil && use.span.Asset != nil && *use.span.Asset == id {
+			uses = append(uses, use.object())
 		}
 	}
 	return ojson.Object{{"asset", data}, {"uses", uses}}
 }
 
 // withoutDataURIs is data.merge('representations' => ... except('data_uri')).
-func withoutDataURIs(data rec.Map) rec.Map {
-	copied := rec.Map{}
-	for key, value := range data {
-		copied[key] = value
-	}
-	representations := rec.Map{}
-	for name, item := range rec.FetchMap(data, "representations") {
-		entry := rec.Map{}
-		for key, value := range rec.AsMap(item) {
+func withoutDataURIs(data map[string]any) map[string]any {
+	copied := maps.Clone(data)
+	representations := map[string]any{}
+	for name, item := range fetchMap(data, "representations") {
+		entry := map[string]any{}
+		for key, value := range requireMap(item) {
 			if key != "data_uri" {
 				entry[key] = value
 			}
@@ -241,36 +260,44 @@ func withoutDataURIs(data rec.Map) rec.Map {
 func (i *inspection) inspectCell(id, table string, byTable bool) ojson.Object {
 	matches := []ojson.Object{}
 	for _, use := range i.inlineUses() {
-		span, _ := use.Get("span").(rec.Map)
-		if span["type"] != "table_grid" || (byTable && span["id"] != table) {
+		if use.span == nil || use.span.Type != "table_grid" || (byTable && (use.span.ID == nil || *use.span.ID != table)) {
 			continue
 		}
-		model := tablemodel.NewWith(rec.FetchMap(span, "grid"), i.nodes)
-		data, occupancy := model.Data, model.Occupancy
-		for _, value := range rec.FetchList(data, "cells") {
-			cell := rec.AsMap(value)
-			if rec.Fetch(cell, "id") != id {
+		span := requireMap(use.rawSpan)
+		model, records, err := tablemodel.ReadTable(i.root, fetchMap(span, "grid"), i.rawNodes)
+		if err != nil {
+			panic(err)
+		}
+		data, occupancy := records.Grid, model.Occupancy
+		for index, cell := range model.Data.Cells {
+			if cell.ID != id {
 				continue
 			}
 			fragments, ok := data["native_fragments"]
 			if !ok {
 				fragments = []any{}
 			}
-			matches = append(matches, ojson.Object{{"owner", use.Get("owner")}, {"table", rec.Fetch(span, "id")}, {"cell", cell},
-				{"occupancy", grid(occupancy)}, {"native_fragments", fragments}})
+			matches = append(matches, ojson.Object{{"owner", use.owner}, {"table", fetchValue(span, "id")}, {"cell", records.CellRecordAt(index)},
+				{"occupancy", occupancyRecord(occupancy)}, {"native_fragments", fragments}})
 			break
 		}
 	}
 	if len(matches) != 1 {
-		rec.Fail("Cell is missing or ambiguous; use --table TABLE_ID with an exact cell ID")
+		failRuntime("Cell is missing or ambiguous; use --table TABLE_ID with an exact cell ID")
 	}
 	return matches[0]
 }
 
-func grid(rows [][]any) []any {
+func occupancyRecord(rows [][]string) []any {
 	result := make([]any, len(rows))
 	for index, row := range rows {
-		result[index] = row
+		values := make([]any, len(row))
+		for column, id := range row {
+			if id != "" {
+				values[column] = id
+			}
+		}
+		result[index] = values
 	}
 	return result
 }
@@ -279,26 +306,26 @@ func grid(rows [][]any) []any {
 const glyphSourceSchema = "source-map-2.0"
 
 func (i *inspection) inspectWord(id string) ojson.Object {
-	sourceMap, ok := i.payload["source_map"].(rec.Map)
+	sourceMap, ok := i.payload["source_map"].(map[string]any)
 	if !ok {
-		rec.Fail("Bundle has no source map")
+		failRuntime("Bundle has no source map")
 	}
-	candidates := append(append([]any{}, rec.FetchList(sourceMap, "words")...), listOr(sourceMap, "logical_words")...)
-	var word rec.Map
+	candidates := append(append([]any{}, fetchList(sourceMap, "words")...), listOr(sourceMap, "logical_words")...)
+	var word map[string]any
 	for _, value := range candidates {
-		if candidate := rec.AsMap(value); rec.Fetch(candidate, "id") == id {
+		if candidate := requireMap(value); fetchValue(candidate, "id") == id {
 			word = candidate
 			break
 		}
 	}
 	if word == nil {
-		rec.Fail("Unknown word: %s", id)
+		failRuntime("Unknown word: %s", id)
 	}
 	sources := ojson.Object{}
-	catalog, _ := sourceMap["sources"].(rec.Map)
-	for _, value := range rec.FetchList(word, "origins") {
-		file := rec.FetchString(rec.AsMap(value), "file")
-		data, _ := catalog[file].(rec.Map)
+	catalog, _ := sourceMap["sources"].(map[string]any)
+	for _, value := range fetchList(word, "origins") {
+		file := fetchString(requireMap(value), "file")
+		data, _ := catalog[file].(map[string]any)
 		var entry any
 		if data != nil {
 			entry = data
@@ -313,32 +340,32 @@ func (i *inspection) inspectWord(id string) ojson.Object {
 		members = []any{id}
 	}
 	fragments := []any{}
-	for _, value := range rec.FetchList(sourceMap, "words") {
-		if slices.Contains(members, rec.Fetch(rec.AsMap(value), "id")) {
+	for _, value := range fetchList(sourceMap, "words") {
+		if slices.Contains(members, fetchValue(requireMap(value), "id")) {
 			fragments = append(fragments, value)
 		}
 	}
 	return ojson.Object{{"word", word}, {"fragments", fragments}, {"glyphs", i.wordGlyphs(sourceMap, fragments)}, {"sources", sources},
-		{"coordinates", rec.Fetch(sourceMap, "coordinates")}, {"pdf_sha256", rec.Fetch(sourceMap, "pdf_sha256")}}
+		{"coordinates", fetchValue(sourceMap, "coordinates")}, {"pdf_sha256", fetchValue(sourceMap, "pdf_sha256")}}
 }
 
 // wordGlyphs: source map 2 words come from TeX's glyph map, not from the PDF layout's glyphs.
-func (i *inspection) wordGlyphs(sourceMap rec.Map, fragments []any) []any {
+func (i *inspection) wordGlyphs(sourceMap map[string]any, fragments []any) []any {
 	glyphs := []any{}
 	if sourceMap["schema_version"] == glyphSourceSchema {
 		return glyphs
 	}
 	ids := []any{}
 	for _, fragment := range fragments {
-		for _, row := range rec.FetchList(rec.AsMap(fragment), "characters_to_glyphs") {
-			ids = append(ids, rec.Fetch(rec.AsMap(row), "glyph"))
+		for _, row := range fetchList(requireMap(fragment), "characters_to_glyphs") {
+			ids = append(ids, fetchValue(requireMap(row), "glyph"))
 		}
 	}
 	// A layout stored in part files is searched part by part (decision 087).
-	bundle.EachLayoutPages(rec.FetchMap(i.payload, "layout"), func(_ int, pages []any) {
+	bundle.EachLayoutPages(fetchMap(i.payload, "layout"), func(_ int, pages []any) {
 		for _, page := range pages {
-			for _, glyph := range rec.FetchList(rec.AsMap(page), "glyphs") {
-				if slices.Contains(ids, rec.Fetch(rec.AsMap(glyph), "id")) {
+			for _, glyph := range fetchList(requireMap(page), "glyphs") {
+				if slices.Contains(ids, fetchValue(requireMap(glyph), "id")) {
 					glyphs = append(glyphs, glyph)
 				}
 			}
@@ -347,13 +374,13 @@ func (i *inspection) wordGlyphs(sourceMap rec.Map, fragments []any) []any {
 	return glyphs
 }
 
-func listOr(m rec.Map, key string) []any {
+func listOr(m map[string]any, key string) []any {
 	list, _ := m[key].([]any)
 	return list
 }
 
-func without(m rec.Map, key string) rec.Map {
-	result := rec.Map{}
+func without(m map[string]any, key string) map[string]any {
+	result := map[string]any{}
 	for name, value := range m {
 		if name != key {
 			result[name] = value
@@ -362,23 +389,56 @@ func without(m rec.Map, key string) rec.Map {
 	return result
 }
 
+// inlineUse is one inline span in a document node or table cell, with both its typed span and its
+// raw map for inspection output.
+type inlineUse struct {
+	owner   string
+	table   any
+	cell    any
+	inCell  bool
+	span    *paperdoc.Span
+	rawSpan any
+}
+
+func (u inlineUse) object() ojson.Object {
+	if u.inCell {
+		return ojson.Object{{"owner", u.owner}, {"table", u.table}, {"cell", u.cell}, {"span", u.rawSpan}}
+	}
+	return ojson.Object{{"owner", u.owner}, {"span", u.rawSpan}}
+}
+
+func (u inlineUse) ownerObject(via string) ojson.Object {
+	if u.inCell {
+		return ojson.Object{{"owner", u.owner}, {"table", u.table}, {"cell", u.cell}, {"via", via}}
+	}
+	return ojson.Object{{"owner", u.owner}, {"via", via}}
+}
+
 // inlineUses is every inline span with its owner, the cells of a table grid too.
-func (i *inspection) inlineUses() []ojson.Object {
-	uses := []ojson.Object{}
+func (i *inspection) inlineUses() []inlineUse {
+	uses := []inlineUse{}
 	for _, id := range i.ids {
-		owner := rec.AsMap(i.nodes[id])
+		owner := requireMap(i.rawNodes[id])
+		ownerID := fetchString(owner, "id")
 		for _, value := range listOr(owner, "content") {
-			span := rec.AsMap(value)
-			uses = append(uses, ojson.Object{{"owner", rec.Fetch(owner, "id")}, {"span", span}})
-			if span["type"] != "table_grid" {
+			spanMap := requireMap(value)
+			span := paperdoc.SpanFromMap(spanMap)
+			uses = append(uses, inlineUse{owner: ownerID, span: span, rawSpan: spanMap})
+			if span.Type != "table_grid" {
 				continue
 			}
-			data := tablemodel.NewWith(rec.FetchMap(span, "grid"), i.nodes).Data
-			for _, cellValue := range rec.FetchList(data, "cells") {
-				cell := rec.AsMap(cellValue)
-				for _, inline := range rec.FetchList(cell, "content") {
-					uses = append(uses, ojson.Object{{"owner", rec.Fetch(owner, "id")}, {"table", rec.Fetch(span, "id")},
-						{"cell", rec.Fetch(cell, "id")}, {"span", inline}})
+			table, records, err := tablemodel.ReadTable(i.root, fetchMap(spanMap, "grid"), i.rawNodes)
+			if err != nil {
+				panic(err)
+			}
+			for index, cell := range table.Data.Cells {
+				for _, inline := range fetchList(records.CellRecordAt(index), "content") {
+					var typed *paperdoc.Span
+					if inlineMap, ok := inline.(map[string]any); ok {
+						typed = paperdoc.SpanFromMap(inlineMap)
+					}
+					uses = append(uses, inlineUse{owner: ownerID, table: fetchValue(spanMap, "id"),
+						cell: cell.ID, inCell: true, span: typed, rawSpan: inline})
 				}
 			}
 		}
@@ -389,23 +449,16 @@ func (i *inspection) inlineUses() []ojson.Object {
 func (i *inspection) nodeOwners(id string) []any {
 	owners := []any{}
 	for _, nodeID := range i.ids {
-		node := rec.AsMap(i.nodes[nodeID])
-		if slices.Contains(rec.FetchList(node, "children"), any(id)) {
-			owners = append(owners, ojson.Object{{"owner", rec.Fetch(node, "id")}, {"via", "children"}})
+		node := i.doc.Nodes[nodeID]
+		if slices.Contains(node.Children, id) {
+			owners = append(owners, ojson.Object{{"owner", node.ID}, {"via", "children"}})
 		}
 	}
 	for _, use := range i.inlineUses() {
-		span, _ := use.Get("span").(rec.Map)
-		if span["node"] != id {
+		if use.span == nil || use.span.Node == nil || *use.span.Node != id {
 			continue
 		}
-		owner := ojson.Object{}
-		for _, pair := range use {
-			if pair.Key() != "span" {
-				owner = append(owner, pair)
-			}
-		}
-		owners = append(owners, append(owner, ojson.Pair{"via", "inline_math"}))
+		owners = append(owners, use.ownerObject("inline_math"))
 	}
 	return owners
 }
@@ -429,17 +482,6 @@ func mathematics(xml, projection string) (result ojson.Object) {
 	}
 	return ojson.Object{{"mathml", xml}, {"source_mathml_sha256", presentation.SHA256},
 		{"presentation", presentationData(presentation)}, {"projections", projected}}
-}
-
-// failureMessage is a recovered Relatex::Failure's message; anything else panics on.
-func failureMessage(recovered any) (string, bool) {
-	if recovered == nil {
-		return "", false
-	}
-	if failure, ok := recovered.(rec.Failure); ok && !failure.Lookup {
-		return failure.Message, true
-	}
-	panic(recovered)
 }
 
 func projectMath(xml, target string) (result ojson.Object) {
@@ -515,9 +557,11 @@ func describe(p *mathexport.Presentation, node *mathexport.Node, order []string)
 		}
 	}
 	text := ""
+	var textSb562 strings.Builder
 	for _, part := range node.Texts() {
-		text += part
+		textSb562.WriteString(part)
 	}
+	text += textSb562.String()
 	children := []any{}
 	for _, child := range node.Elements() {
 		children = append(children, describe(p, child, order))

@@ -6,10 +6,11 @@ package legacyinput
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // tables are inputenc's option names with the table of the bytes 0x80-0xFF they read; a zero rune is
@@ -49,12 +50,12 @@ func Decode(data []byte, encoding string) ([]byte, bool) {
 }
 
 // Records are a probe report's reencoded_inputs (path, encoding, sha256, reencoded_sha256) by path.
-func Records(report rec.Map) map[string]rec.Map {
-	records := map[string]rec.Map{}
+func Records(report map[string]any) map[string]map[string]any {
+	records := map[string]map[string]any{}
 	reencoded, _ := report["reencoded_inputs"].([]any)
 	for _, value := range reencoded {
-		entry := rec.AsMap(value)
-		records[rec.ToS(entry["path"])] = entry
+		entry := asObject(value)
+		records[asText(entry["path"])] = entry
 	}
 	return records
 }
@@ -62,18 +63,30 @@ func Records(report rec.Map) map[string]rec.Map {
 // Apply is original, a file's bytes in the archive, with the probe's recorded re-encoding applied: the
 // file the builds read. The record is believed only when the report names the inputenc shim, the record
 // names original's digest and the re-encoding here gives the recorded result.
-func Apply(original []byte, entry, report rec.Map) []byte {
-	text, ok := Decode(original, rec.ToS(entry["encoding"]))
-	if !ok || !inputencShim(report) || rec.ToS(entry["sha256"]) != Digest(original) ||
-		rec.ToS(entry["reencoded_sha256"]) != Digest(text) {
-		rec.Fail("Re-encoded input record mismatch")
+func Apply(original []byte, entry, report map[string]any) []byte {
+	text, ok := Decode(original, asText(entry["encoding"]))
+	if !ok || !inputencShim(report) || !matchesDigests(original, text, asText(entry["sha256"]), asText(entry["reencoded_sha256"])) {
+		stagefail.Fail("Re-encoded input record mismatch")
 	}
 	return text
 }
 
+// VerifyReencoding applies a decoded record and checks it against the archive and result digests.
+func VerifyReencoding(original []byte, encoding, archiveSHA, reencodedSHA string, hasShim bool) ([]byte, error) {
+	text, ok := Decode(original, encoding)
+	if !ok || !hasShim || !matchesDigests(original, text, archiveSHA, reencodedSHA) {
+		return nil, stagefail.Failure{Message: "Re-encoded input record mismatch"}
+	}
+	return text, nil
+}
+
+func matchesDigests(original, text []byte, archiveSHA, reencodedSHA string) bool {
+	return archiveSHA == Digest(original) && reencodedSHA == Digest(text)
+}
+
 // AsBuilt is a source file as the builds read it: Apply when the report records its re-encoding,
 // else original itself.
-func AsBuilt(original []byte, path string, report rec.Map) []byte {
+func AsBuilt(original []byte, path string, report map[string]any) []byte {
 	if entry, ok := Records(report)[path]; ok {
 		return Apply(original, entry, report)
 	}
@@ -81,14 +94,32 @@ func AsBuilt(original []byte, path string, report rec.Map) []byte {
 }
 
 // inputencShim reports whether the probe built with the inputenc compatibility shim.
-func inputencShim(report rec.Map) bool {
+func inputencShim(report map[string]any) bool {
 	compatibility, _ := report["compatibility"].([]any)
 	for _, value := range compatibility {
-		if rec.AsMap(value)["shim"] == "inputenc" {
+		if asObject(value)["shim"] == "inputenc" {
 			return true
 		}
 	}
 	return false
+}
+
+func asObject(value any) map[string]any {
+	m, ok := value.(map[string]any)
+	if !ok {
+		stagefail.Fail("expected an object, got %T", value)
+	}
+	return m
+}
+
+func asText(value any) string {
+	if value == nil {
+		return ""
+	}
+	if text, ok := value.(string); ok {
+		return text
+	}
+	return fmt.Sprint(value)
 }
 
 // Digest is the SHA-256 of data in hex.

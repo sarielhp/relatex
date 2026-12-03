@@ -55,7 +55,7 @@ local function observe_choice(n, style, formula)
   for id in pairs(kept) do discarded[id] = nil end
   if next(discarded) then
     choice_count = choice_count + 1
-    writer('diagnostic', {code = 'math_choice_discard', source = 'luatex-mlist-style',
+    writer('formula', {type = 'choice_discard', source = 'luatex-mlist-style',
       choice = choice_count, formula = formula, chosen_style = style,
       discarded_fragments = sorted_keys(discarded), kept_fragments = sorted_keys(kept)})
   end

@@ -7,11 +7,11 @@
 package mediamodel
 
 import (
-	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/geometry"
-	"github.com/sarielhp/relatex/internal/rec"
 	"math"
 	"slices"
+
+	"github.com/sarielhp/relatex/internal/canonjson"
+	"github.com/sarielhp/relatex/internal/geometry"
 )
 
 // Extensions is MediaAsset::EXTENSIONS: the media types an export can carry.
@@ -28,74 +28,108 @@ var operationFields = map[string][]string{
 	"scale":  {"kind", "x", "y", "input_width", "input_height", "input_depth"},
 }
 
-// ValidatePlacement is MediaPlacement.validate!.
-func ValidatePlacement(data rec.Map) {
-	if !rec.SameKeys(data, placementFields) {
-		rec.Fail("Unexpected media placement fields")
-	}
-	if rec.Fetch(data, "schema_version") != PlacementVersion {
-		rec.Fail("Unknown media placement version")
-	}
-	withoutID := rec.Map{}
-	for key, value := range data {
-		if key != "id" {
-			withoutID[key] = value
-		}
-	}
-	if rec.Fetch(data, "id") != digest(withoutID) {
-		rec.Fail("Media placement identity differs")
-	}
-	if !rec.Positive(rec.Fetch(data, "page")) {
-		rec.Fail("Invalid selected PDF page")
-	}
-	if !slices.Contains([]any{"mediabox", "cropbox", "bleedbox", "trimbox", "artbox"}, rec.Fetch(data, "pagebox")) {
-		rec.Fail("Unknown PDF page box")
-	}
-	if clip := rec.Fetch(data, "clip"); clip != true && clip != false {
-		rec.Fail("Invalid media clipping flag")
-	}
-	geometry.Inverse(geometry.Numbers(rec.FetchList(data, "matrix"), 6))
-	geometry.Box(rec.FetchList(data, "source_box_bp"))
-	geometry.Box(rec.FetchList(data, "viewport_bp"))
-	for _, key := range []string{"width_sp", "height_sp"} {
-		value, ok := rec.Fetch(data, key).(int64)
-		if !ok || value < 1 || value > 1_073_741_823 {
-			rec.Fail("Invalid media canvas dimensions")
-		}
-	}
-	if !rec.IsInt(rec.Fetch(data, "depth_sp")) {
-		rec.Fail("Invalid media baseline")
-	}
-	validateOperations(rec.Fetch(data, "operations"))
+// Operation is one native media transform operation in a Placement.
+type Operation struct {
+	Kind   string
+	Fields map[string]float64
 }
 
-func validateOperations(value any) {
-	operations, ok := value.([]any)
-	if !ok || len(operations) > 32 {
-		rec.Fail("Excessive or invalid media operations")
+// Placement is the typed representation of a media-placement-1 record.
+type Placement struct {
+	SchemaVersion string
+	Page          int64
+	PageBox       string
+	SourceBoxBP   []float64
+	ViewportBP    []float64
+	Clip          bool
+	Matrix        []float64
+	WidthSP       int64
+	HeightSP      int64
+	DepthSP       int64
+	DepthNonZero  bool
+	Operations    []Operation
+	ID            string
+}
+
+// ValidatePlacementTyped validates a typed Placement's version, geometry, bounds and operations.
+func ValidatePlacementTyped(p Placement) {
+	if p.SchemaVersion != PlacementVersion {
+		fail("Unknown media placement version")
 	}
-	for _, item := range operations {
-		operation := rec.AsMap(item)
-		fields, known := operationFields[rec.FetchString(operation, "kind")]
+	if p.Page <= 0 {
+		fail("Invalid selected PDF page")
+	}
+	if !slices.Contains([]string{"mediabox", "cropbox", "bleedbox", "trimbox", "artbox"}, p.PageBox) {
+		fail("Unknown PDF page box")
+	}
+	geometry.Inverse(geometry.Numbers(floatSliceAny(p.Matrix), 6))
+	geometry.Box(floatSliceAny(p.SourceBoxBP))
+	geometry.Box(floatSliceAny(p.ViewportBP))
+	if p.WidthSP < 1 || p.WidthSP > 1_073_741_823 || p.HeightSP < 1 || p.HeightSP > 1_073_741_823 {
+		fail("Invalid media canvas dimensions")
+	}
+	validateTypedOperations(p.Operations)
+}
+
+func validateTypedOperations(operations []Operation) {
+	if len(operations) > 32 {
+		fail("Excessive or invalid media operations")
+	}
+	for _, operation := range operations {
+		fields, known := operationFields[operation.Kind]
 		if !known {
-			rec.Fail("Unknown media operation")
+			fail("Unknown media operation")
 		}
-		if !rec.SameKeys(operation, fields) {
-			rec.Fail("Unexpected native media operation fields")
+		if len(operation.Fields) != len(fields)-1 {
+			fail("Unexpected native media operation fields")
 		}
 		for _, key := range fields[1:] {
-			number, isNumber := rec.Number(operation[key])
-			if !isNumber || math.IsInf(number, 0) || math.IsNaN(number) || math.Abs(number) > 1_073_741_823 {
-				rec.Fail("Invalid native media operation coordinate")
+			number, ok := operation.Fields[key]
+			if !ok {
+				fail("Unexpected native media operation fields")
+			}
+			if math.IsInf(number, 0) || math.IsNaN(number) || math.Abs(number) > 1_073_741_823 {
+				fail("Invalid native media operation coordinate")
 			}
 		}
 	}
 }
 
+func placementsEqual(a, b Placement) bool {
+	if a.SchemaVersion != b.SchemaVersion || a.Page != b.Page || a.PageBox != b.PageBox ||
+		a.Clip != b.Clip || a.WidthSP != b.WidthSP || a.HeightSP != b.HeightSP ||
+		a.DepthSP != b.DepthSP || a.ID != b.ID ||
+		!slices.Equal(a.SourceBoxBP, b.SourceBoxBP) ||
+		!slices.Equal(a.ViewportBP, b.ViewportBP) ||
+		!slices.Equal(a.Matrix, b.Matrix) ||
+		len(a.Operations) != len(b.Operations) {
+		return false
+	}
+	for i := range a.Operations {
+		if a.Operations[i].Kind != b.Operations[i].Kind || len(a.Operations[i].Fields) != len(b.Operations[i].Fields) {
+			return false
+		}
+		for k, v := range a.Operations[i].Fields {
+			if other, ok := b.Operations[i].Fields[k]; !ok || other != v {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func floatSliceAny(values []float64) []any {
+	out := make([]any, len(values))
+	for i, v := range values {
+		out[i] = v
+	}
+	return out
+}
+
 func digest(value any) string {
 	text, err := canonjson.Digest(value)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return text
 }

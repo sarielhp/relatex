@@ -1,31 +1,27 @@
 package htmlkit
 
-import (
-	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
-)
+import "testing"
 
 // runDocument is a document whose bibliography entries sit in a section after prose (the revtex
 // shape), at the top level, or wherever children and entries place them.
-func runDocument(children []any, parent string) rec.Map {
-	text := []any{rec.Map{"type": "text", "text": "x"}}
-	nodes := rec.Map{
-		"root": rec.Map{"id": "root", "type": "document", "children": []any{"s1"}},
-		"s1":   rec.Map{"id": "s1", "type": "section", "children": []any{"h1", "p1"}},
-		"h1":   rec.Map{"id": "h1", "type": "heading", "content": text},
-		"p1":   rec.Map{"id": "p1", "type": "paragraph", "content": text},
-		"e1":   rec.Map{"id": "e1", "type": "paragraph", "content": text},
-		"e2":   rec.Map{"id": "e2", "type": "paragraph", "content": text},
-		"p2":   rec.Map{"id": "p2", "type": "paragraph", "content": text},
-		"fl":   rec.Map{"id": "fl", "type": "figure_float", "children": []any{}},
-		"s2":   rec.Map{"id": "s2", "type": "section", "children": []any{"h2", "p1"}},
-		"h2":   rec.Map{"id": "h2", "type": "heading", "content": text},
+func runDocument(children []any, parent string) map[string]any {
+	text := []any{map[string]any{"type": "text", "text": "x"}}
+	nodes := map[string]any{
+		"root": map[string]any{"id": "root", "type": "document", "children": []any{"s1"}},
+		"s1":   map[string]any{"id": "s1", "type": "section", "children": []any{"h1", "p1"}},
+		"h1":   map[string]any{"id": "h1", "type": "heading", "content": text},
+		"p1":   map[string]any{"id": "p1", "type": "paragraph", "content": text},
+		"e1":   map[string]any{"id": "e1", "type": "paragraph", "content": text},
+		"e2":   map[string]any{"id": "e2", "type": "paragraph", "content": text},
+		"p2":   map[string]any{"id": "p2", "type": "paragraph", "content": text},
+		"fl":   map[string]any{"id": "fl", "type": "figure_float", "children": []any{}},
+		"s2":   map[string]any{"id": "s2", "type": "section", "children": []any{"h2", "p1"}},
+		"h2":   map[string]any{"id": "h2", "type": "heading", "content": text},
 	}
-	rec.AsMap(nodes[parent])["children"] = children
-	return rec.Map{
+	nodes[parent].(map[string]any)["children"] = children
+	return map[string]any{
 		"root": "root", "nodes": nodes,
-		"citations": rec.Map{"entries": []any{rec.Map{"blocks": []any{"e1"}}, rec.Map{"blocks": []any{"e2"}}}},
+		"citations": map[string]any{"entries": []any{map[string]any{"blocks": []any{"e1"}}, map[string]any{"blocks": []any{"e2"}}}},
 	}
 }
 
@@ -53,13 +49,14 @@ func TestBibliographyRunRejectsBrokenRuns(t *testing.T) {
 		t.Error("interleaved entries made a run")
 	}
 	two := runDocument([]any{"s1", "s2"}, "root")
-	rec.AsMap(rec.FetchMap(two, "nodes")["s1"])["children"] = []any{"h1", "p1", "e1"}
-	rec.AsMap(rec.FetchMap(two, "nodes")["s2"])["children"] = []any{"h2", "e2"}
+	nodes := two["nodes"].(map[string]any)
+	nodes["s1"].(map[string]any)["children"] = []any{"h1", "p1", "e1"}
+	nodes["s2"].(map[string]any)["children"] = []any{"h2", "e2"}
 	if _, _, _, ok := BibliographyRun(two); ok {
 		t.Error("entries in two parents made a run")
 	}
 	alone := runDocument([]any{"p1", "e1"}, "root")
-	alone["citations"] = rec.Map{"entries": []any{rec.Map{"blocks": []any{"e1"}}}}
+	alone["citations"] = map[string]any{"entries": []any{map[string]any{"blocks": []any{"e1"}}}}
 	if _, _, _, ok := BibliographyRun(alone); ok {
 		t.Error("one entry made a run")
 	}

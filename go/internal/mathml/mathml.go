@@ -6,11 +6,12 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // Namespace is MathML::NAMESPACE.
@@ -118,16 +119,6 @@ func (n *Node) Named(name string) []*Node {
 	return result
 }
 
-// FirstText is REXML's Element#text: the first text child, or nil.
-func (n *Node) FirstText() (string, bool) {
-	for _, child := range n.Children {
-		if child.text {
-			return child.Text, true
-		}
-	}
-	return "", false
-}
-
 // Row is math.elements["/math/mtable/mtr[index]"]: the index-th row (from 1) of the first
 // table that has one.
 func (n *Node) Row(index int) *Node {
@@ -153,20 +144,20 @@ func ParsePaper(source string) *Node { return ParseWith(source, PaperElements, P
 // ParseWith is MathML.parse_with!: the root element, validated.
 func ParseWith(source string, elements, attributes []string) *Node {
 	if strings.Contains(source, "<!") || strings.Contains(source, "<?") {
-		rec.Fail("MathML declarations are forbidden")
+		stagefail.Fail("MathML declarations are forbidden")
 	}
 	if len(source) > 1_000_000 {
-		rec.Fail("MathML size limit")
+		stagefail.Fail("MathML size limit")
 	}
 	if strings.ContainsFunc(source, controlCharacter) {
-		rec.Fail("MathML control characters are forbidden")
+		stagefail.Fail("MathML control characters are forbidden")
 	}
 	roots, err := parse(source)
 	if err != nil {
-		rec.Fail("Invalid MathML: %s", err.Error())
+		stagefail.Fail("Invalid MathML: %s", err.Error())
 	}
 	if len(roots) != 1 || roots[0].Name != "math" {
-		rec.Fail("Expected a MathML root")
+		stagefail.Fail("Expected a MathML root")
 	}
 	validate(roots[0], 0, elements, attributes)
 	return roots[0]
@@ -174,24 +165,24 @@ func ParseWith(source string, elements, attributes []string) *Node {
 
 func validate(element *Node, depth int, elements, attributes []string) {
 	if depth > MaxDepth {
-		rec.Fail("MathML depth limit")
+		stagefail.Fail("MathML depth limit")
 	}
 	if !slices.Contains(elements, element.Name) || element.Prefix != "" || element.Namespace != Namespace {
 		name := element.Name
 		if element.Prefix != "" {
 			name = element.Prefix + ":" + name
 		}
-		rec.Fail("Unsupported MathML element: %s", name)
+		stagefail.Fail("Unsupported MathML element: %s", name)
 	}
 	if depth > 0 && element.Name == "math" {
-		rec.Fail("Nested MathML root")
+		stagefail.Fail("Nested MathML root")
 	}
 	for _, attribute := range element.Attrs {
 		if !slices.Contains(attributes, attribute.Expanded()) {
-			rec.Fail("Unsupported MathML attribute: %s", attribute.Expanded())
+			stagefail.Fail("Unsupported MathML attribute: %s", attribute.Expanded())
 		}
 		if attribute.Name == "xmlns" && attribute.Value != Namespace {
-			rec.Fail("Unexpected MathML namespace")
+			stagefail.Fail("Unexpected MathML namespace")
 		}
 	}
 	for _, child := range element.Elements() {
@@ -242,9 +233,7 @@ func parse(source string) ([]*Node, error) {
 
 func element(start xml.StartElement, outer map[string]string) (*Node, map[string]string) {
 	scope := map[string]string{}
-	for prefix, uri := range outer {
-		scope[prefix] = uri
-	}
+	maps.Copy(scope, outer)
 	node := &Node{Prefix: start.Name.Space, Name: start.Name.Local}
 	for _, attribute := range start.Attr {
 		node.Attrs = append(node.Attrs, Attribute{Prefix: attribute.Name.Space, Name: attribute.Name.Local, Value: attribute.Value})

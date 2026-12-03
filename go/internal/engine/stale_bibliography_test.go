@@ -32,7 +32,7 @@ func TestAStaleBiblatexBibliographyOfABibtexDocumentIsSetAside(t *testing.T) {
 	if isFile(filepath.Join(b.working, "paper.bbl")) || !isFile(filepath.Join(b.output, "supplied.bbl")) {
 		t.Fatal("paper.bbl was not set aside")
 	}
-	if len(p.degradations) != 1 || p.degradations[0].(map[string]any)["level"] != "warning" {
+	if len(p.degradations) != 1 || p.degradations[0].Level != "warning" {
 		t.Fatalf("degradations: %v", p.degradations)
 	}
 }

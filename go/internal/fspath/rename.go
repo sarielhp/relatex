@@ -1,9 +1,10 @@
 package fspath
 
 import (
+	crand "crypto/rand"
+	"encoding/binary"
 	"errors"
 	"io/fs"
-	"math/rand/v2"
 	"os"
 	"runtime"
 	"strings"
@@ -33,6 +34,16 @@ const (
 	replacePause = 10 * time.Millisecond
 )
 
+// randomPause returns a jitter below replacePause from the system's random source; if that
+// fails (it does not on supported systems) the clock's low bits stand in.
+func randomPause() time.Duration {
+	var raw [8]byte
+	if _, err := crand.Read(raw[:]); err != nil {
+		return time.Duration(time.Now().UnixNano() % int64(replacePause))
+	}
+	return time.Duration(binary.LittleEndian.Uint64(raw[:]) % uint64(replacePause))
+}
+
 // ErrInUse is Replace's error when another program kept the target open: on Windows a file a
 // program holds open (Acrobat holding the PDF) cannot be replaced.
 var ErrInUse = errors.New("in use by another program")
@@ -51,7 +62,7 @@ func Replace(from, to string) error {
 		return err
 	}
 	for deadline := time.Now().Add(replaceWait); time.Now().Before(deadline); {
-		time.Sleep(replacePause + rand.N(replacePause))
+		time.Sleep(replacePause + randomPause())
 		if err = os.Rename(from, to); err == nil || !retriable(err) {
 			return err
 		}
@@ -67,7 +78,11 @@ var replacing sync.Map
 func targetLock(target string) *sync.Mutex {
 	key := strings.ToLower(native.normal(target))
 	lock, _ := replacing.LoadOrStore(key, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+	mutex, ok := lock.(*sync.Mutex)
+	if !ok { // the map only ever holds *sync.Mutex values
+		return &sync.Mutex{}
+	}
+	return mutex
 }
 
 type inUse struct{ err error }

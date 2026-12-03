@@ -1,0 +1,33 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-lineno}[2026/11/25 collector module: lineno]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses lineno.
+% Its hooks keep the label they had in the kernel file (relatex), so their order is the kernel's.
+\PushDefaultHookLabel{relatex}
+% lineno's margin numbers are page decoration, like a folio: each is set by \makeLineNumber in a
+% zero-width box beside its line, by the output routine (\MakeLineNo) or after an
+% \internallinenumbers paragraph (\makeinternalLinenumbers), outside \@outputpage, so their glyphs
+% read as the line's text (papers4/1081: an alltt listing's code lines ended in "1", " 2", ...).
+% \makeLineNumber is re-\let by \linenumbers, \pagewiselinenumbers and the like, so the two call
+% sites are wrapped instead. A listing's own numbers (listings numbers=left) are not lineno's.
+\ExplSyntaxOn
+\cs_new_protected:Npn \ltd@lineno@number
+  { \directlua{ltd.page_begin()} \makeLineNumber \directlua{ltd.page_end()} }
+\cs_new_protected:Npn \__ltd_lineno_wrap:N #1
+  {
+    \cs_if_exist:NT #1
+      {
+        \tl_set:No \l_tmpa_tl {#1}
+        \regex_replace_all:nnN { \c{makeLineNumber} } { \c{ltd@lineno@number} } \l_tmpa_tl
+        \cs_set_nopar:Npe #1 { \exp_not:V \l_tmpa_tl }
+      }
+  }
+\@ifpackageloaded{lineno}
+  { \__ltd_lineno_wrap:N \MakeLineNo \__ltd_lineno_wrap:N \makeinternalLinenumbers }
+  {}
+\ExplSyntaxOff
+\PopDefaultHookLabel
+\endinput

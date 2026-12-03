@@ -3,11 +3,14 @@ package a11ylint
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/authordir"
 	"github.com/sarielhp/relatex/internal/figdesc"
+	"github.com/sarielhp/relatex/internal/mediamodel"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 const mainSource = `\documentclass{article}
@@ -65,6 +68,9 @@ func lint(t *testing.T, directory string, options Options, drawings []Drawing) [
 	if err != nil {
 		t.Fatal(err)
 	}
+	if options.Root == "" {
+		options.Root = testRepoRoot
+	}
 	return Lint(Paper{Files: files, Sidecar: sidecar, Drawings: drawings}, options)
 }
 
@@ -90,7 +96,7 @@ func itoa(number int) string {
 func TestLintListsWhatOnlyTheAuthorCanSupply(t *testing.T) {
 	directory := writePaper(t, map[string]string{"main.tex": mainSource, "body.tex": bodySource,
 		figdesc.FileName: "[figs.drafted]\nalt = \"Draft.\"\nprovenance = \"model\"\n[figs.written]\nalt = \"Mine.\"\n"})
-	items := lint(t, directory, Options{}, nil)
+	items := lint(t, directory, Options{Root: testRepoRoot}, nil)
 	got := strings.Join(summary(items), "\n")
 	want := strings.Join([]string{"language main.tex:1", "figure main.tex:6", "draft main.tex:10", "link main.tex:12", "link main.tex:12",
 		"table body.tex:1", "drawing body.tex:9"}, "\n")
@@ -127,7 +133,7 @@ func TestLintReadsDeclarationsAndDescriptions(t *testing.T) {
 \begin{figure}\begin{tikzpicture}\end{tikzpicture}\Description[Short]{Long.}\end{figure}
 \end{document}
 `})
-	if got := summary(lint(t, directory, Options{}, nil)); strings.Join(got, ",") != "figure paper.tex:5,drawing paper.tex:6" {
+	if got := summary(lint(t, directory, Options{Root: testRepoRoot}, nil)); strings.Join(got, ",") != "figure paper.tex:5,drawing paper.tex:6" {
 		t.Errorf("items %v", got)
 	}
 	babel := writePaper(t, map[string]string{"main.tex": "\\documentclass{article}\n\\usepackage[ngerman]{babel}\n\\begin{document}\\end{document}\n"})
@@ -149,7 +155,7 @@ func TestLintReadsRelatexAlt(t *testing.T) {
 \begin{figure}\includegraphics{c}\relatexalt{TODO: describe}{}\end{figure}
 \end{document}
 `})
-	if got := summary(lint(t, directory, Options{}, nil)); strings.Join(got, ",") != "figure paper.tex:7,figure paper.tex:8" {
+	if got := summary(lint(t, directory, Options{Root: testRepoRoot}, nil)); strings.Join(got, ",") != "figure paper.tex:7,figure paper.tex:8" {
 		t.Errorf("items %v", got)
 	}
 }
@@ -158,9 +164,37 @@ func TestLintNamesTheLastConversionsDrawings(t *testing.T) {
 	directory := writePaper(t, map[string]string{"main.tex": "\\documentclass[english]{article}\n\\begin{document}\n" +
 		"\\begin{figure}\\begin{tikzpicture}\\end{tikzpicture}\\end{figure}\n\\end{document}\n",
 		figdesc.FileName: "[figs.figure-2]\nalt = \"Two.\"\n"})
-	items := lint(t, directory, Options{}, []Drawing{{Key: "figure-1"}, {Key: "figure-2"}, {Key: "figure-3", Described: true}})
+	items := lint(t, directory, Options{Root: testRepoRoot}, []Drawing{{Key: "figure-1"}, {Key: "figure-2"}, {Key: "figure-3", Described: true}})
 	if len(items) != 1 || items[0].Kind != "drawing" || !strings.Contains(items[0].Message, "figs/figure-1") {
 		t.Errorf("items %+v", items)
+	}
+}
+
+func TestWithConversionTypedNil(t *testing.T) {
+	paper := Paper{Drawings: []Drawing{{Key: "old"}}, images: map[string]exportImage{"old": {key: "old"}}}
+	got := paper.WithConversionTyped(nil)
+	if got.Drawings == nil || len(got.Drawings) != 0 || got.images == nil || len(got.images) != 0 {
+		t.Errorf("nil conversion produced drawings %v and images %v, want empty collections", got.Drawings, got.images)
+	}
+}
+
+func TestWithConversionTypedRecordsDrawing(t *testing.T) {
+	original := mediamodel.Encoded([]byte("png bytes"), "image/png")
+	digest := original["sha256"].(string)
+	asset := map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": digest,
+		"representations": map[string]any{"original": original}}
+	image := map[string]any{"type": "image", "id": "drawing", "asset": digest, "width_sp": int64(10), "height_sp": int64(10)}
+	block := map[string]any{"id": "p", "type": "paragraph", "children": []any{}, "content": []any{image}}
+	document := map[string]any{"assets": map[string]any{"items": map[string]any{digest: asset}},
+		"block_order": []any{"p"}, "nodes": map[string]any{"p": block}}
+
+	paper := Paper{}
+	got := paper.WithConversionTyped(paperdoc.FromMap(document))
+	if len(got.Drawings) != 1 || got.Drawings[0].Key == "" || got.images["drawing"].key != got.Drawings[0].Key {
+		t.Fatalf("typed conversion produced drawings %v and images %v, want one indexed drawing", got.Drawings, got.images)
+	}
+	if want := paper.WithConversion(document); !reflect.DeepEqual(got, want) {
+		t.Errorf("typed conversion = %+v, map conversion = %+v", got, want)
 	}
 }
 
@@ -180,7 +214,7 @@ func TestLintNotesComplexFiguresWithAShortDescriptionOnly(t *testing.T) {
 		{Key: "plot-1", Source: "figs/plot.pdf", Measure: rich, Described: true}, {Key: "rich", Measure: rich, Described: true, Long: true},
 		{Key: "later", Measure: rich, Described: true}, {Key: "small", Measure: figdesc.Complexity{Glyphs: 10, Marks: 20, Measured: true}, Described: true},
 		{Key: "bare", Measure: rich}}}
-	items := Lint(paper, Options{})
+	items := Lint(paper, Options{Root: testRepoRoot})
 	if len(items) != 1 || items[0].Kind != "long" || !items[0].Advisory || items[0].Line != 4 || items[0].NoteLine != 4 ||
 		items[0].Suggestion != `long = "…"` || !strings.Contains(items[0].Note, "[figs.plot-1] in "+figdesc.FileName) ||
 		!strings.Contains(items[0].Message, "80 text glyphs") {

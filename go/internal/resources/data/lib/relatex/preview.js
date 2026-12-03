@@ -26,7 +26,9 @@
     labelTheme();
   });
   labelTheme();
-  document.body.append(toggle);
+  const header = document.querySelector('body > header');
+  if (header) header.append(toggle);
+  else document.body.insertBefore(toggle, document.querySelector('main'));
 
   const card = document.createElement('div');
   // A class, not an id: the page anchors are its document targets alone (the browser check).

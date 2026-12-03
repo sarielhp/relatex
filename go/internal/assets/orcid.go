@@ -3,10 +3,7 @@ package assets
 import (
 	_ "embed"
 
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/links"
-	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // orcidLogo is the ORCID iD icon as a 16 bp vector PDF, written by tools/orcid_logo from the
@@ -24,29 +21,18 @@ const orcidSizeBP = 16
 // applyOrcid replaces each rendered picture that is the logo of an ORCID link (the reading
 // kept that link on the span) with the shared ORCID logo, at the size and baseline the
 // picture had on the page; the link stays. It returns the pictures still to crop.
-func applyOrcid(spans []rec.Map, files map[string][]byte) []rec.Map {
-	crops := []rec.Map{}
+func applyOrcid(spans []renderedSpan, files map[string][]byte) []renderedSpan {
+	crops := []renderedSpan{}
 	for _, span := range spans {
-		link, linked := span["external_link"]
-		if !linked {
+		if !span.hasExternalLink {
 			crops = append(crops, span)
 			continue
 		}
-		region := rec.FetchList(span, "region_sp")
-		width := rec.AsInt(region[2]) - rec.AsInt(region[0])
-		height := rec.AsInt(region[3]) - rec.AsInt(region[1])
-		placement := orcidPlacement(width, height, rec.FetchInt(span, "depth_sp"))
-		id := rec.Fetch(span, "id")
-		for key := range span {
-			delete(span, key)
-		}
-		sha := hexDigest(orcidLogo)
-		for key, value := range (rec.Map{"type": "image", "id": id, "filename": links.OrcidSource, "sha256": sha,
-			"bytes": int64(len(orcidLogo)), "mime_type": "application/pdf", "placement": placement,
-			"width_sp": placement["width_sp"], "height_sp": placement["height_sp"], "depth_sp": placement["depth_sp"],
-			"external_link": link}) {
-			span[key] = value
-		}
+		region, depth := span.requireRegionAndDepth()
+		width := region[2] - region[0]
+		height := region[3] - region[1]
+		placement := orcidPlacement(width, height, depth)
+		span.replaceWithOrcid(hexDigest(orcidLogo), int64(len(orcidLogo)), placement)
 		files[links.OrcidSource] = orcidLogo
 	}
 	return crops
@@ -54,19 +40,7 @@ func applyOrcid(spans []rec.Map, files map[string][]byte) []rec.Map {
 
 // orcidPlacement shows the whole logo page at the picture's size; the logo is square, so the
 // larger side of the picture's box (height counting the depth) sets it, centred on that box.
-func orcidPlacement(width, height, depth int64) rec.Map {
+func orcidPlacement(width, height, depth int64) map[string]any {
 	side := max(width, height, 1)
-	identity := []any{1.0, 0.0, 0.0, 1.0, 0.0, 0.0}
-	box := []any{int64(0), int64(0), int64(orcidSizeBP), int64(orcidSizeBP)}
-	data := rec.Map{"schema_version": mediamodel.PlacementVersion, "page": int64(1), "pagebox": "mediabox",
-		"source_box_bp": box, "viewport_bp": box, "clip": false, "matrix": identity,
-		"width_sp": side, "height_sp": side, "depth_sp": depth + (side-height)/2,
-		"operations": []any{}}
-	id, err := canonjson.Digest(data)
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	data["id"] = id
-	mediamodel.ValidatePlacement(data)
-	return data
+	return makePlacement(orcidSizeBP, orcidSizeBP, side, side, depth+(side-height)/2)
 }

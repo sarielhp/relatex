@@ -1,0 +1,80 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-area-outline}[2026/11/25 collector module: every document (area: contents and outline)]
+% A collector module (tex/relatex-modules.json): loaded by the kernel for every document (area: contents and outline).
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+% A contents list is a range of the stream (relatex.lua contents_begin): \@starttoc reads its file, each \contentsline
+% sets one entry. Observed once every package has defined them (hyperref's \contentsline takes four arguments).
+\AddToHook{begindocument/end}[relatex-contents]{%
+  \ifdefined\@starttoc\ltd@ifhookable\@starttoc{*}{%
+    \AddToHookWithArguments{cmd/@starttoc/before}[relatex-contents]{%
+      \directlua{ltd.contents_begin('\luaescapestring{\detokenize{#1}}')}}%
+    \AddToHook{cmd/@starttoc/after}[relatex-contents]{\directlua{ltd.contents_end()}}}{}%
+  \fi
+  \ifdefined\contentsline\ltd@ifhookable\contentsline{*}{%
+    \AddToHookWithArguments{cmd/contentsline/before}[relatex-contents]{%
+      \directlua{ltd.contents_entry('\luaescapestring{\detokenize{#1}}')}}}{}%
+  \fi}
+% A bookmark hyperref writes for a part that prints no heading is an unprinted heading entry (relatex.lua
+% unprinted_heading {text, level}; author's decision, 2026-11-22): every bookmark of a beamer presentation (a frame
+% prints no \section, \subsection or \part, decision 083), the bookmarks IEEEtran's biographies write ("Biographies"
+% and one per name, \addcontentsline in the environment's opening), and revtex's acknowledgments when the class prints
+% no heading for them (\acknowledgments@sw false: only a toc line). The text is hyperref's PDF string of the bookmark.
+% It prints nothing: \pdfstringdef in a group, the \numberline forms as hyperref's own bookmark (hluatex.def) sets them.
+\newif\ifltd@unprinted
+\newcommand{\ltd@unprintedheading}[2]{%
+  \begingroup
+  \ifHy@bookmarksnumbered\let\ltd@numberline\Hy@numberline\else\let\ltd@numberline\@gobble\fi
+  \let\numberline\ltd@numberline\let\booknumberline\ltd@numberline
+  \let\partnumberline\ltd@numberline\let\chapternumberline\ltd@numberline
+  \pdfstringdef\ltd@pdftitle{#1}%
+  \directlua{ltd.unprinted_heading('\luaescapestring{\ltd@pdftitle}','\luaescapestring{#2}')}%
+  \endgroup}
+% Every bookmark hyperref (or the bookmark package, which replaces hyperref's writer) writes is an outline bookmark record
+% (relatex.lua outline_bookmark {text, level}; author's decision, 2026-11-23: the PDF outline is printed by hyperref, so
+% the headings check compares the outline's entries and depths with these records): its PDF string and the level
+% hyperref gives it, including a direct \bookmark call and \addcontentsline{toc}{part} on a \chapter* heading. Where the
+% bookmark package loads, its \bookmark writes every entry, at the \BKM@EscapeHex of the title, once the entry's level is
+% set; otherwise hyperref's \@@writetorep does, for the bookmarks it keeps (bookmarkstype, bookmarksdepth). Nothing prints.
+\newcommand{\ltd@outlinebookmark}[2]{%
+  \begingroup
+  \ifHy@bookmarksnumbered\let\ltd@numberline\Hy@numberline\else\let\ltd@numberline\@gobble\fi
+  \let\numberline\ltd@numberline\let\booknumberline\ltd@numberline
+  \let\partnumberline\ltd@numberline\let\chapternumberline\ltd@numberline
+  \pdfstringdef\ltd@pdftitle{#1}%
+  \directlua{ltd.outline_bookmark('\luaescapestring{\ltd@pdftitle}','\luaescapestring{#2}')}%
+  \endgroup}
+\newcommand{\ltd@outlinewritten}[3]{%
+  \begingroup
+  \edef\ltd@tempa{#3}%
+  \ifx\ltd@tempa\Hy@bookmarkstype\ltd@outlinebookmark{#1}{#2}\fi
+  \endgroup}
+\AddToHook{begindocument/end}[relatex-unprinted]{%
+  \ifdefined\Hy@writebookmark
+    % A title the role marks bracket (\ltd@role@enter{n} .. \ltd@role@leave) is a PDF string without the marks: the entry
+    % number is no letter of a bookmark (llncs's title bookmark read "1A Neutral ...", papers6/0261, papers6/0618).
+    \ifdefined\pdfstringdefDisableCommands
+      \pdfstringdefDisableCommands{\let\ltd@role@enter\@gobble\let\ltd@role@leave\@empty\let\ltd@role@step\@empty}%
+    \fi
+    \@ifclassloaded{beamer}{\ltd@unprintedtrue}{}%
+    \AddToHookWithArguments{cmd/Hy@writebookmark/before}[relatex-unprinted]{%
+      \ifltd@unprinted\ltd@unprintedheading{#2}{#4}\fi}%
+    \@ifpackageloaded{bookmark}{%
+      \AddToHookWithArguments{cmd/BKM@EscapeHex/before}[relatex-outline]{%
+        \ifx#1\BKM@title
+          \directlua{ltd.outline_bookmark('\luaescapestring{\BKM@title}','\luaescapestring{\BKM@level}')}%
+        \fi}}{%
+      \ifdefined\@@writetorep
+        \AddToHookWithArguments{cmd/@@writetorep/before}[relatex-outline]{\ltd@outlinewritten{#2}{#4}{#5}}%
+      \fi}%
+    \AddToHook{env/IEEEbiography/begin}[relatex-unprinted]{\ltd@unprintedtrue}%
+    \AddToHook{env/IEEEbiographynophoto/begin}[relatex-unprinted]{\ltd@unprintedtrue}%
+    \@ifundefined{acknowledgments@sw}{}{%
+      \AddToHook{env/acknowledgments/begin}[relatex-unprinted]{\acknowledgments@sw{}{\ltd@unprintedtrue}}}%
+  \fi}
+\PopDefaultHookLabel
+\endinput

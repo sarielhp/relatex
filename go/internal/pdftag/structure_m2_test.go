@@ -2,6 +2,7 @@ package pdftag
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -9,10 +10,7 @@ import (
 // text begins with the note's number, as the glyphs show it; a note made once is not made again.
 func TestNotesAreFENotes(t *testing.T) {
 	note := node{ID: "n", Type: "note", Children: []string{"q"}}
-	note.Labels = append(note.Labels, struct {
-		Block string `json:"block"`
-		Text  string `json:"text"`
-	}{Block: "q", Text: "1"})
+	note.Labels = append(note.Labels, noteLabel{Block: "q", Text: "1"})
 	doc := &document{Root: "d", NoteOrder: []string{"n"}, BlockOrder: []string{"p", "q"}, Nodes: map[string]node{
 		"d": {ID: "d", Type: "document", Children: []string{"p"}},
 		"p": {ID: "p", Type: "paragraph", Content: []contentItem{{Type: "text", Text: "Body"}}},
@@ -24,14 +22,14 @@ func TestNotesAreFENotes(t *testing.T) {
 	if len(root) != 1 || len(notes) != 1 || notes[0].role != "FENote" || len(notes[0].kids) != 1 || notes[0].kids[0].leaf != "q" {
 		t.Fatalf("notes %v", notes)
 	}
-	text := ""
+	var text strings.Builder
 	for _, p := range b.pieces() {
 		if p.leaf == "q" {
-			text += p.text
+			text.WriteString(p.text)
 		}
 	}
-	if text != "1A note." {
-		t.Fatalf("note text %q", text)
+	if got := text.String(); got != "1A note." {
+		t.Fatalf("note text %q", got)
 	}
 	if again := b.notes(); len(again) != 0 {
 		t.Fatalf("a note already in the tree is made again: %v", again)

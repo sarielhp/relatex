@@ -4,18 +4,17 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/evidence"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // printsTag: the display prints "(number)": as its trailing text span, or in a row's label cell
 // of one of its formulas.
-func (e *Evidence) printsTag(block rec.Map, number string) bool {
+func (e *Evidence) printsTag(block *Block, number string) bool {
 	tag := "(" + number + ")"
-	if len(taggedDisplays([]rec.Map{block}, number)) == 1 || e.printsMathDisplayTag(block, number) {
+	if len(taggedDisplays([]*Block{block}, number)) == 1 || e.printsMathDisplayTag(block, number) {
 		return true
 	}
-	for _, span := range content(block) {
-		if span["type"] == "math" && e.formulaPrintsTag(rec.Fetch(span, "formula"), tag) {
+	for _, span := range block.Content {
+		if span.Type == "math" && e.formulaPrintsTag(span.Formula, tag) {
 			return true
 		}
 	}
@@ -23,11 +22,11 @@ func (e *Evidence) printsTag(block rec.Map, number string) bool {
 }
 
 // printingDisplays are the displays that print "(number)" (printsTag).
-func (e *Evidence) printingDisplays(displays []rec.Map, number string) []rec.Map {
+func (e *Evidence) printingDisplays(displays []*Block, number string) []*Block {
 	if number == "" {
 		return nil
 	}
-	printing := []rec.Map{}
+	printing := []*Block{}
 	for _, display := range displays {
 		if e.printsTag(display, number) {
 			printing = append(printing, display)
@@ -40,10 +39,8 @@ func (e *Evidence) printingDisplays(displays []rec.Map, number string) []rec.Map
 func (e *Evidence) mathMLOf(formula any) string {
 	if e.formulaMathML == nil {
 		e.formulaMathML = map[any]string{}
-		for _, record := range e.records {
-			if rec.Fetch(record, "kind") == "math" {
-				e.formulaMathML[rec.Fetch(record, "formula")] = rec.FetchString(record, "mathml")
-			}
+		for _, record := range e.input.Maths {
+			e.formulaMathML[record.Formula] = record.MathML
 		}
 	}
 	return e.formulaMathML[formula]
@@ -55,15 +52,15 @@ func (e *Evidence) mathMLOf(formula any) string {
 // the one display of the same equation that prints it. A row label (an align row's) names a row
 // of its own formula, which no other display holds: it keeps its display (second cohort 268,
 // whose recorded row prints no number while the row before it prints the label's).
-func (e *Evidence) continuedFormulaBlocks(label rec.Map, blocks []rec.Map) []rec.Map {
-	number := evidence.LiteralNumber(rec.FetchString(label, "number"))
-	if len(blocks) != 1 || truthy(label["math_row"]) || number == nil || *number == "" || rec.Fetch(blocks[0], "type") != "display_math" ||
+func (e *Evidence) continuedFormulaBlocks(label *LabelRecord, blocks []*Block) []*Block {
+	number := evidence.LiteralNumber(label.Number)
+	if len(blocks) != 1 || truthy(label.MathRow) || number == nil || *number == "" || blocks[0].Type != "display_math" ||
 		e.printsTag(blocks[0], *number) {
 		return blocks
 	}
-	entity := rec.Fetch(blocks[0], "entity")
-	printing := e.blocksWhere(func(block rec.Map) bool {
-		return rec.Fetch(block, "type") == "display_math" && rec.Equal(rec.Fetch(block, "entity"), entity) &&
+	entity := blocks[0].Entity
+	printing := e.blocksWhere(func(block *Block) bool {
+		return block.Type == "display_math" && equalValues(block.Entity, entity) &&
 			e.printsTag(block, *number)
 	})
 	if len(printing) == 1 {
@@ -75,8 +72,8 @@ func (e *Evidence) continuedFormulaBlocks(label rec.Map, blocks []rec.Map) []rec
 // unprintedDisplayTagBlocks: an equation whose number no display prints, but a line of its own
 // does (a stray \\ at the end of an equation sets an empty row that carries the label's number,
 // fourth cohort 1065): the label names that line.
-func (e *Evidence) unprintedDisplayTagBlocks(label rec.Map, displays, blocks []rec.Map) []rec.Map {
-	number := evidence.LiteralNumber(rec.FetchString(label, "number"))
+func (e *Evidence) unprintedDisplayTagBlocks(label *LabelRecord, displays, blocks []*Block) []*Block {
+	number := evidence.LiteralNumber(label.Number)
 	if number == nil || *number == "" {
 		return nil
 	}
@@ -95,33 +92,36 @@ func (e *Evidence) unprintedDisplayTagBlocks(label rec.Map, displays, blocks []r
 // the display (without hyperref), and the heading does not print its number, it names the
 // display (papers5/1350 eq:indhyp, papers4/1172 61). A label of an untagged
 // starred display keeps its section, whose heading prints the number it records.
-func (e *Evidence) displayTagLabel(label rec.Map) rec.Map {
-	entity := label["entity"]
-	target := label["target_entity"]
-	if truthy(label["formula"]) || label["counter"] == "equation" || !positive(entity) || rec.Equal(entity, target) ||
+func (e *Evidence) displayTagLabel(label *LabelRecord) *LabelRecord {
+	entity := label.Entity
+	target := label.TargetEntity
+	if truthy(label.Formula) || label.Counter == "equation" || !positive(entity) || equalValues(entity, target) ||
 		!e.starredDisplayContext(entity) {
 		return label
 	}
-	number := toS(label["number"])
+	number := label.Number
 	// Without hyperref no anchor marks the tag: a block of the display prints it instead.
-	if !strings.HasPrefix(toS(label["anchor"]), "AMS.") && !e.entityPrintsTag(entity, number) {
+	if !strings.HasPrefix(label.Anchor, "AMS.") && !e.entityPrintsTag(entity, number) {
 		return label
 	}
-	printing := e.blocksWhere(func(block rec.Map) bool {
-		return rec.Equal(block["entity"], target) && printedNumber(leadingText(block), number)
+	printing := e.blocksWhere(func(block *Block) bool {
+		return equalValues(block.Entity, target) && printedNumber(leadingText(block), number)
 	})
 	if number == "" || len(printing) > 0 {
 		return label
 	}
-	return rec.Merge(label, rec.Map{"counter": "equation", "target_entity": entity})
+	cp := *label
+	cp.Counter = "equation"
+	cp.TargetEntity = entity
+	return &cp
 }
 
 // starredDisplayContext: the context is a starred display's (an equation_context of equation*,
 // align*, ...), which steps no equation counter.
 func (e *Evidence) starredDisplayContext(entity any) bool {
-	for _, record := range e.records {
-		if record["code"] == "equation_context" && record["source"] == "latex-equation-hooks" &&
-			rec.Equal(record["entity"], entity) && strings.HasSuffix(toS(record["environment"]), "*") {
+	for _, record := range e.input.Diagnostics {
+		if record.Code == "equation_context" && record.Source == "latex-equation-hooks" &&
+			equalValues(record.Entity, entity) && strings.HasSuffix(record.Environment, "*") {
 			return true
 		}
 	}

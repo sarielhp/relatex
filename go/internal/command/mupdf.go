@@ -33,7 +33,7 @@ func MutoolDrawCommand(tool string, arguments ...string) []string {
 // 1. ok is false for any other log: an error line, or no recovered page.
 func Recovered(log []byte) (messages []string, ok bool) {
 	recovered := false
-	for _, line := range strings.Split(string(bytes.TrimSpace(log)), "\n") {
+	for line := range strings.SplitSeq(string(bytes.TrimSpace(log)), "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case line == recoveredWarning:

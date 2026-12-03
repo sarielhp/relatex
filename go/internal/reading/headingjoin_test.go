@@ -1,31 +1,30 @@
 package reading
 
 import (
+	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A second paragraph of a heading's title box continues the heading (decision 126: slides/0007,
 // slides/0020, an IEEEtran appendix's mark and title); a paragraph of another entity, a body
 // paragraph or an empty heading block opens its own block.
 func TestHeadingTitleParagraphsContinueTheHeading(t *testing.T) {
-	heading := rec.Map{"id": "b4", "type": "section", "entity": int64(23),
-		"content": []any{rec.Map{"type": "text", "text": "Early-exercise boundary"}}}
-	line := rec.Map{"owner": int64(9), "role": "section", "entity": int64(23)}
+	heading := &Block{ID: "b4", Type: "section", Entity: int64(23),
+		Content: []*Span{{Type: "text", Text: "Early-exercise boundary", HasText: true}}}
+	line := &FlowCandidate{Owner: int64(9), Role: "section", Entity: int64(23)}
 	if !headingContinues(heading, line) {
 		t.Fatal("a title box's next paragraph continues its heading")
 	}
-	for _, owner := range []rec.Map{
-		{"owner": int64(9), "role": "section", "entity": int64(24)},
-		{"owner": int64(9), "role": "paragraph", "entity": int64(23)},
+	for _, owner := range []*FlowCandidate{
+		{Owner: int64(9), Role: "section", Entity: int64(24)},
+		{Owner: int64(9), Role: "paragraph", Entity: int64(23)},
 	} {
 		if headingContinues(heading, owner) {
-			t.Errorf("%v must open a block of its own", owner)
+			t.Errorf("%+v must open a block of its own", owner)
 		}
 	}
-	if headingContinues(rec.Map{"type": "section", "entity": int64(23), "content": []any{}}, line) ||
-		headingContinues(rec.Map{"type": "paragraph", "entity": int64(23), "content": []any{1}}, line) {
+	if headingContinues(&Block{Type: "section", Entity: int64(23)}, line) ||
+		headingContinues(&Block{Type: "paragraph", Entity: int64(23), Content: []*Span{{}}}, line) {
 		t.Error("only a heading block with text is continued")
 	}
 }
@@ -40,28 +39,27 @@ func TestHeadingLinesMeetAtALineBreak(t *testing.T) {
 		{"Appendix A", "Proof"},
 	} {
 		e := &Evidence{}
-		block := rec.Map{"content": []any{rec.Map{"type": "text", "text": lines[0]}, lineBreak()}}
-		e.appendText(block, rec.Map{"type": "text", "text": lines[1], "space": ""}, spanPaint{}, nil)
-		content := rec.FetchList(block, "content")
-		if len(content) != 3 {
-			t.Fatalf("the next line opens a span of its own, got %v", content)
+		block := &Block{Content: []*Span{{Type: "text", Text: lines[0], HasText: true}, lineBreak()}}
+		requireReadingSuccess(t, e.appendText(block, &FlowItem{Type: "text", Text: lines[1], HasText: true, Space: "", HasSpace: true}, spanPaint{}, nil))
+		if len(block.Content) != 3 {
+			t.Fatalf("the next line opens a span of its own, got %v", block.Content)
 		}
-		if brk := rec.AsMap(content[1]); brk["text"] != " " || brk["line_break"] != true {
-			t.Errorf("the break is one space marked line_break, got %v", brk)
+		if brk := block.Content[1]; brk.Text != " " || !brk.LineBreak {
+			t.Errorf("the break is one space marked line_break, got %+v", brk)
 		}
-		var text string
-		for _, span := range content {
-			text += rec.FetchString(rec.AsMap(span), "text")
+		var text strings.Builder
+		for _, span := range block.Content {
+			text.WriteString(span.Text)
 		}
-		if text != lines[0]+" "+lines[1] {
-			t.Errorf("the heading reads %q", text)
+		if got := text.String(); got != lines[0]+" "+lines[1] {
+			t.Errorf("the heading reads %q", got)
 		}
 	}
 	// A one-line heading's words join as before.
 	e := &Evidence{}
-	block := rec.Map{"content": []any{rec.Map{"type": "text", "text": "Intro"}}}
-	e.appendText(block, rec.Map{"type": "text", "text": "duction", "space": ""}, spanPaint{}, nil)
-	if content := rec.FetchList(block, "content"); len(content) != 1 || rec.AsMap(content[0])["text"] != "Introduction" {
-		t.Errorf("a one-line heading is one span, got %v", content)
+	block := &Block{Content: []*Span{{Type: "text", Text: "Intro", HasText: true}}}
+	requireReadingSuccess(t, e.appendText(block, &FlowItem{Type: "text", Text: "duction", HasText: true, Space: "", HasSpace: true}, spanPaint{}, nil))
+	if len(block.Content) != 1 || block.Content[0].Text != "Introduction" {
+		t.Errorf("a one-line heading is one span, got %v", block.Content)
 	}
 }

@@ -79,6 +79,8 @@ local picture_depth = 0
 -- The literals of a tcolorbox's frame and background (its TikZ picture sets them around the
 -- text it typeset beforehand) carry this attribute: they draw the box, not the text in it.
 local frame
+-- A beamer cover's two literals (enable): the material shipped between them is hidden, moved off the page.
+local HIDDEN_BEGIN, HIDDEN_END = 2, 3
 -- A PGF picture that paints nothing (no stroke, fill or object: a TikZ node holding only a frame
 -- title or a formula) only positions what it holds: its box carries this attribute, and the
 -- literals under it draw nothing. Painting marks every picture open at the time.
@@ -155,6 +157,15 @@ function M.link_colour(open)
   if link then tex.setattribute(link, link_depth > 0 and 1 or -0x7FFFFFFF) end
 end
 
+-- listings sets a listing met in inner horizontal mode (a table cell, a caption: \lstinline in \caption) as
+-- $\vcenter{...}$: the box is the listing's code, which the document keeps as text, so a list holding only that box
+-- has no ink (has_ink). listings' BoxUnsafe hook (relatex-oracle enable) marks everything the listing sets, as the
+-- external build's relatex.listing.box does for its own records (papers6/1383's \li{fcn} in a caption).
+local listing
+function M.listing_box()
+  if listing then tex.setattribute(listing, 1) end
+end
+
 -- A footnote marker is typeset as a formula (LaTeX's \@makefnmark sets its mark in math), but it
 -- is the note's mark: the document holds it as the mark of the note, not as a formula of its own.
 -- The lists TeX builds while the mark is set are no formulas.
@@ -173,13 +184,65 @@ local qed_frames, qed_depth, proof_ending = {}, 0, 0
 local PROOF_WORDS = {"proof", "beweis", "preuve", "dimostrazione", "demostracion", "demostraci\195\179n"}
 local QED_COMMANDS = {"IEEEQED", "IEEEQEDclosed", "IEEEQEDopen", "IEEEQEDhere", "squareforqed", "qedsymbol"}
 
+-- A mark command set in text (gOMS2e's \qedsymbol is \hbox{\QEDlogofont\char'004}, a glyph of msam10) builds no math list: the
+-- nodes it makes carry a number reserved when it opens, and a list of that number is recorded as a QED mark when it closes
+-- without a math list of its own, so the glyph it prints is the mark's and no formula's (the page's glyphs are read by these
+-- numbers).
+local qed_reserved, qed_math_seen = nil, false
+
+local function qed_text_list(number)
+  if out then
+    out:write(encode({n = number, style = "text", environment = token.get_macro("@currenvir"),
+      file = source_name(status.filename), line = tex.inputlineno, noads = {}, ink = true, qed_mark = true,
+      context = {mode = tex.nest.top.mode, enclosing = 0, trial = false}}), "\n")
+  end
+end
+
 function M.qed(open)
   if open then
     local counted = qed_depth == 0 and math.abs(tex.nest.top.mode) ~= 267 -- not in math (MATH_MODES)
     qed_frames[#qed_frames + 1] = counted
-    if counted then qed_depth = qed_depth + 1 end
+    if counted then
+      qed_depth = qed_depth + 1
+      qed_math_seen = false
+      count = count + 1
+      qed_reserved = count
+      if attribute then tex.setattribute(attribute, count) end
+    end
   elseif table.remove(qed_frames) then
     qed_depth = qed_depth - 1
+    if attribute then tex.setattribute(attribute, -0x7FFFFFFF) end
+    if qed_reserved and not qed_math_seen then qed_text_list(qed_reserved) end
+    qed_reserved = nil
+  end
+end
+
+-- The cite package's superscript mode prints a \cite's numbers in a formula of its own, \@citess's
+-- \mbox{$^{\hbox{8--12}}$} after \@citew: the document holds them as citation text, each number linked
+-- as hyperref links it (relatex-external-citations, own_calls), not as a formula. The lists TeX builds
+-- while \@citess prints a \cite set outside math are no formulas. \@citess also prints bibliography
+-- labels ([biblabel]), with no \@citew before: those stay formulas.
+local cite_pending, cite_frames, cite_depth = false, {}, 0
+
+local function in_math()
+  for level = tex.nest.ptr, 0, -1 do
+    if math.abs(tex.nest[level].mode) == 267 then return true end
+  end
+  return false
+end
+
+function M.cite_call()
+  cite_pending = true
+end
+
+function M.cite_print(open)
+  if open then
+    local counted = cite_pending and not in_math()
+    cite_pending = false
+    cite_frames[#cite_frames + 1] = counted
+    if counted then cite_depth = cite_depth + 1 end
+  elseif table.remove(cite_frames) then
+    cite_depth = cite_depth - 1
   end
 end
 
@@ -212,13 +275,24 @@ function M.qed_hooks()
         "\\AddToHook{cmd/" .. name .. "/after}{\\directlua{require(\"relatex-oracle\").qed(false)}}"
     end
   end
+  -- accsupp (axessibility wraps every equation in it) marks content with literals (`/Span <</ActualText ...>> BDC`, `EMC`)
+  -- that paint nothing: the literals its two drivers' macros make are frame literals, not drawing.
+  for _, name in ipairs({"ACCSUPP@bdc", "ACCSUPP@emc"}) do
+    local ok, meaning = pcall(token.get_meaning, name)
+    if token.is_defined(name) and ok and type(meaning) == "string" and meaning:find("->", 1, true) then
+      hooks[#hooks + 1] = "\\AddToHook{cmd/" .. name .. "/before}{\\directlua{tex.setattribute(" ..
+        "luatexbase.attributes[\"relatex_oracle_frame\"],1)}}" ..
+        "\\AddToHook{cmd/" .. name .. "/after}{\\directlua{tex.setattribute(" ..
+        "luatexbase.attributes[\"relatex_oracle_frame\"],-0x7FFFFFFF)}}"
+    end
+  end
   table.sort(hooks)
   tex.sprint(luatexbase.registernumber("catcodetable@atletter"), table.concat(hooks))
 end
 
 -- Whether a list is a QED mark: built inside a mark command, or the one-symbol formula of a proof's end code.
 local function qed_mark(head, style)
-  if qed_depth > 0 then return true end
+  if qed_depth > 0 then qed_math_seen = true; return true end
   if proof_ending == 0 or style == "display" or style == "crampeddisplay" or not head or head.next then return false end
   if head.id ~= node.id("noad") or head.sub or head.sup then return false end
   return head.nucleus ~= nil and head.nucleus.id == node.id("math_char")
@@ -335,6 +409,7 @@ for key, name in pairs(node.subtypes("rule")) do if name == "image" or name == "
 local function has_ink(list, depth)
   for item in node.traverse(list) do
     local id = item.id
+    if listing and node.has_attribute(item, listing) == 1 then goto next_item end
     if id == node.id("glyph") then return true end
     if id == node.id("rule") and not GRAPHIC[item.subtype] and item.width ~= 0 and item.height + item.depth > 0 then
       return true
@@ -342,6 +417,7 @@ local function has_ink(list, depth)
     if (id == node.id("hlist") or id == node.id("vlist")) and depth < DEPTH and has_ink(item.list, depth + 1) then
       return true
     end
+    ::next_item::
   end
   return false
 end
@@ -443,6 +519,7 @@ function M.enable(path)
   unpainted = luatexbase.new_attribute("relatex_oracle_unpainted")
   link = luatexbase.new_attribute("relatex_oracle_link")
   ink = luatexbase.new_attribute("relatex_oracle_ink")
+  listing = luatexbase.new_attribute("relatex_oracle_listing")
   tex.sprint(luatexbase.registernumber('catcodetable@atletter'),
     '\\AddToHook{cmd/diagbox@pict/before}{\\directlua{require("relatex-oracle").diagbox(true)}}' ..
     '\\AddToHook{cmd/diagbox@pict/after}{\\directlua{require("relatex-oracle").diagbox(false)}}' ..
@@ -450,7 +527,9 @@ function M.enable(path)
     '\\AddToHook{cmd/endpgfpicture/after}{\\directlua{require("relatex-oracle").pgf_end()}}' ..
     '\\@for\\ltd@oracle@use:=stroke,fill,fillstroke,useobject\\do{' ..
     '\\AddToHook{cmd/pgfsys@\\ltd@oracle@use/before}{\\directlua{require("relatex-oracle").pgf_paint()}}}}' ..
-    '\\@ifpackageloaded{pgf}{\\ltd@oracle@pgf}{\\AddToHook{package/pgf/after}{\\ltd@oracle@pgf}}')
+    '\\@ifpackageloaded{pgf}{\\ltd@oracle@pgf}{\\AddToHook{package/pgf/after}{\\ltd@oracle@pgf}}' ..
+    '\\def\\ltd@oracle@listings{\\lst@AddToHook{BoxUnsafe}{\\directlua{require("relatex-oracle").listing_box()}}}' ..
+    '\\@ifpackageloaded{listings}{\\ltd@oracle@listings}{\\AddToHook{package/listings/after}{\\ltd@oracle@listings}}')
   tex.sprint(luatexbase.registernumber('catcodetable@atletter'), '\\AddToHook{begindocument/before}{\\everymath\\expandafter{\\the\\everymath\\directlua{require("relatex-oracle").open("text")}}' ..
     '\\everydisplay\\expandafter{\\the\\everydisplay\\directlua{require("relatex-oracle").open("display")}}' ..
     '\\AddToHook{cmd/@outputpage/before}{\\directlua{require("relatex-oracle").output_page(true)}}' ..
@@ -506,6 +585,14 @@ function M.enable(path)
     '\\long\\def\\Footnotetextcopyrightpermission##1##2{\\directlua{require("relatex-oracle").permission(true)}' ..
     '\\ltd@oracle@permission@text{##1}{##2}\\directlua{require("relatex-oracle").permission(false)}}\\fi}' ..
     '\\AddToHook{begindocument/end}{\\ltd@oracle@permission}')
+  -- The cite package's superscript \cite (M.cite_print): \@citew notes the call and \@citess prints it.
+  -- \@citew peeks at the token after it, so it only gets a hook before it; \@citess is wrapped whole.
+  tex.sprint(luatexbase.registernumber('catcodetable@atletter'),
+    '\\AddToHook{begindocument/end}{\\ifcsname @citew\\endcsname' ..
+    '\\AddToHook{cmd/@citew/before}{\\directlua{require("relatex-oracle").cite_call()}}' ..
+    '\\let\\ltd@oracle@citess\\@citess' ..
+    '\\def\\@citess#1{\\directlua{require("relatex-oracle").cite_print(true)}\\ltd@oracle@citess{#1}' ..
+    '\\directlua{require("relatex-oracle").cite_print(false)}}\\fi}')
   -- xy is often read with \input xy, not as a package; command hooks apply at \begin{document}.
   -- Only xy-pic's own \xy (its \xyoption is defined) opens a picture, not a paper's macro of that name.
   tex.sprint(luatexbase.registernumber('catcodetable@atletter'), '\\AddToHook{cmd/xy/before}{\\ifdefined\\xyoption\\directlua{require("relatex-oracle").picture(true)}\\fi}' ..
@@ -522,11 +609,20 @@ function M.enable(path)
   -- Beamer's spacing cover (\pause, \uncover, \only, overlay environments) moves the origin
   -- away and back with two pdf_literal whatsits; mark them as frame literals so the frame's
   -- text is not treated as a drawn picture.
+  -- Its invisible cover (\beamer@startcovered, \beamer@begininvisible: \onslide, \uncover and \visible material the
+  -- handout does not show) moves the hidden material away and back with the same two literals, one before it and one
+  -- after: they position and draw nothing, so the rest of the frame is no picture either (slides/0027: an \onslide<2>
+  -- line made every formula of its frame drawn). Every beamer cover sets them through \pgfsys@begininvisible and
+  -- \pgfsys@endinvisible, which nothing else in a beamer document uses. What lies between them is hidden, not printed:
+  -- the first literal is marked 2, the second 3, and scan() takes what ships between them as drawn (HIDDEN_BEGIN).
+  local function frame_mark(value)
+    return '\\begingroup\\directlua{tex.setattribute(luatexbase.attributes["relatex_oracle_frame"],' .. value .. ')}'
+  end
   tex.sprint(luatexbase.registernumber('catcodetable@atletter'),
     '\\AddToHook{begindocument/before}{\\ifdefined\\beamer@@spacingcover' ..
-    '\\def\\beamer@@spacingcover{\\beamer@smuggle{\\begingroup' ..
-    '\\directlua{tex.setattribute(luatexbase.attributes["relatex_oracle_frame"],1)}' ..
-    '\\pgfsys@begininvisible\\pgfsys@endinvisible\\endgroup}}\\fi}')
+    '\\let\\ltd@oracle@begininvisible\\pgfsys@begininvisible\\let\\ltd@oracle@endinvisible\\pgfsys@endinvisible' ..
+    '\\def\\pgfsys@begininvisible{' .. frame_mark(HIDDEN_BEGIN) .. '\\ltd@oracle@begininvisible\\endgroup}' ..
+    '\\def\\pgfsys@endinvisible{' .. frame_mark(HIDDEN_END) .. '\\ltd@oracle@endinvisible\\endgroup}\\fi}')
   -- A hyperlink literal is link styling, not ink (ocgx2's ocgcolorlinks). A literal inside a
   -- picture is that picture's ink even when a hyperlink encloses it.
   local function link_styling(item)
@@ -583,6 +679,7 @@ function M.enable(path)
       intertext = intertext_math or nil,
       tag = (in_tag and suppressed_tag == 0) or nil,
       furniture = (in_page or in_permission or token.is_defined("Url@String")) or nil,
+      citation = cite_depth > 0 or nil,
       in_picture = latex_picture_depth > 0 or nil,
       picture = style == "display" and draws_picture(head, false, 0) or nil}
     return true
@@ -632,9 +729,15 @@ function M.enable(path)
     if #numbers > 1 then table.sort(numbers); rows[#rows + 1] = numbers end
   end
 
+  -- How many beamer covers are open where the scan is (ship order): what ships under one is hidden.
+  local hidden = 0
   local function scan(list, inside, quiet)
     for item in node.traverse(list) do
       local id = item.id
+      if id == node.id("whatsit") and frame then
+        local mark = node.has_attribute(item, frame)
+        if mark == HIDDEN_BEGIN then hidden = hidden + 1 elseif mark == HIDDEN_END and hidden > 0 then hidden = hidden - 1 end
+      end
       local number = node.has_attribute(item, attribute)
       if id == node.id("glyph") then
         if (number or 0) == run_number then
@@ -649,7 +752,7 @@ function M.enable(path)
       if number and picture and node.has_attribute(item, picture) then drawn[number] = true end
       if number and (id == node.id("glyph") or id == node.id("rule")) then
         shipped[number] = true
-        if inside then drawn[number] = true end
+        if inside or hidden > 0 then drawn[number] = true end
         if id == node.id("glyph") then
           texts[number] = (texts[number] or "") .. (glyphs.character(item, 0) or "\u{FFFD}")
         end
@@ -660,7 +763,7 @@ function M.enable(path)
       -- Inside a picture (a \vdots in a TikZ matrix node) such a formula is drawn like its glyphs.
       if number and (id == node.id("hlist") or id == node.id("vlist")) then
         shipped[number] = true
-        if inside then drawn[number] = true end
+        if inside or hidden > 0 then drawn[number] = true end
       end
       if id == node.id("hlist") then note_row(item) end
       if id == node.id("hlist") or id == node.id("vlist") then
@@ -676,7 +779,7 @@ function M.enable(path)
     end
   end
   luatexbase.add_to_callback("pre_shipout_filter", function(box)
-    sequence, run_number, run_count = {}, nil, 0
+    sequence, run_number, run_count, hidden = {}, nil, 0, 0
     scan(box, false)
     if run_number then sequence[#sequence + 1] = run_number; sequence[#sequence + 1] = run_count end
     per_page[#per_page + 1] = sequence

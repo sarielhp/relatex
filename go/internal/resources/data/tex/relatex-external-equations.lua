@@ -11,6 +11,7 @@ local arrays = require('relatex-external-arrays')
 local decoder = require('relatex-glyphs')
 local hlist, vlist, glyph = node.id('hlist'), node.id('vlist'), node.id('glyph')
 local disc = node.id('disc')
+local glue_id, penalty_id = node.id('glue'), node.id('penalty')
 local alignment, cell
 for key, name in pairs(node.subtypes(hlist)) do
   if name == 'alignment' then alignment = key end
@@ -184,7 +185,8 @@ local function row_tree(row, context)
       children[#children + 1], adopted[id] = id, true
     end
   end
-  if #children == 0 then return end
+  -- A row with no formula is read only when it prints a number (an empty row numbered, papers6/1525): its cells are empty.
+  if #children == 0 and table.concat(tag):match('^%s*$') then return end
   local label = {[0] = 'mtd', intent = ':equation-label', {[0] = 'mtext', table.concat(tag)}}
   if not short then label = label_cell(cells[#cells].head, table.concat(tag)) end
   if not label then return end
@@ -270,11 +272,12 @@ end
 local function finish_multline(context)
   local lines, heads = context.lines, {}
   context.lines = nil
+  local first_row = context.rows - #lines + 1
   -- A multline broken across pages is one formula (papers4/0961): its later lines are rows of the
   -- formula begun on the first page, whose ink they hold.
   if context.formula or context.unsupported then
     for _, line in ipairs(lines) do heads[#heads + 1] = line and line.head or nil end
-    if context.formula then ltd_external_math.continue_row(context.formula, heads, context.entity) end
+    if context.formula then ltd_external_math.continue_row(context.formula, heads, context.entity, first_row) end
     return
   end
   local whole = {table.unpack(lines)}
@@ -289,14 +292,16 @@ local function finish_multline(context)
   local tree, children, tag
   if heads then tree, children, tag = multline_tree(whole) end
   if not tree then
-    core.external_equation_diagnostic({code = 'unsupported_external_alignment', environment = context.environment,
+    core.external_equation_unsupported({environment = context.environment,
       entity = context.entity, row = context.rows})
     context.unsupported = #ahead > 0 or nil
     return
   end
-  local formula = ltd_external_math.native_row(tree, children, heads, context.entity)
+  local tags = {}
+  for index, line in ipairs(lines) do tags[index] = line and line.tag or nil end
+  local formula = ltd_external_math.native_row(tree, children, heads, context.entity, first_row, tags)
   if #ahead > 0 then context.formula = formula end
-  core.external_equation_diagnostic({code = 'external_alignment_row', environment = family_of(context),
+  core.external_equation_row({environment = family_of(context),
     entity = context.entity, row = context.rows + #ahead, formula = formula})
   -- One number labels the whole display, whichever line the \label stood on.
   local row = next(context.labels)
@@ -309,8 +314,19 @@ local function finish_multline(context)
 end
 function M.shipout(head)
   local multlines = {}
+  -- The display of the alignment row before this one in the list, while only glue and penalties come between.
+  local last
   for n in node.traverse(head) do
-    local context = n.id == hlist and n.subtype == alignment and row_context(n)
+    local row = n.id == hlist and n.subtype == alignment
+    local context, empty = row and row_context(n), false
+    -- An empty row (amsmath's "\\ \\") has no formula to name its display: it is a row of the display whose row
+    -- precedes it, and amsmath's \row@ (the label's row) counts it (papers6/1525: the label went to the next row).
+    if row and not context and last and family_of(last) ~= 'multline' then
+      local ids = {}
+      identities(n.head, ids)
+      if next(ids) == nil then context, empty = last, true end
+    end
+    if row then last = context or nil elseif n.id ~= glue_id and n.id ~= penalty_id then last = nil end
     local tree, children, tag, collected
     if context and family_of(context) == "multline" then
       collect_multline(multlines, n, context)
@@ -322,8 +338,8 @@ function M.shipout(head)
       context.rows = context.rows + 1
     end
     if tree then
-      local formula = ltd_external_math.native_row(tree, children, n.head, context.entity)
-      core.external_equation_diagnostic({code = 'external_alignment_row', environment = aligned(context.environment),
+      local formula = ltd_external_math.native_row(tree, children, n.head, context.entity, context.rows, {tag})
+      core.external_equation_row({environment = aligned(context.environment),
         entity = context.entity, row = context.rows, formula = formula})
       local label = context.labels[context.rows]
       local printed = tag and tag:match('^%s*%((.-)%)%s*$')
@@ -333,8 +349,8 @@ function M.shipout(head)
         core.external_equation_label(label)
         context.labels[context.rows] = nil
       end
-    elseif context then
-      core.external_equation_diagnostic({code = 'unsupported_external_alignment', environment = context.environment,
+    elseif context and not empty then
+      core.external_equation_unsupported({environment = context.environment,
         entity = context.entity, row = context.rows})
     elseif not collected and (n.id == hlist or n.id == vlist) then M.shipout(n.head) end
   end

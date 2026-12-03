@@ -3,23 +3,21 @@ package html
 import (
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
-func blockDocument(semantics rec.Map) *Paper {
-	nodes := rec.Map{
-		"b": rec.Map{"id": "b", "type": "theorem", "children": []any{"t", "p"}, "semantics": semantics},
-		"t": rec.Map{"id": "t", "type": "paragraph", "children": []any{}, "content": []any{rec.Map{"type": "text", "text": "Title"}}},
-		"p": rec.Map{"id": "p", "type": "paragraph", "children": []any{}, "content": []any{rec.Map{"type": "text", "text": "Body"}}},
+func blockDocument(semantics map[string]any) *Paper {
+	nodes := map[string]any{
+		"b": map[string]any{"id": "b", "type": "theorem", "children": []any{"t", "p"}, "semantics": semantics},
+		"t": map[string]any{"id": "t", "type": "paragraph", "children": []any{}, "content": []any{map[string]any{"type": "text", "text": "Title"}}},
+		"p": map[string]any{"id": "p", "type": "paragraph", "children": []any{}, "content": []any{map[string]any{"type": "text", "text": "Body"}}},
 	}
-	return &Paper{document: rec.Map{"nodes": nodes}, nodes: nodes}
+	return testPaper(nil, nodes)
 }
 
 // A beamer block is a theorem box named by its title paragraph; its family names its border
 // (decision 083, amendment 1).
 func TestBlockIsAGroupNamedByItsTitle(t *testing.T) {
-	paper := blockDocument(rec.Map{"kind": "theorem", "beamer_block": "alerted"})
+	paper := blockDocument(map[string]any{"kind": "theorem", "beamer_block": "alerted"})
 	html := paper.RenderNode("b")
 	for _, want := range []string{`data-structure="theorem"`, `class="theorem block block-alerted"`, `role="group" aria-labelledby="t"`, `>Title<`, `>Body<`} {
 		if !strings.Contains(html, want) {
@@ -34,11 +32,11 @@ func TestBlockIsAGroupNamedByItsTitle(t *testing.T) {
 // An untitled block has no title to name it, its family does; an unknown family reads as a plain block; a
 // theorem is no block, and a page without blocks keeps its stylesheet.
 func TestUntitledUnknownAndOrdinaryTheorems(t *testing.T) {
-	untitled := blockDocument(rec.Map{"kind": "theorem", "beamer_block": "custom", "untitled": true}).RenderNode("b")
+	untitled := blockDocument(map[string]any{"kind": "theorem", "beamer_block": "custom", "untitled": true}).RenderNode("b")
 	if strings.Contains(untitled, "aria-labelledby") || !strings.Contains(untitled, `class="theorem block" role="group" aria-label="Block"`) {
 		t.Errorf("untitled block = %s", untitled)
 	}
-	theorem := blockDocument(rec.Map{"kind": "theorem", "environment": "theorem"})
+	theorem := blockDocument(map[string]any{"kind": "theorem", "environment": "theorem"})
 	if html := theorem.RenderNode("b"); !strings.HasPrefix(html, `<div id="b" data-structure="theorem" class="theorem">`) {
 		t.Errorf("theorem = %s", html)
 	}

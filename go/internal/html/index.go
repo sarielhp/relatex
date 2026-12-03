@@ -6,7 +6,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/bookindex"
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // The linked index (decision 084): an index anchor is an empty span at the start of the first
@@ -16,69 +16,71 @@ import (
 
 // indexPlan is the document's index anchors and page-number links by span.
 type indexPlan struct {
-	anchors map[uintptr][]rec.Map
-	links   map[uintptr][]rec.Map
+	anchors map[*paperdoc.Span][]map[string]any
+	links   map[*paperdoc.Span][]map[string]any
 }
 
-func newIndexPlan(document rec.Map) *indexPlan {
-	plan := &indexPlan{anchors: map[uintptr][]rec.Map{}, links: map[uintptr][]rec.Map{}}
-	if _, present := document["index"]; !present {
+func newIndexPlan(doc *paperdoc.Document, raw map[string]any) *indexPlan {
+	plan := &indexPlan{anchors: map[*paperdoc.Span][]map[string]any{}, links: map[*paperdoc.Span][]map[string]any{}}
+	if doc == nil || doc.Index == nil {
 		return plan
 	}
-	nodes := rec.FetchMap(document, "nodes")
-	bySpan := func(target map[uintptr][]rec.Map, rows map[string][]rec.Map) {
+	bySpan := func(target map[*paperdoc.Span][]map[string]any, rows map[string][]map[string]any) {
 		for block, items := range rows {
-			content := rec.FetchList(rec.Node(nodes, block), "content")
+			node := doc.Nodes[block]
+			if node == nil {
+				failLookup(rubyInspect(block))
+			}
 			for _, item := range items {
-				span := rec.AsMap(content[rec.FetchInt(item, "span")])
-				target[rec.Identity(span)] = append(target[rec.Identity(span)], item)
+				span := node.Content[fetchInt(item, "span")]
+				target[span] = append(target[span], item)
 			}
 		}
 	}
-	bySpan(plan.anchors, bookindex.Anchors(document))
-	bySpan(plan.links, bookindex.Links(document))
+	bySpan(plan.anchors, bookindex.Anchors(raw))
+	bySpan(plan.links, bookindex.Links(raw))
 	return plan
 }
 
 func (p *Paper) index() *indexPlan {
 	if p.indexes == nil {
-		p.indexes = newIndexPlan(p.document)
+		p.indexes = newIndexPlan(p.doc, p.rawDoc())
 	}
 	return p.indexes
 }
 
 // withIndexAnchors opens a rendered span with the empty anchors it holds, after its opening tag
 // (whose attribute values are escaped, so its first ">" ends it).
-func (p *Paper) withIndexAnchors(html string, span rec.Map) string {
-	anchors := p.index().anchors[rec.Identity(span)]
+func (p *Paper) withIndexAnchors(html string, span *paperdoc.Span) string {
+	anchors := p.index().anchors[span]
 	if len(anchors) == 0 {
 		return html
 	}
 	var builder strings.Builder
 	for _, anchor := range anchors {
-		builder.WriteString("<span id=\"" + htmlkit.Escape(rec.FetchString(anchor, "id")) + "\" data-index-anchor=\"" +
-			htmlkit.Escape(rec.FetchString(anchor, "page")) + "\"></span>")
+		builder.WriteString("<span id=\"" + htmlkit.Escape(fetchString(anchor, "id")) + "\" data-index-anchor=\"" +
+			htmlkit.Escape(fetchString(anchor, "page")) + "\"></span>")
 	}
 	end := strings.IndexByte(html, '>') + 1
 	return html[:end] + builder.String() + html[end:]
 }
 
 // indexLinkSpan is a text span with its page numbers linked, nil when it has none.
-func (p *Paper) indexLinkSpan(span rec.Map) (string, bool) {
-	links := p.index().links[rec.Identity(span)]
-	if len(links) == 0 || span["type"] != "text" {
+func (p *Paper) indexLinkSpan(span *paperdoc.Span) (string, bool) {
+	links := p.index().links[span]
+	if len(links) == 0 || span.Type != "text" {
 		return "", false
 	}
-	sorted := append([]rec.Map(nil), links...)
-	sort.SliceStable(sorted, func(a, b int) bool { return rec.FetchInt(sorted[a], "start") < rec.FetchInt(sorted[b], "start") })
-	text := []rune(rec.FetchString(span, "text"))
+	sorted := append([]map[string]any(nil), links...)
+	sort.SliceStable(sorted, func(a, b int) bool { return fetchInt(sorted[a], "start") < fetchInt(sorted[b], "start") })
+	text := []rune(mustString(span.Text, "text"))
 	cursor := 0
 	var builder strings.Builder
 	for _, link := range sorted {
-		start := int(rec.FetchInt(link, "start"))
-		printed := rec.FetchString(link, "text")
+		start := int(fetchInt(link, "start"))
+		printed := fetchString(link, "text")
 		builder.WriteString(htmlkit.Escape(string(text[cursor:start])))
-		builder.WriteString("<a data-kind=\"index-page\" href=\"#" + htmlkit.Escape(rec.FetchString(link, "anchor")) + "\">" + htmlkit.Escape(printed) + "</a>")
+		builder.WriteString("<a data-kind=\"index-page\" href=\"#" + htmlkit.Escape(fetchString(link, "anchor")) + "\">" + htmlkit.Escape(printed) + "</a>")
 		cursor = start + len([]rune(printed))
 	}
 	return "<span data-kind=\"text\">" + builder.String() + htmlkit.Escape(string(text[cursor:])) + "</span>", true

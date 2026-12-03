@@ -3,8 +3,6 @@ package bundle
 import (
 	"os"
 	"path/filepath"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // LayoutWriter stores a layout's pages as part files while they are bound, one page at a time, as
@@ -18,12 +16,12 @@ type LayoutWriter struct {
 	pending   []any
 	total     int
 	first     int // 1-based number of the first pending page
-	parts     []any
+	parts     []partReceipt
 }
 
 // PreparedPage is a page in its stored (compact) form with the size it counts for in a part.
 type PreparedPage struct {
-	page any
+	page object
 	size int
 }
 
@@ -41,17 +39,17 @@ func NewLayoutWriter(directory string, count int, chapters []int64) *LayoutWrite
 }
 
 // Prepare compacts a page and measures it; it may run for several pages at once.
-func (w *LayoutWriter) Prepare(page rec.Map) any {
-	compacted, failure := mapPage(page, compactGlyph)
-	if failure != nil {
-		panic(failure)
-	}
+func (w *LayoutWriter) Prepare(page map[string]any) any {
+	compacted := codePageGlyphs(pageFromRecord(cloneObject(page)), compactGlyph)
 	return PreparedPage{page: compacted, size: len(marshal(compacted))}
 }
 
 // Add takes the prepared pages in page order.
 func (w *LayoutWriter) Add(prepared any) {
-	item := prepared.(PreparedPage)
+	item, isPage := prepared.(PreparedPage)
+	if !isPage {
+		fail("expected a prepared page, got %T", prepared)
+	}
 	if len(w.pending) > 0 && (w.starts[w.next] || w.total+item.size > partBudget) {
 		w.flush()
 	}
@@ -71,42 +69,46 @@ func (w *LayoutWriter) flush() {
 
 // Finish writes the last part and returns the reference to the stored layout: layout (its data
 // without pages) with its page count and parts. The directory is not in it; AttachLayout adds it.
-func (w *LayoutWriter) Finish(layout rec.Map) rec.Map {
+func (w *LayoutWriter) Finish(layout map[string]any) map[string]any {
 	w.flush()
 	if w.next != w.count {
-		rec.Fail("Layout pages stored %d of %d", w.next, w.count)
+		fail("Layout pages stored %d of %d", w.next, w.count)
 	}
-	reference := without(layout, "pages")
-	reference["storage"], reference["page_count"], reference["parts"] = storedVersion, int64(w.count), w.parts
-	return reference
+	return cloneObject(layoutFromRecord(layout).withParts(w.count, w.parts).record())
 }
 
 // AttachLayout checks the reference to a stored layout as a bundle read finds it and records the
 // directory (holding layout/pages-*.json.gz) its parts are read from.
-func AttachLayout(layout rec.Map, directory string) rec.Map {
-	attached, _ := attachLayout(layout, directory).(rec.Map)
-	return attached
+func AttachLayout(layout map[string]any, directory string) map[string]any {
+	return cloneObject(attachLayout(layoutFromRecord(layout), directory).record())
 }
 
 // WithoutDirectory is a stored layout's reference as a bundle keeps it, without the directory its
 // parts are read from here; a layout held whole is returned as it is.
-func WithoutDirectory(layout rec.Map) rec.Map {
-	if !Stored(layout) {
-		return layout
+func WithoutDirectory(layout map[string]any) map[string]any {
+	record := layoutFromRecord(layout)
+	if record.parts.present {
+		record.directory.clear()
 	}
-	return without(layout, directoryKey)
+	return cloneObject(record.record())
 }
 
 // WholeLayout is a layout with its pages in it: a stored layout's parts read and joined (the memory
 // the parts exist to spare, for the few readers that need every page at once); any other is returned
 // as it is.
-func WholeLayout(layout rec.Map) rec.Map {
-	if layout == nil || !Stored(layout) {
-		return layout
+func WholeLayout(layout map[string]any) map[string]any {
+	record := layoutFromRecord(layout)
+	if !record.parts.present {
+		return cloneObject(layout)
 	}
-	pages := make([]any, 0, LayoutPageCount(layout))
-	EachLayoutPages(layout, func(_ int, part []any) { pages = append(pages, part...) })
-	whole := without(layout, directoryKey, "parts", "storage", "page_count")
-	whole["pages"] = pages
-	return whole
+	pages := make([]any, 0, record.count())
+	record.eachPages(func(_ int, part []any) { pages = append(pages, part...) })
+	record.directory.clear()
+	record.parts.clear()
+	record.storage.clear()
+	record.pageCount.clear()
+	whole := cloneObject(record.record())
+	record = layoutFromRecord(whole)
+	record.pages.set(pages)
+	return record.record()
 }

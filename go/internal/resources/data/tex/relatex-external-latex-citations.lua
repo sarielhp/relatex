@@ -17,26 +17,32 @@ end
 
 -- Read the label argument that follows unexpanded and tell TeX whether it may be expanded: a
 -- control sequence undefined here (a style that defines it only inside \cite) would stop the run.
--- An author-year label (one that names \citeauthoryear or \citename) is typeset instead.
+-- An author-year label (one that names \citeauthoryear or \citename) is typeset instead, and so is a label
+-- with a robust command (\emph, \textit: the kernel text font commands, whose `csname ` twin holds the body):
+-- expanding that body inside \luaescapestring leaves its \ifmmode open (arXiv 1904.07441: "Incomplete \iffalse").
 local author_year = {citeauthoryear = true, citename = true}
 function M.label_readable()
   local readable, typeset = 'true', 'false'
   for _, t in ipairs(token.scan_toks()) do
     if t.cmdname == 'undefined_cs' then readable = 'false' end
-    if t.csname and author_year[t.csname] then typeset = 'true' end
+    if t.csname and (author_year[t.csname] or token.create(t.csname .. ' ').cmdname ~= 'undefined_cs') then typeset = 'true' end
   end
   tex.sprint(luatexbase.registernumber('catcodetable@atletter'),
     '\\ltd@label@readable' .. readable .. '\\ltd@label@typeset' .. typeset)
 end
 
 local function glyph_text(head, out)
+  local decoder = require('relatex-glyphs')
   for n in node.traverse(head) do
     if n.id == node.id('glyph') then
-      if n.components then glyph_text(n.components, out) else out[#out + 1] = utf8.char(n.char) end
+      if n.components then glyph_text(n.components, out) else out[#out + 1] = decoder.character(n) or utf8.char(n.char) end
     elseif n.id == node.id('glue') then
       out[#out + 1] = ' '
     elseif n.id == node.id('hlist') or n.id == node.id('vlist') then
       glyph_text(n.head, out)
+    elseif n.id == node.id('disc') and n.replace then
+      -- A ligature over a hyphenation point ("ffi" in "Raffin") is set in the discretionary's replacement.
+      glyph_text(n.replace, out)
     end
   end
 end
@@ -49,9 +55,41 @@ function M.box_text(register)
   return text
 end
 
+local active_link = false
 function M.native_link_begin(key)
-  if not labels[key] then return M.unidentified_link(key, 'no executed bibliography label') end
-  M.link_begin(key, labels[key])
+  local seen = M.printed(labels[key] or '')
+  if not labels[key] then active_link = true; return M.unidentified_link(key, 'no executed bibliography label') end
+  if seen and seen.tex == '' then seen.tex = labels[key] end
+  active_link = true
+  M.link_begin(key, labels[key], seen)
+end
+
+-- Classes such as named.bst/llncs replace \@citex and expand b@KEY directly, bypassing \@cite@ofmt.
+-- Hyperref's own start/end pair is the observable boundary in that case. A formatter that is still
+-- observed at \@cite@ofmt owns the same pair already, so the generic hook leaves its end to that wrapper.
+local hyper_links = {}
+function M.native_hyperlink_begin(kind, target)
+  local owned = false
+  if kind == 'cite' and not active_link then
+    local key = target:match('^cite%.(.+)$')
+    if key then
+      M.native_link_begin(key)
+      owned = true
+    end
+  end
+  hyper_links[#hyper_links + 1] = owned
+end
+
+function M.native_hyperlink_end()
+  if table.remove(hyper_links) then
+    active_link = false
+    M.link_end()
+  end
+end
+
+function M.native_link_end()
+  active_link = false
+  M.link_end()
 end
 
 -- The cite package names a number by its label macro b@KEY (plus hyperref's extra suffix, empty
@@ -80,8 +118,10 @@ function M.native_recorded_anchor()
 end
 
 function M.native_anchor(number)
+  local seen = M.printed(number)
+  if seen and seen.tex == '' then seen.tex = number end
   -- The bibliography measures its widest label before the first actual item.
-  if entry_key then M.anchor(entry_key, number) end
+  if entry_key then M.anchor(entry_key, number, seen) end
 end
 
 return M

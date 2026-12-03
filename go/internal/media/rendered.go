@@ -3,8 +3,6 @@ package media
 import (
 	"fmt"
 	"slices"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 var resolvedFeatures = []string{"tikz", "xy", "picture", "pgf-clip"}
@@ -14,33 +12,47 @@ type pictureKey struct {
 	page    any
 }
 
+// PositionRecord is one typed graphic_position collector record.
+type PositionRecord struct {
+	Context  any
+	Page     any
+	Box      string
+	XSP      int64
+	YSP      int64
+	WidthSP  int64
+	HeightSP int64
+	DepthSP  int64
+}
+
+// RenderedSpan is the typed span produced for a rendered picture.
+type RenderedSpan struct {
+	ID       string
+	Graphic  any
+	Page     any
+	RegionSP [4]int64
+	DepthSP  any
+}
+
 // Rendered is RenderedGraphicEvidence: a graphic without an inspectable source (a TikZ
-// picture) is read as the region of the reference PDF that TeX shipped for it. Shipout
-// records each of its boxes' positions; the union per page is the region later cropped.
+// picture) is read as the region of the reference PDF that TeX shipped for it.
 type Rendered struct {
 	boxes    map[pictureKey][]int64
 	rendered map[any]any
 	count    int
 }
 
-// NewRendered is RenderedGraphicEvidence.new(records).
-func NewRendered(records []rec.Map) *Rendered {
+// NewRenderedTyped constructs Rendered from typed PositionRecords.
+func NewRenderedTyped(positions []PositionRecord) *Rendered {
 	r := &Rendered{boxes: map[pictureKey][]int64{}, rendered: map[any]any{}}
-	for _, record := range records {
-		if record["kind"] != "diagnostic" || record["code"] != "graphic_position" {
-			continue
-		}
-		name := pictureKey{rec.Fetch(record, "context"), rec.Fetch(record, "page")}
-		r.boxes[name] = union(r.boxes[name], positionBox(record))
+	for _, pos := range positions {
+		name := pictureKey{pos.Context, pos.Page}
+		r.boxes[name] = union(r.boxes[name], positionBoxTyped(pos))
 	}
 	return r
 }
 
-// Span is the span for the first retained box of a picture; inside reports that the
-// picture is already rendered (its further boxes are inside), and nil, false that no
-// region was shipped for it on the page.
-func (r *Rendered) Span(item rec.Map, page any) (span rec.Map, inside bool) {
-	context := rec.Fetch(item, "graphic")
+// SpanTyped returns the typed RenderedSpan for the first retained box of a picture.
+func (r *Rendered) SpanTyped(context, page, depth any) (span *RenderedSpan, inside bool) {
 	if _, ok := r.rendered[context]; ok {
 		return nil, true
 	}
@@ -50,29 +62,39 @@ func (r *Rendered) Span(item rec.Map, page any) (span rec.Map, inside bool) {
 	}
 	r.rendered[context] = page
 	r.count++
-	return rec.Map{"type": "rendered_graphic", "id": fmt.Sprintf("r%d", r.count), "graphic": context, "page": page,
-		"region_sp": []any{region[0], region[1], region[2], region[3]}, "depth_sp": rec.Fetch(item, "depth")}, false
+	return &RenderedSpan{
+		ID:       fmt.Sprintf("r%d", r.count),
+		Graphic:  context,
+		Page:     page,
+		RegionSP: [4]int64{region[0], region[1], region[2], region[3]},
+		DepthSP:  depth,
+	}, false
 }
 
-// Resolved reports whether the source limitation is resolved by the picture's own
-// rendering being in the reading.
-func (r *Rendered) Resolved(diagnostic rec.Map) bool {
-	if rec.Fetch(diagnostic, "code") != "unsupported_graphic_source" || !slices.Contains(resolvedFeatures, asString(diagnostic["feature"])) {
+// PendingTyped reports whether SpanTyped would render the picture with graphic context on page.
+func (r *Rendered) PendingTyped(context, page any) bool {
+	if _, ok := r.rendered[context]; ok {
 		return false
 	}
-	_, ok := r.rendered[diagnostic["context"]]
+	_, ok := r.boxes[pictureKey{context, page}]
 	return ok
 }
 
-// positionBox is [left, bottom, right, top] in sp from the page's lower left corner.
-func positionBox(record rec.Map) []int64 {
-	x, y := rec.FetchInt(record, "x_sp"), rec.FetchInt(record, "y_sp")
-	width, height, depth := rec.FetchInt(record, "width_sp"), rec.FetchInt(record, "height_sp"), rec.FetchInt(record, "depth_sp")
-	top := y
-	if rec.Fetch(record, "box") == "hlist" {
-		top = y + height
+// ResolvedTyped reports whether an unsupported_graphic_source diagnostic is resolved by a rendered picture.
+func (r *Rendered) ResolvedTyped(code, feature string, context any) bool {
+	if code != "unsupported_graphic_source" || !slices.Contains(resolvedFeatures, feature) {
+		return false
 	}
-	return []int64{x, top - height - depth, x + width, top}
+	_, ok := r.rendered[context]
+	return ok
+}
+
+func positionBoxTyped(pos PositionRecord) []int64 {
+	top := pos.YSP
+	if pos.Box == "hlist" {
+		top = pos.YSP + pos.HeightSP
+	}
+	return []int64{pos.XSP, top - pos.HeightSP - pos.DepthSP, pos.XSP + pos.WidthSP, top}
 }
 
 func union(first, second []int64) []int64 {

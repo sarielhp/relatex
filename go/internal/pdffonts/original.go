@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/glyphnames"
 )
 
@@ -62,6 +63,16 @@ type fcFile struct {
 // Locate finds the font whose PostScript name is base, or else whose family and style are those
 // base spells (Calibri-Bold, Calibri,Bold, Calibri); the first of several files by path.
 func (f *fontconfig) Locate(base string) *Installed {
+	if found := f.locateNamed(base); found != nil {
+		return found
+	}
+	if alias, ok := originalAliases[fold(base)]; ok {
+		return f.locateNamed(alias)
+	}
+	return nil
+}
+
+func (f *fontconfig) locateNamed(base string) *Installed {
 	if !f.listed {
 		f.entries, f.listed = listFonts(), true
 	}
@@ -84,7 +95,7 @@ func (f *fontconfig) Locate(base string) *Installed {
 			if err == nil && isCollection(data) {
 				data = collectionFace(data, file.face)
 			}
-			if data != nil && isSfnt(data) {
+			if data != nil && isSfnt(data) && readableOutlines(data) {
 				return &Installed{File: file.file, Data: data}
 			}
 		}
@@ -98,12 +109,16 @@ func listFonts() []fcEntry {
 	if runtime.GOOS == "windows" {
 		return scanFonts(windowsFontDirectories())
 	}
-	out, err := exec.Command("fc-list", "-f", "%{file}\t%{family}\t%{style}\t%{postscriptname}\t%{index}\n").Output()
+	program := command.Resolve("fc-list")
+	if program == "" {
+		return nil
+	}
+	out, err := exec.Command(program, "-f", "%{file}\t%{family}\t%{style}\t%{postscriptname}\t%{index}\n").Output()
 	if err != nil {
 		return nil
 	}
 	var entries []fcEntry
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		parts := strings.Split(line, "\t")
 		if len(parts) != 5 {
 			continue
@@ -142,9 +157,9 @@ func collectionFace(data []byte, face int) []byte {
 	return sfnt
 }
 
-// isSfnt reports a TrueType program of glyf outlines (not a collection, not CFF).
+// isSfnt reports an sfnt program: glyf outlines (TrueType) or a CFF table (OpenType "OTTO"); not a collection.
 func isSfnt(data []byte) bool {
-	return len(data) > 12 && (binary.BigEndian.Uint32(data) == 0x00010000 || string(data[:4]) == "true")
+	return len(data) > 12 && (binary.BigEndian.Uint32(data) == 0x00010000 || string(data[:4]) == "true" || string(data[:4]) == "OTTO")
 }
 
 // fold is a name without spaces, dashes and case.
@@ -172,7 +187,7 @@ func styleKey(style string) string {
 // originalFont is an installed font read for identification: the glyph shapes, Unicode values,
 // ligatures and post names of its program, and where it came from.
 type originalFont struct {
-	outlines  *outlineFont
+	outlines  outlineSource
 	unicode   map[int]int
 	names     []string
 	ligature  map[int][][]int
@@ -189,7 +204,8 @@ type originalFont struct {
 
 // loadOriginal reads an installed font; nil when it is unusable (no outlines).
 func loadOriginal(found *Installed, spell func(string) string) *originalFont {
-	outlines, err := parseOutlines(found.Data)
+	tables := tableDirectory(found.Data)
+	outlines, err := parseOriginalOutlines(found.Data, tables)
 	if err != nil {
 		return nil
 	}
@@ -199,11 +215,13 @@ func loadOriginal(found *Installed, spell func(string) string) *originalFont {
 	}
 	sum := sha256.Sum256(found.Data)
 	original := &originalFont{outlines: outlines, unicode: program.UnicodeOf(), names: program.Names,
-		ligature: ligatures(outlines.tables["GSUB"]),
-		derived:  derivations(outlines.tables["MATH"], outlines.tables["GSUB"]), file: filepath.Base(found.File), program: program,
-		sha: hex.EncodeToString(sum[:]), version: fontVersion(outlines.tables["head"]), spellName: spell}
+		ligature: ligatures(tables["GSUB"]),
+		derived:  derivations(tables["MATH"], tables["GSUB"]), file: filepath.Base(found.File), program: program,
+		sha: hex.EncodeToString(sum[:]), version: fontVersion(tables["head"]), spellName: spell}
 	if gid, ok := program.Cmaps[[2]int{3, 1}][0x20]; ok {
-		original.space = outlines.advance(gid)
+		if shape, ok := outlines.shape(gid); ok {
+			original.space = shape.width
+		}
 	}
 	return original
 }
@@ -236,7 +254,7 @@ func (o *originalFont) shapeOf(gid int) (glyphShape, bool) {
 // match lists the original's glyphs that draw shape.
 func (o *originalFont) match(shape glyphShape) []int {
 	var hits []int
-	for gid := 1; gid < o.outlines.glyphs; gid++ {
+	for gid := 1; gid < o.outlines.count(); gid++ {
 		if candidate, ok := o.shapeOf(gid); ok && !candidate.empty() && shapesAlike(shape, candidate, matchTolerance) {
 			hits = append(hits, gid)
 		}

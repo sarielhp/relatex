@@ -22,7 +22,7 @@ func TestClipTextObjectIsMarkedOutsideItsBT(t *testing.T) {
 	if strings.Count(text, "BDC") != 3 || strings.Contains(text, "/Artifact BMC\n(c)") {
 		t.Fatalf("marked content inside the clip text object:\n%s", text)
 	}
-	for _, wantOC := range []string{"ET\nEMC\n/OC /oc1 BDC\n/Artifact BMC\n0 0 5 5 re\nf\nEMC\nEMC\n", "/OC /oc2 BDC\n"} {
+	for _, wantOC := range []string{"ET\nEMC\n/OC /oc1 BDC\n/Artifact BMC\n0 0 5 5 re\nf\nEMC\n" + "EMC\n", "/OC /oc2 BDC\n"} {
 		if !strings.Contains(text, wantOC) {
 			t.Fatalf("lacks %q:\n%s", wantOC, text)
 		}

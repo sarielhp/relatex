@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 var lengthNumber = regexp.MustCompile(`\A([+-]?(?:\d+(?:\.\d*)?|\.\d+))(em|ex|px|pt|pc|in|cm|mm|mu|%|width|height|depth)?\z`)
@@ -31,7 +30,7 @@ var errArgument = errors.New("invalid value for Float()")
 
 // NewLength is MathLength.new(source, padded:).
 func NewLength(source string, padded bool) Length {
-	source = rec.Strip(source)
+	source = stripText(source)
 	sign := 1.0
 	if strings.HasPrefix(source, "negative") {
 		sign = -1
@@ -41,7 +40,7 @@ func NewLength(source string, padded bool) Length {
 	}
 	match := lengthNumber.FindStringSubmatch(source)
 	if match == nil {
-		rec.Fail("Unsupported mathematical length: %s", source)
+		fail("Unsupported mathematical length: %s", source)
 	}
 	if strings.HasSuffix(match[1], ".") {
 		panic(fmt.Errorf("%w: %q", errArgument, match[1]))
@@ -51,14 +50,14 @@ func NewLength(source string, padded bool) Length {
 		panic(fmt.Errorf("%w: %q", errArgument, match[1]))
 	}
 	if math.IsInf(value, 0) || math.IsNaN(value) {
-		rec.Fail("Nonfinite mathematical length")
+		fail("Nonfinite mathematical length")
 	}
 	unit := match[2]
 	if unit == "" && value == 0 {
 		unit = "pt"
 	}
 	if unit == "" {
-		rec.Fail("Nonzero mathematical length needs a unit")
+		fail("Nonzero mathematical length needs a unit")
 	}
 	return Length{Value: value, Unit: unit, Adjustment: padded && (strings.HasPrefix(source, "+") || strings.HasPrefix(source, "-"))}
 }
@@ -80,7 +79,7 @@ func (l Length) TeX() string {
 		amount, target = l.Value*12*texPoints/bigPoints, "pt"
 	case "em", "ex", "in", "cm", "mm", "mu":
 	default:
-		rec.Fail("Native TeX projection cannot preserve relative %s geometry", l.Unit)
+		fail("Native TeX projection cannot preserve relative %s geometry", l.Unit)
 	}
 	return FormatG(amount, 8) + target
 }
@@ -89,19 +88,19 @@ func (l Length) TeX() string {
 func (l Length) Typst() string {
 	unit, err := canonjson.Marshal(l.Unit)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return fmt.Sprintf("(%s, %s, %t)", FormatG(l.Value, 10), unit, l.Adjustment)
 }
 
-// FormatG is C's printf %.Ng, correctly rounded (rec.FormatG).
-func FormatG(value float64, precision int) string { return rec.FormatG(value, precision) }
+// FormatG is C's printf %.Ng, correctly rounded.
+func FormatG(value float64, precision int) string { return formatG(value, precision) }
 
 // RubyFloat is Ruby's Float#to_s.
 func RubyFloat(value float64) string {
 	text, err := canonjson.Marshal(value)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return string(text)
 }
@@ -127,7 +126,7 @@ func RubyValue(value any) string {
 	}
 	text, err := canonjson.Marshal(value)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return string(text)
 }

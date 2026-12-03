@@ -31,11 +31,9 @@ func (p *Paper) contentsEntries() map[string]bool {
 		}
 		run, titled = nil, false
 	}
-	order, _ := p.document["main_block_order"].([]any)
-	for _, value := range order {
-		id, _ := value.(string)
+	for _, id := range p.doc.MainBlockOrder {
 		node := p.node(id)
-		if node["type"] != "paragraph" {
+		if node.Type != "paragraph" {
 			flush()
 			continue
 		}

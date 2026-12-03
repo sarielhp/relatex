@@ -2,7 +2,6 @@ package pdftag
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -45,7 +44,7 @@ func Claims(packet []byte) bool {
 func Identification(pdf string) ([]byte, error) {
 	qpdf := command.Resolve("qpdf")
 	if qpdf == "" {
-		return nil, fmt.Errorf("qpdf is required to read a PDF's metadata")
+		return nil, errors.New("qpdf is required to read a PDF's metadata")
 	}
 	ref, _, err := metadataStream(qpdf, pdf)
 	if err != nil || ref == "" {
@@ -59,7 +58,7 @@ func Identification(pdf string) ([]byte, error) {
 func WithdrawClaim(pdf string) (withdrawn bool, err error) {
 	qpdf := command.Resolve("qpdf")
 	if qpdf == "" {
-		return false, fmt.Errorf("qpdf is required to change a PDF's metadata")
+		return false, errors.New("qpdf is required to change a PDF's metadata")
 	}
 	ref, dict, err := metadataStream(qpdf, pdf)
 	if err != nil || ref == "" {
@@ -73,7 +72,7 @@ func WithdrawClaim(pdf string) (withdrawn bool, err error) {
 	if !changed {
 		return false, nil
 	}
-	file := &pdfFile{qpdf: qpdf, path: pdf, patch: map[string]any{}}
+	file := &pdfFile{qpdf: qpdf, path: pdf, patch: qpdfObjects{}}
 	file.setStream(ref, dict, stripped)
 	data, err := file.patchJSON()
 	if err != nil {
@@ -83,7 +82,7 @@ func WithdrawClaim(pdf string) (withdrawn bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	defer os.RemoveAll(scratch)
+	defer func() { _ = os.RemoveAll(scratch) }()
 	patch, output := filepath.Join(scratch, "patch.json"), filepath.Join(scratch, filepath.Base(pdf))
 	if err := os.WriteFile(patch, data, 0o644); err != nil {
 		return false, err
@@ -96,27 +95,26 @@ func WithdrawClaim(pdf string) (withdrawn bool, err error) {
 
 // metadataStream is the reference and dictionary of the catalog's /Metadata stream ("" when the
 // catalog has none).
-func metadataStream(qpdf, pdf string) (string, map[string]any, error) {
+func metadataStream(qpdf, pdf string) (string, pdfDict, error) {
 	objects, err := jsonObjects(qpdf, pdf, false, "trailer")
 	if err != nil {
 		return "", nil, err
 	}
-	root, _ := valueOf(objects["trailer"])["/Root"].(string)
+	root := objects["trailer"].dictionary().text("/Root")
 	if !isRef(root) {
 		return "", nil, fmt.Errorf("%s: no document catalog", pdf)
 	}
 	if objects, err = jsonObjects(qpdf, pdf, false, objectKey(root)); err != nil {
 		return "", nil, err
 	}
-	ref, _ := valueOf(objects[objectKey(root)])["/Metadata"].(string)
+	ref := objects[objectKey(root)].dictionary().text("/Metadata")
 	if !isRef(ref) {
 		return "", nil, nil
 	}
 	if objects, err = jsonObjects(qpdf, pdf, false, objectKey(ref)); err != nil {
 		return "", nil, err
 	}
-	stream, _ := objects[objectKey(ref)].(map[string]any)["stream"].(map[string]any)
-	dict, _ := stream["dict"].(map[string]any)
+	dict := objects[objectKey(ref)].stream.dictionary()
 	if dict == nil {
 		return "", nil, fmt.Errorf("%s: the catalog's /Metadata is not a stream", pdf)
 	}
@@ -129,20 +127,18 @@ func streamBytes(qpdf, pdf, ref string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	file := &pdfFile{objects: objects, patch: map[string]any{}}
+	file := &pdfFile{objects: objects, patch: qpdfObjects{}}
 	return file.streamData(ref)
-}
-
-// valueOf is an object entry's dictionary value.
-func valueOf(entry any) map[string]any {
-	object, _ := entry.(map[string]any)
-	value, _ := object["value"].(map[string]any)
-	return value
 }
 
 // jsonObjects reads the named objects ("trailer", "obj:N 0 R") through qpdf's JSON, with their
 // stream data decoded when inline.
-func jsonObjects(qpdf, pdf string, inline bool, keys ...string) (map[string]any, error) {
+func jsonObjects(qpdf, pdf string, inline bool, keys ...string) (qpdfObjects, error) {
+	_, objects, err := readQPDF(qpdf, pdf, inline, keys...)
+	return objects, err
+}
+
+func readQPDF(qpdf, pdf string, inline bool, keys ...string) (qpdfHeader, qpdfObjects, error) {
 	arguments := []string{"--json=2", "--json-key=qpdf", "--json-stream-data=none"}
 	if inline {
 		arguments = []string{"--json=2", "--json-key=qpdf", "--json-stream-data=inline", "--decode-level=generalized"}
@@ -156,23 +152,13 @@ func jsonObjects(qpdf, pdf string, inline bool, keys ...string) (map[string]any,
 	output, err := exec.Command(qpdf, append(arguments, pdf)...).Output()
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 3) {
-		return nil, fmt.Errorf("qpdf --json %s: %w", pdf, err)
+		return qpdfHeader{}, nil, fmt.Errorf("qpdf --json %s: %w", pdf, err)
 	}
-	var parsed struct {
-		Qpdf []json.RawMessage `json:"qpdf"`
+	header, objects, err := decodeQPDF(output)
+	if err != nil {
+		return header, nil, fmt.Errorf("qpdf --json %s: %w", pdf, err)
 	}
-	decoder := json.NewDecoder(bytes.NewReader(output))
-	decoder.UseNumber()
-	if err := decoder.Decode(&parsed); err != nil || len(parsed.Qpdf) < 2 {
-		return nil, fmt.Errorf("qpdf --json %s: unreadable output", pdf)
-	}
-	objects := map[string]any{}
-	inner := json.NewDecoder(bytes.NewReader(parsed.Qpdf[1]))
-	inner.UseNumber()
-	if err := inner.Decode(&objects); err != nil {
-		return nil, fmt.Errorf("qpdf --json %s: unreadable objects", pdf)
-	}
-	return objects, nil
+	return header, objects, nil
 }
 
 // cutObjectKey is an "obj:N G R" key as --json-object takes it, "N,G".

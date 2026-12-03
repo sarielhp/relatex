@@ -3,8 +3,6 @@ package mathexport
 import (
 	"slices"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // MathProjectionSupport: an exporter contract, not a restriction on retained MathML. A TeX
@@ -35,7 +33,7 @@ func validateSupport(p *Presentation, target string) {
 		for _, attribute := range node.Attrs {
 			name, value := attribute.Expanded(), attribute.Value()
 			if issue := attributeIssue(node, name, value, target); issue != "" {
-				rec.Fail("%s %s @%s=%s: %s", target, p.Path(node), name, rubyInspect(value), issue)
+				fail("%s %s @%s=%s: %s", target, p.Path(node), name, rubyInspect(value), issue)
 			}
 		}
 	})

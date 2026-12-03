@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // TestFormulaInsideAHyperrefTextJoinsItsLink: \hyperref[dfn:a]{$c$-dense} prints a formula and
@@ -12,31 +11,34 @@ import (
 // use, takes the same link instead of staying outside it. A formula only partly inside the use
 // (a node printed outside it) stays unlinked.
 func TestFormulaInsideAHyperrefTextJoinsItsLink(t *testing.T) {
-	references := omap.New[any, rec.Map]()
-	references.Set(int64(3), rec.Map{"target": "dfn:a", "selector": `\hyperref`})
+	references := omap.New[any, *ReferenceRecord]()
+	references.Set(int64(3), &ReferenceRecord{Target: "dfn:a", Selector: `\hyperref`})
 	for _, whole := range []bool{true, false} {
-		math := rec.Map{"type": "math", "occurrence": "m1", "formula": int64(1)}
-		words := rec.Map{"type": "reference", "id": "r2", "reference": int64(3), "text": "-dense", "target": "dfn:a"}
-		inner := rec.Map{"type": "reference", "id": "r1", "reference": int64(3), "text": "c", "target": "dfn:a"}
-		e := &Evidence{references: references, targets: []rec.Map{{"label": "dfn:a", "number": "2.1", "block": "b1"}},
-			blocks:         []rec.Map{{"id": "b2", "content": []any{math, words}}},
-			mathReferences: []rec.Map{{"occurrence": "m1", "content": []any{inner}}}}
-		pending := &pendingMath{}
-		pending.noteEnclosing(rec.Map{"reference": int64(3)})
-		if !whole {
-			pending.noteEnclosing(rec.Map{})
+		math := &Span{Type: "math", Occurrence: "m1", Formula: int64(1)}
+		words := &Span{Type: "reference", ID: "r2", Reference: int64(3), Text: "-dense", HasText: true, Target: "dfn:a"}
+		inner := &Span{Type: "reference", ID: "r1", Reference: int64(3), Text: "c", HasText: true, Target: "dfn:a"}
+		e := &Evidence{
+			references:     references,
+			targets:        []*Target{{Label: "dfn:a", Number: "2.1", Block: "b1"}},
+			blocks:         []*Block{{ID: "b2", Content: []*Span{math, words}}},
+			mathReferences: []*MathReferenceEntry{{Occurrence: "m1", Content: []*Span{inner}}},
 		}
-		pending.noteEnclosing(rec.Map{"reference": int64(3)})
+		pending := &pendingMath{}
+		pending.noteEnclosing(&FlowItem{Reference: int64(3)})
+		if !whole {
+			pending.noteEnclosing(&FlowItem{})
+		}
+		pending.noteEnclosing(&FlowItem{Reference: int64(3)})
 		if pending.enclosing != nil {
 			e.enclosingLinks = map[any]enclosingLink{"m1": {reference: pending.enclosing, span: math}}
 		}
 		e.resolveReferences()
-		link, linked := math["link"].(rec.Map)
-		if words["target_block"] != "b1" || len(e.diagnostics) != 0 || inner["target_block"] != nil {
-			t.Errorf("words %v inner %v diagnostics %v", words, inner, e.diagnostics)
+		link := math.Link
+		if words.TargetBlock != "b1" || len(e.diagnostics) != 0 || inner.HasTargetBlock {
+			t.Errorf("words %+v inner %+v diagnostics %v", words, inner, e.diagnostics)
 		}
-		if linked != whole || whole && (link["target"] != "dfn:a" || link["target_block"] != "b1") {
-			t.Errorf("whole %v: math %v", whole, math)
+		if (link != nil) != whole || whole && (link.Target != "dfn:a" || link.TargetBlock != "b1") {
+			t.Errorf("whole %v: math %+v", whole, math)
 		}
 	}
 }
@@ -46,21 +48,24 @@ func TestFormulaInsideAHyperrefTextJoinsItsLink(t *testing.T) {
 // inside the use, takes the label's link. A number that is literal leaves the formula unlinked.
 func TestMathNumberFormulaLinksToItsLabel(t *testing.T) {
 	for number, linked := range map[string]bool{"{$A$}": true, "{$B$}": false} {
-		references := omap.New[any, rec.Map]()
-		references.Set(int64(3), rec.Map{"target": "A", "selector": `\@firstoffive`})
-		math := rec.Map{"type": "math", "occurrence": "m1", "formula": int64(1)}
-		inner := rec.Map{"type": "reference", "id": "r1", "reference": int64(3), "text": "A", "target": "A"}
-		e := &Evidence{references: references, targets: []rec.Map{{"label": "A", "number": number, "block": "b1"}},
-			blocks:         []rec.Map{{"id": "b2", "content": []any{math}}},
-			mathReferences: []rec.Map{{"occurrence": "m1", "content": []any{inner}}},
-			enclosingLinks: map[any]enclosingLink{"m1": {reference: int64(3), span: math}}}
+		references := omap.New[any, *ReferenceRecord]()
+		references.Set(int64(3), &ReferenceRecord{Target: "A", Selector: `\@firstoffive`})
+		math := &Span{Type: "math", Occurrence: "m1", Formula: int64(1)}
+		inner := &Span{Type: "reference", ID: "r1", Reference: int64(3), Text: "A", HasText: true, Target: "A"}
+		e := &Evidence{
+			references:     references,
+			targets:        []*Target{{Label: "A", Number: number, Block: "b1"}},
+			blocks:         []*Block{{ID: "b2", Content: []*Span{math}}},
+			mathReferences: []*MathReferenceEntry{{Occurrence: "m1", Content: []*Span{inner}}},
+			enclosingLinks: map[any]enclosingLink{"m1": {reference: int64(3), span: math}},
+		}
 		e.resolveReferences()
-		_, got := math["link"].(rec.Map)
-		if linked && (!got || len(e.diagnostics) != 0 || inner["target_block"] != "b1") {
-			t.Errorf("%s: math %v inner %v diagnostics %v", number, math, inner, e.diagnostics)
+		got := math.Link != nil
+		if linked && (!got || len(e.diagnostics) != 0 || inner.TargetBlock != "b1") {
+			t.Errorf("%s: math %+v inner %+v diagnostics %v", number, math, inner, e.diagnostics)
 		}
 		if !linked && (got || len(e.diagnostics) != 1) {
-			t.Errorf("%s: math %v diagnostics %v", number, math, e.diagnostics)
+			t.Errorf("%s: math %+v diagnostics %v", number, math, e.diagnostics)
 		}
 	}
 }

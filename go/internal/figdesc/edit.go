@@ -2,19 +2,20 @@ package figdesc
 
 import (
 	"fmt"
-	"github.com/sarielhp/relatex/internal/authordir"
-	"os"
-	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/authordir"
 )
 
 // fileHeader opens a sidecar relatex creates.
 const fileHeader = `# Figure descriptions (text alternatives) for relatex: one [figs.NAME] entry per figure, NAME
 # being its file in figs/ without the extension. See "Figure descriptions" in the relatex guide.
 # provenance: "author" (your own text; the default when absent), "model" (a draft nobody has
-# reviewed yet), "reviewed" (a draft a person accepted). relatex never changes an author or
-# reviewed entry; edit the alt text freely, then accept it with: relatex alt accept NAME`
+# reviewed yet), "reviewed" (a draft a person accepted), "sampled" (a draft AI judges accepted,
+# closed after a clean sample the author checked; decision 202). relatex never changes an author,
+# reviewed or sampled entry; edit the alt text freely, then accept it with: relatex alt accept NAME`
 
 // PutDraft writes a model draft for entry.Key: a new entry, or the replacement of an earlier
 // draft. An entry the author wrote or reviewed is never replaced.
@@ -144,7 +145,7 @@ func (s *Sidecar) checkSet(key, field, text string) error {
 // RecordApproval writes the [approval] table: the author's consent to send figures off the machine.
 func (s *Sidecar) RecordApproval(approval Approval) error {
 	lines := []string{"[approval]", "# You approved sending this paper's figures to the drafting command's service.",
-		"upload = " + fmt.Sprint(approval.Upload), "approved = " + quoteString(approval.Approved),
+		"upload = " + strconv.FormatBool(approval.Upload), "approved = " + quoteString(approval.Approved),
 		"command = " + quoteString(approval.Command)}
 	if table := s.table("approval"); table != nil {
 		s.replace(table.start, fieldsEnd(table), lines)
@@ -171,29 +172,11 @@ func (s *Sidecar) Bytes() []byte {
 // Write saves the sidecar, replacing the file in one step so an interrupted write never leaves
 // half a file. relatex/ is created on the first write there (decision 124).
 func (s *Sidecar) Write() error {
-	if err := authordir.Ensure(s.Path); err != nil {
-		return err
-	}
-	temporary, err := os.CreateTemp(filepath.Dir(s.Path), ".relatex-alt-*.toml")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temporary.Name())
-	if _, err := temporary.Write(s.Bytes()); err != nil {
-		temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(temporary.Name(), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(temporary.Name(), s.Path)
+	return authordir.WriteFile(s.Path, ".relatex-alt-*.toml", s.Bytes())
 }
 
 func renderEntry(entry Entry) []string {
-	lines := []string{"[" + displayPath([]string{figuresTable, entry.Key}) + "]", "alt = " + quoteString(entry.Alt)}
+	lines := []string{EntryHeader(entry.Key), "alt = " + quoteString(entry.Alt)}
 	if entry.Long != "" {
 		lines = append(lines, "long = "+quoteString(entry.Long))
 	}
@@ -201,8 +184,9 @@ func renderEntry(entry Entry) []string {
 		lines = append(lines, "details = "+quoteString(entry.Details))
 	}
 	lines = append(lines, "provenance = "+quoteString(entry.Provenance))
-	for _, pair := range [][2]string{{"model", entry.Model}, {"sha256", entry.SHA256}, {"prompt", entry.Prompt},
-		{"drafted", entry.Drafted}, {"rested_on", entry.RestedOn}, {"reviewed", entry.Reviewed}} {
+	for _, pair := range [][2]string{{"model", entry.Model}, {"sha256", entry.SHA256}, {"view", entry.View}, {"prompt", entry.Prompt},
+		{"drafted", entry.Drafted}, {"rested_on", entry.RestedOn}, {"reviewed", entry.Reviewed},
+		{"judges", entry.Judges}, {"sample", entry.Sample}} {
 		if pair[1] != "" {
 			lines = append(lines, pair[0]+" = "+quoteString(pair[1]))
 		}
@@ -254,4 +238,32 @@ func (s *Sidecar) reparse() error {
 	parsed.doc.crlf = s.doc.crlf
 	*s = *parsed
 	return nil
+}
+
+// MarkSampled closes a model draft after a clean review sample (decision 202): provenance sampled
+// with the date, the AI judges that accepted it and the sample's id. Only a model draft is marked;
+// any other entry is left as it is (marked reports false).
+func (s *Sidecar) MarkSampled(key, date, judges, sample string) (marked bool, err error) {
+	entry, ok := s.Entries[key]
+	if !ok {
+		return false, fmt.Errorf("no entry for figure %s in %s", key, FileName)
+	}
+	if entry.Provenance != Model || strings.TrimSpace(entry.Alt) == "" {
+		return false, nil
+	}
+	if strings.TrimSpace(judges) == "" || strings.TrimSpace(sample) == "" {
+		return false, fmt.Errorf("figure %s: a sampled entry names its judges and its sample", key)
+	}
+	if err := s.mark(key, Sampled, date); err != nil {
+		return false, err
+	}
+	table := s.table(figuresTable, key)
+	end := fieldsEnd(table)
+	s.replace(end, end, []string{"judges = " + quoteString(judges), "sample = " + quoteString(sample)})
+	return true, s.reparse()
+}
+
+// EntryHeader is the TOML table header for an exported sidecar key.
+func EntryHeader(key string) string {
+	return "[" + displayPath([]string{figuresTable, key}) + "]"
 }

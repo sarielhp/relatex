@@ -36,7 +36,7 @@ func TestReviewPageGroupsKindsEscapesAndMarksTheItemLine(t *testing.T) {
 		{Kind: "table", File: "main.tex", Line: 4, NoteLine: 4, Message: "table has no header row",
 			Fix: "mark the header row", Suggestion: `\hline`},
 		{Kind: "figure", File: "main.tex", Line: 6, NoteLine: 6, Key: "plot", Target: "figs/plot.pdf"},
-		{Kind: "figure", File: "main.tex", Line: 6, NoteLine: 6, Key: "plot-2", Target: "figs/plot.pdf"},
+		{Kind: "figure", File: "main.tex", Line: 6, NoteLine: 6, Key: "plot", Target: "figs/plot.pdf"},
 		{Kind: "figure", File: "main.tex", Line: 6, NoteLine: 6, Key: "edge", Target: "figs/edge.pdf"},
 		{Kind: "language", File: "main.tex", Line: 1, NoteLine: 1, Message: "first line", Fix: "fix first"},
 		{Kind: "language", File: "main.tex", Line: 7, NoteLine: 7, Message: "last line", Fix: "fix last"},
@@ -89,5 +89,21 @@ func TestReviewPageGroupsKindsEscapesAndMarksTheItemLine(t *testing.T) {
 	}
 	if strings.Contains(page, "    0  ") {
 		t.Error("the excerpt reaches line 0")
+	}
+}
+
+func TestReviewPageSeparatesPicturesWithTheSameEPSTarget(t *testing.T) {
+	product := writeTree(t, map[string]string{"figs/first.svg": "<svg/>", "figs/second.svg": "<svg/>"})
+	items := []Item{{Kind: "figure", Key: "first", Target: "foo.eps", Line: 1},
+		{Kind: "figure", Key: "second", Target: "foo.eps", Line: 2}}
+	page, pictures := ReviewPage(Paper{}, items, product)
+	groups := strings.Split(page, `<div class="group">`)
+	if len(groups) != 3 || len(pictures) != 2 {
+		t.Fatalf("got %d groups and %v pictures", len(groups)-1, pictures)
+	}
+	for i, item := range items {
+		if !strings.Contains(groups[i+1], `<img src="figs/`+item.Key+`.svg"`) {
+			t.Errorf("group for %s lacks its picture", item.Key)
+		}
 	}
 }

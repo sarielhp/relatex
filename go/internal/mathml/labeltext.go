@@ -1,10 +1,6 @@
 package mathml
 
-import (
-	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
-)
+import "strings"
 
 // TagFormulaClass marks a formula a display's tag typesets, kept as MathML in the row's label cell
 // (\tag{by computation for $\rec{\Sn^1}$}, books/0007; decided 2026-11-09): the label is its text
@@ -21,7 +17,7 @@ func LabelText(cell *Node) string {
 			child.writeText(&builder)
 		}
 	}
-	return rec.Strip(strings.ReplaceAll(builder.String(), "\u00a0", " "))
+	return strings.Trim(strings.ReplaceAll(builder.String(), "\u00a0", " "), " \t\n\v\f\r\x00")
 }
 
 func (n *Node) writeText(builder *strings.Builder) {

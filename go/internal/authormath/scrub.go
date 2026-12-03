@@ -29,7 +29,8 @@ func Scrub(bytes []byte) string {
 // followed by the continuation bytes valid in their position, short of a whole character.
 func invalidLength(bytes []byte) int {
 	lead := bytes[0]
-	need, low, high := 0, byte(0x80), byte(0xBF)
+	var need int
+	low, high := byte(0x80), byte(0xBF)
 	switch {
 	case lead >= 0xC2 && lead <= 0xDF:
 		need = 1

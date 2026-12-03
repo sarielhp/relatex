@@ -71,7 +71,9 @@
               "text-style-0.1",
               "lists-0.1",
               "citations-0.1",
-              "external-links-0.1"
+              "external-links-0.1",
+              "printed-0.1",
+              "roles-0.1"
             ]
           }
         }
@@ -108,12 +110,25 @@
             "unordered_list",
             "ordered_list",
             "list_item",
-            "code"
+            "code",
+            "framed"
           ]
         },
         "parent": {
           "type": "integer",
           "minimum": 0
+        },
+        "environment": {
+          "enum": [
+            "itemize",
+            "enumerate",
+            "description",
+            "list"
+          ]
+        },
+        "box_entity": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "additionalProperties": false
@@ -156,7 +171,8 @@
             "unordered_list",
             "ordered_list",
             "list_item",
-            "code"
+            "code",
+            "framed"
           ]
         },
         "group": {
@@ -250,12 +266,22 @@
           "type": "integer",
           "minimum": 0
         },
+        "tree_heading": {
+          "type": "integer",
+          "minimum": 1
+        },
         "math_environment": {
           "type": "string"
         },
         "math_row": {
           "type": "integer",
           "minimum": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "printed": {
+          "type": "object"
         }
       },
       "additionalProperties": false
@@ -559,11 +585,19 @@
             "unordered_list",
             "ordered_list",
             "list_item",
-            "code"
+            "code",
+            "framed"
           ]
         },
         "group": {
           "type": "string"
+        },
+        "item_label": {
+          "const": true
+        },
+        "box_entity": {
+          "type": "integer",
+          "minimum": 1
         },
         "items": {
           "type": "array",
@@ -638,7 +672,13 @@
                     "type": "string"
                   },
                   "decoration": {
-                    "enum": ["underline", "strike"]
+                    "enum": [
+                      "underline",
+                      "strike"
+                    ]
+                  },
+                  "script": {
+                    "const": "super"
                   },
                   "runin_title": {
                     "const": true
@@ -1153,6 +1193,2482 @@
         }
       },
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "id",
+        "type",
+        "class",
+        "parent",
+        "scope_parent"
+      ],
+      "properties": {
+        "kind": {
+          "const": "entity"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "enum": [
+            "float",
+            "caption",
+            "table",
+            "row",
+            "cell",
+            "minipage",
+            "framed",
+            "note",
+            "note_mark",
+            "display",
+            "formula",
+            "math",
+            "line",
+            "heading_title",
+            "label",
+            "picture",
+            "listing",
+            "section",
+            "list",
+            "item",
+            "theorem",
+            "proof",
+            "longtable_part",
+            "longtable_firsthead",
+            "longtable_head",
+            "longtable_foot",
+            "longtable_lastfoot",
+            "longtable_body",
+            "furniture",
+            "front_matter",
+            "role"
+          ]
+        },
+        "class": {
+          "enum": [
+            "box",
+            "scope"
+          ]
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scope_parent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "info": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "entity",
+        "role"
+      ],
+      "properties": {
+        "kind": {
+          "const": "block_part"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "enum": [
+            "interrupted",
+            "continued"
+          ]
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "of": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "role": {
+          "enum": [
+            "proof",
+            "theorem"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "range",
+        "id"
+      ],
+      "properties": {
+        "kind": {
+          "const": "range"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "enum": [
+            "begin",
+            "entry",
+            "end"
+          ]
+        },
+        "range": {
+          "enum": [
+            "contents",
+            "algorithmic"
+          ]
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "file": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "entity",
+        "frame",
+        "page"
+      ],
+      "properties": {
+        "kind": {
+          "const": "frame"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "page"
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame": {
+          "type": "integer"
+        },
+        "page": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "text"
+      ],
+      "properties": {
+        "kind": {
+          "const": "heading"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "enum": [
+            "pdf_string",
+            "unprinted",
+            "bookmark"
+          ]
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        },
+        "level": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "float",
+        "calls"
+      ],
+      "properties": {
+        "kind": {
+          "const": "float"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "captions"
+        },
+        "float": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "calls": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "owner",
+        "slot",
+        "width"
+      ],
+      "properties": {
+        "kind": {
+          "const": "slot_fact"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "kern"
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "width": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "environment",
+        "entity",
+        "row"
+      ],
+      "properties": {
+        "kind": {
+          "const": "alignment"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "row"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "formula": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "entity",
+        "parent",
+        "counter",
+        "level",
+        "runin"
+      ],
+      "properties": {
+        "kind": {
+          "const": "heading"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "context"
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "counter": {
+          "type": "string"
+        },
+        "level": {
+          "type": "integer"
+        },
+        "runin": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "entity",
+        "environment",
+        "counter",
+        "numbered"
+      ],
+      "properties": {
+        "kind": {
+          "const": "theorem"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "context"
+        },
+        "source": {
+          "enum": [
+            "amsthm-arguments",
+            "beamer-block-templates"
+          ]
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "environment": {
+          "type": "string"
+        },
+        "counter": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "numbered": {
+          "type": "boolean"
+        },
+        "counter_register": {
+          "type": "integer"
+        },
+        "theorem_register": {
+          "type": "integer"
+        },
+        "beamer_block": {
+          "type": "string"
+        },
+        "untitled": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "font",
+        "style"
+      ],
+      "properties": {
+        "kind": {
+          "const": "font"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "declared"
+        },
+        "source": {
+          "const": "nfss-selectfont"
+        },
+        "font": {
+          "type": "integer"
+        },
+        "style": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "font"
+      ],
+      "properties": {
+        "kind": {
+          "const": "font"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "source"
+        },
+        "source": {
+          "enum": [
+            "luatex-font-table",
+            "luatex-space-glue"
+          ]
+        },
+        "font": {
+          "type": "integer"
+        },
+        "font_name": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "psname": {
+          "type": "string"
+        },
+        "size_sp": {
+          "type": "integer"
+        },
+        "units_per_em": {
+          "type": "integer"
+        },
+        "parameters": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "font",
+        "fields"
+      ],
+      "properties": {
+        "kind": {
+          "const": "font"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "conflict"
+        },
+        "font": {
+          "type": "integer"
+        },
+        "fields": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "font"
+      ],
+      "properties": {
+        "kind": {
+          "const": "font"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "unobserved"
+        },
+        "font": {
+          "type": "integer"
+        },
+        "first_char": {
+          "type": "integer"
+        },
+        "first_text": {
+          "type": "string"
+        },
+        "font_name": {
+          "type": "string"
+        },
+        "size_sp": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "page",
+        "printed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "page"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "number"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "printed": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "owner",
+        "previous_owner",
+        "next_owner",
+        "slot"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "slot_fact"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "paragraph_boundary"
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "previous_owner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "next_owner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inherited_slot": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "entity",
+        "width_sp"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "listing"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "columns"
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "width_sp": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "owner",
+        "first",
+        "last",
+        "page",
+        "replace",
+        "pre",
+        "post"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "slot_fact"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "discretionary_break"
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "first": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "last": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "replace": {
+          "type": "string"
+        },
+        "pre": {
+          "type": "string"
+        },
+        "post": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "entity",
+        "parent",
+        "category",
+        "numbered",
+        "float"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "caption"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "context"
+        },
+        "source": {
+          "enum": [
+            "caption-package-public-hooks",
+            "latex-native-caption-hooks-1"
+          ]
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "category": {
+          "type": "string"
+        },
+        "numbered": {
+          "type": "boolean"
+        },
+        "float": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "entity",
+        "parent",
+        "category"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "float"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "context"
+        },
+        "source": {
+          "const": "latex-float-environment-hooks"
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "category": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "entity",
+        "parent",
+        "role",
+        "float"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "float"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "member"
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "role": {
+          "type": "string"
+        },
+        "float": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "entity",
+        "parent",
+        "environment"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "equation"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "context"
+        },
+        "source": {
+          "const": "latex-equation-hooks"
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "environment": {
+          "type": "string"
+        },
+        "float": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "language"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "document"
+        },
+        "source": {
+          "enum": [
+            "babel",
+            "polyglossia",
+            "none"
+          ]
+        },
+        "language": {
+          "type": "string"
+        },
+        "class_options": {
+          "type": "string"
+        },
+        "metadata_language": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "page",
+        "owner",
+        "slot",
+        "language"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "slot_fact"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "text_language"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "language": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "page",
+        "owner",
+        "slot",
+        "color"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "slot_fact"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "text_paint"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "color": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "page",
+        "owner",
+        "slot",
+        "width",
+        "height",
+        "depth"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "slot_fact"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "rule_paint"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "color": {
+          "type": "string"
+        },
+        "margin_left": {
+          "type": "integer"
+        },
+        "margin_right": {
+          "type": "integer"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "owner",
+        "slot",
+        "space"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "slot_fact"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "math_space"
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "space": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "package_sha256",
+        "label",
+        "total",
+        "cached",
+        "shipouts",
+        "anchor"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "page"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "total"
+        },
+        "source": {
+          "type": "string"
+        },
+        "package_sha256": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "cached": {
+          "type": "integer"
+        },
+        "shipouts": {
+          "type": "integer"
+        },
+        "anchor": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "page"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "total_unsupported"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "link",
+        "href"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "external_link"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "definition"
+        },
+        "source": {
+          "const": "hyperref-execution"
+        },
+        "link": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "href": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "formula",
+        "children"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "formula"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "composition"
+        },
+        "source": {
+          "const": "native-alignment-cells"
+        },
+        "formula": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "mathml",
+        "style",
+        "entity"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "formula"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "layout_only"
+        },
+        "mathml": {
+          "type": "string"
+        },
+        "style": {
+          "type": "string"
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "choice",
+        "formula",
+        "chosen_style",
+        "discarded_fragments",
+        "kept_fragments"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "formula"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "choice_discard"
+        },
+        "source": {
+          "const": "luatex-mlist-style"
+        },
+        "choice": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "formula": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "chosen_style": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
+        },
+        "discarded_fragments": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "kept_fragments": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "context",
+        "page",
+        "x_sp",
+        "y_sp",
+        "width_sp",
+        "height_sp",
+        "depth_sp",
+        "box"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "graphic"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "position"
+        },
+        "context": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "x_sp": {
+          "type": "integer"
+        },
+        "y_sp": {
+          "type": "integer"
+        },
+        "width_sp": {
+          "type": "integer"
+        },
+        "height_sp": {
+          "type": "integer"
+        },
+        "depth_sp": {
+          "type": "integer"
+        },
+        "box": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "file",
+        "missing"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "index"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "source"
+        },
+        "file": {
+          "type": "string"
+        },
+        "missing": {
+          "const": true
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "file",
+        "part",
+        "parts",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "index"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "source"
+        },
+        "file": {
+          "type": "string"
+        },
+        "part": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "parts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "item",
+        "level"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "index"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "item"
+        },
+        "item": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "item",
+        "owner"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "index"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "item_owner"
+        },
+        "item": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "mark",
+        "number",
+        "label"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "note"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "mark"
+        },
+        "source": {
+          "enum": [
+            "latex-lab-footnote-sockets",
+            "ordinary-footnote-hooks"
+          ]
+        },
+        "mark": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "number": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "printed": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "note",
+        "entity",
+        "parent",
+        "number",
+        "marks"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "note"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "body"
+        },
+        "source": {
+          "enum": [
+            "latex-lab-footnote-sockets",
+            "ordinary-footnote-hooks"
+          ]
+        },
+        "note": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "number": {
+          "type": "string"
+        },
+        "marks": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false
+            }
+          ]
+        },
+        "title": {
+          "type": "boolean"
+        },
+        "printed": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "role",
+        "tap"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "role"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "fact"
+        },
+        "role": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "tap": {
+          "type": "string"
+        },
+        "ran": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "case": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "unobserved": {
+          "type": "string"
+        },
+        "items": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "spans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "owner",
+              "first",
+              "last"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "owner": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "first": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "last": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "inst": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "joins": {
+                "type": "boolean"
+              },
+              "call": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "typed": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "font",
+        "char",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "glyph"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "ligature_components"
+        },
+        "font": {
+          "type": "integer"
+        },
+        "char": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "char",
+        "page"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "glyph"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "unclassified"
+        },
+        "char": {
+          "type": "integer"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "environment",
+        "entity",
+        "row"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "alignment"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "unsupported"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "page",
+        "snapshot"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "snapshot"
+        },
+        "source": {
+          "const": "native-classic-alignment"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "snapshot": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "page",
+        "table",
+        "glyphs",
+        "rules"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "presence"
+        },
+        "source": {
+          "const": "native-classic-alignment"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "table": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "glyphs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rules": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "cell"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "cell"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "cell": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "table",
+        "rows"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "declared_header"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "table": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rows": {
+          "type": "string"
+        },
+        "origin": {
+          "const": "aastex-tablehead"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "table",
+        "parent",
+        "cell"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "nesting"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "table": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cell": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "table",
+        "role",
+        "cells"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "section"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "table": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "role": {
+          "type": "string"
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "table",
+        "cell",
+        "anchor"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "caption"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "table": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cell": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "anchor": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "table",
+        "page",
+        "cells"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "unmatched_row"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "table": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cells": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false
+            }
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "table",
+        "page",
+        "rect_sp",
+        "width",
+        "height",
+        "depth",
+        "box_height",
+        "box_depth",
+        "box_kind",
+        "in_row",
+        "math"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "rule"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "table": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rect_sp": {
+          "type": "array"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "box_height": {
+          "type": "integer"
+        },
+        "box_depth": {
+          "type": "integer"
+        },
+        "box_kind": {
+          "enum": [
+            "hlist",
+            "vlist"
+          ]
+        },
+        "in_row": {
+          "type": "boolean"
+        },
+        "math": {
+          "type": "boolean"
+        },
+        "native_leader": {
+          "type": "boolean"
+        },
+        "glue_subtype": {
+          "type": "integer"
+        },
+        "cell": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "color": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rule_style": {
+          "type": "string"
+        },
+        "dash_sp": {
+          "type": "integer"
+        },
+        "gap_sp": {
+          "type": "integer"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "table",
+        "char"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "glyph_identity"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "table": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "char": {
+          "type": "integer"
+        },
+        "font": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "glyph_name": {
+          "type": "string"
+        },
+        "glyph_index": {
+          "type": "integer"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "snapshot"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "row"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "snapshot": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "table",
+        "page",
+        "glyphs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "glyphs"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "table": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "glyphs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "table",
+        "page",
+        "counts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "presence"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "table": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "counts": {
+          "type": "object",
+          "required": [
+            "glyphs",
+            "rules",
+            "row_glyphs",
+            "row_rules"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "glyphs": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rules": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "row_glyphs": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "row_rules": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
     }
   ]
 }

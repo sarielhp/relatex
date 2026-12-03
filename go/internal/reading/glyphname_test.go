@@ -1,28 +1,34 @@
 package reading
 
 import (
+	"github.com/sarielhp/relatex/internal/canonjson"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A named glyph without a character (marvosym's WashCotton) is a span of its own with its name;
 // the space before it and the text after it stay ordinary spans.
 func TestNamedUnmappedGlyphIsItsOwnSpan(t *testing.T) {
-	e := &Evidence{origins: map[uintptr]rec.Map{}}
-	block := rec.Map{"id": "b1", "content": []any{}}
+	e := &Evidence{origins: map[*Span]*SpanOrigin{}}
+	block := &Block{ID: "b1"}
 	paint := spanPaint{}
-	e.appendItemText(block, rec.Map{"type": "text", "text": "Wash", "space": ""}, paint, nil)
-	e.appendItemText(block, rec.Map{"type": "text", "text": "[unmapped]", "space": " ", "glyph_name": "WashCotton"}, paint, nil)
-	e.appendItemText(block, rec.Map{"type": "text", "text": "[unmapped]", "space": "", "glyph_name": "Tumbler"}, paint, nil)
-	e.appendItemText(block, rec.Map{"type": "text", "text": "x", "space": " "}, paint, nil)
-	want := []any{
-		rec.Map{"type": "text", "text": "Wash "},
-		rec.Map{"type": "text", "text": "[unmapped]", "glyph_name": "WashCotton"},
-		rec.Map{"type": "text", "text": "[unmapped]", "glyph_name": "Tumbler"},
-		rec.Map{"type": "text", "text": " x"},
+	appendItem := func(item *FlowItem) {
+		t.Helper()
+		if err := e.appendItemText(block, item, paint, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := rec.FetchList(block, "content"); !rec.Equal(got, want) {
+	appendItem(&FlowItem{Type: "text", Text: "Wash", HasText: true, Space: "", HasSpace: true})
+	appendItem(&FlowItem{Type: "text", Text: "[unmapped]", HasText: true, Space: " ", HasSpace: true, GlyphName: "WashCotton", HasGlyphName: true})
+	appendItem(&FlowItem{Type: "text", Text: "[unmapped]", HasText: true, Space: "", HasSpace: true, GlyphName: "Tumbler", HasGlyphName: true})
+	appendItem(&FlowItem{Type: "text", Text: "x", HasText: true, Space: " ", HasSpace: true})
+	want := []any{
+		map[string]any{"type": "text", "text": "Wash "},
+		map[string]any{"type": "text", "text": "[unmapped]", "glyph_name": "WashCotton"},
+		map[string]any{"type": "text", "text": "[unmapped]", "glyph_name": "Tumbler"},
+		map[string]any{"type": "text", "text": " x"},
+	}
+	got := encodeBlocksSlice([]*Block{block})[0]["content"]
+	if !canonjson.Equal(got, want) {
 		t.Errorf("spans = %v, want %v", got, want)
 	}
 }

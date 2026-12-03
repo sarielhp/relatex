@@ -6,13 +6,14 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
@@ -31,10 +32,22 @@ type element struct {
 	clips []*element
 }
 
+// Use is one SVG <use> glyph placement read from a page SVG.
+type Use struct {
+	Use       int64
+	Path      string
+	Text      string
+	Matrix    [6]float64
+	Bounds    [4]float64
+	HasBounds bool
+	Status    string
+}
+
 // Outlines is SVGGlyphOutlines: the glyph uses of a page SVG, each with its outline path,
 // accumulated matrix and measured bounds.
 type Outlines struct {
-	Uses []rec.Map
+	Uses      []map[string]any
+	TypedUses []Use
 	// signatures are the uses' own attributes, by use index: two opaque uses with equal ones at one
 	// accumulated matrix paint the same ink (repaint.go).
 	signatures []string
@@ -44,6 +57,8 @@ type Outlines struct {
 	shapes  []string
 	// fills are, by use index, the use's fill as written (inherited, black without one), lower case.
 	fills []string
+	// inkless are, by use index, whether a use paints nothing: fully transparent fill, no stroke (overpaint.go).
+	inkless []bool
 	// geometries are, by path id, a plain path target's outline (repaint.go).
 	geometries map[string]string
 	// filled is, by use index, the filled use a stroke companion strokes, or -1 (overpaint.go).
@@ -58,8 +73,12 @@ var (
 	memoLock sync.Mutex
 )
 
-// For is SVGGlyphOutlines.for: one reading per page SVG in this process.
-func For(svg []byte) *Outlines {
+// For is SVGGlyphOutlines.for: one reading per page SVG in this process. The returned reading is
+// a copy, so a caller changing it cannot corrupt the memoized one.
+func For(svg []byte) *Outlines { return reading(svg).clone() }
+
+// reading is the shared, memoized reading. Callers inside this package must not change it.
+func reading(svg []byte) *Outlines {
 	key := sha256.Sum256(svg)
 	memoLock.Lock()
 	cached, ok := memo[key]
@@ -79,18 +98,61 @@ func For(svg []byte) *Outlines {
 	return outlines
 }
 
-// Close is SVGGlyphOutlines.close?.
-func Close(left, right []any) bool {
+// clone copies a reading and every slice, map and use it holds.
+func (o *Outlines) clone() *Outlines {
+	if o == nil {
+		return nil
+	}
+	out := *o
+	out.Uses = make([]map[string]any, len(o.Uses))
+	for index, use := range o.Uses {
+		out.Uses[index] = cloneUse(use)
+	}
+	out.TypedUses = slices.Clone(o.TypedUses)
+	out.signatures = slices.Clone(o.signatures)
+	out.strokes = slices.Clone(o.strokes)
+	out.shapes = slices.Clone(o.shapes)
+	out.fills = slices.Clone(o.fills)
+	out.inkless = slices.Clone(o.inkless)
+	out.geometries = maps.Clone(o.geometries)
+	out.filled = slices.Clone(o.filled)
+	out.page = slices.Clone(o.page)
+	return &out
+}
+
+// cloneUse copies a use's record and its matrix and bounds lists.
+func cloneUse(use map[string]any) map[string]any {
+	out := make(map[string]any, len(use))
+	for name, value := range use {
+		if list, ok := value.([]any); ok {
+			out[name] = slices.Clone(list)
+		} else {
+			out[name] = value
+		}
+	}
+	return out
+}
+
+// CloseFloats reports whether two float slices have equal length and each element within tolerance.
+func CloseFloats(left, right []float64) bool {
 	if len(left) != len(right) {
 		return false
 	}
 	for index := range left {
-		a, aok := rec.Number(left[index])
-		b, bok := rec.Number(right[index])
-		if !aok || !bok {
-			rec.Fail("undefined method '-' for %T", left[index])
+		if !(abs(left[index]-right[index]) <= tolerance) {
+			return false
 		}
-		if !(abs(a-b) <= tolerance) {
+	}
+	return true
+}
+
+func closePair(left, right [2]float64) bool {
+	return abs(left[0]-right[0]) <= tolerance && abs(left[1]-right[1]) <= tolerance
+}
+
+func closeMatrix(left, right [6]float64) bool {
+	for i := range 6 {
+		if !(abs(left[i]-right[i]) <= tolerance) {
 			return false
 		}
 	}
@@ -104,25 +166,12 @@ func abs(value float64) float64 {
 	return value
 }
 
-// Quad is SVGGlyphOutlines.quad: a box as a quad, or the baseline point twice without one.
-func Quad(box, baseline any) []any {
-	var values []any
-	if list, ok := box.([]any); ok {
-		values = list
-	} else if box == nil || box == false {
-		point := rec.AsList(baseline)
-		values = append(append([]any{}, point...), point...)
-	} else {
-		values = rec.AsList(box)
+// QuadTyped builds an 8-element quad from bounds (when hasBounds) or the baseline point twice.
+func QuadTyped(bounds [4]float64, hasBounds bool, baseline [2]float64) [8]float64 {
+	if !hasBounds {
+		return [8]float64{baseline[0], baseline[1], baseline[0], baseline[1], baseline[0], baseline[1], baseline[0], baseline[1]}
 	}
-	at := func(index int) any {
-		if index < len(values) {
-			return values[index]
-		}
-		return nil
-	}
-	x0, y0, x1, y1 := at(0), at(1), at(2), at(3)
-	return []any{x0, y0, x1, y0, x0, y1, x1, y1}
+	return [8]float64{bounds[0], bounds[1], bounds[2], bounds[1], bounds[0], bounds[3], bounds[2], bounds[3]}
 }
 
 // parseOutlines reads the SVG (already validated by PDFLayout.validate_svg!'s rules) into
@@ -137,25 +186,33 @@ func parseOutlines(svg []byte) *Outlines {
 			continue
 		}
 		if _, seen := ids[id]; seen {
-			rec.Fail("Duplicate SVG outline identity")
+			fail("Duplicate SVG outline identity")
 		}
 		ids[id] = item
 	}
 	paths := map[string]boundsMeasure{}
-	result := &Outlines{Uses: make([]rec.Map, 0, len(uses)), signatures: make([]string, 0, len(uses)),
-		strokes: make([]float64, 0, len(uses)), shapes: make([]string, 0, len(uses)), geometries: map[string]string{},
-		page: pageBox(elements)}
+	result := &Outlines{
+		Uses:       make([]map[string]any, 0, len(uses)),
+		TypedUses:  make([]Use, 0, len(uses)),
+		signatures: make([]string, 0, len(uses)),
+		strokes:    make([]float64, 0, len(uses)),
+		shapes:     make([]string, 0, len(uses)),
+		geometries: map[string]string{},
+		page:       pageBox(elements),
+	}
 	for index, use := range uses {
 		data := useData(use, index, ids, paths)
-		if id := rec.FetchString(data, "path"); ids[id].name == "path" {
-			result.geometries[id] = ids[id].attrs["fill-rule"] + "\x00" + ids[id].attrs["d"]
-		} else if ids[id].name == "g" {
-			result.geometries[id] = groupGeometry(ids[id])
+		if ids[data.Path].name == "path" {
+			result.geometries[data.Path] = ids[data.Path].attrs["fill-rule"] + "\x00" + ids[data.Path].attrs["d"]
+		} else if ids[data.Path].name == "g" {
+			result.geometries[data.Path] = groupGeometry(ids[data.Path])
 		}
-		result.Uses = append(result.Uses, data)
+		result.TypedUses = append(result.TypedUses, data)
+		result.Uses = append(result.Uses, useToMap(data))
 		result.signatures = append(result.signatures, signature(use))
 		result.fills = append(result.fills, fillOf(use))
-		result.strokes = append(result.strokes, strokeCompanion(use, rec.FetchList(data, "matrix")))
+		result.inkless = append(result.inkless, inklessUse(use))
+		result.strokes = append(result.strokes, strokeCompanion(use, data.Matrix))
 		result.shapes = append(result.shapes, shape(use))
 	}
 	result.filled = result.filledUses()
@@ -193,15 +250,14 @@ func fillOf(use *element) string {
 // filledAs narrows several uses at one placement to the ones filled in the paint's own color (the white
 // box and the black pattern of one Type3 hatch glyph pair drawn at one origin, papers6/0899); when the
 // color tells none or all apart, matches stay as they are.
-func (o *Outlines) filledAs(matches []rec.Map, paint rec.Map) []rec.Map {
-	color, known := paint["fill"].(string)
-	if !known {
+func (o *Outlines) filledAs(matches []Use, paint *Paint) []Use {
+	if !paint.HasFill {
 		return matches
 	}
-	kept := []rec.Map{}
+	kept := []Use{}
 	for _, entry := range matches {
-		use := int(rec.FetchInt(entry, "use"))
-		if use < len(o.fills) && o.fills[use] == color {
+		use := int(entry.Use)
+		if use < len(o.fills) && o.fills[use] == paint.Fill {
 			kept = append(kept, entry)
 		}
 	}
@@ -220,7 +276,7 @@ func readElements(svg []byte) (all, uses []*element) {
 			break
 		}
 		if err != nil {
-			rec.Fail("Invalid native trace XML: %s", err.Error())
+			fail("Invalid native trace XML: %s", err.Error())
 		}
 		switch typed := token.(type) {
 		case xml.StartElement:
@@ -253,29 +309,29 @@ func qualified(name xml.Name) string {
 	return name.Space + ":" + name.Local
 }
 
-func useData(use *element, index int, ids map[string]*element, paths map[string]boundsMeasure) rec.Map {
+func useData(use *element, index int, ids map[string]*element, paths map[string]boundsMeasure) Use {
 	href, ok := use.attrs["xlink:href"]
 	if !ok {
 		href, ok = use.attrs["href"]
 	}
 	if !ok || !strings.HasPrefix(href, "#") {
-		rec.Fail("Glyph outline must reference a local path")
+		fail("Glyph outline must reference a local path")
 	}
 	id := strings.TrimPrefix(href, "#")
 	target, found := ids[id]
 	if !found {
-		rec.Fail("Missing SVG glyph outline")
+		fail("Missing SVG glyph outline")
 	}
 	pieces := outlinePieces(target)
 	for _, key := range []string{"x", "y", "width", "height"} {
 		if _, offset := use.attrs[key]; offset {
-			rec.Fail("Unsupported SVG glyph offset")
+			fail("Unsupported SVG glyph offset")
 		}
 	}
 	matrix := geometry.Compose(chain(use.parent), parseTransform(use.attrs["transform"]))
 	var bounds []float64
-	for index, piece := range pieces {
-		key := id + "\x00" + strconv.Itoa(index)
+	for pieceIdx, piece := range pieces {
+		key := id + "\x00" + strconv.Itoa(pieceIdx)
 		measure, ok := paths[key]
 		if !ok {
 			measure = pieceMeasure(piece)
@@ -283,28 +339,35 @@ func useData(use *element, index int, ids map[string]*element, paths map[string]
 		}
 		bounds = unionBox(bounds, clipBounds(measure.bounds(pieceMatrix(matrix, piece)), matrix, piece))
 	}
-	status := "measured"
-	var boundsValue any
-	if bounds == nil {
-		status = "empty_outline"
-	} else {
-		boundsValue = geometry.Floats(bounds)
+	var matrixArr [6]float64
+	copy(matrixArr[:], matrix)
+	u := Use{
+		Use:    int64(index),
+		Path:   id,
+		Text:   use.attrs["data-text"],
+		Matrix: matrixArr,
+		Status: "measured",
 	}
-	return rec.Map{"use": int64(index), "path": id, "text": use.attrs["data-text"], "matrix": geometry.Floats(matrix),
-		"bounds": boundsValue, "status": status}
+	if bounds == nil {
+		u.Status = "empty_outline"
+	} else {
+		u.HasBounds = true
+		copy(u.Bounds[:], bounds)
+	}
+	return u
 }
 
 // chain is the transform of an element and its ancestors up to the root.
 func chain(node *element) []float64 {
 	if node == nil {
-		rec.Fail("Detached SVG glyph outline")
+		fail("Detached SVG glyph outline")
 	}
 	if node.chain != nil {
 		return node.chain
 	}
 	if node.name == "svg" {
 		if _, transformed := node.attrs["transform"]; transformed || !node.root {
-			rec.Fail("Unsupported SVG root transform")
+			fail("Unsupported SVG root transform")
 		}
 		node.chain = geometry.Identity
 		return node.chain

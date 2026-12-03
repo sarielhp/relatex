@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // The structural checks of the page's landmarks, named groups and visual rules (decision 095),
@@ -26,57 +26,62 @@ var (
 // status notice and, when the page has contents, the link to them; main is the skip link's
 // target; the bibliography the document's citations place in a section of its own is a
 // doc-bibliography landmark named by its heading.
-func landmarkItems(document rec.Map, page []byte) []any {
-	items := []any{}
+func landmarkItems(doc *paperdoc.Document, page []byte) []Item {
+	items := []Item{}
 	text := string(page)
 	banner := headerElement.FindStringSubmatch(text)
 	switch {
 	case banner == nil:
-		items = append(items, rec.Map{"landmark": "banner"})
+		items = append(items, Item{Kind: ItemLandmark, Landmark: "banner"})
 	case !strings.Contains(banner[1], `role="status"`):
-		items = append(items, rec.Map{"landmark": "banner", "missing": "status"})
+		items = append(items, Item{Kind: ItemLandmark, Landmark: "banner", Missing: "status"})
 	case contentsNav.MatchString(text) && !strings.Contains(banner[1], `href="#`+htmlkit.ContentsID+`"`):
-		items = append(items, rec.Map{"landmark": "banner", "missing": "contents"})
+		items = append(items, Item{Kind: ItemLandmark, Landmark: "banner", Missing: "contents"})
 	}
 	if !mainElement.MatchString(text) {
-		items = append(items, rec.Map{"landmark": "main"})
+		items = append(items, Item{Kind: ItemLandmark, Landmark: "main"})
 	}
 	switch {
-	case htmlkit.BibliographySection(document) != "":
+	case htmlkit.BibliographySectionOf(doc) != "":
 		if !bibliography.MatchString(text) {
-			items = append(items, rec.Map{"landmark": "doc-bibliography"})
+			items = append(items, Item{Kind: ItemLandmark, Landmark: "doc-bibliography"})
 		}
-	case htmlkit.English(document):
-		if _, _, _, run := htmlkit.BibliographyRun(document); run && !bibRun.MatchString(text) {
-			items = append(items, rec.Map{"landmark": "doc-bibliography"})
+	case htmlkit.EnglishOf(doc):
+		if _, _, _, found := htmlkit.BibliographyRunOf(doc); found && !bibRun.MatchString(text) {
+			items = append(items, Item{Kind: ItemLandmark, Landmark: "doc-bibliography"})
 		}
 	}
 	return items
 }
 
 // groupItems: theorem-like structures and proofs that are not named groups.
-func groupItems(page []byte) []any {
+func groupItems(page []byte) []Item {
 	return unmarkedItems(page, groupOpener, groupNamed)
 }
 
 // styleItems: the rules of check (htmlkit.VisualRules) the page's stylesheet lacks.
-func styleItems(check string, page []byte) []any {
+func styleItems(check string, page []byte) []Item {
 	style := ""
 	if match := styleElement.FindSubmatch(page); match != nil {
 		style = string(match[1])
 	}
-	items := []any{}
+	items := []Item{}
 	for _, rule := range htmlkit.MissingVisualRules(check, style) {
-		items = append(items, rec.Map{"rule": rule})
+		items = append(items, Item{Kind: ItemStyle, Rule: rule})
 	}
 	return items
 }
 
 // contrastItems: the palette pairs of the page's stylesheet below the contrast WCAG asks.
-func contrastItems(page []byte) []any {
+func contrastItems(page []byte) []Item {
 	style := ""
 	if match := styleElement.FindSubmatch(page); match != nil {
 		style = string(match[1])
 	}
-	return htmlkit.ThemeContrastGaps(style)
+	gaps := htmlkit.ContrastGaps(style)
+	items := make([]Item, len(gaps))
+	for index, entry := range gaps {
+		items[index] = Item{Kind: ItemContrast, Contrast: entry}
+	}
+	return items
 }

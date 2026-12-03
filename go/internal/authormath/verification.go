@@ -3,18 +3,15 @@ package authormath
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/sarielhp/relatex/internal/authortex"
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
@@ -22,12 +19,9 @@ import (
 // KaTeX and MathJax know too.
 const preamble = "\\documentclass{article}\n\\usepackage{amsmath,amssymb,amsfonts,mathtools,bm,mathrsfs}\n"
 
-// Root is the repository root: the collector (tex/) the verification run loads.
-var Root string
-
 type candidate struct {
 	id     string
-	nodes  []rec.Map
+	nodes  []*MathNode
 	source string
 }
 
@@ -36,8 +30,10 @@ type candidate struct {
 // LuaLaTeX run through the same collector, and its MathML is compared with the paper's. A
 // formula whose structure matches is verified; LuaTeX decides what the TeX means.
 type verification struct {
-	document  rec.Map
-	nodes     []rec.Map
+	macros    map[string]Macro
+	pkgList   []string
+	nodes     []*MathNode
+	root      string
 	work      string
 	doctor    *texsandbox.Doctor
 	cache     bool
@@ -46,23 +42,28 @@ type verification struct {
 	prefix    string
 }
 
-// Verify is MathVerification.new(document, work:, engine:).verify!; nodes are the document's
-// math nodes in the order the document made them.
-func Verify(document rec.Map, nodes []rec.Map, work, engine string) float64 {
-	v := &verification{document: document, nodes: nodes, work: work, doctor: texsandbox.Current(engine), cache: true}
+func verify(nodes []*MathNode, macros map[string]Macro, packages []string, root, work, engine string) {
+	v := &verification{
+		macros:  macros,
+		pkgList: packages,
+		nodes:   nodes,
+		root:    root,
+		work:    work,
+		doctor:  texsandbox.Current(engine),
+		cache:   true,
+	}
 	candidates := v.candidates()
 	if len(candidates) == 0 {
-		return 0
+		return
 	}
-	started := time.Now()
 	v.pass(candidates, false)
 	// Whether a math font package changes how letters map depends on the class too: formulas
 	// that differ are tried again with the paper's font packages loaded.
-	if packages, _ := document["math_packages"].([]any); len(packages) > 0 {
+	if len(v.pkgList) > 0 {
 		differing := []candidate{}
 		for _, item := range candidates {
 			for _, node := range item.nodes {
-				if rec.AsMap(node["tex"])["status"] != "verified" {
+				if node.TeX == nil || node.TeX.Status != "verified" {
 					differing = append(differing, item)
 					break
 				}
@@ -72,28 +73,28 @@ func Verify(document rec.Map, nodes []rec.Map, work, engine string) float64 {
 			v.pass(differing, true)
 		}
 	}
-	return time.Since(started).Seconds()
 }
 
-func texOf(node rec.Map) rec.Map { return rec.AsMap(node["tex"]) }
-
 func (v *verification) candidates() []candidate {
-	singles := [][]rec.Map{}
-	grouped := omap.New[any, []rec.Map]()
+	singles := [][]*MathNode{}
+	grouped := omap.New[Reference, []*MathNode]()
 	for _, node := range v.nodes {
-		tex, _ := node["tex"].(rec.Map)
-		if node["type"] != "math" || tex["status"] != "unverified" {
+		if node == nil {
+			fail("expected a math node, got <nil>")
+		}
+		if node.TeX == nil || node.TeX.Status != "unverified" {
 			continue
 		}
-		if group := tex["group"]; truthy(group) {
-			rows, _ := grouped.Get(group)
-			grouped.Set(group, append(rows, node))
+		if node.TeX.Group.present() {
+			node.TeX.Group.checkKey(grouped.Len() == 0)
+			rows, _ := grouped.Get(node.TeX.Group)
+			grouped.Set(node.TeX.Group, append(rows, node))
 			continue
 		}
-		singles = append(singles, []rec.Map{node})
+		singles = append(singles, []*MathNode{node})
 	}
-	grouped.Each(func(_ any, rows []rec.Map) {
-		sort.SliceStable(rows, func(i, j int) bool { return less(texOf(rows[i])["row"], texOf(rows[j])["row"]) })
+	grouped.Each(func(_ Reference, rows []*MathNode) {
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].TeX.RowNum < rows[j].TeX.RowNum })
 		singles = append(singles, rows)
 	})
 	result := make([]candidate, len(singles))
@@ -103,18 +104,12 @@ func (v *verification) candidates() []candidate {
 	return result
 }
 
-func less(left, right any) bool {
-	a, _ := rec.Number(left)
-	b, _ := rec.Number(right)
-	return a < b
-}
-
 // collectorDigest is MathVerification.collector_digest: the collector's files (tex/*), by
 // name and content, as Ruby joins them.
-func collectorDigest() string {
-	paths, err := filepath.Glob(filepath.Join(Root, "tex", "*"))
+func collectorDigest(root string) string {
+	paths, err := filepath.Glob(filepath.Join(root, "tex", "*"))
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	sort.Strings(paths)
 	lines := []string{}
@@ -134,8 +129,7 @@ func digest(text string) string {
 
 func (v *verification) cacheKey(item candidate) string {
 	if v.prefix == "" {
-		macros, _ := v.document["math_macros"].(rec.Map)
-		v.prefix = digest(strings.Join([]string{v.preamble(), authortex.Block(macros) + PairedBlock(macros), collectorDigest()}, "\x00"))
+		v.prefix = digest(strings.Join([]string{v.preamble(), macroBlock(v.macros), collectorDigest(v.root)}, "\x00"))
 	}
 	return digest(v.prefix + "\x00" + item.source)
 }
@@ -144,45 +138,18 @@ func cachePath(key string) string {
 	return filepath.Join(command.CacheRoot(), "math-verification", key[:2], key+".json")
 }
 
-func readCache(key string) (any, bool) {
-	file, err := os.Open(cachePath(key))
-	if err != nil {
-		return nil, false
-	}
-	defer file.Close()
-	value, err := canonjson.Decode(file)
-	if err != nil || value == nil {
-		return nil, false
-	}
-	return value, true
-}
-
-func writeCache(key string, mathml []any) {
-	path := cachePath(key)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		rec.Fail("%v", err)
-	}
-	bytes, err := canonjson.Marshal(mathml)
-	if err != nil {
-		rec.Fail("%v", err)
-	}
-	if err := canonjson.WriteAtomic(path, bytes); err != nil {
-		rec.Fail("%v", err)
-	}
-}
-
 // cached: a candidate typeset before, with the same macros, preamble and collector, is not
 // typeset again: its MathML is kept by content.
-func (v *verification) cached(candidates []candidate) map[string]any {
+func (v *verification) cached(candidates []candidate) map[string][]string {
 	if !v.cache {
 		return v.typesetAll(candidates)
 	}
 	keys := map[string]string{}
-	found := map[string]any{}
+	found := map[string][]string{}
 	remaining := []candidate{}
 	for _, item := range candidates {
 		keys[item.id] = v.cacheKey(item)
-		if value, ok := readCache(keys[item.id]); ok {
+		if value, ok := readCacheList(keys[item.id]); ok {
 			found[item.id] = value
 		} else {
 			remaining = append(remaining, item)
@@ -192,31 +159,30 @@ func (v *verification) cached(candidates []candidate) map[string]any {
 	for id, mathml := range typeset {
 		key, ok := keys[id]
 		if !ok {
-			panic(rec.Failure{Message: fmt.Sprintf("key not found: %q", id), Lookup: true})
+			stagefail.LookupFail(id)
 		}
-		writeCache(key, rec.AsList(mathml))
+		writeCacheList(key, mathml)
 		found[id] = mathml
 	}
 	return found
 }
 
-func candidateSource(nodes []rec.Map) string {
-	tex := texOf(nodes[0])
-	environment, _ := tex["environment"].(string)
-	if truthy(tex["group"]) {
+func candidateSource(nodes []*MathNode) string {
+	tex := nodes[0].TeX
+	if tex.Group.present() {
 		rows := make([]string, len(nodes))
 		for index, node := range nodes {
-			rows[index] = authortex.Shipped(rec.FetchString(texOf(node), "text"))
+			rows[index] = authortex.Shipped(node.TeX.Text)
 		}
-		return "\\begin{" + environment + "}\n" + strings.Join(rows, "\\\\\n") + "\n\\end{" + environment + "}\\par\n"
+		return "\\begin{" + tex.Environment + "}\n" + strings.Join(rows, "\\\\\n") + "\n\\end{" + tex.Environment + "}\\par\n"
 	}
-	text := authortex.Shipped(rec.FetchString(tex, "text"))
+	text := authortex.Shipped(tex.Text)
 	// Each candidate ends a paragraph: TeX stops after 100 errors within one.
-	if rec.Fetch(tex, "form") == "inline" {
+	if tex.Form == "inline" {
 		return "\\leavevmode\\setbox0\\hbox{$" + text + "$}\\par\n"
 	}
-	if environment != "" {
-		return "\\begin{" + environment + "}\n" + text + "\n\\end{" + environment + "}\\par\n"
+	if tex.Environment != "" {
+		return "\\begin{" + tex.Environment + "}\n" + text + "\n\\end{" + tex.Environment + "}\\par\n"
 	}
 	return "\\[\n" + text + "\n\\]\\par\n"
 }
@@ -225,10 +191,11 @@ func candidateSource(nodes []rec.Map) string {
 func (v *verification) preamble() string {
 	text := preamble
 	if v.packages {
-		packages, _ := v.document["math_packages"].([]any)
-		for _, name := range packages {
-			text += "\\usepackage" + rec.AsString(name) + "\n"
+		var textSb195 strings.Builder
+		for _, name := range v.pkgList {
+			textSb195.WriteString("\\usepackage" + name + "\n")
 		}
+		text += textSb195.String()
 	}
 	return text
 }
@@ -245,60 +212,69 @@ func (v *verification) pass(candidates []candidate, packages bool) {
 	}
 	results := v.cached(candidates)
 	for _, item := range candidates {
-		typeset, _ := results[item.id].([]any)
-		judge(item, typeset)
+		judge(item, results[item.id])
 	}
 }
 
 func mkdir(path string) {
 	if err := os.MkdirAll(path, 0o755); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }
 
 func writeFile(path, text string) {
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }
 
-func judge(item candidate, typeset []any) {
+func judge(item candidate, typeset []string) {
 	// Nested formulas (\text{$x$}) come before their outer one: the last ones are the candidate's.
 	if len(typeset) > len(item.nodes) {
 		typeset = typeset[len(typeset)-len(item.nodes):]
 	}
 	for index, node := range item.nodes {
-		tex := texOf(node)
-		difference := "not typeset"
-		if index < len(typeset) && truthy(typeset[index]) {
-			difference = Difference(rec.FetchString(node, "mathml"), rec.AsString(typeset[index]))
+		diff := "not typeset"
+		if index < len(typeset) && typeset[index] != "" {
+			diff = Difference(node.MathML, typeset[index])
 		}
-		updated := rec.Map{}
-		for key, value := range tex {
-			updated[key] = value
-		}
-		if difference != "" {
-			updated["status"], updated["reason"], updated["difference"] = "unverified", "math.source_differs", difference
+		updated := *node.TeX
+		if diff != "" {
+			updated.Status = "unverified"
+			updated.Reason = "math.source_differs"
+			updated.Difference = diff
 		} else {
-			delete(updated, "reason")
-			delete(updated, "difference")
-			updated["status"] = "verified"
+			updated.Reason = ""
+			updated.Difference = ""
+			updated.Status = "verified"
 		}
-		node["tex"] = updated
+		node.TeX = &updated
 	}
 }
 
 // typesetAll typesets the candidates after the standard preamble and the kept macro block.
-func (v *verification) typesetAll(candidates []candidate) map[string]any {
+func (v *verification) typesetAll(candidates []candidate) map[string][]string {
 	if len(candidates) == 0 {
-		return map[string]any{}
+		return map[string][]string{}
 	}
-	macros, _ := v.document["math_macros"].(rec.Map)
 	ids := make([]string, len(candidates))
 	for index, item := range candidates {
 		ids[index] = item.id
 	}
-	typesetter := &Typesetter{Directory: v.directory, Header: v.preamble() + authortex.Block(macros) + PairedBlock(macros),
-		Doctor: v.doctor, Attempt: "math-verification"}
-	return typesetter.Typeset(ids)
+	typesetter := &Typesetter{
+		Directory:    v.directory,
+		Header:       v.preamble() + macroBlock(v.macros),
+		Doctor:       v.doctor,
+		ResourceRoot: v.root,
+		Attempt:      "math-verification",
+	}
+	return typesetter.typeset(ids)
+}
+
+func macroBlock(macros map[string]Macro) string {
+	definitions := make(map[string]authortex.Macro, len(macros))
+	for name, macro := range macros {
+		definitions[name] = authortex.Macro{Parameters: int(macro.Parameters), Body: macro.Body}
+	}
+	return authortex.BlockMacros(definitions) + PairedBlock(macros)
 }

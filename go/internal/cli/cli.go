@@ -5,6 +5,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,18 +15,16 @@ import (
 
 	"github.com/sarielhp/clihelp"
 
+	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/exportwriter"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/rubynum"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // legacyCommands is ProductCLI::LEGACY_COMMANDS: the development commands of the Ruby program.
 var legacyCommands = []string{"experiment", "inspect", "html", "convert-fixture"}
-
-// Root is the program's resources: the repository, or the unpacked package.
-var Root string
 
 // Name is the name the program was run under: as rlx (a link to relatex) it publishes its products
 // beside the main file like latexmk; as relatex it leaves them in the output directory.
@@ -41,17 +40,13 @@ func (f systemFailure) Error() string { return f.message }
 func systemCall(err error) systemFailure { return systemFailureAt(err, "rb_sysopen") }
 
 func systemFailureAt(err error, function string) systemFailure {
-	var path *os.PathError
-	if errors.As(err, &path) {
-		var errno syscall.Errno
-		if errors.As(path.Err, &errno) {
+	if path, ok := errors.AsType[*os.PathError](err); ok {
+		if errno, ok := errors.AsType[syscall.Errno](path.Err); ok {
 			return systemFailure{rubyErrno(errno) + " @ " + function + " - " + path.Path}
 		}
 	}
-	var link *os.LinkError
-	if errors.As(err, &link) {
-		var errno syscall.Errno
-		if errors.As(link.Err, &errno) {
+	if link, ok := errors.AsType[*os.LinkError](err); ok {
+		if errno, ok := errors.AsType[syscall.Errno](link.Err); ok {
 			return systemFailure{rubyErrno(errno) + " @ " + function + " - (" + link.Old + ", " + link.New + ")"}
 		}
 	}
@@ -72,21 +67,20 @@ var messages io.Writer = os.Stderr
 
 // Run is ProductCLI#run (with bin/relatex's choice between it and the development
 // commands): the exit status, after writing the report to stdout and messages to stderr.
-func Run(arguments []string, stdout io.Writer, stderr *os.File) (status int) {
+func Run(root string, arguments []string, stdout io.Writer, stderr *os.File) (status int) {
 	messages = stderr
 	conversionHuman = nil
 	command.Trace("relatex begins")
 	defer command.Trace("relatex ends")
 	colour := colourful(stderr)
 	defer finish(stdout, stderr, colour, &status)
-	exportwriter.SetRoots(Root)
 	if !handles(arguments) {
-		rec.Fail("%s was a development command of the archived Ruby relatex; relatex does not have it", arguments[0])
+		stagefail.Fail("%s was a development command of the archived Ruby relatex; relatex does not have it", arguments[0])
 	}
 	if len(arguments) > 0 && arguments[0] == "verify" {
-		rec.Fail("%s", acceptanceRefusal)
+		stagefail.Fail("%s", acceptanceRefusal)
 	}
-	current := newSession(stdout, stderr)
+	current := newSession(root, stdout, stderr)
 	app := current.app()
 	if err := app.Execute(legacySynctex(arguments)); err != nil {
 		app.PrintError(err)
@@ -107,23 +101,24 @@ func (s *session) report(stdout io.Writer, stderr io.Writer, colour bool) int {
 	result := s.result
 	switch {
 	case s.convert.human:
-		report := reportFile(rec.ToS(result.Get("directory")))
+		report := reportFile(toString(result.Get("directory")))
 		write(stderr, humanErrors(result, report, colour))
 		write(stdout, humanSummary(result, colour)+"\n")
 	default:
 		if lines := diagnosticLines(result); len(lines) > 0 {
 			write(stderr, diagnosticsText(lines, colour)+"\n")
 		}
-		if summary != "" {
+		switch {
+		case summary != "":
 			write(stdout, summary+"\n")
-		} else if s.human != nil && !s.asReport {
+		case s.human != nil && !s.asReport:
 			write(stdout, s.human(result))
-		} else {
+		default:
 			write(stdout, string(ojson.Pretty(result))+"\n")
 		}
 	}
 	human := summary != "" || s.convert.human || (s.human != nil && !s.asReport)
-	return exitStatus(rec.ToS(result.Get("status")), human)
+	return exitStatus(toString(result.Get("status")), human)
 }
 
 // exitStatus is 1 for a failed run. A run that wrote its products with diagnostics is 3 in a
@@ -159,7 +154,7 @@ func diagnosticLines(result ojson.Object) []string {
 	list, _ := result.Get("diagnostic_lines").([]any)
 	lines := make([]string, 0, len(list))
 	for _, line := range list {
-		lines = append(lines, rec.ToS(line))
+		lines = append(lines, toString(line))
 	}
 	return lines
 }
@@ -179,7 +174,7 @@ func finish(stdout io.Writer, stderr *os.File, colour bool, status *int) {
 	case usageFailure:
 		warn(stderr, "Error: "+typed.message)
 		*status = 2
-	case rec.Failure:
+	case stagefail.Failure:
 		warn(stderr, failureOutput(typed.Message, colour))
 		*status = 1
 	case systemFailure:
@@ -208,16 +203,16 @@ func write(out io.Writer, text string) {
 }
 
 // version is Relatex::VERSION.
-func version() string {
-	bytes, err := os.ReadFile(versionPath())
+func version(root string) string {
+	bytes, err := os.ReadFile(versionPath(root))
 	if err != nil {
 		panic(systemCall(err))
 	}
-	return rec.Strip(string(bytes))
+	return strings.Trim(string(bytes), " \t\n\v\f\r\x00")
 }
 
 // versionPath is the file holding the program's version.
-func versionPath() string { return filepath.Join(Root, "VERSION") }
+func versionPath(root string) string { return filepath.Join(root, "VERSION") }
 
 // usageFailure is a command line that parses but cannot be run: the command's own check of its options and words.
 type usageFailure struct{ message string }
@@ -259,7 +254,7 @@ func readFile(path string) []byte {
 func readOrdered(path string) any {
 	value, err := ojson.Decode(strings.NewReader(string(readFile(path))))
 	if err != nil {
-		rec.Fail("%s", jsonMessage(err))
+		stagefail.Fail("%s", jsonMessage(err))
 	}
 	return value
 }
@@ -271,7 +266,7 @@ func workspaceRoot(root string) string {
 		panic(systemFailureAt(err, "rb_dir_s_mkdir"))
 	}
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		rec.Fail("Workspace root is a symlink")
+		stagefail.Fail("Workspace root is a symlink")
 	}
 	return realpath(path)
 }
@@ -311,4 +306,99 @@ func failureOutput(message string, colour bool) string {
 		return withTeXNotice(message, humanFailure(message, colour), colour)
 	}
 	return withTeXNotice(message, failureText(message, colour), colour)
+}
+
+// Package-private stagefail and JSON decoding helpers.
+func failRuntime(format string, args ...any) { stagefail.Fail(format, args...) }
+
+func lookupFail(format string, args ...any) {
+	panic(stagefail.Failure{Message: fmt.Sprintf(format, args...), Lookup: true})
+}
+
+// failureMessage is a recovered Relatex::Failure's message; anything else panics on.
+func failureMessage(recovered any) (string, bool) {
+	if recovered == nil {
+		return "", false
+	}
+	if failure, ok := recovered.(stagefail.Failure); ok && !failure.Lookup {
+		return failure.Message, true
+	}
+	panic(recovered)
+}
+
+// anyFailureMessage reports whether recovered is any stagefail.Failure (including Lookup).
+func anyFailureMessage(recovered any) (string, bool) {
+	if recovered == nil {
+		return "", false
+	}
+	if failure, ok := recovered.(stagefail.Failure); ok {
+		return failure.Message, true
+	}
+	return "", false
+}
+
+func toString(value any) string {
+	if value == nil {
+		return ""
+	}
+	if text, ok := value.(string); ok {
+		return text
+	}
+	return fmt.Sprint(value)
+}
+
+func equalValue(a, b any) bool           { return canonjson.Equal(a, b) }
+func inspectString(text string) string   { return ojson.InspectString(text) }
+func asNumber(value any) (float64, bool) { return rubynum.Number(value) }
+
+func requireString(value any) string {
+	text, ok := value.(string)
+	if !ok {
+		stagefail.Fail("expected a string, got %T", value)
+	}
+	return text
+}
+
+func requireMap(value any) map[string]any {
+	m, ok := value.(map[string]any)
+	if !ok {
+		stagefail.Fail("expected an object, got %T", value)
+	}
+	return m
+}
+
+func requireList(value any) []any {
+	list, ok := value.([]any)
+	if !ok {
+		stagefail.Fail("expected an array, got %T", value)
+	}
+	return list
+}
+
+func requireInt(value any) int64 {
+	number, ok := value.(int64)
+	if !ok {
+		stagefail.Fail("expected an integer, got %T", value)
+	}
+	return number
+}
+
+func fetchValue(m map[string]any, key string) any {
+	value, ok := m[key]
+	if !ok {
+		panic(stagefail.Failure{Message: fmt.Sprintf("key not found: %q", key), Lookup: true})
+	}
+	return value
+}
+
+func fetchMap(m map[string]any, key string) map[string]any { return requireMap(fetchValue(m, key)) }
+func fetchList(m map[string]any, key string) []any         { return requireList(fetchValue(m, key)) }
+func fetchString(m map[string]any, key string) string      { return requireString(fetchValue(m, key)) }
+
+func requireNode(nodes map[string]any, id string) map[string]any {
+	node, ok := nodes[id].(map[string]any)
+	if !ok {
+		panic(stagefail.Failure{Message: "key not found: " + ojson.InspectString(id), Lookup: true})
+	}
+	return node
 }

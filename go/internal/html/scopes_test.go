@@ -8,33 +8,29 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablelayout"
-	"github.com/sarielhp/relatex/internal/tablelayout/tablefixture"
-	"github.com/sarielhp/relatex/internal/tablemodel"
+	"github.com/sarielhp/relatex/internal/tablemodel/tablefixture"
 )
 
 // scopeFixture is a grid of test/fixtures/table_headers (tablelayout's header rule cases) as a
 // table_grid span.
-func scopeFixture(t *testing.T, name string) rec.Map {
+func scopeFixture(t *testing.T, name string) map[string]any {
 	t.Helper()
-	tablemodel.Root = filepath.Join("..", "..", "..")
 	file, err := os.Open(filepath.Join("..", "..", "..", "test", "fixtures", "table_headers", name+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	value, err := canonjson.Decode(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tablefixture.Span("t-"+name, rec.FetchMap(rec.AsMap(value), "grid"))
+	return tablefixture.Span("t-"+name, fetchMap(asMap(value), "grid"))
 }
 
 // A classic projection's cells take the same scopes by row and column.
 func TestClassicScopes(t *testing.T) {
-	grid := rec.FetchMap(scopeFixture(t, "bold_first_column"), "grid")
-	layout := tablelayout.NewLayout(tablelayout.NewTable(grid, nil))
+	grid := fetchMap(scopeFixture(t, "bold_first_column"), "grid")
+	layout, _ := tableLayout("../../..", grid, nil)
 	head, body := classicScopes(layout, 0), classicScopes(layout, 2)
 	if head(0) != "col" || head(2) != "col" || body(0) != "row" || body(1) != "" {
 		t.Fatalf("scopes %q %q %q %q", head(0), head(2), body(0), body(1))
@@ -50,7 +46,7 @@ var cellOpener = regexp.MustCompile(`<(t[hd]) (?:(scope="[a-z]+") )?[^>]*data-ri
 func TestTableHeaderScopes(t *testing.T) {
 	var outline strings.Builder
 	for _, name := range []string{"bold_first_column", "multicolumn_groups", "rule_after_first_column", "rule_after_every_column"} {
-		page := (&Paper{document: rec.Map{}}).TableGridSpan(scopeFixture(t, name))
+		page := testPaper(nil, nil).TableGridSpan(scopeFixture(t, name))
 		outline.WriteString("# " + name + "\n")
 		for _, match := range cellOpener.FindAllStringSubmatch(page, -1) {
 			outline.WriteString(match[3] + " " + match[1] + " " + match[2] + "\n")

@@ -16,7 +16,7 @@ import (
 // convertDescription and convertLong are the convert command's help (ProductCLI::CONVERT_BANNER).
 const convertDescription = "Convert a paper (a ZIP, a directory or a .tex file) into Markdown, HTML and the other formats"
 
-const convertLong = "Defaults: input '.', Markdown and HTML, output/ holding only the formats asked for; the full product is kept in the project cache\n" +
+const convertLong = "Defaults: input '.', Markdown and HTML, each written under the current directory (markdown/, html/; -o DIR changes that) and nothing else; the full product is kept in the project cache\n" +
 	"Main file: --main, else the only top-level .tex besides prefix.tex and prelim.tex, else the only .tex that begins a document;\n" +
 	"among several documents: arXiv's 00README top-level file, one the others input, one in the root directory\n" +
 	"TeX search path: your TEXINPUTS, read from the main file's directory as lualatex reads it (--hermetic, or an archive input: the paper's own files and the TeX tree only)"
@@ -24,13 +24,16 @@ const convertLong = "Defaults: input '.', Markdown and HTML, output/ holding onl
 // convertFlags is what a convert command line asked for: the options as the configuration reads
 // them (only the ones given), and whether it named an option of the archived acceptance suite.
 type convertFlags struct {
+	root    string
 	given   map[string]any
 	refused bool
 	// human is a conversion that prints for a person (the JSON run report is --report).
 	human bool
 }
 
-func newConvertFlags() *convertFlags { return &convertFlags{given: map[string]any{}} }
+func newConvertFlags(root string) *convertFlags {
+	return &convertFlags{root: root, given: map[string]any{}}
+}
 
 // set returns the handler of an option that stores one string under key.
 func (f *convertFlags) set(key string) func(string) error {

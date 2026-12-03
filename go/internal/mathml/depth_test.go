@@ -1,10 +1,9 @@
 package mathml
 
 import (
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // nestedFormula is a formula whose innermost element is depth levels below the root.
@@ -14,7 +13,7 @@ func nestedFormula(depth int) string {
 }
 
 func parseError(source string) (err error) {
-	defer rec.Recover(&err)
+	defer stagefail.Recover(&err)
 	Parse(source)
 	return nil
 }

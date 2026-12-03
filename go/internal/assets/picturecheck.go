@@ -20,7 +20,6 @@ import (
 	"github.com/sarielhp/relatex/internal/inkdiff"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/nativetrace"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // checkDPI is the resolution both renderings of a picture are compared at (decision 137).
@@ -45,42 +44,34 @@ type pictureResult struct {
 // display SVGs whose labels are SVG text in the document's fonts, where the text form renders like
 // the crop within decision 119's tolerance; a picture that does not keeps its outlines, and a
 // diagnostic names it. It runs after the document's fonts are known.
-func TextPictures(document rec.Map, crops map[string][]byte, diags *diagnostics.Diagnostics) {
-	items, _ := rec.FetchMap(document, "assets")["items"].(rec.Map)
-	shas := []string{}
-	for name, data := range crops {
-		sha := hexDigest(data)
-		if _, ok := items[sha]; ok && strings.HasPrefix(name, "rendered/") && !slices.Contains(shas, sha) {
-			shas = append(shas, sha)
-		}
-	}
-	if len(shas) == 0 {
+func TextPictures(root string, document map[string]any, crops map[string][]byte, diags *diagnostics.Diagnostics) {
+	refs := decodePictureAssets(document, crops)
+	if len(refs) == 0 {
 		return
 	}
-	slices.Sort(shas)
-	fonts := newPictureFonts(document)
-	results := make([]pictureResult, len(shas))
+	fonts := newPictureFonts(root, decodeDocumentFonts(document))
+	results := make([]pictureResult, len(refs))
 	limit := make(chan struct{}, runtime.NumCPU())
 	var group sync.WaitGroup
-	for index, sha := range shas {
+	for index, ref := range refs {
 		group.Go(func() {
 			limit <- struct{}{}
 			defer func() { <-limit }()
-			results[index] = textAsset(rec.AsMap(items[sha]), fonts)
+			results[index] = textAsset(ref, fonts)
 		})
 	}
 	group.Wait()
-	reportPictures(shas, results, diags)
+	reportPictures(refs, results, diags)
 }
 
-func reportPictures(shas []string, results []pictureResult, diags *diagnostics.Diagnostics) {
+func reportPictures(refs []pictureAssetRef, results []pictureResult, diags *diagnostics.Diagnostics) {
 	converted, classes := 0, map[string][]string{}
 	for index, result := range results {
 		if result.converted {
 			converted++
 		}
 		if result.class != "" {
-			classes[result.class] = append(classes[result.class], shas[index][:12]+": "+result.reason)
+			classes[result.class] = append(classes[result.class], refs[index].sha[:12]+": "+result.reason)
 		}
 	}
 	if converted > 0 {
@@ -99,40 +90,27 @@ func reportPictures(shas []string, results []pictureResult, diags *diagnostics.D
 }
 
 // textAsset converts every display SVG of one picture asset, all or none.
-func textAsset(asset rec.Map, fonts pictureFonts) (result pictureResult) {
+func textAsset(asset pictureAssetRef, fonts pictureFonts) (result pictureResult) {
 	defer func() {
 		if failure := recover(); failure != nil {
 			result = pictureResult{class: fallbackRender, reason: fmt.Sprint(failure)}
 		}
 	}()
-	representations := rec.FetchMap(asset, "representations")
-	crop := mediamodel.DataURIBytes(rec.FetchString(rec.FetchMap(representations, "original"), "data_uri"))
+	crop, displays := asset.readDisplays()
 	page, err := tracePicture(crop)
 	if err != nil {
 		return pictureResult{class: fallbackTrace, reason: err.Error()}
 	}
 	traced := tracedGlyphs(page)
-	replaced := rec.Map{}
-	keys := make([]string, 0, len(representations))
-	for key := range representations {
-		if strings.HasPrefix(key, "display:") {
-			keys = append(keys, key)
-		}
-	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		representation := rec.AsMap(representations[key])
-		svg, failure := verifiedText(mediamodel.DataURIBytes(rec.FetchString(representation, "data_uri")), traced, fonts)
+	replaced := make([]pictureDisplay, 0, len(displays))
+	for _, display := range displays {
+		svg, failure := verifiedText(display.svg, traced, fonts)
 		if failure.class != "" || failure.empty {
 			return failure
 		}
-		encoded := mediamodel.Encoded(svg, "image/svg+xml")
-		encoded["placement"] = representation["placement"]
-		replaced[key] = encoded
+		replaced = append(replaced, pictureDisplay{key: display.key, svg: svg, placement: display.placement})
 	}
-	for key, value := range replaced {
-		representations[key] = value
-	}
+	asset.writeDisplays(replaced)
 	return pictureResult{converted: len(replaced) > 0}
 }
 
@@ -163,7 +141,7 @@ func verifiedText(display []byte, traced []tracedGlyph, fonts pictureFonts) ([]b
 // tracePicture is mutool's trace of the crop's one page.
 func tracePicture(crop []byte) (*nativetrace.Node, error) {
 	directory := command.Scratch("picture-text-")
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	path := filepath.Join(directory, "crop.pdf")
 	if err := os.WriteFile(path, crop, 0o644); err != nil {
 		return nil, fmt.Errorf("write crop: %w", err)
@@ -192,7 +170,7 @@ func tracePicture(crop []byte) (*nativetrace.Node, error) {
 // SVGs differ only in their glyphs, so the comparison sees only the text.
 func compareRenderings(outline, text []byte) string {
 	directory := command.Scratch("picture-check-")
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	inks := make([]inkdiff.Ink, 2)
 	for index, svg := range [][]byte{outline, text} {
 		ink, err := renderInk(directory, []string{"outline", "text"}[index], svg)

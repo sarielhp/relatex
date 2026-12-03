@@ -2,9 +2,8 @@ package mathexport
 
 import (
 	"slices"
+	"strings"
 	"unicode/utf8"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // fences is MathExport::FENCES.
@@ -57,15 +56,7 @@ func (c *converter) convert(xml string) string {
 
 // located prefixes a Failure raised under node with the node's path, as render's rescue does.
 func (c *converter) located(node *Node) {
-	recovered := recover()
-	if recovered == nil {
-		return
-	}
-	failure, ok := recovered.(rec.Failure)
-	if !ok || failure.Lookup {
-		panic(recovered)
-	}
-	panic(rec.Failure{Message: c.presentation.Path(node) + ": " + failure.Message})
+	recoverLocation(func() string { return c.presentation.Path(node) })
 }
 
 func (c *converter) render(node *Node) (value string) {
@@ -96,7 +87,7 @@ func (c *converter) handle(node *Node) string {
 	}
 	handler, ok := handlers[node.Name]
 	if !ok {
-		rec.Fail("Unsupported export MathML: %s", node.Name)
+		fail("Unsupported export MathML: %s", node.Name)
 	}
 	return handler(node)
 }
@@ -104,7 +95,7 @@ func (c *converter) handle(node *Node) string {
 func (c *converter) children(node *Node, count int) []*Node {
 	elements := node.Elements()
 	if count >= 0 && len(elements) != count {
-		rec.Fail("Wrong export MathML arity: %s", node.Name)
+		fail("Wrong export MathML arity: %s", node.Name)
 	}
 	return elements
 }
@@ -129,26 +120,28 @@ func (c *converter) plainGroup(node *Node) string {
 
 func (c *converter) mixedText(node *Node) {
 	for _, text := range node.Texts() {
-		if rec.Strip(text) != "" {
-			rec.Fail("Mixed unstructured MathML text")
+		if stripText(text) != "" {
+			fail("Mixed unstructured MathML text")
 		}
 	}
 }
 
 func joined(values []string, separator string) string {
 	result := ""
+	var resultSb130 strings.Builder
 	for index, value := range values {
 		if index > 0 {
-			result += separator
+			resultSb130.WriteString(separator)
 		}
-		result += value
+		resultSb130.WriteString(value)
 	}
+	result += resultSb130.String()
 	return result
 }
 
 func (c *converter) token(node *Node) string {
 	if len(node.Elements()) > 0 {
-		rec.Fail("MathML token has element children")
+		fail("MathML token has element children")
 	}
 	return joined(node.Texts(), "")
 }
@@ -221,23 +214,23 @@ func (c *converter) matrixRows(node *Node) []*Node {
 		valid = valid && row.Name == "mtr"
 	}
 	if !valid {
-		rec.Fail("MathML matrix has no rows or a non-row child")
+		fail("MathML matrix has no rows or a non-row child")
 	}
 	for _, row := range rows {
 		for _, cell := range c.children(row, -1) {
 			if cell.Name != "mtd" {
-				rec.Fail("Non-cell MathML matrix child")
+				fail("Non-cell MathML matrix child")
 			}
 		}
 	}
 	width := len(c.children(rows[0], -1))
 	for _, row := range rows {
 		if len(c.children(row, -1)) != width {
-			rec.Fail("Ragged or empty MathML matrix")
+			fail("Ragged or empty MathML matrix")
 		}
 	}
 	if width == 0 {
-		rec.Fail("Ragged or empty MathML matrix")
+		fail("Ragged or empty MathML matrix")
 	}
 	return rows
 }
@@ -254,7 +247,7 @@ func (c *converter) styleLevel(node *Node) int {
 		level = rubyInteger(value)
 	}
 	if level < 0 || level > 2 {
-		rec.Fail("Invalid mathematical script level")
+		fail("Invalid mathematical script level")
 	}
 	if level > 0 {
 		return level + 1

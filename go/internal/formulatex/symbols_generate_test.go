@@ -3,6 +3,7 @@ package formulatex
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/authormath"
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
@@ -33,9 +33,8 @@ func TestGenerateSymbols(t *testing.T) {
 		t.Skip("RELATEX_GENERATE_SYMBOLS not set")
 	}
 	root, _ := filepath.Abs("../../..")
-	authormath.Root = root
 	candidates := symbolCandidates(t, root)
-	results := typesetEach(t, candidates, 1)
+	results := typesetEach(t, root, candidates, 1)
 	table := map[symbolKey]string{}
 	compound := []string{}
 	for index, list := range results {
@@ -61,19 +60,20 @@ func TestGenerateSymbols(t *testing.T) {
 	// \not alone is the slash TeX lays over the relation after it (\not\ni).
 	table[symbolKey{"mo", "\u0338", ""}] = `\not`
 	writeSymbols(t, table)
-	writeComposites(t, compositeTable(t, compound))
+	writeComposites(t, compositeTable(t, root, compound))
 }
 
 // compositeTable is each composite's signatures: alone, after an x, before a y and between them
 // (with the spaces TeX puts around it), the shortest TeX first. A command before a y that
 // typesets otherwise with an empty group between them takes an argument and is left out; so are
 // spaces alone (the serializer writes spaces itself) and empty groups (an infix \atop).
-func compositeTable(t *testing.T, compound []string) map[string]string {
+func compositeTable(t *testing.T, root string, compound []string) map[string]string {
+	t.Helper()
 	texts := []string{}
 	for _, text := range compound {
 		texts = append(texts, text, text+"{} y", "x"+text, text+" y", "x"+text+" y")
 	}
-	results := typesetEach(t, texts, 0)
+	results := typesetEach(t, root, texts, 0)
 	table := map[string]string{}
 	for index := 0; index < len(texts); index += 5 {
 		before, grouped := lastFormula(results[index+3]), lastFormula(results[index+1])
@@ -144,7 +144,8 @@ func trimmed(mathml string, before, after int) ([]*xmltree.Node, bool) {
 // typesetEach typesets each text alone with the round trip's preamble: its formulas' MathML.
 // In chunks: a command that stops TeX or swallows the files after it (\iffalse) costs its chunk
 // only; a text without want formulas (any, for 0) is tried again in small chunks.
-func typesetEach(t *testing.T, texts []string, want int) [][]string {
+func typesetEach(t *testing.T, root string, texts []string, want int) [][]string {
+	t.Helper()
 	directory := t.TempDir()
 	ids := make([]string, len(texts))
 	for index, text := range texts {
@@ -155,32 +156,32 @@ func typesetEach(t *testing.T, texts []string, want int) [][]string {
 		}
 	}
 	typesetter := &authormath.Typesetter{Directory: directory, Header: Preamble,
-		Doctor: texsandbox.Current(command.TeXLiveBin("lualatex")), Attempt: "formula-tex"}
-	results := map[string]any{}
+		Doctor: texsandbox.Current(command.TeXLiveBin("lualatex")), ResourceRoot: root, Attempt: "formula-tex"}
+	results := map[string][]string{}
 	for _, size := range []int{40, 4} {
 		missing := []string{}
 		for _, id := range ids {
-			if list, _ := results[id].([]any); len(list) == 0 || want > 0 && len(list) != want {
+			if list := results[id]; len(list) == 0 || want > 0 && len(list) != want {
 				missing = append(missing, id)
 			}
 		}
 		for start := 0; start < len(missing); start += size {
-			for id, value := range typesetter.Typeset(missing[start:min(start+size, len(missing))]) {
-				results[id] = value
+			batch, err := typesetter.Typeset(missing[start:min(start+size, len(missing))])
+			if err != nil {
+				t.Fatal(err)
 			}
+			maps.Copy(results, batch)
 		}
 	}
 	lists := make([][]string, len(texts))
 	for index, id := range ids {
-		list, _ := results[id].([]any)
-		for _, value := range list {
-			lists[index] = append(lists[index], rec.AsString(value))
-		}
+		lists[index] = results[id]
 	}
 	return lists
 }
 
 func writeComposites(t *testing.T, table map[string]string) {
+	t.Helper()
 	keys := make([]string, 0, len(table))
 	for key := range table {
 		keys = append(keys, key)
@@ -200,6 +201,7 @@ func writeComposites(t *testing.T, table map[string]string) {
 }
 
 func symbolCandidates(t *testing.T, root string) []string {
+	t.Helper()
 	data, err := os.ReadFile(filepath.Join(root, "profiles", "katex-support.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +262,7 @@ func singleToken(mathml string) (symbolKey, bool) {
 }
 
 func writeSymbols(t *testing.T, table map[symbolKey]string) {
+	t.Helper()
 	keys := make([]symbolKey, 0, len(table))
 	for key := range table {
 		keys = append(keys, key)

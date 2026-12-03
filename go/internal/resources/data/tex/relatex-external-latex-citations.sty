@@ -8,6 +8,18 @@
 \newif\ifltd@native@bibentry
 % Keys of the cite package's superscript call awaiting its \@citess (\relax: none).
 \let\ltd@citew@keys\relax
+% A class may define \@citex with a separator parameter before the optional note, \@citex#1[#2]#3 (sig-alternate: the
+% keys are its third argument, not its second): \ifltd@citex@three says the \@citex now defined is that form, read
+% from its printed parameter text (papers6/0478).
+\newif\ifltd@citex@three
+\ExplSyntaxOn
+\str_const:Nx \c__ltd_citex_three_str { ] \c_hash_str 3 - > }
+\cs_new_protected:Npn \ltd@detect@citex
+  {
+    \str_set:Nx \l_tmpa_str { \token_to_meaning:N \@citex }
+    \exp_args:NNV \str_if_in:NnT \l_tmpa_str \c__ltd_citex_three_str { \ltd@citex@threetrue }
+  }
+\ExplSyntaxOff
 % Generic cmd hooks requested in the preamble activate only after the initial
 % auxiliary read. Wrap the current native declaration before that read instead.
 % The native macro still receives exactly its original two arguments.
@@ -50,10 +62,40 @@
     \fi}%
   \let\bibcite\ltd@bibcite}
 \AddToHook{begindocument/end}[relatex-latex-citations]{%
-  \AddToHookWithArguments{cmd/@citex/before}{%
-    \directlua{ltd.citations.begin('\luaescapestring{\detokenize{#2}}');%
-      ltd.citations.sorted('\luaescapestring{\detokenize{#2}}')}}%
-  \AddToHook{cmd/@citex/after}{\directlua{ltd.citations.finish_call()}}%
+  \ltd@detect@citex
+  % Guarded (step B): a class \@citex the kernel cannot patch (no parameters, or a nested parameter first in its
+  % body) is hook_unattached, not a build stopped at the patch.
+  \ltd@ifhookable\@citex{*}{%
+  \ifltd@citex@three
+    \AddToHookWithArguments{cmd/@citex/before}{%
+      \directlua{ltd.citations.begin('\luaescapestring{\detokenize{#3}}');%
+        ltd.citations.sorted('\luaescapestring{\detokenize{#3}}')}}%
+  \else
+    \AddToHookWithArguments{cmd/@citex/before}{%
+      \directlua{ltd.citations.begin('\luaescapestring{\detokenize{#2}}');%
+        ltd.citations.sorted('\luaescapestring{\detokenize{#2}}')}}%
+  \fi
+  \AddToHook{cmd/@citex/after}{\directlua{ltd.citations.finish_call()}}}{}%
+  % The ACL family's styles (lrec, acl, coling) print \newcite through a citex of their own,
+  % \@citexb[#1]#2, which no \@citex runs: the call is observed at it, as at \@citex, so the
+  % cite.KEY links its values print belong to a call (papers4/1538).
+  \ifcsname @citexb\endcsname
+    \ltd@ifhookable\@citexb{*}{%
+    \AddToHookWithArguments{cmd/@citexb/before}{%
+      \directlua{ltd.citations.begin('\luaescapestring{\detokenize{#2}}');%
+        ltd.citations.sorted('\luaescapestring{\detokenize{#2}}')}}%
+    \AddToHook{cmd/@citexb/after}{\directlua{ltd.citations.finish_call()}}}{}%
+  \fi
+  % Custom citation styles may bypass \@cite@ofmt and expand hyperref's linked \bibcite value
+  % directly (named.bst and LLNCS). Observe the complete hyperref link only when no formatter
+  % is already collecting it. Its public dispatcher accepts an optional link kind; wrap the
+  % parameterized implementation, preserving that signature and all four original arguments.
+  \let\ltd@native@hyper@link\hyper@link@
+  \def\hyper@link@[#1]#2#3#4{%
+    \directlua{ltd.citations.native_hyperlink_begin('\luaescapestring{#1}',
+      '\luaescapestring{#3}')}%
+    \ltd@native@hyper@link[#1]{#2}{#3}{#4}%
+    \directlua{ltd.citations.native_hyperlink_end()}}%
   % The cite package's superscript mode sends an ordinary \cite through \@citew, which
   % never reaches the kernel's \@citex: the call is observed at its own command. The
   % package defines \@citew only in that mode, so the hook is added only where it exists.
@@ -62,29 +104,45 @@
   % \@citew would be that token, and nothing would move (papers 124). Its hook only notes the
   % keys; the call is observed around the \@citess it runs, after the punctuation has moved, so
   % the moved punctuation is no citation text. \@citess also prints bibliography labels and
-  % notes no keys there: those print unobserved, as before.
+  % notes no keys there: those print unobserved, as before. The formula \@citess sets for a call
+  % (\mbox{$^{\hbox{8--12}}$}) prints only the call's numbers: it reads as text, each number
+  % linked as hyperref links it (own_print; the control build's math oracle sets it aside too).
   \ifcsname @citew\endcsname
-    \AddToHookWithArguments{cmd/@citew/before}{\xdef\ltd@citew@keys{\detokenize{#1}}}%
+    \ltd@ifhookable\@citew{*}{%
+      \AddToHookWithArguments{cmd/@citew/before}{\xdef\ltd@citew@keys{\detokenize{#1}}}}{}%
+    \ltd@ifhookable\@citess{1}{%
     \let\ltd@native@citess\@citess
     \def\@citess#1{%
       \ifx\ltd@citew@keys\relax
         \ltd@native@citess{#1}%
       \else
         \directlua{ltd.citations.begin('\luaescapestring{\ltd@citew@keys}');%
-          ltd.citations.sorted('\luaescapestring{\ltd@citew@keys}')}%
+          ltd.citations.sorted('\luaescapestring{\ltd@citew@keys}');ltd.citations.own_print()}%
         \global\let\ltd@citew@keys\relax
         \ltd@native@citess{#1}%
         \directlua{ltd.citations.finish_call()}%
-      \fi}%
+      \fi}}{}%
+  \fi
+  % The cite package's \citen (\citenum) is its number list \@cite@n, which no \@citex runs: it is
+  % observed at its own command. Inside an observed \cite (\@citex, or \@citew's \@citess) the list
+  % belongs to that call: it is not a second one.
+  \ifcsname @cite@n\endcsname
+    \ltd@ifhookable\@cite@n{1}{%
+    \let\ltd@native@cite@n\@cite@n
+    \def\@cite@n#1{%
+      \directlua{ltd.citations.begin_direct('\luaescapestring{\detokenize{#1}}', true)}%
+      \ltd@native@cite@n{#1}%
+      \directlua{ltd.citations.finish_call()}}}{}%
   \fi
   % The kernel's ordinary number formatter is exactly a braced hbox. Keep that
   % operation intact, and scope only observer attributes around its execution.
   \ifx\@cite@ofmt\hbox
     \let\ltd@native@cite@ofmt\@cite@ofmt
     \def\@cite@ofmt#1{%
+      \ltd@probe@print{#1}%
       \directlua{ltd.citations.native_link_begin(token.get_macro('@citeb'))}%
       \ltd@native@cite@ofmt{#1}%
-      \directlua{ltd.citations.link_end()}}%
+      \directlua{ltd.citations.native_link_end()}}%
   \else
     \PackageError{relatex-external-latex-citations}{Unsupported ordinary citation formatter}{Use the ordinary kernel numeric citation formatter.}%
   \fi
@@ -92,36 +150,63 @@
   % the kernel's \@cite@ofmt: the link of hyperref sits in that label, so the number is observed
   % there. The tag is expanded in the current group: the observer's attribute must outlive it.
   \ifcsname @cite@out\endcsname
+    \ltd@ifhookable\@cite@out{1}{%
     \let\ltd@native@cite@out\@cite@out
     \def\@cite@out#1{%
       \edef\ltd@cite@tag{#1}%
+      \ltd@probe@none{cite package number}\@empty
       \directlua{ltd.citations.native_link_begin_tag('\luaescapestring{\detokenize\expandafter{\ltd@cite@tag}}')}%
       \ltd@native@cite@out{#1}%
-      \directlua{ltd.citations.link_end()}}%
+      \directlua{ltd.citations.native_link_end()}}}{}%
   \fi
-  \AddToHookWithArguments{cmd/@bibitem/before}{%
-    \ltd@native@bibentrytrue
-    \directlua{ltd.citations.native_entry('\luaescapestring{#1}')}}%
-  \AddToHook{cmd/@bibitem/after}{%
-    \directlua{ltd.citations.native_fallback_anchor('\the\value{\@listctr}')}}%
-  \AddToHookWithArguments{cmd/@lbibitem/before}{%
+  % Guarded (step B): a cmd hook where the kernel can count the arguments, else by hand (a macro without
+  % parameters, or a nested parameter first in its body).
+  \ltd@ifhookable\@bibitem{*}{%
+    \AddToHookWithArguments{cmd/@bibitem/before}{%
+      \ltd@native@bibentrytrue
+      \directlua{ltd.citations.native_entry('\luaescapestring{#1}')}}}{%
+    \let\ltd@orig@bibitem\@bibitem
+    \def\@bibitem#1{%
+      \ltd@native@bibentrytrue
+      \directlua{ltd.citations.native_entry('\luaescapestring{#1}')}%
+      \ltd@orig@bibitem{#1}}}%
+  \ltd@ifhookable\@bibitem{+}{%
+    \AddToHook{cmd/@bibitem/after}{%
+      \directlua{ltd.citations.native_fallback_anchor('\the\value{\@listctr}')}}}{}%
+  % The entry code runs under the hook class @lbibitem, so an error it raises names the class for the crash fallback.
+  \def\ltd@lbibitem@before#1#2{\ltd@ifhookon{@lbibitem}{%
     \ltd@native@bibentrytrue
     \directlua{ltd.citations.native_entry('\luaescapestring{#2}')}%
-    {\ltd@label@guard\ltd@label@call{ltd.citations.native_item_label(}{#1}}}%
+    {\ltd@label@guard\ltd@label@call{ltd.citations.native_item_label(}{#1}}}{}}%
   % A class whose \@lbibitem prints no label (coling: \item[]) shows the author-year label only in
   % its citations: the item is anchored with the label its own \bibitem[..] gives.
-  \AddToHook{cmd/@lbibitem/after}{%
-    \directlua{ltd.citations.native_recorded_anchor()}}%
+  \def\ltd@lbibitem@after{\directlua{ltd.citations.native_recorded_anchor()}}%
+  % A class \@lbibitem no cmd hook can patch (aaai20's, \ltd@ifhookable) is wrapped by hand, with the same code
+  % before and after it.
+  \ltd@ifhookable\@lbibitem{*}{%
+    \AddToHookWithArguments{cmd/@lbibitem/before}{\ltd@lbibitem@before{#1}{#2}}%
+    \AddToHook{cmd/@lbibitem/after}{\ltd@lbibitem@after}}{%
+    \let\ltd@orig@lbibitem\@lbibitem
+    \def\@lbibitem[#1]#2{%
+      \ltd@lbibitem@before{#1}{#2}%
+      \ltd@orig@lbibitem[{#1}]{#2}%
+      \ltd@lbibitem@after}}%
   % \@biblabel is wrapped by hand, not with a cmd hook: a class may define it with a nested macro
   % parameter (coling: \def\citename##1), which the hook machinery cannot patch. The
   % widest-label argument may contain unexpandable layout commands. It is measured before any
   % item, so do not expand it merely to observe a label.
+  % Guarded (step B): one argument passed on (or none, read by the class's own macro).
+  \ltd@ifhookable\@biblabel{1|}{%
   \let\ltd@native@biblabel\@biblabel
   \def\@biblabel#1{%
     \ifltd@native@bibentry
-      {\ltd@label@guard\ltd@label@call{ltd.citations.native_anchor(}{#1}}%
+      {\ltd@label@guard
+       \directlua{ltd.citations.label_readable()}{#1}%
+       \ifltd@label@readable\ltd@probe@print{\ltd@native@biblabel{#1}}%
+       \else\ltd@probe@none{undefined macro in label}\@empty\fi
+       \ltd@label@call{ltd.citations.native_anchor(}{#1}}%
     \fi
-    \ltd@native@biblabel{#1}}}
+    \ltd@native@biblabel{#1}}}{}}
 \AddToHook{env/thebibliography/begin}{\ltd@native@bibentryfalse\directlua{ltd.citations.bibliography_begin()}}
 \AddToHook{env/thebibliography/after}{\ltd@native@bibentryfalse\directlua{ltd.citations.bibliography_end()}}
 % REVTeX's bibliographies (\begin{mcitethebibliography}, REVTeX 4's \begin{references}) call
@@ -130,4 +215,45 @@
 \AddToHook{env/references/after}{\ltd@native@bibentryfalse\directlua{ltd.citations.bibliography_end()}}
 \AddToHook{env/mcitethebibliography/begin}{\ltd@native@bibentryfalse\directlua{ltd.citations.bibliography_begin()}}
 \AddToHook{env/mcitethebibliography/after}{\ltd@native@bibentryfalse\directlua{ltd.citations.bibliography_end()}}
+% amsrefs (papers6:1573): its bibliography is a biblist (or biblist*), a \list of its own, and each \bib prints its
+% item through \bib@cite (\item, whose label is \BibLabel: [\thebib] and the cite.KEY anchor), never through
+% \@bibitem or \@lbibitem. The item is an entry of the biblist; its label is \BibLabel as the item set it, read in
+% the scratch box with the anchor left out (a probe makes no destination).
+\AddToHook{env/biblist/begin}{\directlua{ltd.citations.bibliography_begin()}}
+\AddToHook{env/biblist/after}{\directlua{ltd.citations.bibliography_end()}}
+\AddToHook{env/biblist*/begin}{\directlua{ltd.citations.bibliography_begin()}}
+\AddToHook{env/biblist*/after}{\directlua{ltd.citations.bibliography_end()}}
+% amsrefs' aux file runs \let\bibcite\amsrefs@bibcite, which replaces the wrapper above: its labels are
+% read at \amsrefs@bibcite itself. Its argument is {{label}{year}}'s inside: the label is the first group
+% (papers6:1455, alphabetic labels). amsrefs' \cite and \cites reach no \@citex: a call is \cites@a, which
+% sets its keys' \citelist (the key list is its second argument).
+\AddToHook{begindocument/before}[relatex-amsrefs-bibcite]{%
+  \ifcsname amsrefs@bibcite\endcsname
+    \let\ltd@native@amsrefs@bibcite\amsrefs@bibcite
+    \let\ltd@amsrefs@end\relax
+    \def\ltd@amsrefs@firstgroup#1#2\ltd@amsrefs@end{#1}%
+    \def\amsrefs@bibcite#1#2{%
+      {\ltd@label@guard
+       \ltd@label@call{ltd.citations.native_label('\luaescapestring{#1}',}{\ltd@amsrefs@firstgroup#2\ltd@amsrefs@end}}%
+      \ltd@native@amsrefs@bibcite{#1}{#2}}%
+  \fi}
+\AddToHook{begindocument/end}[relatex-amsrefs-calls]{%
+  \ifcsname cites@a\endcsname\ifcsname amsrefs@bibcite\endcsname
+    \let\ltd@native@cites@a\cites@a
+    \def\cites@a#1#2{%
+      \directlua{ltd.citations.begin_direct('\luaescapestring{\detokenize{#2}}', true)}%
+      \ltd@native@cites@a{#1}{#2}%
+      \directlua{ltd.citations.finish_call()}}%
+  \fi\fi}
+\AddToHook{begindocument/end}[relatex-amsrefs]{%
+  \ifcsname @biblist\endcsname\ifcsname bib@cite\endcsname
+    \let\ltd@amsrefs@cite\bib@cite
+    \def\bib@cite#1{%
+      \directlua{ltd.citations.native_entry('\luaescapestring{#1}')}%
+      \ltd@amsrefs@cite{#1}%
+      \ltd@probe@print{\let\Hy@raisedlink\@gobble\BibLabel}%
+      \begingroup\protected@edef\ltd@amsrefs@label{\thebib}%
+      \directlua{ltd.citations.native_anchor('\luaescapestring{\detokenize\expandafter{\ltd@amsrefs@label}}')}%
+      \endgroup}%
+  \fi\fi}
 \endinput

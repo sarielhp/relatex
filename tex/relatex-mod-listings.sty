@@ -1,0 +1,25 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-listings}[2026/11/25 collector module: listings]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses listings.
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+% Its Lua part (relatex-mod-listings.lua).
+\directlua{require('relatex-mod-listings').install(ltd)}
+% listings sets a listing in a table cell (inner horizontal mode) as $\vcenter{...}$ (or \vtop,
+% \vbox by boxpos): that formula is layout, and the listing's lines stay code text.
+% A display listing (lstlisting, \lstinputlisting) not set in a box is a code block (decision 120):
+% its lines are one code context, from listings' PreInit (after the listing's top caption) to DeInit.
+% PreInit, not Init: the Init hooks build the frame and background box (\lst@framebox) that every
+% line copies, and a box built outside the code context would set the wrapped lines' background in
+% the enclosing float's paragraph, between the listing's lines (papers 14, papers4 1024).
+\@ifpackageloaded{listings}{%
+  \lst@AddToHook{BoxUnsafe}{\directlua{ltd_external_math.listing_box()}}%
+  \lst@AddToHook{PreInit}{\lst@ifbox\else\lst@ifdisplaystyle\directlua{ltd.listing_begin()}\fi\fi}%
+  \lst@AddToHook{InitVars}{\lst@ifbox\else\lst@ifdisplaystyle\lst@ifflexible\else\directlua{ltd.listing_columns(\number\lst@width)}\fi\fi\fi}%
+  \lst@AddToHook{DeInit}{\directlua{ltd.listing_end()}}}{}
+\PopDefaultHookLabel
+\endinput

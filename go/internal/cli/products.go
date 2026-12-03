@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -16,70 +17,79 @@ import (
 	"github.com/sarielhp/relatex/internal/exportwriter"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/pipeline"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/stream"
 )
 
 // streamLimit is Stream::LIMIT.
 const streamLimit = 256 * 1024 * 1024
 
+// stageReceipt is the decoded receipt of one completed pipeline stage.
+type stageReceipt struct {
+	configuration  any
+	outputs        map[string]string
+	manifestSHA256 string
+	hasManifestSHA bool
+}
+
 // verificationProducts is VerificationProducts: a read-only view of a completed attempt's
 // stage products, every file bound to the hash its receipt records.
 type verificationProducts struct {
-	attempt, output, probe string
-	configuration          rec.Map
-	stages                 map[string]rec.Map
-	resolvers              map[string]*artifacts.Resolver
-	published              *artifacts.Resolver
-	bindings               map[string]string
-	bindingOrder           []string
-	payload                rec.Map
+	root, attempt, output, probe string
+	configuration                map[string]any
+	stages                       map[string]stageReceipt
+	resolvers                    map[string]*artifacts.Resolver
+	published                    *artifacts.Resolver
+	bindings                     map[string]string
+	bindingOrder                 []string
+	payload                      map[string]any
 }
 
-func newVerificationProducts(attempt, products string) *verificationProducts {
-	v := &verificationProducts{attempt: realpath(attempt), stages: map[string]rec.Map{}, resolvers: map[string]*artifacts.Resolver{},
+func newVerificationProducts(root, attempt, products string) *verificationProducts {
+	v := &verificationProducts{root: root, attempt: realpath(attempt), stages: map[string]stageReceipt{}, resolvers: map[string]*artifacts.Resolver{},
 		bindings: map[string]string{}}
 	pipeline.ExpandAtRest(v.attempt)
 	run := readJSON(filepath.Join(v.attempt, "run.json"))
-	v.configuration = rec.FetchMap(run, "configuration")
+	v.configuration = fetchMap(run, "configuration")
 	formats, ok := v.configuration["formats"].([]any)
 	valid := ok && len(formats) > 0
 	for _, format := range formats {
-		valid = valid && slices.Contains(exportwriter.Formats, rec.ToS(format))
+		valid = valid && slices.Contains(exportwriter.Formats, toString(format))
 	}
 	if !valid {
-		rec.Fail("Completed conversion has invalid output formats")
+		failRuntime("Completed conversion has invalid output formats")
 	}
 	if products == "" {
-		products = rec.FetchString(run, "product")
+		products = fetchString(run, "product")
 	}
 	v.output = realpath(products)
 	v.loadStages()
-	if !rec.Equal(v.configuration, rec.Fetch(v.stages["export"], "configuration")) {
-		rec.Fail("Run configuration differs from bound export stage")
+	if !equalValue(v.configuration, v.stages["export"].configuration) {
+		failRuntime("Run configuration differs from bound export stage")
 	}
 	v.bindPublication()
-	v.payload = readBundle(v.published.Resolve("document.json.gz"))
-	if !rec.Equal(rec.Fetch(v.payload, "document"), readJSON(v.stage("reconcile", "document.json"))) {
-		rec.Fail("Published model differs from reconciliation stage")
+	v.payload = readBundle(v.root, v.published.Resolve("document.json.gz"))
+	if !equalValue(fetchValue(v.payload, "document"), readJSON(v.stage("reconcile", "document.json"))) {
+		failRuntime("Published model differs from reconciliation stage")
 	}
 	engine := readJSON(v.stage("engine", "engine-products.json"))
-	probe := artifacts.Relative(rec.FetchString(engine, "probe"))
+	probe := artifacts.Relative(fetchString(engine, "probe"))
 	v.probe = realpath(filepath.Join(v.stageRoot("engine"), probe))
 	if !fspath.Inside(v.stageRoot("engine"), v.probe) {
-		rec.Fail("Engine probe escapes its stage")
+		failRuntime("Engine probe escapes its stage")
 	}
 	v.verify()
 	return v
 }
 
-func readJSON(path string) rec.Map {
+func readJSON(path string) map[string]any {
 	value, err := canonjson.Decode(strings.NewReader(string(readFile(path))))
 	if err != nil {
-		rec.Fail("%s", jsonMessage(err))
+		failRuntime("%s", jsonMessage(err))
 	}
-	return rec.AsMap(value)
+	return requireMap(value)
 }
 
 func (v *verificationProducts) stageRoot(name string) string {
@@ -89,15 +99,14 @@ func (v *verificationProducts) stageRoot(name string) string {
 func (v *verificationProducts) stage(name, relative string) string {
 	resolver, ok := v.resolvers[name]
 	if !ok {
-		rec.Fail("Missing required %s stage", name)
+		failRuntime("Missing required %s stage", name)
 	}
 	return resolver.Resolve(relative)
 }
 
 func (v *verificationProducts) stageFile(name, relative string) bool {
 	artifacts.Relative(relative)
-	outputs := rec.FetchMap(v.stages[name], "outputs")
-	_, ok := outputs[relative]
+	_, ok := v.stages[name].outputs[relative]
 	return ok
 }
 
@@ -109,13 +118,13 @@ func (v *verificationProducts) bind(path, sha string) {
 }
 
 // hashes is a receipt's outputs as names and their SHA-256.
-func hashes(outputs rec.Map) map[string]string {
+func hashes(outputs map[string]any) map[string]string {
 	result := map[string]string{}
 	for name, value := range outputs {
-		if entry, ok := value.(rec.Map); ok {
+		if entry, ok := value.(map[string]any); ok {
 			value = entry["sha256"]
 		}
-		result[name] = rec.ToS(value)
+		result[name] = toString(value)
 	}
 	return result
 }
@@ -128,11 +137,20 @@ func (v *verificationProducts) loadStages() {
 		}
 		receipt := readJSON(path)
 		if receipt["layer"] != name || receipt["status"] != "complete" {
-			rec.Fail("Incomplete or mislabeled %s stage", name)
+			failRuntime("Incomplete or mislabeled %s stage", name)
 		}
-		v.stages[name] = receipt
+		outputs := hashes(fetchMap(receipt, "outputs"))
+		decoded := stageReceipt{outputs: outputs}
+		if name == "export" {
+			decoded.configuration = fetchValue(receipt, "configuration")
+		}
+		if result, ok := receipt["result"].(map[string]any); ok {
+			if recorded, ok := result["manifest_sha256"].(string); ok {
+				decoded.manifestSHA256, decoded.hasManifestSHA = recorded, true
+			}
+		}
+		v.stages[name] = decoded
 		v.bind(path, command.FileDigest(path))
-		outputs := hashes(rec.FetchMap(receipt, "outputs"))
 		resolver := artifacts.New(v.stageRoot(name), outputs, nil)
 		for relative, sha := range outputs {
 			v.bind(resolver.Resolve(relative), sha)
@@ -146,7 +164,7 @@ func (v *verificationProducts) loadStages() {
 		}
 	}
 	if len(missing) > 0 {
-		rec.Fail("Required conversion stages are missing: %s", strings.Join(missing, ", "))
+		failRuntime("Required conversion stages are missing: %s", strings.Join(missing, ", "))
 	}
 }
 
@@ -158,9 +176,9 @@ func (v *verificationProducts) bindPublication() {
 		v.bind(v.published.Resolve(name), sha)
 	}
 	v.bind(manifest, command.FileDigest(manifest))
-	for name, sha := range hashes(rec.FetchMap(v.stages["export"], "outputs")) {
+	for name, sha := range v.stages["export"].outputs {
 		if files[name] != sha {
-			rec.Fail("Published export artifact differs: %s", name)
+			failRuntime("Published export artifact differs: %s", name)
 		}
 	}
 	entry := "html/index.html"
@@ -169,16 +187,15 @@ func (v *verificationProducts) bindPublication() {
 		entry = "split/index.html"
 		for name, sha := range files {
 			if page, ok := strings.CutPrefix(name, "split/"); ok && strings.HasSuffix(page, ".html") && files[page] != sha {
-				rec.Fail("Published chapter file differs from the split: %s", page)
+				failRuntime("Published chapter file differs from the split: %s", page)
 			}
 		}
 	}
 	if index, ok := files["index.html"]; ok && index != files[entry] {
-		rec.Fail("Published entry page differs from HTML output")
+		failRuntime("Published entry page differs from HTML output")
 	}
-	result, _ := v.stages["publish"]["result"].(rec.Map)
-	if recorded, ok := result["manifest_sha256"].(string); ok && recorded != v.bindings[manifest] {
-		rec.Fail("Published manifest differs from publish receipt")
+	if publish := v.stages["publish"]; publish.hasManifestSHA && publish.manifestSHA256 != v.bindings[manifest] {
+		failRuntime("Published manifest differs from publish receipt")
 	}
 }
 
@@ -186,7 +203,7 @@ func (v *verificationProducts) verify() {
 	for _, path := range v.bindingOrder {
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || command.FileDigest(path) != v.bindings[path] {
-			rec.Fail("Acceptance artifact changed: %s", path)
+			failRuntime("Acceptance artifact changed: %s", path)
 		}
 	}
 }
@@ -197,47 +214,65 @@ func (v *verificationProducts) engineArtifact(relative string) string {
 
 // mathEvidence is ProductInspection#math_evidence: the node's formula in the native record
 // stream it was reconciled from.
-func (v *verificationProducts) mathEvidence(node rec.Map) (result ojson.Object) {
+func (v *verificationProducts) mathEvidence(node *paperdoc.Node) (result ojson.Object, err error) {
 	defer func() {
 		if message, ok := failureMessage(recover()); ok {
-			result = ojson.Object{{"status", "unavailable"}, {"reason", message}}
+			result = unavailableMathEvidence(message)
 		}
 	}()
 	probe := readJSON(v.engineArtifact("probe.json"))
-	pass := rec.Fetch(rec.FetchMap(rec.FetchMap(probe, "results"), "external"), "passes")
-	streamPath := v.engineArtifact(fmt.Sprintf("external/output/pass-%s.jsonl", rec.ToS(pass)))
-	stage := readJSON(v.engineArtifact(fmt.Sprintf("external/output/pass-%s-stage.json", rec.ToS(pass))))
-	loaded, err := stream.Load(streamPath, Root, stage)
+	pass := toString(fetchValue(fetchMap(fetchMap(probe, "results"), "external"), "passes"))
+	streamPath := v.engineArtifact(fmt.Sprintf("external/output/pass-%s.jsonl", pass))
+	stage := readJSON(v.engineArtifact(fmt.Sprintf("external/output/pass-%s-stage.json", pass)))
+	loaded, err := stream.Load(streamPath, v.root, stage)
 	if err != nil {
-		rec.Fail("%v", err)
+		return unavailableMathEvidence(err.Error()), nil
 	}
-	retention := evidence.MathReport(loaded.Records)
-	key := rec.Fetch(rec.FetchMap(node, "provenance"), "inspection_key")
-	var occurrence rec.Map
-	for _, value := range rec.FetchList(retention, "occurrences") {
-		if candidate := rec.AsMap(value); rec.Equal(candidate["id"], key) {
-			occurrence = candidate
+	retention, err := evidence.MathReport(loaded.Records)
+	if err != nil {
+		var failure stagefail.Failure
+		if errors.As(err, &failure) && !failure.Lookup {
+			return unavailableMathEvidence(failure.Message), nil
+		}
+		return nil, err
+	}
+	var occurrence *evidence.MathOccurrenceResult
+	for index, candidate := range retention.Occurrences {
+		if equalValue(candidate.ID, node.Provenance.InspectionKey) {
+			occurrence = &retention.Occurrences[index]
 			break
 		}
 	}
 	if occurrence == nil {
-		rec.Fail("Node occurrence has no matching retained evidence")
+		return unavailableMathEvidence("Node occurrence has no matching retained evidence"), nil
 	}
-	formula := rec.Fetch(occurrence, "formula")
+	formula := occurrence.Formula
 	definitions := orderedLines(streamPath, func(row ojson.Object) bool {
-		return row.Get("kind") == "math" && rec.Equal(row.Get("formula"), formula)
+		return row.Get("kind") == "math" && equalValue(row.Get("formula"), formula)
 	})
+	var expectedMathML any
+	if node.MathML != nil {
+		expectedMathML = *node.MathML
+	}
 	matched := false
 	for _, row := range definitions {
-		matched = matched || row.(ojson.Object).Get("mathml") == node["mathml"]
+		object, ok := row.(ojson.Object)
+		if !ok {
+			failRuntime("math definition row is not an object")
+		}
+		matched = matched || object.Get("mathml") == expectedMathML
 	}
 	if !matched {
-		rec.Fail("Node MathML differs from native definition")
+		return unavailableMathEvidence("Node MathML differs from native definition"), nil
 	}
 	return ojson.Object{{"stream", streamPath}, {"stream_sha256", command.FileDigest(streamPath)},
-		{"retention_status", rec.Fetch(retention, "status")},
-		{"occurrence", exportwriter.Ordered(occurrence, "id", "formula", "fragments", "pages")},
-		{"definitions", withoutMathML(definitions)}, {"authored_cases", v.caseBindings(rec.ToS(pass), formula)}}
+		{"retention_status", retention.Status},
+		{"occurrence", exportwriter.Ordered(occurrence.Map(), "id", "formula", "fragments", "pages")},
+		{"definitions", withoutMathML(definitions)}, {"authored_cases", v.caseBindings(pass, formula)}}, nil
+}
+
+func unavailableMathEvidence(reason string) ojson.Object {
+	return ojson.Object{{"status", "unavailable"}, {"reason", reason}}
 }
 
 // orderedLines are a JSON-lines file's rows the test selects, keys in the file's order.
@@ -246,14 +281,14 @@ func orderedLines(path string, test func(ojson.Object) bool) []any {
 	if err != nil {
 		panic(systemCall(err))
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 1<<20), 1<<24)
 	rows := []any{}
 	for scanner.Scan() {
 		value, err := ojson.Decode(strings.NewReader(scanner.Text()))
 		if err != nil {
-			rec.Fail("%s", jsonMessage(err))
+			failRuntime("%s", jsonMessage(err))
 		}
 		if row, ok := value.(ojson.Object); ok && test(row) {
 			rows = append(rows, row)
@@ -268,8 +303,12 @@ func orderedLines(path string, test func(ojson.Object) bool) []any {
 func withoutMathML(rows []any) []any {
 	result := make([]any, len(rows))
 	for index, row := range rows {
+		object, ok := row.(ojson.Object)
+		if !ok {
+			failRuntime("math definition row is not an object")
+		}
 		kept := ojson.Object{}
-		for _, pair := range row.(ojson.Object) {
+		for _, pair := range object {
 			if pair.Key() != "mathml" {
 				kept = append(kept, pair)
 			}
@@ -286,9 +325,9 @@ func (v *verificationProducts) caseBindings(pass string, formula any) []any {
 	}
 	path := v.stage("engine", relative)
 	if info, err := os.Stat(path); err == nil && info.Size() > streamLimit {
-		rec.Fail("Authored case sidecar exceeds stream limit")
+		failRuntime("Authored case sidecar exceeds stream limit")
 	}
 	return withoutMathML(orderedLines(path, func(row ojson.Object) bool {
-		return row.Get("kind") == "math" && rec.Equal(row.Get("formula"), formula)
+		return row.Get("kind") == "math" && equalValue(row.Get("formula"), formula)
 	}))
 }

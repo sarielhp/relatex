@@ -1,14 +1,13 @@
 package reading
 
 import (
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/evidence"
+	"github.com/sarielhp/relatex/internal/fold"
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 var (
@@ -18,105 +17,141 @@ var (
 
 // formulaLabel: a label in an unnumbered display (gather*) carries no equation number: like
 // LaTeX, it names the enclosing numbered element (its section), not the formula.
-func formulaLabel(label rec.Map) bool {
-	return truthy(label["formula"]) && !truthy(label["enclosing"])
+func formulaLabel(label *LabelRecord) bool {
+	return truthy(label.Formula) && !label.Enclosing
 }
 
 // enclosingLabel: a label in an unnumbered display (gather*) without a row of its own names,
 // like LaTeX, the enclosing numbered element (its section) when its counter says so.
-func enclosingLabel(label rec.Map) rec.Map {
-	counter := label["counter"]
-	if !truthy(label["formula"]) || !strings.HasSuffix(toS(label["math_environment"]), "*") || !truthy(counter) || counter == "equation" {
+func enclosingLabel(label *LabelRecord) *LabelRecord {
+	if !truthy(label.Formula) || !strings.HasSuffix(label.MathEnvironment, "*") || label.Counter == "" || label.Counter == "equation" {
 		return nil
 	}
-	return rec.Merge(label, rec.Map{"enclosing": true})
+	cp := *label
+	cp.Enclosing = true
+	return &cp
 }
 
-// withoutSeq is label.except('seq').
-func withoutSeq(label rec.Map) rec.Map {
-	result := rec.Map{}
-	for key, value := range label {
-		if key != "seq" {
-			result[key] = value
+func (e *Evidence) resolveTargets() error {
+	numbers := e.labelNumbers()
+	groups := omap.New[any, []*LabelRecord]()
+	for _, record := range e.input.Labels {
+		labels, _ := groups.Get(record.Name)
+		groups.Set(record.Name, append(labels, record))
+	}
+	for _, name := range groups.Keys() {
+		records, _ := groups.Get(name)
+		label := e.lastLabel(name, records)
+		e.noteRestated(label, numbers)
+		if err := e.resolveLabel(name, label); err != nil {
+			return err
 		}
 	}
-	return result
+	e.resolveTableAnchors()
+	return nil
 }
 
-func (e *Evidence) resolveTargets() {
-	groups := omap.New[any, []rec.Map]()
-	for _, record := range e.records {
-		if rec.Fetch(record, "kind") != "label" {
-			continue
+func (e *Evidence) lastLabel(name any, all []*LabelRecord) *LabelRecord {
+	// A caption measured before it is set runs its label twice, identically.
+	labels := []*LabelRecord{}
+	for _, label := range all {
+		duplicate := false
+		for _, kept := range labels {
+			duplicate = duplicate || sameLabelWithoutSeq(kept, label)
 		}
-		name := rec.Fetch(record, "name")
-		labels, _ := groups.Get(name)
-		groups.Set(name, append(labels, record))
+		if !duplicate {
+			labels = append(labels, label)
+		}
 	}
-	groups.Each(func(name any, all []rec.Map) {
-		// A caption measured before it is set runs its \label twice, identically.
-		labels := []rec.Map{}
-		for _, label := range all {
-			duplicate := false
-			for _, kept := range labels {
-				duplicate = duplicate || reflect.DeepEqual(withoutSeq(kept), withoutSeq(label))
-			}
-			if !duplicate {
-				labels = append(labels, label)
-			}
+	if len(labels) > 1 {
+		e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "multiply_defined_label", Label: name})
+	}
+	// As in LaTeX, references print the last definition.
+	last := labels[0]
+	for _, label := range labels[1:] {
+		if less(last.Seq, label.Seq) {
+			last = label
 		}
-		// A name defined twice: as in LaTeX, the last definition is the one references print.
-		if len(labels) > 1 {
-			e.diagnostics = append(e.diagnostics, rec.Map{"code": "multiply_defined_label", "label": name})
-		}
-		label := labels[0]
-		for _, row := range labels[1:] {
-			if less(rec.Fetch(label, "seq"), rec.Fetch(row, "seq")) {
-				label = row
-			}
-		}
-		e.resolveLabel(name, label)
-	})
+	}
+	return last
 }
 
-func (e *Evidence) resolveLabel(name any, label rec.Map) {
-	label = e.printedRowLabel(e.displayTagLabel(label))
-	blocks := e.targetBlocks(label)
+func (e *Evidence) resolveLabel(name any, label *LabelRecord) error {
+	if frontMatterMark(label) {
+		if e.marks == nil {
+			e.marks = map[any]bool{}
+		}
+		e.marks[name] = true
+		// A mark whose printed text TeX recorded is declared with it (label.unowned_marker); an unobserved one stays silent.
+		if row := markerDiagnostic(name, label); row.HasMarker {
+			e.diagnostics = append(e.diagnostics, row)
+		}
+		return nil
+	}
+	label = e.printedRowLabel(e.displayTagLabel(e.staleSubcaptionLabel(label)))
+	blocks, err := e.targetBlocks(label)
+	if err != nil {
+		return err
+	}
 	unmatched := len(blocks) != 1
 	if !unmatched && e.mathRows != nil {
-		_, ok := e.mathRows.target(label, blocks[0])
+		_, ok, targetErr := e.mathRows.target(label, blocks[0])
+		if targetErr != nil {
+			return targetErr
+		}
 		unmatched = !ok
 	}
 	if enclosing := enclosingLabel(label); unmatched && enclosing != nil {
 		label = enclosing
-		blocks = e.targetBlocks(label)
+		blocks, err = e.targetBlocks(label)
+		if err != nil {
+			return err
+		}
 	}
 	if len(blocks) == 0 || (formulaLabel(label) && len(blocks) != 1) {
-		e.diagnostics = append(e.diagnostics, rec.Map{"code": "unresolved_label_owner", "label": name})
+		e.diagnostics = append(e.diagnostics, markerDiagnostic(name, label))
 		if len(blocks) == 0 && !formulaLabel(label) {
 			e.unowned = append(e.unowned, label)
 		}
-		return
+		return nil
 	}
-	e.resolveTarget(label, blocks[0])
+	return e.resolveTarget(label, blocks[0])
 }
 
-func (e *Evidence) resolveTarget(label, block rec.Map) {
-	row := rec.Map{}
+func (e *Evidence) resolveTarget(label *LabelRecord, block *Block) error {
+	var rowID any
 	if formulaLabel(label) && e.mathRows != nil {
-		var ok bool
-		if row, ok = e.mathRows.target(label, block); !ok {
-			e.diagnostics = append(e.diagnostics, rec.Map{"code": "unresolved_math_row_target", "label": rec.Fetch(label, "name")})
-			return
+		matched, ok, err := e.mathRows.target(label, block)
+		if err != nil {
+			return err
 		}
+		if !ok {
+			e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "unresolved_math_row_target", Label: label.Name})
+			return nil
+		}
+		rowID = matched
 	}
-	target := rec.Map{"label": rec.Fetch(label, "name"), "number": rec.Fetch(label, "number"), "block": rec.Fetch(block, "id"),
-		"anchor": rec.Fetch(label, "anchor")}
-	e.targets = append(e.targets, rec.Merge(target, row))
+	target := &Target{
+		record: label, Label: label.Name, Number: label.Number, Block: block.ID, Anchor: label.Anchor,
+	}
+	if rowID != nil {
+		target.Row, target.HasRow = rowID, true
+	}
+	if _, ok := label.Printed.Number(); ok {
+		target.Printed = label.Printed
+	}
+	if title := plainTitle(label); title != "" {
+		if e.titles == nil {
+			e.titles = map[any]string{}
+		}
+		e.titles[label.Name] = title
+	}
+	e.targets = append(e.targets, target)
+	return nil
 }
 
-func (e *Evidence) blocksWhere(test func(rec.Map) bool) []rec.Map {
-	result := []rec.Map{}
+func (e *Evidence) blocksWhere(test func(*Block) bool) []*Block {
+	result := []*Block{}
 	for _, block := range e.blocks {
 		if test(block) {
 			result = append(result, block)
@@ -125,87 +160,83 @@ func (e *Evidence) blocksWhere(test func(rec.Map) bool) []rec.Map {
 	return result
 }
 
-func hasSpan(block rec.Map, test func(rec.Map) bool) bool {
-	for _, span := range content(block) {
-		if test(span) {
-			return true
-		}
-	}
-	return false
+func hasSpan(block *Block, test func(*Span) bool) bool {
+	return slices.ContainsFunc(block.Content, test)
 }
 
-func (e *Evidence) targetBlocks(label rec.Map) []rec.Map {
-	if last := e.lastBibliographyItem(label); len(last) == 1 {
-		return last
+func (e *Evidence) targetBlocks(label *LabelRecord) ([]*Block, error) {
+	if special := e.specialTargetBlocks(label); len(special) == 1 {
+		return special, nil
+	}
+	if found := e.foreignAnchorBlocks(label); len(found) > 0 {
+		return found, nil
 	}
 	if formulaLabel(label) {
-		formula := rec.Fetch(label, "formula")
-		return e.continuedFormulaBlocks(label, e.blocksWhere(func(block rec.Map) bool {
-			return hasSpan(block, func(span rec.Map) bool { return rec.Equal(span["formula"], formula) })
-		}))
+		formula := label.Formula
+		return e.continuedFormulaBlocks(label, e.blocksWhere(func(block *Block) bool {
+			return hasSpan(block, func(span *Span) bool { return equalValues(span.Formula, formula) })
+		})), nil
 	}
-	entity := e.floatCaptionEntity(label, e.footnoteEntity(label, rec.Fetch(label, "target_entity")))
+	entity := e.floatCaptionEntity(label, e.footnoteEntity(label, label.TargetEntity))
 	if !positive(entity) {
-		return e.unownedLabelBlocks(label)
+		return e.unownedLabelBlocks(label), nil
 	}
-	blocks := e.blocksWhere(func(block rec.Map) bool { return rec.Equal(rec.Fetch(block, "entity"), entity) })
-	if anchored := e.sameAnchorBlocks(label, blocks); len(anchored) == 1 {
-		return anchored
-	}
+	blocks := e.blocksWhere(func(block *Block) bool { return equalValues(block.Entity, entity) })
 	if len(blocks) == 0 {
-		if caption := e.richCaptionBlocks(label); len(caption) > 0 {
-			return caption
-		}
-		if boxed := e.boxedCaptionBlocks(label); len(boxed) > 0 {
-			return boxed
-		}
-		// A caption context with no block of its own: its caption line is read in the float's
-		// entity (papers5/1210 t:*, 1318's tables).
-		if partner := e.captionPartner(entity); partner != nil && positive(partner) {
-			if caption := e.captionLineBlocks(label, partner); len(caption) > 0 {
-				return caption
-			}
-		}
-		if heading := e.followingRunInHeadingBlocks(label); len(heading) == 1 {
-			return heading
-		}
-		return e.theoremTargetBlocks(label)
+		return e.emptyEntityTargetBlocks(label, entity)
 	}
-	if label["counter"] != "equation" {
+	if label.Counter != "equation" {
 		if !hasText(blocks) {
 			if boxed := e.boxedCaptionBlocks(label); len(boxed) > 0 {
-				return boxed
+				return boxed, nil
 			}
 		}
-		if heading := e.printedNumberBlocks(label, blocks); len(heading) == 1 {
-			return heading
-		}
 		if printed := e.printedFloatBlocks(label, blocks); len(printed) == 1 {
-			return printed
+			return printed, nil
 		}
-		return blocks
+		return blocks, nil
 	}
-	return e.equationBlocks(label, blocks)
+	return e.equationBlocks(label, blocks), nil
 }
 
-func (e *Evidence) equationBlocks(label rec.Map, blocks []rec.Map) []rec.Map {
+func (e *Evidence) emptyEntityTargetBlocks(label *LabelRecord, entity any) ([]*Block, error) {
+	if caption := e.richCaptionBlocks(label); len(caption) > 0 {
+		return caption, nil
+	}
+	if boxed := e.boxedCaptionBlocks(label); len(boxed) > 0 {
+		return boxed, nil
+	}
+	// A caption context with no block of its own: its caption line is read in the float's
+	// entity (papers5/1210 t:*, 1318's tables).
+	if partner := e.captionPartner(entity); partner != nil && positive(partner) {
+		if caption := e.captionLineBlocks(label, partner); len(caption) > 0 {
+			return caption, nil
+		}
+	}
+	if found := e.contextlessBlocks(label); len(found) == 1 {
+		return found, nil
+	}
+	return e.theoremTargetBlocks(label)
+}
+
+func (e *Evidence) equationBlocks(label *LabelRecord, blocks []*Block) []*Block {
 	equations := 0
-	for _, record := range e.records {
-		if record["code"] == "equation_context" && record["source"] == "latex-equation-hooks" &&
-			rec.Equal(record["entity"], rec.Fetch(label, "target_entity")) && less(rec.Fetch(record, "seq"), rec.Fetch(label, "seq")) {
+	for _, record := range e.input.Diagnostics {
+		if record.Code == "equation_context" && record.Source == "latex-equation-hooks" &&
+			equalValues(record.Entity, label.TargetEntity) && less(record.Seq, label.Seq) {
 			equations++
 		}
 	}
 	if equations != 1 {
-		return []rec.Map{}
+		return []*Block{}
 	}
-	displays := []rec.Map{}
-	pictures := []rec.Map{}
+	displays := []*Block{}
+	pictures := []*Block{}
 	for _, block := range blocks {
-		if rec.Fetch(block, "type") == "display_math" {
+		if block.Type == "display_math" {
 			displays = append(displays, block)
 		}
-		if _, ok := block["content"]; ok && hasSpan(block, func(span rec.Map) bool { return span["type"] == "rendered_graphic" }) {
+		if hasSpan(block, func(span *Span) bool { return span.Type == "rendered_graphic" }) {
 			pictures = append(pictures, block)
 		}
 	}
@@ -225,7 +256,7 @@ func (e *Evidence) equationBlocks(label rec.Map, blocks []rec.Map) []rec.Map {
 	// \hbox to\linewidth{$\displaystyle ...$\@eqnnum}, third cohort 629) leaves one paragraph of
 	// its formula and its printed tag: the label names that paragraph.
 	if tagged := taggedDisplays(blocks, printedLabelNumber(label)); len(pictures) == 0 && len(tagged) == 1 &&
-		hasSpan(tagged[0], func(span rec.Map) bool { return span["type"] == "math" }) {
+		hasSpan(tagged[0], func(span *Span) bool { return span.Type == "math" }) {
 		return tagged
 	}
 	// An equation that is only a picture (an xymatrix diagram) prints its number in a block of its
@@ -240,19 +271,19 @@ func (e *Evidence) equationBlocks(label rec.Map, blocks []rec.Map) []rec.Map {
 }
 
 // tagBlocks are the blocks of text only that print exactly "(number)", the label's equation tag.
-func tagBlocks(blocks []rec.Map, label rec.Map) []rec.Map {
-	number := evidence.LiteralNumber(rec.FetchString(label, "number"))
+func tagBlocks(blocks []*Block, label *LabelRecord) []*Block {
+	number := evidence.LiteralNumber(label.Number)
 	if number == nil {
 		return nil
 	}
-	tags := []rec.Map{}
+	tags := []*Block{}
 	for _, block := range blocks {
-		spans := content(block)
+		spans := block.Content
 		allText := len(spans) > 0
 		for _, span := range spans {
-			allText = allText && span["type"] == "text"
+			allText = allText && span.Type == "text"
 		}
-		if allText && rec.Strip(joinedText(spans)) == "("+*number+")" {
+		if allText && stripSpace(joinedText(spans)) == "("+*number+")" {
 			tags = append(tags, block)
 		}
 	}
@@ -261,18 +292,18 @@ func tagBlocks(blocks []rec.Map, label rec.Map) []rec.Map {
 
 // taggedDisplays are the displays whose last span is the text "(number)": the ones printing that
 // equation number beside their formula.
-func taggedDisplays(displays []rec.Map, number string) []rec.Map {
+func taggedDisplays(displays []*Block, number string) []*Block {
 	if number == "" {
 		return nil
 	}
-	tagged := []rec.Map{}
+	tagged := []*Block{}
 	for _, display := range displays {
-		spans := content(display)
+		spans := display.Content
 		if len(spans) == 0 {
 			continue
 		}
 		last := spans[len(spans)-1]
-		if last["type"] == "text" && strings.TrimSpace(toS(last["text"])) == "("+number+")" {
+		if last.Type == "text" && strings.TrimSpace(last.Text) == "("+number+")" {
 			tagged = append(tagged, display)
 		}
 	}
@@ -282,8 +313,8 @@ func taggedDisplays(displays []rec.Map, number string) []rec.Map {
 // subreference: \subref names subcaption's sub@X, which holds only the subfigure's letter:
 // it links to X's target when the printed letter is the one X's number ends with ((a) for
 // 1a or 1(a)).
-func subreference(targets map[any]rec.Map, span rec.Map, printed string) (rec.Map, *string) {
-	name := rec.FetchString(span, "target")
+func subreference(targets map[any]*Target, span *Span, printed string) (*Target, *string) {
+	name, _ := span.Target.(string)
 	if !strings.HasPrefix(name, "sub@") {
 		return nil, nil
 	}
@@ -291,7 +322,7 @@ func subreference(targets map[any]rec.Map, span rec.Map, printed string) (rec.Ma
 	if base == nil {
 		return nil, nil
 	}
-	number := evidence.LiteralNumber(rec.FetchString(base, "number"))
+	number := evidence.LiteralNumber(base.Number)
 	letter := strings.NewReplacer("(", "", ")", "").Replace(printed)
 	if number == nil || !subLetter.MatchString(letter) ||
 		!strings.HasSuffix(strings.NewReplacer("(", "", ")", "").Replace(*number), letter) {
@@ -300,37 +331,67 @@ func subreference(targets map[any]rec.Map, span rec.Map, printed string) (rec.Ma
 	return base, &printed
 }
 
+// fullSubreference: subfig's \subref* prints the second field of sub@X, the whole subfigure
+// number (\newlabel{sub@X}{{(c)}{3(c)}...} prints "3(c)"): it links to X's target when the
+// printed text is X's number with or without the letter's parentheses (3(c) for 3c).
+func fullSubreference(targets map[any]*Target, span *Span, printed string) (*Target, *string) {
+	name, _ := span.Target.(string)
+	if !strings.HasPrefix(name, "sub@") {
+		return nil, nil
+	}
+	base := targets[strings.TrimPrefix(name, "sub@")]
+	if base == nil {
+		return nil, nil
+	}
+	number := evidence.LiteralNumber(base.Number)
+	bare := strings.NewReplacer("(", "", ")", "")
+	if number == nil || *number == "" || bare.Replace(printed) != bare.Replace(*number) {
+		return nil, nil
+	}
+	return base, &printed
+}
+
 func (e *Evidence) resolveReferences() {
-	targets := map[any]rec.Map{}
+	targets := map[any]*Target{}
 	for _, target := range e.targets {
-		targets[rec.Fetch(target, "label")] = target
+		targets[target.Label] = target
 	}
 	split := e.resolveSplitUses(targets)
 	linked := map[any]bool{}
-	linkedSpans := map[any]rec.Map{}
+	linkedSpans := map[any]*Span{}
+	e.resolveBlockReferences(targets, split, linked, linkedSpans)
+	e.resolveMathReferences(targets, split, linked, linkedSpans)
+}
+
+// resolveBlockReferences resolves the reference spans in the reading's blocks.
+func (e *Evidence) resolveBlockReferences(targets map[any]*Target, split map[any]bool, linked map[any]bool, linkedSpans map[any]*Span) {
 	for _, block := range e.blocks {
-		for _, span := range content(block) {
-			if rec.Fetch(span, "type") == "reference" && !split[span["reference"]] {
-				e.resolveReference(targets, span, false)
-				reference := rec.Fetch(span, "reference")
-				if _, seen := linkedSpans[reference]; !seen && !unlinked(span) {
-					linkedSpans[reference] = span
-				}
-				linked[reference] = linked[reference] || !unlinked(span)
+		for _, span := range block.Content {
+			if span.Type != "reference" || split[span.Reference] {
+				continue
 			}
+			e.resolveReference(targets, span, false)
+			reference := span.Reference
+			if _, seen := linkedSpans[reference]; !seen && !unlinked(span) {
+				linkedSpans[reference] = span
+			}
+			linked[reference] = linked[reference] || !unlinked(span)
 		}
 	}
+}
+
+// resolveMathReferences resolves the reference spans printed inside formulas.
+func (e *Evidence) resolveMathReferences(targets map[any]*Target, split map[any]bool, linked map[any]bool, linkedSpans map[any]*Span) {
 	for _, entry := range e.mathReferences {
-		for _, value := range rec.FetchList(entry, "content") {
-			span := rec.AsMap(value)
-			if split[span["reference"]] {
+		for _, span := range entry.Content {
+			if split[span.Reference] {
 				continue
 			}
 			if !e.continuedLink(linked, span) {
 				e.resolveReference(targets, span, true)
 				e.linkMathNumber(targets, entry, span)
-			} else if enclosing, ok := e.enclosingLinks[entry["occurrence"]]; ok && rec.Equal(enclosing.reference, span["reference"]) {
-				linkFormula(enclosing.span, linkedSpans[rec.Fetch(span, "reference")])
+			} else if enclosing, ok := e.enclosingLinks[entry.Occurrence]; ok && equalValues(enclosing.reference, span.Reference) {
+				linkFormula(enclosing.span, linkedSpans[span.Reference])
 			}
 		}
 	}
@@ -342,117 +403,147 @@ func referenceNumber(number string) *string {
 	if literal := evidence.LiteralNumber(number); literal != nil {
 		return literal
 	}
-	return evidence.MathNumber(number)
+	return evidence.TagMathNumber(number)
 }
 
 // linkMathNumber: a formula that is wholly the printed math number of a resolved reference
-// (\eqref{A} prints the A of \tag{$A$} as math) is that reference's link, so the math keeps its
-// MathML and links to the target.
-func (e *Evidence) linkMathNumber(targets map[any]rec.Map, entry, span rec.Map) {
-	target := targets[rec.Fetch(span, "target")]
-	enclosing, ok := e.enclosingLinks[entry["occurrence"]]
-	if target == nil || !ok || !rec.Equal(enclosing.reference, span["reference"]) || unlinked(span) {
+// (\eqref{A} prints the A of \tag{$A$} as math) or wholly inside a named \hyperref to
+// an unnumbered target keeps its MathML and links to the target.
+func (e *Evidence) linkMathNumber(targets map[any]*Target, entry *MathReferenceEntry, span *Span) {
+	target := targets[span.Target]
+	enclosing, ok := e.enclosingLinks[entry.Occurrence]
+	if target == nil || !ok || !equalValues(enclosing.reference, span.Reference) || unlinked(span) {
 		return
 	}
-	if evidence.LiteralNumber(rec.FetchString(target, "number")) == nil {
+	if evidence.LiteralNumber(target.Number) == nil {
 		linkFormula(enclosing.span, span)
 	}
 }
 
 // linkFormula: a formula set wholly inside a \hyperref text whose words are linked ("$c$-packed")
 // belongs to that link: its math span takes the link's label and target, and its MathML is kept.
-func linkFormula(math, text rec.Map) {
-	link := rec.Map{"target": rec.Fetch(text, "target")}
-	for _, key := range []string{"target_block", "target_row", "target_page_total"} {
-		if value, ok := text[key]; ok {
-			link[key] = value
-		}
+func linkFormula(math, text *Span) {
+	math.Link = &FormulaLink{
+		Target:          text.Target,
+		TargetBlock:     text.TargetBlock,
+		HasTargetBlock:  text.HasTargetBlock,
+		TargetRow:       text.TargetRow,
+		HasTargetRow:    text.HasTargetRow,
+		TargetPageTotal: text.TargetPageTotal,
+		HasPageTotal:    text.HasPageTotal,
 	}
-	math["link"] = link
 }
 
 // unlinked: the reference span was bound to no target.
-func unlinked(span rec.Map) bool {
-	_, block := span["target_block"]
-	_, row := span["target_row"]
-	_, total := span["target_page_total"]
-	return !block && !row && !total
+func unlinked(span *Span) bool {
+	return !span.HasTargetBlock && !span.HasTargetRow && !span.HasPageTotal
 }
 
 // continuedLink: a \hyperref whose text runs into a formula (the book's \HLinkPage prints
 // "Theorem 1.2.8" then $_\text{p\pageref{..}}$) is one use: its text outside the formula is
 // verified and linked, and the piece inside the formula ("p") stays unlinked text of that use.
-func (e *Evidence) continuedLink(linked map[any]bool, span rec.Map) bool {
-	definition, _ := e.references.Get(rec.Fetch(span, "reference"))
-	return linked[rec.Fetch(span, "reference")] && rec.Fetch(definition, "selector") == `\hyperref`
+func (e *Evidence) continuedLink(linked map[any]bool, span *Span) bool {
+	definition, _ := e.references.Get(span.Reference)
+	return linked[span.Reference] && definition != nil && definition.Selector == `\hyperref`
 }
 
 // resolveReference: inMath marks a use printed inside a formula, where a number's hyphen
 // (\ref of A-1.3 in \stackrel{\rm ...}) prints as the math minus sign.
-func (e *Evidence) resolveReference(targets map[any]rec.Map, span rec.Map, inMath bool) {
-	target := targets[rec.Fetch(span, "target")]
-	definition, _ := e.references.Get(rec.Fetch(span, "reference"))
-	selector := rec.Fetch(definition, "selector")
+func (e *Evidence) resolveReference(targets map[any]*Target, span *Span, inMath bool) {
+	target := targets[span.Target]
+	definition, _ := e.references.Get(span.Reference)
+	selector := ""
+	if definition != nil {
+		selector = definition.Selector
+	}
+	// A text-mode apostrophe (\tag{D'}) prints as the typographic one, a math prime (\tag{$A'$}) as ′.
+	printed := apostrophes.Replace(stripSpace(fold.SqueezeSpace(span.Text, " ")))
+	if inMath {
+		printed = fold.Minus(printed)
+	}
+	var printedNumber *string
+	if target == nil && selector == pageSelector {
+		// subfig's \subref* reads the second field of sub@X: a number, not a page.
+		target, printedNumber = fullSubreference(targets, span, printed)
+		if printedNumber != nil {
+			selector = `\@firstoffive`
+		}
+	}
 	if selector == pageSelector || selector == namedPageSelector {
 		e.resolvePageReference(targets, span, selector == namedPageSelector)
 		return
 	}
-	printed := rec.Strip(squeeze(rec.FetchString(span, "text"), " "))
-	if inMath {
-		printed = strings.ReplaceAll(printed, "−", "-")
-	}
-	var printedNumber *string
 	if target == nil {
 		target, printedNumber = subreference(targets, span, printed)
 	}
 	if printedNumber != nil {
-		span["target"] = rec.Fetch(target, "label")
+		span.Target = target.Label
 	}
-	var expected *string
-	if target != nil {
-		expected = printedNumber
-		if expected == nil {
-			expected = referenceNumber(rec.FetchString(target, "number"))
-		}
-	}
+	expected := e.expectedRefPrint(target, printedNumber)
 	// A \hyperref to a label with no number (an unnumbered heading, a box titled with its number)
-	// links whatever text the author gives it ("Section~II", "Focus Box 1": papers2/0385, papers5/1187).
-	named := target != nil && selector == `\hyperref` && rec.FetchString(target, "number") == "" && printed != ""
-	if !named && (target == nil || expected == nil || !printedUse(selector, printed, *expected)) {
-		e.diagnostics = append(e.diagnostics, rec.Map{"code": "unresolved_reference_use", "reference": rec.Fetch(span, "id"),
-			"target": rec.Fetch(span, "target")})
+	// links whatever text the author gives it ("Section~II", "Focus Box 1": papers2/0385, papers5/1187),
+	// and so does one to a numbered label hyperref anchored (linkedHyperrefText).
+	unnumbered := target != nil && (target.Number == "" || e.starredTitles[span.Target])
+	named := target != nil && selector == `\hyperref` && unnumbered && printed != "" ||
+		linkedHyperrefText(selector, target, printed)
+	if selector == namerefSelector {
+		// \nameref prints the title, never the number: it is verified against the target's own heading.
+		named = target != nil && e.namerefUse(target, printed)
+		expected = nil
+	}
+	if !named && target == nil && e.marks[span.Target] {
 		return
 	}
-	if target["kind"] == "document_page_total" {
-		span["target_page_total"] = rec.Fetch(target, "label")
-	} else {
-		span["target_block"] = rec.Fetch(target, "block")
+	if !named && (target == nil || expected == nil || !printedUse(selector, printed, *expected)) {
+		e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "unresolved_reference_use", Reference: span.ID, Target: span.Target})
+		return
 	}
-	if truthy(target["row"]) {
-		span["target_row"] = rec.Fetch(target, "row")
+	bindTarget(span, target)
+}
+
+func (e *Evidence) expectedRefPrint(target *Target, printedNumber *string) *string {
+	if target == nil {
+		return nil
+	}
+	if printedNumber != nil {
+		return printedNumber
+	}
+	return e.labelPrints(target)
+}
+
+func bindTarget(span *Span, target *Target) {
+	if target.Kind == "document_page_total" {
+		span.TargetPageTotal, span.HasPageTotal = target.Label, true
+	} else {
+		span.TargetBlock, span.HasTargetBlock = target.Block, true
+	}
+	if target.HasRow && truthy(target.Row) {
+		span.TargetRow, span.HasTargetRow = target.Row, true
 	}
 }
 
-func joinedText(spans []rec.Map) string {
+var apostrophes = strings.NewReplacer("’", "'", "′", "'")
+
+func joinedText(spans []*Span) string {
 	var builder strings.Builder
 	for _, span := range spans {
-		builder.WriteString(rec.FetchString(span, "text"))
+		builder.WriteString(span.Text)
 	}
 	return builder.String()
 }
 
 // taggedRowBlocks: an alignment read without rows (its rows are pictures) is a run of blocks
 // per row, each ending with its tag ("(17)"): the label names the first block of its tag's row.
-func taggedRowBlocks(blocks []rec.Map, label rec.Map) []rec.Map {
-	number := evidence.LiteralNumber(rec.FetchString(label, "number"))
+func taggedRowBlocks(blocks []*Block, label *LabelRecord) []*Block {
+	number := evidence.LiteralNumber(label.Number)
 	tags := []int{}
 	for index, block := range blocks {
-		spans := content(block)
+		spans := block.Content
 		allText := true
 		for _, span := range spans {
-			allText = allText && span["type"] == "text"
+			allText = allText && span.Type == "text"
 		}
-		if allText && parenthesized.MatchString(rec.Strip(joinedText(spans))) {
+		if allText && parenthesized.MatchString(stripSpace(joinedText(spans))) {
 			tags = append(tags, index)
 		}
 	}
@@ -462,13 +553,13 @@ func taggedRowBlocks(blocks []rec.Map, label rec.Map) []rec.Map {
 	}
 	own := -1
 	for _, index := range tags {
-		if rec.Strip(joinedText(content(blocks[index]))) == tag {
+		if stripSpace(joinedText(blocks[index].Content)) == tag {
 			own = index
 			break
 		}
 	}
 	if own < 0 {
-		return []rec.Map{}
+		return []*Block{}
 	}
 	start := 0
 	for _, index := range tags {
@@ -476,71 +567,41 @@ func taggedRowBlocks(blocks []rec.Map, label rec.Map) []rec.Map {
 			start = index + 1
 		}
 	}
-	return []rec.Map{blocks[start]}
+	return []*Block{blocks[start]}
 }
 
 // floatCaptionEntity: a subfigure label of the old subfigure package runs before its float's
 // caption, so the caption last set (the previous float's) is its recorded target. A label whose
 // target caption belongs to another float names the caption of its own float instead.
-func (e *Evidence) floatCaptionEntity(label rec.Map, entity any) any {
-	if !strings.HasPrefix(toS(label["counter"]), "sub") || !positive(entity) {
+func (e *Evidence) floatCaptionEntity(label *LabelRecord, entity any) any {
+	if !subfloatCounter(label.Counter) || !positive(entity) {
 		return entity
 	}
-	for _, row := range e.records {
-		if row["kind"] == "diagnostic" && row["code"] == "caption_context" && rec.Equal(row["entity"], entity) {
-			if rec.Equal(row["float"], rec.Fetch(label, "entity")) {
+	for _, row := range e.input.Diagnostics {
+		if row.Code == "caption_context" && equalValues(row.Entity, entity) {
+			if equalValues(row.Float, label.Entity) {
 				return entity
 			}
 			break
 		}
 	}
-	for _, row := range e.records {
-		if row["kind"] == "diagnostic" && row["code"] == "caption_context" && row["numbered"] == true &&
-			rec.Equal(row["float"], rec.Fetch(label, "entity")) && less(rec.Fetch(label, "seq"), rec.Fetch(row, "seq")) {
-			return rec.Fetch(row, "entity")
+	for _, row := range e.input.Diagnostics {
+		if row.Code == "caption_context" && row.Numbered == true &&
+			equalValues(row.Float, label.Entity) && less(label.Seq, row.Seq) {
+			return row.Entity
 		}
 	}
 	return entity
 }
 
-// sectionAnchor is hyperref's anchor of a numbered sectioning heading.
-var sectionAnchor = regexp.MustCompile(`\A(?:chapter|section|subsection|subsubsection)\.[0-9A-Z]`)
-
-// sameAnchorBlocks: a sectioning label set after an unnumbered heading at the document's end
-// (MNRAS's \label{lastpage} after the bibliography) records the last numbered section's number
-// and hyperref anchor (section.4), which name that section, not the unnumbered heading it sits
-// under. An earlier label with the same anchor and number names the heading printing it.
-func (e *Evidence) sameAnchorBlocks(label rec.Map, blocks []rec.Map) []rec.Map {
-	anchor, number := toS(label["anchor"]), toS(label["number"])
-	if !sectionAnchor.MatchString(anchor) || number == "" {
-		return nil
-	}
-	for _, block := range blocks {
-		if printedNumber(leadingText(block), number) {
-			return nil
-		}
-	}
-	for _, row := range e.records {
-		if row["kind"] != "label" || !less(rec.Fetch(row, "seq"), rec.Fetch(label, "seq")) ||
-			toS(row["anchor"]) != anchor || toS(row["number"]) != number || rec.Equal(row["name"], label["name"]) {
-			continue
-		}
-		found := e.targetBlocks(row)
-		if len(found) == 1 && slices.Contains([]any{"heading", "section"}, rec.Fetch(found[0], "type")) && printedNumber(leadingText(found[0]), number) {
-			return found
-		}
-	}
-	return nil
-}
-
 // lastBibliographyItem: a class's \label{LastBibItem} (set after the bibliography) names the
 // last bibliography entry, the block printing "[N]" or "N" for the label's number N.
-func (e *Evidence) lastBibliographyItem(label rec.Map) []rec.Map {
-	number := toS(label["number"])
-	if label["name"] != "LastBibItem" || number == "" {
-		return []rec.Map{}
+func (e *Evidence) lastBibliographyItem(label *LabelRecord) []*Block {
+	number := label.Number
+	if label.Name != "LastBibItem" || number == "" {
+		return []*Block{}
 	}
-	printing := one(e.blocksWhere(func(block rec.Map) bool {
+	printing := one(e.blocksWhere(func(block *Block) bool {
 		text := strings.TrimLeft(leadingText(block), " \t\n\v\f\r")
 		return strings.HasPrefix(text, "["+number+"]") || printedNumber(text, number)
 	}))
@@ -553,18 +614,20 @@ func (e *Evidence) lastBibliographyItem(label rec.Map) []rec.Map {
 // numberedEntryBlocks: an author-year style prints no label number (REVTeX's rmp style, third
 // cohort 599), so LastBibItem names the first block of the one bibliography entry recorded
 // with that number.
-func (e *Evidence) numberedEntryBlocks(number string) []rec.Map {
+func (e *Evidence) numberedEntryBlocks(number string) []*Block {
 	entries := []any{}
-	for _, record := range e.records {
-		if record["code"] == "bibliography_anchor" && toS(record["number"]) == number {
-			entries = append(entries, record["entry"])
+	for _, record := range e.input.Diagnostics {
+		if record.Code == "bibliography_anchor" && record.Number == number {
+			entries = append(entries, record.Entry)
 		}
 	}
 	if len(entries) != 1 {
-		return []rec.Map{}
+		return []*Block{}
 	}
-	blocks := e.blocksWhere(func(block rec.Map) bool {
-		return hasSpan(block, func(span rec.Map) bool { return rec.Equal(span["bibliography_entry"], entries[0]) })
+	blocks := e.blocksWhere(func(block *Block) bool {
+		return hasSpan(block, func(span *Span) bool {
+			return span.Citation.HasBibEntry && equalValues(span.Citation.BibliographyEntry, entries[0])
+		})
 	})
 	if len(blocks) == 0 {
 		return blocks
@@ -573,24 +636,37 @@ func (e *Evidence) numberedEntryBlocks(number string) []rec.Map {
 }
 
 // hasText: some block holds a text span (a picture-only paragraph does not).
-func hasText(blocks []rec.Map) bool {
+func hasText(blocks []*Block) bool {
 	for _, block := range blocks {
-		if hasSpan(block, func(span rec.Map) bool { return span["type"] == "text" }) {
+		if hasSpan(block, func(span *Span) bool { return span.Type == "text" }) {
 			return true
 		}
 	}
 	return false
 }
 
+// linkedHyperrefText: hyperref links a \hyperref text to a defined label's anchor, so the PDF links
+// the text as printed: it is that label's reference, printed as is, even when it prints another
+// number ("algorithm 4" to Algorithm 3, papers3/0789) or glues the number to other words
+// ("Fig.1(a)", papers6/0886); the observable decides (decision 196). A text to an undefined label
+// or to a label without hyperref's anchor is left to printedUse.
+func linkedHyperrefText(selector string, target *Target, printed string) bool {
+	return target != nil && selector == `\hyperref` && printed != "" && toS(target.Anchor) != ""
+}
+
 // printedUse: whether the printed text is the use of the target number. \ref prints the number
 // alone; \hyperref[label]{text} prints the author text, which links to the label's target as
 // printed. A text that prints a number names the target's number: it must end with it as a word,
 // bare or parenthesized, so a stale or foreign number stays unlinked text.
-func printedUse(selector any, printed, expected string) bool {
-	expected = rec.Strip(squeeze(expected, " "))
+func printedUse(selector, printed, expected string) bool {
+	expected = stripSpace(fold.SqueezeSpace(expected, " "))
 	switch selector {
 	case `\@firstoffive`:
 		return printed == expected
+	case `\cref`:
+		// cleveref's link prints the number alone or after the type name nameinlink puts in it
+		// ("Theorem 3", "eqs. (1)"): words without a digit, then the number as a word.
+		return crefUse(printed, expected)
 	case `\hyperref`:
 		// The author's link text names the number, alone or after its words, bare or in the
 		// parentheses of an equation ("Lemma 2.1", "Eq. (30.2)", "(30.2)").
@@ -599,8 +675,48 @@ func printedUse(selector any, printed, expected string) bool {
 				return true
 			}
 		}
+		// A range text (\linesref: \hyperref[a]{Lines~\ref*{a}--\ref*{b}}) links its first end: the target
+		// number closes the words before the dash and a number follows it.
+		if rangeUse(printed, expected) {
+			return true
+		}
 		// A text printing no digit is a name ("$c$-packed", "dense"): hyperref links it as is.
 		return printed != "" && !strings.ContainsAny(printed, "0123456789")
+	}
+	return false
+}
+
+// rangeUse: a range text cut at its first dash (an en dash, an em dash or hyphens) whose first end is the
+// target number, bare or parenthesized, closing the words before the dash, and whose last end is one
+// word holding a digit.
+func rangeUse(printed, expected string) bool {
+	at := strings.IndexAny(printed, "–—-")
+	if at <= 0 {
+		return false
+	}
+	first := strings.TrimSpace(printed[:at])
+	last := strings.TrimSpace(strings.TrimLeft(printed[at:], "–—-"))
+	if !strings.ContainsAny(last, "0123456789") || strings.Contains(last, " ") {
+		return false
+	}
+	for _, number := range []string{expected, "(" + expected + ")"} {
+		if first == number || strings.HasSuffix(first, " "+number) {
+			return true
+		}
+	}
+	return false
+}
+
+// crefUse: a cleveref link text is the target number, bare or parenthesized, optionally after the
+// type name nameinlink includes in the link; the name carries no digit.
+func crefUse(printed, expected string) bool {
+	for _, number := range []string{expected, "(" + expected + ")"} {
+		if printed == number {
+			return true
+		}
+		if name, ok := strings.CutSuffix(printed, " "+number); ok && name != "" && !strings.ContainsAny(name, "0123456789") {
+			return true
+		}
 	}
 	return false
 }
@@ -609,40 +725,46 @@ func printedUse(selector any, printed, expected string) bool {
 // deluxetable's caption runs in the continued table's grid, papers5/1210 t:*, papers2/0372
 // tab:nightlog); once the tables are projected, it names the one block that now opens with its
 // caption line.
-func (e *Evidence) resolveProjectedTargets() {
+func (e *Evidence) resolveProjectedTargets() error {
 	resolved := map[any]bool{}
 	for _, label := range e.unowned {
-		blocks := e.targetBlocks(label)
+		blocks, err := e.targetBlocks(label)
+		if err != nil {
+			return err
+		}
 		if len(blocks) != 1 {
 			continue
 		}
-		resolved[rec.Fetch(label, "name")] = true
-		e.resolveTarget(label, blocks[0])
+		resolved[label.Name] = true
+		if err := e.resolveTarget(label, blocks[0]); err != nil {
+			return err
+		}
 	}
 	if len(resolved) == 0 {
-		return
+		return nil
 	}
-	kept := []rec.Map{}
+	kept := []*Diagnostic{}
 	for _, diagnostic := range e.diagnostics {
-		owner := diagnostic["code"] == "unresolved_label_owner" && resolved[diagnostic["label"]]
-		use := diagnostic["code"] == "unresolved_reference_use" && resolved[diagnostic["target"]]
+		owner := diagnostic.Code == "unresolved_label_owner" && resolved[diagnostic.Label]
+		use := diagnostic.Code == "unresolved_reference_use" && resolved[diagnostic.Target]
 		if !owner && !use {
 			kept = append(kept, diagnostic)
 		}
 	}
 	e.diagnostics = kept
 	// The uses of those labels were read before they had a target: they are read again.
-	targets := map[any]rec.Map{}
+	targets := map[any]*Target{}
 	for _, target := range e.targets {
-		targets[rec.Fetch(target, "label")] = target
+		targets[target.Label] = target
 	}
 	for _, block := range e.blocks {
-		for _, span := range content(block) {
-			if span["type"] == "reference" && resolved[span["target"]] {
+		for _, span := range block.Content {
+			if span.Type == "reference" && resolved[span.Target] {
 				e.resolveReference(targets, span, false)
 			}
 		}
 	}
+	return nil
 }
 
 // footnoteAnchor is hyperref's anchor of a footnote (Hfootnote.4, or equation.11-footnote.4 where
@@ -652,17 +774,23 @@ var footnoteAnchor = regexp.MustCompile(`(?:\A|[-.])H?footnote\.(\d+)\z`)
 // footnoteEntity: a \label in a footnote's text names the footnote, though the counter the class
 // leaves current there is the section's (papers2/0355 fraction: counter subsection, number 4,
 // anchor equation.11-footnote.4); entity otherwise.
-func (e *Evidence) footnoteEntity(label rec.Map, entity any) any {
-	match := footnoteAnchor.FindStringSubmatch(toS(label["anchor"]))
-	if match == nil || match[1] != toS(rec.Fetch(label, "number")) {
+func (e *Evidence) footnoteEntity(label *LabelRecord, entity any) any {
+	match := footnoteAnchor.FindStringSubmatch(label.Anchor)
+	if match == nil || match[1] != label.Number {
 		return entity
 	}
-	own := rec.Fetch(label, "entity")
-	for _, row := range e.records {
-		if row["kind"] == "diagnostic" && row["code"] == "note_body" && rec.Equal(row["entity"], own) &&
-			toS(row["number"]) == match[1] {
+	own := label.Entity
+	for _, row := range e.input.Diagnostics {
+		if row.Code == "note_body" && equalValues(row.Entity, own) && row.Number == match[1] {
 			return own
 		}
 	}
 	return entity
+}
+
+// subfloatCounter: a subfigure-like counter (subfigure, subtable, subfloat), not a sectioning one: the
+// subsection and subsubsection counters also begin with "sub" (a \label before a float's \caption records the
+// subsection it sits in, and names its heading, papers6/0823).
+func subfloatCounter(counter string) bool {
+	return strings.HasPrefix(counter, "sub") && !strings.HasSuffix(counter, "section") && !strings.HasSuffix(counter, "paragraph")
 }

@@ -8,8 +8,8 @@
 -- when the line re-encodes the font, else the AFM of its Type 1 file (marvosym.afm: slot 111 is
 -- "Football"), else the AFM named after the TFM, else the Type 1 program's own built-in encoding
 -- (tipa10.pfb has no AFM). A virtual font's slot that sets one glyph of a base font has that glyph's
--- name. A name stands for a character by the reviewed symbol names of relatex-symbol-glyphs.txt
--- (whose "none" names stand for none; a tfm:FONT/NAME entry holds for that font only), the Adobe
+-- name. A name stands for a character by the one glyph-name table (relatex-glyph-names.tsv, below: the reviewed symbol names of
+-- relatex-symbol-glyphs.txt, whose "none" names stand for none and tfm:FONT/NAME entries hold for that font only), the Adobe
 -- Glyph List (glyphlist.txt), TeX's extension of it (texglyphlist.txt: latticetop, circleS,
 -- dotlessj), the kernel's tables for pdfTeX (glyphtounicode.tex, glyphtounicode-cmex.tex: mapsto,
 -- summationtext, the extensible pieces), a uniXXXX or uXXXX[XX] name, or the Glyph List's rules for a suffix (aogonek.sc,
@@ -17,7 +17,7 @@
 -- A private-use value is no reading (the Glyph List's dotlessj F6BE).
 local M = {}
 
-local fonts, agl, tex_list, pdftex_list, map, reviewed = {}, nil, nil, nil, nil, nil
+local fonts, map = {}, nil
 
 local function read(path)
   local handle = path and io.open(path, 'rb')
@@ -94,25 +94,33 @@ local function tfm_names(tfm)
   return afm_names(kpse.find_file(tfm .. '.afm', 'afm')) or {}
 end
 
--- The one base glyph a virtual font's character sets: the base font's TFM name and slot, or nil.
-local function base_glyph(vf, slot)
+-- The base glyphs a virtual font's character sets, in order: { {base TFM name, slot}, ... }, or nil when it paints
+-- anything else (a rule, an image, a special).
+local function base_glyphs(vf, slot)
   local info = vf.characters[slot]
   local commands = info and info.commands
   if not commands or not vf.fonts then return nil end
-  local current, found = 1, nil
+  local current, found = 1, {}
   for _, command in ipairs(commands) do
     local kind = command[1]
     if kind == 'font' then
       current = command[2]
     elseif kind == 'char' or kind == 'slot' then
-      if found then return nil end
-      found = kind == 'slot' and {command[2], command[3]} or {current, command[2]}
+      local place = kind == 'slot' and {command[2], command[3]} or {current, command[2]}
+      local base = vf.fonts[place[1]]
+      if not (base and base.name) then return nil end
+      found[#found + 1] = {base.name, place[2]}
     elseif kind == 'rule' or kind == 'image' or kind == 'node' or kind == 'special' then
       return nil
     end
   end
-  local base = found and vf.fonts[found[1]]
-  return base and base.name and {base.name, found[2]}
+  return found
+end
+
+-- The one base glyph a virtual font's character sets: the base font's TFM name and slot, or nil.
+local function base_glyph(vf, slot)
+  local found = base_glyphs(vf, slot)
+  return found and #found == 1 and found[1] or nil
 end
 
 local function names_in(tfm)
@@ -135,53 +143,85 @@ end
 
 -- The name of the glyph at slot of font id, or nil; the TFM name of the font that holds the glyph
 -- (a virtual font's base font) and, third, true when it was reached through a virtual font.
+-- A font TeX loaded itself (cmex10, dumped into the LaTeX format as \textfont3: papers/0116's ∑ and ∫) has no Lua
+-- table in font.getfont; TeX's own record of it (font.getcopy) holds its TFM name, as the table readers use it.
+local faces = {}
+function M.face(id)
+  local found = font.getfont(id)
+  if found or not font.getcopy then return found end
+  if faces[id] == nil then faces[id] = font.getcopy(id) or false end
+  return faces[id] or nil
+end
+
 function M.name(id, slot)
-  local f = font.getfont(id)
+  local f = M.face(id)
   local tfm = f and f.name
   if type(tfm) ~= 'string' or tfm == '' then return nil end
   return name_in(tfm, slot, 0)
 end
 
--- A list of names and code points: glyphlist.txt's NAME;HEX HEX lines, or pdfTeX's
--- \pdfglyphtounicode{NAME}{HEX HEX} (the kernel's glyphtounicode.tex, glyphtounicode-cmex.tex). A
--- variation selector (the cmex sizes: parenleftbig is '(' with U+FE01) is left out; a name with an
--- unprintable or private-use value is no entry.
-local function load_list(file, format, pattern, list)
-  list = list or {}
-  local text = read(kpse.find_file(file, format)) or ''
-  for name, codes in text:gmatch(pattern) do
-    local chars = {}
-    for hex in codes:gmatch('%x+') do
-      local code = tonumber(hex, 16)
-      if not (code >= 0xFE00 and code <= 0xFE0F) then
-        if not printable(code) then chars = nil break end
-        chars[#chars + 1] = utf8.char(code)
-      end
-    end
-    if chars and #chars > 0 and list[name] == nil then list[name] = table.concat(chars) end
+-- The base font (TFM name) and slot of the one glyph a virtual font's character at slot of font id sets (followed through
+-- nested virtual fonts), or nil for a font that is not virtual or a character that paints anything else.
+function M.base(id, slot)
+  local f = M.face(id)
+  local tfm = f and f.name
+  if type(tfm) ~= 'string' or tfm == '' then return nil end
+  local depth, virtual = 0, false
+  while depth < 4 do
+    local names = names_in(tfm)
+    if not names.virtual then return virtual and tfm or nil, virtual and slot or nil end
+    local base = base_glyph(names.virtual, slot)
+    if not base then return nil end
+    tfm, slot, depth, virtual = base[1], base[2], depth + 1, true
   end
-  return list
+  return nil
 end
 
-local GLYPHLIST = '\n([%w_.]+);([%x ]+)'
-local PDFTEX = '\\pdfglyphtounicode{([^}]+)}{([%x ]+)}'
-
-local function load_lists()
-  agl = load_list('glyphlist.txt', 'map', GLYPHLIST)
-  tex_list = load_list('texglyphlist.txt', 'map', GLYPHLIST)
-  pdftex_list = load_list('glyphtounicode-cmex.tex', 'tex', PDFTEX)
-  load_list('glyphtounicode.tex', 'tex', PDFTEX, pdftex_list)
+-- The glyph names, in order, of a virtual font's character that sets several base glyphs (fourier's futr8t builds
+-- its ff ligature, slot 27, from two f of the Utopia base font: "MAP SETCHAR C f SETCHAR C f"), each with the TFM
+-- name of the font holding it: { {name, tfm}, ... }, or nil for one glyph, an unnamed one, or another kind of font.
+function M.names(id, slot)
+  local f = M.face(id)
+  local tfm = f and f.name
+  if type(tfm) ~= 'string' or tfm == '' then return nil end
+  local names = names_in(tfm)
+  local found = names.virtual and base_glyphs(names.virtual, slot)
+  if not found or #found < 2 then return nil end
+  local result = {}
+  for _, base in ipairs(found) do
+    local name, base_tfm = name_in(base[1], base[2], 1)
+    if not name then return nil end
+    result[#result + 1] = {name, base_tfm}
+  end
+  return result
 end
 
--- relatex-symbol-glyphs.txt beside this module (the collector's directory, on TEXINPUTS): name ->
--- character, or false for a name that paints none.
-local function load_reviewed()
-  reviewed = {}
-  local text = read(kpse.find_file('relatex-symbol-glyphs.txt'))
-  assert(text, 'relatex-symbol-glyphs.txt is missing')
-  for name, value in text:gmatch('\n([^#%s;][^%s;]*);(%w+)') do
-    local code = value ~= 'none' and tonumber(value, 16)
-    reviewed[name] = printable(code) and utf8.char(code) or false
+-- The one glyph-name table, tex/relatex-glyph-names.tsv (written by tools/generate_glyph_names from the reviewed names and
+-- TeX Live's lists; go/internal/glyphnames and lib/relatex/glyph_name_table.rb read the same file). A row is
+-- NAME, READING, TOUNICODE, FLAGS: a code-point list, "none" (a reviewed name that paints none) or "-"; R reviewed, K the
+-- kernel's tables give a printable value, S a name for one TFM font (tfm:FONT/NAME), F a font alias (ignored here).
+local rows, scoped
+
+local function characters(codes)
+  local chars = {}
+  for hex in codes:gmatch('%x+') do chars[#chars + 1] = utf8.char(tonumber(hex, 16)) end
+  return table.concat(chars)
+end
+
+local function load_table()
+  rows, scoped = {}, {}
+  local text = read(kpse.find_file('relatex-glyph-names.tsv'))
+  assert(text, 'relatex-glyph-names.tsv is missing')
+  for line in text:gmatch('[^\n]+') do
+    local name, reading, tounicode, flags = line:match('^([^#\t][^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)$')
+    if name and flags:find('S', 1, true) then
+      scoped[name] = reading ~= 'none' and characters(reading)
+    elseif name and not flags:find('F', 1, true) then
+      local value
+      if reading == 'none' then value = false elseif reading ~= '-' then value = characters(reading) end
+      rows[name] = {reading = value, tounicode = tounicode ~= '-' and characters(tounicode) or nil,
+        reviewed = flags:find('R', 1, true) ~= nil, kernel = flags:find('K', 1, true) ~= nil}
+    end
   end
 end
 
@@ -211,25 +251,38 @@ local function composed(name)
   return table.concat(parts)
 end
 
-plain = function(name)
-  if reviewed[name] ~= nil then return reviewed[name] or nil end
-  if agl[name] then return agl[name] end
-  if tex_list[name] then return tex_list[name] end
-  if pdftex_list[name] then return pdftex_list[name] end
-  local hex = name:match('^uni(%x%x%x%x)$') or name:match('^u(%x%x%x%x%x?%x?)$')
+-- uniXXXX (one or more groups of four hex digits: a ligature's characters) and uXXXX[XX], each printable.
+local function code_name(name)
+  local hex = name:match('^uni(%x+)$')
+  if hex and #hex % 4 == 0 then
+    local chars = {}
+    for group in hex:gmatch('%x%x%x%x') do
+      local code = tonumber(group, 16)
+      if not printable(code) then return nil end
+      chars[#chars + 1] = utf8.char(code)
+    end
+    return table.concat(chars)
+  end
+  hex = name:match('^u(%x%x%x%x%x?%x?)$')
   local code = hex and tonumber(hex, 16)
   return printable(code) and utf8.char(code) or nil
+end
+
+plain = function(name)
+  local row = rows[name]
+  if row then return row.reading or nil end
+  return code_name(name)
 end
 
 -- The character a glyph name stands for (in font tfm, when given), or nil; false when the reviewed
 -- names say it paints none.
 function M.unicode(name, tfm)
   if type(name) ~= 'string' then return nil end
-  if reviewed == nil then load_reviewed() end
-  if agl == nil then load_lists() end
-  local qualified = tfm and reviewed['tfm:' .. tfm .. '/' .. name]
+  if rows == nil then load_table() end
+  local qualified = tfm and scoped['tfm:' .. tfm .. '/' .. name]
   if qualified ~= nil then return qualified end
-  if reviewed[name] ~= nil then return reviewed[name] end
+  local row = rows[name]
+  if row and row.reviewed then return row.reading end
   return plain(name) or composed(name)
 end
 
@@ -241,13 +294,13 @@ end
 -- has none.
 function M.tounicode(name, tfm)
   if type(name) ~= 'string' then return nil end
-  if reviewed == nil then load_reviewed() end
-  if agl == nil then load_lists() end
-  local value = tfm and reviewed['tfm:' .. tfm .. '/' .. name]
-  if value == nil then value = reviewed[name] end
+  if rows == nil then load_table() end
+  local row = rows[name]
+  local value = tfm and scoped['tfm:' .. tfm .. '/' .. name]
+  if value == nil and row and row.reviewed then value = row.reading end
   if value then return value end
-  if pdftex_list[name] then return true end
-  if value == false then return agl[name] or tex_list[name] end
+  if row and row.kernel then return true end
+  if value == false then return row and row.tounicode end
   return M.unicode(name, tfm) or nil
 end
 

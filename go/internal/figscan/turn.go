@@ -18,6 +18,10 @@ func (f *Figure) Turn(quarters int) {
 	width, height := f.Extent[0], f.Extent[1]
 	move := func(p Point) Point { return turnPoint(p, quarters, width, height) }
 	turnNodes(f.Nodes, move, quarters)
+	for i, box := range f.frames {
+		f.frames[i] = movedBox(box, move)
+	}
+	fitRuns(f.Nodes, f.frames)
 	for index := range f.Labels {
 		f.Labels[index].Point = move(f.Labels[index].Point)
 	}
@@ -60,12 +64,19 @@ func turnNodes(nodes []*Node, move func(Point) Point, quarters int) {
 			n.Point = &turned
 		}
 		if n.Box != nil {
-			low, high := move(Point{n.Box[0], n.Box[1]}), move(Point{n.Box[2], n.Box[3]})
-			n.Box = &[4]float64{min(low[0], high[0]), min(low[1], high[1]), max(low[0], high[0]), max(low[1], high[1])}
+			box := movedBox(*n.Box, move)
+			n.Box = &box
 		}
+		n.Fits = nil
+		n.marks = movedPoints(n.marks, move)
 		n.Members = movedPoints(n.Members, move)
 		turnNodes(n.Children, move, quarters)
 	}
+}
+
+func movedBox(box [4]float64, move func(Point) Point) [4]float64 {
+	low, high := move(Point{box[0], box[1]}), move(Point{box[2], box[3]})
+	return [4]float64{min(low[0], high[0]), min(low[1], high[1]), max(low[0], high[0]), max(low[1], high[1])}
 }
 
 // movedPoints are points moved, in a new slice (a slice may be shared), nil for nil.

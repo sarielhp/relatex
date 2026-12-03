@@ -37,9 +37,11 @@ func linear(node *Node) string {
 	children := node.Elements()
 	if marks, ok := altScripts[node.Name]; ok && len(children) == len(marks)+1 {
 		result := linear(children[0])
+		var resultSb40 strings.Builder
 		for index, mark := range marks {
-			result += mark + group(children[index+1])
+			resultSb40.WriteString(mark + group(children[index+1]))
 		}
+		result += resultSb40.String()
 		return result
 	}
 	return structureText(node, children)

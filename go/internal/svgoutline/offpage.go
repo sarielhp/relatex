@@ -4,8 +4,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A glyph set outside the page (an overfull Beamer frame whose last lines run below the slide,
@@ -43,18 +41,13 @@ func pageBox(elements []*element) []float64 {
 func isNotFinite(value float64) bool { return math.IsNaN(value) || math.IsInf(value, 0) }
 
 // offPage: the glyph's metric box lies wholly outside the page.
-func (o *Outlines) offPage(glyph rec.Map) bool {
-	if o.page == nil {
-		return false
-	}
-	quad := rec.FetchList(glyph, "metric_quad")
-	if len(quad) != 8 {
+func (o *Outlines) offPage(glyph *Glyph) bool {
+	if o.page == nil || !glyph.HasMetricQuad {
 		return false
 	}
 	xs, ys := make([]float64, 0, 4), make([]float64, 0, 4)
-	for index, value := range quad {
-		number, ok := rec.Number(value)
-		if !ok || isNotFinite(number) {
+	for index, number := range glyph.MetricQuad {
+		if isNotFinite(number) {
 			return false
 		}
 		if index%2 == 0 {
@@ -68,15 +61,17 @@ func (o *Outlines) offPage(glyph rec.Map) bool {
 }
 
 // placed: some use of the paint's first character lies at its placement.
-func (o *Outlines) placed(paint rec.Map) bool {
-	drawn, replaced := paint["drawn_text"]
-	if !replaced {
-		drawn = rec.Fetch(paint, "text")
+func (o *Outlines) placed(paint *Paint) bool {
+	drawn := requirePaintText(paint)
+	if paint.HasDrawnText {
+		if paint.InvalidDrawn != nil {
+			failInvalidText(paint.InvalidDrawn)
+		}
+		drawn = paint.DrawnText
 	}
-	first := firstOf(text(drawn))
-	matrix := rec.FetchList(paint, "matrix")
-	for _, use := range o.Uses {
-		if use["text"] == first && Close(rec.FetchList(use, "matrix"), matrix) {
+	first := firstOf(drawn)
+	for _, use := range o.TypedUses {
+		if use.Text == first && closeMatrix(use.Matrix, paint.Matrix) {
 			return true
 		}
 	}
@@ -84,33 +79,43 @@ func (o *Outlines) placed(paint rec.Map) bool {
 }
 
 // offPageBinding is the binding of a glyph culled outside the page, or nil when it is not one.
-func (b *binder) offPageBinding(glyph, paint rec.Map) rec.Map {
+func (b *binder) offPageBinding(glyph *Glyph, paint *Paint) *OutlineBinding {
 	if !b.svg.offPage(glyph) || b.svg.placed(paint) {
 		return nil
 	}
-	return rec.Map{"status": outsidePage, "paint": paint, "bounds": nil}
+	return &OutlineBinding{Status: outsidePage, Paint: paint, HasPaintKey: true, BoundsPresent: true}
 }
 
 // validateOffPage checks an outside_page binding as validatePainted checks a measured one, without
 // its use.
-func (v *validator) validateOffPage(glyph, binding rec.Map) {
-	paint := rec.FetchMap(binding, "paint")
-	want := rec.Map{"status": outsidePage, "paint": paint, "bounds": nil, "origin_binding": binding["origin_binding"]}
-	if !rec.Equal(binding, want) || !v.svg.offPage(glyph) || v.svg.placed(paint) {
-		rec.Fail("Invalid outside-page glyph binding")
+func (v *validator) validateOffPage(glyph *Glyph, binding *OutlineBinding) {
+	if !binding.HasPaintKey || binding.Paint == nil {
+		fail("expected an object, got <nil>")
 	}
-	v.validateUnplaced(glyph, paint, "fill_text", rec.Fetch(binding, "origin_binding"))
+	paint := binding.Paint
+	if !rawBindingMatchesUnplaced(binding, outsidePage) || !v.svg.offPage(glyph) || v.svg.placed(paint) {
+		fail("Invalid outside-page glyph binding")
+	}
+	operation := "fill_text"
+	if paint.Operation == "stroke_text" { // a stroked symbol (render mode 1) off the page adds no ink either
+		operation = "stroke_text"
+	}
+	if !binding.HasOriginBinding {
+		failMissingKey("origin_binding")
+	}
+	v.validateUnplaced(glyph, paint, operation, binding.OriginBinding)
 }
 
 // validateUnplaced checks the paint of a glyph bound without an SVG use: its identity, its
 // operation and its origin.
-func (v *validator) validateUnplaced(glyph, paint rec.Map, operation string, origin any) {
+func (v *validator) validateUnplaced(glyph *Glyph, paint *Paint, operation string, origin string) {
 	v.validatePaint(paint)
-	glyphText := spaceText(text(rec.Fetch(glyph, "text")))
-	matrix := rec.FetchList(paint, "matrix")
-	if paintFont(rec.Fetch(paint, "font")) != glyphFont(rec.Fetch(glyph, "font")) || spaceText(text(rec.Fetch(paint, "text"))) != glyphText ||
-		glyphText == "" || rec.Fetch(paint, "operation") != operation || !Close(matrix[len(matrix)-2:], rec.FetchList(paint, "baseline")) {
-		rec.Fail("SVG outline and native glyph identities differ")
+	glyphText := spaceText(requireGlyphText(glyph))
+	if paintFont(paint.Font) != glyphFont(glyph.Font) ||
+		spaceText(requirePaintText(paint)) != glyphText ||
+		glyphText == "" || paint.Operation != operation ||
+		!closePair(matrixOrigin(paint.Matrix), paint.Baseline) {
+		fail("SVG outline and native glyph identities differ")
 	}
 	v.validateOrigin(glyph, paint, origin)
 }

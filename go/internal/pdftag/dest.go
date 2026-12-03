@@ -62,18 +62,18 @@ func (w *treeWriter) destinations(root *selem) {
 		resolver.pageIndex[p.ref] = index
 	}
 	for _, ref := range w.linkRefs {
-		dict := copyDict(w.file.dict(ref))
+		dict := copyDict(w.file.refDict(ref))
 		if resolver.retarget(dict) {
 			w.file.set(ref, dict)
 		}
 	}
-	catalog := copyDict(w.file.dict(w.file.root()))
+	catalog := copyDict(w.file.refDict(w.file.root()))
 	outlines := w.file.dict(catalog["/Outlines"])
 	resolver.outline(outlines["/First"], 0)
 	if open, ok := catalog["/OpenAction"]; ok {
-		wrapper := map[string]any{"/A": open}
-		if _, isArray := w.file.resolve(open).([]any); isArray {
-			wrapper = map[string]any{"/Dest": open}
+		wrapper := pdfDict{"/A": open}
+		if _, isArray := w.file.resolve(open).(pdfArray); isArray {
+			wrapper = pdfDict{"/Dest": open}
 		}
 		if resolver.retarget(wrapper) {
 			catalog["/OpenAction"] = wrapper["/A"]
@@ -91,10 +91,10 @@ type destResolver struct {
 }
 
 // outline retargets the outline items from first on, and their kids.
-func (r *destResolver) outline(item any, depth int) {
+func (r *destResolver) outline(item pdfValue, depth int) {
 	for count := 0; item != nil && count < 100000 && depth < 64; count++ {
-		ref, _ := item.(string)
-		dict := r.w.file.dict(ref)
+		ref := textOf(item)
+		dict := r.w.file.refDict(ref)
 		if dict == nil {
 			return
 		}
@@ -108,14 +108,14 @@ func (r *destResolver) outline(item any, depth int) {
 }
 
 // retarget turns a /Dest or a GoTo action into a GoTo action with a structure destination.
-func (r *destResolver) retarget(dict map[string]any) bool {
+func (r *destResolver) retarget(dict pdfDict) bool {
 	action := r.w.file.dict(dict["/A"])
 	dest, hasDest := dict["/Dest"]
 	switch {
-	case action != nil && action["/S"] == "/GoTo":
+	case action != nil && action.text("/S") == "/GoTo":
 		dest = action["/D"]
 	case action == nil && hasDest:
-		action = map[string]any{"/S": "/GoTo", "/D": dest}
+		action = pdfDict{"/S": pdfStringValue("/GoTo"), "/D": dest}
 	default:
 		return false
 	}
@@ -132,24 +132,24 @@ func (r *destResolver) retarget(dict map[string]any) bool {
 
 // element is the structure destination for a destination: [element /XYZ left top zoom] or
 // [element /Fit].
-func (r *destResolver) element(dest any) []any {
+func (r *destResolver) element(dest pdfValue) pdfArray {
 	explicit := r.explicit(dest, 0)
 	if len(explicit) < 2 {
 		return nil
 	}
-	pageRef, _ := explicit[0].(string)
+	pageRef := textOf(explicit[0])
 	index, ok := r.pageIndex[pageRef]
 	if !ok {
 		return nil
 	}
 	top := 0.0
-	if explicit[1] == "/XYZ" && len(explicit) > 3 {
+	if textOf(explicit[1]) == "/XYZ" && len(explicit) > 3 {
 		if value := numberOf(explicit[3]); value != 0 {
 			_, top = r.w.file.frameOf(r.w.pages[index]).layout(numberOf(explicit[2]), value)
 		}
 	}
 	target := r.at(index+1, top)
-	return append([]any{target}, explicit[1:]...)
+	return append(pdfArray{pdfStringValue(target)}, explicit[1:]...)
 }
 
 // at is the first element whose content begins at or below top on the page, else the page's last,
@@ -168,35 +168,35 @@ func (r *destResolver) at(number int, top float64) string {
 }
 
 // explicit resolves a named destination to its array.
-func (r *destResolver) explicit(dest any, depth int) []any {
+func (r *destResolver) explicit(dest pdfValue, depth int) pdfArray {
 	if depth > 4 {
 		return nil
 	}
 	switch value := r.w.file.resolve(dest).(type) {
-	case []any:
+	case pdfArray:
 		return value
-	case map[string]any:
+	case pdfDict:
 		return r.explicit(value["/D"], depth+1)
-	case string:
-		if strings.HasPrefix(value, "/") {
-			catalogDests := r.w.file.dict(r.w.file.dict(r.w.file.root())["/Dests"])
-			return r.explicit(catalogDests[value], depth+1)
+	case pdfStringValue:
+		if strings.HasPrefix(string(value), "/") {
+			catalogDests := r.w.file.dict(r.w.file.refDict(r.w.file.root())["/Dests"])
+			return r.explicit(catalogDests[string(value)], depth+1)
 		}
-		names := r.w.file.dict(r.w.file.dict(r.w.file.root())["/Names"])
-		return r.explicit(r.lookup(names["/Dests"], value, 0), depth+1)
+		names := r.w.file.dict(r.w.file.refDict(r.w.file.root())["/Names"])
+		return r.explicit(r.lookup(names["/Dests"], string(value), 0), depth+1)
 	}
 	return nil
 }
 
 // lookup finds a key in a name tree.
-func (r *destResolver) lookup(node any, key string, depth int) any {
+func (r *destResolver) lookup(node pdfValue, key string, depth int) pdfValue {
 	dict := r.w.file.dict(node)
 	if dict == nil || depth > 32 {
 		return nil
 	}
 	names := r.w.file.array(dict["/Names"])
 	for i := 0; i+1 < len(names); i += 2 {
-		if names[i] == key {
+		if names[i] == pdfStringValue(key) {
 			return names[i+1]
 		}
 	}

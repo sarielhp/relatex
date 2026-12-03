@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/pagetree"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 const samplePage = `<!DOCTYPE html>
@@ -35,7 +36,7 @@ func wellFormed(t *testing.T, name, text string) {
 	decoder := xml.NewDecoder(strings.NewReader(text))
 	for {
 		_, err := decoder.Token()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return
 		}
 		if err != nil {
@@ -256,10 +257,25 @@ func TestAccessibilityMetadataFollowsTheEvidence(t *testing.T) {
 // TestRelatexAltIsNoDraft: a description the source gives with \relatexalt (decision 125,
 // amendment 2) is the author's, so it never holds back the EPUB's claim as a model draft does.
 func TestRelatexAltIsNoDraft(t *testing.T) {
-	images := []any{rec.Map{"type": "image", "alt_provenance": "source_macro"}, rec.Map{"type": "image", "alt_provenance": "model"},
-		rec.Map{"type": "image", "alt_provenance": "source"}}
-	if got := draftedImages(rec.Map{"nodes": rec.Map{"n": rec.Map{"content": images}}}, 0); got != 1 {
+	images := []any{map[string]any{"type": "image", "alt_provenance": "source_macro"}, map[string]any{"type": "image", "alt_provenance": "model"},
+		map[string]any{"type": "image", "alt_provenance": "source"}}
+	if got := imagesWithProvenance(paperdoc.FromMap(map[string]any{"nodes": map[string]any{"n": map[string]any{"content": images}}}), "model"); got != 1 {
 		t.Errorf("drafts %d, want 1", got)
+	}
+}
+
+// A sampled description (decision 202) is no draft, and the summary says it was reviewed by AI and
+// sampled, never reviewed by the author.
+func TestSampledDescriptionsAreSaidSo(t *testing.T) {
+	images := []any{map[string]any{"type": "image", "alt_provenance": "sampled"}, map[string]any{"type": "image", "alt_provenance": "model"}}
+	doc := paperdoc.FromMap(map[string]any{"nodes": map[string]any{"n": map[string]any{"content": images}}})
+	if imagesWithProvenance(doc, "model") != 1 || imagesWithProvenance(doc, "sampled") != 1 {
+		t.Fatal("provenances miscounted")
+	}
+	said := summary(Accessibility{Images: 2, Described: 2, Sampled: 2})
+	if !strings.Contains(said, "2 figure descriptions were drafted by a model, reviewed by AI and closed after the author checked a random sample of them.") ||
+		strings.Contains(said, "reviewed by the author") {
+		t.Errorf("summary: %s", said)
 	}
 }
 
@@ -386,5 +402,19 @@ func TestDisplaysAreFocusable(t *testing.T) {
 		if !strings.Contains(document, want) {
 			t.Errorf("missing %q in\n%s", want, document)
 		}
+	}
+}
+
+func TestSectionLinkTargetsTheNamedTableCell(t *testing.T) {
+	page := strings.Replace(samplePage, `href="#p2"`, `href="#entry"`, 1)
+	page = strings.Replace(page, `<p id="p2">`, `<table id="grid"><tbody><tr><td>Other</td><td id="entry">Target</td></tr></tbody></table><p id="p2">`, 1)
+	p := preparePage(page)
+	sections, reason := splitPage(p)
+	if reason != "" || len(sections) != 3 {
+		t.Fatalf("sections %d: %s", len(sections), reason)
+	}
+	from, to := p.xhtml(sections[1]), p.xhtml(sections[2])
+	if !strings.Contains(from, `href="section-2.xhtml#entry"`) || strings.Contains(from, `id="entry"`) || strings.Count(to, `id="entry"`) != 1 || !strings.Contains(to, `<td id="entry">Target</td>`) {
+		t.Fatal("cell fragment lost across sections", from, to)
 	}
 }

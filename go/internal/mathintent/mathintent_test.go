@@ -3,8 +3,6 @@ package mathintent
 import (
 	"maps"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 var paperMacros = Macros{
@@ -68,11 +66,11 @@ func TestBlackboardProbability(t *testing.T) {
 }
 
 func TestMacrosOf(t *testing.T) {
-	document := rec.Map{"math_macros": rec.Map{"abs": rec.Map{"body": `\left|#1\right|`, "parameters": int64(1)}}}
+	document := map[string]any{"math_macros": map[string]any{"abs": map[string]any{"body": `\left|#1\right|`, "parameters": int64(1)}}}
 	if got := MacrosOf(document); got["abs"] != (Macro{Body: `\left|#1\right|`, Parameters: 1}) {
 		t.Fatalf("macros: %v", got)
 	}
-	if got := MacrosOf(rec.Map{}); len(got) != 0 {
+	if got := MacrosOf(map[string]any{}); len(got) != 0 {
 		t.Fatalf("no macros: %v", got)
 	}
 }
@@ -99,7 +97,7 @@ func TestNewcommandDelimiters(t *testing.T) {
 		"sqbars":  {Body: `\|#1\|_2`, Parameters: 1},
 		"plusone": {Body: `\lvert#1\rvert + 1`, Parameters: 1},
 		"absplus": {Body: `|#1|+1`, Parameters: 1},
-		"other":   {Body: `|#1|`, Parameters: 1},
+		"plain":   {Body: `|#1|`, Parameters: 1},
 		"twodiff": {Body: `\|#1 - #2\|`, Parameters: 2},
 		"box":     {Body: `[#1]`, Parameters: 1},
 	}
@@ -121,7 +119,7 @@ func TestNewcommandDelimiters(t *testing.T) {
 		{"double-bar body with subscript gets no intent", `\sqbars{v}`, macros, map[Concept]int{}},
 		{"single-bar body with trailing term gets no intent", `\plusone{x}`, macros, map[Concept]int{}},
 		{"plain bar body with trailing term gets no intent", `\absplus{x}`, macros, map[Concept]int{}},
-		{"unnamed single bars get no intent", `\other{x}`, macros, map[Concept]int{}},
+		{"unnamed single bars get no intent", `\plain{x}`, macros, map[Concept]int{}},
 		{"two-parameter norm difference gets no intent", `\twodiff{x}{y}`, macros, map[Concept]int{}},
 		{"brackets are not a norm or abs", `\box{x}`, macros, map[Concept]int{}},
 	}

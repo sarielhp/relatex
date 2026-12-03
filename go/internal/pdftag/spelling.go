@@ -119,36 +119,42 @@ func align(read []readRune, model []rune, caps []bool) map[glyphRef]string {
 		cost[index] = -1
 	}
 	cost[0] = 0
-	relax := func(cell, value int, how byte) {
-		if cost[cell] < 0 || value < cost[cell] {
-			cost[cell], step[cell] = value, how
-		}
-	}
 	for i := 0; i <= n; i++ {
-		for d := 0; d < width; d++ {
-			here := cost[i*width+d]
-			if here < 0 || i+d >= len(read) {
-				continue
-			}
-			c := read[i+d]
-			if d+1 < width && isHyphen(c.r) {
-				relax(i*width+d+1, here, stepDrop)
-			}
-			if i == n {
-				continue
-			}
-			switch {
-			case sameRune(c.r, model[i], caps, i):
-				relax((i+1)*width+d, here, stepMatch)
-			case respellable(c, model[i]):
-				relax((i+1)*width+d, here+1, stepRespell)
-			}
+		for d := range width {
+			alignCell(read, model, caps, cost, step, width, n, i, d)
 		}
 	}
 	if cost[n*width+drops] <= 0 {
 		return nil
 	}
 	return respellings(read, model, step, width, n, drops)
+}
+
+// alignCell relaxes the alignment's outgoing steps from the cell at (i, d).
+func alignCell(read []readRune, model []rune, caps []bool, cost []int, step []byte, width, n, i, d int) {
+	here := cost[i*width+d]
+	if here < 0 || i+d >= len(read) {
+		return
+	}
+	c := read[i+d]
+	if d+1 < width && isHyphen(c.r) {
+		relaxCell(cost, step, i*width+d+1, here, stepDrop)
+	}
+	if i == n {
+		return
+	}
+	switch {
+	case sameRune(c.r, model[i], caps, i):
+		relaxCell(cost, step, (i+1)*width+d, here, stepMatch)
+	case respellable(c, model[i]):
+		relaxCell(cost, step, (i+1)*width+d, here+1, stepRespell)
+	}
+}
+
+func relaxCell(cost []int, step []byte, cell, value int, how byte) {
+	if cost[cell] < 0 || value < cost[cell] {
+		cost[cell], step[cell] = value, how
+	}
 }
 
 // respellings walks the alignment back from its end and collects the respelled glyphs.

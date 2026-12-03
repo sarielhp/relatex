@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -16,14 +17,14 @@ import (
 	"github.com/sarielhp/relatex/internal/epub"
 	"github.com/sarielhp/relatex/internal/exportwriter"
 	"github.com/sarielhp/relatex/internal/fspath"
+	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // payload is GeneralConversion#payload: the document, the layout and source map (nil when
 // left out), no losses, and the capabilities.
-func (c *conversion) payload() rec.Map {
-	return rec.Map{"document": c.document, "layout": nilMap(c.layout), "source_map": nilMap(c.sourceMap), "losses": []any{},
+func (c *conversion) payload() map[string]any {
+	return map[string]any{"document": c.document, "layout": nilMap(c.layout), "source_map": nilMap(c.sourceMap), "losses": []any{},
 		"capabilities": ojson.Plain(c.options.Capabilities)}
 }
 
@@ -44,7 +45,7 @@ func (c *conversion) partDigest(key string, value any) string {
 	return digest(value)
 }
 
-func nilMap(m rec.Map) any {
+func nilMap(m map[string]any) any {
 	if m == nil {
 		return nil
 	}
@@ -57,16 +58,16 @@ func (c *conversion) exportStage() {
 		c.applyAltText()
 		c.figureNameDiagnostics()
 		payload := c.payload()
-		bundle.Validate(payload)
+		bundle.Validate(c.options.Root, payload)
 		// The bundle is marshalled and compressed beside the formats, which only read the payload;
 		// its layout goes into part files cut at the chapters (decision 087).
 		written := make(chan any, 1)
 		go func() {
 			defer func() { written <- recover() }()
-			bundle.WriteBook(filepath.Join(root, "document.json.gz"), payload, c.chapterPages)
+			bundle.WriteBook(c.options.Root, filepath.Join(root, "document.json.gz"), payload, c.chapterPages)
 		}()
 		writer := &exportwriter.Writer{Part: func(key string) any { return payload[key] }, AllowFallback: c.options.AllowFallback,
-			CompileTypst: c.options.CompileTypst, EPUB: c.epubOptions(), Pages: c.pageList, Chapters: c.chapterPages,
+			CompileTypst: c.options.CompileTypst, Root: c.options.Root, EPUB: c.epubOptions(), Pages: c.pageList, Chapters: c.chapterPages,
 			Bibliography: c.typstBibliography()}
 		results := c.exportFormats(writer, payload, root)
 		command.Trace("export: formats written")
@@ -77,7 +78,7 @@ func (c *conversion) exportStage() {
 		c.publishGlyphOwners(root)
 		command.Trace("export: bundle and glyph owners")
 		if c.layout != nil && c.options.LayoutViewer {
-			bundle.WriteLayoutHTML(bundle.WholeLayout(c.layout), c.sourceMap, root)
+			bundle.WriteLayoutHTML(bundle.WholeLayout(c.layout), c.sourceMap, root, c.options.Root)
 		}
 		// The PDF keeps the name TeX gave it, that of the main file: paper.tex gives paper.pdf.
 		copyFile(c.pdf, filepath.Join(root, filepath.Base(c.pdf)), 0o644)
@@ -131,10 +132,10 @@ func (c *conversion) productFile(root, extension string) string {
 // sourceDigests are the input's files with their SHA-256, by path relative to the input.
 func (c *conversion) sourceDigests() map[string]string {
 	digests := map[string]string{}
-	for _, value := range rec.FetchList(c.archive.Manifest, "files") {
-		file := rec.AsMap(value)
+	for _, value := range fetchList(c.archive.Manifest, "files") {
+		file := asMap(value)
 		if file["directory"] != true {
-			digests[rec.AsString(rec.Fetch(file, "path"))] = rec.AsString(file["sha256"])
+			digests[asString(fetch(file, "path"))] = asString(file["sha256"])
 		}
 	}
 	return digests
@@ -154,20 +155,31 @@ func (c *conversion) publishProducts(root string) {
 	}
 	target := filepath.Join(directory, filepath.Dir(filepath.FromSlash(main)))
 	job := strings.TrimSuffix(filepath.Base(c.pdf), ".pdf")
+	path := c.stampPath(directory, main)
+	mkdirAll(filepath.Dir(path))
+	lock := lockFile(path+".lock", true)
+	defer func() { _ = lock.Close() }()
+	owned := c.publishedDigests(directory, main)
+	if owned == nil {
+		owned = map[string]any{}
+	}
 	published := []string{}
+	sums := map[string]any{}
 	for _, product := range []string{filepath.Join(root, job+".pdf"), filepath.Join(root, job+".synctex.gz"),
 		filepath.Join(filepath.Dir(c.pdf), job+".bbl")} {
-		if info, err := os.Stat(product); err == nil && info.Mode().IsRegular() {
-			destination := filepath.Join(target, filepath.Base(product))
-			copyFile(product, destination, 0o644)
-			published = append(published, destination)
+		if !isFile(product) {
+			continue
 		}
+		name := filepath.Base(product)
+		destination := filepath.Join(target, name)
+		sums[name] = owned.publish(product, destination, path+".products")
+		published = append(published, destination)
 	}
 	if c.options.Published != nil {
 		c.options.Published(published)
 	}
 	if c.options.ProductsOnly {
-		c.recordProducts(published)
+		c.recordProducts(sums)
 	}
 }
 
@@ -189,64 +201,103 @@ func (c *conversion) inputDirectory() string {
 
 func (c *conversion) verifyBrowser(root string, results ojson.Object) {
 	if !results.Has("html") {
-		rec.Fail("Browser verification requires HTML among selected formats")
+		fail("Browser verification requires HTML among selected formats")
 	}
-	browser.Root = c.options.Root
-	report, err := browser.CheckPaper(filepath.Join(root, "html"), c.document)
+	htmlRoot := filepath.Join(root, "html")
+	var verification browser.Verification
+	var measured browser.Measurement
+	var err error
+	if book := c.browserBook(root); book != nil {
+		verification, measured, err = browser.CheckBook(c.options.Root, htmlRoot, c.document, *book)
+	} else {
+		verification, measured, err = browser.CheckPaper(c.options.Root, htmlRoot, c.document)
+	}
+	if fatal, ok := errors.AsType[*browser.Fatal](err); ok {
+		raiseReconcileError(fatal.Cause)
+	}
+	var report map[string]any
 	if err != nil {
 		// A browser that timed out or could not be reached on every attempt leaves the export
-		// unverified, not failed: a diagnostic says so.
-		c.degradations = append(c.degradations, ojson.Object{{"layer", "browser"}, {"level", "alert"}, {"reason", err.Error()},
+		// unverified, not failed: a diagnostic says so. A page too large for the browser is never sent
+		// to it, and says so too.
+		code, level := "browser.unverified", "alert"
+		if _, ok := errors.AsType[*browser.PageTooLarge](err); ok {
+			code, level = "browser.page_too_large", "error"
+		}
+		c.degradations = append(c.degradations, ojson.Object{{"layer", "browser"}, {"level", level}, {"reason", err.Error()},
 			{"effect", "browser verification left out"}})
-		c.diagnostics.Add("browser.unverified", err.Error(), nil)
+		c.diagnostics.Add(code, err.Error(), nil)
 		fmt.Fprintf(os.Stderr, "Browser verification left out: %v\n", err)
-		report = rec.Map{"status": "unverified", "reason": err.Error()}
+		report = map[string]any{"status": "unverified", "reason": err.Error()}
+	} else {
+		report = verification.Record()
 	}
-	measured, _ := report["accessibility"].(rec.Map)
-	delete(report, "accessibility")
 	writeOrdered(filepath.Join(root, "browser-verification.json"), report)
 	c.writeAccessibility(root, measured, err)
+	c.followClaim(root)
+}
+
+// followClaim ties the page's status notice to accessibility.json's claim (decision 196, item 12): a page
+// that makes the claim no longer calls itself a diagnostic copy, and one that does not keeps saying so.
+func (c *conversion) followClaim(root string) {
+	report, ok := readJSONMap(filepath.Join(root, "accessibility.json"))
+	if !ok || report["claim"] != htmlkit.WCAGClaim {
+		return
+	}
+	path := filepath.Join(root, "html", "index.html")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fail("%v", err)
+	}
+	if err := os.WriteFile(path, []byte(htmlkit.ApplyClaimNotice(string(data), true)), 0o644); err != nil {
+		fail("%v", err)
+	}
 }
 
 // writeAccessibility writes accessibility.json beside browser-verification.json (decision 080):
 // axe-core's verdict from the browser check and the structural rows. Phase 0 measures, so the
 // diagnostics are at level whatever and change no grade.
-func (c *conversion) writeAccessibility(root string, measured rec.Map, unavailable error) {
-	structural, failure := accessibility.Structural(c.document, c.sourceMap, filepath.Join(root, "html"))
+func (c *conversion) writeAccessibility(root string, measured browser.Measurement, unavailable error) {
+	structural, failure := accessibility.StructuralFromRecord(c.options.Root, c.document, c.sourceMap, filepath.Join(root, "html"))
 	if failure != nil {
-		structural = []any{}
+		structural = []accessibility.StructuralRow{}
 		c.diagnostics.Add("accessibility.unmeasured", "structural checks: "+failure.Error(), nil)
 	}
-	gaps := int64(0)
-	for _, value := range structural {
-		if row := rec.AsMap(value); row["status"] == "gap" {
-			gaps++
-		}
-	}
-	var report rec.Map
+	status, reason := "measured", ""
+	var axe *accessibility.AxeResult
 	switch {
 	case unavailable != nil:
-		report = accessibility.Report("unverified", unavailable.Error(), nil, structural)
-	case measured["status"] == "unmeasured":
-		reason, _ := measured["reason"].(string)
-		report = accessibility.Report("unmeasured", reason, nil, structural)
+		status, reason = "unverified", unavailable.Error()
+	case measured.Reason != nil:
+		status, reason = "unmeasured", *measured.Reason
 		c.diagnostics.Add("accessibility.unmeasured", reason, nil)
 	default:
-		report = accessibility.Report("measured", "", measured, structural)
-		nodes := accessibility.Nodes(measured)
-		rules := len(rec.FetchList(report, "open_items")) - int(gaps)
+		axe, failure = accessibility.AxeFromRecord(measured.Record())
+		if failure != nil {
+			panic(failure)
+		}
+	}
+	report, err := accessibility.ReportTyped(status, reason, axe, structural)
+	if err != nil {
+		panic(err)
+	}
+	if status == "measured" {
+		nodes, rules, gaps, err := report.Violations()
+		if err != nil {
+			panic(err)
+		}
 		if nodes > 0 || gaps > 0 {
 			c.diagnostics.Add("accessibility.violations", fmt.Sprintf("axe-core %s: %d violating elements of %d rules over the light and dark themes; %d structural gaps",
 				browser.AxeVersion, nodes, rules, gaps), nodes)
 		}
 	}
-	writeOrdered(filepath.Join(root, "accessibility.json"), report)
+	writeOrdered(filepath.Join(root, "accessibility.json"), report.Record())
 }
 
 // exportFormats writes the selected formats, each distinct one once, side by side: each has its own
 // directory and its own stage cache entry, and reads the payload only. The results keep the order of
 // the formats, and the first failing format in that order is the one raised.
-func (c *conversion) exportFormats(writer *exportwriter.Writer, payload rec.Map, root string) ojson.Object {
+func (c *conversion) exportFormats(writer *exportwriter.Writer, payload map[string]any, root string) ojson.Object {
 	formats := []string{}
 	for _, format := range c.options.Formats {
 		// The EPUB package is written after the browser verification (exportPackage), the tagged
@@ -259,12 +310,10 @@ func (c *conversion) exportFormats(writer *exportwriter.Writer, payload rec.Map,
 	failures := make([]any, len(formats))
 	var group sync.WaitGroup
 	for index, format := range formats {
-		group.Add(1)
-		go func() {
-			defer group.Done()
+		group.Go(func() {
 			defer func() { failures[index] = recover() }()
 			written[index] = c.exportFormat(writer, payload, format, root)
-		}()
+		})
 	}
 	group.Wait()
 	for _, failure := range failures {
@@ -283,7 +332,7 @@ func (c *conversion) exportFormats(writer *exportwriter.Writer, payload rec.Map,
 // browser verification, so it carries the conformance claim of the accessibility report when the
 // report makes one (decision 080: a claim only when mechanically true). The results keep the
 // order of the selected formats.
-func (c *conversion) exportPackage(writer *exportwriter.Writer, payload rec.Map, root string, results ojson.Object) ojson.Object {
+func (c *conversion) exportPackage(writer *exportwriter.Writer, payload map[string]any, root string, results ojson.Object) ojson.Object {
 	if !slices.Contains(c.options.Formats, "epub") {
 		return results
 	}
@@ -315,7 +364,7 @@ func (c *conversion) epubOptions() epub.Options {
 
 // exportFormat is GeneralConversion#export_format: one format written, or restored from the
 // stage cache when its inputs, configuration and writer are those of a cached entry.
-func (c *conversion) exportFormat(writer *exportwriter.Writer, payload rec.Map, format, root string) ojson.Object {
+func (c *conversion) exportFormat(writer *exportwriter.Writer, payload map[string]any, format, root string) ojson.Object {
 	destination := filepath.Join(root, strings.ReplaceAll(format, ".", "-"))
 	if c.cache == nil {
 		return writer.Write(format, destination)
@@ -361,8 +410,8 @@ func (c *conversion) exportFormat(writer *exportwriter.Writer, payload rec.Map, 
 	force := slices.Contains(c.forced, "export") || slices.Contains(c.forced, "export."+format)
 	restored := c.cache.stage(key, destination, "export."+format, force, prior, func(directory string) any {
 		generated := writer.Write(format, directory)
-		if !rec.Equal(ojson.Plain(projection(c.options.Root, format)), ojson.Plain(identity)) {
-			rec.Fail("Exporter implementation changed during execution")
+		if !equalValues(ojson.Plain(projection(c.options.Root, format)), ojson.Plain(identity)) {
+			fail("Exporter implementation changed during execution")
 		}
 		return generated
 	})
@@ -379,10 +428,10 @@ func asObject(value any) ojson.Object {
 	switch typed := value.(type) {
 	case ojson.Object:
 		return append(ojson.Object{}, typed...)
-	case rec.Map:
+	case map[string]any:
 		return sortedObject(typed)
 	}
-	rec.Fail("Invalid export result")
+	fail("Invalid export result")
 	return nil
 }
 
@@ -507,7 +556,7 @@ func (c *conversion) report(status string, details ojson.Object) ojson.Object {
 func (c *conversion) diagnosticCodes() ojson.Object {
 	tally := map[string]int64{}
 	for _, entry := range c.diagnostics.Entries() {
-		tally[rec.FetchString(rec.AsMap(entry), "code")]++
+		tally[fetchString(asMap(entry), "code")]++
 	}
 	result := ojson.Object{}
 	for _, code := range slices.Sorted(maps.Keys(tally)) {
@@ -536,10 +585,10 @@ func (c *conversion) generationCounts() ojson.Object {
 	status := cache.Get("status")
 	count := int64(0)
 	if status != "hit" && status != "resumed" {
-		results, _ := ojson.Plain(receipt.Get("result")).(rec.Map)
-		builds, _ := results["results"].(rec.Map)
+		results, _ := ojson.Plain(receipt.Get("result")).(map[string]any)
+		builds, _ := results["results"].(map[string]any)
 		for _, build := range builds {
-			passes, _ := rec.AsMap(build)["passes"].(int64)
+			passes, _ := asMap(build)["passes"].(int64)
 			count += passes
 		}
 	}

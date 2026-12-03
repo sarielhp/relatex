@@ -1,45 +1,40 @@
 package semantic
 
 import (
-	"path/filepath"
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 func TestMarkdownPairedDelimiterVariantsShipTeX(t *testing.T) {
-	saved := Root
-	Root = filepath.Join("..", "..", "..")
-	defer func() { Root = saved }()
-
-	doc := rec.Map{
-		"math_macros": rec.Map{
-			"absv": rec.Map{
+	doc := map[string]any{
+		"math_macros": map[string]any{
+			"absv": map[string]any{
 				"parameters": int64(1),
 				"body":       `\mathopen\lvert #1\mathclose\rvert`,
-				"paired":     rec.Map{"before": "", "open": `\lvert`, "close": `\rvert`, "after": "", "inner": "#1"},
+				"paired":     map[string]any{"before": "", "open": `\lvert`, "close": `\rvert`, "after": "", "inner": "#1"},
 			},
-			"nrm": rec.Map{
+			"nrm": map[string]any{
 				"parameters": int64(1),
 				"body":       `\mathopen\lVert #1\mathclose\rVert`,
-				"paired":     rec.Map{"before": "", "open": `\lVert`, "close": `\rVert`, "after": "", "inner": "#1"},
+				"paired":     map[string]any{"before": "", "open": `\lVert`, "close": `\rVert`, "after": "", "inner": "#1"},
 			},
-			"cases": rec.Map{
+			"cases": map[string]any{
 				"parameters": int64(1),
 				"body":       `\mathopen\{#1`,
-				"paired":     rec.Map{"before": "", "open": `\{`, "close": `.`, "after": "", "inner": "#1"},
+				"paired":     map[string]any{"before": "", "open": `\{`, "close": `.`, "after": "", "inner": "#1"},
 			},
-			"badwrap": rec.Map{
+			"badwrap": map[string]any{
 				"parameters": int64(1),
 				"body":       `\absv*{#1}`,
 			},
 		},
 	}
-	node := func(tex string) rec.Map {
-		return rec.Map{"type": "math", "tex": rec.Map{"status": "verified", "form": "inline", "text": tex}}
+	node := func(tex string) *paperdoc.Node {
+		return paperdoc.NodeFromMap(map[string]any{"type": "math", "tex": map[string]any{"status": "verified", "form": "inline", "text": tex}})
 	}
 	m := &markdown{}
-	m.export = &export{w: m, document: doc}
+	m.export = &export{root: testRoot, w: m, doc: paperdoc.FromMap(doc)}
 
 	cases := []struct {
 		name string
@@ -63,30 +58,28 @@ func TestMarkdownPairedDelimiterVariantsShipTeX(t *testing.T) {
 }
 
 func TestMarkdownGroupMathExpandsPairedVariants(t *testing.T) {
-	saved := Root
-	Root = filepath.Join("..", "..", "..")
-	defer func() { Root = saved }()
-
-	doc := rec.Map{
-		"math_macros": rec.Map{
-			"absv": rec.Map{
+	doc := map[string]any{
+		"math_macros": map[string]any{
+			"absv": map[string]any{
 				"parameters": int64(1),
 				"body":       `\mathopen\lvert #1\mathclose\rvert`,
-				"paired":     rec.Map{"before": "", "open": `\lvert`, "close": `\rvert`, "after": "", "inner": "#1"},
+				"paired":     map[string]any{"before": "", "open": `\lvert`, "close": `\rvert`, "after": "", "inner": "#1"},
 			},
 		},
 	}
-	r1 := rec.Map{
+	r1 := map[string]any{
 		"type": "math",
-		"tex":  rec.Map{"status": "verified", "group": "g1", "row": int64(1), "rows": int64(2), "environment": "align*", "text": `a &= \absv*{x}`},
+		"tex":  map[string]any{"status": "verified", "group": "g1", "row": int64(1), "rows": int64(2), "environment": "align*", "text": `a &= \absv*{x}`},
 	}
-	r2 := rec.Map{
+	r2 := map[string]any{
 		"type": "math",
-		"tex":  rec.Map{"status": "verified", "group": "g1", "row": int64(2), "rows": int64(2), "environment": "align*", "text": `b &= \absv[\big]{y}`},
+		"tex":  map[string]any{"status": "verified", "group": "g1", "row": int64(2), "rows": int64(2), "environment": "align*", "text": `b &= \absv[\big]{y}`},
 	}
+	doc["nodes"] = map[string]any{"r1": r1, "r2": r2}
+	typedDoc := paperdoc.FromMap(doc)
 	m := &markdown{}
-	m.export = &export{w: m, document: doc, nodes: rec.Map{"r1": r1, "r2": r2}}
-	got, ok := m.authorMath(r1)
+	m.export = &export{root: testRoot, w: m, doc: typedDoc}
+	got, ok := m.authorMath(typedDoc.Nodes["r1"])
 	want := "\\begin{aligned}\na &= \\left\\lvert x\\right\\rvert\\\\\nb &= \\bigl\\lvert y\\bigr\\rvert\n\\end{aligned}"
 	if !ok || got != want {
 		t.Fatalf("groupMath: got (%q, %v), want (%q, true)", got, ok, want)

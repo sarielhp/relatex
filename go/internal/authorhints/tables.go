@@ -6,8 +6,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // TablesSection keys a table's header rows and columns by its \label or caption number (decision
@@ -68,7 +66,7 @@ func ParseTableHint(value string) (TableHint, error) {
 
 // tableValue is a hints.json table entry ({"header_rows": 1}) in the comment form's canonical text.
 func tableValue(key string, value any) (string, error) {
-	entry, ok := value.(rec.Map)
+	entry, ok := value.(map[string]any)
 	if !ok {
 		return "", errors.New("relatex/hints.json table hint " + key + " is not an object")
 	}

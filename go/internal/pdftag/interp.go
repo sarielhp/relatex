@@ -1,11 +1,13 @@
 package pdftag
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/sarielhp/relatex/internal/affine"
 	"math"
+	"slices"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/affine"
 )
 
 // itemKind is what an operation does, as far as marking content is concerned.
@@ -89,7 +91,7 @@ type interpreter struct {
 	tm, tlm   matrix
 	tmKnown   bool
 	glyphs    int
-	resources map[string]any
+	resources pdfDict
 	depth     int
 	marked    []int                    // the open marked-content sequences' MCIDs (-1 without one)
 	actuals   []actualText             // their /ActualText, sequence 0 for none
@@ -111,7 +113,7 @@ type glyphCode struct {
 	code int
 }
 
-func newInterpreter(file *pdfFile, resources map[string]any) *interpreter {
+func newInterpreter(file *pdfFile, resources pdfDict) *interpreter {
 	return &interpreter{file: file, resources: resources, state: graphicsState{ctm: identity, scale: 1},
 		codes: map[string]map[int]bool{}, advanced: map[string]map[int]bool{}, path: emptyBounds,
 		forms: map[formKey]*interpreter{}}
@@ -227,7 +229,7 @@ func (in *interpreter) state1(op operation) error {
 	case "Tf":
 		values, err := numbers(op, 1)
 		if err != nil || len(op.operands) < 2 {
-			return fmt.Errorf("bad Tf")
+			return errors.New("bad Tf")
 		}
 		in.state.font, in.state.size = strings.TrimPrefix(string(op.operands[0].raw), "/"), values[0]
 	default:
@@ -297,10 +299,10 @@ func (in *interpreter) codeLength() (int, error) {
 	if font == nil {
 		return 0, fmt.Errorf("font %s not in the resources", in.state.font)
 	}
-	if font["/Subtype"] != "/Type0" {
+	if font.text("/Subtype") != "/Type0" {
 		return 1, nil
 	}
-	if encoding, _ := font["/Encoding"].(string); encoding == "/Identity-H" || encoding == "/Identity-V" {
+	if encoding := font.text("/Encoding"); encoding == "/Identity-H" || encoding == "/Identity-V" {
 		return 2, nil
 	}
 	return 0, fmt.Errorf("font %s has a CMap encoding", in.state.font)
@@ -320,10 +322,10 @@ func (in *interpreter) show(entry *item) error {
 	entry.clip = in.state.render >= 4
 	entry.text = textState{size: in.state.size, scale: in.state.scale, charSpace: in.state.charSpace, wordSpace: in.state.wordSpace}
 	if len(op.operands) == 0 {
-		return fmt.Errorf("no operand")
+		return errors.New("no operand")
 	}
 	length, err := in.codeLength()
-	entry.font, _ = in.file.dict(in.resources["/Font"])["/"+in.state.font].(string)
+	entry.font = in.file.dict(in.resources["/Font"]).text("/" + in.state.font)
 	if err != nil {
 		return err
 	}
@@ -379,11 +381,11 @@ func (in *interpreter) element(entry *item, part token, length int, shift *float
 func (in *interpreter) xobject(entry *item) error {
 	entry.kind = kindObject
 	if len(entry.op.operands) == 0 {
-		return fmt.Errorf("no operand")
+		return errors.New("no operand")
 	}
 	name := string(entry.op.operands[0].raw)
-	ref, _ := in.file.dict(in.resources["/XObject"])[name].(string)
-	dict := in.file.dict(ref)
+	ref := in.file.dict(in.resources["/XObject"]).text(name)
+	dict := in.file.refDict(ref)
 	if dict == nil {
 		return fmt.Errorf("xobject %s not in the resources", name)
 	}
@@ -415,7 +417,7 @@ type formKey struct {
 }
 
 // formGlyphs interprets a form XObject: the glyphs it paints and their paints.
-func (in *interpreter) formGlyphs(ref string, dict map[string]any) (*interpreter, error) {
+func (in *interpreter) formGlyphs(ref string, dict pdfDict) (*interpreter, error) {
 	key := formKey{ref: ref, ctm: in.state.ctm, render: in.state.render}
 	if inner, ok := in.forms[key]; ok {
 		return inner, nil
@@ -462,9 +464,9 @@ func (in *interpreter) mark(op operation) {
 
 // currentMCID is the innermost open MCID, -1 without one.
 func (in *interpreter) currentMCID() int {
-	for i := len(in.marked) - 1; i >= 0; i-- {
-		if in.marked[i] >= 0 {
-			return in.marked[i]
+	for _, mcid := range slices.Backward(in.marked) {
+		if mcid >= 0 {
+			return mcid
 		}
 	}
 	return -1
@@ -495,7 +497,7 @@ func mcidOf(op operation) int {
 
 // objectSize is an XObject's size on the page: the unit square for an image, the bounding box
 // through the form's matrix for a form.
-func (in *interpreter) objectSize(subtype string, dict map[string]any) [2]float64 {
+func (in *interpreter) objectSize(subtype string, dict pdfDict) [2]float64 {
 	at := in.state.ctm
 	width, height := 1.0, 1.0
 	if subtype == "Form" {
@@ -512,13 +514,4 @@ func (in *interpreter) objectSize(subtype string, dict map[string]any) [2]float6
 		}
 	}
 	return [2]float64{width * math.Hypot(at[0], at[1]), height * math.Hypot(at[2], at[3])}
-}
-
-// numberOf reads a JSON number of qpdf's output.
-func numberOf(value any) float64 {
-	if text, ok := value.(json.Number); ok {
-		number, _ := text.Float64()
-		return number
-	}
-	return 0
 }

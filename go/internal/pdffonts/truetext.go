@@ -19,6 +19,8 @@ type glyphTexts struct {
 	glyphMap []byte         // a composite font's CIDToGIDMap stream, nil for Identity
 	cff      *cffOutlines   // a CFF CID program's glyphs, nil for a TrueType one
 	identity *identity      // the installed original that names glyphs the program does not
+
+	collection map[int]string // CID -> text of the Adobe collection the font belongs to (Identity-H), else nil
 }
 
 // newGlyphTexts reads the program at fontFile (a FontFile2 stream); nil when it cannot be read.
@@ -102,6 +104,12 @@ func (g *glyphTexts) symbolText(gid int) string {
 
 // ofCID is the value of a composite font's CID, which reaches its glyph through the CIDToGIDMap.
 func (g *glyphTexts) ofCID(cid int) string {
+	if value := g.collection[cid]; value != "" && !Unusable(value) && value != replacement {
+		return g.confirmed(cid, value)
+	}
+	if g.program == nil {
+		return ""
+	}
 	if g.cff != nil {
 		if gid, ok := g.cff.cidGlyph[cid]; ok {
 			return g.ofGlyph(gid)
@@ -115,6 +123,39 @@ func (g *glyphTexts) ofCID(cid int) string {
 		return ""
 	}
 	return g.ofGlyph(int(binary.BigEndian.Uint16(g.glyphMap[2*cid:])))
+}
+
+// confirmed is the collection's value of a CID unless the program itself (its cmap, names or an installed
+// original's outline match) reads that CID's glyph as another character: a font that only claims the
+// collection (a Symbol font set in GB1 numbers) is then left unidentified rather than misread.
+func (g *glyphTexts) confirmed(cid int, value string) string {
+	if g.program == nil {
+		return value
+	}
+	gid, ok := g.cidGlyphOf(cid)
+	if !ok {
+		return value
+	}
+	if observed := g.observedGlyph(gid); observed != "" && observed != value {
+		return ""
+	}
+	return value
+}
+
+// observedGlyph is ofGlyph without recording a failed identification: what the program itself says of a glyph.
+func (g *glyphTexts) observedGlyph(gid int) string {
+	identity := g.identity
+	g.identity = nil
+	value := g.ofGlyph(gid)
+	g.identity = identity
+	if value != "" || identity == nil {
+		return value
+	}
+	result := identity.resolve(gid)
+	if result.text == "" || Unusable(hexOf(result.text)) {
+		return ""
+	}
+	return hexOf(result.text)
 }
 
 // hintCID tells the identification what the PDF's own ToUnicode says of a composite font's CID.
@@ -182,6 +223,22 @@ func cidValue(texts *glyphTexts, cid int) string {
 // compositeTexts reads the TrueType program of a Type 0 font's only CIDFontType2 descendant with
 // its CIDToGIDMap, nil for any other composite font.
 func (x *Fixer) compositeTexts(dict map[string]any) *glyphTexts {
+	texts := x.compositePrograms(dict)
+	descendants, _ := x.store.Resolve(dict["/DescendantFonts"]).([]any)
+	if len(descendants) != 1 {
+		return texts
+	}
+	cid, _ := x.store.Resolve(descendants[0]).(map[string]any)
+	if collection := x.collectionOf(dict, cid); collection != nil {
+		if texts == nil {
+			texts = &glyphTexts{}
+		}
+		texts.collection = collection
+	}
+	return texts
+}
+
+func (x *Fixer) compositePrograms(dict map[string]any) *glyphTexts {
 	descendants, _ := x.store.Resolve(dict["/DescendantFonts"]).([]any)
 	if len(descendants) != 1 {
 		return nil

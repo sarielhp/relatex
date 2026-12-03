@@ -55,13 +55,15 @@
 \ltd@beamer@family{block example end}{end}
 \ltd@beamer@family{theorem begin}{owner}
 \ltd@beamer@family{proof begin}{owner}
+% Guarded (step B): the wrapper passes one argument on.
+\ltd@ifhookable\beamer@usebeamertemplatedo{1}{%
 \let\ltd@beamer@usetemplate\beamer@usebeamertemplatedo
 \def\beamer@usebeamertemplatedo#1{%
   \ifcsname ltd@beamer@tmpl@#1\endcsname
     \expandafter\ltd@beamer@observedtemplate
   \else
     \expandafter\ltd@beamer@usetemplate
-  \fi{#1}}
+  \fi{#1}}}{}
 % A block environment opens beamer's actionenv (whose inner environment is altenv) before its
 % template: the block's own name is the environment that opened the actionenv.
 \def\ltd@beamer@env{}
@@ -90,7 +92,8 @@ sidebar canvas left,sidebar canvas right,navigation symbols,section in toc,subse
 subsubsection in toc,section in toc shaded,subsection in toc shaded,subsubsection in toc shaded\do{%
   \expandafter\let\csname ltd@beamer@furniture@\ltd@name\endcsname\@empty}
 \def\ltd@beamer@furniture#1#2{%
-  \ifcsname ltd@beamer@furniture@#1\endcsname\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
+  \protected@edef\ltd@beamer@tpl{#1}%
+  \ifcsname ltd@beamer@furniture@\ltd@beamer@tpl\endcsname\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
     {\directlua{ltd.graphics.limits.decoration(true)}#2{#1}\directlua{ltd.graphics.limits.decoration(false)}}%
     {\ltd@beamer@marker{#1}{#2}}}
 % An itemize marker a template draws, with no glyph (the square's rule, the ball's shading:
@@ -98,20 +101,41 @@ subsubsection in toc,section in toc shaded,subsection in toc shaded,subsubsectio
 % sets is read here and its one painted rule marked with the marker's shape.
 \@for\ltd@name:=itemize item,itemize subitem,itemize subsubitem\do{%
   \expandafter\let\csname ltd@beamer@marker@\ltd@name\endcsname\@empty}
+\@for\ltd@name:=enumerate item,enumerate subitem,enumerate subsubitem,enumerate mini template\do{%
+  \expandafter\let\csname ltd@beamer@enum@\ltd@name\endcsname\@empty}
 \newbox\ltd@beamer@markerbox
+\def\ltd@beamer@enum#1#2{%
+  \setbox\ltd@beamer@markerbox\hbox{%
+    \directlua{ltd.beamer.enum_begin()}%
+    \ifdefined\pgfsys@transformcm
+      \let\ltd@beamer@pgfsave\pgfsys@beginscope
+      \let\ltd@beamer@pgfrestore\pgfsys@endscope
+      \let\ltd@beamer@pgfcm\pgfsys@transformcm
+      \def\pgfsys@beginscope{\directlua{ltd.beamer.scope_push()}\ltd@beamer@pgfsave}%
+      \def\pgfsys@endscope{\ltd@beamer@pgfrestore\directlua{ltd.beamer.scope_pop()}}%
+      \def\pgfsys@transformcm##1##2##3##4##5##6{%
+        \ifpgfsysprotocol@buffered\else\ifx\pgfsysprotocol@currentprotocol\pgfutil@empty
+          \directlua{ltd.beamer.transform(##1,##2,##3,##4)}%
+        \fi\fi
+        \ltd@beamer@pgfcm{##1}{##2}{##3}{##4}{##5}{##6}}%
+    \fi
+    #2{#1}}%
+  \directlua{ltd.beamer.enum_end(\number\ltd@beamer@markerbox)}%
+  \box\ltd@beamer@markerbox}
 \def\ltd@beamer@marker#1#2{%
-  \ifcsname ltd@beamer@marker@#1\endcsname\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
+  \ifcsname ltd@beamer@marker@\ltd@beamer@tpl\endcsname\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
     {\setbox\ltd@beamer@markerbox\hbox{#2{#1}}%
      \directlua{ltd.beamer.item_marker(\number\ltd@beamer@markerbox)}%
      \box\ltd@beamer@markerbox}%
-    {#2{#1}}}
+    {\ifcsname ltd@beamer@enum@\ltd@beamer@tpl\endcsname\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
+       {\ltd@beamer@enum{#1}{#2}}{#2{#1}}}}
 % A footnote (in a frame, its title, or the title page's \title or \author) sets its body through
 % beamer's \beamer@framefootnotetext or \@mpfootnotetext, which read an overlay specification
 % first, so the kernel's \@footnotetext hook is not installed (relatex-external.sty); both set the
 % body through \@makefntext, observed here as an ordinary note body (decision 127). Inside a body
 % already observed (hyperref's copy) it is that body.
 \AddToHook{cmd/@makefntext/before}
-  {\directlua{ltd_external_notes.copy_body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
+  {\ltd@probe@body\directlua{ltd_external_notes.copy_body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
 \AddToHook{cmd/@makefntext/after}{\directlua{ltd_external_notes.body_end()}}
 \def\ltd@beamer@wrap#1{%
   \expandafter\let\csname ltd@beamer@template@#1\expandafter\endcsname\csname beamer@usebeamertemplate#1\endcsname

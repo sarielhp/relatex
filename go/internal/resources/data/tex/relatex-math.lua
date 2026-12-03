@@ -37,7 +37,7 @@ function M.compose_formula(id, children)
     found[child] = true
   end
   compositions[id] = found
-  emit('diagnostic', {code='external_math_composition', source='native-alignment-cells', formula=id, children=children})
+  emit('formula', {type='composition', source='native-alignment-cells', formula=id, children=children})
 end
 
 -- The formulas a formula was composed of (its adopted children), or nil.
@@ -82,6 +82,13 @@ function M.begin_formula(id, display, trial, native_context)
   local entity, role = current_context()
   if native_context then entity, role = native_context.entity, native_context.role end
   formula_contexts[id] = {entity = entity, role = role}
+  local tree = package.loaded['relatex-tree']
+  if tree then
+    local placed = native_context and native_context.display
+    formula_contexts[id].tree = tree.open_box('formula', {formula = id, display = display or nil, trial = trial or nil,
+      native_row = placed and true or nil}, placed, placed and true)
+    formula_contexts[id].lines = 0
+  end
   local record = {formula = id, display = display, entity = entity}
   if trial then record.trial, record.trial_provenance = true, 'amsmath-ifmeasuring' end
   emit('math_candidate', record)
@@ -93,6 +100,8 @@ function M.resume_formula(id)
   if not active then return end
   assert(formula_contexts[id], 'A resumed formula must be recorded')
   stack[#stack + 1] = tex.getattribute(formula_attr) or -2147483647
+  local tree = package.loaded['relatex-tree']
+  if tree and formula_contexts[id].tree then tree.reopen_box(formula_contexts[id].tree, 'formula') end
   tex.setattribute(formula_attr, id)
 end
 
@@ -128,6 +137,8 @@ end
 function M.end_formula()
   if not active then return end
   assert(#stack > 0, 'Unbalanced math context')
+  local tree = package.loaded['relatex-tree']
+  if tree then tree.close_box('formula') end
   tex.setattribute(formula_attr, table.remove(stack))
 end
 
@@ -156,9 +167,19 @@ local function symbol_box(n)
   return flow and flow.is_symbol_box(n)
 end
 
+-- The rule of a text underline (relatex.decoration 2, relatex-flow's mark_underline_rules) is the
+-- decoration of its glyphs, which the flow never reads as an item: it is no node of a formula around
+-- it either (papers6/1440: \textbf{\underline{SHM}} in $..$ left a fourth node unread).
+local function decoration_rule(n)
+  local attribute = luatexbase.attributes['relatex.decoration']
+  return n.id == rule and attribute ~= nil and node.has_attribute(n, attribute) == 2
+end
+
 local function mark(head, id, positions, only_attributed)
   for n in node.traverse(head) do
-    if M.is_ink(n) then
+    if M.is_ink(n) and decoration_rule(n) then
+      -- The underline's rule: neither a node of the formula nor a box to walk.
+    elseif M.is_ink(n) then
       local prior = node.has_attribute(n, formula_attr)
       if compositions[id] and compositions[id][prior] then
         node.unset_attribute(n, fragment_attr)
@@ -170,6 +191,9 @@ local function mark(head, id, positions, only_attributed)
         node.set_attribute(n, formula_attr, id)
         node.set_attribute(n, fragment_attr, fragment)
         node.set_attribute(n, position_attr, positions.count)
+        local tree = package.loaded['relatex-tree']
+        local entity = tree and formula_contexts[id] and formula_contexts[id].tree
+        if positions.line then tree.mark_line(n, positions.line) elseif entity then tree.adopt(n, entity) end
       end
     elseif (n.id == hlist or n.id == vlist) and not contained_graphic(n) and not symbol_box(n) then
       -- A picture's glyphs (xy-pic arrows) are its drawing, not the formula's text; a symbol
@@ -179,12 +203,12 @@ local function mark(head, id, positions, only_attributed)
   end
 end
 
-local function capture(head, only_attributed)
-  if not active then return head end
+local function capture(head, only_attributed, line)
+  if not active or require('relatex-probe').active then return head end
   local id = tex.getattribute(formula_attr)
   if not id or id < 0 then return head end
   fragment = fragment + 1
-  local positions = {count = 0}
+  local positions = {count = 0, line = line}
   mark(head, id, positions, only_attributed)
   if positions.count > 0 then
     local width, height, depth = node.dimensions(head)
@@ -200,8 +224,19 @@ function M.capture_box(head)
   return capture(head, true)
 end
 
-function M.capture_native_row(head)
-  return capture(head, false)
+function M.capture_native_row(head, line)
+  return capture(head, false, line)
+end
+
+-- A line entity (relatex-tree.lua) for the next line of a formula placed at shipout: ROW is the display row it
+-- prints (the alignment row, or the multline line), TAG the tag text TeX set on it.
+function M.open_line(id, row, tag)
+  local tree = package.loaded['relatex-tree']
+  local context = formula_contexts[id]
+  if not (tree and context and context.tree) then return nil end
+  context.lines = (context.lines or 0) + 1
+  return tree.open_line(context.tree, {formula = id, line = context.lines, row = row,
+    tag = (tag and tag ~= '') and tag or nil})
 end
 
 luatexbase.add_to_callback('post_mlist_to_hlist_filter', function(head)

@@ -1,0 +1,82 @@
+{
+  "title": "A case of the case library (decision 199): test/cases/<id>/case.json beside case.tex",
+  "description": "Fields tools/case reads are checked; others (notes, fix_spec, ...) are free",
+  "type": "object",
+  "required": ["kind", "status", "issue", "origin", "observable"],
+  "properties": {
+    "id": { "type": "string", "description": "YYYYMMDD-short-name: the directory's name (optional; when present it must match)" },
+    "first_run": { "type": "object", "description": "A coverage case's first conversion, as its author recorded it" },
+    "kind": { "enum": ["issue", "coverage"] },
+    "status": { "enum": ["open", "fixed", "coverage"] },
+    "issue": { "type": "string", "description": "One sentence: what is wrong (coverage: what is covered)" },
+    "area": { "type": "string", "description": "coverage: the area of test/cases/coverage.json" },
+    "origin": {
+      "type": "object",
+      "required": ["paper", "found"],
+      "properties": {
+        "paper": { "description": "STORE/NNNN, or null for a case written from scratch" },
+        "found": { "type": "string", "description": "The commit the issue was found at" },
+        "source_lines": { "type": "integer" },
+        "constructs": { "type": "array" },
+        "example_commits": { "type": "array" }
+      }
+    },
+    "observable": {
+      "type": "object",
+      "description": "check + message (an acceptance check, or stage:NAME (a run stage, or an output stage: stage:typst, stage:pdfua, stage:epub, stage:axe; lib/relatex/case_outputs.rb), or all: every check passes, and the exact prefix of its failing message), or conversion (+ message or diagnostic), or expect (exactly one observation; for a coverage case, the observations that must hold)",
+      "properties": {
+        "check": { "type": "string" },
+        "message": { "type": "string" },
+        "conversion": { "enum": ["fails", "succeeds"], "description": "The conversion itself shows the issue (judged from relatex convert alone, no control build): fails with a message it contains, or succeeds reporting the diagnostic code" },
+        "diagnostic": { "type": "string", "description": "conversion succeeds: the diagnostic code the conversion reports while the issue shows" },
+        "domain": { "enum": ["html", "epub", "markdown", "typst", "pdfua"], "description": "stage:export: the output domain whose export shows the failure (default markdown; html for a browser check)" },
+        "expect": { "type": "array", "items": { "type": "object", "required": ["kind", "text"], "additionalProperties": false, "properties": { "kind": { "enum": ["printed_text", "node_kind", "container", "absent"] }, "text": { "type": "string" }, "node_kind": { "type": "string" }, "container": { "type": "string" } } } }
+      }
+    },
+    "expect_also": { "type": "array", "items": { "type": "object", "required": ["kind", "text"], "additionalProperties": false, "properties": { "kind": { "enum": ["printed_text", "node_kind", "container", "absent"] }, "text": { "type": "string" }, "node_kind": { "type": "string" }, "container": { "type": "string" } } }, "description": "Further observations that must hold (they do not decide whether the issue reproduces)" },
+    "fixed_by": { "type": "string" },
+    "verified": {
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": "object",
+          "required": ["binary_commit", "result"],
+          "properties": {
+            "binary_commit": { "type": "string", "description": "The checkout HEAD the result ran at" },
+            "tree": { "type": "string", "description": "The first 12 digits of the tree digest (lib, tex, profiles, schemas, harness, binary)" },
+            "result": { "type": "string", "description": "tools/case writes fails, passes or fails-otherwise" },
+            "failed": { "type": "object" }
+          }
+        },
+        "after": {
+          "type": "object",
+          "required": ["binary_commit", "result"],
+          "properties": {
+            "binary_commit": { "type": "string", "description": "The checkout HEAD the result ran at" },
+            "tree": { "type": "string", "description": "The first 12 digits of the tree digest (lib, tex, profiles, schemas, harness, binary)" },
+            "result": { "type": "string", "description": "tools/case writes passes or fails" },
+            "failed": { "type": "object" }
+          }
+        }
+      }
+    },
+    "generator": {
+      "type": "object",
+      "properties": {
+        "minutes_total": {},
+        "minutes_extract": {},
+        "minutes_reduce": {},
+        "minutes_fix": {},
+        "reduce_runs": { "type": "integer" },
+        "reduce_batches": { "type": "integer" },
+        "attempts": { "type": "integer" },
+        "model": { "type": "string" },
+        "size_before": { "type": "object", "required": ["lines", "bytes"] },
+        "size_after": { "type": "object", "required": ["lines", "bytes"] },
+        "one_minimal": { "type": "boolean" },
+        "outcome": { "type": "string", "description": "case, no-repro, coverage, found-issue or pending" },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

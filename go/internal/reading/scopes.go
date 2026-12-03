@@ -3,12 +3,12 @@ package reading
 import (
 	"regexp"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/areas"
 )
 
 var scopeFields = map[string][]string{
-	"float_context":   {"seq", "kind", "code", "source", "entity", "parent", "category"},
-	"caption_context": {"seq", "kind", "code", "source", "entity", "parent", "category", "numbered", "float"},
+	"float_context":   {"seq", "kind", "type", "source", "entity", "parent", "category"},
+	"caption_context": {"seq", "kind", "type", "source", "entity", "parent", "category", "numbered", "float"},
 }
 
 var scopeSources = map[string]string{"float_context": "latex-float-environment-hooks", "caption_context": "caption-package-public-hooks"}
@@ -26,102 +26,135 @@ type partition struct {
 // when packed into a surrounding paragraph. Claims require the collector's observed hooks.
 type scopes struct {
 	external bool
-	contexts map[any]rec.Map
-	scopes   map[any]rec.Map
-	// members are the lists and theorems set in a float's body (float_member): entity -> float.
-	members map[any]any
+	contexts map[any]ContextRecord
+	scopes   map[any]*DiagnosticRecord
+	// tree is the floats area's membership (decision 200).
+	tree areas.Floats
 }
 
-func newScopes(records []rec.Map) *scopes {
-	s := &scopes{contexts: map[any]rec.Map{}, scopes: map[any]rec.Map{}, members: map[any]any{}}
-	s.external = len(records) > 0 && records[0]["adapter"] == "external"
-	for _, row := range records {
-		if rec.Fetch(row, "kind") == "context" {
-			s.contexts[rec.Fetch(row, "entity")] = row
-		}
+func newScopes(input *StreamInput, tree areas.Floats) (*scopes, error) {
+	s := &scopes{contexts: map[any]ContextRecord{}, scopes: map[any]*DiagnosticRecord{}, tree: areas.OrNone(tree)}
+	if input == nil {
+		return s, nil
 	}
-	for _, record := range records {
-		if rec.Fetch(record, "kind") != "diagnostic" {
-			continue
-		}
-		if record["code"] == "float_member" {
-			s.members[rec.Fetch(record, "entity")] = rec.Fetch(record, "float")
-		}
-		if _, known := scopeFields[toS(rec.Fetch(record, "code"))]; known {
-			s.scope(record)
-		}
+	s.external = input.Header.Adapter == "external"
+	for _, row := range input.Contexts {
+		s.contexts[row.Entity] = row
 	}
-	return s
-}
-
-func (s *scopes) partition(owner rec.Map) (partition, bool) {
-	scope, ok := s.scopes[rec.Fetch(owner, "entity")]
-	if !ok {
-		return s.memberFloat(owner)
-	}
-	if !less(rec.Fetch(scope, "seq"), rec.Fetch(owner, "seq")) {
-		rec.Fail("Premature independent reading scope")
-	}
-	if rec.Fetch(scope, "code") == "caption_context" && positive(rec.Fetch(scope, "float")) {
-		return partition{"float", rec.Fetch(scope, "float")}, true
-	}
-	if rec.Fetch(scope, "code") == "float_context" {
-		return partition{"float", rec.Fetch(scope, "entity")}, true
-	}
-	return partition{"caption", rec.Fetch(scope, "entity")}, true
-}
-
-// memberFloat is the float partition of an owner with no scope of its own that belongs to a list or
-// theorem set in a float's body (float_member), itself or through its structural parents (a list item
-// in a table cell of a table float, papers2/0309). It is read with the float's paragraphs, so a cell's
-// label paragraph that resumes after the list starts a new block in order.
-func (s *scopes) memberFloat(owner rec.Map) (partition, bool) {
-	entity := rec.Fetch(owner, "entity")
-	for depth := 0; depth < 64 && entity != nil; depth++ {
-		if float, member := s.members[entity]; member {
-			scope, ok := s.scopes[float]
-			if ok && rec.Fetch(scope, "code") == "float_context" && less(rec.Fetch(scope, "seq"), rec.Fetch(owner, "seq")) {
-				return partition{"float", rec.Fetch(scope, "entity")}, true
+	for _, record := range input.Diagnostics {
+		if _, known := scopeFields[record.Code]; known {
+			if err := s.scope(record); err != nil {
+				return nil, err
 			}
-			return partition{}, false
 		}
-		context, found := s.contexts[entity]
-		if !found {
-			break
-		}
-		entity = context["parent"]
+	}
+	return s, nil
+}
+
+func (s *scopes) partition(owner *FlowCandidate) (partition, bool) {
+	scope, ok := s.scopes[owner.Entity]
+	if !ok {
+		return s.treeFloat(owner)
+	}
+	if !less(scope.Seq, owner.Seq) {
+		fail("Premature independent reading scope")
+	}
+	if scope.Code == "caption_context" && positive(scope.Float) {
+		return partition{"float", scope.Float}, true
+	}
+	if scope.Code == "float_context" {
+		return partition{"float", scope.Entity}, true
+	}
+	return partition{"caption", scope.Entity}, true
+}
+
+// treeFloat is the float partition of an owner with no scope of its own that TeX set in a float: the nearest float,
+// caption or note on the box chain where its context opened (the context's print-tree entity, else the context
+// record's box_entity) is a float whose scope opened before it.
+func (s *scopes) treeFloat(owner *FlowCandidate) (partition, bool) {
+	float, _ := s.tree.FloatOf(asInt(owner.Entity))
+	scope, ok := s.scopes[float]
+	if float != 0 && ok && scope.Code == "float_context" && less(scope.Seq, owner.Seq) {
+		return partition{"float", scope.Entity}, true
 	}
 	return partition{}, false
 }
 
-func (s *scopes) scope(record rec.Map) {
-	code := rec.FetchString(record, "code")
-	context, found := s.contexts[record["entity"]]
-	sourceValid := record["source"] == scopeSources[code] ||
-		(s.external && code == "caption_context" && record["source"] == "latex-native-caption-hooks-1")
-	_, seen := s.scopes[record["entity"]]
-	valid := rec.SameKeys(record, scopeFields[code]) && sourceValid && found && rec.Fetch(context, "role") == "paragraph" &&
-		rec.Equal(rec.Fetch(context, "parent"), record["parent"]) && less(rec.Fetch(context, "seq"), rec.Fetch(record, "seq")) &&
-		category.MatchString(toS(record["category"])) && !seen
-	if !valid {
-		rec.Fail("Invalid independent reading scope provenance")
+// declareUntreedFloats: a stream with floats and no print tree (a build without the tree file) cannot place what was
+// set in them; each float is declared once (float_membership_untreed, float.untreed), never a failure.
+func (e *Evidence) declareUntreedFloats() {
+	if e.floatTree.Treed() || e.input == nil {
+		return
 	}
-	if code == "caption_context" {
-		s.caption(record)
+	for _, record := range e.input.Diagnostics {
+		if record.Code == "float_context" {
+			e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "float_membership_untreed", Float: record.Entity})
+		}
 	}
-	s.scopes[rec.Fetch(record, "entity")] = record
 }
 
-func (s *scopes) caption(record rec.Map) {
-	float, isInt := record["float"].(int64)
-	numbered := record["numbered"]
-	valid := (numbered == true || numbered == false) && isInt && float >= 0
+func (s *scopes) scope(record *DiagnosticRecord) error {
+	code := record.Code
+	context, found := s.contexts[record.Entity]
+	sourceValid := record.Source == scopeSources[code] ||
+		(s.external && code == "caption_context" && record.Source == "latex-native-caption-hooks-1")
+	_, seen := s.scopes[record.Entity]
+	if !record.ValidScopeKeys || !sourceValid || !found || context.Role != "paragraph" || !equalValues(context.Parent, record.Parent) {
+		return failure("Invalid independent reading scope provenance")
+	}
+	earlier, err := orderedNumbers(context.Seq, record.Seq)
+	if err != nil {
+		return err
+	}
+	if !earlier || !category.MatchString(record.Category) || seen {
+		return failure("Invalid independent reading scope provenance")
+	}
+	if code == "caption_context" {
+		if err := s.caption(record); err != nil {
+			return err
+		}
+	}
+	s.scopes[record.Entity] = record
+	return nil
+}
+
+func (s *scopes) caption(record *DiagnosticRecord) error {
+	float, isInt := record.Float.(int64)
+	valid := (record.Numbered == true || record.Numbered == false) && isInt && float >= 0
 	if valid && float > 0 {
 		parent, ok := s.scopes[float]
 		// A float may hold a caption of another type (\captionof{figure} inside a table).
-		valid = ok && rec.Fetch(parent, "code") == "float_context" && less(rec.Fetch(parent, "seq"), rec.Fetch(record, "seq"))
+		valid = ok && parent.Code == "float_context"
+		if valid {
+			var err error
+			valid, err = orderedNumbers(parent.Seq, record.Seq)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	if !valid {
-		rec.Fail("Invalid independent caption scope")
+		return failure("Invalid independent caption scope")
 	}
+	return nil
+}
+
+var typedDiagnosticMap = map[string]map[string]string{
+	"caption":   {"context": "caption_context"},
+	"float":     {"context": "float_context", "member": "float_member"},
+	"equation":  {"context": "equation_context"},
+	"slot_fact": {"text_language": "text_language", "text_paint": "text_paint", "rule_paint": "rule_paint", "math_space": "math_space"},
+	"page":      {"total": "document_page_total", "total_unsupported": "unsupported_document_page_total"},
+	"alignment": {"unsupported": "unsupported_external_alignment"},
+	"note":      {"mark": "note_mark", "body": "note_body"},
+	"role":      {"fact": "role_fact"},
+}
+
+func typedDiagnosticCode(kind, typ string) (string, bool) {
+	byType, ok := typedDiagnosticMap[kind]
+	if !ok {
+		return "", false
+	}
+	code, ok := byType[typ]
+	return code, ok
 }

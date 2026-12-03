@@ -1,9 +1,10 @@
 package html
 
 import (
+	"maps"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // A rule frame is a box TeX draws with four rules around some paragraphs: Springer's svjour3
@@ -30,24 +31,26 @@ type ruleFrame struct {
 	shadow      bool
 }
 
-func spanNumber(span rec.Map, key string) float64 {
-	value, _ := rec.Number(span[key])
+func spanDim(ptr *int64, extra map[string]any, key string) float64 {
+	if ptr != nil {
+		return float64(*ptr)
+	}
+	value, _ := numberOf(extra[key])
 	return value
 }
 
-func blankSpan(span rec.Map) bool {
-	text, _ := span["text"].(string)
-	return span["type"] == "text" && strings.TrimSpace(text) == ""
+func blankSpan(span *paperdoc.Span) bool {
+	return span != nil && span.Type == "text" && (span.Text == nil || strings.TrimSpace(*span.Text) == "")
 }
 
 // tailRules reads the last two rules of a content list, ignoring blank spans after them; the
 // first returned rule is the earlier one.
-func tailRules(content []any) (first, second int, ok bool) {
+func tailRules(content []*paperdoc.Span) (first, second int, ok bool) {
 	found := []int{}
 	for index := len(content) - 1; index >= 0 && len(found) < 2; index-- {
-		span := rec.AsMap(content[index])
+		span := content[index]
 		switch {
-		case span["type"] == "rule":
+		case span != nil && span.Type == "rule":
 			found = append(found, index)
 		case !blankSpan(span):
 			return 0, 0, false
@@ -59,55 +62,62 @@ func tailRules(content []any) (first, second int, ok bool) {
 	return found[1], found[0], true
 }
 
-func isHorizontal(span rec.Map) bool {
-	width, height := spanNumber(span, "width_sp"), spanNumber(span, "height_sp")+spanNumber(span, "depth_sp")
-	return span["type"] == "rule" && width > 20*height && height > 0
+func ruleSize(span *paperdoc.Span) (float64, float64, bool) {
+	if span == nil || span.Type != "rule" {
+		return 0, 0, false
+	}
+	width := spanDim(span.WidthSP, span.Extra, "width_sp")
+	height := spanDim(span.HeightSP, span.Extra, "height_sp") + spanDim(span.DepthSP, span.Extra, "depth_sp")
+	return width, height, true
 }
 
-func isVertical(span rec.Map) bool {
-	width, height := spanNumber(span, "width_sp"), spanNumber(span, "height_sp")+spanNumber(span, "depth_sp")
-	return span["type"] == "rule" && height > 10*width && width > 0
+func isHorizontal(span *paperdoc.Span) bool {
+	width, height, ok := ruleSize(span)
+	return ok && width > 20*height && height > 0
+}
+
+func isVertical(span *paperdoc.Span) bool {
+	width, height, ok := ruleSize(span)
+	return ok && height > 10*width && width > 0
 }
 
 // openingTail: a horizontal rule, then a vertical one kerned back over itself.
-func openingTail(content []any) (frameTail, bool) {
+func openingTail(content []*paperdoc.Span) (frameTail, bool) {
 	first, second, ok := tailRules(content)
 	if !ok {
 		return frameTail{}, false
 	}
-	horizontal, vertical := rec.AsMap(content[first]), rec.AsMap(content[second])
-	stroke := spanNumber(vertical, "width_sp")
-	if !isHorizontal(horizontal) || !isVertical(vertical) || spanNumber(vertical, "margin_left_sp") != 0 ||
-		spanNumber(vertical, "margin_right_sp") != -stroke {
+	horizontal, vertical := content[first], content[second]
+	stroke := spanDim(vertical.WidthSP, vertical.Extra, "width_sp")
+	if !isHorizontal(horizontal) || !isVertical(vertical) ||
+		spanDim(vertical.MarginLeftSP, vertical.Extra, "margin_left_sp") != 0 ||
+		spanDim(vertical.MarginRightSP, vertical.Extra, "margin_right_sp") != -stroke {
 		return frameTail{}, false
 	}
-	return frameTail{horizontal: first, vertical: second, width: spanNumber(horizontal, "width_sp"), stroke: stroke}, true
+	return frameTail{horizontal: first, vertical: second, width: spanDim(horizontal.WidthSP, horizontal.Extra, "width_sp"), stroke: stroke}, true
 }
 
 // closingTail: a vertical rule one line width to the right of the left side, then a horizontal one.
-func closingTail(content []any, opening frameTail) (frameTail, bool) {
+func closingTail(content []*paperdoc.Span, opening frameTail) (frameTail, bool) {
 	first, second, ok := tailRules(content)
 	if !ok {
 		return frameTail{}, false
 	}
-	vertical, horizontal := rec.AsMap(content[first]), rec.AsMap(content[second])
-	stroke := spanNumber(vertical, "width_sp")
+	vertical, horizontal := content[first], content[second]
+	stroke := spanDim(vertical.WidthSP, vertical.Extra, "width_sp")
 	if !isVertical(vertical) || !isHorizontal(horizontal) || stroke != opening.stroke ||
-		spanNumber(horizontal, "width_sp") != opening.width ||
-		spanNumber(vertical, "margin_left_sp") != opening.width-stroke ||
-		spanNumber(vertical, "margin_right_sp") != -opening.width {
+		spanDim(horizontal.WidthSP, horizontal.Extra, "width_sp") != opening.width ||
+		spanDim(vertical.MarginLeftSP, vertical.Extra, "margin_left_sp") != opening.width-stroke ||
+		spanDim(vertical.MarginRightSP, vertical.Extra, "margin_right_sp") != -opening.width {
 		return frameTail{}, false
 	}
 	return frameTail{horizontal: second, vertical: first, width: opening.width, stroke: stroke}, true
 }
 
-func sameRule(a, b rec.Map) bool {
-	for _, key := range []string{"width_sp", "height_sp", "depth_sp"} {
-		if spanNumber(a, key) != spanNumber(b, key) {
-			return false
-		}
-	}
-	return true
+func sameRule(a, b *paperdoc.Span) bool {
+	return spanDim(a.WidthSP, a.Extra, "width_sp") == spanDim(b.WidthSP, b.Extra, "width_sp") &&
+		spanDim(a.HeightSP, a.Extra, "height_sp") == spanDim(b.HeightSP, b.Extra, "height_sp") &&
+		spanDim(a.DepthSP, a.Extra, "depth_sp") == spanDim(b.DepthSP, b.Extra, "depth_sp")
 }
 
 // boxRules finds the four rules of a boxed paragraph among its spans that are not blank: top and
@@ -117,10 +127,10 @@ func sameRule(a, b rec.Map) bool {
 // the box's own rules: phd, walk). shadow.sty's \shabox adds a vertical and a horizontal rule
 // after the four, the shadow at the right and the bottom: shadow is true then, and the six
 // indexes come back.
-func boxRules(content []any) (indexes []int, shadow, ok bool) {
+func boxRules(content []*paperdoc.Span) (indexes []int, shadow, ok bool) {
 	var spans []int
-	for index, value := range content {
-		if !blankSpan(rec.AsMap(value)) {
+	for index, span := range content {
+		if !blankSpan(span) {
 			spans = append(spans, index)
 		}
 	}
@@ -137,9 +147,10 @@ func boxRules(content []any) (indexes []int, shadow, ok bool) {
 			if tail == 0 {
 				return found, false, true
 			}
-			dropRight, dropBottom := rec.AsMap(content[spans[count]]), rec.AsMap(content[spans[count+1]])
-			top := rec.AsMap(content[found[0]])
-			if isVertical(dropRight) && isHorizontal(dropBottom) && spanNumber(dropBottom, "width_sp") == spanNumber(top, "width_sp") {
+			dropRight, dropBottom := content[spans[count]], content[spans[count+1]]
+			top := content[found[0]]
+			if isVertical(dropRight) && isHorizontal(dropBottom) &&
+				spanDim(dropBottom.WidthSP, dropBottom.Extra, "width_sp") == spanDim(top.WidthSP, top.Extra, "width_sp") {
 				return append(found, spans[count], spans[count+1]), true, true
 			}
 		}
@@ -147,25 +158,23 @@ func boxRules(content []any) (indexes []int, shadow, ok bool) {
 	return nil, false, false
 }
 
-func isBox(content []any, indexes []int) bool {
-	top, left, right, bottom := rec.AsMap(content[indexes[0]]), rec.AsMap(content[indexes[1]]),
-		rec.AsMap(content[indexes[2]]), rec.AsMap(content[indexes[3]])
+func isBox(content []*paperdoc.Span, indexes []int) bool {
+	top, left, right, bottom := content[indexes[0]], content[indexes[1]], content[indexes[2]], content[indexes[3]]
 	return isHorizontal(top) && isVertical(left) && isVertical(right) && isHorizontal(bottom) &&
 		sameRule(top, bottom) && sameRule(left, right)
 }
 
-func (p *Paper) paragraphContent(id any) []any {
+func (p *Paper) paragraphContent(id string) []*paperdoc.Span {
 	node := p.node(id)
-	if node["type"] != "paragraph" {
+	if node.Type != "paragraph" {
 		return nil
 	}
-	content, _ := node["content"].([]any)
-	return content
+	return node.Content
 }
 
 // ruleFrames finds the frames among a node's children, keyed by their first child's index, and
 // records the rule spans to leave out (the border replaces them) in p.frameCuts.
-func (p *Paper) ruleFrames(children []any) map[int]ruleFrame {
+func (p *Paper) ruleFrames(children []string) map[int]ruleFrame {
 	frames := map[int]ruleFrame{}
 	for index := 0; index < len(children); index++ {
 		if rules, shadow, boxed := boxRules(p.paragraphContent(children[index])); boxed {
@@ -196,31 +205,37 @@ func (p *Paper) ruleFrames(children []any) map[int]ruleFrame {
 	return frames
 }
 
-func (p *Paper) cutRules(id any, indexes ...int) {
+func (p *Paper) cutRules(id string, indexes ...int) {
 	if p.frameCuts == nil {
 		p.frameCuts = map[string]map[int]bool{}
 	}
-	key := rec.AsString(id)
-	if p.frameCuts[key] == nil {
-		p.frameCuts[key] = map[int]bool{}
+	if p.frameCuts[id] == nil {
+		p.frameCuts[id] = map[int]bool{}
 	}
 	for _, index := range indexes {
-		p.frameCuts[key][index] = true
+		p.frameCuts[id][index] = true
 	}
 }
 
 // frameRules is a paragraph's content with the rules a frame's border replaces marked hidden: the
 // paper's blocks keep every rule (the browser check reads them back), the border paints the frame.
-func (p *Paper) frameRules(identifier string, content []any) []any {
+func (p *Paper) frameRules(identifier string, content []*paperdoc.Span) []*paperdoc.Span {
 	cuts := p.frameCuts[identifier]
 	if len(cuts) == 0 {
 		return content
 	}
-	marked := make([]any, len(content))
+	marked := make([]*paperdoc.Span, len(content))
 	for index, span := range content {
 		marked[index] = span
 		if cuts[index] {
-			marked[index] = rec.Merge(rec.AsMap(span), rec.Map{"frame_hidden": true})
+			copied := *span
+			extra := maps.Clone(span.Extra)
+			if extra == nil {
+				extra = map[string]any{}
+			}
+			extra["frame_hidden"] = true
+			copied.Extra = extra
+			marked[index] = &copied
 		}
 	}
 	return marked

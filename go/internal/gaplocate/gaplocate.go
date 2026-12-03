@@ -9,9 +9,39 @@ import (
 	"sort"
 	"strings"
 	"unicode"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
+
+// Word is one source-map word: its printed text and its first source file and 1-based line.
+type Word struct {
+	Text string
+	File string
+	Line int
+}
+
+// Document is the typed view of a paper document that Locator reads: its node tree and label targets.
+type Document struct {
+	Nodes  map[string]*Node
+	Labels map[string]string // label name -> target node id
+}
+
+// Node is one document node: its type, child node ids and inline spans.
+type Node struct {
+	Type     string
+	Children []string
+	Content  []Span
+}
+
+// Span is one inline item: a text or reference run, an image with its source place, or a table grid.
+type Span struct {
+	Type       string
+	ID         string
+	Text       string
+	SourceFile string
+	SourceLine int
+	Cells      [][]Span
+	// Grid holds the caller's grid value (such as *paperdoc.Grid or a boundary map) for GridValue.
+	Grid any
+}
 
 // Place is where an item lies: the source file and line of its float's caption (File "" when the words
 // are not in the source map), what the float is and which table of it the item is.
@@ -35,40 +65,44 @@ type Place struct {
 // Locator is a document and its source map read for lookups; the map's word index is built on the
 // first lookup that needs it.
 type Locator struct {
-	document, sourceMap rec.Map
-	nodes               rec.Map
-	parents             map[string]string
-	owners              map[string]string // table id -> the node whose content holds it
-	words               []any
-	first               map[string][]int
+	document *Document
+	words    []Word
+	nodes    map[string]*Node
+	parents  map[string]string
+	owners   map[string]string // table id -> the node whose content holds it
+	first    map[string][]int
 }
 
-// New reads the document's node tree; sourceMap may be nil.
-func New(document, sourceMap rec.Map) *Locator {
-	l := &Locator{document: document, sourceMap: sourceMap, nodes: rec.MapOf(document["nodes"]),
+// NewTyped reads the typed document's node tree; words may be nil.
+func NewTyped(document *Document, words []Word) *Locator {
+	nodes := map[string]*Node{}
+	if document != nil && document.Nodes != nil {
+		nodes = document.Nodes
+	}
+	l := &Locator{document: document, words: words, nodes: nodes,
 		parents: map[string]string{}, owners: map[string]string{}}
-	for id, value := range l.nodes {
-		for _, child := range rec.SliceOf(rec.MapOf(value)["children"]) {
-			if name, ok := child.(string); ok {
-				l.parents[name] = id
-			}
+	for id, node := range l.nodes {
+		if node == nil {
+			continue
 		}
-		l.collectTables(id, rec.SliceOf(rec.MapOf(value)["content"]))
+		for _, child := range node.Children {
+			l.parents[child] = id
+		}
+		l.collectTables(id, node.Content)
 	}
 	return l
 }
 
-func (l *Locator) collectTables(owner string, content []any) {
-	for _, value := range content {
-		span := rec.MapOf(value)
-		if span["type"] != "table_grid" {
+func (l *Locator) collectTables(owner string, content []Span) {
+	for _, span := range content {
+		if span.Type != "table_grid" {
 			continue
 		}
-		if id := rec.StringOf(span["id"]); id != "" {
-			l.owners[id] = owner
+		if span.ID != "" {
+			l.owners[span.ID] = owner
 		}
-		for _, cell := range rec.SliceOf(rec.MapOf(span["grid"])["cells"]) {
-			l.collectTables(owner, rec.SliceOf(rec.MapOf(cell)["content"]))
+		for _, cell := range span.Cells {
+			l.collectTables(owner, cell)
 		}
 	}
 }
@@ -76,8 +110,7 @@ func (l *Locator) collectTables(owner string, content []any) {
 // floatOf is the nearest float node at or above id, "" for none.
 func (l *Locator) floatOf(id string) string {
 	for seen := 0; id != "" && seen < 1000; seen++ {
-		switch rec.MapOf(l.nodes[id])["type"] {
-		case "figure_float", "table_float":
+		if node := l.nodes[id]; node != nil && (node.Type == "figure_float" || node.Type == "table_float") {
 			return id
 		}
 		id = l.parents[id]
@@ -112,7 +145,11 @@ func (l *Locator) Table(id string) Place {
 // Caption places a float_caption block by its own words.
 func (l *Locator) Caption(id string) Place {
 	float := l.floatOf(id)
-	place := Place{Float: rec.StringOf(rec.MapOf(l.nodes[float])["type"]), Label: l.label(float)}
+	floatType := ""
+	if node := l.nodes[float]; node != nil {
+		floatType = node.Type
+	}
+	place := Place{Float: floatType, Label: l.label(float)}
 	texts := l.captionRuns(id)
 	place.Caption = strings.Join(texts, " ")
 	if len(texts) > 0 {
@@ -129,12 +166,15 @@ func (l *Locator) Caption(id string) Place {
 // captionRuns are the text runs of a caption node: its own, or its first child's that has text (the
 // export holds a caption's text in a paragraph inside it).
 func (l *Locator) captionRuns(id string) []string {
-	node := rec.MapOf(l.nodes[id])
+	node := l.nodes[id]
+	if node == nil {
+		return nil
+	}
 	if texts := runs(node); len(texts) > 0 {
 		return texts
 	}
-	for _, child := range rec.SliceOf(node["children"]) {
-		if texts := runs(rec.MapOf(l.nodes[rec.StringOf(child)])); len(texts) > 0 {
+	for _, child := range node.Children {
+		if texts := runs(l.nodes[child]); len(texts) > 0 {
 			return texts
 		}
 	}
@@ -146,11 +186,13 @@ func (l *Locator) Float(float string) Place {
 	if float == "" {
 		return Place{}
 	}
-	node := rec.MapOf(l.nodes[float])
-	place := Place{Float: rec.StringOf(node["type"])}
-	for _, child := range rec.SliceOf(node["children"]) {
-		name, _ := child.(string)
-		if rec.MapOf(l.nodes[name])["type"] != "float_caption" {
+	node := l.nodes[float]
+	if node == nil {
+		return Place{}
+	}
+	place := Place{Float: node.Type}
+	for _, name := range node.Children {
+		if child := l.nodes[name]; child == nil || child.Type != "float_caption" {
 			continue
 		}
 		caption := l.Caption(name)
@@ -164,11 +206,10 @@ func (l *Locator) Float(float string) Place {
 // label is a \label whose target lies in the float, the first by name.
 func (l *Locator) label(float string) string {
 	best := ""
-	if float == "" {
+	if float == "" || l.document == nil {
 		return best
 	}
-	for label, value := range rec.MapOf(l.document["labels"]) {
-		target, _ := rec.MapOf(value)["target"].(string)
+	for label, target := range l.document.Labels {
 		if target != "" && l.floatOf(target) == float && (best == "" || label < best) {
 			best = label
 		}
@@ -181,53 +222,56 @@ func (l *Locator) floatTables(float string) []string {
 	ids := []string{}
 	var visit func(id string)
 	visit = func(id string) {
-		node := rec.MapOf(l.nodes[id])
-		ids = append(ids, tableIDs(rec.SliceOf(node["content"]))...)
-		for _, child := range rec.SliceOf(node["children"]) {
-			if name, ok := child.(string); ok {
-				visit(name)
-			}
+		node := l.nodes[id]
+		if node == nil {
+			return
+		}
+		ids = append(ids, tableIDs(node.Content)...)
+		for _, name := range node.Children {
+			visit(name)
 		}
 	}
 	visit(float)
 	return ids
 }
 
-func tableIDs(content []any) []string {
+func tableIDs(content []Span) []string {
 	ids := []string{}
-	for _, value := range content {
-		span := rec.MapOf(value)
-		if span["type"] != "table_grid" {
+	for _, span := range content {
+		if span.Type != "table_grid" {
 			continue
 		}
-		ids = append(ids, rec.StringOf(span["id"]))
-		for _, cell := range rec.SliceOf(rec.MapOf(span["grid"])["cells"]) {
-			ids = append(ids, tableIDs(rec.SliceOf(rec.MapOf(cell)["content"]))...)
+		ids = append(ids, span.ID)
+		for _, cell := range span.Cells {
+			ids = append(ids, tableIDs(cell)...)
 		}
 	}
 	return ids
 }
 
-// Grid is the grid of the table_grid span with that id, nil when the document has none.
-func (l *Locator) Grid(id string) rec.Map {
+// GridValue is the caller-attached grid of the table_grid span with that id, nil when none.
+func (l *Locator) GridValue(id string) any {
 	owner, ok := l.owners[id]
 	if !ok {
 		return nil
 	}
-	return findGrid(rec.SliceOf(rec.MapOf(l.nodes[owner])["content"]), id)
+	node := l.nodes[owner]
+	if node == nil {
+		return nil
+	}
+	return findGridValue(node.Content, id)
 }
 
-func findGrid(content []any, id string) rec.Map {
-	for _, value := range content {
-		span := rec.MapOf(value)
-		if span["type"] != "table_grid" {
+func findGridValue(content []Span, id string) any {
+	for _, span := range content {
+		if span.Type != "table_grid" {
 			continue
 		}
-		if span["id"] == id {
-			return rec.MapOf(span["grid"])
+		if span.ID == id {
+			return span.Grid
 		}
-		for _, cell := range rec.SliceOf(rec.MapOf(span["grid"])["cells"]) {
-			if grid := findGrid(rec.SliceOf(rec.MapOf(cell)["content"]), id); grid != nil {
+		for _, cell := range span.Cells {
+			if grid := findGridValue(cell, id); grid != nil {
 				return grid
 			}
 		}
@@ -237,8 +281,12 @@ func findGrid(content []any, id string) rec.Map {
 
 // tableImage is the first source file and line a figure inside the table records.
 func (l *Locator) tableImage(owner, id string) (string, int) {
-	for _, value := range rec.SliceOf(rec.MapOf(l.nodes[owner])["content"]) {
-		if span := rec.MapOf(value); span["id"] == id {
+	node := l.nodes[owner]
+	if node == nil {
+		return "", 0
+	}
+	for _, span := range node.Content {
+		if span.ID == id {
 			return firstImage(span)
 		}
 	}
@@ -246,13 +294,13 @@ func (l *Locator) tableImage(owner, id string) (string, int) {
 }
 
 // firstImage is the first span at or inside span that records a source file and line.
-func firstImage(span rec.Map) (string, int) {
-	if file := rec.StringOf(span["source_file"]); file != "" && rec.IntOf(span["source_line"]) > 0 {
-		return file, int(rec.IntOf(span["source_line"]))
+func firstImage(span Span) (string, int) {
+	if span.SourceFile != "" && span.SourceLine > 0 {
+		return span.SourceFile, span.SourceLine
 	}
-	for _, cell := range rec.SliceOf(rec.MapOf(span["grid"])["cells"]) {
-		for _, inner := range rec.SliceOf(rec.MapOf(cell)["content"]) {
-			if file, line := firstImage(rec.MapOf(inner)); file != "" {
+	for _, cell := range span.Cells {
+		for _, inner := range cell {
+			if file, line := firstImage(inner); file != "" {
 				return file, line
 			}
 		}
@@ -272,7 +320,7 @@ const (
 // is none or no map.
 func (l *Locator) Lookup(text string) (string, int) {
 	tokens := strings.Fields(captionBody.ReplaceAllString(text, ""))
-	if len(tokens) < minWords || l.sourceMap == nil {
+	if len(tokens) < minWords || l.words == nil {
 		return "", 0
 	}
 	l.index()
@@ -290,10 +338,9 @@ func (l *Locator) index() {
 	if l.first != nil {
 		return
 	}
-	l.words, l.first = rec.SliceOf(l.sourceMap["words"]), map[string][]int{}
-	for index, value := range l.words {
-		text := rec.StringOf(rec.MapOf(value)["text"])
-		l.first[text] = append(l.first[text], index)
+	l.first = map[string][]int{}
+	for index, word := range l.words {
+		l.first[word.Text] = append(l.first[word.Text], index)
 	}
 }
 
@@ -302,7 +349,7 @@ func (l *Locator) matches(start int, tokens []string) bool {
 		return false
 	}
 	for offset, token := range tokens {
-		if rec.StringOf(rec.MapOf(l.words[start+offset])["text"]) != token {
+		if l.words[start+offset].Text != token {
 			return false
 		}
 	}
@@ -311,11 +358,9 @@ func (l *Locator) matches(start int, tokens []string) bool {
 
 // origin is the file and line of the word's first source origin.
 func (l *Locator) origin(index int) (string, int) {
-	for _, value := range rec.SliceOf(rec.MapOf(l.words[index])["origins"]) {
-		origin := rec.MapOf(value)
-		if file := rec.StringOf(origin["file"]); file != "" && rec.IntOf(origin["line"]) > 0 {
-			return file, int(rec.IntOf(origin["line"]))
-		}
+	word := l.words[index]
+	if word.File != "" && word.Line > 0 {
+		return word.File, word.Line
 	}
 	return "", 0
 }
@@ -336,7 +381,10 @@ func captionNumber(text string) string {
 
 // runs are the runs of a block's text and reference spans, split where a span of another kind (a
 // formula, a figure) stands, each trimmed; runs without a letter or digit are left out.
-func runs(node rec.Map) []string {
+func runs(node *Node) []string {
+	if node == nil {
+		return nil
+	}
 	found, current := []string{}, strings.Builder{}
 	flush := func() {
 		if text := strings.TrimSpace(current.String()); strings.ContainsFunc(text, unicode.IsLetter) || strings.ContainsFunc(text, unicode.IsDigit) {
@@ -344,10 +392,9 @@ func runs(node rec.Map) []string {
 		}
 		current.Reset()
 	}
-	for _, value := range rec.SliceOf(node["content"]) {
-		span := rec.MapOf(value)
-		if span["type"] == "text" || span["type"] == "reference" {
-			current.WriteString(rec.StringOf(span["text"]))
+	for _, span := range node.Content {
+		if span.Type == "text" || span.Type == "reference" {
+			current.WriteString(span.Text)
 		} else {
 			flush()
 		}
@@ -368,19 +415,21 @@ func (l *Locator) FloatTables(float string) []string { return l.floatTables(floa
 // without a label or a printed number has none.
 func (l *Locator) FloatKeys(float string) []string {
 	keys := []string{}
-	if float == "" {
+	if float == "" || l.document == nil {
 		return keys
 	}
-	for label, value := range rec.MapOf(l.document["labels"]) {
-		target, _ := rec.MapOf(value)["target"].(string)
+	for label, target := range l.document.Labels {
 		if target != "" && l.floatOf(target) == float {
 			keys = append(keys, label)
 		}
 	}
 	sort.Strings(keys)
-	for _, child := range rec.SliceOf(rec.MapOf(l.nodes[float])["children"]) {
-		name, _ := child.(string)
-		if rec.MapOf(l.nodes[name])["type"] != "float_caption" {
+	node := l.nodes[float]
+	if node == nil {
+		return keys
+	}
+	for _, name := range node.Children {
+		if child := l.nodes[name]; child == nil || child.Type != "float_caption" {
 			continue
 		}
 		texts := l.captionRuns(name)

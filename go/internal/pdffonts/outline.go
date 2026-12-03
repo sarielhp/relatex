@@ -146,7 +146,7 @@ func simpleContours(data []byte, count int) ([][]ttPoint, bool) {
 	}
 	var contours [][]ttPoint
 	start := 0
-	for c := 0; c < count; c++ {
+	for c := range count {
 		stop := int(binary.BigEndian.Uint16(data[10+2*c:])) + 1
 		if stop <= start || stop > len(points) {
 			return nil, false
@@ -181,7 +181,7 @@ func simplePoints(data []byte, n int) ([]ttPoint, bool) {
 	}
 	points := make([]ttPoint, n)
 	var ok bool
-	for axis := 0; axis < 2; axis++ {
+	for axis := range 2 {
 		var value float64
 		for i, flag := range flags {
 			var delta float64

@@ -61,7 +61,7 @@ func skipDimension(tokens []token, index int) int {
 		_, next := readArgument(tokens, index)
 		return next
 	}
-	for index < len(tokens) && tokens[index].kind == 'x' && strings.Contains("+-.,0123456789", tokens[index].text) {
+	for index < len(tokens) && tokens[index].kind == 'x' && len(tokens[index].text) == 1 && strings.IndexByte("+-.,0123456789", tokens[index].text[0]) >= 0 {
 		index++
 	}
 	for range 2 {

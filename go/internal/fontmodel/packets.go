@@ -4,8 +4,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A virtual font's property list as the font bindings record it (SourceFontBinding): each
@@ -17,9 +15,8 @@ var (
 	setChar       = regexp.MustCompile(`(?s)\A(?:\(SELECTFONT D 0\)\s*)?\(SETCHAR ([CODH]) ([^\s()]+)\)\s*\z`)
 )
 
-// VPLNumber is SourceFontBinding.vpl_number: a property-list number (C char, O octal, D
-// decimal, H hex) that must be a slot.
-func VPLNumber(kind, token string) int64 {
+// ParseVPLNumber parses a property-list number (C char, O octal, D decimal, H hex) that must be a slot.
+func ParseVPLNumber(kind, token string) (int64, error) {
 	value := int64(-1)
 	var err error
 	switch kind {
@@ -35,12 +32,12 @@ func VPLNumber(kind, token string) int64 {
 		value, err = rubyInteger(token, 16)
 	}
 	if err != nil {
-		rec.Fail("Malformed virtual font slot")
+		return 0, fontError("Malformed virtual font slot")
 	}
 	if value < 0 || value > 255 {
-		rec.Fail("Unsupported virtual font slot")
+		return 0, fontError("Unsupported virtual font slot")
 	}
-	return value
+	return value, nil
 }
 
 // rubyInteger is Integer(token, base): an optional sign, digits with single underscores
@@ -53,29 +50,29 @@ func rubyInteger(token string, base int) (int64, error) {
 	return strconv.ParseInt(strings.ReplaceAll(text, "_", ""), base, 64)
 }
 
-// PacketSlots is SourceFontBinding.packet_slots: the base-font slot each virtual packet
-// sets, for packets that only select font 0 and set one character.
-func PacketSlots(value any) rec.Map {
-	packets, ok := value.(rec.Map)
+// PacketSlotsMap extracts the base-font slot each virtual packet sets, for packets that only
+// select font 0 and set one character.
+func PacketSlotsMap(packets map[string]string) (map[string]int64, error) {
 	total := 0
-	for _, packet := range packets {
-		text, isString := packet.(string)
-		ok = ok && isString
+	for _, text := range packets {
 		total += len(text)
 	}
-	if !ok {
-		rec.Fail("Invalid virtual font packets")
-	}
 	if total > 4_194_304 {
-		rec.Fail("Virtual packets exceed size bound")
+		return nil, fontError("Virtual packets exceed size bound")
 	}
-	result := rec.Map{}
-	for slot, item := range packets {
-		packet := item.(string)
+	result := make(map[string]int64, len(packets))
+	for slot, packet := range packets {
 		header := CharacterHead.FindStringSubmatch(packet)
-		if header == nil || strconv.FormatInt(VPLNumber(header[1], header[2]), 10) != slot ||
+		if header == nil {
+			return nil, fontError("Virtual font packet identity differs")
+		}
+		num, err := ParseVPLNumber(header[1], header[2])
+		if err != nil {
+			return nil, err
+		}
+		if strconv.FormatInt(num, 10) != slot ||
 			strings.Count(packet, "(") != strings.Count(packet, ")") || strings.Count(packet, "(CHARACTER ") != 1 {
-			rec.Fail("Virtual font packet identity differs")
+			return nil, fontError("Virtual font packet identity differs")
 		}
 		operations := ""
 		if match := mapOperations.FindStringSubmatch(packet); match != nil {
@@ -83,9 +80,13 @@ func PacketSlots(value any) rec.Map {
 		}
 		match := setChar.FindStringSubmatch(operations)
 		if match == nil {
-			rec.Fail("Unsupported transformed or composite virtual glyph")
+			return nil, fontError("Unsupported transformed or composite virtual glyph")
 		}
-		result[slot] = VPLNumber(match[1], match[2])
+		mapped, err := ParseVPLNumber(match[1], match[2])
+		if err != nil {
+			return nil, err
+		}
+		result[slot] = mapped
 	}
-	return result
+	return result, nil
 }

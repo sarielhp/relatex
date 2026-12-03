@@ -10,11 +10,7 @@ import (
 	"time"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/fontmodel"
-	"github.com/sarielhp/relatex/internal/mathexport"
-	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablemodel"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // TestReplay runs the Go check on the HTML browser_ref.rb prepared for Ruby's (html.orig in
@@ -25,21 +21,18 @@ func TestReplay(t *testing.T) {
 	if reference == "" {
 		t.Skip("RELATEX_BROWSER_REF names browser_ref.rb's output")
 	}
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	Root, paperdoc.Root, tablemodel.Root, fontmodel.Root, mathexport.Root = root, root, root, root, root
+	root := repositoryRoot(t)
 	papers, err := os.ReadDir(reference)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, paper := range papers {
-		t.Run(paper.Name(), func(t *testing.T) { replayPaper(t, filepath.Join(reference, paper.Name())) })
+		t.Run(paper.Name(), func(t *testing.T) { replayPaper(t, root, filepath.Join(reference, paper.Name())) })
 	}
 }
 
-func replayPaper(t *testing.T, directory string) {
+func replayPaper(t *testing.T, resourceRoot, directory string) {
+	t.Helper()
 	html := filepath.Join(directory, "html.go")
 	if err := os.RemoveAll(html); err != nil {
 		t.Fatal(err)
@@ -49,7 +42,7 @@ func replayPaper(t *testing.T, directory string) {
 	}
 	document := readJSON(t, filepath.Join(directory, "document.json"))
 	started := time.Now()
-	report := checkOrFailure(html, document)
+	report := checkOrFailure(resourceRoot, html, document)
 	t.Logf("%.2fs", time.Since(started).Seconds())
 	expected, err := os.ReadFile(filepath.Join(directory, "report.json"))
 	if err != nil {
@@ -65,31 +58,22 @@ func replayPaper(t *testing.T, directory string) {
 	compareDOM(t, filepath.Join(directory, "html", "dom.json"), filepath.Join(html, "dom.json"))
 }
 
-func checkOrFailure(html string, document rec.Map) (report rec.Map) {
-	defer failureReport(&report)
-	report, err := CheckPaper(html, document)
+func checkOrFailure(resourceRoot, html string, document map[string]any) map[string]any {
+	report, _, err := CheckPaper(resourceRoot, html, document)
 	if err != nil {
-		return rec.Map{"failure": err.Error()}
+		if fatal, ok := errors.AsType[*Fatal](err); ok {
+			var refusal stagefail.Failure
+			if !errors.As(fatal, &refusal) || refusal.Lookup {
+				panic(fatal.Cause)
+			}
+		}
+		return map[string]any{"failure": err.Error()}
 	}
-	// The archived Ruby reports predate the accessibility measurement (decision 080).
-	delete(report, "accessibility")
-	return report
-}
-
-func failureReport(report *rec.Map) {
-	recovered := recover()
-	if recovered == nil {
-		return
-	}
-	var failure rec.Failure
-	if err, ok := recovered.(error); ok && errors.As(err, &failure) && !failure.Lookup {
-		*report = rec.Map{"failure": failure.Message}
-		return
-	}
-	panic(recovered)
+	return report.Record()
 }
 
 func compareDOM(t *testing.T, rubyPath, goPath string) {
+	t.Helper()
 	ruby, rubyErr := os.ReadFile(rubyPath)
 	golang, goErr := os.ReadFile(goPath)
 	if rubyErr != nil || goErr != nil {
@@ -113,15 +97,16 @@ func excerpt(text string, at int) string {
 	return text[max(at-80, 0):min(at+120, len(text))]
 }
 
-func readJSON(t *testing.T, path string) rec.Map {
+func readJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
 	file, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	value, err := canonjson.Decode(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rec.AsMap(value)
+	return asMap(value)
 }

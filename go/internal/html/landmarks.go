@@ -6,7 +6,7 @@ import (
 	"unicode"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // Landmarks and named groups (plan accessibility §7.2.3, decision 095): the page's banner holds
@@ -45,21 +45,91 @@ var groupNumber = regexp.MustCompile(`^(?:[0-9]+|[A-Z])(?:[.\-][0-9A-Za-z]+)*$`)
 // groupAttributes are a theorem-like structure's or a proof's role and name: role="group" and
 // aria-label "<title> <number>" ("Theorem 3.2", "Proof"). A theorem without a title is named by
 // its first paragraph when that opens with a word and a number ("Theorem 3.1 (…)", set by hand in
-// bold, decision 167 amendment 4); with neither it has no name to give and stays a plain container.
-func (p *Paper) groupAttributes(node rec.Map, kind string) string {
-	title := "Proof"
+// bold, decision 167 amendment 4); with neither it has no name to give and stays a plain container. A theorem whose
+// head the collector saw print (its semantics' printed_head, the head switch of collector step 7) is named from that
+// head, past its ornament ("▶ Lemma 2.1." names "Lemma 2.1"), not from the paragraph.
+//
+// A later part of a proof or theorem a heading interrupted (its continues, the first part's node) has no head of its
+// own: it is named after the first part, "<name>, continued", and data-continues names the first part's id.
+func (p *Paper) groupAttributes(node *paperdoc.Node, kind string) string {
+	attrs := ""
+	if node.Continues != nil {
+		attrs = " data-continues=\"" + htmlkit.Escape(*node.Continues) + "\""
+	}
+	name := p.renderedGroupName(node, kind)
+	if name == "" {
+		return attrs
+	}
+	if kind == "proof" && p.enclosingGroupNamed(node.ID, name) {
+		attrs += ` data-relatex-repeat="nested-proof"`
+	}
+	return attrs + ` role="group" aria-label="` + htmlkit.Escape(name) + `"`
+}
+
+func (p *Paper) renderedGroupName(node *paperdoc.Node, kind string) string {
+	if node.Continues == nil {
+		return p.groupName(node, kind)
+	}
+	name := p.groupName(p.node(*node.Continues), kind)
+	if name == "" {
+		return ""
+	}
+	return name + ", continued"
+}
+
+func (p *Paper) enclosingGroupNamed(id, name string) bool {
+	parents := p.parentMap()
+	for range len(parents) {
+		id = parents[id]
+		if id == "" {
+			break
+		}
+		group := p.node(id)
+		if group.Type != "proof" && group.Type != "theorem" || BlockFamilyNode(group) != "" {
+			continue
+		}
+		if p.renderedGroupName(group, group.Type) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// groupName is the name groupAttributes gives a structure, "" for none.
+func (p *Paper) groupName(node *paperdoc.Node, kind string) string {
+	title, text, printed := "Proof", p.firstParagraphText(node), false
 	if kind == "theorem" {
-		semantics, _ := node["semantics"].(rec.Map)
-		title, _ = semantics["title"].(string)
-		title = strings.TrimSpace(title)
+		title = ""
+		if node.Semantics != nil && node.Semantics.Title != nil {
+			title = strings.TrimSpace(*node.Semantics.Title)
+		}
+		if node.Semantics != nil && node.Semantics.PrintedHead != nil {
+			head := *node.Semantics.PrintedHead
+			text, printed = head[paperdoc.HeadOrnamentEnd(head):], true
+		}
 	}
 	if title == "" {
-		title = typedTitle(p.firstParagraphText(node))
+		title = typedTitle(text)
+	}
+	if title == "" && printed {
+		return headName(text)
 	}
 	if title == "" {
 		return ""
 	}
-	return " role=\"group\" aria-label=\"" + htmlkit.Escape(GroupName(title, p.firstParagraphText(node))) + "\""
+	return GroupName(title, text)
+}
+
+// headName is the name of an untitled theorem whose head the collector saw print, when no kind word and number
+// name it: the printed head itself, its space collapsed and its closing punctuation off ("2.1." names "2.1", a
+// note-only head "Lemma." names "Lemma"; \newtheorem{point}{} with an empty name), "" when it holds no letter
+// or digit.
+func headName(head string) string {
+	name := strings.TrimRight(strings.Join(strings.Fields(head), " "), ".:,; ")
+	if !strings.ContainsFunc(name, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+		return ""
+	}
+	return name
 }
 
 // typedTitle is the name a hand-typed theorem opens with: a theorem-like kind word (typedKind)
@@ -95,13 +165,12 @@ func GroupName(title, text string) string {
 }
 
 // firstParagraphText is the text of a structure's first child when it is a paragraph, else "".
-func (p *Paper) firstParagraphText(node rec.Map) string {
-	children, _ := node["children"].([]any)
-	if len(children) == 0 {
+func (p *Paper) firstParagraphText(node *paperdoc.Node) string {
+	if len(node.Children) == 0 {
 		return ""
 	}
-	first := p.node(children[0])
-	if first["type"] != "paragraph" {
+	first := p.node(node.Children[0])
+	if first.Type != "paragraph" {
 		return ""
 	}
 	return paragraphText(first)
@@ -109,12 +178,14 @@ func (p *Paper) firstParagraphText(node rec.Map) string {
 
 // sectionAttributes are a section's landmark attributes: the bibliography's section is
 // role="doc-bibliography", labelled by its heading.
-func (p *Paper) sectionAttributes(identifier string, node rec.Map) string {
+func (p *Paper) sectionAttributes(identifier string, node *paperdoc.Node) string {
 	if identifier != p.bibliographySection() {
 		return ""
 	}
-	children, _ := node["children"].([]any)
-	heading, _ := children[0].(string)
+	heading := ""
+	if len(node.Children) > 0 {
+		heading = node.Children[0]
+	}
 	return " role=\"doc-bibliography\" aria-labelledby=\"" + htmlkit.Escape(heading) + "\""
 }
 
@@ -125,7 +196,7 @@ func (p *Paper) bibliographySection() string {
 	if p.bibliography != nil {
 		return *p.bibliography
 	}
-	found := htmlkit.BibliographySection(p.document)
+	found := htmlkit.BibliographySectionOf(p.doc)
 	p.bibliography = &found
 	return found
 }
@@ -145,7 +216,7 @@ func (p *Paper) bibliographyRun() (string, int, int, bool) {
 	if p.bibRun == nil {
 		run := bibliographyRun{}
 		if p.english() {
-			run.parent, run.first, run.last, run.ok = htmlkit.BibliographyRun(p.document)
+			run.parent, run.first, run.last, run.ok = htmlkit.BibliographyRunOf(p.doc)
 		}
 		p.bibRun = &run
 	}
@@ -153,10 +224,10 @@ func (p *Paper) bibliographyRun() (string, int, int, bool) {
 }
 
 // bibliographyOpen is the wrapper around a bibliography run: a doc-bibliography landmark named
-// References, its id the page's own (BibliographyID).
+// References, its id the page's own (BibliographyIDOf).
 func (p *Paper) bibliographyOpen() string {
 	if p.bibID == "" {
-		p.bibID = htmlkit.BibliographyID(p.document)
+		p.bibID = htmlkit.BibliographyIDOf(p.doc)
 	}
 	return "<div id=\"" + htmlkit.Escape(p.bibID) + "\" role=\"doc-bibliography\" aria-label=\"References\">"
 }

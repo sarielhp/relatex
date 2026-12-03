@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/clihelp"
@@ -16,9 +18,23 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/sourcemap"
 )
+
+// syncFragment is one page's boxes of a fragmented logical word.
+type syncFragment struct {
+	page  int64
+	boxes [][]float64
+}
+
+// syncWord is one selected source-map entry (a decoded sourcemap.Word or a fragmented logical word
+// group) paired with its original JSON map for the command's JSON report.
+type syncWord struct {
+	word       sourcemap.Word
+	fragmented bool
+	fragments  []syncFragment
+	raw        map[string]any
+}
 
 // query is a sync request: forward (a source selection) or inverse (a PDF point).
 type query struct {
@@ -40,20 +56,20 @@ type editorOptions struct {
 const syncUsage = "DOCUMENT.json[.gz] (--source FILE --line N [--column N] | --page N --x BP --y BP)"
 
 // syncSpec is ProductCLI#synchronize: the words a source selection or a PDF point names.
-func syncSpec() commandSpec {
+func syncSpec(root string) commandSpec {
 	q := &query{given: map[string]bool{}}
 	editor := &editorOptions{}
 	return commandSpec{name: "sync", description: "Find the words a source selection or a PDF point names", usage: Name + " sync " + syncUsage,
 		options: syncOptions(q, editor), args: clihelp.ExactArgs(1), human: syncHuman,
-		run: func(rest []string) ojson.Object { return synchronize(rest[0], *q, *editor) }}
+		run: func(rest []string) ojson.Object { return synchronize(root, rest[0], *q, *editor) }}
 }
 
-func synchronize(path string, q query, editor editorOptions) ojson.Object {
-	payload := readBundle(path)
-	bundle.Validate(payload)
-	sourceMap, ok := payload["source_map"].(rec.Map)
+func synchronize(root, path string, q query, editor editorOptions) ojson.Object {
+	payload := readBundle(root, path)
+	bundle.Validate(root, payload)
+	rawSourceMap, ok := payload["source_map"].(map[string]any)
 	if !ok {
-		rec.Fail("Bundle has no source synchronization data")
+		failRuntime("Bundle has no source synchronization data")
 	}
 	direction := "inverse"
 	required, allowed := []string{"page", "horizontal", "vertical"}, []string{"page", "horizontal", "vertical"}
@@ -71,25 +87,119 @@ func synchronize(path string, q query, editor editorOptions) ojson.Object {
 			fail("a " + direction + " query takes only " + strings.Join(allowed, ", ") + " (usage: " + Name + " sync " + syncUsage + ")")
 		}
 	}
-	matches := inverse(sourceMap, q)
-	if direction == "forward" {
-		matches = forward(sourceMap, q)
+	sourceMap, err := sourcemap.Decode(rawSourceMap)
+	if err != nil {
+		panic(err)
 	}
-	report := ojson.Object{{"status", "success"}, {"direction", direction}, {"matches", matches},
-		{"pdf_sha256", rec.Fetch(sourceMap, "pdf_sha256")}}
+	candidates := decodeSyncWords(rawSourceMap, sourceMap)
+	matches := inverse(candidates, q)
+	if direction == "forward" {
+		matches = forward(candidates, q)
+	}
+	rawMatches := make([]any, len(matches))
+	for index, match := range matches {
+		rawMatches[index] = match.raw
+	}
+	report := ojson.Object{{"status", "success"}, {"direction", direction}, {"matches", rawMatches},
+		{"pdf_sha256", sourceMap.PDFSHA256}}
 	if editor.open {
 		report = append(report, ojson.Pair{"editor", openEditor(matches, sourceMap, editor)})
 	}
 	return report
 }
 
-func contains(list []string, value string) bool {
-	for _, item := range list {
-		if item == value {
-			return true
+func decodeSyncWords(rawSourceMap map[string]any, decoded *sourcemap.Map) []syncWord {
+	byID := make(map[string]sourcemap.Word, len(decoded.Words))
+	for _, word := range decoded.Words {
+		byID[word.ID] = word
+	}
+	selected, err := sourcemap.Selection(rawSourceMap)
+	if err != nil {
+		panic(err)
+	}
+	result := make([]syncWord, len(selected))
+	for index, raw := range selected {
+		if _, fragmented := raw["fragments"]; !fragmented {
+			if word, ok := byID[fetchString(raw, "id")]; ok {
+				result[index] = syncWord{word: word, raw: raw}
+				continue
+			}
+		}
+		result[index] = decodeSyncGroup(raw)
+	}
+	return result
+}
+
+func decodeSyncGroup(raw map[string]any) syncWord {
+	word := sourcemap.Word{
+		ID:      fetchString(raw, "id"),
+		Page:    requireInt(fetchValue(raw, "page")),
+		Text:    fetchString(raw, "text"),
+		Origins: decodeSyncOrigins(fetchList(raw, "origins")),
+	}
+	rawFragments, fragmented := raw["fragments"].([]any)
+	if !fragmented {
+		word.Boxes = decodeSyncBoxes(fetchList(raw, "boxes"))
+		return syncWord{word: word, raw: raw}
+	}
+	fragments := make([]syncFragment, len(rawFragments))
+	for index, value := range rawFragments {
+		fragment := requireMap(value)
+		fragments[index] = syncFragment{
+			page:  requireInt(fetchValue(fragment, "page")),
+			boxes: decodeSyncBoxes(fetchList(fragment, "boxes")),
 		}
 	}
-	return false
+	return syncWord{word: word, fragmented: true, fragments: fragments, raw: raw}
+}
+
+func decodeSyncOrigins(values []any) []sourcemap.Origin {
+	origins := make([]sourcemap.Origin, len(values))
+	for index, value := range values {
+		origin := requireMap(value)
+		decoded := sourcemap.Origin{
+			File:      fetchString(origin, "file"),
+			Line:      requireInt(fetchValue(origin, "line")),
+			Precision: fetchString(origin, "precision"),
+		}
+		if endLine := origin["end_line"]; endLine != nil {
+			number := requireInt(endLine)
+			decoded.EndLine = &number
+		}
+		if nativeColumn := origin["native_column"]; nativeColumn != nil {
+			number := requireInt(nativeColumn)
+			decoded.NativeColumn = &number
+		}
+		if characters, ok := origin["characters"].([]any); ok {
+			decoded.Characters = make([]int64, len(characters))
+			for at, character := range characters {
+				decoded.Characters[at] = requireInt(character)
+			}
+		}
+		origins[index] = decoded
+	}
+	return origins
+}
+
+func decodeSyncBoxes(values []any) [][]float64 {
+	boxes := make([][]float64, len(values))
+	for index, value := range values {
+		coords := requireList(value)
+		box := make([]float64, len(coords))
+		for at, coord := range coords {
+			number, ok := asNumber(coord)
+			if !ok {
+				failRuntime("Nonfinite geometry coordinate")
+			}
+			box[at] = number
+		}
+		boxes[index] = box
+	}
+	return boxes
+}
+
+func contains(list []string, value string) bool {
+	return slices.Contains(list, value)
 }
 
 func syncOptions(q *query, editor *editorOptions) []clihelp.Option {
@@ -113,7 +223,7 @@ func syncOptions(q *query, editor *editorOptions) []clihelp.Option {
 		valueFlag("--editor-argv <json>", "The editor's command line as a JSON list", func(text string) error {
 			value, err := ojson.Decode(strings.NewReader(text))
 			if err != nil {
-				panic(rec.Failure{Message: jsonMessage(err)})
+				failRuntime("%s", jsonMessage(err))
 			}
 			list, ok := value.([]any)
 			editor.arguments, editor.hasArguments = list, true
@@ -129,16 +239,16 @@ func syncOptions(q *query, editor *editorOptions) []clihelp.Option {
 }
 
 // forward is SourceMap.forward: the words whose origins overlap the selection.
-func forward(sourceMap rec.Map, q query) []any {
+func forward(candidates []syncWord, q query) []syncWord {
 	finish := q.line
 	if q.given["end_line"] {
 		finish = q.endLine
 	}
 	if !(q.line > 0 && finish >= q.line) {
-		rec.Fail("Invalid source selection lines")
+		failRuntime("Invalid source selection lines")
 	}
 	if (q.given["column"] && q.column <= 0) || (q.given["end_column"] && q.endColumn <= 0) {
-		rec.Fail("Invalid source selection column")
+		failRuntime("Invalid source selection column")
 	}
 	start := 1.0
 	if q.given["column"] {
@@ -152,12 +262,12 @@ func forward(sourceMap rec.Map, q query) []any {
 		finishColumn = float64(q.column + 1)
 	}
 	if finish == q.line && finishColumn <= start {
-		rec.Fail("Reversed source selection")
+		failRuntime("Reversed source selection")
 	}
-	matches := []any{}
-	for _, word := range sourcemap.Selection(sourceMap) {
-		for _, origin := range rec.FetchList(word, "origins") {
-			if overlaps(rec.AsMap(origin), q.file, [2]float64{float64(q.line), float64(finish)}, [2]float64{start, finishColumn}) {
+	matches := []syncWord{}
+	for _, word := range candidates {
+		for _, origin := range word.word.Origins {
+			if overlaps(origin, q.file, [2]float64{float64(q.line), float64(finish)}, [2]float64{start, finishColumn}) {
 				matches = append(matches, word)
 				break
 			}
@@ -170,22 +280,19 @@ func normalizeSourceArg(value string, slash func(string) string) string { return
 
 // overlaps is SourceMap.origin_overlaps?: an origin covers line..end_line, its characters the
 // first column on its first line and the end column on its last.
-func overlaps(origin rec.Map, file string, lines, columns [2]float64) bool {
-	first, _ := rec.Number(rec.Fetch(origin, "line"))
+func overlaps(origin sourcemap.Origin, file string, lines, columns [2]float64) bool {
+	first := float64(origin.Line)
 	last := first
-	if value, ok := origin["end_line"]; ok {
-		last, _ = rec.Number(value)
+	if origin.EndLine != nil {
+		last = float64(*origin.EndLine)
 	}
-	if rec.Fetch(origin, "file") != file || first > lines[1] || last < lines[0] {
+	if origin.File != file || first > lines[1] || last < lines[0] {
 		return false
 	}
-	characters, ok := origin["characters"].([]any)
-	if !ok {
+	if len(origin.Characters) < 2 {
 		return true
 	}
-	begin, _ := rec.Number(characters[0])
-	end, _ := rec.Number(characters[1])
-	begin, end = begin+1, end+1
+	begin, end := float64(origin.Characters[0]+1), float64(origin.Characters[1]+1)
 	return compare(first, begin, lines[1], columns[1]) < 0 && compare(last, end, lines[0], columns[0]) > 0
 }
 
@@ -205,14 +312,14 @@ func compare(a, b, c, d float64) int {
 }
 
 // inverse is SourceMap.inverse: the words with a box on the page around the point.
-func inverse(sourceMap rec.Map, q query) []any {
-	matches := []any{}
+func inverse(candidates []syncWord, q query) []syncWord {
+	matches := []syncWord{}
 	if q.given["file"] {
 		return matches
 	}
-	for _, word := range sourcemap.Selection(sourceMap) {
-		for _, box := range boxes(word, q.page) {
-			if contains4(rec.AsList(box), q.horizontal, q.vertical) {
+	for _, word := range candidates {
+		for _, box := range word.boxesOnPage(q.page) {
+			if contains4(box, q.horizontal, q.vertical) {
 				matches = append(matches, word)
 				break
 			}
@@ -221,49 +328,47 @@ func inverse(sourceMap rec.Map, q query) []any {
 	return matches
 }
 
-// boxes is SourceWordGroups.boxes: a word's (or its fragments') boxes on the page.
-func boxes(word rec.Map, page int64) []any {
-	if _, fragmented := word["fragments"]; !fragmented && rec.Equal(rec.Fetch(word, "page"), page) {
-		return rec.FetchList(word, "boxes")
+// boxesOnPage is SourceWordGroups.boxes: a word's (or its fragments') boxes on the page.
+func (w syncWord) boxesOnPage(page int64) [][]float64 {
+	if !w.fragmented {
+		if w.word.Page == page {
+			return w.word.Boxes
+		}
+		return nil
 	}
-	result := []any{}
-	fragments, _ := word["fragments"].([]any)
-	for _, value := range fragments {
-		fragment := rec.AsMap(value)
-		if rec.Equal(rec.Fetch(fragment, "page"), page) {
-			result = append(result, rec.FetchList(fragment, "boxes")...)
+	result := [][]float64{}
+	for _, fragment := range w.fragments {
+		if fragment.page == page {
+			result = append(result, fragment.boxes...)
 		}
 	}
 	return result
 }
 
 // contains4 is Geometry.contains?.
-func contains4(values []any, x, y float64) bool {
-	box := make([]float64, 4)
-	for index := range box {
-		number, ok := rec.Number(rec.Index(values, index))
-		if !ok || math.IsInf(number, 0) || math.IsNaN(number) {
-			rec.Fail("Nonfinite geometry coordinate")
-		}
-		box[index] = number
+func contains4(box []float64, x, y float64) bool {
+	if len(box) != 4 {
+		failRuntime("Invalid geometry vector")
 	}
-	if len(values) != 4 {
-		rec.Fail("Invalid geometry vector")
+	for _, number := range box {
+		if math.IsInf(number, 0) || math.IsNaN(number) {
+			failRuntime("Nonfinite geometry coordinate")
+		}
 	}
 	if !(box[0] <= box[2] && box[1] <= box[3]) {
-		rec.Fail("Reversed geometry box")
+		failRuntime("Reversed geometry box")
 	}
 	return x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3]
 }
 
 // openEditor is ProductCLI#open_source_editor with SourceEditor#open: an explicit local
 // opening of the selected origin's file.
-func openEditor(matches []any, sourceMap rec.Map, options editorOptions) ojson.Object {
+func openEditor(matches []syncWord, sourceMap *sourcemap.Map, options editorOptions) ojson.Object {
 	if options.sourceRoot == "" || !options.hasArguments {
-		rec.Fail("Opening an editor requires --source-root and --editor-argv; placeholders: {file}, {line}, {column}")
+		failRuntime("Opening an editor requires --source-root and --editor-argv; placeholders: {file}, {line}, {column}")
 	}
-	selected := rec.AsMap(candidate(matches, options.match, options.hasMatch, "--match-index"))
-	origin := rec.AsMap(candidate(rec.FetchList(selected, "origins"), options.origin, options.hasOrigin, "--origin-index"))
+	selected := candidate(matches, options.match, options.hasMatch, "--match-index")
+	origin := candidate(selected.word.Origins, options.origin, options.hasOrigin, "--origin-index")
 	output := options.output
 	if output == "" {
 		// The editor's scratch is relatex's own, in the cache: never in the calling directory.
@@ -275,42 +380,44 @@ func openEditor(matches []any, sourceMap rec.Map, options editorOptions) ojson.O
 	}
 	workspace := makeTemporary(scratch, "editor-")
 	root := realpath(options.sourceRoot)
-	resolver := artifacts.New(root, hashes(rec.FetchMap(sourceMap, "source_files")), nil)
+	resolver := artifacts.New(root, sourceMap.SourceFiles, nil)
 	words := []string{}
 	for _, argument := range options.arguments {
 		text, ok := argument.(string)
 		if !ok {
-			rec.Fail("Editor arguments must be a nonempty string array")
+			failRuntime("Editor arguments must be a nonempty string array")
 		}
 		words = append(words, text)
 	}
 	if len(words) == 0 {
-		rec.Fail("Editor arguments must be a nonempty string array")
+		failRuntime("Editor arguments must be a nonempty string array")
 	}
 	return launch(resolver, origin, words, workspace)
 }
 
 var placeholder = regexp.MustCompile(`\{(?:file|line|column)\}`)
 
-func launch(resolver *artifacts.Resolver, origin rec.Map, words []string, workspace string) ojson.Object {
-	file := resolver.Resolve(rec.FetchString(origin, "file"))
-	column, ok := origin["native_column"]
-	if !ok {
-		characters, has := origin["characters"].([]any)
-		first := int64(0)
-		if has {
-			first = rec.AsInt(characters[0])
-		}
-		column = first + 1
+func launch(resolver *artifacts.Resolver, origin sourcemap.Origin, words []string, workspace string) ojson.Object {
+	file := resolver.Resolve(origin.File)
+	column := int64(1)
+	switch {
+	case origin.NativeColumn != nil:
+		column = *origin.NativeColumn
+	case len(origin.Characters) > 0:
+		column = origin.Characters[0] + 1
 	}
-	replacements := map[string]string{"{file}": file, "{line}": rec.ToS(rec.Fetch(origin, "line")), "{column}": rec.ToS(column)}
+	replacements := map[string]string{
+		"{file}":   file,
+		"{line}":   strconv.FormatInt(origin.Line, 10),
+		"{column}": strconv.FormatInt(column, 10),
+	}
 	arguments := make([]any, len(words))
 	for index, word := range words {
 		words[index] = placeholder.ReplaceAllStringFunc(word, func(key string) string { return replacements[key] })
 	}
 	executable := command.Executable(words[0])
 	if executable == "" {
-		rec.Fail("Editor executable unavailable")
+		failRuntime("Editor executable unavailable")
 	}
 	words[0] = executable
 	for index, word := range words {
@@ -321,7 +428,11 @@ func launch(resolver *artifacts.Resolver, origin rec.Map, words []string, worksp
 	if err != nil {
 		panic(systemCall(err))
 	}
-	defer logFile.Close()
+	defer func() {
+		if err := logFile.Close(); err != nil {
+			panic(systemCall(err))
+		}
+	}()
 	environment := map[string]string{"TMPDIR": filepath.Join(workspace, "_tmp"), "XDG_CACHE_HOME": filepath.Join(workspace, "_cache"),
 		"XDG_CONFIG_HOME": filepath.Join(workspace, "_config")}
 	if runtime.GOOS == "windows" {
@@ -341,18 +452,18 @@ func launch(resolver *artifacts.Resolver, origin rec.Map, words []string, worksp
 	}
 	go func() { _ = process.Wait() }()
 	return ojson.Object{{"status", "launched"}, {"pid", int64(process.Process.Pid)}, {"arguments", arguments}, {"log", log},
-		{"source_precision", rec.Fetch(origin, "precision")}, {"scope", "Explicit local editor opening; no content qualification"}}
+		{"source_precision", origin.Precision}, {"scope", "Explicit local editor opening; no content qualification"}}
 }
 
-func candidate(candidates []any, index int64, given bool, flag string) any {
+func candidate[T any](candidates []T, index int64, given bool, flag string) T {
 	if len(candidates) == 0 {
-		rec.Fail("Source query has no candidates")
+		failRuntime("Source query has no candidates")
 	}
 	if !given && len(candidates) > 1 {
-		rec.Fail("Source query is ambiguous; select %s", flag)
+		failRuntime("Source query is ambiguous; select %s", flag)
 	}
 	if index < 0 || index >= int64(len(candidates)) {
-		rec.Fail("Invalid %s", flag)
+		failRuntime("Invalid %s", flag)
 	}
 	return candidates[index]
 }
@@ -360,19 +471,16 @@ func candidate(candidates []any, index int64, given bool, flag string) any {
 // extent is the source range of an origin: first line and column, last line and column.
 type extent struct{ line, column, endLine, endColumn float64 }
 
-func extentOf(origin rec.Map) (extent, bool) {
-	first, _ := rec.Number(rec.Fetch(origin, "line"))
-	last := first
-	if value, ok := origin["end_line"]; ok {
-		last, _ = rec.Number(value)
-	}
-	characters, ok := origin["characters"].([]any)
-	if !ok {
+func extentOf(origin sourcemap.Origin) (extent, bool) {
+	if len(origin.Characters) < 2 {
 		return extent{}, false
 	}
-	begin, _ := rec.Number(characters[0])
-	end, _ := rec.Number(characters[1])
-	return extent{first, begin, last, end}, true
+	first := float64(origin.Line)
+	last := first
+	if origin.EndLine != nil {
+		last = float64(*origin.EndLine)
+	}
+	return extent{first, float64(origin.Characters[0]), last, float64(origin.Characters[1])}, true
 }
 
 // inside is whether e lies within outer and is not the same range.
@@ -384,24 +492,24 @@ func (e extent) inside(outer extent) bool {
 // narrowest drops, among the math words a selection overlaps, those whose range holds the
 // range of another match: clicking on g(s) also overlaps the equation number, whose range is
 // the whole row, and the token the user chose is the better answer.
-func narrowest(matches []any, q query) []any {
+func narrowest(matches []syncWord, q query) []syncWord {
 	lines := [2]float64{float64(q.line), float64(max(q.line, q.endLine))}
 	ranges := make([]extent, len(matches))
-	math := make([]bool, len(matches))
+	mathWord := make([]bool, len(matches))
 	for index, word := range matches {
-		for _, origin := range rec.FetchList(rec.AsMap(word), "origins") {
-			if found, ok := extentOf(rec.AsMap(origin)); ok && rec.AsMap(origin)["precision"] == "math" &&
-				rec.Fetch(rec.AsMap(origin), "file") == q.file && found.line <= lines[1] && found.endLine >= lines[0] {
-				ranges[index], math[index] = found, true
+		for _, origin := range word.word.Origins {
+			if found, ok := extentOf(origin); ok && origin.Precision == "math" &&
+				origin.File == q.file && found.line <= lines[1] && found.endLine >= lines[0] {
+				ranges[index], mathWord[index] = found, true
 				break
 			}
 		}
 	}
-	kept := []any{}
+	kept := []syncWord{}
 	for index, word := range matches {
 		wider := false
 		for other := range matches {
-			wider = wider || (math[index] && math[other] && ranges[other].inside(ranges[index]))
+			wider = wider || (mathWord[index] && mathWord[other] && ranges[other].inside(ranges[index]))
 		}
 		if !wider {
 			kept = append(kept, word)

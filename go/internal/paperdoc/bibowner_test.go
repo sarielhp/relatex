@@ -2,18 +2,16 @@ package paperdoc
 
 import (
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A bibitem that opens with \line (content with no entry of its own) still belongs to its item.
 func TestOwnsEntryIgnoresContentWithoutEntry(t *testing.T) {
 	g := &citationGraph{
-		nodes: rec.Map{"b": rec.Map{"id": "b", "content": []any{
-			rec.Map{"bibliography_entry": nil}, rec.Map{"bibliography_entry": "e1"}}}},
-		entries: map[any]rec.Map{"e1": {"number": int64(1)}},
+		nodes: nodesFromMap(map[string]any{"b": map[string]any{"id": "b", "content": []any{
+			map[string]any{"bibliography_entry": nil}, map[string]any{"bibliography_entry": int64(1)}}}}),
+		entries: map[int64]*CitationEntry{1: {ID: 1, Number: "1"}},
 	}
-	if !g.ownsEntry("b", "e1", g.entries["e1"]) {
+	if !g.ownsEntry("b", 1, g.entries[1]) {
 		t.Fatal("block should own its entry")
 	}
 }

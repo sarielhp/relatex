@@ -3,7 +3,6 @@ package reading
 import (
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/textstyle"
 )
 
@@ -11,37 +10,36 @@ import (
 // run is set outside the underline box and joins the plain text; the spaces inside the run, and one
 // after a formula inside it, keep the decoration.
 func TestSpaceBeforeAnUnderlinedRunIsPlainText(t *testing.T) {
-	roman := rec.Map{"font_id": int64(1), "family": "lmr", "series": "m", "shape": "n", "generic": "serif"}
-	e := &Evidence{textStyles: textstyle.Catalog{1: roman}}
-	block := rec.Map{"content": []any{}}
+	roman := map[string]any{"font_id": int64(1), "family": "lmr", "series": "m", "shape": "n", "generic": "serif"}
+	e := &Evidence{textStyles: testCatalog(textstyle.Catalog{1: roman})}
+	block := &Block{}
 	add := func(text, space string, decorated bool) {
-		item := rec.Map{"text": text, "space": space, "style": int64(1)}
+		item := &FlowItem{Text: text, HasText: true, Space: space, HasSpace: true, Style: int64(1), HasStyle: true}
 		if decorated {
-			item["decoration"] = "underline"
+			item.Decoration, item.HasDecoration = "underline", true
 		}
-		e.appendText(block, item, spanPaint{}, nil)
+		requireReadingSuccess(t, e.appendText(block, item, spanPaint{}, nil))
 	}
 	add("Plain", "", false)
 	add("debunked", " ", true)
 	add("word", " ", true)
-	push(block, rec.Map{"type": "math", "formula": int64(1)})
+	push(block, &Span{Type: "math", Formula: int64(1)})
 	add("here", " ", true)
 	add("end", " ", false)
 	want := []struct {
 		text      string
 		decorated bool
 	}{{"Plain ", false}, {"debunked word", true}, {"", false}, {" here", true}, {" end", false}}
-	spans := rec.FetchList(block, "content")
-	if len(spans) != len(want) {
-		t.Fatalf("spans = %v", spans)
+	if len(block.Content) != len(want) {
+		t.Fatalf("spans = %v", block.Content)
 	}
 	for index, expected := range want {
-		span := rec.AsMap(spans[index])
-		if span["type"] == "math" {
+		span := block.Content[index]
+		if span.Type == "math" {
 			continue
 		}
-		if span["text"] != expected.text || (span["decoration"] == "underline") != expected.decorated {
-			t.Errorf("span %d = %v, want %q decorated %v", index, span, expected.text, expected.decorated)
+		if span.Text != expected.text || (span.Decoration == "underline") != expected.decorated {
+			t.Errorf("span %d = %+v, want %q decorated %v", index, span, expected.text, expected.decorated)
 		}
 	}
 }
@@ -49,27 +47,26 @@ func TestSpaceBeforeAnUnderlinedRunIsPlainText(t *testing.T) {
 // soul's "\ul{one} \st{two words} done": an underlined run and a struck-out run stay apart, the
 // space between them is plain text, and the space inside the struck-out run keeps its strike.
 func TestUnderlinedAndStruckRunsStayApart(t *testing.T) {
-	roman := rec.Map{"font_id": int64(1), "family": "lmr", "series": "m", "shape": "n", "generic": "serif"}
-	e := &Evidence{textStyles: textstyle.Catalog{1: roman}}
-	block := rec.Map{"content": []any{}}
-	for _, item := range []rec.Map{
-		{"text": "one", "space": "", "decoration": "underline"},
-		{"text": "two", "space": " ", "decoration": "strike"},
-		{"text": "words", "space": " ", "decoration": "strike"},
-		{"text": "done", "space": " "},
+	roman := map[string]any{"font_id": int64(1), "family": "lmr", "series": "m", "shape": "n", "generic": "serif"}
+	e := &Evidence{textStyles: testCatalog(textstyle.Catalog{1: roman})}
+	block := &Block{}
+	for _, item := range []*FlowItem{
+		{Text: "one", HasText: true, Space: "", HasSpace: true, Decoration: "underline", HasDecoration: true},
+		{Text: "two", HasText: true, Space: " ", HasSpace: true, Decoration: "strike", HasDecoration: true},
+		{Text: "words", HasText: true, Space: " ", HasSpace: true, Decoration: "strike", HasDecoration: true},
+		{Text: "done", HasText: true, Space: " ", HasSpace: true},
 	} {
-		item["style"] = int64(1)
-		e.appendText(block, item, spanPaint{}, nil)
+		item.Style, item.HasStyle = int64(1), true
+		requireReadingSuccess(t, e.appendText(block, item, spanPaint{}, nil))
 	}
-	want := [][2]any{{"one", "underline"}, {" ", nil}, {"two words", "strike"}, {" done", nil}}
-	spans := rec.FetchList(block, "content")
-	if len(spans) != len(want) {
-		t.Fatalf("spans = %v", spans)
+	want := [][2]string{{"one", "underline"}, {" ", ""}, {"two words", "strike"}, {" done", ""}}
+	if len(block.Content) != len(want) {
+		t.Fatalf("spans = %v", block.Content)
 	}
 	for index, expected := range want {
-		span := rec.AsMap(spans[index])
-		if span["text"] != expected[0] || span["decoration"] != expected[1] {
-			t.Errorf("span %d = %v, want %v", index, span, expected)
+		span := block.Content[index]
+		if span.Text != expected[0] || span.Decoration != expected[1] {
+			t.Errorf("span %d = %+v, want %v", index, span, expected)
 		}
 	}
 }
@@ -78,25 +75,26 @@ func TestUnderlinedAndStruckRunsStayApart(t *testing.T) {
 // link, its text the underlined word); inside a link ("\href{u}{a \underline{b}}") the space stays in
 // the link, undecorated.
 func TestSpaceBeforeAnUnderlinedLinkStaysOutsideTheLink(t *testing.T) {
-	roman := rec.Map{"font_id": int64(1), "family": "lmr", "series": "m", "shape": "n", "generic": "serif"}
+	roman := map[string]any{"font_id": int64(1), "family": "lmr", "series": "m", "shape": "n", "generic": "serif"}
 	for name, link := range map[string]any{"link starts at the underline": nil, "underline inside the link": int64(4)} {
-		e := &Evidence{textStyles: textstyle.Catalog{1: roman}}
-		block := rec.Map{"content": []any{}}
-		first := rec.Map{"text": "was", "space": "", "style": int64(1)}
+		e := &Evidence{textStyles: testCatalog(textstyle.Catalog{1: roman})}
+		block := &Block{}
+		first := &FlowItem{Text: "was", HasText: true, Space: "", HasSpace: true, Style: int64(1), HasStyle: true}
 		if link != nil {
-			first["external_link"] = link
+			first.ExternalLink, first.HasExternalLink, first.ExternalLinkRaw = link.(int64), true, link
 		}
-		e.appendText(block, first, spanPaint{}, nil)
-		e.appendText(block, rec.Map{"text": "debunked", "space": " ", "style": int64(1), "decoration": "underline",
-			"external_link": int64(4)}, spanPaint{}, nil)
-		spans := rec.FetchList(block, "content")
-		if len(spans) != 2 {
-			t.Fatalf("%s: spans = %v", name, spans)
+		requireReadingSuccess(t, e.appendText(block, first, spanPaint{}, nil))
+		requireReadingSuccess(t, e.appendText(block, &FlowItem{
+			Text: "debunked", HasText: true, Space: " ", HasSpace: true, Style: int64(1), HasStyle: true,
+			Decoration: "underline", HasDecoration: true, ExternalLink: 4, HasExternalLink: true, ExternalLinkRaw: int64(4),
+		}, spanPaint{}, nil))
+		if len(block.Content) != 2 {
+			t.Fatalf("%s: spans = %v", name, block.Content)
 		}
-		plain, linked := rec.AsMap(spans[0]), rec.AsMap(spans[1])
-		if plain["text"] != "was " || !rec.Equal(plain["external_link"], link) || linked["text"] != "debunked" ||
-			linked["external_link"] != int64(4) {
-			t.Errorf("%s: spans %v", name, spans)
+		plain, linked := block.Content[0], block.Content[1]
+		if plain.Text != "was " || !equalValues(plain.ExternalLink, link) || linked.Text != "debunked" ||
+			linked.ExternalLink != int64(4) {
+			t.Errorf("%s: spans %+v %+v", name, plain, linked)
 		}
 	}
 }

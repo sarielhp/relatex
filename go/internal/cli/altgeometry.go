@@ -10,13 +10,12 @@ import (
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/figscan"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // altGeometrySpec is relatex alt geometry: what one page of a figure PDF draws, from its embedded
 // source (decision 123), printed as text or JSON. KEY names a figure of the last conversion and
 // reads its own page and box, as alt draft sends it to the describer; --pdf reads a file's page.
-func altGeometrySpec() commandSpec {
+func altGeometrySpec(root string) commandSpec {
 	pdf, output, page, asJSON := "", "", int64(1), false
 	options := []clihelp.Option{
 		textFlag("--pdf <file>", "The figure PDF", &pdf),
@@ -28,17 +27,17 @@ func altGeometrySpec() commandSpec {
 		long:    "Prints what a figure page draws: groups, paths, marks and labels, coordinates 0-100 in the page box",
 		usage:   Name + " alt geometry KEY [DIRECTORY] [--output DIR] [--json]\n       " + Name + " alt geometry --pdf FILE [--page N] [--json]",
 		options: options, args: clihelp.MinimumNArgs(0),
-		run: func(rest []string) ojson.Object { return altGeometry(rest, pdf, output, int(page), asJSON) }}
+		run: func(rest []string) ojson.Object { return altGeometry(root, rest, pdf, output, int(page), asJSON) }}
 }
 
-func altGeometry(rest []string, pdf, output string, page int, asJSON bool) ojson.Object {
+func altGeometry(root string, rest []string, pdf, output string, page int, asJSON bool) ojson.Object {
 	var figure *figscan.Figure
 	switch {
 	case pdf != "" && len(rest) == 0:
 		figure = scanPDF(pdf, page)
 	case pdf == "" && len(rest) >= 1:
-		place := newAltPlace(rest[1:], output)
-		figure = scanKey(rest[0], place.document(), place.output)
+		place := newAltPlace(root, rest[1:], output)
+		figure = scanKey(root, rest[0], place.document(), place.output)
 	default:
 		fail("give a figure KEY, or --pdf FILE and no key")
 	}
@@ -55,28 +54,28 @@ func scanPDF(pdf string, page int) *figscan.Figure {
 	}
 	figure, err := figscan.Scan(data, page, nil)
 	if err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	return figure
 }
 
 // scanKey is the geometry of the last conversion's figure KEY, at its page and box.
-func scanKey(key string, document rec.Map, output string) *figscan.Figure {
+func scanKey(root, key string, document map[string]any, output string) *figscan.Figure {
 	temp := command.Scratch("alt-geometry-")
-	defer os.RemoveAll(temp)
-	for _, figure := range figdesc.Figures(document) {
+	defer func() { _ = os.RemoveAll(temp) }()
+	for _, figure := range figdesc.Figures(root, document) {
 		if figure.Key != key {
 			continue
 		}
 		scanned, err := alttext.ScanFigure(document, figure, temp)
 		if err != nil {
-			rec.Fail("figure %s: %v", key, err)
+			failRuntime("figure %s: %v", key, err)
 		}
 		if scanned == nil {
-			rec.Fail("figure %s is a raster image: it has no geometry", key)
+			failRuntime("figure %s is a raster image: it has no geometry", key)
 		}
 		return scanned
 	}
-	rec.Fail("no figure %s in the last conversion (%s)", key, output)
+	failRuntime("no figure %s in the last conversion (%s)", key, output)
 	return nil
 }

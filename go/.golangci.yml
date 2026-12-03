@@ -1,0 +1,42 @@
+# Curated zero-issue Go static analysis enforced by `tools/check_go --full`.
+# Production code only (`--tests=false`): complements `go vet`, `staticcheck`,
+# `go-audit --strict`, and `go-static-analysis --strict`.
+version: "2"
+
+run:
+  tests: false
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - dupword
+    - durationcheck
+    - errcheck
+    - errchkjson
+    - errorlint
+    - fatcontext
+    - forcetypeassert
+    - gocognit
+    - gocritic
+    - gocyclo
+    - ineffassign
+    - mirror
+    - modernize
+    - nestif
+    - nilnesserr
+    - perfsprint
+    - predeclared
+    - reassign
+    - recvcheck
+    - thelper
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+  settings:
+    gocognit:
+      min-complexity: 22

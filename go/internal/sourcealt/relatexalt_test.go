@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // macroEvidence: figure 1 has \relatexalt and \Description, figure 2 \Description only, figure 3 a
 // \relatexalt with details but no short description, figure 4 one whose alt is a placeholder.
 func macroEvidence() *Evidence {
-	return Read([]rec.Map{
+	return Read([]map[string]any{
 		{"code": "graphic_alternative", "use": int64(1), "figure": int64(1)},
 		{"code": "graphic_alternative", "use": int64(2), "figure": int64(1), "alt": "The key wins"},
 		{"code": "graphic_alternative", "use": int64(3), "figure": int64(2)},
@@ -76,12 +75,12 @@ func TestRelatexAltDescribesADrawnPicture(t *testing.T) {
 // TestApplyMarksTheMacrosProvenance: a \relatexalt description reaches the span with provenance
 // source_macro and its details, which the sidecar may replace (FromSource is false).
 func TestApplyMarksTheMacrosProvenance(t *testing.T) {
-	span := rec.Map{"type": "image"}
+	span := map[string]any{"type": "image"}
 	Apply(span, Description{Alt: "A", Long: "A short text.", Details: "Step 1.", Macro: true})
 	if span["alt_provenance"] != figdesc.SourceMacro || span[figdesc.DetailsField] != "Step 1." || figdesc.FromSource(span) {
 		t.Errorf("macro span: %v", span)
 	}
-	plain := rec.Map{"type": "image"}
+	plain := map[string]any{"type": "image"}
 	Apply(plain, Description{Alt: "A", Details: "Ignored without a long description."})
 	if _, has := plain[figdesc.DetailsField]; has {
 		t.Errorf("details without a long description: %v", plain)

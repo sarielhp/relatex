@@ -1,16 +1,17 @@
-# Figure descriptions
+# Figure descriptions (Reference)
+
+> **Just need to add alt text quickly?** See [Add Figure Descriptions (Alt Text)](../compliant/alt-text.md) (1-minute recipe). This page is the full technical reference covering LaTeX keys, `relatex/alt.toml`, vision-model drafting, sampled review, and privacy.
 
 A reader who cannot see your figures hears or reads, in their place, a short text you give each
-one: its *text alternative* (the `alt` text of the page). WCAG 2.1 AA, the bar US public
-universities must meet (criterion 1.1.1), asks for one on every figure that carries information.
+one: its *text alternative* (the `alt` text of the page). WCAG Level AA (criterion 1.1.1; check your institution's official guidance, such as [UIUC: Alternative Text for Images](https://digitalaccessibility.illinois.edu/getting-started/accessibility-fundamentals/alternative-text-images)) generally calls for a text alternative on every figure that carries information.
 reLaTeX cannot know what your figures are for, so it marks every figure without one
-(`alt="Image"` in the page) and reports it in the accessibility report.
+(with its caption label or “Undescribed image” in the page) and reports it in the accessibility report.
 
 There are two places for a description. If you already write them **in your LaTeX** (the
 `alt` key of `\includegraphics`, acmart's `\Description`, reLaTeX's `\relatexalt`), reLaTeX reads
 them and nothing else is needed. Otherwise this page shows how to give your figures descriptions without touching your
 LaTeX source: you keep them in one file beside the paper, `relatex/alt.toml`; reLaTeX can have a
-vision model **draft** them for you, and you **review** each draft before it counts as yours.
+vision model **draft** them for you, and you **review** drafts before accepting them as your own. The live review page also supports sampled acceptance.
 `relatex lint --accessibility` lists the figures that have neither, and with `--annotate DIR`
 writes a copy of your source in which each such `\includegraphics` carries `alt={TODO: …}`, or
 `alt={DRAFT: …}` holding an unreviewed draft from the file, to fill in
@@ -30,8 +31,8 @@ writes a copy of your source in which each such `\includegraphics` carries `alt=
 
 ## Descriptions in your LaTeX
 
-reLaTeX reads what the LaTeX tagging project and acmart already give authors, and it takes
-precedence over the descriptions file (reLaTeX's own `\relatexalt`, below, yields to it):
+reLaTeX reads graphic keys and description macros already in your LaTeX. Direct graphic keys
+come first. See the precedence below for `\Description`, `\relatexalt` and the sidecar.
 
 ```latex
 \includegraphics[width=.6\linewidth, alt={A circle of radius r centred at p}]{disk}
@@ -59,7 +60,7 @@ precedence over the descriptions file (reLaTeX's own `\relatexalt`, below, yield
   still needs an entry in `relatex/alt.toml`), wherever in the
   figure it stands. The short form is the alternative and the long one the *long description*;
   without a short form, a text up to 150 characters is the alternative alone, and a longer one
-  becomes the long description with its first sentence as the alternative. An `alt` key on a
+  becomes the long description. Its first sentence becomes the alternative, shortened if needed. An `alt` key on a
   graphic wins over its figure's `\Description`.
 - **`\relatexalt{alt}{short}[details]`** is reLaTeX's own: the alternative, the short description
   (about 40 words, `{}` for none) and optionally the details, the three texts of an entry in
@@ -105,9 +106,9 @@ description. Only the page and the EPUB show details; Markdown, Typst and the ta
 out (the PDF has room for one alternative and one description). Details extend the long description:
 an entry with `details` also has `long`.
 
-These descriptions are recorded with `provenance` `"source"`; `relatex alt draft` never drafts
-them and `relatex alt review` shows them as done. A `relatex/alt.toml` entry for such a figure is
-kept but not used.
+Graphic keys and `\Description` are recorded as `source`. `\relatexalt` is recorded as
+`source_macro`. `relatex alt draft` skips figures already described in the source, and
+`relatex alt review` shows them as done. An author or reviewed sidecar entry can override `source_macro`.
 
 ## The short version
 
@@ -118,7 +119,7 @@ relatex alt draft --allow-upload # draft a description per figure (asks your app
 relatex alt review               # writes alt-review.html here: open it in a browser
 $EDITOR relatex/alt.toml         # correct what the drafts got wrong
 relatex alt accept --all         # the drafts you have read become your text
-relatex                          # convert again: the page and the EPUB carry the descriptions
+relatex                          # convert again: the outputs carry the descriptions
 ```
 
 You can also skip the model entirely and write the file yourself; see the next section.
@@ -142,7 +143,9 @@ and the three cells around the shaded vertex v meet there."""
 ```
 
 **The figure's name** (`disk`, `voronoi-3`) is the name of its file in the export's `figs/`
-directory without the extension: `html/figs/disk.svg` is `[figs.disk]`. reLaTeX names figures
+directory, usually without the extension. `html/figs/disk.svg` is `[figs.disk]`. When two distinct displayed figures
+share a stem, the keys keep their extensions, for example `[figs."plot.svg"]` and
+`[figs."plot.png"]`. A displayed SVG and its companion source PDF use one entry. For example, a paper can include `9318fig1.eps`, which reLaTeX converts to `9318fig1-eps-converted-to.pdf`. When the displayed file is `html/figs/9318fig1-eps.svg`, its key is `[figs.9318fig1-eps]`, also when `9318fig1-eps.pdf` is beside it. reLaTeX names figures
 after the file you included (`\includegraphics{figures/disk}` gives `disk`), and numbers
 figures it drew itself (`fig-1`, `fig-2`, …). A name with a dot in it is written in quotes:
 `[figs."plot.v2"]`. `relatex alt review` lists every name, so you never have to guess.
@@ -155,24 +158,23 @@ figures it drew itself (`fig-1`, `fig-2`, …). A name with a dot in it is writt
 | `long` | the long (short) description, about 40 words: a disclosure after the figure on the page, read after the alternative (`aria-describedby`, `aria-details`) |
 | `details` | optional, only when a reader needs more (about 150 words): "More about this figure" inside that disclosure, on the page and in the EPUB only; needs `long` |
 | `decorative` | `true` for decoration: an empty alternative screen readers skip (no `alt` needed) |
-| `provenance` | who wrote the text: `"author"` (you; the default when the key is absent), `"model"` (a draft nobody has reviewed), `"reviewed"` (a draft a person accepted) |
+| `provenance` | who wrote the text: `"author"` (you; the default when the key is absent), `"model"` (a draft nobody has reviewed), `"reviewed"` (a draft a person accepted), `"sampled"` (AI-reviewed and closed after an author sample) |
 | `sha256` | the figure the text was written for; reLaTeX fills it in for drafts. When the figure changes, reLaTeX tells you the text may be out of date |
 | `model`, `prompt`, `drafted`, `rested_on`, `reviewed` | where a draft came from, what it rested on (`ipe`, `trace`, `bitmap`, `ocr` or `image`: the figure's Ipe source, a trace of its PDF, a PDF that is one bitmap, the text OCR (tesseract) read in a PNG or JPEG figure, or the picture only) and when it was accepted (written by reLaTeX) |
 
-Write entries by hand whenever you like: without `provenance` they are yours. reLaTeX never
-replaces an entry that is yours or reviewed, and edits the file line by line, so your comments
-(`# …`) and the order of entries stay as you left them.
+Write entries by hand whenever you like: without `provenance` they are yours. Drafting keeps existing author, reviewed and sampled entries. It edits the file line by line, so
+comments (`# …`) and entry order stay as you left them.
 
 A mistake in the file (an unknown key, an unclosed string) is reported with its line number, and
 the conversion goes on without the file's descriptions (`alt.invalid`).
 
-The file is read only when you convert a directory; a ZIP input has no descriptions file. reLaTeX
-leaves it out of its snapshot of your paper, so editing it does not rebuild the PDF: the next
-conversion reuses the cached build and only writes the outputs again.
+A ZIP can include `relatex/alt.toml` beside the selected main file. Editing commands take a paper
+directory. For directory inputs, the sidecar is left out of the snapshot. Changing it alone lets
+the next conversion reuse the cached TeX build and write the outputs again.
 
 ## Setting up a drafting command
 
-reLaTeX has no model and no network code of its own. It runs a **command you choose** once per
+reLaTeX delegates figure drafting to an external command. It runs a **command you choose** once per
 figure: a script that calls a vision model (Claude, a self-hosted model, anything) and prints the
 description. You set it in your *global* configuration, `~/.config/relatex/config.jsonc`:
 
@@ -181,7 +183,7 @@ description. You set it in your *global* configuration, `~/.config/relatex/confi
   "alt_text": {
     "command": ["~/bin/describe-figure"],   // the program, then any arguments
     "uploads": true,                        // it sends figures to another machine
-    "model": "claude-haiku-5-5",            // the name the drafts record
+    "model": "my-vision-model",             // the name the drafts record
     "timeout_seconds": 120                  // per figure
   }
 }
@@ -197,42 +199,40 @@ settings from reLaTeX's configuration instead of its own:
 
 ```jsonc
   "alt_text": {
-    "command": ["~/prog/26/relatex/tools/describe_figure"],
+    "command": ["describe-figure"],
     "uploads": true,
-    "endpoint": "http://tqed:4000/v1/chat/completions",     // http:// or https://
-    "models": ["qwen3.8-27b", "qwen3.8-flash", "muse-glimmer-30b"], // tried in order
-    "key_file": "~/.config/auth/litellm_api_key"           // the API key alone, chmod 600
+    "endpoint": "https://example.org/v1/chat/completions",
+    "models": ["vision-model", "backup-model"],
+    "key_file": "~/.config/describe-figure/api-key"
   }
 ```
 
 reLaTeX hands them to the command as `RELATEX_DESCRIBER_ENDPOINT`, `RELATEX_DESCRIBER_MODELS`
 (comma-separated) and `RELATEX_DESCRIBER_KEY_FILE` (the path, `~` expanded); a setting left out
 sets no variable. `model`, the name drafts record, defaults to the first of `models`; a command that
-writes the model that answered to `RELATEX_DESCRIBER_MODEL_FILE` (as `tools/describe_figure` does,
-also after falling back to a later model) has that name recorded instead.
+writes the answering model to `RELATEX_DESCRIBER_MODEL_FILE` has that name recorded, including
+when it used a fallback.
 
-`tools/describe_figure` asks the first model up to three times: the first time as configured, then with
-a larger token budget and low reasoning effort, since an empty answer is one whose reasoning used the
-whole budget (it says so in its log), and an answer cut at the budget counts as none; only then the next
-model.
+The command controls retries and fallback. For example, an adapter can retry an empty or cut-off
+answer with a larger token budget and lower reasoning effort before trying the next model.
 
 The key lives in its own file, not in the configuration, so the configuration can be copied,
 shared or committed with your dotfiles without giving the key away. `relatex alt draft` refuses
-to run when the key file is missing or may be read by your group or by others (its mode must be
-`600` or stricter: `chmod 600 ~/.config/auth/litellm_api_key`). reLaTeX only checks the file's
-existence and mode; it never opens it, and the key never passes through reLaTeX. The command
-reads the file itself when it calls the service (`tools/describe_figure` does, and refuses a
-readable-by-others file too), and never prints the key.
+to run when the key file is missing or its permissions are too broad. On Unix, use owner-only access,
+for example `chmod 600 ~/.config/describe-figure/api-key`. On Windows, reLaTeX checks the file's
+access control list. reLaTeX passes the path. The command reads the key itself and should avoid
+printing it.
 
 ### What the command receives
 
 For each figure, reLaTeX runs the command with:
 
 - **the figure as its last argument**: a PNG or JPEG as you included it; a PDF figure rendered to
-  PNG at 200 dpi, its own page and box (with `pdftocairo`; the PDF itself if that fails); an SVG as it is;
+  PNG at up to 200 dpi and up to 2,000 pixels on the long side. `pdftocairo` uses its page and
+  supported crop box. If rendering fails the command gets the PDF. An SVG is passed as it is.
 - **the prompt on its standard input**: instructions for a good description (below), the
-  figure's caption, the text around each of its first three references (`Figure~\ref{…}`, about 800
-  characters each, the reference marked `→Figure 1←`), or the paragraph before an uncaptioned figure,
+  figure's caption, up to three citing blocks (`Figure~\ref{…}`, with windows capped at 1,200
+  characters and the reference marked `→Figure 1←`), or the paragraph before an uncaptioned figure,
   which picture of its figure this is, when that is known (the subcaption printed with it and its place
   among the figure's pictures; for a view of an Ipe file, the view, its layers and labels),
   the document's language, and for a vector PDF figure its geometry ("Geometry of the figure": groups,
@@ -249,22 +249,23 @@ For each figure, reLaTeX runs the command with:
   | `RELATEX_FIGURE_NAME` | the figure's name in `relatex/alt.toml` |
   | `RELATEX_CAPTION` | the caption, with formulas as `$TeX$` |
   | `RELATEX_CONTEXT` | the text around the references, joined with empty lines |
-| `RELATEX_FIGURE_GEOMETRY` | a file with the figure's geometry (text form), empty for a raster figure |
+  | `RELATEX_FIGURE_GEOMETRY` | a file with the figure's geometry (text form), empty for a raster figure |
   | `RELATEX_LANGUAGE` | the document's language tag (`en`, `de`, …) |
-  | `RELATEX_PROMPT_VERSION` | `relatex-alt-10` |
+  | `RELATEX_PROMPT_VERSION` | `relatex-alt-13` |
   | `RELATEX_DESCRIBER_MODEL_FILE` | a file (not yet there) where the command may write the name of the model that answered, on one line; the draft records it as `model` |
 
-The command runs in an empty temporary directory, with your environment (so it sees your API
-key variables). What it prints on standard output is the draft (white space collapsed): its first
-paragraph the alternative, the paragraphs after an empty line the long description (`long`), and a
-paragraph that starts with `Details:`, with any after it, the details (`details`). If it
-exits with an error, prints nothing, or takes longer than `timeout_seconds`, that figure is
-reported as failed, its last line of standard error with it, and the others go on.
+The command runs in a temporary directory with your environment, including any API key variables.
+The first paragraph on standard output is the alternative. reLaTeX collapses white space.
+The remaining paragraphs before `Details:` together form `long`.
+The paragraph starting `Details:` and all later paragraphs form `details`. If those follow the
+alternative directly, they become `long`. If the command fails, prints nothing or times out,
+reLaTeX reports the figure and the last line of standard error. It continues with other figures.
 
 ### A sample: Claude through curl
 
 This script sends the figure and the prompt to the Claude API and prints the answer. It needs
-`curl`, `jq` and `base64`, and an API key in `ANTHROPIC_API_KEY`. Save it as
+`curl`, `jq` and `base64`. Set `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` to an image-capable
+model your account supports, and `ANTHROPIC_API_VERSION` to the API version you use. Save it as
 `~/bin/describe-figure` and make it executable (`chmod +x`).
 
 ```sh
@@ -282,8 +283,8 @@ trap 'rm -rf "$work"' EXIT
 cat > "$work/prompt.txt"
 base64 < "$figure" | tr -d '\n' > "$work/image.b64"
 jq -n --rawfile prompt "$work/prompt.txt" --rawfile image "$work/image.b64" \
-      --arg type "$RELATEX_FIGURE_TYPE" '{
-  model: "claude-haiku-5-5",
+      --arg type "$RELATEX_FIGURE_TYPE" --arg model "$ANTHROPIC_MODEL" '{
+  model: $model,
   max_tokens: 1024,
   output_config: {effort: "low"},
   messages: [{role: "user", content: [
@@ -293,24 +294,23 @@ jq -n --rawfile prompt "$work/prompt.txt" --rawfile image "$work/image.b64" \
 }' > "$work/request.json"
 curl -sS --fail-with-body https://api.anthropic.com/v1/messages \
   -H "x-api-key: $ANTHROPIC_API_KEY" \
-  -H "anthropic-version: 2026-10-21" \
+  -H "anthropic-version: $ANTHROPIC_API_VERSION" \
   -H "content-type: application/json" \
   --data-binary @"$work/request.json" > "$work/response.json" ||
   { cat "$work/response.json" >&2; exit 1; }
 if [ "$(jq -r .stop_reason "$work/response.json")" = refusal ]; then
   echo "describe-figure: the model declined this figure" >&2; exit 1
 fi
-jq -r '[.content[] | select(.type == "text") | .text] | join(" ")' "$work/response.json"
+jq -r '[.content[] | select(.type == "text") | .text] | join("\n\n")' "$work/response.json"
 ```
 
 Notes on the sample:
 
-- `claude-haiku-5-5` is Anthropic's small, inexpensive model, which reads images; at the time of
-  writing a figure costs a small fraction of a cent. For hard figures, `claude-sonnet-5-5` or
-  `claude-opus-5-5` write better descriptions at a higher price. Set the same name in
-  `alt_text.model` so your drafts record it.
-- `effort: "low"` asks for a quick answer; a description needs little reasoning.
-- The answer may hold several content blocks; the script prints only the text ones.
+- Choose an image-capable model based on the figures and your service's pricing. Set
+  `alt_text.model` to the same name so the drafts record it.
+- `effort: "low"` requests less reasoning. Adjust or remove `output_config` if the selected model
+  expects different options.
+- The answer may hold several content blocks; the script prints only the text ones and keeps paragraph breaks.
 - The figure is sent to Anthropic: keep `"uploads": true` (see [Privacy](#privacy)).
 
 ### A local model
@@ -354,23 +354,22 @@ relatex alt draft [DIRECTORY] [--output DIR] [--limit N] [--redraft] [--allow-up
 ```
 
 `relatex alt draft` reads the figures of the **last conversion** (from the product's `document.json.gz` in the project cache,
-or the `--output` directory you converted into), so convert first, and again after you change a
+or the full product directory supplied with `--output DIR`), so convert first, and again after you change a
 figure. For each figure, in reading order:
 
-- an entry that is yours or reviewed is **kept**, never replaced (if the figure has changed since,
-  it is also listed as **stale**);
-- a draft made for exactly these bytes is **cached**: nothing is sent again. The identity is
-  the SHA-256 of the file you included, so scaling or clipping it differently in LaTeX keeps its
-  description;
-- a figure whose bytes another entry already describes (you renamed the file) is **reused**:
+- an author, reviewed or sampled entry is **kept**. If the recorded figure identity changed,
+  the entry is also listed as **stale**.
+- a draft for the same figure identity is **cached**. The identity uses the source file's SHA-256.
+  For applicable PDF views it also includes the selected page and box.
+- an entry with the same identity under another name is **reused**:
   that text is copied, as a draft for you to review again, without sending the figure;
 - otherwise the figure is sent and the answer is saved as a draft (`provenance = "model"`).
 
 The file is saved after every figure, so stopping the command (Ctrl-C) keeps what it drafted.
 `--limit N` sends at most N figures in one run (the rest are listed as waiting); `--redraft`
-sends figures whose draft is current again, for instance after you changed the command or the
-model (it still never touches your or a reviewed entry). It prints each figure as it goes and a
-report:
+attempts to replace current drafts, for example after you change the command or model. A failed
+attempt keeps the existing draft. Source, author, reviewed and sampled entries are skipped.
+It prints each figure as it goes, then a report:
 
 ```json
 { "status": "success", "drafted": ["disk", "voronoi-3"], "cached": [], "kept": ["fig-1"],
@@ -383,7 +382,9 @@ report:
 relatex alt review [DIRECTORY] [--output DIR]
 ```
 
-writes `alt-review.html` in the output directory (the directory you run in, unless the `output` setting says otherwise). Open it in any browser; it works offline. It
+writes `alt-review.html` in the configured output directory, which defaults to the current
+directory. The command's `--output DIR` selects the full product to read. Open the page in a
+browser. It works offline and
 shows, for every figure:
 
 - the picture, its caption and the paragraphs that cite it;
@@ -444,8 +445,8 @@ text is now yours and reLaTeX never replaces it. Editing a draft's text does not
 the entry stays a draft until you run `accept`. Deleting an entry (or just its `alt`) makes the
 figure undescribed again, and the next `relatex alt draft` drafts it afresh.
 
-The review page is a tool's output, not part of your export: it is not in the EPUB, and the next
-conversion replaces it. Run `relatex alt review` again whenever you want a fresh list.
+`relatex alt review` writes a separate review file. Run that command again after a conversion
+when you want a fresh list.
 
 **Why a saved file and a command?** A page opened from disk cannot write into your paper
 directory without a server or a browser extension. Saving a file and importing it works in every
@@ -481,23 +482,30 @@ need from this figure to follow the argument?* Then say that, briefly.
 Models are good at describing what they see and bad at knowing what matters, and they misread
 small labels and subscripts: check every symbol in a draft against the figure.
 
-The prompt reLaTeX sends (version `relatex-alt-10`) asks the model for exactly these points: an
-alternative of one sentence of at most 150 characters naming what the picture is and its main content;
-after an empty line a short description of at most 40 words in complete sentences that adds to the
-alternative, opening with something in the picture (no "Shows…", "Illustrates…", "This figure…", purpose
-clause or imperative), concrete (a plot's axes with their ranges and the trend, with values only where the picture prints them; a
-diagram's parts, their counts and connections, a connection only where a line or arrow is drawn; an axis
-logarithmic only by its tick labels), in the figure's own symbols (T*, not "T star"); only when a
-reader following the text needs more, a paragraph starting "Details:" of at most 150 words with what the
-picture contains, never the caption retold; only what is visible and what the caption or text states (a purpose only in their words, no conclusion, every name from a printed label, the caption or the text, "unlabeled" otherwise, parts called parallel, aligned or in sequence only when the drawn lines make them so; prompt version alt-10); for one
-panel of several, to describe only this one and to name it only when the input says which it is; to
-trust the geometry over the picture for counts and labels but to check OCR text against the picture, to name labels by their printed text (the
-geometry gives it beside the Ipe source), to keep the geometry's coordinates, radii and styles out of the
-prose, and to state an orientation only when certain. An answer over 200 characters
-of alternative, 60 words of long description or 200 words of details is asked for once more with a note to shorten it
-appended to the prompt; one still over is kept whole and reported as `alt.too_long`. To
-read it, point `alt_text.command` for a moment at a script that copies its standard input to a
-file and prints nothing (every figure then fails, and no draft is written).
+The prompt (`relatex-alt-13`) asks for a one-sentence alternative of up to 150 characters naming
+the picture and its main content. After a blank line, it asks for a short description of up to
+40 words in complete sentences. That text adds to the alternative and opens with something in the
+picture. The prompt rules out openings such as “Shows…”, “Illustrates…”, “This figure…”, purpose
+clauses and imperatives. If the reader needs more, a `Details:` paragraph can add up to 150 words.
+
+For plots, the prompt asks for quantities, the first and last tick labels, and the trend. Give a
+value only where the picture prints it or a curve clearly meets a labelled tick. Tick labels
+establish whether an axis is logarithmic. They need not be the limits of the data. For diagrams,
+count the parts and describe joins only where a line or arrow is drawn. Say parts are parallel,
+aligned or in sequence only where the drawn lines show this. State orientation only when certain.
+
+Use the figure's printed labels and symbols, such as `T*`, and describe only the panel shown.
+Name its panel only when the input identifies it. Use the caption and surrounding text for names
+or purpose the picture does not supply. Leave unsupported conclusions out and call unnamed parts
+“unlabeled” where needed. Describe the picture without retelling its caption. Use the geometry for
+counts and printed labels, including labels from Ipe. Check OCR against the picture. Leave raw
+coordinates, radii, widths and opacities out. Recheck counts, arrow directions, labels and the
+matches between series and legend entries before answering.
+
+If the answer exceeds 200 characters of alternative, 60 words of long description or 200 words of
+details, reLaTeX asks once more with a note to shorten it. It keeps an over-limit draft whole and
+reports `alt.too_long`. To read the prompt, point `alt_text.command` at a script that copies its
+standard input to a file and prints nothing. The command then produces no draft.
 
 ## What the export and the report show
 
@@ -505,17 +513,18 @@ On the next conversion every described figure carries its text:
 
 | Output | Where |
 |---|---|
-| Page and EPUB | `<img alt="…">`; a long description as `<details>` after the figure's paragraph, named by `aria-details` and its text by `aria-describedby` (EPUB metadata `longDescription`), with the details as a nested `<details>`, "More about this figure"; decoration as `alt="" role="presentation"` |
+| Page and EPUB | `<img alt="…">` for image files and `aria-label` on informative inline SVG. A long description as `<details>` after the figure's paragraph, named by `aria-details` and its text by `aria-describedby` (EPUB metadata `longDescription`), with the details as a nested `<details>`, "More about this figure"; decoration as `alt="" role="presentation"` on an image |
 | Markdown | `![…](figs/disk.svg)` (`![](…)` for decoration); a long description as a paragraph after it |
 | Typst | `#image("…", alt: "…")`; a long description as a block after the figure |
 | Tagged PDF | the Figure's `/Alt`; a long description as its associated file (`text/plain`, "Long description") |
-| JSON / bundle | the image span's `alt`, `long_description`, `description_details` or `decorative`, and `alt_provenance` (`source`, `source_macro` for `\relatexalt`, `author`, `model` or `reviewed`) |
+| JSON / bundle | the image span's `alt`, `long_description`, `description_details` or `decorative`, and `alt_provenance` (`source`, `source_macro` for `\relatexalt`, `author`, `model`, `reviewed` or `sampled`) |
 
-The order is: the source (`alt`, `actualtext`, `artifact`, `\Description`), then your or a
-reviewed entry of the file, then `\relatexalt`, then a draft.
+The collector uses direct graphic keys first, then `\relatexalt`, then an enclosing
+`\Description` for an included graphic. A description from a direct key or `\Description`
+takes precedence over the file. An author or reviewed entry can override `\relatexalt`.
+Sampled entries and open drafts leave `\relatexalt` in place.
 
-**Unreviewed drafts are used but stay marked.** A draft gives the figure a text, so the reader is
-not left with "Image"; but it is counted apart. The conversion warns:
+**Unreviewed drafts are used but stay marked.** A draft gives the figure text and counts separately. The conversion warns:
 
 ```text
 paper: warning[alt.unreviewed]: 3 figure descriptions are model drafts nobody has reviewed (disk, …)
@@ -529,10 +538,10 @@ them, separate from figures with no text at all:
 | `image_alternatives` | 1.1.1 | every image has a text alternative (drafts count) |
 | `image_drafts_reviewed` | 1.1.1 | no alternative is an unreviewed model draft |
 
-reLaTeX will claim conformance only when every check passes, so no claim ever rests on a text
-nobody read.
+Open model drafts block the claim. Drafts closed by sampled acceptance are marked `sampled` in
+the report. AI reviewed those drafts and the author checked a sample.
 
-**When a figure changes** after its description was written (its bytes no longer match `sha256`),
+**When a figure changes** after its description was written (its identity no longer matches `sha256`),
 the conversion warns `alt.stale`. Your own or a reviewed text is still used (check it, then
 update or delete its `sha256`); a draft is left out until you draft again. An entry whose figure
 is gone is reported as `alt.unmatched` (informational) and kept.
@@ -541,8 +550,9 @@ is gone is reported as `alt.unmatched` (informational) and kept.
 
 - **Nothing leaves your machine by default.** There is no drafting command until you configure
   one, and an uploading command needs your approval per paper.
-- **What is sent:** the figure (as an image), its caption, the paragraphs that cite it, and the
-  document's language, for figures that have no current draft. Nothing else of the paper.
+- **What the command receives.** The figure, its caption, nearby citing text and the document's
+  language. It can also receive panel information, vector geometry and OCR text. Drafting can
+  resend a figure when you request `--redraft`.
 - **Where it goes** is decided by your command alone. With the sample above, to Anthropic under
   your API account's terms; with a self-hosted model, nowhere outside your network.
 - **No keys in reLaTeX.** reLaTeX never sees, stores or logs an API key; your command reads it
@@ -550,8 +560,8 @@ is gone is reported as `alt.unmatched` (informational) and kept.
 - **Unpublished work.** Before approving, consider whether the figures are yours to send:
   co-authors' material, data under a use agreement, a submission under double-blind review.
   When in doubt, use a local model or write the descriptions yourself.
-- **The file itself** holds only your descriptions, the figures' SHA-256 (which reveals nothing
-  about their content), and your approval. It is safe to commit with the paper.
+- **The file itself** can contain unpublished descriptions, figure identities, drafting and review
+  metadata, and your upload approval. Check its contents before sharing it.
 
 ## Reference
 
@@ -570,7 +580,7 @@ is gone is reported as `alt.unmatched` (informational) and kept.
 | `alt_text.model` | the first of `models`, else the program's name | the name drafts record in `model` |
 | `alt_text.endpoint` | `null` | the service's address, passed as `RELATEX_DESCRIBER_ENDPOINT` |
 | `alt_text.models` | `null` | model names in order, passed as `RELATEX_DESCRIBER_MODELS` |
-| `alt_text.key_file` | `null` | the file holding the API key (mode 600; reLaTeX never reads it), passed as `RELATEX_DESCRIBER_KEY_FILE` |
+| `alt_text.key_file` | `null` | the file holding the API key (owner-only access on Unix, restricted ACL on Windows), passed as `RELATEX_DESCRIBER_KEY_FILE` |
 | `alt_text.timeout_seconds` | `120` | per figure, 1 to 3600 |
 
 | Diagnostic | Level | Meaning |

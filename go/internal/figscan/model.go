@@ -9,7 +9,7 @@ package figscan
 import "math"
 
 // Version names the scanner's output; caches key on it.
-const Version = "figscan-2"
+const Version = "figscan-6"
 
 // Sources of a figure's geometry.
 const (
@@ -80,7 +80,11 @@ type Figure struct {
 	// geometry has been given (decision 123, amendment 3); "" when it is printed as drawn.
 	Turned string `json:"turned,omitempty"`
 
-	box Box
+	box     Box
+	palette styles       // the Ipe sheet's named colours
+	frames  [][4]float64 // panel frames before the size rule, for refitting a turned run
+	// rasterPage is the traced page's raster extent in PDF points, before cropping for OCR.
+	rasterPage Box
 }
 
 // Part is one subpath of a path: a polygon, polyline, ellipse, arc, spline or curve.
@@ -96,6 +100,8 @@ type Part struct {
 	Through *Point `json:"through,omitempty"`
 	// Original is the point count before simplification (0: the points are all of them).
 	Original int `json:"original_points,omitempty"`
+	// geometry keeps bounds and outline points before rounding and simplification, for OCR and grouping.
+	geometry *partGeometry
 }
 
 // Style is how a path, mark or text is painted.
@@ -134,8 +140,24 @@ type Node struct {
 	// Box is an image's or a group's extent [x0, y0, x1, y1].
 	Box *[4]float64 `json:"box,omitempty"`
 	// Count is the number of alike members a collapsed run stands for; Members their positions.
-	Count   int     `json:"count,omitempty"`
+	Count int `json:"count,omitempty"`
+	// Positions counts the members' distinct places when copies drawn over each other make it
+	// fewer than Count (0 when equal).
+	Positions int `json:"positions,omitempty"`
+	// Copies is how many times every member is drawn over itself when that number is the same for all
+	// (a drawing quirk: Count then counts places); Legend counts members that are legend swatches,
+	// left out of Count.
+	Copies  int     `json:"copies,omitempty"`
+	Legend  int     `json:"legend,omitempty"`
 	Members []Point `json:"members,omitempty"`
+	// ColourCount is how many colours a run's members come in when more than one (a colour-mapped
+	// scatter); Colours names the most frequent, most frequent first.
+	ColourCount int      `json:"colour_count,omitempty"`
+	Colours     []string `json:"colours,omitempty"`
+	// ColourRange is the run's darkest and lightest colour when they can be read.
+	ColourRange []string `json:"colour_range,omitempty"`
+	// Fits says, per panel, where a run's markers lie (fit.go).
+	Fits []Fit `json:"fits,omitempty"`
 	// Repeats counts the identical copies drawn over each other (0 or 1: drawn once).
 	Repeats  int     `json:"repeats,omitempty"`
 	Children []*Node `json:"children,omitempty"`
@@ -152,6 +174,11 @@ type Node struct {
 	score     float64
 	contrast  float64
 	fillShade float64
+	// painted keeps the members' paints until clipping and legend removal are complete.
+	painted []runMember
+	// marks and weights are a run's every distinct member centre and its copies, for the fit.
+	marks   []Point
+	weights []int
 }
 
 // Label is a text node with the primitives nearest its position.

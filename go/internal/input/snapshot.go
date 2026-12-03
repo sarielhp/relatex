@@ -4,38 +4,72 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/fspath"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Capture is SourceSnapshot.capture: a ZIP checked into directory/input, or a paper directory
 // zipped into directory/directory-source.zip first; then the main file selected.
 func Capture(input, directory, main string, exclude, ignore []string) *Archive {
+	return CaptureWithProducts(input, directory, main, exclude, ignore, nil)
+}
+
+// DirectoryProducts returns names relative to a directory snapshot that match the
+// publication record for its main file. The hashes are those checked by directoryZIP.
+type DirectoryProducts func(directory, main string, digests map[string]string) []string
+
+// CaptureWithProducts excludes verified products before writing the build's source ZIP.
+func CaptureWithProducts(input, directory, main string, exclude, ignore []string, products DirectoryProducts) *Archive {
 	resolved, err := fspath.Real(input)
 	check(err)
 	resolved, err = filepath.Abs(resolved)
 	check(err)
 	path := resolved
 	var skipped []any
+	selected := main
 	if info, statErr := os.Stat(resolved); statErr == nil && info.IsDir() {
-		path, skipped = directoryZIP(resolved, directory, exclude)
+		path, skipped = directoryZIP(resolved, directory, exclude, func(names []string, digests map[string]string) []string {
+			if products == nil {
+				return nil
+			}
+			if selected == "" {
+				selected, _, _ = sourceDirectory(resolved).selectMain(names, "", ignore)
+			}
+			return products(resolved, selected, digests)
+		})
 	}
 	archive := NewArchive(path, filepath.Join(directory, "input"))
 	if len(skipped) > 0 {
 		archive.Manifest["skipped"] = skipped
 	}
-	archive.SelectMain(main, ignore)
+	if archived := archive.SelectMain(main, ignore); selected != "" && archived != selected {
+		fail("Main file changed during snapshot")
+	}
 	return archive
 }
 
 func within(path, root string) bool { return fspath.Within(root, path) }
 
+// WriteAtomicNamed stages each published product as .relatex-pub-<product>.<nonce>.tmp.
+var publicationTemp = regexp.MustCompile(`^\.relatex-pub-.+\.(?:pdf|synctex\.gz|bbl)\.(0|[1-9][0-9]{0,9})\.tmp$`)
+
+// os.CreateTemp formats a uint32 nonce in decimal without padding.
+func publicationStagingFile(name string) bool {
+	match := publicationTemp.FindStringSubmatch(name)
+	if match == nil {
+		return false
+	}
+	_, err := strconv.ParseUint(match[1], 10, 32)
+	return err == nil
+}
+
 // directoryZIP is SourceSnapshot.directory_zip: the directory's files, outside the excluded
 // paths, zipped as rubyzip zips them, and checked against the files after zipping.
-func directoryZIP(input, output string, exclude []string) (string, []any) {
+func directoryZIP(input, output string, exclude []string, products func([]string, map[string]string) []string) (string, []any) {
 	excluded := []string{}
 	for _, path := range exclude {
 		absolute, err := filepath.Abs(path)
@@ -45,33 +79,37 @@ func directoryZIP(input, output string, exclude []string) (string, []any) {
 		}
 	}
 	if within(output, input) && !slices.ContainsFunc(excluded, func(path string) bool { return within(output, path) }) {
-		rec.Fail("Snapshot output inside source must be explicitly excluded")
+		fail("Snapshot output inside source must be explicitly excluded")
 	}
 	files, skipped := sourceFiles(input, excluded)
-	total := int64(0)
 	expected := map[string]string{}
 	names := []string{}
 	for _, file := range files {
-		info, err := os.Stat(file)
-		check(err)
-		total += info.Size()
 		name := fspath.Name(input, file)
 		names = append(names, name)
 		expected[name] = fileDigest(file)
 	}
-	if total > Limits["expanded_bytes"] {
-		rec.Fail("Source expanded byte limit exceeded")
-	}
 	slices.Sort(names)
+	omit := products(names, expected)
+	sourceNames := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return slices.Contains(omit, name) })
+	var total int64
+	for _, name := range sourceNames {
+		info, err := os.Stat(filepath.Join(input, name))
+		check(err)
+		total += info.Size()
+	}
+	if total > Limits["expanded_bytes"] {
+		fail("Source expanded byte limit exceeded")
+	}
 	path := filepath.Join(output, "directory-source.zip")
-	writeZip(path, names, func(name string) []byte {
+	writeZip(path, sourceNames, func(name string) []byte {
 		data, err := os.ReadFile(filepath.Join(input, name))
 		check(err)
 		return data
 	})
 	for _, name := range names {
 		if fileDigest(filepath.Join(input, name)) != expected[name] {
-			rec.Fail("Input changed during snapshot: %s", name)
+			fail("Input changed during snapshot: %s", name)
 		}
 	}
 	verifyZIP(path, expected)
@@ -92,6 +130,9 @@ func sourceFiles(input string, excluded []string) (files []string, skipped []any
 		if path == input {
 			return nil
 		}
+		if entry.Type().IsRegular() && publicationStagingFile(entry.Name()) {
+			return nil
+		}
 		if slices.ContainsFunc(excluded, func(excludedPath string) bool { return within(path, excludedPath) }) {
 			if entry.IsDir() {
 				return filepath.SkipDir
@@ -107,7 +148,7 @@ func sourceFiles(input string, excluded []string) (files []string, skipped []any
 		}
 		entries++
 		if entries > Limits["entries"] {
-			rec.Fail("Source entry limit exceeded")
+			fail("Source entry limit exceeded")
 		}
 		if !entry.IsDir() {
 			files = append(files, path)
@@ -119,7 +160,7 @@ func sourceFiles(input string, excluded []string) (files []string, skipped []any
 }
 
 // skippedEntry is the record of a skipped entry: its relative path, diagnostic code and reason.
-func skippedEntry(input, path string, entry fs.DirEntry, reason string) rec.Map {
+func skippedEntry(input, path string, entry fs.DirEntry, reason string) map[string]any {
 	code := "input.special_skipped"
 	switch {
 	case unportableName(entry.Name()):
@@ -127,7 +168,7 @@ func skippedEntry(input, path string, entry fs.DirEntry, reason string) rec.Map 
 	case entry.Type()&fs.ModeSymlink != 0:
 		code = "input.symlink_skipped"
 	}
-	return rec.Map{"path": fspath.Name(input, path), "code": code, "reason": reason}
+	return map[string]any{"path": fspath.Name(input, path), "code": code, "reason": reason}
 }
 
 // classify says whether a walked entry is kept, and why not when it is skipped. Links are
@@ -165,7 +206,7 @@ func verifyZIP(path string, expected map[string]string) {
 		archive := &Archive{}
 		archive.copyEntry(data, entry, &content)
 		if digest([]byte(content.String())) != expected[entry.name] {
-			rec.Fail("Directory ZIP differs from source snapshot")
+			fail("Directory ZIP differs from source snapshot")
 		}
 	}
 }

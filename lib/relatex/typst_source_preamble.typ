@@ -3,27 +3,38 @@
 // the importer, so they are the function relatex-setup, which wraps the paper.
 
 // A theorem-like environment: a numbered block with a bold head, like amsthm's.
-// A restated theorem (thm-restate) shows its number again without counting.
-#let ltd-theorem(kind, supplement, numbering: "1", body-style: emph, head-style: strong) = (body, title: none, number: auto, restated: false) => figure(
+// A restated theorem (thm-restate) shows its number again without counting; one with a label (referable) is
+// numbered by that number so a reference reads it, and counts nothing.
+#let ltd-theorem(kind, supplement, numbering: "1", body-style: emph, head-style: strong) = (body, title: none, number: auto, restated: false, referable: false, lead: none) => figure(
   kind: kind, supplement: supplement, outlined: false,
-  numbering: if restated or number == none { none } else if number == auto { numbering } else { _ => number },
+  numbering: if (restated and not referable) or number == none { none } else if number == auto { numbering } else { _ => number },
   block(width: 100%, align(left, {
     head-style({
+      // A head that prints its number first (amsthm's \swapnumbers) opens with it, as printed.
+      if lead != none { lead; [ ] }
       supplement
-      if number != none [ #context counter(figure.where(kind: kind)).display(if number == auto { numbering } else { _ => number })]
+      if lead == none and number != none [ #context counter(figure.where(kind: kind)).display(if number == auto { numbering } else { _ => number })]
     })
     if title != none [ (#title)]
     head-style[.]
     [ ]
     body-style(body)
+    // A restatement a reference points to counts as a figure, then gives the count back.
+    if restated and referable { counter(figure.where(kind: kind)).update(n => n - 1) }
   })),
 )
-#let proof(body, title: [Proof]) = block(width: 100%, {
-  emph(title)
-  [. ]
+// A proof a heading interrupted is set in parts: the first has the head and no end mark, a later one no head, the
+// last one the end mark.
+#let proof(body, title: [Proof], head: true, qed: true) = block(width: 100%, {
+  if head {
+    emph(title)
+    [. ]
+  }
   body
-  h(1fr)
-  sym.square.stroked
+  if qed {
+    h(1fr)
+    sym.square.stroked
+  }
 })
 
 #let abstract(body, title: [Abstract]) = block(width: 100%, inset: (x: 2em), {
@@ -50,8 +61,9 @@
   show ref: it => if it.element != none and it.element.func() == footnote {
     link(it.element.location(), context numbering(it.element.numbering, ..counter(footnote).at(it.element.location())))
   } else { it }
-  // Theorem kinds are ltd-thm-<counter>: environments sharing a LaTeX counter share a kind.
-  show figure: it => if type(it.kind) == str and it.kind.starts-with("ltd-thm") { it.body } else { it }
+  // Theorem kinds are ltd-thm-<counter>: environments sharing a LaTeX counter share a kind. A theorem breaks
+  // across pages as LaTeX's does: a figure does not, and a body longer than a page was clipped (papers6/1383).
+  show figure: it => if type(it.kind) == str and it.kind.starts-with("ltd-thm") { set block(breakable: true); it.body } else { it }
   show figure.where(kind: "ltd-bibitem"): it => it.body
   body
 }

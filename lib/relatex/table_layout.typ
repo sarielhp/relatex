@@ -10,7 +10,22 @@
   } else {
     (start.at(0), height * rule.end)
   }
-  place(top + left, line(start: start, end: end, stroke: rule.thickness + black))
+  let style = rule.at("style", default: "solid")
+  if style == "double" {
+    // Two lines of the rule's own thickness with the gap between them: the segment is as wide as both.
+    let thick = rule.line
+    let across = if rule.axis == "horizontal" { (0pt, (rule.thickness - thick) / 2) } else { ((rule.thickness - thick) / 2, 0pt) }
+    let first = (start.at(0) - across.at(0), start.at(1) - across.at(1))
+    let last = (end.at(0) - across.at(0), end.at(1) - across.at(1))
+    place(top + left, line(start: first, end: last, stroke: thick + black))
+    place(top + left, line(start: (first.at(0) + 2 * across.at(0), first.at(1) + 2 * across.at(1)),
+      end: (last.at(0) + 2 * across.at(0), last.at(1) + 2 * across.at(1)), stroke: thick + black))
+  } else if style in ("dashed", "dotted") and rule.at("dash", default: none) != none {
+    place(top + left, line(start: start, end: end,
+      stroke: (paint: black, thickness: rule.thickness, dash: (rule.dash, rule.at("gap", default: rule.dash)))))
+  } else {
+    place(top + left, line(start: start, end: end, stroke: rule.thickness + black))
+  }
 }
 #let l2d-table-cell(cell, width, height, first-label, last-label) = context {
   let chosen = cell

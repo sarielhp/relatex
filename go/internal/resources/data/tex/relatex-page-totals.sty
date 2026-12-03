@@ -31,13 +31,28 @@
           \endgroup
           \addtocounter{page}{1}%
         }
+% Without hyperref, totpages writes a plain label with no anchor.
+\def\ltd@pages@plain{%
+          \addtocounter{page}{-1}%
+          \immediate\write\@mainaux{%
+            \string\newlabel{TotPages}{{\theTotPages}{\thepage}}%
+          }%
+          \addtocounter{page}{1}%
+        }
+\def\ltd@pages@cached{\@ifundefined{r@TotPages}{0}{\expandafter\expandafter\expandafter\@firstoftwo\csname r@TotPages\endcsname}}
 \AddToHook{begindocument/end}{%
  \@ifpackageloaded{totpages}{%
+  \ifx\TotPages@putlabel\ltd@pages@plain
+   \directlua{if ltd.page_totals.supported() then token.set_macro('ltd@pages@known','yes','global') end}%
+   \@ifundefined{ltd@pages@known}{\directlua{ltd.page_totals.unsupported('totpages-2.00')}}{%
+    \AddToHook{cmd/TotPages@putlabel/after}{%
+     \directlua{ltd.page_totals.observe(\number\value{TotPages},\ltd@pages@cached,'','totpages-2.00')}}}%
+  \else
   \ifx\TotPages@putlabel\ltd@pages@expected
    \directlua{if ltd.page_totals.supported() then token.set_macro('ltd@pages@known','yes','global') end}%
    \@ifundefined{ltd@pages@known}{\directlua{ltd.page_totals.unsupported()}}{%
     \AddToHook{cmd/TotPages@putlabel/after}{%
      \directlua{ltd.page_totals.observe(\number\value{TotPages},\getrefnumber{TotPages},
        '\luaescapestring{\getrefbykeydefault{TotPages}{anchor}{}}')}}}%
-  \else\directlua{ltd.page_totals.unsupported()}\fi}{}}
+  \else\directlua{ltd.page_totals.unsupported()}\fi\fi}{}}
 \endinput

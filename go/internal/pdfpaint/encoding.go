@@ -5,14 +5,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/fontbinding"
-	"github.com/sarielhp/relatex/internal/paintmodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // objects is qpdf's JSON object inventory, in the order qpdf writes it. Values are decoded
@@ -39,7 +35,7 @@ func (o *inventoryObjects) Get(key string) (any, bool) {
 	}
 	value, err := canonjson.Decode(bytes.NewReader(raw))
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	o.decoded[key] = value
 	return value, true
@@ -50,36 +46,42 @@ func (o *inventoryObjects) mentions(key string, text []byte) bool {
 	return bytes.Contains(o.raw[key], text)
 }
 
+// fontInventoryMeta holds the digests of a captured qpdf object inventory.
+type fontInventoryMeta struct {
+	pdfSHA256       string
+	helperSHA256    string
+	inventorySHA256 string
+}
+
 // fontInventory is PDFFontEncoding#capture_inventory: the ordinary PDF's objects, decoded
 // by qpdf, with the identities of the PDF, the helper and the inventory.
-func fontInventory(pdf, directory string) (rec.Map, objects) {
+func fontInventory(pdf, directory string) (fontInventoryMeta, objects) {
 	if _, err := os.Lstat(directory); err == nil {
-		rec.Fail("Font encoding output exists")
+		fail("Font encoding output exists")
 	}
 	mkdir(directory)
 	tool := command.Resolve("qpdf")
 	if tool == "" {
-		rec.Fail("PDF font encoding helper unavailable")
+		fail("PDF font encoding helper unavailable")
 	}
 	source, helper := command.FileDigest(pdf), command.FileDigest(tool)
 	path := filepath.Join(directory, "ordinary.json")
-	stage := command.Run([]string{tool, "--json", "--json-stream-data=inline", "--decode-level=all", "--json-key=qpdf", pdf, path},
-		directory, filepath.Join(directory, "qpdf.log"), 60*time.Second, nil)
-	fontbinding.WriteJSON(filepath.Join(directory, "stage.json"), stage)
-	exit, _ := stage["exit"].(int64)
-	if stage["exit"] == nil || (exit != 0 && exit != 3) || stage["timeout"] == true {
-		rec.Fail("PDF font encoding extraction failed")
+	stage := runCommandAndReceipt(
+		[]string{tool, "--json", "--json-stream-data=inline", "--decode-level=all", "--json-key=qpdf", pdf, path},
+		directory, filepath.Join(directory, "qpdf.log"), filepath.Join(directory, "stage.json"), 60*time.Second)
+	if !stage.hasExit || (stage.exit != 0 && stage.exit != 3) || stage.timeout {
+		fail("PDF font encoding extraction failed")
 	}
 	inventory := readObjects(path)
 	if source != command.FileDigest(pdf) || helper != command.FileDigest(tool) {
-		rec.Fail("PDF font encoding source or helper changed")
+		fail("PDF font encoding source or helper changed")
 	}
-	return rec.Map{"pdf_sha256": source, "helper_sha256": helper, "inventory_sha256": command.FileDigest(path)}, inventory
+	return fontInventoryMeta{pdfSHA256: source, helperSHA256: helper, inventorySHA256: command.FileDigest(path)}, inventory
 }
 
 func mkdir(directory string) {
 	if err := os.MkdirAll(directory, 0o755); err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 }
 
@@ -88,10 +90,10 @@ func mkdir(directory string) {
 func readObjects(path string) objects {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if !json.Valid(data) {
-		rec.Fail("Invalid qpdf JSON")
+		fail("Invalid qpdf JSON")
 	}
 	scan := &jsonScanner{data: data}
 	var last *inventoryObjects
@@ -107,10 +109,10 @@ func readObjects(path string) objects {
 		})
 	})
 	if !found {
-		rec.Fail("key not found: \"qpdf\"")
+		fail("key not found: \"qpdf\"")
 	}
 	if last == nil {
-		rec.Fail("Invalid qpdf object inventory")
+		fail("Invalid qpdf object inventory")
 	}
 	return last
 }
@@ -162,7 +164,7 @@ func (s *jsonScanner) members(visit func(key string, start, end int)) {
 		s.skipString()
 		var key string
 		if err := json.Unmarshal(s.data[keyStart:s.at], &key); err != nil {
-			rec.Fail("%v", err)
+			fail("%v", err)
 		}
 		s.skipSpace()
 		s.at++ // :
@@ -239,36 +241,4 @@ func (s *jsonScanner) skipValue() {
 // continues reports whether a scalar may go on after this byte (a number or literal).
 func continues(previous byte) bool {
 	return previous != '"' && previous != '}' && previous != ']'
-}
-
-// fontRow is a Type1 font object of the inventory: its value and its base font name.
-func fontRow(reference string, row any) (rec.Map, string, bool) {
-	entry, ok := row.(rec.Map)
-	if !paintmodel.ObjectRef.MatchString(reference) || !ok {
-		return nil, "", false
-	}
-	font, ok := entry["value"].(rec.Map)
-	if !ok || font["/Subtype"] != "/Type1" {
-		return nil, "", false
-	}
-	base, ok := font["/BaseFont"].(string)
-	return font, base, ok
-}
-
-func fetchObject(inventory objects, reference string) rec.Map {
-	value, ok := inventory.Get(reference)
-	if !ok {
-		panic(rec.Failure{Message: "key not found: " + strconv.Quote(reference), Lookup: true})
-	}
-	return rec.AsMap(value)
-}
-
-// cmapStream is the font's ToUnicode stream data (base64).
-func cmapStream(inventory objects, font rec.Map) string {
-	cmap, ok := font["/ToUnicode"]
-	if !ok {
-		// A font without a ToUnicode map cannot bind its painted slots to text.
-		rec.Fail("PDF font has no ToUnicode map")
-	}
-	return rec.FetchString(rec.FetchMap(fetchObject(inventory, "obj:"+rec.AsString(cmap)), "stream"), "data")
 }

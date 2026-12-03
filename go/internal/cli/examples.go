@@ -86,7 +86,8 @@ func commandExamples() map[string][]clihelp.Example {
 			example("config --init", "Write the global configuration file from the template"),
 			example("config paper/ --init-project", "Write paper/'s own configuration file, every setting commented out"),
 		},
-		"alt": {example("alt review paper/", "Write the page of every figure with its description")},
+		"alt":    {example("alt review paper/", "Write the page of every figure with its description")},
+		"review": {example("review paper/", "Serve the page answering the AI review of paper/'s drafts and colour captions")},
 		"alt draft": {
 			example("alt draft paper/", "Draft descriptions for the figures that have none (needs alt_text.command)"),
 			example("alt draft paper/ --allow-upload --limit 5", "Approve sending the figures and draft at most five"),

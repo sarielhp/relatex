@@ -9,12 +9,13 @@ package links
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/rubyuri"
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/stream"
 )
 
@@ -22,15 +23,15 @@ var email = regexp.MustCompile(`\A[A-Za-z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[A-
 var unsafeCharacters = regexp.MustCompile(`[\x00-\x20\x7f]`)
 
 // Catalog is PaperExternalLinks.catalog: link id to its definition.
-func Catalog(records []rec.Map) map[int64]rec.Map {
-	rows := []rec.Map{}
+func Catalog(records []map[string]any) map[int64]map[string]any {
+	rows := []map[string]any{}
 	for _, row := range records {
-		if row["kind"] == "diagnostic" && row["code"] == "external_link" {
+		if row["kind"] == "external_link" && row["type"] == "definition" {
 			rows = append(rows, row)
 		}
 	}
 	if len(rows) > 0 && !stream.Enabled(records[0], "external-links-0.1") {
-		rec.Fail("External links require their declared extension")
+		stagefail.Fail("External links require their declared extension")
 	}
 	return Definitions(rows)
 }
@@ -38,8 +39,8 @@ func Catalog(records []rec.Map) map[int64]rec.Map {
 // Definitions is PaperExternalLinks.definitions. A URL copied with spaces keeps them,
 // percent-encoded; spaces around it are dropped, as browsers do. A target no reader can
 // follow (no scheme: "github.com/x") is kept, marked unsupported with the reason.
-func Definitions(rows []rec.Map) map[int64]rec.Map {
-	result := map[int64]rec.Map{}
+func Definitions(rows []map[string]any) map[int64]map[string]any {
+	result := map[int64]map[string]any{}
 	for _, row := range rows {
 		link, isInt := row["link"].(int64)
 		_, seen := result[link]
@@ -48,15 +49,21 @@ func Definitions(rows []rec.Map) map[int64]rec.Map {
 			keys = append(keys, key)
 		}
 		slices.Sort(keys)
-		if !slices.Equal(keys, []string{"code", "href", "kind", "link", "seq", "source"}) || row["source"] != "hyperref-execution" ||
+		if !slices.Equal(keys, []string{"href", "kind", "link", "seq", "source", "type"}) || row["source"] != "hyperref-execution" ||
 			!isInt || link <= 0 || seen {
-			rec.Fail("Malformed or duplicate external-link execution")
+			stagefail.Fail("Malformed or duplicate external-link execution")
 		}
-		copied := rec.Map{}
-		for key, value := range row {
-			copied[key] = value
+		copied := map[string]any{}
+		maps.Copy(copied, row)
+		rawHref, hasHref := row["href"]
+		if !hasHref {
+			stagefail.LookupFail("href")
 		}
-		href := strings.NewReplacer("[", "%5B", "]", "%5D").Replace(EncodedHref(TargetHref(rec.Strip(rec.FetchString(row, "href")))))
+		hrefText, isStr := rawHref.(string)
+		if !isStr {
+			stagefail.Fail("expected a string, got %T", rawHref)
+		}
+		href := strings.NewReplacer("[", "%5B", "]", "%5D").Replace(EncodedHref(TargetHref(strings.Trim(hrefText, " \t\n\v\f\r\x00"))))
 		copied["href"] = href
 		reason, err := SafeHref(href)
 		if err != nil {
@@ -95,12 +102,10 @@ func SafeHref(href string) (string, error) {
 		return "Unsafe external link characters", nil
 	}
 	uri, err := rubyuri.Parse(href)
-	var invalid rubyuri.InvalidURIError
-	if errors.As(err, &invalid) {
+	if invalid, ok := errors.AsType[rubyuri.InvalidURIError](err); ok {
 		return "Malformed external link: " + invalid.Message, nil
 	}
-	var component rubyuri.InvalidComponentError
-	if errors.As(err, &component) {
+	if component, ok := errors.AsType[rubyuri.InvalidComponentError](err); ok {
 		return "Malformed external link: " + component.Message, nil
 	}
 	if err != nil {

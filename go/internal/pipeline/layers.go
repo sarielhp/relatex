@@ -12,7 +12,6 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // layers is LayerRun: each layer keeps its inputs, products and failure separately for replay.
@@ -28,10 +27,10 @@ type layers struct {
 func newLayers(directory, root string, cache *StageCache, resume string, forced []string) *layers {
 	absolute, err := filepath.Abs(directory)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	if _, statErr := os.Lstat(absolute); statErr == nil {
-		rec.Fail("Layer run already exists")
+		fail("Layer run already exists")
 	}
 	mkdirAll(absolute)
 	return &layers{directory: absolute, root: root, stages: []ojson.Object{}, cache: cache, resume: resume, forced: forced}
@@ -65,12 +64,12 @@ type stageRun struct {
 
 // stage is LayerRun#stage: the layer's receipt, its block run in the layer's workspace (or
 // its products restored from the stage cache), the outputs inventoried.
-func (l *layers) stage(name string, inputs ojson.Object, configuration any, useCache bool, block func(string) any) any {
+func (l *layers) stage(name string, inputs ojson.Object, configuration any, useCache bool, block func(string) any) {
 	if !slices.Contains(order, name) || l.receipt(name) != nil {
-		rec.Fail("Unknown or repeated pipeline layer")
+		fail("Unknown or repeated pipeline layer")
 	}
-	if len(l.stages) > 0 && slices.Index(order, l.stages[len(l.stages)-1].Get("layer").(string)) >= slices.Index(order, name) {
-		rec.Fail("Pipeline layer order differs")
+	if len(l.stages) > 0 && slices.Index(order, asString(l.stages[len(l.stages)-1].Get("layer"))) >= slices.Index(order, name) {
+		fail("Pipeline layer order differs")
 	}
 	run := &stageRun{layers: l, name: name, root: l.path(name), started: time.Now()}
 	command.Trace("stage " + name + " begins")
@@ -83,7 +82,7 @@ func (l *layers) stage(name string, inputs ojson.Object, configuration any, useC
 	run.hashes = ojson.Object{}
 	digests := ojson.Object{}
 	for _, pair := range inputs {
-		path := absolutePath(pair.Value().(string))
+		path := absolutePath(asString(pair.Value()))
 		sha := command.FileDigest(path)
 		run.hashes = append(run.hashes, ojson.Pair{pair.Key(), ojson.Object{{"path", path}, {"sha256", sha}}})
 		digests = append(digests, ojson.Pair{pair.Key(), sha})
@@ -100,7 +99,7 @@ func (l *layers) stage(name string, inputs ojson.Object, configuration any, useC
 		if l.resume != "" {
 			previous = filepath.Join(l.resume, filepath.Base(run.root))
 		}
-		restored := l.cache.stage(run.receipt.Get("identity").(string), run.root, name, slices.Contains(l.forced, name), previous,
+		restored := l.cache.stage(asString(run.receipt.Get("identity")), run.root, name, slices.Contains(l.forced, name), previous,
 			func(destination string) any { return run.operate(destination, block) })
 		result = restored.result
 		run.receipt = run.receipt.Set("cache", restored.cache).Set("cache_metadata", restored.metadata)
@@ -110,7 +109,6 @@ func (l *layers) stage(name string, inputs ojson.Object, configuration any, useC
 	}
 	run.verifyInputs()
 	run.receipt = run.receipt.Set("status", "complete").Set("outputs", sortedObject(outputInventory(run.root))).Set("result", result)
-	return result
 }
 
 // operate runs the block in the layer's own workspace; its inputs and the implementation
@@ -121,17 +119,17 @@ func (r *stageRun) operate(destination string, block func(string) any) any {
 	defer func() { command.Workspace = previous }()
 	result := block(destination)
 	r.verifyInputs()
-	if !rec.Equal(ojson.Plain(implementation(r.layers.root, r.name)), ojson.Plain(r.identity)) {
-		rec.Fail("Stage implementation changed during execution")
+	if !equalValues(ojson.Plain(implementation(r.layers.root, r.name)), ojson.Plain(r.identity)) {
+		fail("Stage implementation changed during execution")
 	}
 	return result
 }
 
 func (r *stageRun) verifyInputs() {
 	for _, pair := range r.hashes {
-		item := pair.Value().(ojson.Object)
-		if command.FileDigest(item.Get("path").(string)) != item.Get("sha256") {
-			rec.Fail("Layer input changed during execution")
+		item := asObject(pair.Value())
+		if command.FileDigest(asString(item.Get("path"))) != item.Get("sha256") {
+			fail("Layer input changed during execution")
 		}
 	}
 }
@@ -160,8 +158,8 @@ func (r *stageRun) finish() {
 }
 
 // outputInventory is LayerRun#inventory: the layer's files but its receipt, with digests.
-func outputInventory(root string) rec.Map {
-	result := rec.Map{}
+func outputInventory(root string) map[string]any {
+	result := map[string]any{}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -173,7 +171,7 @@ func outputInventory(root string) rec.Map {
 			return nil
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {
-			rec.Fail("Layer output symlink is unsupported")
+			fail("Layer output symlink is unsupported")
 		}
 		if entry.Type().IsRegular() && path != filepath.Join(root, "stage.json") {
 			result[fspath.Name(root, path)] = command.FileDigest(path)
@@ -181,7 +179,7 @@ func outputInventory(root string) rec.Map {
 		return nil
 	})
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return result
 }
@@ -191,11 +189,11 @@ func newWorkspace(root string) string {
 	absolute := absolutePath(root)
 	mkdirAll(absolute)
 	if symlink(absolute) {
-		rec.Fail("Workspace root is a symlink")
+		fail("Workspace root is a symlink")
 	}
 	resolved, err := fspath.Real(absolute)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return resolved
 }
@@ -203,18 +201,7 @@ func newWorkspace(root string) string {
 func absolutePath(path string) string {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	return absolute
-}
-
-// failureMessage is a failure's message as Ruby's e.message prints it.
-func failureMessage(recovered any) string {
-	if failure, ok := recovered.(rec.Failure); ok {
-		return failure.Message
-	}
-	if err, ok := recovered.(error); ok {
-		return err.Error()
-	}
-	return fmt.Sprint(recovered)
 }

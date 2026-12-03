@@ -11,56 +11,124 @@ import (
 	"sync"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/schema"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
+
+// RichSource is the source of the collector's native rich table records (RichTableEvidence::SOURCE).
+const RichSource = "native-array-cells"
 
 // LineIndentKey is the table origin field of a row break's span (the reading puts the break
 // before a box's row in a cell, the grid reads it): the next row's leading width in sp.
 const LineIndentKey = "line_indent_sp"
 
-// Root is the repository root, where the table contracts (schemas/*.json) are read; the
-// stage binary sets it before projecting tables.
-var Root string
+// ParagraphStartKey is the table origin field of the first span of a paragraph that starts inside a cell's text (the
+// collector's paragraph boundary slot fact, read at the flow item): the cell's paragraph breaks.
+const ParagraphStartKey = "paragraph_start"
+
+// CaptionStartKey is the table origin field of that span when the paragraph is a numbered caption TeX set (its caption_context
+// entity): the cell's paragraph block is that caption (papers3/0776).
+const CaptionStartKey = "caption_start"
+
+// BlocksKey is the grid cell field that holds a cell's blocks until the document names them (paperdoc turns each into a
+// node and the cell's `children` lists their ids).
+const BlocksKey = "blocks"
+
+// Block kinds of a cell: the paragraph, the nested table (one grid span), the list and its items.
+const (
+	BlockParagraph = "paragraph"
+	BlockTable     = "table"
+	BlockList      = "list"
+	BlockItem      = "item"
+)
 
 var (
 	contractsMutex sync.Mutex
-	contracts      = map[string]rec.Map{}
+	contracts      = map[string]map[string]any{}
 )
 
-// Contract is a schema of schemas/, read once per root.
-func Contract(name string) rec.Map {
+// loadContract reads a schema from schemas/, cached once per root path.
+func loadContract(root, name string) map[string]any {
 	contractsMutex.Lock()
 	defer contractsMutex.Unlock()
-	path := filepath.Join(Root, "schemas", name)
-	if schema, ok := contracts[path]; ok {
-		return schema
+	path := filepath.Join(root, "schemas", name)
+	if loaded, ok := contracts[path]; ok {
+		return loaded
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		panic(fmt.Sprintf("tables: read contract: %v", err)) // Ruby reads it at load time.
+		panic(schema.ContractError{Err: fmt.Errorf("tables: read contract: %w", err)})
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	value, err := canonjson.Decode(file)
 	if err != nil {
-		panic(fmt.Sprintf("tables: parse contract: %v", err))
+		panic(schema.ContractError{Err: fmt.Errorf("tables: parse contract: %w", err)})
 	}
-	contracts[path] = rec.AsMap(value)
-	return contracts[path]
+	mapped, ok := value.(map[string]any)
+	if !ok {
+		panic(schema.ContractError{Err: fmt.Errorf("tables: contract %s is not a JSON object", name)})
+	}
+	contracts[path] = mapped
+	return mapped
 }
 
-// indexError is Ruby's IndexError (Array#fetch outside the array): unlike KeyError, the
-// table evidence does not rescue it, so it is not a rec.Failure.
-type indexError struct{ message string }
+func fetchKey(m map[string]any, key string) any {
+	val, ok := m[key]
+	if !ok {
+		stagefail.LookupFail(key)
+	}
+	return val
+}
 
-func (e indexError) Error() string { return e.message }
+func asMap(v any) map[string]any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		stagefail.Fail("expected an object, got %T", v)
+	}
+	return m
+}
+
+func asList(v any) []any {
+	list, ok := v.([]any)
+	if !ok {
+		stagefail.Fail("expected an array, got %T", v)
+	}
+	return list
+}
+
+func listOf(v any) []any {
+	if v == nil {
+		return []any{}
+	}
+	if m, ok := v.(map[string]any); ok && len(m) == 0 {
+		return []any{}
+	}
+	return asList(v)
+}
+
+func fetchOr(m map[string]any, key string, fallback any) any {
+	if val, ok := m[key]; ok {
+		return val
+	}
+	return fallback
+}
+
+// rubyInspect is String#inspect for the identifiers in lookup messages.
+func rubyInspect(text string) string {
+	encoded, err := canonjson.Marshal(text)
+	if err != nil {
+		return text
+	}
+	return string(encoded)
+}
 
 // key is a Ruby Hash key for JSON values: values that are eql? share it (1 and 1.0 do not).
 func key(values ...any) string {
-	bytes, err := canonjson.Marshal(values)
+	encoded, err := canonjson.Marshal(values)
 	if err != nil {
-		rec.Fail("%v", err)
+		failModel("%v", err)
 	}
-	return string(bytes)
+	return string(encoded)
 }
 
 // Inspect is Ruby's #inspect for the scalar keys of a KeyError message.
@@ -71,18 +139,44 @@ func Inspect(value any) string {
 	case nil:
 		return "nil"
 	}
-	bytes, err := canonjson.Marshal(value)
+	encoded, err := canonjson.Marshal(value)
 	if err != nil {
 		return fmt.Sprint(value)
 	}
-	return string(bytes)
+	return string(encoded)
 }
 
-// number is a numeric value as a float64; anything else is Ruby's TypeError.
+// asNumber extracts a numeric JSON value as float64.
+func asNumber(value any) (float64, bool) {
+	switch typed := value.(type) {
+	case int64:
+		return float64(typed), true
+	case canonjson.Float:
+		return float64(typed), true
+	case float64:
+		return typed, true
+	case int:
+		return float64(typed), true
+	}
+	return 0, false
+}
+
+// positiveInt reports whether value is a positive JSON integer.
+func positiveInt(value any) bool {
+	if integer, ok := value.(int64); ok {
+		return integer > 0
+	}
+	if big, ok := value.(canonjson.Integer); ok {
+		return len(big) > 0 && big[0] != '-' && big != "0"
+	}
+	return false
+}
+
+// number is a numeric value as a float64; anything else is a type failure.
 func number(value any) float64 {
-	result, ok := rec.Number(value)
+	result, ok := asNumber(value)
 	if !ok {
-		rec.Fail("%s can't be coerced into Integer", Inspect(value))
+		failModel("%s can't be coerced into Integer", Inspect(value))
 	}
 	return result
 }
@@ -152,64 +246,6 @@ func Sum(values []any) any {
 	return total + compensation
 }
 
-func fetchInt(m rec.Map, name string) int64 { return rec.AsInt(rec.Fetch(m, name)) }
-
-// FetchList fetches a list to iterate. lualibs writes an empty Lua table as {}: Ruby iterates
-// that empty Hash as it does an empty Array, so it reads as an empty list here.
-func FetchList(m rec.Map, name string) []any {
-	value := rec.Fetch(m, name)
-	if object, ok := value.(rec.Map); ok && len(object) == 0 {
-		return []any{}
-	}
-	return rec.AsList(value)
-}
-
-func fetchMap(m rec.Map, name string) rec.Map { return rec.AsMap(rec.Fetch(m, name)) }
-
-// fetchDefault is Hash#fetch(name, default).
-func fetchDefault(m rec.Map, name string, fallback any) any {
-	if value, ok := m[name]; ok {
-		return value
-	}
-	return fallback
-}
-
-func maps(values []any) []rec.Map {
-	result := make([]rec.Map, len(values))
-	for index, value := range values {
-		result[index] = rec.AsMap(value)
-	}
-	return result
-}
-
-func values(m rec.Map, names ...string) []any {
-	result := make([]any, len(names))
-	for index, name := range names {
-		result[index] = m[name]
-	}
-	return result
-}
-
-// copyMap is Hash#dup: a shallow copy.
-func copyMap(m rec.Map) rec.Map {
-	result := make(rec.Map, len(m))
-	for name, value := range m {
-		result[name] = value
-	}
-	return result
-}
-
-// except is Hash#except.
-func except(m rec.Map, names ...string) rec.Map {
-	result := rec.Map{}
-	for name, value := range m {
-		if !slices.Contains(names, name) {
-			result[name] = value
-		}
-	}
-	return result
-}
-
 func compareNumbers(a, b any) int {
 	x, y := number(a), number(b)
 	switch {
@@ -221,30 +257,9 @@ func compareNumbers(a, b any) int {
 	return 0
 }
 
-// contains is Array#include? (==).
-func contains(list []any, value any) bool {
-	return slices.ContainsFunc(list, func(item any) bool { return rec.Equal(item, value) })
-}
-
-// dig is Hash#dig on one key: nil for a missing key or a nil receiver.
-func dig(value any, name string) any {
-	if value == nil {
-		return nil
-	}
-	m, ok := value.(rec.Map)
-	if !ok {
-		rec.Fail("%T does not have #dig method", value)
-	}
-	return m[name]
-}
-
-// fetchValues is values_at after fetch: every key must be present.
-func fetchValues(m rec.Map, names ...string) []any {
-	result := make([]any, len(names))
-	for index, name := range names {
-		result[index] = rec.Fetch(m, name)
-	}
-	return result
+// valuesEqual is Ruby's == on JSON values: numbers compare by value (1 == 1.0), slices and maps element-by-element.
+func valuesEqual(left, right any) bool {
+	return canonjson.Equal(left, right)
 }
 
 // SortValues is Array#sort on JSON values (numbers, strings or lists of them).
@@ -256,19 +271,30 @@ func SortValues(list []any) []any {
 
 // containsEql is include? with eql? (Array#uniq's equality): 1 and 1.0 differ.
 func containsEql(list []any, value any) bool {
+	target := key(value)
 	for _, item := range list {
-		if key(item) == key(value) {
+		if key(item) == target {
 			return true
 		}
 	}
 	return false
 }
 
-// CompareValues is Ruby's <=>; values it cannot order are Ruby's ArgumentError, which the
-// table evidence does not rescue.
+// uniqueValues is Array#uniq (eql?).
+func uniqueValues(list []any) []any {
+	result := []any{}
+	for _, value := range list {
+		if !containsEql(result, value) {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+// CompareValues is Ruby's <=>; values it cannot order panic as ArgumentError.
 func CompareValues(a, b any) int {
-	if x, ok := rec.Number(a); ok {
-		if y, isNumber := rec.Number(b); isNumber {
+	if x, ok := asNumber(a); ok {
+		if y, isNum := asNumber(b); isNum {
 			return compareNumbers(x, y)
 		}
 	}
@@ -279,18 +305,22 @@ func CompareValues(a, b any) int {
 	}
 	if x, ok := a.([]any); ok {
 		if y, isList := b.([]any); isList {
-			for index := 0; index < len(x) && index < len(y); index++ {
-				if order := CompareValues(x[index], y[index]); order != 0 {
-					return order
-				}
-			}
-			return len(x) - len(y)
+			return compareLists(x, y)
 		}
 	}
 	if a == nil && b == nil {
 		return 0
 	}
 	panic(fmt.Sprintf("tables: comparison of %s with %s failed", Inspect(a), Inspect(b)))
+}
+
+func compareLists(left, right []any) int {
+	for index := range min(len(left), len(right)) {
+		if order := CompareValues(left[index], right[index]); order != 0 {
+			return order
+		}
+	}
+	return len(left) - len(right)
 }
 
 func negate(value any) any {
@@ -300,4 +330,46 @@ func negate(value any) any {
 	return -number(value)
 }
 
+func abs(value float64) float64 {
+	if value < 0 {
+		return -value
+	}
+	return value
+}
+
 func truthy(value any) bool { return value != nil && value != false }
+
+// rubySpace is the whitespace Ruby's String#strip removes (NUL included, on both sides).
+const rubySpace = " \t\n\v\f\r\x00"
+
+func stripSpace(text string) string  { return strings.Trim(text, rubySpace) }
+func lstripSpace(text string) string { return strings.TrimLeft(text, rubySpace) }
+func rstripSpace(text string) string { return strings.TrimRight(text, rubySpace) }
+
+// segmentDigestMap builds the canonical map representation of a RuleSegment without its id.
+func segmentDigestMap(seg RuleSegment) map[string]any {
+	result := map[string]any{
+		"axis":         seg.Axis,
+		"side":         seg.Side,
+		"start":        seg.Start,
+		"end":          seg.End,
+		"thickness_sp": seg.ThicknessSP,
+		"offset_sp":    seg.OffsetSP,
+	}
+	if seg.Look.Style != "" {
+		result["style"] = seg.Look.Style
+	}
+	if seg.Look.HasDashSP {
+		result["dash_sp"] = seg.Look.DashSP
+	}
+	if seg.Look.HasGapSP {
+		result["gap_sp"] = seg.Look.GapSP
+	}
+	if seg.Look.HasLineSP {
+		result["line_sp"] = seg.Look.LineSP
+	}
+	if seg.Look.Color != "" {
+		result["color"] = seg.Look.Color
+	}
+	return result
+}

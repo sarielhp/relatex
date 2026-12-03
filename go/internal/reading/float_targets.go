@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/evidence"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // subfloatMark reads a subfigure number (1b, 1(b), IIIc) for its printed mark.
@@ -24,30 +23,46 @@ var subfloatMark = regexp.MustCompile(`\A(?:[0-9]+|[IVXLCDM]+)\(?([a-z])\)?\z`)
 //     one ("(c) Unigrams") is recorded (second cohort 446, third 781).
 //
 // The blocks it returns print the number; none is returned when the recorded blocks print it.
-func (e *Evidence) printedFloatBlocks(label rec.Map, blocks []rec.Map) []rec.Map {
-	number := evidence.LiteralNumber(toS(rec.Fetch(label, "number")))
+func (e *Evidence) printedFloatBlocks(label *LabelRecord, blocks []*Block) []*Block {
+	number := evidence.LiteralNumber(label.Number)
 	if number == nil || *number == "" || printsNumber(blocks, *number) {
 		return nil
 	}
 	if rich := e.richCaptionBlocks(label); len(rich) == 1 {
 		return rich
 	}
-	float := e.floatBlocks(rec.Fetch(label, "entity"))
+	float := e.floatBlocks(label.Entity)
 	if mark := subfloatMark.FindStringSubmatch(*number); mark != nil {
 		opening := "(" + mark[1] + ")"
-		return one(blocksWhere(float, func(block rec.Map) bool {
+		marked := blocksWhere(float, func(block *Block) bool {
 			return strings.HasPrefix(strings.TrimLeft(leadingText(block), " \t\n\v\f\r"), opening)
-		}))
+		})
+		return one(e.followingMarked(label, marked))
 	}
-	if lines := one(blocksWhere(float, func(block rec.Map) bool { return printedNumber(leadingText(block), *number) })); len(lines) == 1 {
+	if lines := one(blocksWhere(float, func(block *Block) bool { return printedNumber(leadingText(block), *number) })); len(lines) == 1 {
 		return lines
 	}
 	opening := captionOpening(*number)
-	return one(blocksWhere(float, func(block rec.Map) bool { return opening.MatchString(leadingText(block)) }))
+	return one(blocksWhere(float, func(block *Block) bool { return opening.MatchString(leadingText(block)) }))
+}
+
+// followingMarked: a float that holds several subfigure rows (two minipages of subfloats, each with its own "(a)" and
+// "(b)") has several blocks opening with the same mark. The label sits in its subfigure's body, before the subcaption
+// that prints its mark: it names the next caption of its float, whose block is then the one among them.
+func (e *Evidence) followingMarked(label *LabelRecord, marked []*Block) []*Block {
+	if len(marked) < 2 {
+		return marked
+	}
+	next := e.followingCaptionBlocks(label)
+	if len(next) == 0 {
+		return marked
+	}
+	entity := next[0].Entity
+	return blocksWhere(marked, func(block *Block) bool { return equalValues(block.Entity, entity) })
 }
 
 // printsNumber: some block opens with the number, alone or after a caption name (Figure 3).
-func printsNumber(blocks []rec.Map, number string) bool {
+func printsNumber(blocks []*Block, number string) bool {
 	opening := captionOpening(number)
 	for _, block := range blocks {
 		text := leadingText(block)
@@ -64,28 +79,25 @@ func captionOpening(number string) *regexp.Regexp {
 }
 
 // floatBlocks are the blocks of a float context and of the captions set in it.
-func (e *Evidence) floatBlocks(float any) []rec.Map {
+func (e *Evidence) floatBlocks(float any) []*Block {
 	if !positive(float) {
 		return nil
 	}
 	entities := []any{float}
 	observed := false
-	for _, row := range e.records {
-		if row["kind"] != "diagnostic" {
-			continue
-		}
-		observed = observed || (row["code"] == "float_context" && rec.Equal(row["entity"], float))
-		if row["code"] == "caption_context" && rec.Equal(row["float"], float) {
-			entities = append(entities, rec.Fetch(row, "entity"))
+	for _, row := range e.input.Diagnostics {
+		observed = observed || (row.Code == "float_context" && equalValues(row.Entity, float))
+		if row.Code == "caption_context" && equalValues(row.Float, float) {
+			entities = append(entities, row.Entity)
 		}
 	}
 	if !observed {
 		return nil
 	}
-	return e.blocksWhere(func(block rec.Map) bool {
-		entity := rec.Fetch(block, "entity")
+	return e.blocksWhere(func(block *Block) bool {
+		entity := block.Entity
 		for _, owner := range entities {
-			if rec.Equal(entity, owner) {
+			if equalValues(entity, owner) {
 				return true
 			}
 		}
@@ -93,8 +105,8 @@ func (e *Evidence) floatBlocks(float any) []rec.Map {
 	})
 }
 
-func blocksWhere(blocks []rec.Map, test func(rec.Map) bool) []rec.Map {
-	result := []rec.Map{}
+func blocksWhere(blocks []*Block, test func(*Block) bool) []*Block {
+	result := []*Block{}
 	for _, block := range blocks {
 		if test(block) {
 			result = append(result, block)

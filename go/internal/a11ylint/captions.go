@@ -18,7 +18,7 @@ var (
 	// with their star and short form (\captionof's float type is read after the match).
 	captionCommand = regexp.MustCompile(`\\(captionof|subcaption|caption)\s*\*?\s*(?:\[[^\]]*\])?`)
 	// captionLabel is a label: a caption holding only one shows nothing.
-	captionLabel = regexp.MustCompile(`\\label\s*\{[^{}]*\}`)
+	captionLabel = regexp.MustCompile(`\\label\s*\{([^{}]*)\}`)
 	// captionTextCommands keep the text of their argument when their name goes.
 	captionTextCommands = map[string]bool{"textbf": true, "emph": true, "textit": true, "text": true}
 	// captionSwitches show nothing (size, shape and alignment switches, spacing); any other

@@ -4,7 +4,8 @@
 -- version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
 -- This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
 -- Decision 066: every shipped glyph with its page position, Unicode text and source line.
--- An observer at shipout/before: it reads the finished page and changes no node.
+-- An observer at the kernel's shipout hook: it reads the finished page (with its shipout/foreground and
+-- background pictures) and changes no node.
 --
 -- One JSON line per page (with the CPU seconds its capture took), columnar per glyph (all lengths in sp, page top-left origin, y down):
 --   text, font, char (slot), dx and dy (baseline origin after graphicx transforms, as
@@ -32,6 +33,8 @@
 -- glue carry the paragraph's last line and are ignored.
 local d = node.direct
 local glyphs = require('relatex-glyphs')
+local virtual_offset = require('relatex-virtual-font').offset
+local glyph_names = require('relatex-glyph-names')
 local leaders = require('relatex-leaders')
 local M = {}
 
@@ -54,7 +57,15 @@ local GRAPHIC = {}
 for id, name in pairs(node.subtypes('rule')) do if name == 'image' or name == 'box' then GRAPHIC[id] = true end end
 
 local page_number = 0
-local formula_attr, graphic_attr, owner_attr, slot_attr, state_attr, link_attr, cover_id
+-- The first record of the pass truncates the file (its page need not be 1 when page 1 was discarded).
+local first_record = true
+local formula_attr, graphic_attr, owner_attr, slot_attr, state_attr, link_attr, cover_id, scale_x_attr, scale_y_attr
+local discretionary_attr, last_inserted_hyphen
+-- Print tree prototype (relatex-tree.lua): the box and scope entity of each glyph, and its copy ordinal: how many
+-- glyphs of the same serial shipped before it, over the whole pass (0 for the first; a glyph without a serial: 0,
+-- counted per page as unstamped).
+local box_attr, scope_attr, serial_attr
+local serial_seen, unstamped = {}, 0
 -- Covered Beamer material's depth at the walk's place, in shipping order over the whole page (see literal_box).
 local covered = 0
 local columns, fonts, metrics, matrices, pending, font_seen, images, pictures, rasters
@@ -72,7 +83,8 @@ local plain = true
 
 local function reset()
   columns = {text = {}, font = {}, char = {}, x = {}, y = {}, ex = {}, tag = {}, before = {}, after = {}, atag = {},
-             formula = {}, owner = {}, slot = {}, picture = {}, flags = {}}
+             formula = {}, owner = {}, slot = {}, picture = {}, flags = {}, box_entity = {}, scope_entity = {}, copy = {}}
+  unstamped = 0
   fonts, metrics, matrices, pending, font_seen, images, pictures, rasters = {}, {}, {}, {}, {}, {}, {}, {}
   ligature = {}
   matrix, stack, plain = {1, 0, 0, 1, 0, 0}, {}, true
@@ -106,32 +118,6 @@ local function expanded(n, amount)
   return factor == 0 and amount or math.floor(amount * (1 + factor / 1000000) + 0.5)
 end
 
--- A virtual font's character is a small program; one that moves before setting its first real
--- character is drawn displaced from TeX's pen position (mathptmx's math italic f and p).
--- font.read_vf reads the .vf the backend uses; TFM fonts only, once per font.
-local virtual = {}
-local function virtual_offset(font_id, char)
-  local chars = virtual[font_id]
-  if chars == nil then
-    local f = font.getfont(font_id) or {}
-    local ok, vf = false, nil
-    if f.name and (f.format == nil or f.format == 'unknown') and not f.filename then
-      ok, vf = pcall(font.read_vf, f.name, f.size)
-    end
-    chars = ok and vf and vf.characters or false
-    virtual[font_id] = chars
-  end
-  local commands = chars and chars[char] and chars[char].commands
-  if not commands then return 0, 0 end
-  local dx, dy = 0, 0
-  for _, command in ipairs(commands) do
-    local name = command[1]
-    if name == 'char' or name == 'slot' or name == 'rule' or name == 'image' then break end
-    if name == 'right' then dx = dx + command[2] elseif name == 'down' then dy = dy + command[2] end
-  end
-  return dx, dy
-end
-
 local function emit(n, h, v, flags)
   -- OpenType math and node-mode font features displace a glyph from its pen position; the
   -- backend draws it at the displaced point (y offset upward).
@@ -147,7 +133,8 @@ local function emit(n, h, v, flags)
   local index = #columns.text + 1
   if not font_seen[font_id] then
     font_seen[font_id] = true
-    local f = font.getfont(font_id) or {}
+    -- A font TeX loaded itself (the format's cmex10) is named by TeX's own record of it.
+    local f = glyph_names.face(font_id) or {}
     fonts[tostring(font_id)] = {name = f.fullname or f.psname or f.name or '', size = f.size or 0}
   end
   local font_texts = texts[font_id]
@@ -167,6 +154,9 @@ local function emit(n, h, v, flags)
   columns.atag[index] = 0
   columns.formula[index] = formula_attr and d.has_attribute(n, formula_attr) or 0
   local owner = owner_attr and d.has_attribute(n, owner_attr) or 0
+  -- A pre-break hyphen with no logical slot was added where TeX broke the word.
+  last_inserted_hyphen = (text == '-' or text == '‐') and owner == 0 and discretionary_attr
+    and d.has_attribute(n, discretionary_attr) == 2
   if owner > 0 then
     columns.owner[index], columns.slot[index] = owner, math.max(d.has_attribute(n, slot_attr) or 0, 0)
   else
@@ -176,6 +166,17 @@ local function emit(n, h, v, flags)
   -- away again from a picture judged no figure), so the column changes no page (decision 162).
   local picture = graphic_attr and d.has_attribute(n, graphic_attr) or 0
   columns.picture[index] = picture > 0 and picture or 0
+  local box_entity = box_attr and d.has_attribute(n, box_attr) or 0
+  local scope_entity = scope_attr and d.has_attribute(n, scope_attr) or 0
+  columns.box_entity[index] = box_entity > 0 and box_entity or 0
+  columns.scope_entity[index] = scope_entity > 0 and scope_entity or 0
+  local serial = serial_attr and d.has_attribute(n, serial_attr)
+  if serial then
+    local seen = serial_seen[serial] or 0
+    columns.copy[index], serial_seen[serial] = seen, seen + 1
+  else
+    columns.copy[index], unstamped = 0, unstamped + 1
+  end
   columns.flags[index] = flags
   if not plain and not identity() then matrices[tostring(index)] = {matrix[1], matrix[2], matrix[3], matrix[4]} end
   if d.getfield(n, 'components') then ligature[index] = true end
@@ -239,6 +240,10 @@ end
 -- graphic, not to the document's reading.
 local function image(n, h, v, picture)
   local width, height, depth = d.getwidth(n), d.getheight(n), d.getdepth(n)
+  local sx = scale_x_attr and d.has_attribute(n, scale_x_attr)
+  local sy = scale_y_attr and d.has_attribute(n, scale_y_attr)
+  if sx and sx > 0 then width = width * (sx / 1000000) end
+  if sy and sy > 0 then height, depth = height * (sy / 1000000), depth * (sy / 1000000) end
   local corners = {{h, page_height - v - depth}, {h + width, page_height - v - depth},
                    {h, page_height - v + height}, {h + width, page_height - v + height}}
   local x0, y0, x1, y1
@@ -380,6 +385,7 @@ function hlist(box, h, v, unknown, line_box)
     -- Only a typeset line's own box ends its last word and the line.
     if line_box then
       mark(LINE_END)
+      if last_inserted_hyphen then mark(HYPHEN) end
       mark(BOUNDARY)
       local class = skip_class(box)
       if class then mark(class) end
@@ -486,28 +492,50 @@ local function record()
     '"dx":' .. deltas(columns.x), '"dy":' .. deltas(columns.y), '"ex":' .. ints(columns.ex),
     '"tag":' .. ints(columns.tag), '"before":' .. ints(columns.before), '"after":' .. ints(columns.after), '"atag":' .. ints(columns.atag),
     '"formula":' .. ints(columns.formula), '"owner":' .. ints(columns.owner), '"slot":' .. ints(columns.slot),
-    '"picture":' .. ints(columns.picture),
-    '"flags":' .. ints(columns.flags) .. '}',
-    '"images":[' .. table.concat(images, ',') .. ']',
-    '"pictures":[' .. table.concat(pictures, ',') .. ']',
-    '"rasters":[' .. table.concat(rasters, ',') .. ']'}
+    '"picture":' .. ints(columns.picture)}
+  -- The print tree's columns, only when the tree is loaded (RELATEX_TREE=0 writes the map without them).
+  if box_attr then
+    parts[#parts + 1] = '"box_entity":' .. ints(columns.box_entity) .. ',"scope_entity":' ..
+      ints(columns.scope_entity) .. ',"copy":' .. ints(columns.copy)
+  end
+  parts[#parts + 1] = '"flags":' .. ints(columns.flags) .. '}'
+  parts[#parts + 1] = '"images":[' .. table.concat(images, ',') .. ']'
+  parts[#parts + 1] = '"pictures":[' .. table.concat(pictures, ',') .. ']'
+  parts[#parts + 1] = '"rasters":[' .. table.concat(rasters, ',') .. ']'
+  if box_attr then parts[#parts + 1] = '"unstamped":' .. unstamped end
   return table.concat(parts, ',')
 end
 
 -- Only the final pass's glyph map is kept, and a conversion's final pass is never its first,
 -- unless the build starts from converged files (RELATEX_SEEDED): the first pass of an unseeded
 -- build is not captured.
+local function captured_pass()
+  return os.getenv('RELATEX_PASS') ~= '1' or os.getenv('RELATEX_SEEDED') == '1'
+end
+
+-- A page is counted at shipout/before, where the stream (relatex.lua M.shipout) counts it too, and read at the
+-- kernel's shipout hook (relatex-external.sty), once the foreground and background pictures are in its box: a
+-- page the hooks discard keeps its number and writes no record.
+function M.begin_page()
+  if captured_pass() then page_number = page_number + 1 end
+end
+
 function M.capture(box, path)
-  if os.getenv('RELATEX_PASS') == '1' and os.getenv('RELATEX_SEEDED') ~= '1' then return end
+  if not captured_pass() then return end
   local started = os.clock()
-  page_number = page_number + 1
   formula_attr = formula_attr or (luatexbase.attributes and luatexbase.attributes['relatex.math.formula'])
   graphic_attr = graphic_attr or (luatexbase.attributes and luatexbase.attributes['relatex.graphic.unsupported'])
   owner_attr = owner_attr or (luatexbase.attributes and luatexbase.attributes['relatex.flow.owner'])
+  discretionary_attr = discretionary_attr or (luatexbase.attributes and luatexbase.attributes['relatex.discretionary'])
   slot_attr = slot_attr or (luatexbase.attributes and luatexbase.attributes['relatex.flow.slot'])
   state_attr = state_attr or (luatexbase.attributes and luatexbase.attributes['relatex.graphic.state'])
   link_attr = link_attr or (luatexbase.attributes and luatexbase.attributes['relatex.graphic.linkcolour'])
   cover_id = cover_id or (package.loaded['relatex'] or {}).cover_id
+  scale_x_attr = scale_x_attr or (luatexbase.attributes and luatexbase.attributes['relatex.graphic.scale_x'])
+  scale_y_attr = scale_y_attr or (luatexbase.attributes and luatexbase.attributes['relatex.graphic.scale_y'])
+  box_attr = box_attr or (luatexbase.attributes and luatexbase.attributes['relatex.box_entity'])
+  scope_attr = scope_attr or (luatexbase.attributes and luatexbase.attributes['relatex.scope_entity'])
+  serial_attr = serial_attr or (luatexbase.attributes and luatexbase.attributes['relatex.serial'])
   reset()
   page_height = tex.pageheight
   local b = d.todirect(box)
@@ -515,7 +543,8 @@ function M.capture(box, path)
   local h0, v0 = pdf.getorigin()
   h0, v0 = h0 + tex.hoffset, v0 + tex.voffset
   if d.getid(b) == VLIST then vlist(b, h0, v0) else hlist(b, h0, v0 + d.getheight(b)) end
-  local file = assert(io.open(path, page_number == 1 and 'wb' or 'ab'))
+  local file = assert(io.open(path, first_record and 'wb' or 'ab'))
+  first_record = false
   file:write(record(), string.format(',"cpu":%.6f}', os.clock() - started), '\n')
   file:close()
 end

@@ -19,7 +19,7 @@ func TestProbeMathML(t *testing.T) {
 	if path == "" {
 		t.Skip("RELATEX_PROBE_TEX not set")
 	}
-	authormath.Root, _ = filepath.Abs("../../..")
+	root, _ := filepath.Abs("../../..")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -42,8 +42,11 @@ func TestProbeMathML(t *testing.T) {
 		}
 	}
 	typesetter := &authormath.Typesetter{Directory: directory, Header: Preamble,
-		Doctor: texsandbox.Current(command.TeXLiveBin("lualatex")), Attempt: "formula-tex"}
-	results := typesetter.Typeset(ids)
+		Doctor: texsandbox.Current(command.TeXLiveBin("lualatex")), ResourceRoot: root, Attempt: "formula-tex"}
+	results, typesetErr := typesetter.Typeset(ids)
+	if typesetErr != nil {
+		t.Fatal(typesetErr)
+	}
 	for index, id := range ids {
 		fmt.Printf("%s\n  %v\n", lines[index], results[id])
 	}

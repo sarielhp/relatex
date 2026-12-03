@@ -20,11 +20,12 @@ const (
 
 // traceSubpath collects one subpath of a traced path, in normalized coordinates.
 type traceSubpath struct {
-	points  []Point // the on-curve vertices
-	samples []Point // points along the curves, for the ellipse fit
-	lines   int
-	curves  int
-	closed  bool
+	points      []Point    // the on-curve vertices
+	samples     []Point    // points along the curves, for the ellipse fit
+	curveBounds [4]float64 // the bounds of all cubic segments
+	lines       int
+	curves      int
+	closed      bool
 }
 
 // path reads a fill_path or stroke_path; a stroke of the shape just filled joins its node.
@@ -94,9 +95,15 @@ func sameParts(fill, stroke []Part) bool {
 		}
 		open[i] = part
 	}
-	left, _ := json.Marshal(open)
-	right, _ := json.Marshal(stroke)
-	return string(left) == string(right)
+	left, err := json.Marshal(open)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(stroke)
+	if err != nil {
+		return false
+	}
+	return string(left) == string(right) && curveIdentity(fill) == curveIdentity(stroke)
 }
 
 func traceFloat(text string) float64 {
@@ -191,6 +198,16 @@ func (s *traceSubpath) curve(p0 Point, c []Point) {
 		return
 	}
 	s.curves++
+	var low, high Point
+	for axis := range low {
+		low[axis], high[axis] = cubicRange(p0[axis], c[0][axis], c[1][axis], c[2][axis])
+	}
+	bounds := [4]float64{low[0], low[1], high[0], high[1]}
+	if s.curves == 1 {
+		s.curveBounds = bounds
+	} else {
+		s.curveBounds = unionBounds(s.curveBounds, bounds)
+	}
 	for _, t := range []float64{0.25, 0.5, 0.75, 1} {
 		u := 1 - t
 		a, b, d, e := u*u*u, 3*u*u*t, 3*u*t*t, t*t*t
@@ -200,15 +217,47 @@ func (s *traceSubpath) curve(p0 Point, c []Point) {
 	s.points = append(s.points, c[2])
 }
 
+// cubicRange includes the endpoints and the extrema where the derivative vanishes.
+func cubicRange(p, q, r, s float64) (float64, float64) {
+	a, b, c := s-3*r+3*q-p, 2*(r-2*q+p), q-p
+	low, high := min(p, s), max(p, s)
+	include := func(t float64) {
+		if t > 0 && t < 1 {
+			u := 1 - t
+			v := u*u*u*p + 3*u*t*(u*q+t*r) + t*t*t*s
+			low, high = min(low, v), max(high, v)
+		}
+	}
+	if a == 0 {
+		if b != 0 {
+			include(-c / b)
+		}
+	} else if disc := b*b - 4*a*c; disc >= 0 {
+		// The larger numerator avoids cancellation; the roots' product is c/a.
+		root := -0.5 * (b + math.Copysign(math.Sqrt(disc), b))
+		include(root / a)
+		if root != 0 {
+			include(c / root)
+		}
+	}
+	return low, high
+}
+
 // part is the subpath as a model part; false for a lone point.
 func (s *traceSubpath) part(filled bool) (Part, bool) {
 	if len(s.points) < 2 {
 		return Part{}, false
 	}
+	bounds := rawExtent(s.points)
+	if s.curves > 0 {
+		bounds = unionBounds(bounds, s.curveBounds)
+	}
+	geometry := &partGeometry{bounds: bounds, points: s.samples}
 	first, last := s.points[0], s.points[len(s.points)-1]
 	closed := s.closed || filled || (len(s.points) > 2 && math.Hypot(last[0]-first[0], last[1]-first[1]) < closeEnough)
 	if closed && s.curves >= fitMinCurves && s.curves <= fitMaxCurves && s.lines == 0 {
 		if part, ok := fitEllipse(s.samples); ok {
+			part.geometry = geometry
 			return part, true
 		}
 	}
@@ -220,7 +269,7 @@ func (s *traceSubpath) part(filled bool) (Part, bool) {
 	if closed && len(points) > 2 && points[len(points)-1] == points[0] {
 		points = points[:len(points)-1]
 	}
-	part := Part{Shape: ShapePolyline, Points: points, Closed: closed}
+	part := Part{Shape: ShapePolyline, Points: points, Closed: closed, geometry: geometry}
 	switch {
 	case s.curves > 0:
 		part.Shape = ShapeCurve
@@ -291,7 +340,7 @@ func ellipseIfFits(samples []Point, center Point, a, b, angle float64) (Part, bo
 	}
 	c := roundPoint(center)
 	radii := [2]float64{round1(a), round1(b)}
-	return Part{Shape: ShapeEllipse, Center: &c, Radii: &radii, Angle: round1(degrees)}, true
+	return Part{Shape: ShapeEllipse, Closed: true, Center: &c, Radii: &radii, Angle: round1(degrees)}, true
 }
 
 // traceColor names a traced colour (gray, RGB or CMYK components) and gives its contrast.

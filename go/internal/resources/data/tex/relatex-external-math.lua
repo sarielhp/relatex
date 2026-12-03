@@ -152,6 +152,13 @@ local function accent_text(text)
   return (text:gsub('[\18-\23\127]', function(char) return ACCENT_SLOTS[char:byte()] end))
 end
 
+-- A control character left in a token's text (after the accents above) is a glyph no decoder read: U+FFFD, which
+-- the converter declares as math.unmapped_glyph, never the raw byte LuaMML writes as ^^xx.
+local TEXT_ELEMENTS = {mi = true, mo = true, mn = true, mtext = true, ms = true}
+local function unprinted(text)
+  return (text:gsub('[%z\1-\9\11\12\14-\31\127]', '\u{FFFD}'))
+end
+
 -- Cmsy slot "6E is one glyph for \setminus (a binary operator) and \backslash (an ordinary symbol or delimiter), and
 -- LuaMML writes the ASCII backslash for both. The atom class settles it: the slot as a binary operator is U+2216
 -- SET MINUS. Runs on LuaMML's tree, before the tex: attributes (the class) are dropped.
@@ -191,6 +198,9 @@ local function unicode_negations(tree)
     unicode_negations(child)
     child = without_empty_script(child)
     if type(child) == 'string' and (tree[0] == 'mo' or tree[0] == 'mi') then child = accent_text(child) end
+    -- A slot no decoder reads reaches the tree as its control character (LuaMML's text reading, luamml-lr, writes
+    -- utf.char(slot): xy-pic's arrow pieces, xycmat10 "0F, printed ^^0f in books:0007): it is no printed character.
+    if type(child) == 'string' and TEXT_ELEMENTS[tree[0]] then child = unprinted(child) end
     tree[index] = child
   end
   local negated = {['=']='≠', ['∈']='∉'}
@@ -338,9 +348,24 @@ function M.family(id, declaration)
     for code in pairs(applied[id]) do reset[code] = code end
     converter.register_family(id, reset)
   end
-  if mapping then converter.register_family(id, mapping) end
-  applied[id] = mapping
-  families[id] = not mapping
+  -- A T1 operators family's accent slots (symbols.accents) are registered without making it a symbol family: its
+  -- letters stay one name (\exp, \sinh), as before the accents were read.
+  local accents = symbols.accents and symbols.accents(id, declaration)
+  local registered = mapping
+  if accents then
+    registered = {}
+    for from, to in pairs(mapping or {}) do registered[from] = to end
+    for from, to in pairs(accents) do registered[from] = to end
+  end
+  if registered then converter.register_family(id, registered) end
+  applied[id] = registered
+  -- Binding the family from its declaration (every \mathversion and size change redeclares it) withdraws the slots the
+  -- remap gave it after its last install (newtxmath's black star, papers3/0669: M_\star in footnotes read the star operator).
+  remap.reapply(id)
+  -- A family without a legacy table is a text family, whose letters LuaMML joins into one name (\exp, \sinh), unless
+  -- it is the math letters (\symletters) of an italic alphabet: stix's letters joined j and ε into one «jε»
+  -- (papers3/0549), where TeX sets two identifiers.
+  families[id] = not mapping and not alphabets.italic_letters(id, declaration)
 end
 
 function M.bind_fonts(declaration, text, script, scriptscript)
@@ -361,16 +386,19 @@ function M.seed_declared_families()
   end
 end
 
-function M.native_row(tree, children, head, entity)
+function M.native_row(tree, children, head, entity, first_row, tags)
   total = total + 1
-  core.math_bridge.begin_formula(total, true, false, {entity = entity, role = 'paragraph'})
-  core.math_bridge.compose_formula(total, children)
+  local display = core.tree and core.tree.display_of(entity)
+  core.math_bridge.begin_formula(total, true, false, {entity = entity, role = 'paragraph', display = display})
+  -- A row that prints only its number (an empty row numbered) is composed of no formula.
+  if #children > 0 then core.math_bridge.compose_formula(total, children) end
   arrows.compose(tree)
   core.external_math(write_xml(tree, false), total, entity)
   arrays.save(total, tree)
   -- A display of several lines (multline) is one formula whose ink lies under each line.
-  for _, line in ipairs(type(head) == 'table' and head or {head}) do
-    core.math_bridge.capture_native_row(line)
+  for index, line in ipairs(type(head) == 'table' and head or {head}) do
+    local entity_line = core.math_bridge.open_line(total, first_row and first_row + index - 1, tags and tags[index])
+    core.math_bridge.capture_native_row(line, entity_line)
     core.flow.capture(line, 'math', entity, 'paragraph')
   end
   core.math_bridge.end_formula()
@@ -379,10 +407,11 @@ end
 
 -- The later lines of a formula whose lines ship on several pages (a multline broken by a page): their
 -- ink is the formula's, recorded once with all its lines on its first page.
-function M.continue_row(formula, heads, entity)
+function M.continue_row(formula, heads, entity, first_row)
   core.math_bridge.resume_formula(formula)
-  for _, line in ipairs(heads) do
-    core.math_bridge.capture_native_row(line)
+  for index, line in ipairs(heads) do
+    local entity_line = core.math_bridge.open_line(formula, first_row and first_row + index - 1)
+    core.math_bridge.capture_native_row(line, entity_line)
     core.flow.capture(line, 'math', entity, 'paragraph')
   end
   core.math_bridge.end_formula()
@@ -438,6 +467,8 @@ function M.install(collector)
     -- An eqno is converted inside its surrounding display and is not a formula.
     local equation_number = tex.nest.top.mode == math_mode
     local source = core.math_source and core.math_source.enabled() and core.math_source.close() or nil
+    -- A formula of a probe's scratch box is no formula of the paper (the source stack is closed above).
+    if require('relatex-probe').active then frames[#frames + 1] = false; return true end
     local startmath = tex.nest.top.tail
     -- A formula inside a QED mark box is the mark's drawing (relatex-flow, decision 176).
     local qed_mark = core.flow and core.flow.in_qed()
@@ -445,6 +476,10 @@ function M.install(collector)
     -- url.sty sets a URL (\url, \path, \doi) as math only to get its mathcodes: it is text, a link
     -- whose characters read from the text font (never a formula of per-character mathrm).
     if remap.inside_url() then frames[#frames + 1] = false; return true end
+    -- A citation's own superscript (the cite package's \@citess, \mbox{$^{\hbox{8--12}}$}) prints only its
+    -- numbers: text, each number its own link as hyperref links it (relatex-external-citations).
+    local citations = package.loaded['relatex-external-citations']
+    if citations and citations.own_formula(head) then frames[#frames + 1] = false; return true end
     -- A one-symbol formula in a proof's end code is its QED mark (relatex-flow, decision 176).
     if (styles[style] or 0) >= 2 and core.flow and core.flow.ending_mark(head) then frames[#frames + 1] = 'qed'; return true end
     if (styles[style] or 0) >= 2 and rule_box_formula(head) then frames[#frames + 1] = false; return true end
@@ -461,8 +496,11 @@ function M.install(collector)
     children = {}
     for id in pairs(adopted) do children[#children + 1] = id end
     table.sort(children)
-    local xml = observation.observe(head, function(copied)
+    local xml = observation.observe(head, function(copied, list)
+      -- A note call in the formula is the flow's note reference, not the formula's text.
+      if core.notes then copied = core.notes.drop_marks(copied); list.head = copied end
       if observation.wrap_scripts then observation.wrap_scripts(copied) end
+      if observation.slot_zero_delimiters then observation.slot_zero_delimiters(copied, remap.slot_code) end
       -- Primes the font joins into one glyph are one character (decision 149).
       primes.join(copied, style)
       local tree = converter.make_root(remap.with_family_fonts(function()

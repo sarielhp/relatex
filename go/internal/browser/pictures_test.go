@@ -9,7 +9,7 @@ import (
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // labelledPicture is a picture as decision 137 leaves it: MuPDF's drawing (a nested svg with its
@@ -25,51 +25,41 @@ iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAA
 </svg></g></svg>`
 
 // pictureDocument is a paragraph holding one picture TeX drew, shown by svg.
-func pictureDocument(svg string) rec.Map {
+func pictureDocument(svg string) map[string]any {
 	original := mediamodel.Encoded([]byte("%PDF crop"), "application/pdf")
 	shown := mediamodel.Encoded([]byte(svg), "image/svg+xml")
-	asset := rec.Map{"schema_version": mediamodel.MediaVersion, "sha256": original["sha256"],
-		"representations": rec.Map{"original": original, "html": shown}}
-	span := rec.Map{"id": "n-0-image", "type": "image", "asset": asset["sha256"], "source": "rendered/crop.pdf",
+	asset := map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": original["sha256"],
+		"representations": map[string]any{"original": original, "html": shown}}
+	span := map[string]any{"id": "n-0-image", "type": "image", "asset": asset["sha256"], "source": "rendered/crop.pdf",
 		"width_sp": int64(1_966_080), "height_sp": int64(1_310_720), "alt": "A segment labelled a and an ampersand.",
 		"alt_provenance": "author"}
-	return rec.Map{"block_order": []any{"n-0"},
-		"nodes":  rec.Map{"n-0": rec.Map{"id": "n-0", "type": "paragraph", "content": []any{span}, "children": []any{}}},
-		"assets": rec.Map{"items": rec.Map{rec.FetchString(asset, "sha256"): asset}}}
+	return map[string]any{"block_order": []any{"n-0"},
+		"nodes":  map[string]any{"n-0": map[string]any{"id": "n-0", "type": "paragraph", "content": []any{span}, "children": []any{}}},
+		"assets": map[string]any{"items": map[string]any{fetchString(asset, "sha256"): asset}}}
 }
 
 // pictureInventory is the images inventory of the page the HTML writer makes of document, with
 // edit applied to its markup.
-func pictureInventory(t *testing.T, document rec.Map, edit func(string) string) rec.Map {
+func pictureInventory(t *testing.T, document map[string]any, edit func(string) string) map[string]any {
 	t.Helper()
-	chromium := os.Getenv("RELATEX_CHROMIUM")
-	if chromium == "" {
-		chromium = DefaultBrowser()
-	}
-	if _, err := os.Stat(chromium); err != nil {
-		t.Skip("no Chromium")
-	}
-	t.Setenv(EndpointVariable, "")
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	useRepositoryRoot(t)
-	directory := t.TempDir()
-	span := rec.AsMap(rec.FetchList(rec.FetchMap(rec.FetchMap(document, "nodes"), "n-0"), "content")[0])
+	directory := localPageDirectory(t)
+	span := asMap(fetchList(fetchMap(fetchMap(document, "nodes"), "n-0"), "content")[0])
 	picture, inline := htmlkit.InlinePicture(document, span)
 	if !inline {
 		t.Fatal("the picture is not inline")
 	}
 	// The markup html.Paper.imageSpan writes (html's TestPictureWithLabelsIsInlineSVG).
-	figure := `<svg` + picture.PictureAttributes() + ` id="n-0-image" data-kind="image" data-asset="` + rec.ToS(span["asset"]) +
-		`" data-width-sp="1966080" data-height-sp="1310720" data-src="` + htmlkit.ImageSource(document, span) + `" style="width:39.850560px;height:26.567040px" ` +
+	figure := `<svg` + picture.PictureAttributes() + ` id="n-0-image" data-kind="image" data-asset="` + toS(span["asset"]) +
+		`" data-width-sp="1966080" data-height-sp="1310720" data-src="` + htmlkit.ImageSource("../../..", document, span) + `" style="width:39.850560px;height:26.567040px" ` +
 		`role="img" aria-label="A segment labelled a and an ampersand.">` + picture.Content + `</svg>`
 	page := `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title></head><body><main><p>` +
 		edit(figure) + `</p></main></body></html>`
 	if err := os.WriteFile(filepath.Join(directory, "index.html"), []byte(page), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	inventory, _, err := withPage(directory, func(browser *Browser) rec.Map {
-		browser.GoTo(pageURL("index.html"))
-		return rec.Map{"images": ojson.Plain((&Checker{browser: browser}).evaluateJSON(imagesScript))}
+	inventory, _, err := withPage(directory, func(browser *connection) map[string]any {
+		browser.goTo(pageURL("index.html"))
+		return map[string]any{"images": ojson.Plain((&checker{browser: browser}).evaluateJSON(imagesScript))}
 	})
 	if err != nil {
 		t.Fatalf("browser: %v", err)
@@ -83,7 +73,7 @@ func pictureInventory(t *testing.T, document rec.Map, edit func(string) string) 
 func TestInlinePictureReadsBackAsItsFile(t *testing.T) {
 	document := pictureDocument(labelledPicture)
 	inventory := pictureInventory(t, document, func(page string) string { return page })
-	ids, shown := validateImages(inventory, document)
+	ids, shown := validateImages(readDOM(inventory), readPaper("../../..", document))
 	want := []string{"n-0-image-font_1_1", "n-0-image-clip_1", "n-0-image"}
 	if strings.Join(ids, " ") != strings.Join(want, " ") || shown != 0 {
 		t.Errorf("ids %v, shown as img %d", ids, shown)
@@ -107,12 +97,12 @@ func TestInlinePictureCatchesChangedMarkup(t *testing.T) {
 		})
 		func() {
 			defer func() {
-				failure, ok := recover().(rec.Failure)
+				failure, ok := recover().(stagefail.Failure)
 				if !ok || failure.Message != problem {
 					t.Errorf("%s: %v, want %s", edit[1], failure, problem)
 				}
 			}()
-			validateImages(inventory, document)
+			validateImages(readDOM(inventory), readPaper("../../..", document))
 		}()
 	}
 }

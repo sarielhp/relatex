@@ -12,7 +12,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/pagetree"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // NoChapters is the reason a document without \chapter stays one page: a paper, not a book.
@@ -40,6 +40,8 @@ type Division struct {
 	Before []*pagetree.Node
 	Units  []Unit
 	After  []*pagetree.Node
+	// printed are the numbers the collector saw the headings print, by node id (printedNumbers).
+	printed map[string]string
 }
 
 // piece is a unit before it is named and shelled: nodes at the document level before a part
@@ -51,11 +53,11 @@ type piece struct {
 	lead, content, trail []*pagetree.Node
 }
 
-// Divide cuts the page body into units, or tells why the page stays whole: the document has no
+// DivideDocument cuts the page body into units, or tells why the page stays whole: the document has no
 // \chapter, the page has no main or document element, or an element a later file continues
 // has no id.
-func Divide(document rec.Map, body *pagetree.Node) (*Division, string) {
-	counters := headingCounters(document)
+func DivideDocument(doc *paperdoc.Document, body *pagetree.Node) (*Division, string) {
+	counters := headingCounters(doc)
 	if !hasCounter(counters, "chapter") {
 		return nil, NoChapters
 	}
@@ -84,7 +86,8 @@ func Divide(document rec.Map, body *pagetree.Node) (*Division, string) {
 	before, after := contentsToEnd(body.Children[:mainIndex], body.Children[mainIndex+1:])
 	division := &Division{Before: before, After: after}
 	assigned := assignNotes(pieces, main.Children[wrapperIndex+1:])
-	names := newNamer()
+	division.printed = printedNumbers(doc)
+	names := newNamer(division.printed)
 	for index, p := range pieces {
 		shell := &pagetree.Node{Name: main.Name, Attrs: main.Attrs}
 		if index == 0 {
@@ -114,21 +117,36 @@ func contentsToEnd(before, after []*pagetree.Node) (kept, following []*pagetree.
 }
 
 // headingCounters are the sectioning counters of the main text's headings, by node id.
-func headingCounters(document rec.Map) map[string]string {
+func headingCounters(doc *paperdoc.Document) map[string]string {
 	counters := map[string]string{}
-	nodes, _ := document["nodes"].(rec.Map)
-	order, _ := document["main_block_order"].([]any)
-	for _, id := range order {
-		node := rec.AsMap(nodes[rec.AsString(id)])
-		if node["type"] != "heading" {
+	if doc == nil {
+		return counters
+	}
+	for _, id := range doc.MainBlockOrder {
+		node := doc.Nodes[id]
+		if node == nil || node.Type != "heading" || node.Semantics == nil || node.Semantics.Counter == nil {
 			continue
 		}
-		semantics, _ := node["semantics"].(rec.Map)
-		if counter, ok := semantics["counter"].(string); ok {
-			counters[rec.AsString(id)] = counter
-		}
+		counters[id] = *node.Semantics.Counter
 	}
 	return counters
+}
+
+// printedNumbers are the numbers the collector saw the main text's headings print, by node id (the semantics'
+// printed_number, the heading-number switch): "" for a heading observed unnumbered; a heading the probe did not
+// observe is absent.
+func printedNumbers(doc *paperdoc.Document) map[string]string {
+	numbers := map[string]string{}
+	if doc == nil {
+		return numbers
+	}
+	for _, id := range doc.MainBlockOrder {
+		node := doc.Nodes[id]
+		if node != nil && node.Type == "heading" && node.Semantics != nil && node.Semantics.PrintedNumber != nil {
+			numbers[id] = *node.Semantics.PrintedNumber
+		}
+	}
+	return numbers
 }
 
 func hasCounter(counters map[string]string, wanted string) bool {

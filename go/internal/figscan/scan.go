@@ -21,7 +21,7 @@ func Scan(pdf []byte, page int, box *Box) (*Figure, error) {
 		// the page itself is still drawn, so read that.
 		figure, traceErr := scanTrace(pdf, file, page, box)
 		if traceErr != nil {
-			return nil, fmt.Errorf("figscan: embedded Ipe source: %w; trace: %v", err, traceErr)
+			return nil, fmt.Errorf("figscan: embedded Ipe source: %w; trace: %w", err, traceErr)
 		}
 		figure.Detail += "; embedded Ipe source unreadable: " + err.Error()
 		return figure, nil
@@ -67,6 +67,8 @@ func scanTrace(pdf []byte, file *pdfFile, page int, box *Box) (*Figure, error) {
 	if err != nil {
 		return nil, err
 	}
+	readStrokeText(pdf, page, figure)
+	figure.Nodes = groupSegments(figure.Nodes)
 	return finished(figure, figure.box), nil
 }
 

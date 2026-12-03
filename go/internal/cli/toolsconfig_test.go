@@ -16,7 +16,8 @@ func TestToolsSectionIsValidated(t *testing.T) {
 	cases := map[string]string{
 		`{"tools": {"mutool": "C:\\mupdf\\mutool.exe", "qpdf": null, "browser": "/opt/chrome/chrome"}}`: "",
 		`{"tools": {"verapdf": "~/verapdf/verapdf"}}`:                                                   "",
-		`{"tools": {"bwrap": "/usr/bin/bwrap"}}`:                                                        `unknown setting "tools.bwrap"`,
+		`{"tools": {"bwrap": "/usr/bin/bwrap", "ghostscript": "/opt/gs/bin/gs", "rsvg-convert": null}}`: "",
+		`{"tools": {"make": "/usr/bin/make"}}`:                                                          `unknown setting "tools.make"`,
 		`{"tools": {"mutool": ""}}`:                                                                     `"tools.mutool" must be null or the program's path`,
 		`{"tools": {"mutool": ["mutool"]}}`:                                                             `"tools.mutool" must be null or the program's path`,
 		`{"tools": ["mutool"]}`:                                                                         `"tools" must be an object`,
@@ -68,15 +69,25 @@ func fakeProgram(t *testing.T, directory, name string) string {
 // as dispatch does before every command but config.
 func globalTools(t *testing.T, section string) {
 	t.Helper()
+	globalConfig(t, `{"tools": `+section+`}`)
+}
+
+// globalConfig writes text as the global configuration and configures it.
+func globalConfig(t *testing.T, text string) {
+	t.Helper()
 	base := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", base)
 	if err := os.MkdirAll(filepath.Join(base, "relatex"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(base, "relatex", "config.jsonc"), []byte(`{"tools": `+section+`}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(base, "relatex", "config.jsonc"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { command.ConfigureTools(nil) })
+	t.Cleanup(func() {
+		command.ConfigureTools(nil)
+		command.ConfigureDirectories("", "")
+		configureBrowser(nil)
+	})
 	configureTools()
 }
 
@@ -143,6 +154,7 @@ func TestConfiguredEngineAndItsTree(t *testing.T) {
 
 func TestConfiguredBrowser(t *testing.T) {
 	browserPath := fakeProgram(t, t.TempDir(), "chrome")
+	t.Setenv("RELATEX_BROWSER_ENDPOINT", "")
 	t.Setenv("RELATEX_CHROMIUM", "")
 	globalTools(t, `{"browser": `+jsonPath(browserPath)+`}`)
 	if path, source := findBrowser(""); path != browserPath || source != "config" {

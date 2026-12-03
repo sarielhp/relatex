@@ -36,7 +36,11 @@ local function piece(node, kinds, text, slot)
 end
 
 local function space(node) return type(node) == 'table' and node[0] == 'mspace' end
-local function arrow(node, text) return type(node) == 'table' and node[0] == 'mo' and node[1] == text end
+-- breqn sets \iff and \implies through \mathrel in its own group: the arrow glyphs come as mi, not mo (papers6/0544).
+local ARROW_MI = {['⇐'] = true, ['⇒'] = true, ['←'] = true, ['→'] = true, ['='] = true}
+local function arrow(node, text)
+  return type(node) == 'table' and (node[0] == 'mo' or (node[0] == 'mi' and ARROW_MI[text])) and node[1] == text
+end
 
 local MO = {mo = true}
 local MI = {mi = true, mo = true}
@@ -60,7 +64,7 @@ local function sole_mo(node)
       if child:match('%S') then return nil end
     elseif type(child) == 'table' then
       local inner
-      if child[0] == 'mo' then
+      if child[0] == 'mo' or child[0] == 'mi' then
         inner = child
       elseif WRAPPERS[child[0]] then
         inner = sole_mo(child)
@@ -94,11 +98,15 @@ local function congruent(node)
 end
 
 -- esvect's \vv{x} is a two-row table like \overrightarrow: the arrow (a shaft end, a backed-up space and a head of the
--- vect font) over the base (so is amsmath's \overrightarrow). It is the vector accent: the base under a U+2192 accent, as \vec reads.
+-- vect font) over the base. It is the vector accent: the base under a U+2192 accent, as \vec reads. The row opens with a
+-- forward space. amsmath's \overrightarrow (its row opens with the shaft leader) stays a table: the PDF paints that shaft as
+-- minus signs, which the table spells and a mover with one U+2192 accent does not (papers2/0477: 13 minus signs short).
 local function vector_arrow(node, state)
   if type(node) ~= 'table' then return true end
+  if node[0] == 'mspace' and state.lead == nil then state.lead = forwardspace(node) end
   if node[0] == 'mo' then
     local text = text_of(node)
+    if state.lead == nil then state.lead = false end
     if text == '→' then
       state.heads = state.heads + 1
       return true
@@ -119,7 +127,7 @@ local function vector_accent(node)
     return nil
   end
   local state = {heads = 0}
-  if not vector_arrow(top[1], state) or state.heads ~= 1 then return nil end
+  if not vector_arrow(top[1], state) or state.heads ~= 1 or not state.lead then return nil end
   local base = bottom[1]
   local content = {[0] = 'mrow'}
   for _, child in ipairs(type(base) == 'table' and base or {}) do content[#content + 1] = child end
@@ -148,13 +156,6 @@ local PATTERNS = {
     return piece(c[i], MI, '|', 0x7C) and piece(c[i + 1], MI, '⎱', 0x7B) and piece(c[i + 2], MI, '⎰', 0x7A) and
       piece(c[i + 3], MI, '}', 0x7D)
   end, '⏟'},
-  -- \longmapsto: the mapsto glyph, a rule and a backed-up arrow head (the rule may be gone); \mapsto is glyph and head.
-  {4, function(c, i)
-    return arrow(c[i], '↦') and type(c[i + 1]) == 'table' and c[i + 1][0] ~= 'mo' and
-      c[i + 1][0] ~= 'mspace' and backspace(c[i + 2]) and arrow(c[i + 3], '→')
-  end, '⟼'},
-  {3, function(c, i) return arrow(c[i], '↦') and backspace(c[i + 1]) and arrow(c[i + 2], '→') end, '⟼'},
-  {2, function(c, i) return arrow(c[i], '↦') and arrow(c[i + 1], '→') end, '↦'},
   -- \Longrightarrow is \Relbar\joinrel\Rightarrow; \Longleftrightarrow joins two heads and \Longleftarrow a head and \Relbar.
   {4, function(c, i) return arrow(c[i], '=') and backspace(c[i + 1]) and backspace(c[i + 2]) and arrow(c[i + 3], '⇒') end, '⟹'},
   {3, function(c, i) return arrow(c[i], '=') and backspace(c[i + 1]) and arrow(c[i + 2], '⇒') end, '⟹'},
@@ -166,6 +167,54 @@ local PATTERNS = {
   {4, function(c, i) return arrow(c[i], '⊥') and backspace(c[i + 1]) and backspace(c[i + 2]) and arrow(c[i + 3], '⊥') end, '⫫'},
   {3, function(c, i) return arrow(c[i], '⊥') and backspace(c[i + 1]) and arrow(c[i + 2], '⊥') end, '⫫'},
 }
+
+-- The tips of a brace with the negative spaces a font's own definition puts between them (newtxmath's ntxexx sets
+-- \braceld\kern-..\bracelu, papers3/0655): the length of the run from index through the last tip, and the brace, or nil.
+local BRACE_TIPS = {
+  {'⏞', {{'⎰', 0x7A}, {'}', 0x7D}, {'|', 0x7C}, {'⎱', 0x7B}}},
+  {'⏟', {{'|', 0x7C}, {'⎱', 0x7B}, {'⎰', 0x7A}, {'}', 0x7D}}},
+  -- STIX's left, middle and right ends (uni23DF.l .m .r of an \underbrace, uni23DE.l .m .r of an \overbrace: slots of its large symbols
+  -- font LuaMML reads as « ¯ ¬ and © ® ª), whichever slot they sit at (papers2/0414).
+  {'⏟', {{'«'}, {'¯'}, {'¬'}}},
+  {'⏞', {{'©'}, {'®'}, {'ª'}}},
+}
+
+local function brace_run(tree, index)
+  for _, brace in ipairs(BRACE_TIPS) do
+    local at, found = index, 0
+    while found < #brace[2] and at <= #tree do
+      local tip = brace[2][found + 1]
+      if piece(tree[at], MI, tip[1], tip[2] or char_of(tree[at])) then
+        found = found + 1
+      elseif not (found > 0 and backspace(tree[at])) then
+        break
+      end
+      at = at + 1
+    end
+    if found == #brace[2] then return at - index, brace[1] end
+  end
+  return nil
+end
+
+-- \longmapsto and mathtools' \xmapsto: the mapsto glyph, an optional mpadded minus rule,
+-- one or more negative spaces (\joinrel, twice in \xmapsto) and the arrow head; \mapsto is glyph and head alone.
+local function longmapsto_run(tree, index)
+  if not arrow(tree[index], '↦') then return nil end
+  local at = index + 1
+  if at <= #tree and type(tree[at]) == 'table' and tree[at][0] ~= 'mo' and tree[at][0] ~= 'mspace' then
+    at = at + 1
+  end
+  local backs = 0
+  while at <= #tree and backspace(tree[at]) do
+    backs = backs + 1
+    at = at + 1
+  end
+  if at <= #tree and arrow(tree[at], '→') then
+    if backs > 0 then return at - index + 1, '⟼' end
+    if at == index + 1 then return 2, '↦' end
+  end
+  return nil
+end
 
 local function composed(tree, index, length, text)
   local braces = {['⏞'] = true, ['⏟'] = true}
@@ -211,6 +260,15 @@ if vector then
   tree[index] = vector
   matched = true
 end
+    local run, brace = nil, nil
+    if not matched then run, brace = brace_run(tree, index) end
+    if not run and not matched then run, brace = longmapsto_run(tree, index) end
+    if run then
+      local brace_node = composed(tree, index, run, brace)
+      for _ = 2, run do table.remove(tree, index + 1) end
+      tree[index] = brace_node
+      matched = true
+    end
     if not matched then
       for _, pattern in ipairs(PATTERNS) do
         local length, test, text = pattern[1], pattern[2], pattern[3]

@@ -1,6 +1,7 @@
 package mathintent
 
 import (
+	"maps"
 	"slices"
 	"strings"
 )
@@ -58,9 +59,7 @@ func (s *scanner) run() {
 
 func (s *scanner) reading() Reading {
 	counts := map[Concept]int{}
-	for concept, count := range s.counts {
-		counts[concept] = count
-	}
+	maps.Copy(counts, s.counts)
 	if !s.singleClean || len(s.singleConcepts) > 1 {
 		delete(counts, AbsoluteValue)
 		delete(counts, Cardinality)
@@ -209,7 +208,7 @@ func leibniz(numerator, denominator []token) Concept {
 		return ""
 	}
 	order, at := exponent(numerator, at)
-	if order == 0 || at >= len(numerator) || numerator[at].kind == 'x' && strings.Contains("+-=<>,/|", numerator[at].text) {
+	if order == 0 || at >= len(numerator) || numerator[at].kind == 'x' && len(numerator[at].text) == 1 && strings.IndexByte("+-=<>,/|", numerator[at].text[0]) >= 0 {
 		return ""
 	}
 	total, groups := 0, 0

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/mathintent"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // MathML 4 intent from the author's TeX (decision 109). The source names a concept
@@ -17,37 +16,31 @@ import (
 // argument of several siblings in a new mrow carrying its arg: the acceptance unwraps exactly
 // those (lib/relatex/math_intent.rb), so the rest of the formula is checked as before.
 
-// ProjectFormula is ProjectAnnotated for a math node of the document: its AnnotationTeX as the
-// annotation and the intent the author's own TeX states, read with the paper's macros. The author's speech
-// hints (decision 122) are given either in the document's math_speech, read by MacrosOf, or by
-// speech.
-func ProjectFormula(root *Node, node rec.Map, macros mathintent.Macros, speech ...mathintent.Speech) string {
-	return projectFormula(root, node, macros, speech).String()
+// ProjectFormulaTyped is ProjectFormula for callers holding typed author and annotation TeX strings.
+func ProjectFormulaTyped(root *Node, authorTeX, annotationTeX string, macros mathintent.Macros, speech ...mathintent.Speech) string {
+	return projectFormulaTyped(root, authorTeX, annotationTeX, macros, speech).String()
 }
 
-// ProjectPage is ProjectFormula as the page draws it: fences of ordinary height are not stretchy (a
-// browser draws a stretchy fence padded; see softFences), and the numbers of alignments at the right
-// margin where the PDF prints them (labelsRight).
-func ProjectPage(root *Node, node rec.Map, macros mathintent.Macros) string {
-	projected := projectFormula(root, node, macros, nil)
+// ProjectPageTyped is ProjectPage for callers holding typed author and annotation TeX strings.
+func ProjectPageTyped(root *Node, authorTeX, annotationTeX string, macros mathintent.Macros) string {
+	projected := projectFormulaTyped(root, authorTeX, annotationTeX, macros, nil)
 	softFences(projected)
 	labelsRight(projected)
 	return projected.String()
 }
 
-func projectFormula(root *Node, node rec.Map, macros mathintent.Macros, speech []mathintent.Speech) *Node {
-	tex := AuthorTeX(node)
+func projectFormulaTyped(root *Node, authorTeX, annotationTeX string, macros mathintent.Macros, speech []mathintent.Speech) *Node {
 	copied := root.Clone()
 	applyVariant(copied, "", false)
 	cleanSpeech(copied)
-	if annotation := AnnotationTeX(node); annotation != "" {
-		annotate(copied, annotation)
+	if annotationTeX != "" {
+		annotate(copied, annotationTeX)
 	}
 	// Intent reads the author's own TeX only: the formula TeX is the MathML again and states
 	// no meaning the MathML does not. After the annotation, so new rows go inside its
 	// presentation and never become it.
-	if tex != "" {
-		ApplyIntent(copied, mathintent.Read(tex, macros, speech...))
+	if authorTeX != "" {
+		ApplyIntent(copied, mathintent.Read(authorTeX, macros, speech...))
 	}
 	return copied
 }

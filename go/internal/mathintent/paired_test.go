@@ -3,8 +3,6 @@ package mathintent
 import (
 	"maps"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // pairedMacros are mathtools paired delimiters as authormath keeps them (decision 114): the plain
@@ -55,9 +53,9 @@ func TestPairedDelimiterIntent(t *testing.T) {
 
 // TestMacrosOfPaired: a kept macro with a paired declaration is read as a paired delimiter.
 func TestMacrosOfPaired(t *testing.T) {
-	declaration := rec.Map{"before": "", "open": `\lvert`, "close": `\rvert`, "after": "", "inner": "#1"}
-	document := rec.Map{"math_macros": rec.Map{
-		"abs": rec.Map{"body": `\mathopen\lvert #1\mathclose\rvert`, "parameters": int64(1), "paired": declaration}}}
+	declaration := map[string]any{"before": "", "open": `\lvert`, "close": `\rvert`, "after": "", "inner": "#1"}
+	document := map[string]any{"math_macros": map[string]any{
+		"abs": map[string]any{"body": `\mathopen\lvert #1\mathclose\rvert`, "parameters": int64(1), "paired": declaration}}}
 	if got := MacrosOf(document)["abs"]; !got.Paired {
 		t.Fatalf("not paired: %+v", got)
 	}

@@ -18,13 +18,22 @@
 % The keys that are actually printed, in printed order.
 \AddToHook{cmd/blx@thecitesort/after}[relatex-biblatex-citations]{%
   \directlua{ltd.citations.biblatex_sorted('\luaescapestring{\blx@tempb}')}}
-% One printed key: its data is loaded, so its label is readable.
+% One printed key: its data is loaded, so its label is readable. The link opens later, where biblatex makes one.
 \gappto\blx@hook@citekey{%
   \edef\ltd@blx@label{\ltd@blx@printlabel}%
   \directlua{ltd.citations.biblatex_key('\luaescapestring{\thefield{entrykey}}',
     '\luaescapestring{\ltd@blx@label}')}}
-\AddToHook{cmd/blx@citeprint/after}[relatex-biblatex-citations]{%
-  \directlua{ltd.citations.biblatex_link_end()}}
+% The link is the text biblatex links: \bibhyperref{text} runs \hyper@natlinkstart{<refsection>@<key>}, text,
+% \hyper@natlinkend (hyperref's, or biblatex's empty fallbacks without hyperref). A numeric \textcite prints the
+% names without it and links only the number (papers2:0473). As natbib's profile does, the attribute is set before
+% hyperref's own code (outside its colour group) and cleared after its \hyper@linkend.
+\AddToHook{begindocument/end}[relatex-biblatex-citations]{%
+  \DeclareHookRule{cmd/hyper@natlinkstart/before}{relatex-biblatex-citations}{before}{hyperref}%
+  \AddToHookWithArguments{cmd/hyper@natlinkstart/before}[relatex-biblatex-citations]{%
+    \directlua{ltd.citations.biblatex_link_begin('\luaescapestring{\detokenize\expandafter{\expanded{#1}}}')}}%
+  \DeclareHookRule{cmd/hyper@natlinkend/after}{relatex-biblatex-citations}{after}{hyperref}%
+  \AddToHook{cmd/hyper@natlinkend/after}[relatex-biblatex-citations]{%
+    \directlua{ltd.citations.biblatex_link_end()}}}
 \AddToHook{cmd/blx@citeloop@i/after}[relatex-biblatex-citations]{%
   \directlua{ltd.citations.biblatex_finish()}}
 % One bibliography list; every printed item is inside it.

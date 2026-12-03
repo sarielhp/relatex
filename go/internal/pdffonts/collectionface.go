@@ -120,7 +120,7 @@ func collectionFaceNamed(ttc []byte, base string) (int, bool) {
 	if count <= 0 || count > (len(ttc)-16)/4 {
 		return 0, false
 	}
-	for face := 0; face < count; face++ {
+	for face := range count {
 		_, records, err := faceRecords(ttc, face)
 		if err != nil {
 			continue
@@ -220,10 +220,7 @@ type Unwrapped struct {
 // ToUnicode and /CIDToGIDMap are untouched: the face's glyph ids and data are its own.
 func (x *Fixer) unwrapCollections(refs []string) {
 	order := []string{}
-	// FontFile2 reference -> the fonts that use it, by the name the report shows and the name a
-	// face's name table is looked up by.
-	type embedded struct{ report, lookup string }
-	fonts := map[string][]embedded{}
+	fonts := map[string][]embeddedFont{}
 	for _, ref := range refs {
 		dict, _ := x.store.Resolve(ref).(map[string]any)
 		faces := []map[string]any{dict}
@@ -245,7 +242,7 @@ func (x *Fixer) unwrapCollections(refs []string) {
 			if _, seen := fonts[stream]; !seen {
 				order = append(order, stream)
 			}
-			fonts[stream] = append(fonts[stream], embedded{fontBase(font["/BaseFont"]), figureName(font["/BaseFont"])})
+			fonts[stream] = append(fonts[stream], embeddedFont{fontBase(font["/BaseFont"]), figureName(font["/BaseFont"])})
 		}
 	}
 	seen := map[string]bool{}
@@ -254,33 +251,42 @@ func (x *Fixer) unwrapCollections(refs []string) {
 			continue
 		}
 		seen[stream] = true
-		data, err := x.store.StreamData(stream)
-		if err != nil || !isCollection(data) {
-			continue
-		}
-		face, ok := collectionFaceNamed(data, fonts[stream][0].lookup)
-		for _, font := range fonts[stream][1:] {
-			other, matches := collectionFaceNamed(data, font.lookup)
-			ok = ok && matches && other == face
-		}
-		if !ok {
-			continue
-		}
-		faceData, err := extractFace(data, face)
-		if err != nil {
-			continue
-		}
-		dict, _ := x.store.Resolve(stream).(map[string]any)
-		changed := maps.Clone(dict)
-		if changed == nil {
-			changed = map[string]any{}
-		}
-		changed["/Length1"] = len(faceData)
-		x.store.SetStream(stream, changed, faceData)
-		name := faceName(data, face)
-		for _, font := range fonts[stream] {
-			x.Report.Unwrapped = append(x.Report.Unwrapped, Unwrapped{Font: font.report, Face: face, Name: name,
-				Faces: faceCount(data), Before: len(data), After: len(faceData)})
-		}
+		x.unwrapStream(stream, fonts[stream])
+	}
+}
+
+// embeddedFont is one font using a FontFile2 stream: the name the report shows and the name a face's
+// name table is looked up by.
+type embeddedFont struct{ report, lookup string }
+
+// unwrapStream replaces a collection stream with the single face the fonts using it all name.
+func (x *Fixer) unwrapStream(stream string, fonts []embeddedFont) {
+	data, err := x.store.StreamData(stream)
+	if err != nil || !isCollection(data) {
+		return
+	}
+	face, ok := collectionFaceNamed(data, fonts[0].lookup)
+	for _, font := range fonts[1:] {
+		other, matches := collectionFaceNamed(data, font.lookup)
+		ok = ok && matches && other == face
+	}
+	if !ok {
+		return
+	}
+	faceData, err := extractFace(data, face)
+	if err != nil {
+		return
+	}
+	dict, _ := x.store.Resolve(stream).(map[string]any)
+	changed := maps.Clone(dict)
+	if changed == nil {
+		changed = map[string]any{}
+	}
+	changed["/Length1"] = len(faceData)
+	x.store.SetStream(stream, changed, faceData)
+	name := faceName(data, face)
+	for _, font := range fonts {
+		x.Report.Unwrapped = append(x.Report.Unwrapped, Unwrapped{Font: font.report, Face: face, Name: name,
+			Faces: faceCount(data), Before: len(data), After: len(faceData)})
 	}
 }

@@ -10,17 +10,15 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/sourcemap"
 	"github.com/sarielhp/relatex/internal/svgoutline"
 )
 
 // Layout contract constants (PDFLayout, PDFGlyphOutlines, PDFUnicodeGlyphs).
-var layoutCoordinates = rec.Map{"unit": "bp", "origin": "top-left", "source": "MuPDF page coordinates"}
+var layoutCoordinates = object{"unit": "bp", "origin": "top-left", "source": "MuPDF page coordinates"}
 
 const (
 	metricOptions = "preserve-ligatures,preserve-whitespace,accurate-bboxes=no,clip=no"
@@ -34,83 +32,79 @@ var layoutVersions = []any{"layout-1.0", "layout-1.1", "layout-1.2"}
 
 // Validate is BundleValidation.validate!: the IR, its embedded assets and the cross-layer
 // bindings of document, layout and source map.
-func Validate(payload rec.Map) rec.Map {
-	document := rec.FetchMap(payload, "document")
-	paperdoc.Validate(document)
-	images, _ := rec.FetchMap(document, "assets")["items"].(rec.Map)
+func Validate(root string, payload map[string]any) map[string]any {
+	record := payloadFromRecord(payload)
+	document := record.document.required()
+	paperdoc.Validate(document, root)
+	doc := paperdoc.FromMap(document)
+	images, _ := readField[object](doc.Assets, "items").typed()
 	for _, sha := range sortedKeys(images) {
-		image := rec.AsMap(images[sha])
+		image := asMap(images[sha])
 		mediamodel.NewMediaAsset(image)
-		if rec.Fetch(image, "sha256") != sha {
-			rec.Fail("Bundle media source identity differs")
+		if fetch(image, "sha256") != sha {
+			fail("Bundle media source identity differs")
 		}
 	}
 	fonts := []any{}
-	if value, ok := document["fonts"].(rec.Map); ok {
+	if value, ok := readField[object](doc.Extra, "fonts").typed(); ok {
 		fonts, _ = value["items"].([]any)
 	}
-	layout, hasLayout := payload["layout"].(rec.Map)
-	if hasLayout && layout != nil {
-		ValidateLayout(layout)
-		validateDocumentLayout(document, layout)
+	layout := optionalLayout(record.layout)
+	if layout.base != nil {
+		validateLayout(layout)
+		validateDocumentLayout(doc, layout)
 	}
-	if m, ok := payload["source_map"].(rec.Map); ok && m != nil {
-		if rec.Fetch(m, "schema_version") == sourcemap.Schema {
-			sourcemap.Validate(m)
-		} else {
-			validateMap(m, rec.Fetch(payload, "layout"))
-		}
-		if binding, bound := m["document_sha256"]; bound && binding != nil {
-			if digest, _ := canonjson.Digest(document); binding != digest {
-				rec.Fail("Source synchronization belongs to another document model")
-			}
-		}
+	if source, _ := record.sourceMap.typed(); source != nil {
+		validateSourceBinding(sourceFromRecord(source), record.layout, document)
 	}
-	return rec.Map{"status": "verified", "scope": "IR, embedded assets and cross-layer bindings; no TeX/browser or source-semantic acceptance",
-		"qualified": false, "nodes": int64(len(rec.FetchMap(document, "nodes"))), "images": int64(len(images)), "fonts": int64(len(fonts))}
+	return validationReceipt{nodes: len(doc.Nodes), images: len(images), fonts: len(fonts)}.record()
 }
 
-func sortedKeys(m rec.Map) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-func validateDocumentLayout(document, layout rec.Map) {
+func validateDocumentLayout(doc *paperdoc.Document, layout layoutRecord) {
 	identities := []any{}
 	for _, key := range []string{"text_paint", "table_paint"} {
-		if paint, ok := document[key].(rec.Map); ok && paint["pdf_sha256"] != nil {
+		if paint, ok := readField[object](doc.Extra, key).typed(); ok && paint["pdf_sha256"] != nil {
 			identities = append(identities, paint["pdf_sha256"])
 		}
 	}
-	totals := []rec.Map{}
-	nodes := rec.FetchMap(document, "nodes")
-	for _, id := range sortedKeys(nodes) {
-		if node := rec.AsMap(nodes[id]); node["type"] == "document_page_total" {
+	totals := []*paperdoc.Node{}
+	nodeIDs := make([]string, 0, len(doc.Nodes))
+	for id := range doc.Nodes {
+		nodeIDs = append(nodeIDs, id)
+	}
+	slices.Sort(nodeIDs)
+	for _, id := range nodeIDs {
+		node := doc.Nodes[id]
+		if node.Type == "document_page_total" {
 			totals = append(totals, node)
-			identities = append(identities, rec.Fetch(node, "pdf_sha256"))
+			if node.PDFSHA256 == nil {
+				lookupMissing("key not found: %q", "pdf_sha256")
+			}
+			identities = append(identities, *node.PDFSHA256)
 		}
 	}
+	layoutPDF := layout.pdfSHA256.requireValue()
 	valid := true
 	for _, sha := range identities {
-		valid = valid && rec.Equal(sha, rec.Fetch(layout, "pdf_sha256"))
+		valid = valid && equalValues(sha, layoutPDF)
 	}
+	pageCount := int64(layout.count())
 	for _, node := range totals {
-		valid = valid && rec.Equal(rec.Fetch(node, "count"), int64(LayoutPageCount(layout)))
+		if node.Count == nil {
+			lookupMissing("key not found: %q", "count")
+		}
+		valid = valid && *node.Count == pageCount
 	}
 	if !valid {
-		rec.Fail("Document and layout belong to different PDF evidence")
+		fail("Document and layout belong to different PDF evidence")
 	}
 }
 
 // finite is Numeric#finite?, failing as Ruby does on anything else.
 func finite(value any) float64 {
-	number, ok := rec.Number(value)
+	number, ok := numberOf(value)
 	if !ok {
-		rec.Fail("undefined method 'finite?' for %T", value)
+		fail("undefined method 'finite?' for %T", value)
 	}
 	if math.IsInf(number, 0) || math.IsNaN(number) {
 		return math.NaN()
@@ -124,44 +118,45 @@ func positiveFinite(value any) bool {
 }
 
 // ValidateLayout is BundleValidation.validate_layout!.
-func ValidateLayout(layout rec.Map) {
-	version := rec.Fetch(layout, "schema_version")
+func ValidateLayout(layout map[string]any) {
+	validateLayout(layoutFromRecord(layout))
+}
+
+func validateLayout(layout layoutRecord) {
+	version := layout.version.requireValue()
 	if !slices.Contains(layoutVersions, version) {
-		rec.Fail("Unsupported layout schema")
+		fail("Unsupported layout schema")
 	}
-	if !rec.Equal(rec.Fetch(layout, "coordinates"), layoutCoordinates) {
-		rec.Fail("Unsupported layout coordinates")
+	if !equalValues(layout.coordinates.requireValue(), layoutCoordinates) {
+		fail("Unsupported layout coordinates")
 	}
-	for _, key := range []string{"pdf_sha256", "helper_sha256"} {
-		sourcemap.ValidateDigest(rec.Fetch(layout, key))
-	}
+	checkSourceMap(sourcemap.ValidateDigest(layout.pdfSHA256.requireValue()))
+	checkSourceMap(sourcemap.ValidateDigest(layout.helperSHA.requireValue()))
 	if version != "layout-1.0" {
 		validateMeasurement(layout)
 	}
-	if LayoutPageCount(layout) == 0 {
-		rec.Fail("Layout physical page inventory differs")
+	if layout.count() == 0 {
+		fail("Layout physical page inventory differs")
 	}
 	// A stored layout is checked part by part (decision 087), each part as a whole layout is.
-	EachLayoutPages(layout, func(first int, pages []any) { validatePages(pages, first, version == "layout-1.2") })
+	layout.eachPages(func(first int, pages []any) { validatePages(pages, first, version == "layout-1.2") })
 }
 
 // validatePages checks pages numbered from first+1: their numbers first, then each page, side by
 // side; the first failing page in order is the one raised.
 func validatePages(pages []any, first int, outlines bool) {
 	for index, page := range pages {
-		if !rec.Equal(rec.Fetch(rec.AsMap(page), "number"), int64(first+index+1)) {
-			rec.Fail("Layout physical page inventory differs")
+		if !equalValues(pageFromRecord(asMap(page)).number.requireValue(), int64(first+index+1)) {
+			fail("Layout physical page inventory differs")
 		}
 	}
 	failures := make([]any, len(pages))
 	var group sync.WaitGroup
 	for index, page := range pages {
-		group.Add(1)
-		go func() {
-			defer group.Done()
+		group.Go(func() {
 			defer func() { failures[index] = recover() }()
-			validatePage(rec.AsMap(page), outlines)
-		}()
+			validatePage(pageFromRecord(asMap(page)), outlines)
+		})
 	}
 	group.Wait()
 	for _, failure := range failures {
@@ -171,97 +166,101 @@ func validatePages(pages []any, first int, outlines bool) {
 	}
 }
 
-func validateMeasurement(layout rec.Map) {
-	measurement := rec.FetchMap(layout, "measurement")
-	if measurement["metric_options"] != metricOptions || measurement["ink_options"] != inkOptions {
-		rec.Fail("Unsupported glyph measurement options")
+func validateMeasurement(layout layoutRecord) {
+	measurement := measurementFromRecord(layout.measurement.required())
+	if measurement.metric.raw != metricOptions || measurement.ink.raw != inkOptions {
+		fail("Unsupported glyph measurement options")
 	}
-	outlines := rec.Fetch(layout, "schema_version") == "layout-1.2"
+	outlines := layout.version.requireValue() == "layout-1.2"
 	extent := inkExtent
 	if outlines {
 		extent = outlineExtent
 	}
-	if rec.Fetch(measurement, "ink_extent") != extent {
-		rec.Fail("Unsupported ink extent")
+	if measurement.extent.requireValue() != extent {
+		fail("Unsupported ink extent")
 	}
-	if outlines && rec.Fetch(measurement, "outline_contract") != "svg-glyph-outlines-1" {
-		rec.Fail("Unsupported glyph outline contract")
+	if outlines && measurement.outline.requireValue() != "svg-glyph-outlines-1" {
+		fail("Unsupported glyph outline contract")
 	}
-	sourcemap.ValidateDigest(rec.Fetch(measurement, "paint_sha256"))
+	checkSourceMap(sourcemap.ValidateDigest(measurement.paintSHA.requireValue()))
 }
 
 // decodeSVG is Base64.strict_decode64.
 func decodeSVG(text string) []byte {
 	svg, err := base64.StdEncoding.Strict().DecodeString(text)
 	if err != nil || strings.ContainsAny(text, "\r\n") {
-		rec.Fail("invalid base64")
+		fail("invalid base64")
 	}
 	return svg
 }
 
 // PageSVG is a layout page's SVG, checked against its hash and validated.
-func PageSVG(page rec.Map) []byte {
-	svg := decodeSVG(rec.FetchString(page, "svg"))
-	if hexSum(svg) != rec.Fetch(page, "svg_sha256") {
-		rec.Fail("Layout SVG hash differs")
+func PageSVG(page map[string]any) []byte {
+	return pageSVG(pageFromRecord(page), "Layout SVG hash differs")
+}
+
+func pageSVG(page pageRecord, hashFailure string) []byte {
+	svg := decodeSVG(page.svg.required())
+	if hexSum(svg) != page.svgSHA256.requireValue() {
+		fail("%s", hashFailure)
 	}
 	return mediamodel.ValidateSVG(svg)
 }
 
-func validatePage(page rec.Map, outlines bool) {
-	if !positiveFinite(rec.Fetch(page, "width")) || !positiveFinite(rec.Fetch(page, "height")) {
-		rec.Fail("Invalid layout dimensions")
+func validatePage(page pageRecord, outlines bool) {
+	if !positiveFinite(page.width.requireValue()) || !positiveFinite(page.height.requireValue()) {
+		fail("Invalid layout dimensions")
 	}
-	svg := PageSVG(page)
-	glyphs := rec.FetchList(page, "glyphs")
+	svg := pageSVG(page, "Layout SVG hash differs")
+	glyphs := page.glyphs.required()
 	seen := map[any]bool{}
 	for _, value := range glyphs {
-		id := rec.Fetch(rec.AsMap(value), "id")
+		id := identity(glyphFromRecord(asMap(value)).id.requireValue())
 		if seen[id] {
-			rec.Fail("Duplicate layout glyphs")
+			fail("Duplicate layout glyphs")
 		}
 		seen[id] = true
 	}
-	inventory := map[any]rec.Map{}
+	inventory := map[any]wordGlyph{}
 	for _, value := range glyphs {
-		glyph := rec.AsMap(value)
+		glyph := glyphFromRecord(asMap(value))
 		validateGlyph(glyph)
-		if _, ok := glyph["unicode_binding"]; ok {
+		if glyph.unicodeBinding.present {
 			validateUnicodeGlyph(glyph)
 		}
-		inventory[rec.Fetch(glyph, "id")] = glyph
+		inventory[identity(glyph.id.requireValue())] = wordGlyph{text: glyph.text, inkQuad: glyph.inkQuad.required()}
 	}
 	if outlines {
 		svgoutline.Validate(svg, glyphs)
 	}
-	pageWords := rec.FetchList(page, "words")
+	pageWords := page.words.required()
 	wordIDs := map[any]bool{}
 	for _, value := range pageWords {
-		id := rec.Fetch(rec.AsMap(value), "id")
+		id := identity(wordFromRecord(asMap(value)).id.requireValue())
 		if wordIDs[id] {
-			rec.Fail("Duplicate layout words")
+			fail("Duplicate layout words")
 		}
 		wordIDs[id] = true
 	}
 	for _, value := range pageWords {
-		word := rec.AsMap(value)
-		if !rec.Equal(rec.Fetch(word, "page"), rec.Fetch(page, "number")) {
-			rec.Fail("Word belongs to another page")
+		word := wordFromRecord(asMap(value))
+		if !equalValues(word.page.requireValue(), page.number.requireValue()) {
+			fail("Word belongs to another page")
 		}
 		validateWord(word, inventory)
 		if outlines {
 			validateWordBounds(word, inventory)
 		}
-		for _, box := range rec.FetchList(word, "boxes") {
+		for _, box := range word.boxes.required() {
 			if !validBox(box) {
-				rec.Fail("Invalid word box")
+				fail("Invalid word box")
 			}
 		}
 	}
 }
 
 func validBox(value any) bool {
-	box := rec.AsList(value)
+	box := asList(value)
 	if len(box) != 4 {
 		return false
 	}
@@ -275,106 +274,114 @@ func validBox(value any) bool {
 	return numbers[0] <= numbers[2] && numbers[1] <= numbers[3]
 }
 
-func validateGlyph(glyph rec.Map) {
-	for _, field := range []struct {
-		key   string
-		count int
-	}{{"metric_quad", 8}, {"ink_quad", 8}, {"baseline", 2}} {
-		value := rec.FetchList(glyph, field.key)
-		valid := len(value) == field.count
+func validateGlyph(glyph glyphRecord) {
+	for _, geometry := range []struct {
+		numbers field[[]any]
+		count   int
+	}{{glyph.metricQuad, 8}, {glyph.inkQuad, 8}, {glyph.baseline, 2}} {
+		value := geometry.numbers.required()
+		valid := len(value) == geometry.count
 		for _, number := range value {
-			parsed, ok := rec.Number(number)
+			parsed, ok := numberOf(number)
 			valid = valid && ok && !math.IsInf(parsed, 0) && !math.IsNaN(parsed)
 			if !valid {
 				break
 			}
 		}
 		if !valid {
-			rec.Fail("Invalid native glyph geometry")
+			fail("Invalid native glyph geometry")
 		}
 	}
-	if !positiveFinite(rec.Fetch(glyph, "size")) {
-		rec.Fail("Invalid native glyph size")
+	if !positiveFinite(glyph.size.requireValue()) && !paintsNothing(glyph) {
+		fail("Invalid native glyph size")
 	}
 }
 
-func without(m rec.Map, keys ...string) rec.Map {
-	result := rec.Map{}
-	for key, value := range m {
-		if !slices.Contains(keys, key) {
-			result[key] = value
-		}
+// paintsNothing reports a glyph set at size 0 (a figure PDF's Helvetica at "0 Tf") whose ink has
+// no area: it marks nothing on the page, so its size is not a claim to check.
+func paintsNothing(glyph glyphRecord) bool {
+	if finite(glyph.size.requireValue()) != 0 {
+		return false
 	}
-	return result
+	ink := glyph.inkQuad.required()
+	minX, maxX, minY, maxY := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
+	for index := 0; index+1 < len(ink); index += 2 {
+		x, y := finite(ink[index]), finite(ink[index+1])
+		minX, maxX, minY, maxY = min(minX, x), max(maxX, x), min(minY, y), max(maxY, y)
+	}
+	return (maxX-minX)*(maxY-minY) == 0
 }
 
-func validateUnicodeGlyph(glyph rec.Map) {
-	binding := rec.FetchMap(glyph, "unicode_binding")
-	parts, ok := rec.Fetch(glyph, "unicode_components").([]any)
+func validateUnicodeGlyph(glyph glyphRecord) {
+	binding := bindingFromRecord(glyph.unicodeBinding.required())
+	parts, ok := glyph.components.requireValue().([]any)
 	if !ok || len(parts) < 1 || len(parts) > maxComponents {
-		rec.Fail("Invalid PDF Unicode component coverage")
+		fail("Invalid PDF Unicode component coverage")
 	}
 	var joined strings.Builder
 	for _, value := range parts {
-		part := rec.AsMap(value)
-		_, nestedBinding := part["unicode_binding"]
-		_, nestedComponents := part["unicode_components"]
-		if nestedBinding || nestedComponents {
-			rec.Fail("Nested PDF Unicode binding")
+		part := glyphFromRecord(asMap(value))
+		if part.unicodeBinding.present || part.components.present {
+			fail("Nested PDF Unicode binding")
 		}
 		validateGlyph(part)
 	}
-	geometry.Numbers(rec.FetchList(binding, "baseline"), 2)
-	geometry.Numbers(rec.FetchList(binding, "advance"), 2)
+	geometry.Numbers(binding.baseline.required(), 2)
+	geometry.Numbers(binding.advance.required(), 2)
 	derived := []string{}
-	if _, measured := glyph["outline_binding"]; measured {
+	if glyph.outlineBinding.present {
 		derived = []string{"outline_binding", "ink_quad"}
 	}
 	for _, value := range parts {
-		joined.WriteString(rec.FetchString(rec.AsMap(value), "text"))
+		joined.WriteString(glyphFromRecord(asMap(value)).text.required())
 	}
-	text := rec.FetchString(binding, "text")
-	first := rec.AsMap(parts[0])
-	if text != rec.Fetch(glyph, "text") || utf8.RuneCountInString(text) <= 1 || joined.String() != rec.Fetch(glyph, "text") ||
-		!rec.Equal(without(glyph, append([]string{"text", "unicode_binding", "unicode_components"}, derived...)...),
+	text := binding.text.required()
+	first := asMap(parts[0])
+	if text != glyph.text.requireValue() || utf8.RuneCountInString(text) <= 1 || joined.String() != glyph.text.requireValue() ||
+		!equalValues(without(glyph.base, append([]string{"text", "unicode_binding", "unicode_components"}, derived...)...),
 			without(first, append([]string{"text"}, derived...)...)) {
-		rec.Fail("PDF Unicode binding differs from components")
+		fail("PDF Unicode binding differs from components")
 	}
 }
 
-func validateWord(word rec.Map, inventory map[any]rec.Map) {
+type wordGlyph struct {
+	text    field[string]
+	inkQuad []any
+}
+
+func validateWord(word wordRecord, inventory map[any]wordGlyph) {
 	offset := int64(0)
 	seen := map[any]bool{}
 	var text strings.Builder
-	for _, value := range rec.FetchList(word, "characters_to_glyphs") {
-		row := rec.AsMap(value)
-		id := rec.Fetch(row, "glyph")
+	for _, value := range word.characters.required() {
+		row := relationFromRecord(value)
+		id := identity(row.glyphID.requireValue())
 		glyph, ok := inventory[id]
 		if !ok || seen[id] {
-			rec.Fail("Word glyph relationship is dangling or repeated")
+			fail("Word glyph relationship is dangling or repeated")
 		}
 		seen[id] = true
-		glyphText := rec.FetchString(glyph, "text")
+		glyphText := glyph.text.required()
 		length := int64(utf8.RuneCountInString(norm.NFKC.String(glyphText)))
-		if !rec.Equal(rec.Fetch(row, "characters"), []any{offset, offset + length}) {
-			rec.Fail("Word character-to-glyph offsets differ")
+		if !equalValues(row.characters.requireValue(), []any{offset, offset + length}) {
+			fail("Word character-to-glyph offsets differ")
 		}
 		offset += length
 		text.WriteString(glyphText)
 	}
 	joined := text.String()
-	if joined != "" && rec.Fetch(word, "text") == joined && rec.Fetch(word, "normalized_text") == norm.NFKC.String(joined) {
+	if joined != "" && word.text.requireValue() == joined && word.normalized.requireValue() == norm.NFKC.String(joined) {
 		return
 	}
-	rec.Fail("Word text differs from native glyphs")
+	fail("Word text differs from native glyphs")
 }
 
 // extreme is Array#min or #max on JSON numbers: the element itself, as Ruby returns it.
 func extreme(values []any, less bool) any {
 	result := values[0]
-	best, _ := rec.Number(result)
+	best, _ := numberOf(result)
 	for _, value := range values[1:] {
-		number, _ := rec.Number(value)
+		number, _ := numberOf(value)
 		if (less && number < best) || (!less && number > best) {
 			result, best = value, number
 		}
@@ -382,22 +389,22 @@ func extreme(values []any, less bool) any {
 	return result
 }
 
-func validateWordBounds(word rec.Map, inventory map[any]rec.Map) {
+func validateWordBounds(word wordRecord, inventory map[any]wordGlyph) {
 	xs, ys := []any{}, []any{}
-	for _, value := range rec.FetchList(word, "characters_to_glyphs") {
-		glyph, ok := inventory[rec.Fetch(rec.AsMap(value), "glyph")]
+	for _, value := range word.characters.required() {
+		glyph, ok := inventory[identity(relationFromRecord(value).glyphID.requireValue())]
 		if !ok {
-			panic(rec.Failure{Message: "key not found", Lookup: true})
+			lookupFail("key not found")
 		}
-		quad := rec.FetchList(glyph, "ink_quad")
+		quad := glyph.inkQuad
 		xs = append(xs, quad[0], quad[2], quad[4], quad[6])
 		ys = append(ys, quad[1], quad[3], quad[5], quad[7])
 	}
 	if len(xs) == 0 {
-		rec.Fail("Word bounds differ from glyph outlines")
+		fail("Word bounds differ from glyph outlines")
 	}
 	expected := []any{[]any{extreme(xs, true), extreme(ys, true), extreme(xs, false), extreme(ys, false)}}
-	if !rec.Equal(rec.Fetch(word, "boxes"), expected) || rec.Fetch(word, "box_kind") != "ink" {
-		rec.Fail("Word bounds differ from glyph outlines")
+	if !equalValues(word.boxes.requireValue(), expected) || word.boxKind.requireValue() != "ink" {
+		fail("Word bounds differ from glyph outlines")
 	}
 }

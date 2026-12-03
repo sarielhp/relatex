@@ -100,7 +100,7 @@ func children(e *element, name string) []*element {
 func visibleLayers(place ipeView) map[string]bool {
 	visible := map[string]bool{}
 	if place.view != nil {
-		for _, name := range strings.Fields(place.view.attr("layers")) {
+		for name := range strings.FieldsSeq(place.view.attr("layers")) {
 			visible[name] = true
 		}
 		return visible

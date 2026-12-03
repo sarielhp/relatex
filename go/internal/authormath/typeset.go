@@ -1,17 +1,16 @@
 package authormath
 
 import (
-	"bufio"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
@@ -32,16 +31,26 @@ type Typesetter struct {
 	Directory string
 	Header    string
 	Doctor    *texsandbox.Doctor
-	Attempt   string // RELATEX_ATTEMPT, the run's name in the collector's records
+	// ResourceRoot is the repository root holding the collector (tex/) the run loads.
+	ResourceRoot string
+	Attempt      string // RELATEX_ATTEMPT, the run's name in the collector's records
 }
 
 // CandidateID is the file name of the index-th candidate (from 0).
 func CandidateID(index int) string { return fmt.Sprintf("c%05d", index+1) }
 
-// Typeset is each candidate's MathML, its formulas in the order TeX made them, by candidate id.
+// Typeset returns each candidate's MathML list in the order TeX made them, by candidate id.
 // A candidate TeX did not typeset has no entry.
-func (t *Typesetter) Typeset(ids []string) map[string]any {
-	results := map[string]any{}
+func (t *Typesetter) Typeset(ids []string) (_ map[string][]string, err error) {
+	defer recoverMath(&err)
+	if t == nil || t.Doctor == nil {
+		return nil, stagefail.Failure{Message: "missing TeX toolchain"}
+	}
+	return t.typeset(ids), nil
+}
+
+func (t *Typesetter) typeset(ids []string) map[string][]string {
+	results := map[string][]string{}
 	remaining := ids
 	fonts := texsandbox.NewFontGenerator(t.Doctor.Engine)
 	for attempt := range restarts {
@@ -50,9 +59,7 @@ func (t *Typesetter) Typeset(ids []string) map[string]any {
 		}
 		t.write(remaining)
 		t.run(attempt, fonts)
-		for id, mathml := range t.formulas(attempt) {
-			results[id] = mathml
-		}
+		maps.Copy(results, t.formulas(attempt))
 		stopped := t.stoppedIn()
 		if stopped == "" {
 			break
@@ -100,9 +107,14 @@ func (t *Typesetter) write(ids []string) {
 		"\\AddToHook{begindocument/before}{\\RequirePackage{relatex-external}}\n\\input{paper.tex}\n")
 }
 
+// run is one LuaLaTeX run in the TeX sandbox, as the paper's builds run (decision 129, amendment
+// 7): it typesets the author's own macros, so it may write only its directory, and openout_any is
+// the sandbox's, not the caller's. The collector (tex/) is shown read-only beside the TeX tree. On
+// Windows the run gets TeX's own limits instead (D1).
 func (t *Typesetter) run(attempt int, fonts *texsandbox.FontGenerator) {
-	tex := filepath.Join(Root, "tex")
-	environment := texsandbox.WithGeneratedFonts(map[string]string{"TEXINPUTS": command.SearchList(".", tex, ""), "LUAINPUTS": command.SearchList(tex, ""),
+	tex, _ := filepath.Abs(filepath.Join(t.ResourceRoot, "tex"))
+	environment := texsandbox.WithGeneratedFonts(map[string]string{"PATH": command.ToolPath(t.Doctor.Engine),
+		"TEXINPUTS": command.SearchList(".", tex, ""), "LUAINPUTS": command.SearchList(tex, ""),
 		"TEXFORMATS": filepath.Dir(t.Doctor.FormatPath()), "TEXMFVAR": filepath.Join(t.Directory, "texmf-var"),
 		"TEXMFCACHE":     texsandbox.SeedFontCache(filepath.Join(t.Directory, "texmf-cache"), t.Doctor),
 		"RELATEX_STREAM": filepath.ToSlash(filepath.Join(t.Directory, fmt.Sprintf("stream-%d.jsonl", attempt))),
@@ -113,59 +125,45 @@ func (t *Typesetter) run(attempt int, fonts *texsandbox.FontGenerator) {
 		"inject.tex"}
 	logPath := filepath.Join(t.Directory, "paper.run.log")
 	deadline := time.Now().Add(600 * time.Second)
-	fonts.RunPass(logPath, deadline, func() rec.Map {
-		return command.Run(arguments, t.Directory, logPath, 600*time.Second, environment)
-	}, nil)
+	runFontPass(fonts, logPath, deadline, t.Doctor, arguments, t.Directory, tex, environment)
 }
 
 // formulas: candidate id => the MathML of its formulas, in order. Each candidate file's formulas
 // carry it as their source; an alignment's rows share the entity of its cells.
-func (t *Typesetter) formulas(attempt int) map[string]any {
-	file, err := os.Open(filepath.Join(t.Directory, fmt.Sprintf("stream-%d.jsonl", attempt)))
-	if err != nil {
-		return map[string]any{}
+func (t *Typesetter) formulas(attempt int) map[string][]string {
+	math := readStreamMathRows(filepath.Join(t.Directory, fmt.Sprintf("stream-%d.jsonl", attempt)))
+	if len(math) == 0 {
+		return map[string][]string{}
 	}
-	defer file.Close()
-	math := []rec.Map{}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1<<20), 1<<30)
-	for scanner.Scan() {
-		value, decodeErr := canonjson.Decode(strings.NewReader(scanner.Text()))
-		row, isMap := value.(rec.Map)
-		if decodeErr == nil && isMap && row["kind"] == "math" && truthy(row["formula"]) {
-			math = append(math, row)
+	entities := map[Reference]string{}
+	for _, row := range math {
+		if !row.hasGroup {
+			continue
+		}
+		row.entity.checkKey(len(entities) == 0)
+		if entities[row.entity] == "" {
+			entities[row.entity] = candidateOf(row.sourceFile)
 		}
 	}
-	entities := map[any]string{}
+	found := map[string][]string{}
 	for _, row := range math {
-		location, _ := row["source"].(rec.Map)
-		entity := rec.Fetch(row, "entity")
-		if truthy(location["group"]) && entities[entity] == "" {
-			entities[entity] = candidateOf(row)
-		}
-	}
-	found := map[string]any{}
-	for _, row := range math {
-		location, hasSource := row["source"].(rec.Map)
-		name := entities[rec.Fetch(row, "entity")]
-		if truthy(row["source"]) {
+		row.entity.checkKey(len(entities) == 0)
+		name := entities[row.entity]
+		if row.hasSource {
 			name = ""
-			if !hasSource || !truthy(location["group"]) {
-				name = candidateOf(row)
+			if !row.hasGroup {
+				name = candidateOf(row.sourceFile)
 			}
 		}
 		if name != "" {
-			list, _ := found[name].([]any)
-			found[name] = append(list, rec.Fetch(row, "mathml"))
+			found[name] = append(found[name], row.mathml)
 		}
 	}
 	return found
 }
 
-func candidateOf(row rec.Map) string {
-	location, _ := row["source"].(rec.Map)
-	name := filepath.Base(fmt.Sprint(nilToEmpty(location["file"])))
-	name = strings.TrimSuffix(name, ".tex")
+func candidateOf(file string) string {
+	name := candidateBaseName(file)
 	if candidateName.MatchString(name) {
 		return name
 	}
@@ -181,7 +179,7 @@ func nilToEmpty(value any) any {
 
 // CollectorDigest is the digest of the collector's files (tex/*), which a cached retypesetting
 // depends on.
-func CollectorDigest() string { return collectorDigest() }
+func CollectorDigest(root string) string { return collectorDigest(root) }
 
 // Difference is "" when two MathML trees have the same structure (decision 064's projection:
 // element names, text and mathvariant), else where they first differ.

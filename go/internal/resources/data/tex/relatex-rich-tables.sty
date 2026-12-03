@@ -36,6 +36,8 @@
 \AddToHook{begindocument/end}[relatex-revtex-tables]{%
   \@ifundefined{insert@column@array@new}{}{%
     \ifx\insert@column\insert@column@array@new
+      % Guarded (step B): the wrappers pass one argument on.
+      \ltd@ifhookable\@mkpream{1}{\ltd@ifhookable\@multispan{1}{%
       \let\ltd@revtex@insert\insert@column
       \def\insert@column{\directlua{ltd.tables.modern.core_column()}%
         \ltdKernelCellBegin{\ifcase\@chnum c\or l\or r\else l\fi}\ltd@revtex@insert\ltdKernelCellEnd}%
@@ -44,7 +46,7 @@
       \let\ltd@revtex@xarraycr\@xarraycr
       \def\@xarraycr{\directlua{ltd.tables.modern.core_row_end()}\ltd@revtex@xarraycr}%
       \let\ltd@revtex@multispan\@multispan
-      \def\@multispan#1{\ltd@revtex@multispan{#1}\directlua{ltd.tables.modern.core_span(\number#1)}}%
+      \def\@multispan#1{\ltd@revtex@multispan{#1}\directlua{ltd.tables.modern.core_span(\number#1)}}}{}}{}%
     \fi}}
 % AASTeX 6's \tablehead: \zztablehead stores the head as \pt@head, which each deluxetable runs at the top of its
 % tabular. The head is bracketed by two row-level marks, so the rows between the class's spacer row and its closing
@@ -53,10 +55,26 @@
 \def\ltd@aastex@head@end{\noalign{\directlua{ltd.tables.modern.class_head_end()}}}
 % A generic hook cannot patch \zztablehead (its body changes catcodes), so the class's macro is wrapped.
 \AddToHook{begindocument/end}[relatex-aastex-head]{%
-  \@ifundefined{zztablehead}{}{%
+  \@ifundefined{zztablehead}{}{\ltd@ifhookable\zztablehead{1}{%
     \let\ltd@aastex@zztablehead\zztablehead
     \def\zztablehead#1{\ltd@aastex@zztablehead{#1}%
-      \expandafter\gdef\expandafter\pt@head\expandafter{\expandafter\ltd@aastex@head@begin\pt@head\ltd@aastex@head@end}}}}
+      \expandafter\gdef\expandafter\pt@head\expandafter{\expandafter\ltd@aastex@head@begin\pt@head\ltd@aastex@head@end}}}{}}}
+% AASTeX 5's \tablehead (aastex.cls, emulateapj) and AASTeX 6.3's splitdeluxetable head (\xxtablehead) put the class's
+% own rows around the author's: a spacer row above, and for AASTeX 5 a rule and a spacer row below, or the column numbers
+% row of \colnumbers, which leaves the author's last row open. The marks bracket the author's argument itself: the first
+% runs before its first row begins, the last after its last cell, open or ended. Both are expandable \directlua calls that
+% leave no token, so at a row's start the alignment reads past them as past nothing (a \noalign there would end the
+% open row of \colnumbers, and changes nothing else either way) (relatex-rich-tables.lua, class_head_rows_begin).
+\def\ltd@aastex@rows@begin{\directlua{ltd.tables.modern.class_head_rows_begin()}}
+\def\ltd@aastex@rows@end{\directlua{ltd.tables.modern.class_head_end()}}
+\AddToHook{begindocument/end}[relatex-aastex-head]{%
+  \@ifundefined{zztablehead}{%
+    \@ifundefined{pt@head}{}{\@ifundefined{tablehead}{}{\ltd@ifhookable\tablehead{1}{%
+      \let\ltd@aastex@tablehead\tablehead
+      \long\def\tablehead#1{\ltd@aastex@tablehead{\ltd@aastex@rows@begin#1\ltd@aastex@rows@end}}}{}}}}{}%
+  \@ifundefined{xxtablehead}{}{\ltd@ifhookable\xxtablehead{1}{%
+    \let\ltd@aastex@xxtablehead\xxtablehead
+    \long\def\xxtablehead#1{\ltd@aastex@xxtablehead{\ltd@aastex@rows@begin#1\ltd@aastex@rows@end}}}{}}}
 % A math array inside a table cell is no row of that table (relatex-rich-tables.lua, nested_array_begin).
 \AddToHook{env/array/begin}[relatex-nested-array]{\directlua{ltd.tables.modern.nested_array_begin()}}
 \AddToHook{env/array/end}[relatex-nested-array]{\directlua{ltd.tables.modern.nested_array_end()}}
@@ -118,10 +136,19 @@
         \adl@preaminit
         \@arstrut \@preamble\hbox{}\endgroup
         \global\advance\adl@currentcolumn#1\ignorespaces}
+% colortbl loaded after arydshln rewrites arydshln's \multicolumn as it rewrites the kernel's
+% (\long, three colour resets before \@arstrut): its multicolumn cells came with column 0 and
+% span 1 (papers6/1470). The same rewrite of both forms finds and replaces that one.
+\def\ltd@adl@colortbl#1#2\@arstrut#3\relax{\long\def#1##1##2##3{#2\let\CT@cell@color\relax
+  \let\CT@column@color\relax\let\CT@do@color\relax\@arstrut#3}}
+\expandafter\ltd@adl@colortbl\expandafter\ltd@adl@multicolumn@ct\ltd@adl@multicolumn{#1}{#2}{#3}\relax
+\expandafter\ltd@adl@colortbl\expandafter\ltd@adl@multicolumn@ct@counted
+  \ltd@adl@multicolumn@counted{#1}{#2}{#3}\relax
 \AddToHook{begindocument/end}[relatex-arydshln-tables]{%
   \ifdefined\ltd@tbl@span
     \ifx\@addamp\ltd@adl@addamp \let\@addamp\ltd@adl@addamp@counted \fi
     \ifx\multicolumn\ltd@adl@multicolumn \let\multicolumn\ltd@adl@multicolumn@counted \fi
+    \ifx\multicolumn\ltd@adl@multicolumn@ct \let\multicolumn\ltd@adl@multicolumn@ct@counted \fi
   \fi}
 % mdwtab replaces array's whole cell machinery: its column templates are built by \tab@commit from
 % \tab@midtext (the cell body, with the column's pre and post text around it). Each committed
@@ -155,13 +182,84 @@
     \directlua{ltd.tables.modern.core_column()}%
     \ltd@mdwtab@commit
     \let\tab@midtext\ltd@mdwtab@mid}%
+  \ltd@ifhookable\tab@readpreamble{1}{%
   \let\ltd@mdwtab@readpreamble\tab@readpreamble
   \def\tab@readpreamble##1{\ltd@mdwtab@readpreamble{##1}%
-    \directlua{ltd.tables.modern.core_preamble_end()}}%
+    \directlua{ltd.tables.modern.core_preamble_end()}}}{}%
+  \ltd@ifhookable\@array{[1]2}{%
   \let\ltd@mdwtab@array\@array
-  \def\@array[##1]##2{\directlua{ltd.tables.array('\luaescapestring{\unexpanded{##2}}')}\ltd@mdwtab@array[##1]{##2}}%
+  \def\@array[##1]##2{\directlua{ltd.tables.array('\luaescapestring{\unexpanded{##2}}')}\ltd@mdwtab@array[##1]{##2}}}{}%
+  \ltd@ifhookable\@mkpream{1}{%
   \let\ltd@mdwtab@mkpream\@mkpream
-  \def\@mkpream##1{\directlua{ltd.tables.array('\luaescapestring{\unexpanded{##1}}')}\ltd@mdwtab@mkpream{##1}}%
+  \def\@mkpream##1{\directlua{ltd.tables.array('\luaescapestring{\unexpanded{##1}}')}\ltd@mdwtab@mkpream{##1}}}{}%
+  \ltd@ifhookable\@multispan{*}{%
   \AddToHookWithArguments{cmd/@multispan/after}[relatex-kernel-table]{%
-    \directlua{ltd.tables.modern.core_span(tonumber('\luaescapestring{##1}'))}}}
+    \directlua{ltd.tables.modern.core_span(tonumber('\luaescapestring{##1}'))}}}{}}
+% tabularray (tblr) builds no \halign: it measures every cell in trial passes, then builds each cell as boxes
+% (\__tblr_build_cell_background:NN, then \__tblr_build_cell_content:NN, row #1, column #2) in rows of plain hboxes,
+% inside $\vcenter{..}$. The final build is the one after \lTblrMeasuringBool turns false, just before
+% \__tblr_build_whole:; only it opens a table context, and only its cells carry their identity, so the cells that ship
+% are the table's cells (relatex-rich-tables.lua, tblr_row_snapshot). A cell another cell spans (omit) declares
+% nothing. A nested tblr and a long or tall one keep tabularray's formula (the product declares it,
+% table.tabularray_formula).
+\AddToHook{begindocument/end}[relatex-tabularray]{\@ifpackageloaded{tabularray}{\ltd@tblr@install}{}}
+\ExplSyntaxOn
+\tl_new:N \l__ltd_tblr_portrait_tl
+\bool_new:N \l__ltd_tblr_bool
+\cs_new_protected:Npn \ltd@tblr@install
+  {
+    \bool_if:nT
+      {
+        \cs_if_exist_p:N \__tblr_build_cell_content:NN && \cs_if_exist_p:N \__tblr_build_cell_background:NN
+        && \cs_if_exist_p:N \__tblr_build_whole:
+      }
+      { \ltd_tblr_hooks: }
+  }
+% Whether cell (row #1, column #2) is one the final build of an instrumented table ships, and no other cell spans.
+\cs_new_protected:Npn \ltd_tblr_shipped:NNT #1 #2 #3
+  {
+    \bool_if:nT { \l__ltd_tblr_bool && ! \lTblrMeasuringBool && \int_compare_p:nNn { \gTblrLevelInt } = { 1 } }
+      { \int_compare:nNnT { \__tblr_data_item:neen { cell } {#1} {#2} { omit } } = { 0 } {#3} }
+  }
+\cs_new_protected:Npn \ltd_tblr_hooks:
+  {
+    \cs_set_eq:NN \ltd_tblr_build_whole: \__tblr_build_whole:
+    \cs_set_eq:NN \ltd_tblr_cell_content:NN \__tblr_build_cell_content:NN
+    \cs_set_protected:Npn \__tblr_build_whole:
+      {
+        \tl_set:Ne \l__ltd_tblr_portrait_tl { \__tblr_spec_item:nn { outer } { portrait } }
+        \bool_set:Nn \l__ltd_tblr_bool
+          {
+            \int_compare_p:nNn { \gTblrLevelInt } = { 1 }
+            && ! \str_if_eq_p:ee { \l__ltd_tblr_portrait_tl } { long }
+            && ! \str_if_eq_p:ee { \l__ltd_tblr_portrait_tl } { tall }
+          }
+        \bool_if:NTF \l__ltd_tblr_bool
+          {
+            \directlua{ltd.tables.begin_tblr()}
+            \ltd_tblr_build_whole:
+            \directlua{ltd.tables.end_tblr(\int_use:N \c@colcount)}
+          }
+          { \ltd_tblr_build_whole: }
+      }
+    % The cell begins before its background (a rule tabularray paints in the cell box first) and ends after its content.
+    \cs_set_eq:NN \ltd_tblr_cell_background:NN \__tblr_build_cell_background:NN
+    \cs_set_protected:Npn \__tblr_build_cell_background:NN ##1 ##2
+      {
+        \ltd_tblr_shipped:NNT ##1 ##2
+          {
+            \directlua{ltd.tables.modern.begin_tblr_cell(\int_eval:n{##1},\int_eval:n{##2},
+              '\luaescapestring{\tl_use:N \g__tblr_cell_halign_tl}',\int_use:N \lTblrCellColSpanInt,
+              \int_use:N \lTblrCellRowSpanInt,'\luaescapestring{\tl_use:N \g__tblr_cell_middle_tl}',
+              \number\dimexpr\l__tblr_x_tl\relax)}
+          }
+        \ltd_tblr_cell_background:NN ##1 ##2
+      }
+    \cs_set_protected:Npn \__tblr_build_cell_content:NN ##1 ##2
+      {
+        \ltd_tblr_cell_content:NN ##1 ##2
+        \ltd_tblr_shipped:NNT ##1 ##2 { \directlua{ltd.tables.modern.end_cell()} }
+      }
+  }
+\ExplSyntaxOff
 \endinput

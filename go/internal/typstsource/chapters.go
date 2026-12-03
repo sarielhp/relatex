@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 type bookFile struct {
@@ -28,7 +28,7 @@ var ruleKeys = []string{"heading", "equation", "figure:image", "figure:table"}
 func (e *exporter) hasChapters() bool {
 	for id := range e.nodes {
 		node := e.node(id)
-		if toS(node["type"]) == "section" && dig(node, "semantics", "counter") == "chapter" {
+		if node.Type == "section" && node.Semantics != nil && ptrText(node.Semantics.Counter) == "chapter" {
 			return true
 		}
 	}
@@ -65,7 +65,7 @@ func (e *exporter) renderBookPass() (string, []bookFile) {
 	for _, unit := range units {
 		e.resetUnitTheorems()
 		prefix := e.mainRulePrefix(emitted)
-		body := e.renderNodeSlice(unit.nodes)
+		body := joinPresent("\n\n", e.renderNodeSlice(unit.nodes), e.closeAbstract())
 		if body == "" && !unit.front {
 			continue
 		}
@@ -109,10 +109,19 @@ func (e *exporter) assembleBook(settings, front string, rendered []renderedUnit)
 		sections = append(sections, include)
 		files = append(files, bookFile{
 			path:    relPath,
-			content: head + "\n" + unit.body + "\n",
+			content: chapterImports(head, unit.body) + "\n" + unit.body + "\n",
 		})
 	}
 	return strings.Join(sections, "\n\n") + "\n", files
+}
+
+// chapterImports adds to a chapter's imports the reset state main.typ defines: a state is global by its
+// key, so the chapter's own definition is the same state its updates reach.
+func chapterImports(head, body string) string {
+	if strings.Contains(body, resetStateName+".update(") {
+		head += "#let " + resetStateName + " = state(\"" + resetStateName + "\", ())\n"
+	}
+	return head
 }
 
 func joinNonEmpty(items ...string) []string {
@@ -126,13 +135,13 @@ func joinNonEmpty(items ...string) []string {
 }
 
 func (e *exporter) bookUnits() []unitSpec {
-	kids := children(e.node(rec.Fetch(e.document, "root")))
+	kids := e.node(e.document.Root).Children
 	units := []unitSpec{}
 	pending := []string{}
 	sawSection := false
 	for _, id := range kids {
 		node := e.node(id)
-		if toS(node["type"]) != "section" {
+		if node.Type != "section" {
 			pending = append(pending, id)
 			continue
 		}
@@ -158,24 +167,24 @@ func (e *exporter) bookUnits() []unitSpec {
 	return units
 }
 
-func (e *exporter) isPartSection(node rec.Map) bool {
-	if dig(node, "semantics", "counter") == "part" {
+func (e *exporter) isPartSection(node *paperdoc.Node) bool {
+	if node.Semantics != nil && ptrText(node.Semantics.Counter) == "part" {
 		return true
 	}
-	for _, cid := range children(node) {
+	for _, cid := range node.Children {
 		child := e.node(cid)
-		if toS(child["type"]) == "section" && dig(child, "semantics", "counter") == "chapter" {
+		if child.Type == "section" && child.Semantics != nil && ptrText(child.Semantics.Counter) == "chapter" {
 			return true
 		}
 	}
 	return false
 }
 
-func (e *exporter) partUnits(section rec.Map) []unitSpec {
+func (e *exporter) partUnits(section *paperdoc.Node) []unitSpec {
 	units := []unitSpec{}
 	pending := []string{}
-	for _, cid := range children(section) {
-		if toS(e.node(cid)["type"]) != "section" {
+	for _, cid := range section.Children {
+		if e.node(cid).Type != "section" {
 			pending = append(pending, cid)
 			continue
 		}

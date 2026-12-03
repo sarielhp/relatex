@@ -7,71 +7,68 @@ import (
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
-func fixtureDocument() rec.Map {
-	heading := func(id string, level int64) rec.Map {
-		return rec.Map{"id": id, "type": "heading", "children": []any{}, "semantics": rec.Map{"level": level},
-			"content": []any{rec.Map{"type": "text", "text": id}}}
+func fixtureDocument() map[string]any {
+	heading := func(id string, level int64) map[string]any {
+		return map[string]any{"id": id, "type": "heading", "children": []any{}, "semantics": map[string]any{"level": level},
+			"content": []any{map[string]any{"type": "text", "text": id}}}
 	}
-	return rec.Map{
-		"language":    rec.Map{"tag": "de", "source": "babel", "name": "ngerman"},
+	return map[string]any{
+		"language":    map[string]any{"tag": "de", "source": "babel", "name": "ngerman"},
 		"block_order": []any{"h1", "p1", "h3", "p2", "t1", "d1"},
-		"nodes": rec.Map{
-			"root": rec.Map{"id": "root", "type": "document", "children": []any{"h1", "p1", "h3", "p2", "f1", "t1"}},
+		"nodes": map[string]any{
+			"root": map[string]any{"id": "root", "type": "document", "children": []any{"h1", "p1", "h3", "p2", "f1", "t1"}},
 			"h1":   heading("h1", 1),
 			"h3":   heading("h3", 3),
-			"p1": rec.Map{"id": "p1", "type": "paragraph", "children": []any{}, "content": []any{
-				rec.Map{"type": "text", "text": "Hallo"},
-				rec.Map{"type": "text", "text": "hello", "lang": "en"},
-				rec.Map{"type": "text", "text": "???", "lang": "und", "id": "s1"},
-				rec.Map{"type": "math", "node": "m1"}, rec.Map{"type": "math", "node": "m2"}}},
-			"m1": rec.Map{"id": "m1", "type": "math", "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>`},
-			"m2": rec.Map{"id": "m2", "type": "math", "mathml": `<math alttext="y" xmlns="http://www.w3.org/1998/Math/MathML"><mi>y</mi></math>`},
-			"f1": rec.Map{"id": "f1", "type": "figure_float", "children": []any{"p2"}},
-			"p2": rec.Map{"id": "p2", "type": "paragraph", "children": []any{}, "content": []any{
-				rec.Map{"type": "image", "id": "i1", "asset": "a"},
-				rec.Map{"type": "image", "id": "i2", "asset": "b", "alt": "A plot", "alt_provenance": "model"}}},
-			"t1": rec.Map{"id": "t1", "type": "table_float", "children": []any{}, "content": []any{
-				rec.Map{"type": "table_grid", "id": "g1", "grid": rec.Map{"cells": []any{
-					rec.Map{"row": int64(0), "column": int64(0), "content": []any{rec.Map{"type": "image", "id": "i3", "asset": "c", "alt": "x"}}}}}},
+			"p1": map[string]any{"id": "p1", "type": "paragraph", "children": []any{}, "content": []any{
+				map[string]any{"type": "text", "text": "Hallo"},
+				map[string]any{"type": "text", "text": "hello", "lang": "en"},
+				map[string]any{"type": "text", "text": "???", "lang": "und", "id": "s1"},
+				map[string]any{"type": "math", "node": "m1"}, map[string]any{"type": "math", "node": "m2"}}},
+			"m1": map[string]any{"id": "m1", "type": "math", "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>`},
+			"m2": map[string]any{"id": "m2", "type": "math", "mathml": `<math alttext="y" xmlns="http://www.w3.org/1998/Math/MathML"><mi>y</mi></math>`},
+			"f1": map[string]any{"id": "f1", "type": "figure_float", "children": []any{"p2"}},
+			"p2": map[string]any{"id": "p2", "type": "paragraph", "children": []any{}, "content": []any{
+				map[string]any{"type": "image", "id": "i1", "asset": "a"},
+				map[string]any{"type": "image", "id": "i2", "asset": "b", "alt": "A plot", "alt_provenance": "model"}}},
+			"t1": map[string]any{"id": "t1", "type": "table_float", "children": []any{}, "content": []any{
+				map[string]any{"type": "table_grid", "id": "g1", "grid": map[string]any{"cells": []any{
+					map[string]any{"row": int64(0), "column": int64(0), "content": []any{map[string]any{"type": "image", "id": "i3", "asset": "c", "alt": "x"}}}}}},
 				ruledTable()}},
-			"d1": rec.Map{"id": "d1", "type": "display_math", "children": []any{}, "content": []any{
-				rec.Map{"type": "image", "id": "i4", "asset": "d", "alt": "formula"}}},
+			"d1": map[string]any{"id": "d1", "type": "display_math", "children": []any{}, "content": []any{
+				map[string]any{"type": "image", "id": "i4", "asset": "d", "alt": "formula"}}},
 		},
 	}
 }
 
 // ruledTable is a cohort table whose first row a rule sets apart: it has column headers.
-func ruledTable() rec.Map {
-	tablemodel.Root = filepath.Join("..", "..", "..")
+func ruledTable() map[string]any {
 	file, err := os.Open(filepath.Join("..", "html", "testdata", "ruled-table.json"))
 	if err != nil {
 		panic(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	span, err := canonjson.Decode(file)
 	if err != nil {
 		panic(err)
 	}
-	return rec.AsMap(span)
+	return span.(map[string]any)
 }
 
-func rowsByCheck(t *testing.T, html string) map[string]rec.Map {
+func rowsByCheck(t *testing.T, html string) map[string]map[string]any {
 	t.Helper()
 	directory := t.TempDir()
 	if err := os.WriteFile(filepath.Join(directory, "index.html"), []byte(html), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := Structural(fixtureDocument(), nil, directory)
+	rows, err := Structural("../../..", fixtureDocument(), nil, directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := map[string]rec.Map{}
+	result := map[string]map[string]any{}
 	for _, value := range rows {
-		row := rec.AsMap(value)
+		row := value.(map[string]any)
 		result[row["check"].(string)] = row
 	}
 	return result
@@ -81,7 +78,7 @@ func TestStructuralRowsCountTheirGaps(t *testing.T) {
 	rows := rowsByCheck(t, `<!DOCTYPE html><html lang="de"><body><h1 id="t">T</h1><h2 id="h1">A</h2><h4 id="h3">B</h4>`+
 		`<math id='m1' xmlns='http://www.w3.org/1998/Math/MathML'><mi>x</mi></math><math id="m2" alttext="y"><mi>y</mi></math></body></html>`)
 	want := map[string]int64{"language_declared": 0, "language_parts": 1, "image_alternatives": 1, "image_drafts_reviewed": 1, "formula_alternatives": 1,
-		"table_headers": 1, "heading_levels": 1, "images_of_text": 2}
+		"table_headers": 1, "heading_levels": 1, "images_of_text": 1}
 	for check, count := range want {
 		row := rows[check]
 		if row == nil || row["count"] != count {
@@ -92,15 +89,16 @@ func TestStructuralRowsCountTheirGaps(t *testing.T) {
 			t.Errorf("%s status %v", check, row["status"])
 		}
 	}
-	heading := rec.AsMap(rows["heading_levels"]["items"].([]any)[0])
+	heading := rows["heading_levels"]["items"].([]any)[0].(map[string]any)
 	if heading["id"] != "h3" || heading["level"] != int64(4) || heading["previous"] != int64(2) {
 		t.Errorf("heading skip %v", heading)
 	}
 	kinds := []any{}
 	for _, item := range rows["images_of_text"]["items"].([]any) {
-		kinds = append(kinds, rec.AsMap(item)["kind"])
+		kinds = append(kinds, item.(map[string]any)["kind"])
 	}
-	if len(kinds) != 2 || kinds[0] != "table" || kinds[1] != "math" {
+	// i3 sits beside a real table in its float (decision 080 amendment 1): only the formula image counts.
+	if len(kinds) != 1 || kinds[0] != "math" {
 		t.Errorf("images of text %v", kinds)
 	}
 }
@@ -127,7 +125,7 @@ func TestLandmarkGroupAndVisualRows(t *testing.T) {
 		}
 	}
 	unlinked := rowsByCheck(t, `<body><a class="skip-link" href="#main">Skip</a><header><p role="status">N</p></header><main id="main"></main><nav id="contents"></nav>`)
-	if item := rec.AsMap(unlinked["landmarks"]["items"].([]any)[0]); item["missing"] != "contents" {
+	if item := unlinked["landmarks"]["items"].([]any)[0].(map[string]any); item["missing"] != "contents" {
 		t.Errorf("banner without the contents link: %v", item)
 	}
 }
@@ -135,7 +133,7 @@ func TestLandmarkGroupAndVisualRows(t *testing.T) {
 // A page without a title starts at h2: its first heading is no skip, a later jump is.
 func TestHeadingLevelsStartAnywhere(t *testing.T) {
 	items := headingItems([]byte(`<h2 id="a">A</h2><h3 id="b">B</h3><h2>C</h2><h4 id="d">D</h4>`))
-	if len(items) != 1 || rec.AsMap(items[0])["id"] != "d" {
+	if len(items) != 1 || items[0].IDString != "d" {
 		t.Fatalf("heading skips %v", items)
 	}
 }
@@ -145,7 +143,7 @@ func TestRuninHeadingsCountAsHeadings(t *testing.T) {
 	page := `<h2 id="a">A</h2><p><span class="runin-heading" role="heading" aria-level="3">T.</span> b</p>` +
 		`<p><span class="runin-heading" role="heading" aria-level="5">U.</span> c</p>`
 	items := headingItems([]byte(page))
-	if len(items) != 1 || rec.AsMap(items[0])["level"] != int64(5) || rec.AsMap(items[0])["previous"] != int64(3) {
+	if len(items) != 1 || items[0].Level != int64(5) || items[0].Previous != int64(3) {
 		t.Fatalf("heading skips %v", items)
 	}
 }
@@ -153,33 +151,33 @@ func TestRuninHeadingsCountAsHeadings(t *testing.T) {
 func TestPageLanguageMustMatchTheDocument(t *testing.T) {
 	rows := rowsByCheck(t, `<html lang="en">`)
 	items := rows["language_declared"]["items"].([]any)
-	if len(items) != 1 || rec.AsMap(items[0])["problem"] != "page_language" {
+	if len(items) != 1 || items[0].(map[string]any)["problem"] != "page_language" {
 		t.Fatalf("language items %v", items)
 	}
 }
 
 func TestUndeclaredLanguageIsAGap(t *testing.T) {
-	document := rec.Map{"language": rec.Map{"tag": "en", "source": "default"}, "block_order": []any{}, "nodes": rec.Map{}}
+	document := map[string]any{"language": map[string]any{"tag": "en", "source": "default"}, "block_order": []any{}, "nodes": map[string]any{}}
 	directory := t.TempDir()
 	if err := os.WriteFile(filepath.Join(directory, "index.html"), []byte(`<html lang="en">`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := Structural(document, nil, directory)
+	rows, err := Structural("../../..", document, nil, directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row := rec.AsMap(rows[0]); row["status"] != "gap" || rec.AsMap(row["items"].([]any)[0])["problem"] != "undeclared" {
+	if row := rows[0].(map[string]any); row["status"] != "gap" || row["items"].([]any)[0].(map[string]any)["problem"] != "undeclared" {
 		t.Fatalf("language row %v", row)
 	}
 }
 
 func TestReportKeepsTheClaimNullAndListsOpenItems(t *testing.T) {
-	violation := func(id string, count int64) any { return rec.Map{"id": id, "count": count} }
-	axe := rec.Map{"axe": "4.14.0", "tags": []any{}, "themes": rec.Map{
+	violation := func(id string, count int64) any { return map[string]any{"id": id, "count": count} }
+	axe := map[string]any{"axe": "4.14.0", "tags": []any{}, "themes": map[string]any{
 		"light": []any{violation("image-alt", 2)}, "dark": []any{violation("image-alt", 2), violation("color-contrast", 5)}}}
-	structural := []any{rec.Map{"check": "table_headers", "criterion": "1.3.1", "status": "gap", "count": int64(3)},
-		rec.Map{"check": "heading_levels", "criterion": "2.4.6", "status": "pass", "count": int64(0)}}
-	report := Report("measured", "", axe, structural)
+	structural := []any{map[string]any{"check": "table_headers", "criterion": "1.3.1", "status": "gap", "count": int64(3)},
+		map[string]any{"check": "heading_levels", "criterion": "2.4.6", "status": "pass", "count": int64(0)}}
+	report := reportRecord(t, "measured", "", axe, structural)
 	if _, ok := report["claim"]; !ok || report["claim"] != nil || report["schema_version"] != SchemaVersion {
 		t.Fatalf("report %v", report)
 	}
@@ -187,34 +185,52 @@ func TestReportKeepsTheClaimNullAndListsOpenItems(t *testing.T) {
 	if len(items) != 3 {
 		t.Fatalf("open items %v", items)
 	}
-	first := rec.AsMap(items[0])
+	first := items[0].(map[string]any)
 	if first["id"] != "image-alt" || first["count"] != int64(2) || len(first["themes"].([]any)) != 2 {
 		t.Errorf("first item %v", first)
 	}
-	if third := rec.AsMap(items[2]); third["source"] != "structural" || third["id"] != "table_headers" {
+	if third := items[2].(map[string]any); third["source"] != "structural" || third["id"] != "table_headers" {
 		t.Errorf("structural item %v", third)
 	}
-	if Nodes(axe) != 9 {
-		t.Errorf("nodes %d", Nodes(axe))
+	if nodes, failure := Nodes(axe); nodes != 9 || failure != nil {
+		t.Errorf("nodes %d, error %v", nodes, failure)
 	}
-	if unverified := Report("unverified", "no browser", nil, structural); unverified["reason"] != "no browser" || unverified["axe"] != nil {
+	if unverified := reportRecord(t, "unverified", "no browser", nil, structural); unverified["reason"] != "no browser" || unverified["axe"] != nil {
 		t.Errorf("unverified %v", unverified)
 	}
 }
 
 func TestReportClaimsOnlyWhenEveryCheckPasses(t *testing.T) {
-	clean := rec.Map{"axe": "4.14.0", "tags": []any{}, "themes": rec.Map{"light": []any{}, "dark": []any{}}}
-	passing := []any{rec.Map{"check": "image_drafts_reviewed", "criterion": "1.1.1", "status": "pass", "count": int64(0)}}
-	if claim := Report("measured", "", clean, passing)["claim"]; claim != htmlkit.WCAGClaim {
+	clean := map[string]any{"axe": "4.14.0", "tags": []any{}, "themes": map[string]any{"light": []any{}, "dark": []any{}}}
+	passing := []any{map[string]any{"check": "image_drafts_reviewed", "criterion": "1.1.1", "status": "pass", "count": int64(0)}}
+	if claim := reportRecord(t, "measured", "", clean, passing)["claim"]; claim != htmlkit.WCAGClaim {
 		t.Errorf("clean export claims %v", claim)
 	}
-	drafted := []any{rec.Map{"check": "image_drafts_reviewed", "criterion": "1.1.1", "status": "gap", "count": int64(1)}}
-	lightOnly := rec.Map{"axe": "4.14.0", "tags": []any{}, "themes": rec.Map{"light": []any{}}}
-	for name, report := range map[string]rec.Map{"draft": Report("measured", "", clean, drafted),
-		"one theme": Report("measured", "", lightOnly, passing), "unmeasured": Report("unmeasured", "axe failed", nil, passing),
-		"no structural checks": Report("measured", "", clean, []any{})} {
+	drafted := []any{map[string]any{"check": "image_drafts_reviewed", "criterion": "1.1.1", "status": "gap", "count": int64(1)}}
+	lightOnly := map[string]any{"axe": "4.14.0", "tags": []any{}, "themes": map[string]any{"light": []any{}}}
+	for name, report := range map[string]map[string]any{"draft": reportRecord(t, "measured", "", clean, drafted),
+		"one theme": reportRecord(t, "measured", "", lightOnly, passing), "unmeasured": reportRecord(t, "unmeasured", "axe failed", nil, passing),
+		"no structural checks": reportRecord(t, "measured", "", clean, []any{})} {
 		if report["claim"] != nil {
 			t.Errorf("%s: claims %v", name, report["claim"])
 		}
 	}
+}
+
+func reportRecord(t *testing.T, status, reason string, axe map[string]any, rows []any) map[string]any {
+	t.Helper()
+	report, err := Report(status, reason, axe, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+func fixtureWalk(t *testing.T, document, sourceMap map[string]any) *walk {
+	t.Helper()
+	w, err := newWalkFromMap(document, sourceMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
 }

@@ -2,11 +2,9 @@ package bundle
 
 import (
 	"bytes"
-	"maps"
 	"runtime"
 	"sync"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/svgoutline"
 )
 
@@ -18,36 +16,34 @@ import (
 // reading restores the layout byte for byte and every check runs on the whole record. On a
 // 303-page book (Lebl's Basic Analysis) the copies were 158 MB of a 562 MB layout.
 
-// expandLayout restores what the bundle left out (compactGlyph, shareLayoutSVG); a layout stored whole is returned as read.
+// expandLayout restores what the bundle left out; a layout stored whole is returned as read.
 func expandLayout(layout any) any {
-	return mapLayoutPages(unshareLayoutSVG(layout), expandGlyph)
+	m, ok := layout.(object)
+	if !ok || m == nil {
+		return layout
+	}
+	record := layoutFromRecord(m)
+	if pages, hasPages := record.pages.typed(); hasPages {
+		record.pages.set(codePages(restorePageSVGs(pages, record.sharedPaths.raw), expandGlyph))
+		record.sharedPaths.clear()
+	}
+	return record.record()
 }
 
-type glyphCodec func(glyph rec.Map, uses []rec.Map) rec.Map
+type glyphCodec func(glyph glyphRecord, uses []outlineRecord) glyphRecord
 
-// mapLayoutPages applies codec to every glyph of every page with an SVG, pages in parallel.
-func mapLayoutPages(layout any, codec glyphCodec) any {
-	source, ok := layout.(rec.Map)
-	if !ok {
-		return layout
-	}
-	pages, ok := source["pages"].([]any)
-	if !ok {
-		return layout
-	}
-	result := maps.Clone(source)
+// codePages applies the codec to every glyph of every page with an SVG, pages in parallel.
+func codePages(pages []any, codec glyphCodec) []any {
 	mapped := make([]any, len(pages))
 	failures := make([]any, len(pages))
 	work := make(chan int)
 	var group sync.WaitGroup
 	for range max(1, runtime.GOMAXPROCS(0)) {
-		group.Add(1)
-		go func() {
-			defer group.Done()
+		group.Go(func() {
 			for index := range work {
-				mapped[index], failures[index] = mapPage(pages[index], codec)
+				mapped[index], failures[index] = codePage(pages[index], codec)
 			}
-		}()
+		})
 	}
 	for index := range pages {
 		work <- index
@@ -59,115 +55,119 @@ func mapLayoutPages(layout any, codec glyphCodec) any {
 			panic(failure)
 		}
 	}
-	result["pages"] = mapped
-	return result
+	return mapped
 }
 
-func mapPage(value any, codec glyphCodec) (mapped any, failure any) {
+func codePage(value any, codec glyphCodec) (mapped any, failure any) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			failure = recovered
 		}
 	}()
-	page, ok := value.(rec.Map)
+	m, ok := value.(object)
 	if !ok {
 		return value, nil
 	}
-	glyphs, hasGlyphs := page["glyphs"].([]any)
-	text, hasSVG := page["svg"].(string)
+	return codePageGlyphs(pageFromRecord(m), codec), nil
+}
+
+func codePageGlyphs(page pageRecord, codec glyphCodec) object {
+	glyphs, hasGlyphs := page.glyphs.typed()
+	text, hasSVG := page.svg.typed()
 	if !hasGlyphs || !hasSVG {
-		return value, nil
+		return page.base
 	}
-	uses := svgoutline.For(decodeSVG(text)).Uses
-	result := maps.Clone(page)
-	coded := make([]any, len(glyphs))
-	for index, glyph := range glyphs {
-		coded[index] = glyph
-		if record, isMap := glyph.(rec.Map); isMap {
-			coded[index] = codec(record, uses)
-		}
+	native := svgoutline.For(decodeSVG(text)).Uses
+	uses := make([]outlineRecord, len(native))
+	for i, binding := range native {
+		uses[i] = outlineFromRecord(binding)
 	}
-	result["glyphs"] = coded
-	return result, nil
+	page.glyphs.set(codeGlyphs(glyphs, uses, codec))
+	return page.record()
 }
 
 // compactGlyph leaves out of a glyph (and of its Unicode components) the binding fields its
 // SVG use holds and an ink quad equal to the use's bounds at the baseline.
-func compactGlyph(glyph rec.Map, uses []rec.Map) rec.Map {
-	binding, bound := glyph["outline_binding"].(rec.Map)
-	baseline, placed := glyph["baseline"].([]any)
-	if !bound || !placed {
+func compactGlyph(glyph glyphRecord, uses []outlineRecord) glyphRecord {
+	binding, baseline, ok := codecInputs(glyph)
+	if !ok {
 		return glyph
 	}
-	result := maps.Clone(glyph)
-	if rec.Equal(glyph["ink_quad"], svgoutline.Quad(binding["bounds"], baseline)) {
-		delete(result, "ink_quad")
+	result := glyph
+	if equalValues(glyph.inkQuad.raw, svgoutline.Quad(binding.bounds.raw, baseline)) {
+		result.inkQuad.clear()
+		result.changed = true
 	}
-	_, painted := binding["paint"]
-	_, origin := binding["origin_binding"]
-	if native := bindingUse(binding, uses); painted && origin && native != nil && rec.Equal(withoutPaint(binding), native) {
-		result["outline_binding"] = rec.Map{"use": binding["use"], "paint": binding["paint"], "origin_binding": binding["origin_binding"]}
+	if native := bindingUse(binding, uses); binding.paint.present && binding.origin.present &&
+		native != nil && equalValues(without(binding.base, "paint", "origin_binding"), native.base) {
+		result.outlineBinding.set(binding.compactRecord())
+		result.changed = true
 	}
-	codeComponents(result, uses, compactGlyph)
-	// Equal values can still serialize differently (an integer for a float): a glyph is stored
-	// compact only when reading gives back its exact bytes.
-	if !bytes.Equal(marshal(expandGlyph(result, uses)), marshal(glyph)) {
+	result = codeComponents(result, uses, compactGlyph)
+	// Numeric equality can match an integer with a float. Compare canonical bytes
+	// before omitting any field that will be reconstructed.
+	if !bytes.Equal(marshal(expandGlyph(result, uses).record()), marshal(glyph.base)) {
 		return glyph
 	}
 	return result
 }
 
 // expandGlyph restores the fields compactGlyph left out.
-func expandGlyph(glyph rec.Map, uses []rec.Map) rec.Map {
-	binding, bound := glyph["outline_binding"].(rec.Map)
-	baseline, placed := glyph["baseline"].([]any)
-	if !bound || !placed {
+func expandGlyph(glyph glyphRecord, uses []outlineRecord) glyphRecord {
+	binding, baseline, ok := codecInputs(glyph)
+	if !ok {
 		return glyph
 	}
-	result := maps.Clone(glyph)
-	if _, whole := binding["status"]; !whole {
+	if sameKeys(binding.base, []string{"use", "paint", "origin_binding"}) {
 		if native := bindingUse(binding, uses); native != nil {
-			restored := maps.Clone(native)
-			restored["paint"] = binding["paint"]
-			restored["origin_binding"] = binding["origin_binding"]
-			binding = restored
-			result["outline_binding"] = restored
+			glyph.outlineBinding.set(native.withPaint(binding))
+			glyph.changed = true
+			binding = *native
 		}
 	}
-	if _, stored := result["ink_quad"]; !stored {
-		result["ink_quad"] = svgoutline.Quad(binding["bounds"], baseline)
+	if !glyph.inkQuad.present {
+		glyph.inkQuad.set(svgoutline.Quad(binding.bounds.raw, baseline))
+		glyph.changed = true
 	}
-	codeComponents(result, uses, expandGlyph)
-	return result
+	return codeComponents(glyph, uses, expandGlyph)
 }
 
-func codeComponents(glyph rec.Map, uses []rec.Map, codec glyphCodec) {
-	parts, ok := glyph["unicode_components"].([]any)
-	if !ok {
-		return
+func codecInputs(glyph glyphRecord) (outlineRecord, []any, bool) {
+	binding, bound := glyph.outlineBinding.typed()
+	baseline, placed := glyph.baseline.typed()
+	if !bound || !placed {
+		return outlineRecord{}, nil, false
 	}
-	coded := make([]any, len(parts))
-	for index, part := range parts {
-		coded[index] = part
-		if record, isMap := part.(rec.Map); isMap {
-			coded[index] = codec(record, uses)
+	return outlineFromRecord(binding), baseline, true
+}
+
+func codeComponents(glyph glyphRecord, uses []outlineRecord, codec glyphCodec) glyphRecord {
+	if parts, ok := glyph.components.typed(); ok {
+		glyph.components.set(codeGlyphs(parts, uses, codec))
+		glyph.changed = true
+	}
+	return glyph
+}
+
+func codeGlyphs(glyphs []any, uses []outlineRecord, codec glyphCodec) []any {
+	coded := make([]any, len(glyphs))
+	for index, value := range glyphs {
+		coded[index] = value
+		if m, ok := value.(object); ok && m != nil {
+			coded[index] = codec(glyphFromRecord(m), uses).record()
 		}
 	}
-	glyph["unicode_components"] = coded
+	return coded
 }
 
 // bindingUse is the SVG use a painted binding names, or nil.
-func bindingUse(binding rec.Map, uses []rec.Map) rec.Map {
-	if binding["status"] == "synthetic_space" {
+func bindingUse(binding outlineRecord, uses []outlineRecord) *outlineRecord {
+	if binding.status.raw == "synthetic_space" {
 		return nil
 	}
-	index, ok := binding["use"].(int64)
+	index, ok := binding.use.typed()
 	if !ok || index < 0 || index >= int64(len(uses)) {
 		return nil
 	}
-	return uses[index]
-}
-
-func withoutPaint(binding rec.Map) rec.Map {
-	return without(binding, "paint", "origin_binding")
+	return &uses[index]
 }

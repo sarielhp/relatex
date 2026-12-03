@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	"github.com/sarielhp/relatex/internal/nativetrace"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // MuPDF's structured text drops a character that repeats the one before it at the same origin,
@@ -42,43 +41,40 @@ func charFlags(page *nativetrace.Node) []int64 {
 
 // recoverOverstruck gives each synthetic space that stands for a dropped overstruck glyph that
 // glyph's text.
-func recoverOverstruck(glyphs []rec.Map, flags []int64, painted []rec.Map) {
+func recoverOverstruck(glyphs []*Glyph, flags []int64, painted []*PaintGlyph) {
 	if len(flags) != len(glyphs) {
-		rec.Fail("Metric glyph flags differ")
+		fail("Metric glyph flags differ")
 	}
 	for index := 1; index < len(glyphs); index++ {
 		glyph, before := glyphs[index], glyphs[index-1]
-		if flags[index]&syntheticFlag == 0 || flags[index-1]&boldFlag == 0 || rec.FetchString(glyph, "text") != " " ||
-			!rec.Equal(glyph["line"], before["line"]) || !rec.Equal(glyph["font"], before["font"]) || !zeroWidth(before) {
+		if flags[index]&syntheticFlag == 0 || flags[index-1]&boldFlag == 0 || glyph.Text != " " ||
+			glyph.Line != before.Line || glyph.HasFont != before.HasFont || glyph.Font != before.Font || !zeroWidth(before) {
 			continue
 		}
-		if paint := droppedPaint(glyph, rec.FetchString(before, "text"), painted); paint != nil {
-			glyph["text"] = rec.FetchString(paint, "text")
+		if paint := droppedPaint(glyph, before.Text, painted); paint != nil {
+			glyph.Text = paint.Text
 		}
 	}
 }
 
 // zeroWidth: a record whose quad has no width, as a continuation's has.
-func zeroWidth(record rec.Map) bool {
-	quad := rec.FetchList(record, "metric_quad")
-	return within(quad[0:2], quad[2:4]) && within(quad[4:6], quad[6:8])
+func zeroWidth(record *Glyph) bool {
+	q := record.MetricQuad
+	return withinSlice(q[0:2], q[2:4]) && withinSlice(q[4:6], q[6:8])
 }
 
 // droppedPaint is the one paint of text in the space's font at its origin whose horizontal
 // advance ends where the space's box does, or nil.
-func droppedPaint(space rec.Map, text string, painted []rec.Map) rec.Map {
-	quad := rec.FetchList(space, "metric_quad")
-	var found rec.Map
+func droppedPaint(space *Glyph, text string, painted []*PaintGlyph) *PaintGlyph {
+	quad := space.MetricQuad
+	var found *PaintGlyph
 	for _, paint := range painted {
-		if rec.FetchString(paint, "text") != text || paintFont(paint["font"]) != rec.ToS(space["font"]) ||
-			!within(rec.FetchList(paint, "baseline"), rec.FetchList(space, "baseline")) {
+		if paint.Text != text || paintFont(paint.Font) != space.Font ||
+			!withinPair(paint.Baseline, space.Baseline) {
 			continue
 		}
-		baseline, advance := rec.FetchList(paint, "baseline"), rec.FetchList(paint, "advance")
-		x, _ := rec.Number(baseline[0])
-		dx, _ := rec.Number(advance[0])
-		dy, _ := rec.Number(advance[1])
-		if !within([]any{dy, quad[2], quad[6]}, []any{0.0, x + dx, x + dx}) {
+		endX := paint.Baseline[0] + paint.Advance[0]
+		if !withinSlice([]float64{paint.Advance[1], quad[2], quad[6]}, []float64{0.0, endX, endX}) {
 			continue
 		}
 		if found != nil {

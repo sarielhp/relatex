@@ -3,7 +3,7 @@ package pdftag
 import "testing"
 
 // line paints text on one baseline: each glyph at x with its advance; a space advances x only.
-func line(text string, x, advance float64) []paintedGlyph {
+func line(text string, x, advance float64) []paintedGlyph { //nolint:unparam // the advance is part of the painted line; leader_formula_test.go also passes 1
 	var glyphs []paintedGlyph
 	for _, r := range text {
 		if r != ' ' {
@@ -28,6 +28,22 @@ func expect(pieces ...piece) expectedText {
 		pieces[index].leaf, pieces[index].kind = "p", pieceText
 	}
 	return leafExpectations(pieces)["p"]
+}
+
+// A spacing accent the model keeps after its base (a cedilla: "s" then U+00B8) is the combining
+// mark after NFKC and space removal, never composed with its base, while the reading form of a
+// page holding another composed accent is composed whole: the same letters (draw 1147, "Häusser,
+// Hazırbaş").
+func TestModelsUncomposedCedillaMatchesTheComposedReading(t *testing.T) {
+	want := expect(piece{text: "Hä"}, piece{text: "bas¸"})
+	got := readText{plain: "Häbaş", reading: "Häbaş"}
+	if kind := matchKind(got, want, false); kind != "accents" {
+		t.Fatalf("composed reading matched as %q (want text %+q)", kind, want.text)
+	}
+	got.reading = "Häbaţ"
+	if kind := matchKind(got, want, false); kind != "" {
+		t.Fatalf("a different base matched as %q", kind)
+	}
 }
 
 // contentsLine paints "1.4 Disk", leader dots every 3 advances with a blank of 2 advances

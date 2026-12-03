@@ -2,30 +2,42 @@ package a11ylint
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
+func cropBoxes(sourceMap map[string]any, items []Item) []Crop {
+	if len(sourceMap) == 0 {
+		return nil
+	}
+	decoded, err := decodeCropSourceMap(sourceMap)
+	if err != nil {
+		panic(err)
+	}
+	return CropBoxesTyped(decoded, items)
+}
+
 // cropWord is one source-map word: a page, a box in points and an origin line.
-func cropWord(page int, line int, file string, box [4]float64) rec.Map {
-	return rec.Map{"id": fmt.Sprintf("g%d", line), "page": int64(page),
+func cropWord(page int, line int, file string, box [4]float64) map[string]any { //nolint:unparam // the page is part of the source-map shape; export_crop_test.go also passes 1
+	return map[string]any{"id": fmt.Sprintf("g%d", line), "page": int64(page),
 		"boxes":   []any{[]any{box[0], box[1], box[2], box[3]}},
-		"origins": []any{rec.Map{"file": file, "line": int64(line)}}}
+		"origins": []any{map[string]any{"file": file, "line": int64(line)}}}
 }
 
 // cropMap is a source map over one page with the given words.
-func cropMap(width, height float64, words ...rec.Map) rec.Map {
+func cropMap(width, height float64, words ...map[string]any) map[string]any {
 	list := make([]any, len(words))
 	for index, word := range words {
 		list[index] = word
 	}
-	return rec.Map{"schema_version": "source-map-2.0", "logical_words": []any{}, "words": list,
-		"pages": []any{rec.Map{"number": int64(1), "width": width, "height": height}}}
+	return map[string]any{"schema_version": "source-map-2.0", "logical_words": []any{}, "words": list,
+		"pages": []any{map[string]any{"number": int64(1), "width": width, "height": height}}}
 }
 
 // TestCropBoxesPadClampAndNameEachItemLine: a crop is the item's words' box grown by CropPadding
@@ -90,7 +102,7 @@ func TestCropBoxesLookaheadAndRunStop(t *testing.T) {
 
 // TestCropBoxesStopAtMaxCrops: at most MaxCrops crops are made; the rest are listed without one.
 func TestCropBoxesStopAtMaxCrops(t *testing.T) {
-	words := make([]rec.Map, 0, MaxCrops+20)
+	words := make([]map[string]any, 0, MaxCrops+20)
 	items := make([]Item, 0, MaxCrops+20)
 	for line := 1; line <= MaxCrops+20; line++ {
 		words = append(words, cropWord(1, line, "main.tex", [4]float64{10, 10, 20, 20}))
@@ -171,6 +183,30 @@ func TestCropsNeedTheExportPDF(t *testing.T) {
 	if err == nil {
 		t.Fatal("no error without a PDF")
 	}
+}
+
+func TestCropsRecoverMissingLogicalFragmentIDs(t *testing.T) {
+	sourceMap := cropMap(612, 792)
+	sourceMap["logical_words"] = []any{map[string]any{}}
+	crops, err := Crops(Paper{SourceMap: sourceMap}, nil, "")
+	want := stagefail.Failure{Message: `key not found: "word_ids"`, Lookup: true}
+	if crops != nil || !errors.Is(err, want) {
+		t.Fatalf("Crops returned %v, %#v; want nil, %#v", crops, err, want)
+	}
+}
+
+func TestCropsPropagateUnhashableLogicalFragmentID(t *testing.T) {
+	sourceMap := cropMap(612, 792)
+	sourceMap["logical_words"] = []any{map[string]any{"word_ids": []any{"g1", []any{}}}}
+	defer func() {
+		got := recover()
+		err, ok := got.(error)
+		const want = "runtime error: hash of unhashable type []interface {}"
+		if !ok || err.Error() != want {
+			t.Errorf("Crops recovered %#v; want panic with error %q", got, want)
+		}
+	}()
+	_, _ = Crops(Paper{SourceMap: sourceMap}, nil, "")
 }
 
 // minimalPDF is a hand-made one-page PDF (200 by 200 points) with offsets, enough for poppler.

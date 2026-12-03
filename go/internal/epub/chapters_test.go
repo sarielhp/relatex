@@ -4,15 +4,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // A book is packaged as its split (decision 081): the front matter, then one document per chapter
 // named as the chapter file is; --split none keeps the division by top-level sections.
 func TestSplitBookByChapters(t *testing.T) {
-	document := rec.Map{"main_block_order": []any{"h1", "h2"}, "nodes": rec.Map{
-		"h1": rec.Map{"type": "heading", "semantics": rec.Map{"counter": "chapter"}},
-		"h2": rec.Map{"type": "heading", "semantics": rec.Map{"counter": "chapter"}}}}
+	document := paperdoc.FromMap(map[string]any{"main_block_order": []any{"h1", "h2"}, "nodes": map[string]any{
+		"h1": map[string]any{"type": "heading", "semantics": map[string]any{"counter": "chapter"}},
+		"h2": map[string]any{"type": "heading", "semantics": map[string]any{"counter": "chapter"}}}})
 	p := preparePage(samplePage)
 	documents, reason, chapters := splitBookPage(p, document, "chapters")
 	names := []string{}

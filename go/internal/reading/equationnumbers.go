@@ -3,8 +3,6 @@ package reading
 import (
 	"regexp"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // equationTag is the printed number of an equation: its counter between parentheses or brackets.
@@ -18,9 +16,9 @@ const rulePlaceholder = "[rule]"
 // beside the formula, in the equation's own entity, but reads as a paragraph of its own; it
 // becomes a trailing (or, set at the left, a leading) text span of the display block. isNumber tells the
 // number's paragraph: by the collector's tag mark, or by its shape (isEquationNumber).
-func attachEquationNumbers(blocks []rec.Map, isNumber func(rec.Map) bool) []rec.Map {
-	result := make([]rec.Map, 0, len(blocks))
-	for index := 0; index < len(blocks); index++ {
+func attachEquationNumbers(blocks []*Block, isNumber func(*Block) bool) []*Block {
+	result := make([]*Block, 0, len(blocks))
+	for index := range blocks {
 		block := blocks[index]
 		if !isNumber(block) {
 			result = append(result, block)
@@ -46,17 +44,16 @@ const maxTagFormulas = 3
 // isEquationNumber: a paragraph of the equation's entity that prints only "(number)". A tag typeset
 // with math (\tag{$A$}) reads as text and inline formulas, "(" 𝐴 ")"; each formula stands for one
 // character of the number, so the shape is the same and no word space may separate its parts.
-func isEquationNumber(block rec.Map) bool {
-	if rec.Fetch(block, "type") != "paragraph" || rec.Fetch(block, "entity") == nil {
+func isEquationNumber(block *Block) bool {
+	if block.Type != "paragraph" || block.Entity == nil {
 		return false
 	}
 	var text strings.Builder
 	formulas := 0
-	for _, value := range rec.FetchList(block, "content") {
-		span := rec.AsMap(value)
-		switch span["type"] {
+	for _, span := range block.Content {
+		switch span.Type {
 		case "text":
-			text.WriteString(rec.FetchString(span, "text"))
+			text.WriteString(span.Text)
 		case "math":
 			formulas++
 			text.WriteString("x")
@@ -64,24 +61,21 @@ func isEquationNumber(block rec.Map) bool {
 			return false
 		}
 	}
-	tag := rec.Strip(text.String())
+	tag := stripSpace(text.String())
 	return tag != rulePlaceholder && formulas <= maxTagFormulas && equationTag.MatchString(tag)
 }
 
-func numbers(display, number rec.Map) bool {
-	return rec.Fetch(display, "type") == "display_math" && rec.Equal(rec.Fetch(display, "entity"), rec.Fetch(number, "entity"))
+func numbers(display, number *Block) bool {
+	return display.Type == "display_math" && equalValues(display.Entity, number.Entity)
 }
 
-func join(display, number rec.Map, before bool) {
-	content := rec.FetchList(display, "content")
+func join(display, number *Block, before bool) {
 	if before {
-		display["content"] = append(append([]any{}, rec.FetchList(number, "content")...), content...)
+		display.Content = append(append([]*Span{}, number.Content...), display.Content...)
 	} else {
-		display["content"] = append(content, rec.FetchList(number, "content")...)
+		display.Content = append(display.Content, number.Content...)
 	}
-	pages := rec.FetchList(display, "pages")
-	for _, page := range rec.FetchList(number, "pages") {
-		pages = union(pages, page)
+	for _, page := range number.Pages {
+		display.Pages = union(display.Pages, page)
 	}
-	display["pages"] = pages
 }

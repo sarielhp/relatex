@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/fspath"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 var (
@@ -26,22 +25,20 @@ var (
 
 // engineFailure is GeneralConversion#engine_failure: the ordinary build's own LaTeX error when
 // it failed, as the author would see it; else what kept the builds from converging.
-func engineFailure(directory string, results rec.Map) string {
+func engineFailure(directory string, results map[string]BuildResult) string {
 	for _, strategy := range []string{"control", "external"} {
-		build, ok := results[strategy].(rec.Map)
-		if !ok || build["compiled"] == true {
+		result, ok := results[strategy]
+		if !ok || result.Compiled {
 			continue
 		}
-		errors, _ := build["errors"].([]any)
-		if text := describeTeXFailure(stringList(errors), filepath.Join(directory, strategy, "working")); text != "" {
+		if text := describeTeXFailure(result.Errors, filepath.Join(directory, strategy, "working")); text != "" {
 			return text
 		}
 	}
 	details := []string{}
 	for _, strategy := range []string{"control", "external"} {
-		build, _ := results[strategy].(rec.Map)
-		errors, _ := build["errors"].([]any)
-		for _, line := range stringList(errors) {
+		result := results[strategy]
+		for _, line := range result.Errors {
 			if collectorFailure.MatchString(line) && !slices.Contains(details, line) {
 				details = append(details, line)
 			}
@@ -66,16 +63,15 @@ const shownUndefined = 5
 // run after the last pass of a build (the ordinary one first), with the references and citations it
 // left undefined, the first few by name; "" when no build compiled with its log at hand. References
 // a draft leaves undefined on stable aux files are no failure (reference.unresolved).
-func unconverged(directory string, results rec.Map) string {
+func unconverged(directory string, results map[string]BuildResult) string {
 	for _, strategy := range []string{"control", "external"} {
-		build, _ := results[strategy].(rec.Map)
-		if build["compiled"] != true || build["unresolved_references_or_rerun"] != true {
+		result := results[strategy]
+		if !result.Compiled || !result.UnresolvedReferencesOrRerun {
 			continue
 		}
-		passes, _ := build["passes"].(int64)
-		log := filepath.Join(directory, strategy, "output", "pass-"+strconv.FormatInt(passes, 10)+".log")
+		log := filepath.Join(directory, strategy, "output", "pass-"+strconv.FormatInt(result.Passes, 10)+".log")
 		if data, err := os.ReadFile(log); err == nil {
-			return unresolvedFailure(string(data), passes, filepath.Base(log))
+			return unresolvedFailure(string(data), result.Passes, filepath.Base(log))
 		}
 	}
 	return ""
@@ -102,14 +98,6 @@ func unresolvedFailure(text string, passes int64, log string) string {
 	return asked + "; undefined: " + shown
 }
 
-func stringList(values []any) []string {
-	result := make([]string, len(values))
-	for index, value := range values {
-		result[index] = rec.AsString(value)
-	}
-	return result
-}
-
 // describeTeXFailure is TeXFailure.describe: the first error LuaLaTeX reported, with the file
 // and line where TeX stopped; "" when the log holds no error.
 func describeTeXFailure(errors []string, source string) string {
@@ -117,7 +105,7 @@ func describeTeXFailure(errors []string, source string) string {
 	if index < 0 {
 		return ""
 	}
-	message := rec.Strip(strings.TrimPrefix(errors[index], "!"))
+	message := stripText(strings.TrimPrefix(errors[index], "!"))
 	text := "LuaLaTeX failed on the paper: " + message
 	for _, line := range errors[index:] {
 		match := context.FindStringSubmatch(line)
@@ -126,7 +114,7 @@ func describeTeXFailure(errors []string, source string) string {
 		}
 		number, err := strconv.Atoi(match[1])
 		check(err)
-		return text + "\n  at " + location(source, number, match[2]) + ": " + rec.Strip(match[2])
+		return text + "\n  at " + location(source, number, match[2]) + ": " + stripText(match[2])
 	}
 	return text
 }
@@ -134,7 +122,7 @@ func describeTeXFailure(errors []string, source string) string {
 // location is TeXFailure.location: the paper file holding the text on that line, else the
 // line alone.
 func location(source string, number int, text string) string {
-	probe := []rune(rec.Strip(text))
+	probe := []rune(stripText(text))
 	probe = probe[:min(len(probe), 40)]
 	for _, name := range sourceFiles(source) {
 		line, ok := lineAt(filepath.Join(source, name), number)
@@ -172,7 +160,7 @@ func sourceFiles(source string) []string {
 func lineAt(path string, number int) (string, bool) {
 	file, err := os.Open(path)
 	check(err)
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	reader := bufio.NewReader(file)
 	for at := 1; ; at++ {
 		line, err := reader.ReadString('\n')

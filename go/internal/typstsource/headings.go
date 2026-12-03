@@ -2,12 +2,14 @@ package typstsource
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // Headings of the source-faithful writer (TypstSourceHeadings): which blocks are headings,
@@ -142,11 +144,10 @@ type headingInfo struct {
 func (e *exporter) planHeadings() map[string]headingDirective {
 	e.headingInfo = map[string]*headingInfo{}
 	order := []string{}
-	e.walk(rec.FetchString(e.document, "root"), func(node rec.Map) {
+	e.walk(e.document.Root, func(node *paperdoc.Node) {
 		if info := e.headingOf(node); info != nil {
-			id := toS(node["id"])
-			e.headingInfo[id] = info
-			order = append(order, id)
+			e.headingInfo[node.ID] = info
+			order = append(order, node.ID)
 		}
 	})
 	entries := make([]headingEntry, len(order))
@@ -162,35 +163,32 @@ func (e *exporter) planHeadings() map[string]headingDirective {
 	return result
 }
 
-func (e *exporter) walk(id string, visit func(rec.Map)) {
+func (e *exporter) walk(id string, visit func(*paperdoc.Node)) {
 	node := e.node(id)
 	visit(node)
-	for _, child := range children(node) {
+	for _, child := range node.Children {
 		e.walk(child, visit)
 	}
 }
 
-func intOf(value any) (int, bool) {
-	number, ok := rec.Number(value)
-	return int(number), ok
-}
-
-func (e *exporter) headingOf(node rec.Map) *headingInfo {
-	runin := truthy(dig(node, "semantics", "runin")) || e.strayHeading(node)
+func (e *exporter) headingOf(node *paperdoc.Node) *headingInfo {
+	runin := (node.Semantics != nil && node.Semantics.Runin != nil && *node.Semantics.Runin) || e.strayHeading(node)
 	if !e.headingBlock(node, runin) {
 		return nil
 	}
 	text := marked(node)
 	levels := 0
-	if level, ok := intOf(dig(node, "semantics", "level")); ok {
-		levels = level
+	if node.Semantics != nil && node.Semantics.Level != nil {
+		levels = int(*node.Semantics.Level)
 	}
 	match, matched := matchHead(text, levels)
 	if levels < 0 {
 		matched = false
 	}
 	var number *string
-	if matched {
+	if printed, observed := e.printedHeadingNumber(node); observed {
+		number = printedHeadNumber(printed, match, matched)
+	} else if matched {
 		number = e.headingNumber(node, match)
 	}
 	info := &headingInfo{level: e.headingLevel(node, number), number: number, runin: runin}
@@ -214,15 +212,12 @@ func (e *exporter) headingOf(node rec.Map) *headingInfo {
 // are front matter. When the collector recorded the paper's sectioning commands, only those
 // are headings; a class that prints its title block inside the first section's context
 // (AASTeX) leaves several heading blocks on one heading, of which the last is the heading.
-func (e *exporter) headingBlock(node rec.Map, runin bool) bool {
-	if node["type"] != "heading" {
-		return node["type"] == "paragraph" && runin
+func (e *exporter) headingBlock(node *paperdoc.Node, runin bool) bool {
+	if node.Type != "heading" {
+		return node.Type == "paragraph" && runin
 	}
-	id := toS(node["id"])
-	for _, front := range e.frontBlocks {
-		if front == id {
-			return false
-		}
+	if slices.Contains(e.frontBlocks, node.ID) {
+		return false
 	}
 	if !e.sectioningKnown() {
 		return true
@@ -230,82 +225,110 @@ func (e *exporter) headingBlock(node rec.Map, runin bool) bool {
 	if !e.headingSemantics(node) {
 		return false
 	}
-	entity := dig(node, "semantics", "entity")
-	return entity == nil || e.lastHeadingBlock(entity) == id
+	entity, hasEntity := semanticsEntity(node.Semantics)
+	return !hasEntity || e.lastHeadingBlock(entity) == node.ID
 }
 
 func (e *exporter) sectioningKnown() bool {
 	if e.sectioning == nil {
 		known := false
 		for _, id := range e.sortedIDs() {
-			known = known || dig(e.node(id), "semantics", "kind") == "heading"
+			node := e.node(id)
+			known = known || (node.Semantics != nil && node.Semantics.KindIs("heading"))
 		}
 		e.sectioning = &known
 	}
 	return *e.sectioning
 }
 
-func (e *exporter) lastHeadingBlock(entity any) string {
+func (e *exporter) lastHeadingBlock(entity string) string {
 	if e.lastHeadings == nil {
 		e.lastHeadings = map[string]string{}
-		for _, id := range stringList(e.document["block_order"]) {
+		for _, id := range e.document.BlockOrder {
 			node := e.node(id)
-			if found := dig(node, "semantics", "entity"); node["type"] == "heading" && truthy(found) {
-				e.lastHeadings[toS(found)] = id
+			if found, ok := semanticsEntity(node.Semantics); node.Type == "heading" && ok {
+				e.lastHeadings[found] = id
 			}
 		}
 	}
-	return e.lastHeadings[toS(entity)]
+	return e.lastHeadings[entity]
 }
 
-func (e *exporter) parentOf(node rec.Map) rec.Map {
-	parent, ok := e.parents[toS(node["id"])]
+func (e *exporter) parentOf(node *paperdoc.Node) *paperdoc.Node {
+	parent, ok := e.parents[node.ID]
 	if !ok {
 		return nil
 	}
-	found, _ := e.nodes[parent].(rec.Map)
-	return found
+	return e.nodes[parent]
 }
 
-func (e *exporter) headingSemantics(node rec.Map) bool {
-	return dig(node, "semantics", "kind") == "heading" || dig(e.parentOf(node), "semantics", "kind") == "heading"
+func (e *exporter) headingSemantics(node *paperdoc.Node) bool {
+	if node.Semantics != nil && node.Semantics.KindIs("heading") {
+		return true
+	}
+	parent := e.parentOf(node)
+	return parent != nil && parent.Semantics != nil && parent.Semantics.KindIs("heading")
 }
 
 // strayHeading: amsart sets a run-in heading followed by a theorem inside the theorem's first
 // paragraph: a short, partly bold, numbered paragraph ahead of the theorem's head.
-func (e *exporter) strayHeading(node rec.Map) bool {
+func (e *exporter) strayHeading(node *paperdoc.Node) bool {
 	parent := e.parentOf(node)
-	if node["type"] != "paragraph" || parent == nil || rec.Fetch(parent, "type") != "theorem" {
+	if node.Type != "paragraph" || parent == nil || parent.Type != "theorem" {
 		return false
 	}
-	first := children(parent)
-	if len(first) == 0 || first[0] != toS(node["id"]) {
+	if len(parent.Children) == 0 || parent.Children[0] != node.ID {
 		return false
 	}
 	if _, ok := e.theoremHead(parent, node); ok {
 		return false
 	}
 	bold := false
-	for _, span := range content(node) {
-		if span["type"] != "text" {
+	for _, span := range node.Content {
+		if span.Type != "text" {
 			return false
 		}
-		bold = bold || strings.HasPrefix(toS(dig(span, "style", "series")), "b")
+		bold = bold || (span.Style != nil && strings.HasPrefix(ptrText(span.Style.Series), "b"))
 	}
 	text := plain(node)
 	_, numbered := matchHead(text, 0)
 	return bold && size(text) < 120 && numbered
 }
 
-// headingNumber: a leading numeral is the heading's number when it has a digit, a dot after
-// it, or a label that prints it ("A Note" is a title, "A. Proofs" a numbered appendix).
-func (e *exporter) headingNumber(node rec.Map, match headMatch) *string {
+// printedHeadingNumber is the number the collector saw the heading print (the semantics' printed_number of the
+// heading or of the section it opens: the heading-number switch, collector step 7), "" for a heading observed
+// unnumbered; false where the probe did not observe it, and the text is read with headingNumber, the frozen legacy
+// reading.
+func (e *exporter) printedHeadingNumber(node *paperdoc.Node) (string, bool) {
+	for _, owner := range []*paperdoc.Node{node, e.parentOf(node)} {
+		if owner != nil && owner.Semantics != nil && owner.Semantics.PrintedNumber != nil {
+			return *owner.Semantics.PrintedNumber, true
+		}
+	}
+	return "", false
+}
+
+// printedHeadNumber is the heading's number where the collector saw it print: the number its text opens with when
+// that is the printed one and a numbering can say it. An observed unnumbered heading has none, and so has a text that
+// opens with no number the head pattern reads as the printed one ("1)"): the text keeps what it prints, and the
+// reconcile stage reports a printed number its reading disagrees with (collector.printed_heading_number).
+func printedHeadNumber(printed string, match headMatch, matched bool) *string {
+	if _, ok := parseNumber(printed); !ok || !matched || match.number != printed {
+		return nil
+	}
+	return &printed
+}
+
+// headingNumber (frozen legacy reading, for headings without a printed number): a leading numeral is the heading's
+// number when it has a digit, a dot after it, or a label that prints it ("A Note" is a title, "A. Proofs" a
+// numbered appendix).
+func (e *exporter) headingNumber(node *paperdoc.Node, match headMatch) *string {
 	candidate := match.number
 	if _, ok := parseNumber(candidate); !ok {
 		return nil
 	}
 	labelled := false
-	for _, name := range e.labelsByTarget[toS(node["id"])] {
+	for _, name := range e.labelsByTarget[node.ID] {
 		labelled = labelled || e.labelNumber(name) == candidate
 	}
 	if hasDigit.MatchString(candidate) || match.hasSep || labelled {
@@ -314,28 +337,28 @@ func (e *exporter) headingNumber(node rec.Map, match headMatch) *string {
 	return nil
 }
 
-func (e *exporter) headingLevel(node rec.Map, number *string) int {
-	if level, ok := intOf(dig(node, "semantics", "level")); ok {
-		return level
+func (e *exporter) headingLevel(node *paperdoc.Node, number *string) int {
+	if node.Semantics != nil && node.Semantics.Level != nil {
+		return int(*node.Semantics.Level)
 	}
-	if level, ok := intOf(dig(e.parentOf(node), "semantics", "level")); ok {
-		return level
+	if parent := e.parentOf(node); parent != nil && parent.Semantics != nil && parent.Semantics.Level != nil {
+		return int(*parent.Semantics.Level)
 	}
 	if number != nil {
-		return len(rubySplit(*number, "."))
+		return len(rubySplit(*number))
 	}
 	return 1
 }
 
 // runinTitleEnd: a run-in heading's title ends where its bold run ends, or at its first full
 // stop.
-func (e *exporter) runinTitleEnd(node rec.Map, text string, skip int) int {
+func (e *exporter) runinTitleEnd(node *paperdoc.Node, text string, skip int) int {
 	bold := 0
-	for _, span := range content(node) {
-		if span["type"] != "text" || !strings.HasPrefix(toS(dig(span, "style", "series")), "b") {
+	for _, span := range node.Content {
+		if span.Type != "text" || span.Style == nil || !strings.HasPrefix(ptrText(span.Style.Series), "b") {
 			break
 		}
-		bold += size(rec.FetchString(span, "text"))
+		bold += size(ptrText(span.Text))
 	}
 	if bold > skip {
 		return bold
@@ -349,10 +372,9 @@ func (e *exporter) runinTitleEnd(node rec.Map, text string, skip int) int {
 	return len(runes)
 }
 
-func (e *exporter) heading(node rec.Map) string {
-	id := toS(node["id"])
-	info := e.headingInfo[id]
-	directive := e.headingPlan[id]
+func (e *exporter) heading(node *paperdoc.Node) string {
+	info := e.headingInfo[node.ID]
+	directive := e.headingPlan[node.ID]
 	lines := e.headingDirectives(directive)
 	if info.level == 1 {
 		e.sectionReset(info)
@@ -367,7 +389,7 @@ func (e *exporter) heading(node rec.Map) string {
 		lines = append(lines, anchors)
 	}
 	if info.runin {
-		if rest := rec.Strip(e.inline(content(node), node, info.titleEnd, false)); rest != "" {
+		if rest := strip(e.inline(node.Content, node.ID, info.titleEnd)); rest != "" {
 			lines = append(lines, protectStart(rest))
 		}
 	}
@@ -397,26 +419,44 @@ func (e *exporter) headingDirectives(directive headingDirective) []string {
 
 // headingTitle: the class's heading style (bold, small caps) and printed full stop are not
 // the author's.
-func (e *exporter) headingTitle(node rec.Map, info *headingInfo) string {
-	spans := takeText(dropText(content(node), info.skip), info.titleEnd-info.skip)
-	unstyled := make([]rec.Map, len(spans))
+func (e *exporter) headingTitle(node *paperdoc.Node, info *headingInfo) string {
+	spans := takeText(dropText(node.Content, info.skip), info.titleEnd-info.skip)
+	unstyled := make([]*paperdoc.Span, len(spans))
 	for index, span := range spans {
-		copied := rec.Map{}
-		for key, value := range span {
-			if key != "style" {
-				copied[key] = value
-			}
-		}
-		unstyled[index] = copied
+		copied := *span
+		copied.Style = nil
+		unstyled[index] = &copied
 	}
-	return trailingStop.ReplaceAllString(rec.Strip(e.inline(unstyled, node, 0, false)), "")
+	return trailingStop.ReplaceAllString(strip(e.inline(unstyled, node.ID, 0)), "")
 }
 
 func (e *exporter) headingLine(info *headingInfo, directive headingDirective, title, label string) string {
+	if directive.shifted != nil && info.printed != nil {
+		return e.shiftedHeadingLine(info, directive, title, label)
+	}
 	if directive.unnumbered && e.headingNumberingActive() {
 		return fmt.Sprintf("#heading(level: %d, numbering: none)[%s]%s", info.level, title, e.labelSuffix(label, false, nil))
 	}
 	return strings.Repeat("=", info.level) + " " + title + e.labelSuffix(label, e.headingLabel(label, info), nil)
+}
+
+// shiftedHeadingLine is a heading whose printed number ends in 0 (a section set with
+// \setcounter{section}{-1}). Typst's heading counter cannot be negative, so the heading carries
+// the number LaTeX printed as its own numbering, and the counter is set to the printed values
+// right after it: what follows (equation 0.1, the next section 1) counts from them. A
+// reference to it prints the same number.
+func (e *exporter) shiftedHeadingLine(info *headingInfo, directive headingDirective, title, label string) string {
+	printed := strip(*info.printed)
+	values := make([]string, len(directive.shifted))
+	for index, item := range directive.shifted {
+		values[index] = item.String()
+	}
+	line := fmt.Sprintf("#heading(level: %d, numbering: _ => %s)[%s]", info.level, typstString(printed), title)
+	suffix := e.labelSuffix(label, e.headingLabel(label, info), nil)
+	if suffix != "" {
+		e.shiftedLabels[e.labels[label]] = typstString(printed)
+	}
+	return line + suffix + "\n#counter(heading).update((" + strings.Join(values, ", ") + ",))"
 }
 
 // headingLabel: a heading's \ref may print more than the heading (REVTeX's II A for A.), but
@@ -426,14 +466,14 @@ func (e *exporter) headingLabel(label string, info *headingInfo) bool {
 	if label == "" || info.number == nil {
 		return true
 	}
-	latex := texSpace.ReplaceAllString(toS(e.labelNumber(label)), " ")
+	latex := texSpace.ReplaceAllString(e.labelNumber(label), " ")
 	parts := []string{}
 	for _, part := range labelParts.Split(latex, -1) {
 		if part != "" {
 			parts = append(parts, part)
 		}
 	}
-	own := rubySplit(*info.number, ".")
+	own := rubySplit(*info.number)
 	if len(parts) == 0 || len(own) == 0 {
 		return len(parts) == 0 && len(own) == 0
 	}
@@ -443,13 +483,16 @@ func (e *exporter) headingLabel(label string, info *headingInfo) bool {
 // recordHeadingReference: the \ref form of a labelled heading, per level and segment: a
 // leading word (elsarticle's "Appendix A"), numerals and separators.
 func (e *exporter) recordHeadingReference(info *headingInfo, label string) {
-	latex := rec.Strip(squeeze(texSpace.ReplaceAllString(toS(e.labelNumber(label)), " "), ' '))
+	latex := strip(squeeze(texSpace.ReplaceAllString(e.labelNumber(label), " "), ' '))
 	word := referenceWord(latex)
 	tokens := splitKeeping(strings.TrimPrefix(latex, word))
 	parts := []formatPart{}
 	unknown := false
 	for index := 0; index < len(tokens); index += 2 {
 		found, ok := parseComponent(tokens[index])
+		if index == 0 {
+			found = e.romanLetter(found, tokens[0])
+		}
 		unknown = unknown || !ok
 		part := formatPart{kind: found.kind}
 		if index+1 < len(tokens) {
@@ -469,10 +512,21 @@ func (e *exporter) recordHeadingReference(info *headingInfo, label string) {
 	if e.segment != nil {
 		segment = *e.segment
 	}
-	key := headingKey{len(parts), segment}
+	key := headingKey{info.level, segment}
 	if _, ok := e.headingFormats[key]; !ok {
-		e.headingFormats[key] = headingFormat{prefix: word, parts: parts}
+		e.headingFormats[key] = headingFormat{prefix: word, parts: parts, rooted: e.topSection != nil}
 	}
+}
+
+// romanLetter: the first numeral of a reference to a roman section, V among I to IV, is roman.
+func (e *exporter) romanLetter(found component, text string) component {
+	if found.kind != upper || !e.sectionIsRoman() {
+		return found
+	}
+	if numeral := romanValue(text); numeral.valid && numeral.equal(e.topSection.value) {
+		return component{value: numeral, kind: roman}
+	}
+	return found
 }
 
 // referenceWord is latex[/\A((?![IVXLC]+\s)\p{L}{2,}\s+)(?=\S)/, 1].
@@ -530,11 +584,30 @@ func (e *exporter) headingNumberingActive() bool {
 // sectionReset: a new top-level section: section-relative series start again.
 func (e *exporter) sectionReset(info *headingInfo) {
 	e.currentSection = info.number
+	e.topSection = e.resolveTopSection(info.number)
 	e.equations.setSection(info.number)
+	e.equations.romanSection = e.sectionIsRoman()
 	for _, kind := range e.seriesOrder {
 		e.series[kind].setSection(info.number)
+		e.series[kind].romanSection = e.sectionIsRoman()
 	}
 }
+
+// resolveTopSection parses a top-level heading's printed number, reading a lone V, X, L or C that follows
+// the previous roman section as roman (planHeadings does the same for the counter).
+func (e *exporter) resolveTopSection(printed *string) *component {
+	if printed == nil {
+		return nil
+	}
+	components, ok := parseNumber(trailingDot.ReplaceAllString(*printed, ""))
+	if !ok {
+		return nil
+	}
+	first := romanContinued(components, e.topSection)[0]
+	return &first
+}
+
+func (e *exporter) sectionIsRoman() bool { return e.topSection != nil && e.topSection.kind == roman }
 
 // headingReferences: how a reference prints a heading's number: LaTeX's \ref form, else the
 // heading's own number without its prefix and trailing dot or colon.
@@ -550,10 +623,20 @@ func (e *exporter) headingReferences() string {
 		return keys[a].level < keys[b].level
 	})
 	cases := []string{}
+	if len(e.shiftedLabels) > 0 {
+		// A heading printed with a 0 carries its own number (shiftedHeadingLine): its counter holds more.
+		names := slices.Sorted(maps.Keys(e.shiftedLabels))
+		entries := make([]string, len(names))
+		for index, name := range names {
+			entries[index] = typstString(name) + ": " + e.shiftedLabels[name]
+		}
+		cases = append(cases, `if el.has("label") and str(el.label) in (`+strings.Join(entries, ", ")+
+			`,) { (`+strings.Join(entries, ", ")+`,).at(str(el.label)) }`)
+	}
 	for _, key := range keys {
 		format := e.headingFormats[key]
 		cases = append(cases, fmt.Sprintf("if n.len() == %d and segment == %s { %s }", key.level, typstString(key.segment),
-			strings.Join(referencePieces(format.prefix, format.parts), " + ")))
+			strings.Join(referencePieces(format, key.level), " + ")))
 	}
 	cases = append(cases, `{ let shown = numbering(el.numbering, ..n); `+
 		`if type(shown) == str { shown.trim(regex("[.:]"), at: end).trim("Appendix ", at: start) } else { shown } }`)
@@ -564,13 +647,24 @@ func (e *exporter) headingReferences() string {
 		"} else { it }"
 }
 
-func referencePieces(word string, parts []formatPart) []string {
+// counterPosition: the counter component the index-th printed part shows: the last parts of the level's
+// counter (a section at level 2 prints one part), or the top level for a short number below one.
+func counterPosition(format headingFormat, level, index int) int {
+	if format.rooted && index == 0 && len(format.parts) > 1 {
+		return 0
+	}
+	return level - len(format.parts) + index
+}
+
+// referencePieces: a reference's prefix word and numerals.
+func referencePieces(format headingFormat, level int) []string {
+	parts := format.parts
 	pieces := []string{}
-	if word != "" {
-		pieces = append(pieces, typstString(word))
+	if format.prefix != "" {
+		pieces = append(pieces, typstString(format.prefix))
 	}
 	for index, part := range parts {
-		numeral := fmt.Sprintf("numbering(%s, n.at(%d))", typstString(patterns[part.kind]), index)
+		numeral := fmt.Sprintf("numbering(%s, n.at(%d))", typstString(patterns[part.kind]), counterPosition(format, level, index))
 		if part.separator != nil {
 			numeral += " + " + typstString(*part.separator)
 		}

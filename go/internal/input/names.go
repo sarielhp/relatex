@@ -4,8 +4,6 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // storableOnly refuses names this platform's file system cannot store (decision 129, D9): on
@@ -42,7 +40,7 @@ func refuseUnstorable(name string, parts []string) {
 	}
 	for _, part := range parts {
 		if reason := unstorable(part); reason != "" {
-			rec.Fail("input.unsafe: %s cannot be stored on Windows: %s; rename it in the source", rec.InspectString(name), reason)
+			fail("input.unsafe: %s cannot be stored on Windows: %s; rename it in the source", inspectString(name), reason)
 		}
 	}
 }

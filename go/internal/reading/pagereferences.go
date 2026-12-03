@@ -2,9 +2,11 @@ package reading
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/evidence"
+	"github.com/sarielhp/relatex/internal/fold"
 )
 
 // pageSelector is the \@setref selector of \pageref: the label's page, not its number;
@@ -14,21 +16,36 @@ const (
 	namedPageSelector = `\autopageref`
 )
 
-// PrintedPages maps each shipped page (its physical index) to its printed number, \thepage as
-// the page shipped (the collector's page_number records). A stream without them, or with a
-// page recorded twice or malformed, proves no printed page: page references stay unverified.
-func PrintedPages(records []rec.Map) map[int64]string {
+// PrintedPagesTyped maps each shipped page (its physical index) to its printed number: the number the
+// collector saw the page print (its page_number printed fact, \thepage typeset as the page ships,
+// collector step 7) where the stream carries one, else \thepage expanded as \label writes it
+// (legacyPrintedPages, the frozen legacy reading, for streams without printed-0.1). A stream
+// without page records (type number), or with a page recorded twice or malformed, proves no printed
+// page: page references stay unverified. Where both readings exist and differ, the printed one
+// is used and PageShadow reports the disagreement (collector.printed_page_number).
+func PrintedPagesTyped(records []PageNumberRecord, observed map[string]evidence.Printed) map[int64]string {
+	pages := legacyPrintedPagesTyped(records)
+	if pages == nil {
+		return nil
+	}
+	for key, printed := range observed {
+		page, err := strconv.ParseInt(key, 10, 64)
+		if _, shipped := pages[page]; err == nil && shipped {
+			pages[page] = printed.Text
+		}
+	}
+	return pages
+}
+
+// legacyPrintedPagesTyped is the page numbers as \label writes them (the collector's page records
+// of type number), frozen: the reading of streams without printed-0.1.
+func legacyPrintedPagesTyped(records []PageNumberRecord) map[int64]string {
 	pages := map[int64]string{}
 	for _, record := range records {
-		if record["kind"] != "diagnostic" || record["code"] != "page_number" {
-			continue
-		}
-		page, isPage := record["page"].(int64)
-		printed, isText := record["printed"].(string)
-		if _, seen := pages[page]; !isPage || !isText || seen || page < 1 {
+		if _, seen := pages[record.Page]; !record.IsPage || !record.IsText || seen || record.Page < 1 {
 			return nil
 		}
-		pages[page] = printed
+		pages[record.Page] = record.Printed
 	}
 	return pages
 }
@@ -37,23 +54,24 @@ func PrintedPages(records []rec.Map) map[int64]string {
 // label's element, as other references do, when its printed text is the printed number of a
 // page that element is set on; an unknown page or another number is a diagnostic, and the use
 // prints as unlinked text. \autopageref prints the page as the last word of its text.
-func (e *Evidence) resolvePageReference(targets map[any]rec.Map, span rec.Map, named bool) {
-	target := targets[rec.Fetch(span, "target")]
-	if target == nil || target["kind"] == "document_page_total" {
-		e.diagnostics = append(e.diagnostics, rec.Map{"code": "unresolved_reference_use", "reference": rec.Fetch(span, "id"),
-			"target": rec.Fetch(span, "target")})
+func (e *Evidence) resolvePageReference(targets map[any]*Target, span *Span, named bool) {
+	target := targets[span.Target]
+	if target == nil || target.Kind == "document_page_total" {
+		e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "unresolved_reference_use", Reference: span.ID, Target: span.Target})
 		return
 	}
-	printed := rec.Strip(squeeze(rec.FetchString(span, "text"), " "))
+	printed := stripSpace(fold.SqueezeSpace(span.Text, " "))
 	pages := e.targetPages(target)
 	if !printsPage(printed, pages, named) {
-		e.diagnostics = append(e.diagnostics, rec.Map{"code": "unverified_page_reference", "reference": rec.Fetch(span, "id"),
-			"target": rec.Fetch(span, "target"), "printed": printed, "pages": pages})
+		e.diagnostics = append(e.diagnostics, &Diagnostic{
+			Code: "unverified_page_reference", Reference: span.ID, Target: span.Target,
+			Printed: printed, HasPrint: true, Pages: pages,
+		})
 		return
 	}
-	span["target_block"] = rec.Fetch(target, "block")
-	if truthy(target["row"]) {
-		span["target_row"] = rec.Fetch(target, "row")
+	span.TargetBlock, span.HasTargetBlock = target.Block, true
+	if target.HasRow && truthy(target.Row) {
+		span.TargetRow, span.HasTargetRow = target.Row, true
 	}
 }
 
@@ -69,19 +87,16 @@ func printsPage(printed string, pages []any, named bool) bool {
 }
 
 // targetPages are the printed numbers of the pages the target's element is set on.
-func (e *Evidence) targetPages(target rec.Map) []any {
+func (e *Evidence) targetPages(target *Target) []any {
 	if e.printedPages == nil {
 		return []any{}
 	}
-	if e.blockIndex == nil {
-		e.blockIndex = map[any]rec.Map{}
-		for _, block := range e.blocks {
-			e.blockIndex[rec.Fetch(block, "id")] = block
-		}
+	block := e.blockByID(target.Block)
+	if block == nil {
+		return []any{}
 	}
 	printed := []any{}
-	shipped, _ := e.blockIndex[target["block"]]["pages"].([]any)
-	for _, page := range shipped {
+	for _, page := range block.Pages {
 		index, _ := page.(int64)
 		number, known := e.printedPages[index]
 		if known && !slices.Contains(printed, any(number)) {

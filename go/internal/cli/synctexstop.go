@@ -68,6 +68,10 @@ func (s *stopState) clean() {
 	}
 	if s.directory != "" {
 		_ = os.RemoveAll(s.directory)
+		if _, err := os.Stat(s.directory); err == nil {
+			time.Sleep(50 * time.Millisecond)
+			_ = os.RemoveAll(s.directory)
+		}
 		_ = os.Remove(pipeline.AttemptLockPath(s.directory))
 	}
 	if s.output != "" {

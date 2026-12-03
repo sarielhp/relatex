@@ -24,16 +24,16 @@ func (b *bounds) add(x, y float64) {
 }
 
 // empty reports whether the box holds no point.
-func (b bounds) empty() bool { return b[0] > b[2] || b[1] > b[3] }
+func (b *bounds) empty() bool { return b[0] > b[2] || b[1] > b[3] }
 
 // within reports whether the box lies inside another, grown by margin on every side.
-func (b bounds) within(outer bounds, margin float64) bool {
+func (b *bounds) within(outer bounds, margin float64) bool {
 	return !b.empty() && b[0] >= outer[0]-margin && b[1] >= outer[1]-margin &&
 		b[2] <= outer[2]+margin && b[3] <= outer[3]+margin
 }
 
 // intersect is the box both boxes cover (empty when they are apart).
-func (b bounds) intersect(other bounds) bounds {
+func (b *bounds) intersect(other bounds) bounds {
 	return bounds{max(b[0], other[0]), max(b[1], other[1]), min(b[2], other[2]), min(b[3], other[3])}
 }
 
@@ -100,7 +100,7 @@ func (in *interpreter) endPath() (bounds, bool) {
 
 // objectBox is the device box of a Do, sh or inline image: an image's unit square, a form's
 // bounding box, a shading's clip (a shading without a clip fills the page: no box).
-func (in *interpreter) objectBox(entry *item, dict map[string]any) {
+func (in *interpreter) objectBox(entry *item, dict pdfDict) {
 	switch {
 	case entry.op.operator == "sh":
 		entry.box, entry.boxed = in.state.clip, in.state.clipped

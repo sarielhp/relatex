@@ -35,7 +35,6 @@
           "fixture",
           "disposition",
           "input_sha256",
-          "inspection_sha256",
           "diagnostic_codes"
         ],
         "properties": {
@@ -50,22 +49,6 @@
           },
           "input_sha256": {
             "type": "string"
-          },
-          "inspection_sha256": {
-            "type": "object",
-            "required": [
-              "1",
-              "2"
-            ],
-            "properties": {
-              "1": {
-                "type": "string"
-              },
-              "2": {
-                "type": "string"
-              }
-            },
-            "additionalProperties": false
           },
           "diagnostic_codes": {
             "type": "array",

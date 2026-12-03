@@ -9,10 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/authormath"
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
@@ -24,16 +22,16 @@ func TestRoundTripDocument(t *testing.T) {
 	if path == "" {
 		t.Skip("RELATEX_FORMULA_DOC not set")
 	}
-	authormath.Root, _ = filepath.Abs("../../..")
+	root, _ := filepath.Abs("../../..")
 	nodes := documentMath(t, path)
-	summary := Check(nodes, t.TempDir(), command.TeXLiveBin("lualatex"))
+	summary := Check(nodes, root, t.TempDir(), command.TeXLiveBin("lualatex"))
 	fmt.Printf("formulas %d verified %d (%.1f%%) typeset %d in %.1f s\n", summary.Formulas, summary.Verified,
 		100*float64(summary.Verified)/float64(max(summary.Formulas, 1)), summary.Typeset, summary.Seconds)
 	samples := 2
 	if text := os.Getenv("RELATEX_FORMULA_SAMPLES"); text != "" {
-		fmt.Sscan(text, &samples)
+		_, _ = fmt.Sscan(text, &samples)
 	}
-	prefix := keyPrefix(texsandbox.Current(command.TeXLiveBin("lualatex")))
+	prefix := keyPrefix(texsandbox.Current(command.TeXLiveBin("lualatex")), root)
 	shown := map[string]int{}
 	for _, class := range summary.Classes() {
 		fmt.Printf("%6d  %s\n", summary.Failures[class], class)
@@ -50,12 +48,13 @@ func TestRoundTripDocument(t *testing.T) {
 	}
 }
 
-func documentMath(t *testing.T, path string) []rec.Map {
+func documentMath(t *testing.T, path string) []map[string]any {
+	t.Helper()
 	file, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	var reader io.Reader = file
 	if strings.HasSuffix(path, ".gz") {
 		if reader, err = gzip.NewReader(file); err != nil {
@@ -66,13 +65,13 @@ func documentMath(t *testing.T, path string) []rec.Map {
 	if err != nil {
 		t.Fatal(err)
 	}
-	document := rec.AsMap(value)
-	if payload, ok := document["payload"].(rec.Map); ok {
-		document = rec.AsMap(payload["document"])
+	document := value.(map[string]any)
+	if payload, ok := document["payload"].(map[string]any); ok {
+		document = payload["document"].(map[string]any)
 	}
-	nodes := []rec.Map{}
-	for _, node := range rec.AsMap(document["nodes"]) {
-		if math, ok := node.(rec.Map); ok && math["type"] == "math" {
+	nodes := []map[string]any{}
+	for _, node := range document["nodes"].(map[string]any) {
+		if math, ok := node.(map[string]any); ok && math["type"] == "math" {
 			nodes = append(nodes, math)
 		}
 	}

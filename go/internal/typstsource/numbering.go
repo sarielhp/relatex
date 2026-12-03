@@ -1,13 +1,12 @@
 package typstsource
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Numbering (TypstSourceNumbering) reproduces the numbers LaTeX printed. Each series
@@ -58,7 +57,7 @@ func (v value) String() string {
 
 func (v value) plus(amount int64) value {
 	if !v.valid {
-		panic(fmt.Errorf("undefined method '+' for nil"))
+		panic(errors.New("undefined method '+' for nil"))
 	}
 	return value{number: new(big.Int).Add(v.number, big.NewInt(amount)), valid: true}
 }
@@ -110,11 +109,11 @@ func romanValue(text string) value {
 }
 
 // stripRuby is String#strip.
-func stripRuby(text string) string { return rec.Strip(text) }
+func stripRuby(text string) string { return strip(text) }
 
 // rubySplit is String#split(separator): trailing empty fields are dropped.
-func rubySplit(text, separator string) []string {
-	parts := strings.Split(text, separator)
+func rubySplit(text string) []string {
+	parts := strings.Split(text, ".")
 	for len(parts) > 0 && parts[len(parts)-1] == "" {
 		parts = parts[:len(parts)-1]
 	}
@@ -124,7 +123,10 @@ func rubySplit(text, separator string) []string {
 // parseNumber is TypstSourceNumbering.parse: "2.3" or "A.1" as components; false when any
 // part is no numeral (1a, *).
 func parseNumber(text string) ([]component, bool) {
-	parts := rubySplit(stripRuby(text), ".")
+	return parseComponents(rubySplit(stripRuby(text)))
+}
+
+func parseComponents(parts []string) ([]component, bool) {
 	if len(parts) == 0 || slices.Contains(parts, "") {
 		return nil, false
 	}
@@ -168,7 +170,9 @@ type series struct {
 	value   value
 	mode    *mode
 	section *string
-	printed []string
+	// romanSection: the section's numeral is roman (its V is five, not the letter V).
+	romanSection bool
+	printed      []string
 }
 
 func newSeries(wrap string) *series { return &series{wrap: wrap, value: intValue(0)} }
@@ -200,9 +204,8 @@ func (s *series) next(printed string) seriesDirective {
 	}
 	result := seriesDirective{}
 	if s.mode == nil || *found != *s.mode {
-		if found.kind == "sectioned" && (s.mode == nil || s.mode.kind != "sectioned") {
-			s.value = intValue(1)
-		}
+		// Going section-relative does not restart the Typst counter (only the headings after this point
+		// do, ltd-reset): it keeps counting, and the update below puts it right.
 		result.mode = found
 		s.mode = found
 	}
@@ -242,7 +245,38 @@ func (s *series) unwrap(printed string) ([]component, bool) {
 		return nil, false
 	}
 	runes := []rune(text)
-	return parseNumber(string(runes[size(before) : len(runes)-size(after)]))
+	parts := rubySplit(stripRuby(string(runes[size(before) : len(runes)-size(after)])))
+	components, ok := parseComponents(parts)
+	if ok && s.mode != nil {
+		last := len(parts) - 1
+		components[last] = s.continuedLetter(parts[last], components[last])
+	}
+	return components, ok
+}
+
+// A single letter can have two values. Prefer the established series when the
+// letter is its next ordinal, as in IX, X, XI or H, I, J.
+func (s *series) continuedLetter(text string, parsed component) component {
+	if len(text) != 1 {
+		return parsed
+	}
+	// The last pattern character numbers the series itself, also in a sectioned pattern.
+	pattern := s.mode.pattern[len(s.mode.pattern)-1]
+	var candidate component
+	switch {
+	case pattern == 'I' && parsed.kind == upper:
+		candidate = component{romanValue(text), roman}
+	case pattern == 'i' && parsed.kind == lowerAlpha:
+		candidate = component{romanValue(strings.ToUpper(text)), lowerRoman}
+	case pattern == 'A' && text == "I":
+		candidate = component{intValue('I' - 'A' + 1), upper}
+	default:
+		return parsed
+	}
+	if candidate.value.equal(s.value.plus(1)) {
+		return candidate
+	}
+	return parsed
 }
 
 func (s *series) modeFor(components []component) *mode {
@@ -251,6 +285,9 @@ func (s *series) modeFor(components []component) *mode {
 	}
 	if len(components) != 2 || s.section == nil || !components[0].value.equal(s.sectionValue()) {
 		return nil
+	}
+	if s.romanSection && components[0].kind == upper {
+		components[0].kind = roman
 	}
 	return &mode{kind: "sectioned", pattern: patterns[components[0].kind] + "|" + patterns[components[1].kind]}
 }
@@ -275,6 +312,9 @@ type headingEntry struct {
 // a counter update.
 type headingDirective struct {
 	unnumbered bool
+	// shifted: the heading prints a number whose last numeral is 0, which no Typst counter holds; it
+	// carries its own numbering and the counter is then set to these values.
+	shifted    []value
 	numbering  string
 	segment    string
 	hasSegment bool
@@ -315,6 +355,7 @@ func planHeadings(headings []headingEntry) []headingDirective {
 		parsed[index] = &entry
 		entries = append(entries, entry)
 	}
+	topLevel := shallowest(entries)
 	segments := segmentFormats(entries)
 	state := []value{}
 	segment := numeralKind("")
@@ -325,7 +366,7 @@ func planHeadings(headings []headingEntry) []headingDirective {
 			continue
 		}
 		directive := headingDirective{}
-		if startsSegment(*entry, segment) {
+		if startsSegment(*entry, segment, topLevel) {
 			if key := entry.components[0].kind; key != segment {
 				segment = key
 				directive.numbering = segments[segment].numbering()
@@ -336,7 +377,11 @@ func planHeadings(headings []headingEntry) []headingDirective {
 		expected := expectedState(state, entry)
 		if !sameValues(expected, state) {
 			update := append(slices.Clone(expected[:len(expected)-1]), expected[len(expected)-1].plus(-1))
-			directive.update = update
+			if expected[len(expected)-1].number != nil && expected[len(expected)-1].number.Sign() == 0 {
+				directive.shifted = expected
+			} else {
+				directive.update = update
+			}
 			state = expected
 		}
 		result[index] = directive
@@ -344,15 +389,27 @@ func planHeadings(headings []headingEntry) []headingDirective {
 	return result
 }
 
+// shallowest is the top level of the numbered headings: 1, or 2 where the class sets its sections
+// below a title heading (llncs, papers6/0261).
+func shallowest(entries []parsedHeading) int {
+	top := 0
+	for _, entry := range entries {
+		if top == 0 || entry.level < top {
+			top = entry.level
+		}
+	}
+	return top
+}
+
 // startsSegment: a heading may start a segment (the main matter, an appendix in letters): a
-// top-level one, the first, or one deeper that prints its whole chain in another kind. A book's
-// appendix chapter set as a paragraph ("Appendix A") above an unnumbered title leaves its
-// sections (A.1) to start the segment.
-func startsSegment(entry parsedHeading, segment numeralKind) bool {
-	if entry.level == 1 || segment == "" {
+// top-level one, the first, or one deeper that prints its whole chain (counting from the top
+// level) in another kind. A book's appendix chapter set as a paragraph ("Appendix A") above an
+// unnumbered title leaves its sections (A.1) to start the segment.
+func startsSegment(entry parsedHeading, segment numeralKind, topLevel int) bool {
+	if entry.level == topLevel || segment == "" {
 		return true
 	}
-	return len(entry.components) == entry.level && entry.components[0].kind != segment
+	return len(entry.components) == entry.level-topLevel+1 && entry.components[0].kind != segment
 }
 
 // stepState: Typst steps a level: deeper levels go, missing ones are 0, this one counts up.
@@ -391,7 +448,8 @@ func sameValues(left, right []value) bool {
 	return true
 }
 
-// romanContinued: a lone V, X, L or C after roman section IV, IX, ... is the next roman
+// romanContinued: a lone V, X, L or C after roman section IV, IX, ... is the next roman (or, in the
+// number of one of its subsections, V.1, the same)
 // numeral, not a letter.
 func romanContinued(components []component, top *component) []component {
 	first := components[0]
@@ -403,7 +461,7 @@ func romanContinued(components []component, top *component) []component {
 	if slices.Contains([]string{"V", "X", "L", "C"}, letter) {
 		next = romanValue(letter)
 	}
-	if !next.equal(top.value.plus(1)) || !next.valid {
+	if !next.valid || !(next.equal(top.value.plus(1)) || next.equal(top.value)) {
 		return components
 	}
 	return append([]component{{value: next, kind: roman}}, components[1:]...)
@@ -420,9 +478,10 @@ type segmentFormat struct {
 
 func segmentFormats(entries []parsedHeading) map[numeralKind]*segmentFormat {
 	formats := map[numeralKind]*segmentFormat{}
+	topLevel := shallowest(entries)
 	segment := numeralKind("")
 	for _, entry := range entries {
-		if startsSegment(entry, segment) {
+		if startsSegment(entry, segment, topLevel) {
 			segment = entry.components[0].kind
 		}
 		format, ok := formats[segment]

@@ -7,7 +7,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/figures"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/judgefile"
 )
 
 // altTextPath is the paper's figure descriptions (decision 086): relatex/alt.toml in the paper
@@ -21,8 +21,19 @@ func (c *conversion) altTextPath() string {
 	if c.archive == nil {
 		return ""
 	}
-	main := filepath.FromSlash(rec.AsString(c.archive.Manifest["main"]))
+	main := filepath.FromSlash(asString(c.archive.Manifest["main"]))
 	return filepath.Join(c.archive.Directory, "files", filepath.Dir(main), figdesc.FileName)
+}
+
+// reviewFiles are the author files a directory's snapshot leaves out, so writing them reruns only
+// the export, not LuaLaTeX: the figure descriptions, and the AI review verdicts beside them
+// (relatex/judge.toml, decision 202), which no stage reads. None before the input is captured.
+func (c *conversion) reviewFiles() []string {
+	sidecar := c.altTextPath()
+	if sidecar == "" {
+		return nil
+	}
+	return []string{sidecar, filepath.Join(filepath.Dir(sidecar), filepath.Base(judgefile.FileName))}
 }
 
 // applyAltText carries the sidecar's figure descriptions into the document before the formats
@@ -43,7 +54,7 @@ func (c *conversion) applyAltText() {
 		return
 	}
 	before := digest(c.document)
-	summary := figdesc.Apply(c.document, sidecar)
+	summary := figdesc.Apply(c.options.Root, c.document, sidecar)
 	// The source map is bound to the document it was made with; the descriptions change no word or
 	// node of it, so a binding to the document before them moves to the described one.
 	if c.sourceMap != nil && summary.Applied > 0 && c.sourceMap["document_sha256"] == before {
@@ -75,12 +86,12 @@ func listed(names []string) string {
 // the export keeps both (identical bytes share one name, a different file is numbered) and the
 // paper keeps its names (decision 129, amendment 5).
 func (c *conversion) figureNameDiagnostics() {
-	for _, twin := range figures.CaseTwins(c.document) {
+	for _, twin := range figures.CaseTwins(c.options.Root, c.document) {
 		outcome := "they hold different bytes, so the second is numbered"
 		if twin.Identical {
 			outcome = "they hold the same bytes, so they share one exported name"
 		}
 		c.diagnostics.Add("figures.case_twins", fmt.Sprintf("the figures %s and %s differ only in case, which Windows and macOS "+
-			"cannot tell apart; %s", rec.InspectString(twin.First), rec.InspectString(twin.Second), outcome), nil)
+			"cannot tell apart; %s", inspectString(twin.First), inspectString(twin.Second), outcome), nil)
 	}
 }

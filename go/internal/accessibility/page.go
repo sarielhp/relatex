@@ -1,39 +1,12 @@
 package accessibility
 
 import (
+	"errors"
 	"regexp"
 	"strconv"
 
-	"github.com/sarielhp/relatex/internal/gaplocate"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablelayout"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
-
-// placed adds where an item lies in the author's source (decision 184): the file and line of the
-// caption of the float that holds it (or of the first figure inside a table), the float's kind, its
-// caption's number and label, and for a table its position among the float's tables. Only what is
-// known is added.
-func placed(item rec.Map, place gaplocate.Place) rec.Map {
-	if place.File != "" {
-		item["file"], item["line"] = place.File, int64(place.Line)
-	}
-	if place.Float != "" {
-		item["float"] = place.Float
-	}
-	if place.Number != "" {
-		item["number"] = place.Number
-	}
-	if place.Label != "" {
-		item["label"] = place.Label
-	}
-	if place.Index > 0 {
-		item["table"], item["of"] = int64(place.Index), int64(place.Of)
-	}
-	if place.Caption != "" {
-		item["caption"] = clip(place.Caption, 80)
-	}
-	return item
-}
 
 // The structural checks that read the page as written (decision 088): its formulas' alttext and
 // its heading levels, and the tables' header cells by the rule the page follows.
@@ -47,13 +20,13 @@ var (
 )
 
 // formulaItems: the page's <math> elements without a text alternative (alttext).
-func formulaItems(page []byte) []any {
+func formulaItems(page []byte) []Item {
 	return unmarkedItems(page, mathElement, mathAltText)
 }
 
 // unmarkedItems: the tags opener finds in the page that marked does not match, each with its id.
-func unmarkedItems(page []byte, opener, marked *regexp.Regexp) []any {
-	items := []any{}
+func unmarkedItems(page []byte, opener, marked *regexp.Regexp) []Item {
+	items := []Item{}
 	for _, tag := range opener.FindAll(page, -1) {
 		if marked.Match(tag) {
 			continue
@@ -62,15 +35,15 @@ func unmarkedItems(page []byte, opener, marked *regexp.Regexp) []any {
 		if match := mathID.FindSubmatch(tag); match != nil {
 			id = string(match[1]) + string(match[2])
 		}
-		items = append(items, rec.Map{"id": id})
+		items = append(items, Item{Kind: ItemFormula, IDString: id})
 	}
 	return items
 }
 
 // headingItems: a heading of the page more than one level below the heading before it. The first
 // heading may have any level: a page without a title starts at h2.
-func headingItems(page []byte) []any {
-	items := []any{}
+func headingItems(page []byte) []Item {
+	items := []Item{}
 	previous := int64(0)
 	for _, match := range headingOpener.FindAllSubmatch(page, -1) {
 		level, _ := strconv.ParseInt(string(match[1])+string(match[2]), 10, 64)
@@ -79,7 +52,7 @@ func headingItems(page []byte) []any {
 			if found := mathID.FindSubmatch(match[0]); found != nil {
 				id = string(found[1]) + string(found[2])
 			}
-			items = append(items, rec.Map{"id": id, "level": level, "previous": previous})
+			items = append(items, Item{Kind: ItemHeading, IDString: id, Level: level, Previous: previous})
 		}
 		previous = level
 	}
@@ -89,29 +62,38 @@ func headingItems(page []byte) []any {
 // tableItems: data tables without header cells (column or row headers, decision 131); a layout
 // table needs none. A table of one row or one column has no header to relate its data to and is
 // presumed a layout (decision 111, as the lint judges it). headers counts the tables with header
-// cells by how they are known (tablelayout.HeaderSourceOf) and the presumed layouts: the row's
+// cells by how they are known (tablemodel.HeaderSourceFromRecord) and the presumed layouts: the row's
 // provenance.
-func tableItems(tables []rec.Map, nodes rec.Map, places *gaplocate.Locator) (items []any, headers rec.Map) {
-	items, headers = []any{}, rec.Map{}
-	count := func(key string) {
-		previous, _ := headers[key].(int64)
-		headers[key] = previous + 1
-	}
+func tableItems(tables []*paperdoc.Span, w *walk) (items []Item, headers map[string]int64, err error) {
+	items, headers = []Item{}, map[string]int64{}
 	for _, span := range tables {
-		grid := rec.FetchMap(span, "grid")
-		if grid["layout"] == true {
+		if span.Grid == nil {
+			return nil, nil, errors.New(`key not found: "grid"`)
+		}
+		if gridLayout(span.Grid) {
 			continue
 		}
-		if source := tablelayout.HeaderSourceOf(grid, nodes); source != "" {
-			count(source)
+		if source := tableHeaderSource(span.Grid, w); source != "" {
+			headers[source]++
 			continue
 		}
-		if tablelayout.PresumedLayout(grid) {
-			count("layout_presumed")
+		presumed, failure := tablePresumedLayout(span.Grid)
+		if failure != nil {
+			return nil, nil, failure
+		}
+		if presumed {
+			headers["layout_presumed"]++
 			continue
 		}
-		cells, _ := grid["cells"].([]any)
-		items = append(items, placed(rec.Map{"id": span["id"], "cells": int64(len(cells))}, places.Table(rec.AsString(span["id"]))))
+		if span.ID == nil {
+			return nil, nil, errors.New("expected a string, got <nil>")
+		}
+		items = append(items, Item{
+			Kind:  ItemTable,
+			ID:    copyID(span.ID),
+			Cells: int64(len(span.Grid.Cells)),
+			Place: w.places.Table(*span.ID),
+		})
 	}
-	return items, headers
+	return items, headers, nil
 }

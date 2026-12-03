@@ -19,6 +19,10 @@ const keep = "README.md"
 
 var trees = []string{"tex", "schemas", "profiles"}
 
+// hookRegistry is tex/relatex-hooks.json, the development tools' list of the collector's hooks (tools/hook_inventory):
+// no TeX run reads it, so it is not embedded.
+const hookRegistry = "relatex-hooks.json"
+
 // Stage rebuilds the staged resources of the repository at root and returns the number of
 // copied resource files (stage-sources.json not counted).
 func Stage(root string) (int, error) {
@@ -68,7 +72,7 @@ func clearTarget(target string) error {
 func resourceFiles(root string) ([]string, error) {
 	files := []string{"VERSION"}
 	for _, tree := range trees {
-		found, err := walkTree(root, tree, func(string) bool { return true })
+		found, err := walkTree(root, tree, func(name string) bool { return name != hookRegistry })
 		if err != nil {
 			return nil, err
 		}

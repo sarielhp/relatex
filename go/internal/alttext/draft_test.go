@@ -12,47 +12,46 @@ import (
 	"github.com/sarielhp/relatex/internal/authordir"
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // pngBytes is a tiny PNG; the drafter passes PNG figures on as they are.
 var pngBytes = []byte("\x89PNG\r\n\x1a\nnot really a picture, but bytes with an identity")
 
-func mediaAsset(data []byte) (string, rec.Map) {
+func mediaAsset(data []byte) (string, map[string]any) {
 	original := mediamodel.Encoded(data, "image/png")
 	sha := original["sha256"].(string)
-	return sha, rec.Map{"schema_version": mediamodel.MediaVersion, "sha256": sha, "representations": rec.Map{"original": original}}
+	return sha, map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": sha, "representations": map[string]any{"original": original}}
 }
 
 // figureDocument has a cited figure with a caption (disk.png) and a figure outside any float
 // (plot.png), in a paper whose language is English.
-func figureDocument() rec.Map {
+func figureDocument() map[string]any {
 	disk, diskAsset := mediaAsset(pngBytes)
 	plot, plotAsset := mediaAsset(append([]byte{}, append(pngBytes, '2')...))
-	text := func(value string) rec.Map { return rec.Map{"type": "text", "text": value} }
-	return rec.Map{
-		"language":    rec.Map{"tag": "en"},
-		"assets":      rec.Map{"items": rec.Map{disk: diskAsset, plot: plotAsset}},
+	text := func(value string) map[string]any { return map[string]any{"type": "text", "text": value} }
+	return map[string]any{
+		"language":    map[string]any{"tag": "en"},
+		"assets":      map[string]any{"items": map[string]any{disk: diskAsset, plot: plotAsset}},
 		"block_order": []any{"p1", "p2", "p3", "p4", "p5"},
-		"nodes": rec.Map{
-			"p1": rec.Map{"id": "p1", "type": "paragraph", "children": []any{"m1"}, "content": []any{
-				text("The disk is drawn in Figure"), rec.Map{"type": "reference", "text": " 1", "target": "p3"},
-				text("; its radius is "), rec.Map{"type": "math", "node": "m1"}, text(".")}},
-			"m1": rec.Map{"id": "m1", "type": "math", "tex": rec.Map{"status": "verified", "text": "r"}},
-			"f1": rec.Map{"id": "f1", "type": "figure_float", "children": []any{"p2", "c1"}},
-			"p2": rec.Map{"id": "p2", "type": "paragraph", "children": []any{}, "content": []any{
-				rec.Map{"type": "image", "id": "i1", "asset": disk, "source": "figures/disk.png", "width_sp": int64(10), "height_sp": int64(10)}}},
-			"c1": rec.Map{"id": "c1", "type": "float_caption", "children": []any{"p3"}},
-			"p3": rec.Map{"id": "p3", "type": "paragraph", "children": []any{}, "content": []any{text("Figure 1: The disk.")}},
-			"p4": rec.Map{"id": "p4", "type": "paragraph", "children": []any{}, "content": []any{text("Before the plot.")}},
-			"p5": rec.Map{"id": "p5", "type": "paragraph", "children": []any{}, "content": []any{
-				rec.Map{"type": "image", "id": "i2", "asset": plot, "source": "plot.png", "width_sp": int64(10), "height_sp": int64(10)}}},
+		"nodes": map[string]any{
+			"p1": map[string]any{"id": "p1", "type": "paragraph", "children": []any{"m1"}, "content": []any{
+				text("The disk is drawn in Figure"), map[string]any{"type": "reference", "text": " 1", "target": "p3"},
+				text("; its radius is "), map[string]any{"type": "math", "node": "m1"}, text(".")}},
+			"m1": map[string]any{"id": "m1", "type": "math", "tex": map[string]any{"status": "verified", "text": "r"}},
+			"f1": map[string]any{"id": "f1", "type": "figure_float", "children": []any{"p2", "c1"}},
+			"p2": map[string]any{"id": "p2", "type": "paragraph", "children": []any{}, "content": []any{
+				map[string]any{"type": "image", "id": "i1", "asset": disk, "source": "figures/disk.png", "width_sp": int64(10), "height_sp": int64(10)}}},
+			"c1": map[string]any{"id": "c1", "type": "float_caption", "children": []any{"p3"}},
+			"p3": map[string]any{"id": "p3", "type": "paragraph", "children": []any{}, "content": []any{text("Figure 1: The disk.")}},
+			"p4": map[string]any{"id": "p4", "type": "paragraph", "children": []any{}, "content": []any{text("Before the plot.")}},
+			"p5": map[string]any{"id": "p5", "type": "paragraph", "children": []any{}, "content": []any{
+				map[string]any{"type": "image", "id": "i2", "asset": plot, "source": "plot.png", "width_sp": int64(10), "height_sp": int64(10)}}},
 		},
 	}
 }
 
 func TestFiguresCarryTheirCaptionAndCitingText(t *testing.T) {
-	figures := figdesc.Figures(figureDocument())
+	figures := figdesc.Figures("../../..", figureDocument())
 	if len(figures) != 2 {
 		t.Fatalf("figures %+v", figures)
 	}
@@ -136,7 +135,7 @@ echo "  Drafted $RELATEX_FIGURE_NAME ($RELATEX_FIGURE_TYPE, $RELATEX_LANGUAGE)
 	}
 	entry := sidecar.Entries["disk"]
 	if entry.Alt != "Drafted disk (image/png, en) in two lines." || entry.Provenance != figdesc.Model || entry.Model != "stub" ||
-		entry.Prompt != PromptVersion || entry.SHA256 != figdesc.Figures(document)[0].SHA256 {
+		entry.Prompt != PromptVersion || entry.SHA256 != figdesc.Figures("../../..", document)[0].SHA256 {
 		t.Errorf("draft %+v", entry)
 	}
 	reread, err := figdesc.Read(path)
@@ -168,8 +167,8 @@ func TestDrafterReportsFailuresAndHonoursTheLimit(t *testing.T) {
 func TestDrafterReusesADraftForTheSameBytes(t *testing.T) {
 	script, count := stub(t, `echo never`)
 	document := figureDocument()
-	sha := figdesc.Figures(document)[0].SHA256
-	sidecar, err := figdesc.Parse("[figs.old-name]\nalt = \"A disk.\"\nprovenance = \"reviewed\"\nsha256 = \"" + sha + "\"\n" +
+	sha := figdesc.Figures("../../..", document)[0].SHA256
+	sidecar, err := figdesc.Parse("[figs.old-name]\nalt = \"A disk.\"\nprovenance = \"reviewed\"\nview = \"whole\"\nsha256 = \"" + sha + "\"\n" +
 		"[figs.plot]\nalt = \"Mine.\"\n")
 	if err != nil {
 		t.Fatal(err)
@@ -210,27 +209,27 @@ func TestDrafterKeepsALongDescriptionAfterAnEmptyLine(t *testing.T) {
 	if entry := reread.Entries["disk"]; entry == nil || entry.Alt != "A plot of disk." || entry.Long != "The horizontal axis is the step." {
 		t.Fatalf("drafted entry %+v", entry)
 	}
-	if page := ReviewPage(figdesc.Figures(document), reread); !strings.Contains(page, "<dt>Short description</dt><dd>The horizontal axis is the step.</dd>") {
+	if page := ReviewPage(figdesc.Figures("../../..", document), reread); !strings.Contains(page, "<dt>Short description</dt><dd>The horizontal axis is the step.</dd>") {
 		t.Errorf("the review page lacks the long description:\n%s", page)
 	}
 }
 
 func TestApplyDescribesSpansWithProvenance(t *testing.T) {
 	document := figureDocument()
-	sha := figdesc.Figures(document)[0].SHA256
-	sidecar, err := figdesc.Parse("[figs.disk]\nalt = \"A disk\\n  of radius r.\"\nprovenance = \"model\"\nsha256 = \"" + sha + "\"\n" +
+	sha := figdesc.Figures("../../..", document)[0].SHA256
+	sidecar, err := figdesc.Parse("[figs.disk]\nalt = \"A disk\\n  of radius r.\"\nprovenance = \"model\"\nview = \"whole\"\nsha256 = \"" + sha + "\"\n" +
 		"[figs.plot]\nalt = \"Mine.\"\nsha256 = \"changed\"\n[figs.gone]\nalt = \"x\"\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	summary := figdesc.Apply(document, sidecar)
+	summary := figdesc.Apply("../../..", document, sidecar)
 	if len(summary.Drafts) != 1 || summary.Author != 1 || len(summary.Stale) != 1 || summary.Stale[0] != "plot" ||
 		len(summary.Unmatched) != 1 || summary.Applied != 2 {
 		t.Errorf("summary %+v", summary)
 	}
-	nodes := rec.FetchMap(document, "nodes")
-	disk := rec.AsMap(rec.FetchList(rec.AsMap(nodes["p2"]), "content")[0])
-	plot := rec.AsMap(rec.FetchList(rec.AsMap(nodes["p5"]), "content")[0])
+	nodes := document["nodes"].(map[string]any)
+	disk := nodes["p2"].(map[string]any)["content"].([]any)[0].(map[string]any)
+	plot := nodes["p5"].(map[string]any)["content"].([]any)[0].(map[string]any)
 	if disk["alt"] != "A disk of radius r." || disk["alt_provenance"] != figdesc.Model {
 		t.Errorf("disk span %v", disk)
 	}
@@ -245,19 +244,19 @@ func TestApplyLeavesOutAStaleDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary := figdesc.Apply(document, sidecar); summary.Applied != 0 || len(summary.Stale) != 1 {
+	if summary := figdesc.Apply("../../..", document, sidecar); summary.Applied != 0 || len(summary.Stale) != 1 {
 		t.Errorf("summary %+v", summary)
 	}
 }
 
 func TestReviewPageListsEachFigureWithWhatToDo(t *testing.T) {
 	document := figureDocument()
-	sidecar, err := figdesc.Parse("[figs.disk]\nalt = \"A <disk>.\"\nprovenance = \"model\"\nmodel = \"stub\"\nsha256 = \"" +
-		figdesc.Figures(document)[0].SHA256 + "\"\n")
+	sidecar, err := figdesc.Parse("[figs.disk]\nalt = \"A <disk>.\"\nprovenance = \"model\"\nmodel = \"stub\"\nview = \"whole\"\nsha256 = \"" +
+		figdesc.Figures("../../..", document)[0].SHA256 + "\"\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := ReviewPage(figdesc.Figures(document), sidecar)
+	page := ReviewPage(figdesc.Figures("../../..", document), sidecar)
 	for _, want := range []string{`<img src="figs/disk.png" alt="A &lt;disk&gt;." loading="lazy" decoding="async">`, "draft, not reviewed", "relatex alt accept disk",
 		"Figure 1: The disk.", "no description", "1 drafts to review, 1 without a description"} {
 		if !strings.Contains(page, want) {
@@ -266,15 +265,15 @@ func TestReviewPageListsEachFigureWithWhatToDo(t *testing.T) {
 	}
 	// The bulk review (decision 112): every figure the sidecar can describe has its text in an editable
 	// field that remembers what was shown, an accept checkbox, and the save button's script.
-	for _, want := range []string{`<fieldset class="decision" data-key="disk" data-sha="` + figdesc.Figures(document)[0].SHA256 + `">`,
+	for _, want := range []string{`<fieldset class="decision" data-key="disk" data-sha="` + figdesc.Figures("../../..", document)[0].SHA256 + `">`,
 		`class="alt" rows="2" data-shown="A &lt;disk&gt;.">A &lt;disk&gt;.</textarea>`, `class="accept"`, "Save the review file",
 		"<script>", "[" + figdesc.ReviewTable + "]", ReviewFile, "relatex alt import"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if fields := strings.Count(page, `<fieldset class="decision"`); fields != len(figdesc.Figures(document)) {
-		t.Errorf("%d decision fields for %d figures", fields, len(figdesc.Figures(document)))
+	if fields := strings.Count(page, `<fieldset class="decision"`); fields != len(figdesc.Figures("../../..", document)) {
+		t.Errorf("%d decision fields for %d figures", fields, len(figdesc.Figures("../../..", document)))
 	}
 }
 
@@ -407,7 +406,7 @@ func TestDrafterWorksInTheRunsOwnTemporaryDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolved, _ := filepath.EvalSymlinks(base)
-	for _, directory := range strings.Fields(string(data)) {
+	for directory := range strings.FieldsSeq(string(data)) {
 		if !strings.HasPrefix(directory, base) && !strings.HasPrefix(directory, resolved) {
 			t.Errorf("the command ran in %s, outside the run's temporary directory %s", directory, base)
 		}

@@ -1,8 +1,8 @@
 # Tagged PDF
 
-The PDF LuaLaTeX builds has no structure a screen reader can follow. reLaTeX adds one: it tags
-that PDF afterwards from its own document model, aiming at PDF/UA-2. The pages are not typeset
-again, so they look as they did.
+The ordinary LuaLaTeX PDF can already contain author-supplied tags. reLaTeX makes a separate
+PDF/UA-2 candidate. It tags the already-built pages from its document model and checks that they
+look like the ordinary PDF.
 
 ```sh
 relatex --pdf-ua                 # NAME-tagged.pdf, the tagged PDF
@@ -10,8 +10,8 @@ relatex --accessible             # HTML, EPUB and the tagged PDF, with accessibi
 relatex tag-pdf                  # tag the last conversion's PDF again (see below)
 ```
 
-`--all` does not build it; only `--pdf-ua` and `--accessible` do. It needs the page layout (not
-`--no-layout`), and takes seconds for a paper and longer for a book.
+The tagged PDF is opt-in. Use `--pdf-ua`, `--accessible`, or the `pdf-ua` format.
+It needs the page layout. Its runtime depends on the document.
 
 ## What it does
 
@@ -22,8 +22,8 @@ relatex tag-pdf                  # tag the last conversion's PDF again (see belo
 - Sets the document language and the title (the front matter, else the first heading).
 - Gives each figure its description as `/Alt` and its long description as an associated file
   ([Figure descriptions](figure-descriptions.md)). A figure with no description gets its file
-  name as alternative text and the diagnostic `pdfua.undescribed`: that is valid PDF/UA and says
-  nothing a reader can use. Write the descriptions.
+  name as alternative text and the diagnostic `pdfua.undescribed`. A validator can accept that
+  placeholder. Write a description a reader can use.
 - Attaches each formula's MathML as an associated file.
 - Checks its own work: every glyph bound, the structure reading back in the document's order, every
   page looking as the ordinary PDF's.
@@ -34,9 +34,10 @@ relatex tag-pdf                  # tag the last conversion's PDF again (see belo
   (figure descriptions, for one) stays open; see
   [Accessibility](accessibility.md).
 - It does not claim more than it measured. The file says PDF/UA-2 in its metadata only when
-  reLaTeX's checks pass and veraPDF accepted it; otherwise the claim is withdrawn or absent, and
-  `export.json` says `tagged` or `failed` instead of `conforming`.
-- It has not been tried with real screen readers, Acrobat or PAC. Those are yours to run.
+  reLaTeX's checks and veraPDF pass and the web claim holds. Read `export.json` for both decisions.
+  `status` can be `tagged`, `failed` or `conforming`. `identification.pdfuaid` records whether the
+  identification was `kept`, `withdrawn`, `absent` or `unearned`.
+- Check the result with your screen reader and viewer. See [Listen to the result](accessible-document.md#7-listen-to-the-result).
 - It does not bind a PDF that differs from the one reLaTeX read: the content is bound through the
   model's layout, so a PDF from another build can fail the checks.
 

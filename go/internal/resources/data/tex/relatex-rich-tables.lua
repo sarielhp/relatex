@@ -18,12 +18,16 @@ local function face_of(id)
   return face or nil
 end
 local decoder = require('relatex-glyphs')
+local virtual_font = require('relatex-virtual-font')
 local cell_attr = luatexbase.new_attribute('relatex.table.cell')
 local table_attr, contexts, emit
 local cells, serial, stack = {}, 0, {}
-local last_cells, sections_seen = {}, {}
+local last_cells, sections_seen, noalign_cells = {}, {}, {}
 -- The cell boxes of the rows matched on the page being captured, each to its rich cell.
 local cell_boxes = {}
+-- The boxes of a tabularray row's vertical rules (drawn over the row after its cells), on the page being captured:
+-- table decorations, as the rules between its rows are, not paint of the row.
+local rule_boxes = {}
 local core_stack = {}
 local page_stack = {}
 local effective_glue
@@ -40,12 +44,21 @@ function M.begin_cell(row, column, kind, colspan, padding)
   local id = tex.getattribute(table_attr)
   local context = contexts[id]
   if not context or not context.modern then return end
+  if context.raw_row ~= row then
+    context.raw_row = row
+    local assigned = math.max(row, (context.max_row or 0) + 1)
+    context.mapped_row = assigned
+    context.max_row = assigned
+  end
+  row = context.mapped_row
   serial = serial + 1
   local declaration = {id = serial, table = id, row = row, column = column, kind = kind,
     colspan = colspan, rowspan = 1, vertical_align = 'top', padding_sp = padding}
   cells[serial] = declaration
   stack[#stack + 1] = tex.getattribute(cell_attr) or -2147483647
   tex.setattribute(cell_attr, serial)
+  local tree = package.loaded['relatex-tree']
+  if tree then tree.open_cell(id, row, column, {cell = serial, colspan = colspan ~= 1 and colspan or nil}) end
   -- Tag an existing strut in an otherwise empty cell. This changes no ink/metrics.
   local first = tex.nest.top.head and tex.nest.top.head.next
   if first then node.set_attribute(first, cell_attr, serial) end
@@ -63,12 +76,38 @@ function M.begin_cell(row, column, kind, colspan, padding)
     if lead and (not marked or marked.table ~= id) then node.set_attribute(lead, cell_attr, serial) end
   end
 end
+-- A tabularray cell of the final build (relatex-rich-tables.sty): its horizontal alignment (l, c, r; j, a justified
+-- paragraph, reads l), its spans, and, for a cell spanning rows, where its content sits in them (tabularray's
+-- t, m, b). Its padding is its column's left sep.
+local tblr_kinds, tblr_middle = {l = 'l', c = 'c', r = 'r', j = 'l'}, {t = 'top', m = 'middle', b = 'bottom'}
+function M.begin_tblr_cell(row, column, halign, colspan, rowspan, middle, padding)
+  local context = contexts[tex.getattribute(table_attr)]
+  if not (context and context.tblr) then return end
+  M.begin_cell(row, column, tblr_kinds[halign] or 'l', colspan, padding)
+  local declaration = cells[serial]
+  declaration.rowspan = rowspan
+  if rowspan > 1 then declaration.vertical_align = tblr_middle[middle] or 'top' end
+end
+-- A tabularray table's preamble: each column's alignment, that of the first cell declared in it alone (l when none is).
+function M.tblr_preamble(id, columns)
+  local letters, first = {}, {}
+  for serial_id, declaration in pairs(cells) do
+    if declaration.table == id and declaration.colspan == 1 then
+      local known = first[declaration.column]
+      if not known or known.id > serial_id then first[declaration.column] = declaration end
+    end
+  end
+  for column = 1, columns do letters[column] = first[column] and first[column].kind or 'l' end
+  return table.concat(letters)
+end
 function M.end_cell()
   local current = cells[tex.getattribute(cell_attr)]
   if not current or current.table ~= tex.getattribute(table_attr) then return end
-  emit('diagnostic', {code = 'rich_table_cell', source = 'native-array-cells', cell = current})
+  emit('rich_table', {type = 'cell', source = 'native-array-cells', cell = current})
   last_cells[current.table] = current.id
   local previous = assert(table.remove(stack), 'Unbalanced rich cell')
+  local tree = package.loaded['relatex-tree']
+  if tree then tree.close_box('cell') end
   tex.setattribute(cell_attr, previous)
 end
 function M.multirow(rows, alignment)
@@ -163,6 +202,12 @@ function M.class_head_begin()
   local id, context = class_head_context()
   if id then context.class_head_spacer = last_row(id) + 1 end
 end
+-- AASTeX 5's \tablehead and the splitdeluxetable head (\xxtablehead): the mark runs where the author's head begins,
+-- before its first row (relatex-rich-tables.sty), so the rows after the last begun one are the head's.
+function M.class_head_rows_begin()
+  local id, context = class_head_context()
+  if id then context.class_head_spacer = last_row(id) end
+end
 function M.class_head_end()
   local id, context = class_head_context()
   local spacer = id and context.class_head_spacer
@@ -172,8 +217,13 @@ function M.class_head_end()
   for row = spacer + 1, last_row(id) do rows[#rows + 1] = row end
   if #rows == 0 then return end
   context.declared = true
-  emit("diagnostic", {code = "rich_table_declared_header", source = "native-array-cells", table = id,
+  emit("rich_table", {type = "declared_header", source = "native-array-cells", table = id,
     rows = table.concat(rows, ","), origin = "aastex-tablehead"})
+end
+-- AASTeX 5's own row end (\@ptabularcr) runs before the u-part of a last cell the row leaves empty (`a & b & \\`) is inserted: that cell
+-- still belongs to the row, so it ends the row only where a cell holds it (the spacer row of \tablehead, `\ \\`: papers5/1245).
+function M.core_row_end_in_cell()
+  if M.in_cell() then M.core_row_end() end
 end
 function M.core_end()
   if assert(#core_stack > 0, 'Unbalanced kernel table cell') and table.remove(core_stack) then M.end_cell() end
@@ -183,6 +233,7 @@ local function layout_hyphen(n)
   return attribute and node.has_attribute(n, attribute) ~= nil
 end
 local graphic_item
+local rule_names = node.subtypes('rule')
 local function content(head, result, parent, own)
   local owner_attr = luatexbase.attributes['relatex.flow.owner']
   local slot_attr = luatexbase.attributes['relatex.flow.slot']
@@ -259,7 +310,191 @@ local function identities(head, result, glyph_only, own)
     elseif n.id == disc then identities(n.replace, result, glyph_only, own) end
   end
 end
+local function has_own_alignment(head, own, cache)
+  for item in node.traverse(head) do
+    if item.id == hlist and item.subtype == alignment and node.has_attribute(item, table_attr) == own then
+      return true
+    elseif item.id == hlist or item.id == vlist then
+      local key = node.direct.todirect(item)
+      local cached = cache[key]
+      if cached == nil then
+        cached = has_own_alignment(item.head, own, cache)
+        cache[key] = cached
+      end
+      if cached then return true end
+    end
+  end
+  return false
+end
+local function has_image_rule(head, own)
+  for item in node.traverse(head) do
+    local foreign = own and (node.has_attribute(item, table_attr) or own) ~= own
+    if not foreign then
+      if item.id == rule and (rule_names[item.subtype] == 'image' or rule_names[item.subtype] == 'box') then
+        return true
+      elseif (item.id == hlist or item.id == vlist) and has_image_rule(item.head, own) then
+        return true
+      elseif item.id == disc and has_image_rule(item.replace, own) then
+        return true
+      end
+    end
+  end
+  return false
+end
+local function has_existing_cell(head, own)
+  local found = {}
+  identities(head, found, false, own)
+  for id in pairs(found) do
+    if not noalign_cells[id] then return true end
+  end
+  return false
+end
+-- A genuine \noalign box is packed inside the table itself: every glyph and graphic
+-- inside it carries this table's attribute, unlike output-routine column or float
+-- wrappers (e.g. revtex4-1's \box@column) packed while a longtable is open.
+local function noalign_own_content(head, own)
+  local graphic_attr = luatexbase.attributes['relatex.graphic.unsupported']
+  local owner_attr = luatexbase.attributes['relatex.flow.owner']
+  local slot_attr = luatexbase.attributes['relatex.flow.slot']
+  local has_own = false
+  local function walk(list)
+    for item in node.traverse(list) do
+      local item_table = node.has_attribute(item, table_attr)
+      if item.id == glyph then
+        if item_table ~= own then return false end
+        has_own = true
+      elseif item.id == rule and (rule_names[item.subtype] == 'image' or rule_names[item.subtype] == 'box') then
+        if item_table ~= own then return false end
+        has_own = true
+      elseif item.id == hlist or item.id == vlist then
+        if item_table and item_table ~= own then return false end
+        if graphic_attr and node.has_attribute(item, graphic_attr)
+            and node.has_attribute(item, owner_attr) and node.has_attribute(item, slot_attr) then
+          if item_table ~= own then return false end
+          has_own = true
+        elseif not walk(item.head) then
+          return false
+        end
+      elseif item.id == disc then
+        if (item.pre and not walk(item.pre)) or (item.post and not walk(item.post))
+            or (item.replace and not walk(item.replace)) then
+          return false
+        end
+      end
+    end
+    return true
+  end
+  return walk(head) and has_own
+end
+local function has_noalign_content(n, own)
+  local tree = package.loaded['relatex-tree']
+  if tree and tree.is_table_noalign and not tree.is_table_noalign(n) then return false end
+  if has_existing_cell(n.head, own) then return false end
+  if not noalign_own_content(n.head, own) then return false end
+  local probe = {runs = {}, glyphs = 0, rules = 0, unowned_rules = 0, unowned_glyphs = 0}
+  content(n.head, probe, n, own)
+  return probe.glyphs > 0 or (probe.graphics or 0) > 0 or (#probe.runs > 0 and has_image_rule(n.head, own))
+end
+local function is_noalign_candidate(n, table_id, enclosing, cache, in_vlist)
+  return in_vlist and table_id and contexts[table_id] and contexts[table_id].modern
+    and not contexts[table_id].tblr and M.has_cells(table_id) and table_id ~= enclosing
+    and not has_own_alignment(n.head, table_id, cache) and has_noalign_content(n, table_id)
+end
+local function table_columns(table_id)
+  local cols = 0
+  for id, declaration in pairs(cells) do
+    if declaration.table == table_id and not noalign_cells[id] then
+      local extent = declaration.column + declaration.colspan - 1
+      if extent > cols then cols = extent end
+    end
+  end
+  if cols > 0 then return cols end
+  local context = contexts[table_id]
+  return (context and context.core_columns and context.core_columns > 0) and context.core_columns or 1
+end
+local function next_logical_row(table_id)
+  local context = contexts[table_id]
+  local max_row = context and context.max_row or 0
+  for _, declaration in pairs(cells) do
+    if declaration.table == table_id and declaration.row > max_row then max_row = declaration.row end
+  end
+  local next_row = max_row + 1
+  if context then context.max_row = next_row end
+  return next_row
+end
+local function stamp_cell_attr(head, serial_id, own)
+  for item in node.traverse(head) do
+    local foreign = own and (node.has_attribute(item, table_attr) or own) ~= own
+    if not foreign then
+      node.set_attribute(item, cell_attr, serial_id)
+      if item.id == hlist or item.id == vlist then stamp_cell_attr(item.head, serial_id, own)
+      elseif item.id == disc then
+        stamp_cell_attr(item.pre, serial_id, own)
+        stamp_cell_attr(item.post, serial_id, own)
+        stamp_cell_attr(item.replace, serial_id, own)
+      end
+    end
+  end
+end
+local function declare_noalign_cell(n, table_id)
+  local existing = M.identity(n)
+  if existing and noalign_cells[existing] and cells[existing].table == table_id then return existing end
+  serial = serial + 1
+  local row_num = next_logical_row(table_id)
+  local cols = table_columns(table_id)
+  local declaration = {id = serial, table = table_id, row = row_num, column = 1, kind = 'l',
+    colspan = cols, rowspan = 1, vertical_align = 'top', padding_sp = 0}
+  cells[serial] = declaration
+  noalign_cells[serial] = true
+  emit('rich_table', {type = 'cell', source = 'native-array-cells', cell = declaration})
+  last_cells[table_id] = serial
+  node.set_attribute(n, cell_attr, serial)
+  stamp_cell_attr(n.head, serial, table_id)
+  local tree = package.loaded['relatex-tree']
+  if tree and tree.noalign_cell then
+    tree.noalign_cell(n, table_id, row_num, {cell = serial, colspan = cols ~= 1 and cols or nil})
+  end
+  return serial
+end
+local function noalign_snapshot(n, page, selected)
+  local declaration = cells[selected]
+  local context = contexts[declaration.table]
+  if not (context and context.modern) then return nil end
+  local result = {page = page, width = n.width, height = n.height, depth = n.depth,
+    table = declaration.table, logical_row = declaration.row, preamble = context.preamble,
+    noalign = true, cells = {}}
+  local entry = {cell = selected, left = 0, width = n.width, height = n.height, depth = n.depth,
+    runs = {}, borders = {}, glyphs = 0, rules = 0, unowned_rules = 0, unowned_glyphs = 0}
+  content(n.head, entry, n, declaration.table)
+  entry.font_size = not entry.mixed_font_size and entry.font_size or 0
+  entry.mixed_font_size = nil
+  result.cells[1] = entry
+  cell_boxes[node.direct.todirect(n)] = selected
+  return result
+end
+local function scan_section_noalign(head, enclosing, cache, in_vlist)
+  for n in node.traverse(head) do
+    if n.id == hlist and n.subtype == alignment then
+      local table_id = node.has_attribute(n, table_attr)
+      if table_id and contexts[table_id] and contexts[table_id].modern then
+        scan_section_noalign(n.head, table_id, cache, false)
+      end
+    elseif n.id == hlist or n.id == vlist then
+      local table_id = node.has_attribute(n, table_attr)
+      if is_noalign_candidate(n, table_id, enclosing, cache, in_vlist) then
+        declare_noalign_cell(n, table_id)
+        scan_section_noalign(n.head, table_id, cache, n.id == vlist)
+      else
+        scan_section_noalign(n.head, enclosing, cache, n.id == vlist)
+      end
+    end
+  end
+end
 function M.sections(boxes)
+  local cache = {}
+  for _, box in pairs(boxes) do
+    if box then scan_section_noalign(box.head, nil, cache, box.id == vlist) end
+  end
   for role, box in pairs(boxes) do
     if box then
       local found, grouped = {}, {}
@@ -274,7 +509,7 @@ function M.sections(boxes)
         local key = table_id .. ':' .. role .. ':' .. table.concat(ids, ',')
         if not sections_seen[key] then
           sections_seen[key] = true
-          emit('diagnostic', {code = 'rich_table_section', source = 'native-array-cells', table = table_id, role = role, cells = ids})
+          emit('rich_table', {type = 'section', source = 'native-array-cells', table = table_id, role = role, cells = ids})
         end
       end
     end
@@ -283,8 +518,17 @@ end
 function M.caption()
   local id = tex.getattribute(table_attr)
   if not contexts[id] or contexts[id].kind ~= 'longtable' or not last_cells[id] then return end
-  emit('diagnostic', {code = 'rich_table_caption', source = 'native-array-cells', table = id,
+  emit('rich_table', {type = 'caption', source = 'native-array-cells', table = id,
     cell = last_cells[id], anchor = token.get_macro('@currentHref') or ''})
+end
+-- Font expansion (microtype): glyph expansion_factor is in millionths; kern expansion_factor is
+-- the scaled-point expansion delta itself.
+local function expanded(n, amount)
+  local factor = n.expansion_factor or 0
+  return factor == 0 and amount or amount * (1 + factor / 1000000)
+end
+local function kern_width(n)
+  return n.kern + (n.expansion_factor or 0)
 end
 -- One identified physical cell box of a row: its entry and declaration, or nil and why the row is
 -- no table row.
@@ -392,8 +636,9 @@ local function row_snapshot(row, page)
       if remaining > 0 then spanning.width = spanning.width + width end
       left = left + width
     elseif n.id == node.id('kern') then
-      if remaining > 0 then spanning.width = spanning.width + n.kern end
-      left = left + n.kern
+      local k = kern_width(n)
+      if remaining > 0 then spanning.width = spanning.width + k end
+      left = left + k
     end
   end
   if remaining ~= 0 then return nil, 'span past the row end' end
@@ -401,20 +646,87 @@ local function row_snapshot(row, page)
   if not resolved then return nil, reason end
   return #result.cells > 0 and result or nil
 end
+-- The rich cell a tabularray cell box is: the identity its own list carries (the cell's sep glue and content box),
+-- a cell of table `own`; nil for a box another cell spans, which declared nothing.
+local function tblr_cell(box, own)
+  if box.id ~= hlist then return nil end
+  for n in node.traverse(box.head) do
+    local id = node.has_attribute(n, cell_attr)
+    if cells[id] and cells[id].table == own and contexts[own].tblr then return id end
+  end
+end
+-- The tabularray table a box is a row of: tabularray's row is a plain hbox (\__tblr_build_row:N), whose cell boxes are
+-- its own children, one per column, then the box of its vertical rules.
+local function tblr_row(n)
+  local own = n.id == hlist and node.has_attribute(n, table_attr)
+  if not (own and contexts[own] and contexts[own].tblr) then return nil end
+  for child in node.traverse(n.head) do
+    if tblr_cell(child, own) then return own end
+  end
+end
+-- A tabularray row: its first `columns` hboxes are its cells. A cell spanning columns is a box as wide as its own
+-- column, its content running over the boxes of the columns it spans; those are empty, and their widths and the
+-- rules' gaps between them are the spanning cell's. A box under a cell spanning rows from above is empty too.
+local function tblr_row_snapshot(row, page, own)
+  local result = {page = page, width = row.width, height = row.height, depth = row.depth, cells = {}}
+  local columns = contexts[own].columns or 0
+  local left, column, remaining, spanning = 0, 0, 0, nil
+  for n in node.traverse(row.head) do
+    local id = column < columns and n.id == hlist and tblr_cell(n, own)
+    if n.id == hlist and column >= columns then rule_boxes[node.direct.todirect(n)] = true end
+    if n.id == hlist and column < columns then
+      column = column + 1
+      local blank = {runs = {}, glyphs = 0, rules = 0, unowned_rules = 0, unowned_glyphs = 0}
+      if not id then content(n.head, blank, n, own) end
+      if id and remaining > 0 then return nil, 'span past a declared cell'
+      elseif id then
+        local entry, declaration = cell_entry(result, n, id, left, column)
+        if not entry then return nil, declaration end
+        spanning, remaining = entry, declaration.colspan - 1
+      elseif blank.glyphs > 0 then return nil, 'occupied spanned column'
+      elseif remaining > 0 then spanning.width, remaining = spanning.width + n.width, remaining - 1
+      end
+      left = left + n.width
+    elseif n.id == node.id('glue') or n.id == node.id('kern') then
+      local width = n.id == node.id('kern') and kern_width(n) or effective_glue(n, row)
+      if remaining > 0 then spanning.width = spanning.width + width end
+      left = left + width
+    end
+  end
+  if remaining ~= 0 then return nil, 'span past the row end' end
+  return #result.cells > 0 and result or nil
+end
 -- enclosing is the table of the row being scanned inside, if any.
-local function scan(head, page, matched, enclosing)
+-- The order scan meets the rows in is the order of the page list: the final tie-breaker of M.capture's row sort.
+local row_serial, serial_count = setmetatable({}, {__mode = "k"}), 0
+local function note_row(snapshot)
+  serial_count = serial_count + 1
+  row_serial[snapshot] = serial_count
+end
+local function scan(head, page, matched, enclosing, align_cache, in_vlist)
+  align_cache = align_cache or {}
   for n in node.traverse(head) do
-    if n.id == hlist and n.subtype == alignment then
+    local tblr = n.subtype ~= alignment and tblr_row(n)
+    if tblr and tblr ~= enclosing then
+      local snapshot, reason = tblr_row_snapshot(n, page, tblr)
+      if snapshot then note_row(snapshot); matched[node.direct.todirect(n)] = snapshot end
+      if reason then
+        emit('rich_table', {type = 'unmatched_row', source = 'native-array-cells',
+          table = tblr, page = page, cells = {}, reason = reason})
+      end
+      scan(n.head, page, matched, tblr, align_cache, n.id == vlist)
+    elseif n.id == hlist and n.subtype == alignment then
       local snapshot, reason = row_snapshot(n, page)
       if snapshot and snapshot.table == enclosing then
         -- An alignment inside a cell that is no table of its own (\shortstack's \halign) is
         -- that cell's content: its lines carry the cell's identity but are no rows (third
         -- cohort 843 read "Case" and "Study" twice). Its lines are no unmatched rows either.
-        scan(n.head, page, matched, enclosing)
+        scan(n.head, page, matched, enclosing, align_cache, false)
       elseif snapshot then
+        note_row(snapshot)
         matched[node.direct.todirect(n)] = snapshot
         -- A table nested in a cell has rows of its own.
-        scan(n.head, page, matched, snapshot.table)
+        scan(n.head, page, matched, snapshot.table, align_cache, false)
       else
         local table_id = node.has_attribute(n, table_attr)
         if contexts[table_id] and contexts[table_id].modern and table_id ~= enclosing then
@@ -430,11 +742,24 @@ local function scan(head, page, matched, enclosing)
                 width = child.width, height = child.height, depth = child.depth, cells = ids, glyph_cells = glyph_ids}
             end
           end
-          emit('diagnostic', {code = 'rich_table_unmatched_row', source = 'native-array-cells',
+          emit('rich_table', {type = 'unmatched_row', source = 'native-array-cells',
             table = table_id, page = page, cells = entries, reason = reason})
         end
       end
-    elseif n.id == hlist or n.id == vlist then scan(n.head, page, matched, enclosing) end
+    elseif n.id == hlist or n.id == vlist then
+      local table_id = node.has_attribute(n, table_attr)
+      if is_noalign_candidate(n, table_id, enclosing, align_cache, in_vlist) then
+        local selected = declare_noalign_cell(n, table_id)
+        local snapshot = noalign_snapshot(n, page, selected)
+        if snapshot then
+          note_row(snapshot)
+          matched[node.direct.todirect(n)] = snapshot
+        end
+        scan(n.head, page, matched, table_id, align_cache, n.id == vlist)
+      else
+        scan(n.head, page, matched, enclosing, align_cache, n.id == vlist)
+      end
+    end
   end
 end
 local function extent(n, parent)
@@ -460,6 +785,21 @@ local function dashed_rule(leader)
   end
   return dashes > 0
 end
+-- The style of a dashed rule and the length of its dash and of the gap after it, in sp: dotted
+-- when the dash is no longer than a line and a half of the rule's thickness (arydshln's
+-- \hdashline[1pt/1pt] on a 0.4 pt rule is a dotted line), dashed otherwise.
+local function dash_shape(dash, gap, thickness)
+  local style = (thickness > 0 and dash <= thickness * 3 // 2) and 'dotted' or 'dashed'
+  return {rule_style = style, dash_sp = dash, gap_sp = gap}
+end
+local function dashed_shape(leader, thickness)
+  local dash, gap = 0, 0
+  for item in node.traverse(leader.head) do
+    if item.id == rule and item.subtype == 0 and dash == 0 then dash = item.width
+    elseif item.id == node.id('glue') and dash > 0 and gap == 0 then gap = item.width end
+  end
+  return dash_shape(dash, gap, thickness)
+end
 -- A leader box that paints glyphs and no rule, at any depth.
 local function leader_ink(head, found)
   for item in node.traverse(head) do
@@ -473,12 +813,88 @@ local function glyph_leader(box)
   local found = leader_ink(box.head, {})
   return found.glyphs and not found.rules
 end
+-- hhline's double rule (`=`) is a leader of a box that holds two rules and the glue between them
+-- (a vbox of rules). The tiles abut, so the leader paints each of the box's rules the whole
+-- width of the leader; the stack is those rules with their offsets from the box's top.
+local function rule_stack(leader)
+  if leader.id ~= vlist then return nil end
+  local stack, offset = {}, 0
+  for item in node.traverse(leader.head) do
+    if item.id == rule and item.subtype == 0 and item.height >= 0 and item.depth >= 0 then
+      stack[#stack + 1] = {top = offset, rule = item}
+      offset = offset + item.height + item.depth
+    elseif item.id == node.id('glue') and not item.leader then offset = offset + item.width
+    elseif item.id == node.id('kern') then offset = offset + item.kern
+    else return nil end
+  end
+  return #stack > 0 and stack or nil
+end
+-- arydshln's `:` column is an xleaders of a vbox holding a thin vertical rule between glue, in a
+-- vertical list: a vertical dashed rule, read as the solid rule it dashes (as \hdashline is).
+-- Its thickness is the rule's width; every rule of the box must have that same width.
+local function dash_column(leader)
+  if leader.id ~= vlist then return nil end
+  local thickness, dash, gap
+  for item in node.traverse(leader.head) do
+    if item.id == rule and item.subtype == 0 and item.width > 0 and item.height > 0 and item.depth >= 0
+        and (not thickness or item.width == thickness) then
+      thickness = item.width
+      dash = dash or item.height + item.depth
+    elseif item.id == node.id('glue') and not item.leader then
+      if dash and not gap then gap = item.width end
+    elseif item.id ~= node.id('kern') then return nil end
+  end
+  return thickness, dash_shape(dash or 0, gap or 0, thickness or 0)
+end
+-- A solid vertical rule repeated down a vertical list (tabularray's vlines: \xleaders\vrule\vfil in each row's
+-- rule box): its thickness, the rule's width.
+local function solid_column(leader)
+  if leader.id == rule and leader.subtype == 0 and leader.width > 0 then return leader.width end
+end
 local function leader_paint(n, parent, x, y, state, in_row, table_id, cell_id)
   local leader = n.leader
   -- An extensible arrow (\xrightarrow, \overrightarrow) repeats a box of its bar glyph with
   -- \cleaders, \dotfill a box of a dot: repeated glyphs that neither a cell's content nor
   -- the table's paint counts. The arrow is the formula's own drawing (MathML).
   if leader.id == hlist and glyph_leader(leader) then return end
+  local thickness, shape
+  if parent.id == vlist then thickness, shape = dash_column(leader) end
+  if parent.id == vlist and not thickness then thickness = solid_column(leader) end
+  if thickness then
+    local length = effective_glue(n, parent)
+    if length <= 0 then return end
+    in_row = in_row == table_id
+    local tally = state.counts[table_id] or {glyphs = 0, rules = 0, row_glyphs = 0, row_rules = 0}
+    state.counts[table_id] = tally
+    tally.rules = tally.rules + 1
+    if in_row then tally.row_rules = tally.row_rules + 1 end
+    emit('rich_table', {type = 'rule', source = 'native-array-cells', table = table_id, page = state.page,
+      rect_sp = {x + (leader.id == vlist and leader.shift or 0), y, thickness, length},
+      native_leader = true, glue_subtype = n.subtype,
+      width = thickness, height = leader.height, depth = leader.depth,
+      box_height = parent.height, box_depth = parent.depth, box_kind = 'vlist', in_row = not not in_row, math = false,
+      rule_style = shape and shape.rule_style, dash_sp = shape and shape.dash_sp, gap_sp = shape and shape.gap_sp})
+    return
+  end
+  local stack = parent.id == hlist and rule_stack(leader)
+  if stack then
+    local width = effective_glue(n, parent)
+    if width <= 0 then return end
+    in_row = in_row == table_id
+    local tally = state.counts[table_id] or {glyphs = 0, rules = 0, row_glyphs = 0, row_rules = 0}
+    state.counts[table_id] = tally
+    local base = y + parent.height + leader.shift - leader.height
+    for _, piece in ipairs(stack) do
+      tally.rules = tally.rules + 1
+      if in_row then tally.row_rules = tally.row_rules + 1 end
+      emit('rich_table', {type = 'rule', source = 'native-array-cells', table = table_id, page = state.page,
+        rect_sp = {x, base + piece.top, width, piece.rule.height + piece.rule.depth},
+        native_leader = true, glue_subtype = n.subtype,
+        width = piece.rule.width, height = piece.rule.height, depth = piece.rule.depth,
+        box_height = leader.height, box_depth = leader.depth, box_kind = 'vlist', in_row = not not in_row, math = false})
+    end
+    return
+  end
   if parent.id ~= hlist or not (dashed_rule(leader) or (leader.id == rule and leader.subtype == 0)) then
     emit('diagnostic', {code = 'unsupported_table_layout', source = 'native-array-cells',
       table = table_id, reason = 'unsupported-native-leader'})
@@ -487,6 +903,7 @@ local function leader_paint(n, parent, x, y, state, in_row, table_id, cell_id)
   local width = effective_glue(n, parent)
   local height, depth = extent(leader, parent)
   if width <= 0 or height + depth <= 0 then return end
+  local dash = dashed_rule(leader) and dashed_shape(leader, height + depth) or nil
   in_row = in_row == table_id
   local tally = state.counts[table_id] or {glyphs = 0, rules = 0, row_glyphs = 0, row_rules = 0}
   state.counts[table_id] = tally
@@ -503,14 +920,42 @@ local function leader_paint(n, parent, x, y, state, in_row, table_id, cell_id)
     fill = cell_id
     color = state.colors and require('relatex').flow.color_hex(state.colors[#state.colors]) or nil
   end
-  emit('diagnostic', {code = 'rich_table_rule', source = 'native-array-cells', table = table_id, page = state.page,
+  emit('rich_table', {type = 'rule', source = 'native-array-cells', table = table_id, page = state.page,
     rect_sp = {x, y + parent.height - height, width, height + depth},
     native_leader = true, glue_subtype = n.subtype,
     width = leader.width, height = leader.height, depth = leader.depth,
     box_height = parent.height, box_depth = parent.depth, box_kind = node.type(parent.id), in_row = not not in_row, math = false,
-    cell = color and fill or nil, color = color})
+    -- A leader that is no fill (a \cline, a dashed rule) carries the colour it is painted in, as a plain rule does.
+    cell = color and fill or nil,
+    color = color or (state.colors and require('relatex').flow.color_hex(state.colors[#state.colors]) or nil),
+    rule_style = dash and dash.rule_style or nil, dash_sp = dash and dash.dash_sp or nil, gap_sp = dash and dash.gap_sp or nil})
 end
-local rule_names = node.subtypes('rule')
+-- The transform a table is painted under (graphicx's \scalebox, \resizebox and \rotatebox, rotating's sidewaystable:
+-- \pdfextension save, setmatrix{a b c d}, restore), followed in paint order: each setmatrix maps the page around the
+-- point where it stands, {a, b, c, d, x_sp, y_sp} (the point in the coordinates of origin_sp), outermost first.
+-- A row records the transforms in force where its box is painted (papers3:0789, papers5:1263: scaled tables).
+local whatsit_id = node.id('whatsit')
+local pdf_save, pdf_restore = node.subtype('pdf_save'), node.subtype('pdf_restore')
+local pdf_setmatrix = node.subtype('pdf_setmatrix')
+local function transform_step(state, n, x, y)
+  if n.id ~= whatsit_id then return end
+  if n.subtype == pdf_save then
+    state.saves[#state.saves + 1] = #state.transforms
+  elseif n.subtype == pdf_restore and #state.saves > 0 then
+    local keep = table.remove(state.saves)
+    for index = #state.transforms, keep + 1, -1 do state.transforms[index] = nil end
+  elseif n.subtype == pdf_setmatrix then
+    local a, b, c, d = (n.data or ''):match('^%s*(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s*$')
+    a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+    if a and b and c and d then state.transforms[#state.transforms + 1] = {a, b, c, d, x, y} end
+  end
+end
+local function transforms_copy(state)
+  if #state.transforms == 0 then return nil end
+  local copy = {}
+  for index, matrix in ipairs(state.transforms) do copy[index] = {table.unpack(matrix)} end
+  return copy
+end
 local function paint(head, parent, origin_x, origin_y, state, in_row, cell_id)
   local cursor, vertical = 0, parent.id == vlist
   for n in node.traverse(head) do
@@ -521,6 +966,7 @@ local function paint(head, parent, origin_x, origin_y, state, in_row, cell_id)
     local own_row = in_row and in_row == id
     local modern = contexts[id] and contexts[id].modern
     if state.colors then require('relatex').flow.color_step(state.colors, n) end
+    transform_step(state, n, x, vertical and y or y + parent.height)
     local height, depth = extent(n, parent)
     local width = n.id == rule and n.width == -1073741824 and parent.width or n.width
     if modern and n.id == node.id('glue') and n.leader then leader_paint(n, parent, x, y, state, in_row, id, cell_id) end
@@ -536,14 +982,21 @@ local function paint(head, parent, origin_x, origin_y, state, in_row, cell_id)
         local glyphs = state.glyphs[id] or {}; state.glyphs[id] = glyphs
         local info = face.characters and face.characters[n.char] or {}
         local text = decoder.character(n)
+        local virtual_x, virtual_y = virtual_font.offset(n.font, n.char)
+        -- The fill the glyph is painted in (the page's colour stack followed in paint order, as a cell fill's), #rrggbb,
+        -- black included: its presence says the collector read it, so black is told from unrecorded.
+        local ink = state.colors and require('relatex').flow.color_hex(state.colors[#state.colors]) or nil
         local slot = face.format == 'unknown' and not info.index and n.char >= 0 and n.char < 256 and n.char or nil
         glyphs[#glyphs + 1] = {text = text or '[unmapped]', char = n.char, glyph_name = info.name, slot = slot,
-          baseline_sp = {x + n.xoffset, y + parent.height - n.yoffset},
-          width_sp = n.width * (1 + (n.expansion_factor or 0) / 1000000),
+          baseline_sp = {x + n.xoffset + virtual_x, y + parent.height - n.yoffset + virtual_y},
+          width_sp = expanded(n, n.width),
           font = face.psname or face.fullname or face.name, size_sp = face.size,
-          cell = node.has_attribute(n, cell_attr)}
+          cell = node.has_attribute(n, cell_attr), color = ink,
+          -- A glyph under transforms its row does not record (a cell's \begin{sideways}, papers3/0624 Table 8) records
+          -- every transform in force where it is painted, as a row does.
+          transform = #state.transforms ~= (state.row_transforms or 0) and transforms_copy(state) or nil}
         if not text then
-          emit('diagnostic', {code = 'rich_table_glyph_identity', source = 'native-array-cells', table = id,
+          emit('rich_table', {type = 'glyph_identity', source = 'native-array-cells', table = id,
             font = face.name, filename = face.filename, format = face.format, char = n.char,
             glyph_name = info.name, glyph_index = info.index})
         end
@@ -553,18 +1006,25 @@ local function paint(head, parent, origin_x, origin_y, state, in_row, cell_id)
         local top = vertical and y or y + parent.height - height
         local owner = node.has_attribute(n, luatexbase.attributes['relatex.flow.owner'])
         local slot = node.has_attribute(n, luatexbase.attributes['relatex.flow.slot'])
-        emit('diagnostic', {code = 'rich_table_rule', source = 'native-array-cells', table = id, page = state.page,
+        emit('rich_table', {type = 'rule', source = 'native-array-cells', table = id, page = state.page,
           rect_sp = {x, top, width, height + depth}, width = n.width, height = n.height, depth = n.depth,
           box_height = parent.height, box_depth = parent.depth, box_kind = node.type(parent.id), in_row = not not own_row,
-          owner = owner, slot = slot, math = node.has_attribute(n, formula) ~= nil})
+          owner = owner, slot = slot, math = node.has_attribute(n, formula) ~= nil,
+          -- The fill the rule is painted in (the page's colour stack followed in paint order), #rrggbb: a running rule has
+          -- no flow slot, so no rule_paint record (a table's \arrayrulecolor verticals, slides/0005).
+          color = state.colors and require('relatex').flow.color_hex(state.colors[#state.colors]) or nil})
       end
     end
     if n.id == hlist or n.id == vlist then
       local child_x = x + (vertical and n.shift or 0)
       local child_y = y + (vertical and 0 or parent.height - n.height + n.shift)
       local row = state.matched[node.direct.todirect(n)]
-      if row then row.origin_sp = {child_x, child_y} end
-      paint(n.head, n, child_x, child_y, state, row and row.table or in_row, cell_boxes[node.direct.todirect(n)] or cell_id)
+      local outer_depth = state.row_transforms
+      if row then row.origin_sp, row.transform, state.row_transforms = {child_x, child_y}, transforms_copy(state), #state.transforms end
+      local within = row and row.table or in_row
+      if rule_boxes[node.direct.todirect(n)] then within = false end
+      paint(n.head, n, child_x, child_y, state, within, cell_boxes[node.direct.todirect(n)] or cell_id)
+      state.row_transforms = outer_depth
     elseif n.id == disc then
       -- A retained discretionary replacement has real horizontal advance (for
       -- example the hyphens in authored case labels). Its glyphs and its width
@@ -572,12 +1032,12 @@ local function paint(head, parent, origin_x, origin_y, state, in_row, cell_id)
       cursor = cursor + paint(n.replace, parent, x, y, state, in_row, cell_id)
     end
     if n.id == node.id('glue') then cursor = cursor + effective_glue(n, parent)
-    elseif n.id == node.id('kern') then cursor = cursor + n.kern
+    elseif n.id == node.id('kern') then cursor = cursor + kern_width(n)
     -- microtype's protrusion: a margin kern hangs a line's first glyph out ('(' or 'w' starting a
     -- line in a p cell, papers2 0309), so the glyphs after it lie where the PDF paints them.
     elseif n.id == node.id('margin_kern') then cursor = cursor + n.width
     elseif n.id == hlist or n.id == vlist or n.id == glyph or n.id == rule then
-      if n.id == glyph then width = width * (1 + (n.expansion_factor or 0) / 1000000) end
+      if n.id == glyph then width = expanded(n, width) end
       cursor = cursor + (vertical and height + depth or width)
     end
   end
@@ -586,22 +1046,31 @@ end
 function M.capture(box, page)
   -- The page's colour stack as it starts (the shipout walk follows it after this capture).
   local flow = require('relatex').flow
-  local state = {page = page, counts = {}, matched = {}, glyphs = {}, colors = flow and flow.color_stack()}
-  cell_boxes = {}
-  scan(box.head, page, state.matched)
+  local state = {page = page, counts = {}, matched = {}, glyphs = {}, colors = flow and flow.color_stack(),
+    transforms = {}, saves = {}}
+  cell_boxes, rule_boxes = {}, {}
+  scan(box.head, page, state.matched, nil, nil, box.id == vlist)
   paint(box.head, box, 0, 0, state, false)
   local rows = {}
   for _, row in pairs(state.matched) do rows[#rows + 1] = row end
-  table.sort(rows, function(a,b) return a.origin_sp[2] < b.origin_sp[2] end)
-  for _, row in ipairs(rows) do emit('diagnostic', {code = 'rich_table_row', source = 'native-array-cells', snapshot = row}) end
+  -- Rows on one baseline (the tabulars of \and-separated authors) keep their left-to-right order: the order of pairs
+  -- over state.matched is not the same from one run to the next.
+  table.sort(rows, function(a, b)
+    if a.origin_sp[2] ~= b.origin_sp[2] then return a.origin_sp[2] < b.origin_sp[2] end
+    if a.origin_sp[1] ~= b.origin_sp[1] then return a.origin_sp[1] < b.origin_sp[1] end
+    if (a.table or 0) ~= (b.table or 0) then return (a.table or 0) < (b.table or 0) end
+    -- Rows still equal (printed at one position) keep the order TeX set them in.
+    return row_serial[a] < row_serial[b]
+  end)
+  for _, row in ipairs(rows) do emit('rich_table', {type = 'row', source = 'native-array-cells', snapshot = row}) end
   for id, counts in pairs(state.counts) do
     local glyphs = state.glyphs[id] or {}
     for first = 1, #glyphs, 128 do
       local chunk = {}
       for index = first, math.min(first + 127, #glyphs) do chunk[#chunk + 1] = glyphs[index] end
-      emit('diagnostic', {code = 'rich_table_glyphs', source = 'native-array-cells', table = id, page = page, glyphs = chunk})
+      emit('rich_table', {type = 'glyphs', source = 'native-array-cells', table = id, page = page, glyphs = chunk})
     end
-    emit('diagnostic', {code = 'rich_table_presence', source = 'native-array-cells', table = id, page = page, counts = counts})
+    emit('rich_table', {type = 'presence', source = 'native-array-cells', table = id, page = page, counts = counts})
   end
 end
 function M.finish()

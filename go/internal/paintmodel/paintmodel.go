@@ -6,14 +6,19 @@
 // precision model; the model's readers check and read them here.
 package paintmodel
 
-import (
-	"regexp"
-	"slices"
+import "regexp"
 
-	"github.com/sarielhp/relatex/internal/inline"
-	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
-)
+func sameKeys(m map[string]any, names []string) bool {
+	if len(m) != len(names) {
+		return false
+	}
+	for _, name := range names {
+		if _, ok := m[name]; !ok {
+			return false
+		}
+	}
+	return true
+}
 
 // The text paint proof of PDFTextPaint: a bounded native paint profile. Unsupported ink is
 // rejected, never recolored.
@@ -26,6 +31,13 @@ const (
 	Color = "rgb(0, 0, 0)"
 )
 
+// Backdrop is one faint-ink backdrop entry of a text paint proof (decision 113).
+type Backdrop struct {
+	Ink  string
+	Fill string
+	Text string
+}
+
 var (
 	textFields = []string{"status", "pdf_sha256", "helper_sha256", "trace_sha256", "pages", "glyphs", "color"}
 	digest     = regexp.MustCompile(`\A[0-9a-f]{64}\z`)
@@ -35,156 +47,38 @@ var (
 
 func truthy(value any) bool { return value != nil && value != false }
 
-// PDFMedia is PDFTextPaint.pdf_media?: whether the document keeps a PDF original of a media
-// asset.
-func PDFMedia(document rec.Map) bool {
-	assets, _ := document["assets"].(rec.Map)
-	items, _ := assets["items"].(rec.Map)
-	for _, value := range items {
-		asset, _ := value.(rec.Map)
-		representations, _ := asset["representations"].(rec.Map)
-		original, _ := representations["original"].(rec.Map)
-		if asset["schema_version"] == mediamodel.MediaVersion && original["mime_type"] == "application/pdf" {
-			return true
-		}
-	}
-	return false
-}
+func isDigest(text string) bool { return digest.MatchString(text) }
 
-// ValidateText is PDFTextPaint.validate!.
-func ValidateText(document rec.Map) {
-	if !truthy(document["text_paint"]) {
-		return
-	}
-	proof, ok := document["text_paint"].(rec.Map)
-	if !ok {
-		rec.Fail("Invalid native text paint proof")
-	}
-	fields := textFields
-	if proof["schema_version"] == TextVersion {
-		if proof["group_profile"] != MediaGroupProfile || !PDFMedia(document) {
-			rec.Fail("Text paint media profile requires retained PDF media")
-		}
-		fields = append(slices.Clone(fields), "schema_version", "group_profile")
-	}
-	inks, inked := proof["inks"]
-	if inked {
-		fields = append(slices.Clone(fields), "inks")
-	}
-	if canvas, painted := proof["canvas"]; painted {
-		// the colour every page is filled with before its text (decision 107), never the paper's white
-		text, isString := canvas.(string)
-		if !isString || !InkPattern.MatchString(text) || text == "#ffffff" {
-			rec.Fail("Invalid native text paint proof")
-		}
-		fields = append(slices.Clone(fields), "canvas")
-	}
-	if backdrops, painted := proof["backdrops"]; painted {
-		if !validBackdrops(backdrops) {
-			rec.Fail("Invalid native text paint proof")
-		}
-		fields = append(slices.Clone(fields), "backdrops")
-	}
-	valid := rec.SameKeys(proof, fields) && proof["status"] == "native_text_paint_verified" && proof["color"] == Color
-	for _, key := range []string{"pages", "glyphs"} {
-		valid = valid && rec.Positive(proof[key])
-	}
-	for _, key := range []string{"pdf_sha256", "helper_sha256", "trace_sha256"} {
-		text, isString := proof[key].(string)
-		valid = valid && isString && digest.MatchString(text)
-	}
-	if !valid || inked && !validInks(inks) {
-		rec.Fail("Invalid native text paint proof")
-	}
-	for _, color := range SpanColors(document) {
-		if !inked || !slices.Contains(rec.AsList(inks), any(color)) {
-			rec.Fail("Text color is not painted natively: %s", color)
-		}
-	}
-	validateBinding(document, proof)
-}
+func validCanvasColor(text string) bool { return InkPattern.MatchString(text) && text != "#ffffff" }
 
 // validBackdrops: the fills the PDF paints behind faint inks' text (decision 113), each an ink, a
 // fill other than the paper's white and the ink's text there, sorted by ink and fill.
-func validBackdrops(value any) bool {
-	list, ok := value.([]any)
-	if !ok || len(list) == 0 {
+func validBackdrops(list []Backdrop) bool {
+	if len(list) == 0 {
 		return false
 	}
 	previous := ""
-	for _, item := range list {
-		entry, isMap := item.(rec.Map)
-		ink, _ := entry["ink"].(string)
-		fill, _ := entry["fill"].(string)
-		text, _ := entry["text"].(string)
-		if !isMap || len(entry) != 3 || !InkPattern.MatchString(ink) || !InkPattern.MatchString(fill) || fill == "#ffffff" ||
-			text == "" || ink+fill <= previous {
+	for _, entry := range list {
+		if !InkPattern.MatchString(entry.Ink) || !InkPattern.MatchString(entry.Fill) || entry.Fill == "#ffffff" ||
+			entry.Text == "" || entry.Ink+entry.Fill <= previous {
 			return false
 		}
-		previous = ink + fill
+		previous = entry.Ink + entry.Fill
 	}
 	return true
 }
 
-// validateBinding: the fonts, the table paint and the page totals belong to the proof's PDF.
-func validateBinding(document, proof rec.Map) {
-	for _, key := range []string{"fonts", "table_paint"} {
-		if other := document[key]; truthy(other) {
-			if sha := rec.Fetch(rec.AsMap(other), "pdf_sha256"); truthy(sha) && !rec.Equal(sha, proof["pdf_sha256"]) {
-				rec.Fail("Text paint belongs to another PDF")
-			}
-		}
-	}
-	for _, node := range PageTotals(document) {
-		if !rec.Equal(node["pdf_sha256"], proof["pdf_sha256"]) || !rec.Equal(node["count"], proof["pages"]) {
-			rec.Fail("Text paint and physical page totals differ")
-		}
-	}
-}
-
-// PageTotals are the document's physical page total nodes.
-func PageTotals(document rec.Map) []rec.Map {
-	result := []rec.Map{}
-	for _, value := range rec.FetchMap(document, "nodes") {
-		if node := rec.AsMap(value); node["type"] == "document_page_total" {
-			result = append(result, node)
-		}
-	}
-	return result
-}
-
 // validInks: a sorted list of distinct, non-black #rrggbb fills.
-func validInks(value any) bool {
-	list, ok := value.([]any)
-	if !ok || len(list) == 0 {
+func validInks(list []string) bool {
+	if len(list) == 0 {
 		return false
 	}
 	previous := ""
-	for _, item := range list {
-		text, isString := item.(string)
-		if !isString || !InkPattern.MatchString(text) || text == "#000000" || text <= previous {
+	for _, text := range list {
+		if !InkPattern.MatchString(text) || text == "#000000" || text <= previous {
 			return false
 		}
 		previous = text
 	}
 	return true
-}
-
-// SpanColors are the distinct fill colors the document's text spans carry, sorted.
-func SpanColors(document rec.Map) []string {
-	seen := map[string]bool{}
-	for _, node := range rec.FetchMap(document, "nodes") {
-		content, _ := rec.AsMap(node)["content"].([]any)
-		for _, span := range inline.Deep(content) {
-			if color, ok := span["color"].(string); ok && span["type"] != "rule" {
-				seen[color] = true
-			}
-		}
-	}
-	list := make([]string, 0, len(seen))
-	for color := range seen {
-		list = append(list, color)
-	}
-	slices.Sort(list)
-	return list
 }

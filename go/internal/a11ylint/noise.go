@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
-	"github.com/sarielhp/relatex/internal/figures"
 )
 
 // Decision 167: what the lint leaves out because it is no gap of its own, or reports once.
@@ -27,7 +26,7 @@ func floatDescriber(file *File, paper Paper) func(offset int) bool {
 		shown, all := 0, true
 		for _, match := range graphic.FindAllStringIndex(file.Text[float.start:float.end], -1) {
 			shown++
-			all = all && graphicDescribed(file.Text, float.start+match[1], paper.Sidecar)
+			all = all && graphicDescribed(file, float.start+match[1], paper)
 		}
 		first, last := file.Line(float.start), file.Line(max(float.start, float.end-1))
 		for _, place := range conversionPlaces(paper) {
@@ -64,8 +63,14 @@ func conversionPlaces(paper Paper) []keyedPlace {
 
 // graphicDescribed: the \includegraphics whose options start at after has an alt (not a
 // placeholder), actualtext or artifact key, or a sidecar entry by its file describes it.
-func graphicDescribed(text string, after int, sidecar *figdesc.Sidecar) bool {
-	options, next, _ := argument(text, after, '[', ']')
+func graphicDescribed(file *File, after int, paper Paper) bool {
+	options, next, _ := argument(file.Text, after, '[', ']')
+	name, _, _ := argument(file.Text, next, '{', '}')
+	key := paper.graphicKey(strings.TrimSpace(name), file.Path, file.Line(after-1))
+	return describedGraphic(options, key, paper.Sidecar)
+}
+
+func describedGraphic(options, key string, sidecar *figdesc.Sidecar) bool {
 	keys := keyValues(options)
 	if alt, has := keys["alt"]; has {
 		return len(placeholderItems(Item{}, alt)) == 0
@@ -73,8 +78,7 @@ func graphicDescribed(text string, after int, sidecar *figdesc.Sidecar) bool {
 	if keys["actualtext"] != "" || hasArtifact(keys) {
 		return true
 	}
-	name, _, ok := argument(text, next, '{', '}')
-	return ok && entryDescribes(sidecar, figures.SourceName(cleanName(strings.TrimSpace(name))))
+	return key != "" && entryDescribes(sidecar, key)
 }
 
 // entryDescribes: the sidecar's entry for key describes the figure or marks it decorative, and is
@@ -123,6 +127,9 @@ func argumentExtents(text string, offset int, definition macro, wanted map[int]b
 	if definition.optional {
 		number++
 		if _, after, given := argument(text, offset, '[', ']'); given {
+			if wanted[number] {
+				extents = append(extents, [2]int{offset, after})
+			}
 			offset = after
 		}
 	}

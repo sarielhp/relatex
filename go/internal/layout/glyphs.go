@@ -11,30 +11,81 @@ import (
 
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/nativetrace"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
+// Glyph is one structured-text character bound to its ink quad, optional ActualText,
+// Unicode paint binding, and (after svgoutline.Bind) SVG outline.
+type Glyph struct {
+	ID                string
+	Line              int64
+	Text              string
+	MetricQuad        [8]float64
+	InkQuad           [8]float64
+	HasInkQuad        bool
+	Baseline          [2]float64
+	Font              string
+	HasFont           bool
+	Size              float64
+	Color             string
+	HasColor          bool
+	ActualText        string
+	HasActualText     bool
+	UnicodeBinding    *PaintGlyph
+	UnicodeComponents []*Glyph
+	boundMap          map[string]any
+}
+
+// CharGlyphMap maps a character range within a word's normalized text to its glyph ID.
+type CharGlyphMap struct {
+	Glyph      string
+	Characters [2]int64
+}
+
+// Word is a run of non-whitespace glyphs on one line.
+type Word struct {
+	ID                 string
+	Page               int64
+	Line               int64
+	Text               string
+	NormalizedText     string
+	Boxes              [][4]float64
+	BoxKind            string
+	Baseline           [2]float64
+	CharactersToGlyphs []CharGlyphMap
+}
+
 // glyphsFor is PDFLayout#glyphs_for: a page's structured-text characters, line by line.
-func glyphsFor(page *nativetrace.Node, number int64) []rec.Map {
-	records := []rec.Map{}
+func glyphsFor(page *nativetrace.Node, number int64) []*Glyph {
+	records := []*Glyph{}
 	for lineIndex, line := range page.Descendants("line") {
 		for _, char := range line.Descendants("char") {
 			font := char.Parent
 			quad := nativetrace.Floats(attribute(char, "quad"))
 			if len(quad) != 8 || !finite(quad) {
-				rec.Fail("Invalid PDF glyph quad")
+				fail("Invalid PDF glyph quad")
 			}
 			text := attribute(char, "c")
 			x, y := nativetrace.Float(attribute(char, "x")), nativetrace.Float(attribute(char, "y"))
 			name, named := structuredFontName(font)
 			size, sized := font.Attr("size")
 			if !sized {
-				rec.Fail("can't convert nil into Float")
+				fail("can't convert nil into Float")
 			}
 			color, colored := char.Attr("color")
-			records = append(records, rec.Map{"id": fmt.Sprintf("p%d-g%d", number, len(records)+1), "line": int64(lineIndex + 1),
-				"text": text, "metric_quad": floatList(quad), "baseline": []any{x, y}, "font": optional(name, named),
-				"size": nativetrace.Float(size), "color": optional(color, colored)})
+			var metricQuad [8]float64
+			copy(metricQuad[:], quad)
+			records = append(records, &Glyph{
+				ID:         fmt.Sprintf("p%d-g%d", number, len(records)+1),
+				Line:       int64(lineIndex + 1),
+				Text:       text,
+				MetricQuad: metricQuad,
+				Baseline:   [2]float64{x, y},
+				Font:       name,
+				HasFont:    named,
+				Size:       nativetrace.Float(size),
+				Color:      color,
+				HasColor:   colored,
+			})
 		}
 	}
 	return records
@@ -53,17 +104,9 @@ func structuredFontName(font *nativetrace.Node) (string, bool) {
 	}
 	decoded, err := hex.DecodeString(encoded)
 	if err != nil {
-		rec.Fail("Invalid structured-text font hexname")
+		fail("Invalid structured-text font hexname")
 	}
 	return string(decoded), true
-}
-
-// optional is element[name]: the value, or nil without the attribute.
-func optional(value string, present bool) any {
-	if !present {
-		return nil
-	}
-	return value
 }
 
 func finite(values []float64) bool {
@@ -75,30 +118,21 @@ func finite(values []float64) bool {
 	return true
 }
 
-func floatList(values []float64) []any {
-	result := make([]any, len(values))
-	for index, value := range values {
-		result[index] = value
-	}
-	return result
-}
-
 // hasSpace is text.match?(/\s/): an ASCII whitespace character anywhere.
 func hasSpace(text string) bool { return strings.ContainsAny(text, " \t\n\v\f\r") }
 
 // wordsFor is PDFLayout#words_for: runs of glyphs on one line between whitespace.
-func wordsFor(glyphs []rec.Map, page int64) []any {
-	words := []any{}
-	current := []rec.Map{}
+func wordsFor(glyphs []*Glyph, page int64) []Word {
+	words := []Word{}
+	current := []*Glyph{}
 	for _, glyph := range glyphs {
-		text := rec.FetchString(glyph, "text")
-		if hasSpace(text) || (len(current) > 0 && !rec.Equal(rec.Fetch(current[len(current)-1], "line"), rec.Fetch(glyph, "line"))) {
+		if hasSpace(glyph.Text) || (len(current) > 0 && current[len(current)-1].Line != glyph.Line) {
 			if len(current) > 0 {
 				words = append(words, wordData(current, page, len(words)+1))
 			}
-			current = []rec.Map{}
+			current = []*Glyph{}
 		}
-		if !hasSpace(text) {
+		if !hasSpace(glyph.Text) {
 			current = append(current, glyph)
 		}
 	}
@@ -108,28 +142,32 @@ func wordsFor(glyphs []rec.Map, page int64) []any {
 	return words
 }
 
-func wordData(glyphs []rec.Map, page int64, index int) rec.Map {
+func wordData(glyphs []*Glyph, page int64, index int) Word {
 	offset := int64(0)
-	mapping := make([]any, len(glyphs))
+	mapping := make([]CharGlyphMap, len(glyphs))
 	var text strings.Builder
-	xs, ys := []float64{}, []float64{}
+	xs, ys := make([]float64, 0, len(glyphs)*4), make([]float64, 0, len(glyphs)*4)
 	for position, glyph := range glyphs {
-		glyphText := rec.FetchString(glyph, "text")
-		length := int64(utf8.RuneCountInString(norm.NFKC.String(glyphText)))
-		mapping[position] = rec.Map{"glyph": rec.Fetch(glyph, "id"), "characters": []any{offset, offset + length}}
+		length := int64(utf8.RuneCountInString(norm.NFKC.String(glyph.Text)))
+		mapping[position] = CharGlyphMap{Glyph: glyph.ID, Characters: [2]int64{offset, offset + length}}
 		offset += length
-		text.WriteString(glyphText)
-		quad := rec.FetchList(glyph, "ink_quad")
+		text.WriteString(glyph.Text)
 		for corner := 0; corner < 8; corner += 2 {
-			x, _ := rec.Number(quad[corner])
-			y, _ := rec.Number(quad[corner+1])
-			xs, ys = append(xs, x), append(ys, y)
+			xs = append(xs, glyph.InkQuad[corner])
+			ys = append(ys, glyph.InkQuad[corner+1])
 		}
 	}
 	joined := text.String()
 	first := glyphs[0]
-	return rec.Map{"id": fmt.Sprintf("p%d-w%d", page, index), "page": page, "line": rec.Fetch(first, "line"), "text": joined,
-		"normalized_text": norm.NFKC.String(joined),
-		"boxes":           []any{[]any{geometry.Minimum(xs), geometry.Minimum(ys), geometry.Maximum(xs), geometry.Maximum(ys)}},
-		"box_kind":        "ink", "baseline": rec.Fetch(first, "baseline"), "characters_to_glyphs": mapping}
+	return Word{
+		ID:                 fmt.Sprintf("p%d-w%d", page, index),
+		Page:               page,
+		Line:               first.Line,
+		Text:               joined,
+		NormalizedText:     norm.NFKC.String(joined),
+		Boxes:              [][4]float64{{geometry.Minimum(xs), geometry.Minimum(ys), geometry.Maximum(xs), geometry.Maximum(ys)}},
+		BoxKind:            "ink",
+		Baseline:           first.Baseline,
+		CharactersToGlyphs: mapping,
+	}
 }

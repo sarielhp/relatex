@@ -14,8 +14,8 @@ product in the project cache keeps it too ([Converting a paper](converting.md#wh
 
 ## What it holds
 
-The file is an envelope with a `schema_version`, a `sha256` of its payload and the payload itself.
-The payload has:
+The file is an envelope with a `schema_version`, the payload fields and a `sha256` object.
+That object records a digest for each payload field. The payload has:
 
 - `document`: the structure. A tree of nodes (sections, paragraphs, lists, tables, figures,
   footnotes, theorems, formulas) in reading order, with each node's text, its style, its numbering
@@ -30,13 +30,12 @@ The payload has:
 Formulas keep their MathML, and the TeX or Typst forms derived from it
 ([Markdown and Typst](markdown-typst.md)).
 
-## What it does not hold
+## Asset records and files
 
-It is structure only and holds no binary content. A figure is a record with its MIME type, size
-and SHA-256, and the figure itself is a file in `figs/` named after the LaTeX source it came from.
-A figure's original (for example the source PDF) stays beside the SVG or PNG. Fonts are files in
-`fonts/`, named by their original names. This keeps the model small and lets any tool open the
-files directly ([why](../design-faq.md#export-directory)).
+A figure has an asset record with its MIME type, size and SHA-256. A portable bundle can also
+carry the asset as encoded data. The reading directory writes figures to `figs/`, using names
+from the LaTeX source. A figure's original, such as a source PDF, stays beside the SVG or PNG.
+Fonts are files in `fonts/` with their original names. Tools can open these files directly ([why](../design-faq.md#export-directory)).
 
 An export written by `relatex export` has a `manifest.json` that lists every file of the export
 with its SHA-256. The full product in the project cache has one too.
@@ -44,7 +43,7 @@ with its SHA-256. The full product in the project cache has one too.
 ## Schemas
 
 The schemas are in the `schemas/` directory of the reLaTeX repository: `bundle.schema.json` for the
-envelope, `document.schema.json` and `document-node.schema.json` for the document and its nodes,
+envelope, `paper-document.schema.json` and `paper-document-node.schema.json` for the document and its nodes,
 and `layout.schema.json` for the page layout. They are JSON Schema files you can use in your own
 tool.
 

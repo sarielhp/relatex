@@ -722,7 +722,7 @@
       },
       "mathml": "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>‖</mi><mi>𝑢</mi><mi>‖</mi></math>",
       "intents": [],
-      "projected": "<math xmlns='http://www.w3.org/1998/Math/MathML'><semantics><mrow><mi>‖</mi><mi>𝑢</mi><mi>‖</mi></mrow><annotation encoding='application/x-tex'>\\|u\\|</annotation></semantics></math>"
+      "projected": "<math xmlns='http://www.w3.org/1998/Math/MathML'><semantics><mrow><mo fence='true' form='prefix' stretchy='false'>‖</mo><mi>𝑢</mi><mo fence='true' form='postfix' stretchy='false'>‖</mo></mrow><annotation encoding='application/x-tex'>\\|u\\|</annotation></semantics></math>"
     },
     {
       "tex": {

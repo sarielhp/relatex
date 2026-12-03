@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -73,7 +74,7 @@ func scan(tokens []token, data *Data) *walk {
 }
 
 func (w *walk) nearestLeaf(stack []element) string {
-	for i := len(stack) - 1; i >= 0; i-- {
+	for i := range slices.Backward(stack) {
 		if stack[i].id != "" {
 			if _, ok := w.data.Leaves[stack[i].id]; ok {
 				return stack[i].id
@@ -84,7 +85,7 @@ func (w *walk) nearestLeaf(stack []element) string {
 }
 
 func popTo(stack []element, name string) []element {
-	for i := len(stack) - 1; i >= 0; i-- {
+	for i := range slices.Backward(stack) {
 		if stack[i].name == name {
 			return stack[:i]
 		}

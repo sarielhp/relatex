@@ -2,6 +2,7 @@ package cli
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"math/big"
@@ -17,12 +18,11 @@ import (
 	"github.com/sarielhp/relatex/internal/exportwriter"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // exportSpec is ProductCLI#export (the export and reconstruct commands): one format of a bundle
 // into a new export directory under --output.
-func exportSpec(name string) commandSpec {
+func exportSpec(resourceRoot, name string) commandSpec {
 	format, description := "html", "Write one format of a saved document bundle into a new directory under --output"
 	if name == "reconstruct" {
 		format, description = "pdf", "Rebuild the PDF of a saved document bundle into a new directory under --output"
@@ -39,7 +39,7 @@ func exportSpec(name string) commandSpec {
 	request.format = format
 	return commandSpec{name: name, description: description,
 		usage: Name + " " + name + " DOCUMENT.json[.gz] --output DIR [--format FORMAT]", options: options, args: clihelp.ExactArgs(1),
-		run:   func(rest []string) ojson.Object { return export(rest[0], request) },
+		run:   func(rest []string) ojson.Object { return export(resourceRoot, rest[0], request) },
 		human: func(result ojson.Object) string { return exportHuman(request.format, result) }}
 }
 
@@ -50,16 +50,16 @@ type exportRequest struct {
 }
 
 // export writes one format of the bundle at path into a new export directory under the output.
-func export(path string, request exportRequest) ojson.Object {
+func export(resourceRoot, path string, request exportRequest) ojson.Object {
 	format, output, allowFallback, compileTypst := request.format, request.output, request.allowFallback, request.compileTypst
-	payload := readBundle(path)
-	bundle.Validate(payload)
+	payload := readBundle(resourceRoot, path)
+	bundle.Validate(resourceRoot, payload)
 	workspace := workspaceRoot(output)
 	destination := filepath.Join(workspace, "export-"+time.Now().UTC().Format("20060102-150405")+"-"+randomHex(4))
 	attempt := makeTemporary(workspace, ".relatex-export-")
 	warn(os.Stderr, "Export attempt: "+attempt)
 	root := filepath.Join(attempt, "bundle")
-	writer := &exportwriter.Writer{Part: func(key string) any { return payload[key] }, AllowFallback: allowFallback,
+	writer := &exportwriter.Writer{Root: resourceRoot, Part: func(key string) any { return payload[key] }, AllowFallback: allowFallback,
 		CompileTypst: compileTypst}
 	previous := command.Workspace
 	command.Workspace = attempt
@@ -69,7 +69,7 @@ func export(path string, request exportRequest) ojson.Object {
 		panic(systemCall(err))
 	}
 	if _, err := os.Lstat(destination); err == nil {
-		rec.Fail("Export output appeared before publication")
+		failRuntime("Export output appeared before publication")
 	}
 	if err := os.Rename(root, destination); err != nil {
 		panic(systemCall(err))
@@ -78,11 +78,11 @@ func export(path string, request exportRequest) ojson.Object {
 }
 
 // readBundle is DocumentBundle.read with Ruby's failure for a missing file.
-func readBundle(path string) rec.Map {
+func readBundle(root, path string) map[string]any {
 	if _, err := os.Stat(path); err != nil {
 		panic(systemFailureAt(err, "rb_file_s_size"))
 	}
-	return bundle.Read(path)
+	return bundle.Read(root, path)
 }
 
 // fileHashes is every file under root (Dir.glob('**/*'): no dot files) and its SHA-256, in
@@ -115,9 +115,9 @@ func fileHashes(root string) ojson.Object {
 func randomHex(count int) string {
 	bytes := make([]byte, count)
 	if _, err := rand.Read(bytes); err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
-	return fmt.Sprintf("%x", bytes)
+	return hex.EncodeToString(bytes)
 }
 
 // makeTemporary is Dir.mktmpdir(prefix, parent): prefix, the date, the process and a random
@@ -125,7 +125,7 @@ func randomHex(count int) string {
 func makeTemporary(parent, prefix string) string {
 	suffix, err := rand.Int(rand.Reader, big.NewInt(1<<32))
 	if err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	path := filepath.Join(parent, fmt.Sprintf("%s%s-%d-%s", prefix, time.Now().Format("20060102"), os.Getpid(), suffix.Text(36)))
 	if err := os.Mkdir(path, 0o700); err != nil {
@@ -135,12 +135,13 @@ func makeTemporary(parent, prefix string) string {
 }
 
 // validateSpec is ProductCLI#validate: the bundle and its cross-layer bindings.
-func validateSpec() commandSpec {
+func validateSpec(root string) commandSpec {
 	return commandSpec{name: "validate", description: "Check a saved document bundle against its schema and report what it holds",
-		usage: Name + " validate DOCUMENT.json[.gz]", args: clihelp.ExactArgs(1), run: validate, human: validateHuman}
+		usage: Name + " validate DOCUMENT.json[.gz]", args: clihelp.ExactArgs(1),
+		run: func(rest []string) ojson.Object { return validate(root, rest) }, human: validateHuman}
 }
 
-func validate(rest []string) ojson.Object {
-	report := bundle.Validate(readBundle(rest[0]))
+func validate(root string, rest []string) ojson.Object {
+	report := bundle.Validate(root, readBundle(root, rest[0]))
 	return exportwriter.Ordered(report, "status", "scope", "qualified", "nodes", "images", "fonts")
 }

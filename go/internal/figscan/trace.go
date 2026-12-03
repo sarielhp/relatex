@@ -25,7 +25,7 @@ func tracePage(pdf []byte, page int) (*nativetrace.Node, error) {
 		return nil, errors.New("mutool not found")
 	}
 	dir := command.Scratch("figscan-")
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	path := filepath.Join(dir, "figure.pdf")
 	if err := os.WriteFile(path, pdf, 0o600); err != nil {
 		return nil, err
@@ -65,7 +65,7 @@ func runMutool(tool string, arguments ...string) ([]byte, error) {
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("mutool %s: %v: %s", arguments[0], err, firstLine(stderr.String()))
+		return nil, fmt.Errorf("mutool %s: %w: %s", arguments[0], err, firstLine(stderr.String()))
 	}
 	return out.Bytes(), nil
 }
@@ -95,12 +95,13 @@ func readTrace(page *nativetrace.Node, number int, crop, bounds, box Box) *Figur
 	reader := &traceReader{toBox: toPDF.then(box.normalizer()), scale: box.scale(),
 		extent: [4]float64{0, 0, box.Width() * box.scale(), box.Height() * box.scale()}}
 	nodes := reader.elements(page.Children)
-	figure := &Figure{Source: SourceTrace, Page: number, box: box, Detail: "mutool trace"}
+	figure := &Figure{Source: SourceTrace, Page: number, box: box, Detail: "mutool trace", rasterPage: Box{crop.X0, crop.Y1 - bounds.Height(), crop.X0 + bounds.Width(), crop.Y1}}
 	if image := reader.bitmap(); image != nil {
 		figure.Source, figure.Detail = SourceBitmap, "one image covers the box"
 		nodes = []*Node{image}
 	}
-	figure.Nodes = groupSegments(finishLabels(unwrap(nodes)))
+	// Segments group in scanTrace, after the text drawn as strokes is read (stroketext.go).
+	figure.Nodes = finishLabels(unwrap(nodes))
 	if count := unmappedLabels(figure.Nodes); count > 0 {
 		figure.Detail += fmt.Sprintf("; %d labels with glyphs unmapped", count)
 	}

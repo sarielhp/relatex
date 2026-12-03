@@ -180,7 +180,7 @@ func TestExtractFaceIsAStandaloneSfnt(t *testing.T) {
 		}
 	}
 	count, tags := int(binary.BigEndian.Uint16(face[4:])), []string{}
-	for index := 0; index < count; index++ {
+	for index := range count {
 		entry := face[12+16*index:]
 		tags = append(tags, string(entry[:4]))
 		if offset := int(binary.BigEndian.Uint32(entry[8:])); offset%4 != 0 {

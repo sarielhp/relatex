@@ -17,7 +17,7 @@ func ligatures(gsub []byte) map[int][][]int {
 	return found
 }
 
-// offsets reads the count and 16-bit offsets that start a table at at (nil when truncated).
+// offsets reads the count and 16-bit offsets that start a table at `at` (nil when truncated).
 func offsets(data []byte, at int) []int {
 	if at < 0 || at+2 > len(data) {
 		return nil

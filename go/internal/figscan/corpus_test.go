@@ -37,6 +37,7 @@ type corpusSurvey struct {
 }
 
 func (s *corpusSurvey) file(t *testing.T, name string, data []byte) {
+	t.Helper()
 	for page := 1; ; page++ {
 		start := time.Now()
 		figure, err := Scan(data, page, nil)

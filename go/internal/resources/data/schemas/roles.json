@@ -1,0 +1,76 @@
+{
+  "$comment": [
+    "The one registry of document roles. tools/generate_roles writes from it the role",
+    "enums of schemas/event.schema.json and go/internal/roles/roles_gen.go; Ruby",
+    "reads it at load (lib/relatex/roles.rb). tools/build and test/roles_registry_test.rb fail when a generated file is stale.",
+    "Order matters: every list and enum keeps the registry's order, and document is the first container (the validators'",
+    "structures[1:] / STRUCTURES.drop(1) are the containers a container may hold).",
+    "Fields: context (a collector context role: the event records context/candidate/flow_candidate and the inspection's",
+    "blocks), reading_block (a reading block's type), structure_node (a reading structure node's role), document",
+    "(container | block: a document node type), block_as (the document block type of a paragraph set directly in",
+    "this context), outputs (overrides of defaults.container per output: a tag the generic container rendering uses,",
+    "or special: the output's own code renders it, or omit: the output leaves it out)."
+  ],
+  "defaults": {
+    "container": {
+      "html": "div",
+      "markdown": "div",
+      "typst": "block",
+      "typst_source": "children"
+    }
+  },
+  "roles": [
+    { "name": "document", "structure_node": true, "document": "container" },
+    { "name": "heading", "document": "block" },
+    { "name": "paragraph", "context": true, "reading_block": true, "document": "block" },
+    {
+      "name": "section", "context": true, "reading_block": true, "structure_node": true, "document": "container",
+      "block_as": "heading", "outputs": { "html": "section", "markdown": "section" }
+    },
+    {
+      "name": "theorem", "context": true, "reading_block": true, "structure_node": true, "document": "container",
+      "block_as": "paragraph", "outputs": { "markdown": "section", "typst_source": "special" }
+    },
+    {
+      "name": "proof", "context": true, "reading_block": true, "structure_node": true, "document": "container",
+      "block_as": "paragraph", "outputs": { "markdown": "section", "typst_source": "special" }
+    },
+    { "name": "display_math", "reading_block": true, "document": "block" },
+    { "name": "footnote", "context": true, "reading_block": true, "structure_node": true, "block_as": "paragraph" },
+    {
+      "name": "note", "document": "container",
+      "outputs": { "html": "special", "markdown": "special", "typst_source": "omit" }
+    },
+    {
+      "name": "unordered_list", "context": true, "structure_node": true, "document": "container",
+      "outputs": { "html": "special", "markdown": "ul", "typst": "special", "typst_source": "special" }
+    },
+    {
+      "name": "ordered_list", "context": true, "structure_node": true, "document": "container",
+      "outputs": { "html": "special", "markdown": "ol", "typst": "special", "typst_source": "special" }
+    },
+    {
+      "name": "list_item", "context": true, "structure_node": true, "document": "container",
+      "outputs": { "html": "special", "markdown": "li" }
+    },
+    {
+      "name": "code", "context": true, "structure_node": true, "document": "container",
+      "outputs": { "html": "special", "typst_source": "special" }
+    },
+    {
+      "name": "framed", "context": true, "reading_block": true, "structure_node": true, "document": "container",
+      "block_as": "paragraph"
+    },
+    {
+      "name": "figure_float", "document": "container",
+      "outputs": { "html": "special", "markdown": "figure", "typst_source": "special" }
+    },
+    {
+      "name": "table_float", "document": "container",
+      "outputs": { "html": "special", "markdown": "figure", "typst_source": "special" }
+    },
+    {
+      "name": "float_caption", "document": "container", "outputs": { "html": "special", "markdown": "figcaption" }
+    }
+  ]
+}

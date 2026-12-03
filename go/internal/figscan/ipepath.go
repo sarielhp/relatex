@@ -41,7 +41,7 @@ type pathReader struct {
 // parsePath reads an Ipe path's text into normalized parts.
 func parsePath(text string, toBox matrix) []Part {
 	reader := &pathReader{toBox: toBox, star: -1}
-	for _, field := range strings.Fields(text) {
+	for field := range strings.FieldsSeq(text) {
 		if value, err := strconv.ParseFloat(field, 64); err == nil {
 			reader.stack = append(reader.stack, value)
 			continue
@@ -139,7 +139,12 @@ func (r *pathReader) finish() {
 	}
 	part := Part{Closed: sub.closed, Points: make([]Point, len(sub.points))}
 	for i, p := range sub.points {
-		part.Points[i] = roundPoint(r.toBox.apply(p[0], p[1]))
+		sub.points[i] = r.toBox.apply(p[0], p[1])
+		part.Points[i] = roundPoint(sub.points[i])
+	}
+	bounds := rawExtent(sub.points)
+	if size(bounds) <= smallShape {
+		part.geometry = &partGeometry{points: sub.points, bounds: bounds}
 	}
 	switch {
 	case len(sub.arcs) > 0:
@@ -183,9 +188,26 @@ func (r *pathReader) arcPart(e matrix, start, end Point) Part {
 	mid := e.apply(math.Cos(middle), math.Sin(middle))
 	full := e.then(r.toBox)
 	center := roundPoint(Point{full[4], full[5]})
-	through := roundPoint(r.toBox.apply(mid[0], mid[1]))
 	major, minor, angle := full.axes()
 	radii := [2]float64{round1(major), round1(minor)}
-	return Part{Shape: ShapeArc, Center: &center, Radii: &radii, Angle: round1(angle), Through: &through,
-		Points: []Point{roundPoint(r.toBox.apply(start[0], start[1])), roundPoint(r.toBox.apply(end[0], end[1]))}}
+	points := []Point{r.toBox.apply(start[0], start[1]), r.toBox.apply(mid[0], mid[1]), r.toBox.apply(end[0], end[1])}
+	through := roundPoint(points[1])
+	geometry := &partGeometry{points: points, bounds: arcBounds(full, t0, sweep, points)}
+	return Part{Shape: ShapeArc, geometry: geometry, Center: &center, Radii: &radii, Angle: round1(angle), Through: &through,
+		Points: []Point{roundPoint(points[0]), roundPoint(points[2])}}
+}
+
+// arcBounds includes each horizontal or vertical extremum within the arc's sweep.
+func arcBounds(full matrix, start, sweep float64, points []Point) [4]float64 {
+	box := rawExtent(points)
+	for axis := range 2 {
+		extreme := math.Atan2(full[axis+2], full[axis])
+		for _, t := range []float64{extreme, extreme + math.Pi} {
+			if math.Mod(t-start+4*math.Pi, 2*math.Pi) <= sweep {
+				v := full.apply(math.Cos(t), math.Sin(t))[axis]
+				box[axis], box[axis+2] = min(box[axis], v), max(box[axis+2], v)
+			}
+		}
+	}
+	return box
 }

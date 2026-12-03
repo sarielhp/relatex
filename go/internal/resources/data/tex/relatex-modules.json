@@ -1,0 +1,48 @@
+{
+  "schema_version": "relatex-modules-0",
+  "note": "Collector modules (relatex-modules.lua): each loads at its slot, in this order, when a package (when.packages), class (when.classes) or sentinel macro (when.defined) holds, or always, unless an `unless` holds; of a group, the first wanted module only.",
+  "modules": [
+    {"slot": "lua", "lua": "relatex-floats", "always": true},
+    {"slot": "lua", "lua": "relatex-proofs", "always": true},
+    {"slot": "lua", "lua": "relatex-flow-leaders", "always": true},
+    {"slot": "area-printed", "module": "relatex-area-printed", "always": true},
+    {"slot": "area-roles", "module": "relatex-area-roles", "always": true},
+    {"slot": "area-equations", "module": "relatex-area-equations", "always": true},
+    {"slot": "area-theorems", "module": "relatex-area-theorems", "always": true},
+    {"slot": "area-lists", "module": "relatex-area-lists", "always": true},
+    {"slot": "area-notes", "module": "relatex-area-notes", "always": true},
+    {"slot": "area-references", "module": "relatex-area-references", "always": true},
+    {"slot": "area-outline", "module": "relatex-area-outline", "always": true},
+
+    {"slot": "relatex", "module": "relatex-mod-siam", "when": {"classes": ["siamltex", "siamart190516", "siamart220329", "siamart171218", "siamart1116", "siamart0216"]}},
+    {"slot": "relatex", "module": "relatex-mod-koma", "when": {"defined": ["scr@startsection"]}},
+    {"slot": "relatex", "module": "relatex-mod-flowfram", "when": {"packages": ["flowfram"]}},
+    {"slot": "relatex", "module": "relatex-mod-lineno", "when": {"packages": ["lineno"]}},
+    {"slot": "relatex", "module": "relatex-mod-background", "when": {"packages": ["background"]}},
+    {"slot": "relatex", "module": "relatex-mod-acmart", "when": {"classes": ["acmart"]}},
+    {"slot": "relatex", "module": "relatex-acm-artifacts", "when": {"classes": ["acmart"]}},
+
+    {"slot": "external", "module": "relatex-external-floats", "always": true, "unless": {"classes": ["acmart"]}},
+    {"slot": "external", "module": "relatex-beamer", "when": {"classes": ["beamer"]}},
+    {"slot": "external", "module": "relatex-external-biblatex-citations", "group": "citations", "when": {"packages": ["biblatex"]}},
+    {"slot": "external", "module": "relatex-external-citations", "group": "citations", "when": {"packages": ["natbib"]}},
+    {"slot": "external", "module": "relatex-external-latex-citations", "group": "citations", "always": true},
+    {"slot": "external", "module": "relatex-external-ams", "when": {"classes": ["amsart"], "packages": ["amsthm", "amsmath"]}},
+    {"slot": "external", "module": "relatex-mod-titlesec", "when": {"packages": ["titlesec"]}},
+
+    {"slot": "external-notes", "module": "relatex-mod-revtex", "when": {"defined": ["ltx@footmark", "make@footnotetext", "save@note"]}},
+    {"slot": "external-notes", "module": "relatex-mod-aastex", "when": {"classes": ["aastex"]}},
+    {"slot": "external-notes", "module": "relatex-mod-ifacconf", "when": {"classes": ["ifacconf"]}},
+    {"slot": "external-notes", "module": "relatex-mod-ntheorem", "when": {"packages": ["ntheorem"]}},
+    {"slot": "external-notes", "module": "relatex-mod-paralist", "when": {"packages": ["paralist"]}},
+
+    {"slot": "external-late", "module": "relatex-mod-listings", "when": {"packages": ["listings"]}},
+    {"slot": "external-late", "module": "relatex-mod-cleveref", "when": {"packages": ["cleveref"], "defined": ["@@@setcref", "cref@hyperlink"]}},
+    {"slot": "external-late", "module": "relatex-mod-soul", "when": {"packages": ["soul"], "defined": ["SOUL@ulsetup"]}},
+
+    {"slot": "external-tree", "module": "relatex-mod-mdframed", "when": {"packages": ["mdframed"]}},
+    {"slot": "external-tree", "module": "relatex-mod-tcolorbox", "when": {"packages": ["tcolorbox"]}},
+    {"slot": "external-tree", "module": "relatex-mod-enumitem", "when": {"packages": ["enumitem"], "defined": ["enit@boxitem"]}},
+    {"slot": "external-tree", "module": "relatex-mod-longtable", "when": {"packages": ["longtable"]}}
+  ]
+}

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/wcag"
 )
@@ -33,7 +34,7 @@ func colourItems(file *File, defined map[string]macro) []Item {
 		}
 		captions = append(captions, [2]int{match[0], end})
 		if names := wcag.ColourNames(withoutCode(text)); len(names) > 0 {
-			items = append(items, Item{Kind: "colour", File: file.Path, Line: file.Line(match[0]),
+			items = append(items, Item{Kind: "colour", File: file.Path, Line: file.Line(match[0]), Offset: match[0],
 				Message: fmt.Sprintf("the caption names colours (%s); colour may be the only thing that tells them apart",
 					strings.Join(names, ", ")),
 				Fix: colourFix})
@@ -42,22 +43,30 @@ func colourItems(file *File, defined map[string]macro) []Item {
 	// A figure's own description may name its colours: that is what it is for; so may an argument the
 	// command never typesets (decision 167).
 	described := append(append(captions, descriptions(file.Text)...), discardedArguments(file.Text, defined)...)
-	described = append(described, inlineCode(file.Text)...)
+	described = append(described, inlineCode(file.Text, codeCommand)...)
 	return append(items, proseColourItems(file, described)...)
 }
 
-var (
-	// codeCommand opens a string typed as code: \texttt{…}, \verb|…|, \lstinline|…|.
-	codeCommand = regexp.MustCompile(`\\(?:texttt|verb\*?|lstinline(?:\[[^\]]*\])?)\s*`)
-)
+const literalCommands = `verb|lstinline(?:\[[^\]]*\])?\s*`
+
+var literalCommand = regexp.MustCompile(`\\(?:` + literalCommands + `)`)
+var codeCommand = regexp.MustCompile(`\\(?:texttt\s*|` + literalCommands + `)`)
 
 // inlineCode are the ranges of strings typed as code (a quoted prompt, a file name): a colour word in
 // one names a string, not something drawn (F4).
-func inlineCode(text string) [][2]int {
+func inlineCode(text string, commands *regexp.Regexp) [][2]int {
 	spans := [][2]int{}
-	for _, match := range codeCommand.FindAllStringIndex(text, -1) {
+	for pos := 0; pos < len(text); {
+		match := commands.FindStringIndex(text[pos:])
+		if match == nil {
+			break
+		}
+		match[0] += pos
+		match[1] += pos
+		pos = match[1]
 		if end := codeEnd(text, match); end > match[1] {
 			spans = append(spans, [2]int{match[0], end})
+			pos = end
 		}
 	}
 	return spans
@@ -69,14 +78,21 @@ func codeEnd(text string, match []int) int {
 	if match[1] >= len(text) {
 		return match[1]
 	}
-	if text[match[1]] == '{' {
+	command := text[match[0]:match[1]]
+	if command == `\verb` {
+		return verbEnd(text, match[1])
+	}
+	delimiter := text[match[1]]
+	if isLetter(command[len(command)-1]) && isLetter(delimiter) {
+		return match[1]
+	}
+	if delimiter == '{' {
 		if _, end, ok := argument(text, match[1], '{', '}'); ok {
 			return end
 		}
 		return match[1]
 	}
-	delimiter := text[match[1]]
-	if strings.HasPrefix(text[match[0]:], `\texttt`) || delimiter == '\\' {
+	if strings.HasPrefix(command, `\texttt`) || delimiter == '\\' {
 		return match[1]
 	}
 	if stop := strings.IndexByte(text[match[1]+1:], delimiter); stop >= 0 {
@@ -85,9 +101,28 @@ func codeEnd(text string, match []int) int {
 	return match[1]
 }
 
+// verbEnd returns the offset after the closing delimiter, or afterVerb for an incomplete literal.
+func verbEnd(text string, afterVerb int) int {
+	tail := text[afterVerb:]
+	if tail == "" || (tail[0] != '@' && isLetter(tail[0])) {
+		return afterVerb
+	}
+	tail = strings.TrimLeft(strings.TrimPrefix(tail, "*"), " \t")
+	if tail == "" || tail[0] == '\r' || tail[0] == '\n' {
+		return afterVerb
+	}
+	delimiter, size := utf8.DecodeRuneInString(tail)
+	body := tail[size:]
+	stop := strings.IndexAny(body, string(delimiter)+"\r\n")
+	if stop < 0 || body[stop] == '\r' || body[stop] == '\n' {
+		return afterVerb
+	}
+	return len(text) - len(body) + stop + size
+}
+
 // withoutCode is text with the strings typed as code blanked out.
 func withoutCode(text string) string {
-	spans := inlineCode(text)
+	spans := inlineCode(text, codeCommand)
 	if len(spans) == 0 {
 		return text
 	}
@@ -137,7 +172,7 @@ func proseColourItems(file *File, described [][2]int) []Item {
 		if len(sentence.phrases) > 1 {
 			message = "the text points to colours (" + strings.Join(sentence.phrases, ", ") + ")"
 		}
-		items = append(items, Item{Kind: "colour", File: file.Path, Line: file.Line(sentence.offset), Message: message,
+		items = append(items, Item{Kind: "colour", File: file.Path, Line: file.Line(sentence.offset), Offset: -1, Message: message,
 			Fix: colourFix, Advisory: !sentence.visual && !figureReference.MatchString(paragraphAround(file.Text, sentence.offset))})
 	}
 	return items

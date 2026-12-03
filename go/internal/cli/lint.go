@@ -16,8 +16,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/a11ylint"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // lintLong is the lint command's help (decision 096).
@@ -30,7 +28,7 @@ type lintRequest struct {
 }
 
 // lintSpec is relatex lint --accessibility: a fast source-level accessibility report.
-func lintSpec() commandSpec {
+func lintSpec(root string) commandSpec {
 	var request lintRequest
 	options := []clihelp.Option{
 		clihelp.Required(switchFlag("--accessibility", "The accessibility lint (the only lint so far)", func() { request.accessibility = true })),
@@ -49,22 +47,22 @@ func lintSpec() commandSpec {
 	}
 	return commandSpec{name: "lint", description: "List what only the author can supply for an accessible export, read from the source",
 		long: lintLong, usage: Name + " lint --accessibility [DIRECTORY] [options]", options: options, args: clihelp.MaximumNArgs(1),
-		validator: clihelp.RequiredWith("--accept", "--patch"), run: func(rest []string) ojson.Object { return lintCommand(rest, request) }}
+		validator: clihelp.RequiredWith("--accept", "--patch"), run: func(rest []string) ojson.Object { return lintCommand(root, rest, request) }}
 }
 
 // lintCommand runs the lint on the paper in rest (a directory, default here).
-func lintCommand(rest []string, request lintRequest) ojson.Object {
+func lintCommand(root string, rest []string, request lintRequest) ojson.Object {
 	strict, asJSON, math := request.strict, request.asJSON, request.math
 	main, output, annotate, reviewPage, patch, accept := request.main, request.output, request.annotate, request.reviewPage,
 		request.patch, request.accept
-	place := newAltPlace(rest, output)
+	place := newAltPlace(root, rest, output)
 	paper := lintPaper(place, main)
-	items := a11ylint.Lint(paper, a11ylint.Options{Math: math})
+	items := a11ylint.Lint(paper, a11ylint.Options{Root: root, Math: math})
 	status := 0
 	if strict && slices.ContainsFunc(items, func(item a11ylint.Item) bool { return !item.Advisory }) {
 		status = 1
 	}
-	report := lintReport(items, a11ylint.ExportSummary(paper), asJSON)
+	report := lintReport(items, a11ylint.ExportSummary(paper, items), asJSON)
 	if annotate != "" {
 		if written := lintAnnotate(place, paper, items, expandPath(annotate)); !asJSON {
 			report += written
@@ -95,7 +93,7 @@ func lintCommand(rest []string, request lintRequest) ojson.Object {
 func lintAnnotate(place altPlace, paper a11ylint.Paper, items []a11ylint.Item, destination string) string {
 	marks, err := a11ylint.Annotate(paper, items, place.directory, destination, []string{place.output})
 	if err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	placed := 0
 	for _, mark := range marks {
@@ -111,30 +109,32 @@ func lintAnnotate(place altPlace, paper a11ylint.Paper, items []a11ylint.Item, d
 // file, only the items it accepts go in; each refusal is reported and the caller exits 1.
 func lintPatch(place altPlace, paper a11ylint.Paper, items []a11ylint.Item, destination, accept string) (string, []a11ylint.Refusal) {
 	if info, err := os.Stat(destination); err == nil && info.IsDir() {
-		rec.Fail("the patch %s is a directory; name a file", destination)
+		failRuntime("the patch %s is a directory; name a file", destination)
 	}
 	carried, refused := items, []a11ylint.Refusal{}
 	if accept != "" {
 		decisions, err := a11ylint.ReadDecisions(accept)
 		if err != nil {
-			rec.Fail("%v", err)
+			failRuntime("%v", err)
 		}
 		accepted := a11ylint.Accept(paper, items, decisions)
 		carried, refused = accepted.Items, accepted.Refused
 	}
 	diff, err := a11ylint.Patch(paper, carried)
 	if err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	if err := os.WriteFile(destination, []byte(diff), 0o644); err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	edits, files := patchStats(diff)
-	written := fmt.Sprintf("Patch: %s (%d edits in %d files; apply: patch -p1 -d %s < %s)\n",
-		destination, edits, files, place.directory, destination)
+	written := fmt.Sprintf("Patch: %s (%s in %s; apply: patch -p1 -d %s < %s)\n",
+		destination, countText(edits, "edit"), countText(files, "file"), place.directory, destination)
+	var writtenSb134 strings.Builder
 	for _, refusal := range refused {
-		written += fmt.Sprintf("Refused %s: %s\n", refusal.ID, refusal.Reason)
+		writtenSb134.WriteString(fmt.Sprintf("Refused %s: %s\n", refusal.ID, refusal.Reason))
 	}
+	written += writtenSb134.String()
 	return written, refused
 }
 
@@ -145,18 +145,18 @@ const reviewFigureLimit = 300
 // earlier review page (decision 098).
 func lintReviewPage(place altPlace, paper a11ylint.Paper, items []a11ylint.Item, destination string) string {
 	if sameDirectory(destination, place.directory) {
-		rec.Fail("the review page %s cannot be the paper directory; name a new directory", destination)
+		failRuntime("the review page %s cannot be the paper directory; name a new directory", destination)
 	}
 	if sameDirectory(destination, place.output) {
-		rec.Fail("the review page %s cannot be the product directory; name a new directory", destination)
+		failRuntime("the review page %s cannot be the product directory; name a new directory", destination)
 	}
 	if err := prepareReviewPage(destination); err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	crops, cropNote := lintReviewCrops(paper, items, place.output, destination)
 	page, figures := a11ylint.ReviewPage(paper, items, place.output, crops...)
 	if err := os.WriteFile(filepath.Join(destination, "index.html"), []byte(page), 0o644); err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	copied, skipped := copyReviewFigures(figures, destination)
 	written := fmt.Sprintf("Review page: %s (%d items, %d figure groups)\n",
@@ -219,7 +219,7 @@ func prepareReviewPage(directory string) error {
 func copyReviewFigures(figures map[string]string, destination string) (copied, skipped int) {
 	directory := filepath.Join(destination, "figs")
 	if err := os.MkdirAll(directory, 0o755); err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	names := slices.Sorted(maps.Keys(figures))
 	for _, name := range names {
@@ -227,7 +227,7 @@ func copyReviewFigures(figures map[string]string, destination string) (copied, s
 			return copied, len(names) - copied
 		}
 		if err := copyReviewFigure(figures[name], filepath.Join(directory, filepath.Base(name))); err != nil {
-			rec.Fail("%v", err)
+			failRuntime("%v", err)
 		}
 		copied++
 	}
@@ -239,13 +239,13 @@ func copyReviewFigure(source, destination string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, err := os.Create(destination)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
+		_ = out.Close()
 		return err
 	}
 	return out.Close()
@@ -268,7 +268,7 @@ func sameDirectory(left, right string) bool {
 // re-adds the line just deleted (a last line that only changes its missing newline).
 func patchStats(diff string) (edits, files int) {
 	inHunk, removed := false, ""
-	for _, line := range strings.Split(diff, "\n") {
+	for line := range strings.SplitSeq(diff, "\n") {
 		switch {
 		case !inHunk && strings.HasPrefix(line, "+++ b/"), inHunk && strings.HasPrefix(line, "+++ b/") && removed != "":
 			files++
@@ -294,22 +294,21 @@ func patchStats(diff string) (edits, files int) {
 func lintPaper(place altPlace, requested string) a11ylint.Paper {
 	main, err := a11ylint.FindMain(place.directory, requested)
 	if err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	files, err := a11ylint.Load(place.directory, main)
 	if err != nil {
 		panic(systemCall(err))
 	}
-	paper := a11ylint.Paper{Files: files, Sidecar: place.sidecar(), Directory: place.directory}
-	paperdoc.Root = Root
+	paper := a11ylint.Paper{Root: place.root, Files: files, Sidecar: place.sidecar(), Directory: place.directory}
 	bundle := filepath.Join(place.output, "document.json.gz")
 	if _, err := os.Stat(bundle); err != nil {
 		return paper
 	}
-	payload := readBundle(bundle)
-	document := rec.AsMap(payload["document"])
+	payload := readBundle(place.root, bundle)
+	document := requireMap(payload["document"])
 	paper = paper.WithConversion(document)
-	if sourceMap, ok := payload["source_map"].(rec.Map); ok {
+	if sourceMap, ok := payload["source_map"].(map[string]any); ok {
 		paper.SourceMap = sourceMap
 	}
 	paper = paper.WithExportFile(filepath.Join(place.output, "accessibility.json"), document)
@@ -326,7 +325,7 @@ func lintReport(items []a11ylint.Item, summary string, asJSON bool) string {
 		}
 		data, err := json.MarshalIndent(result, "", "  ")
 		if err != nil {
-			rec.Fail("%v", err)
+			failRuntime("%v", err)
 		}
 		return string(data) + "\n"
 	}
@@ -354,7 +353,7 @@ func lintReport(items []a11ylint.Item, summary string, asJSON bool) string {
 	if len(items) == 0 {
 		out.WriteString("Nothing for the author to supply was found in the source.\n")
 	} else {
-		fmt.Fprintf(&out, "%d items only the author can supply (%s)\n", len(items), strings.Join(parts, ", "))
+		fmt.Fprintf(&out, "%s only the author can supply (%s)\n", countText(len(items), "item"), strings.Join(parts, ", "))
 	}
 	if summary != "" {
 		out.WriteString(summary + "\n")

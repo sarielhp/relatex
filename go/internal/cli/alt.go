@@ -12,7 +12,6 @@ import (
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // altLong is the alt command's help (decision 086).
@@ -25,23 +24,24 @@ const altLong = "Figure descriptions in DIRECTORY/" + figdesc.FileName + ", read
 	"  relatex alt geometry --pdf FILE [--page N] [--json]  what a figure page draws (groups, paths, marks, labels)"
 
 // altSpec is relatex alt: drafting, reviewing and accepting figure descriptions.
-func altSpec() commandSpec {
+func altSpec(root string) commandSpec {
 	return commandSpec{name: "alt", description: "Draft, review and accept the descriptions of figures", long: altLong,
 		usage:       Name + " alt draft|review|accept|import|set|geometry ...",
-		subcommands: []commandSpec{altDraftSpec(), altReviewSpec(), altAcceptSpec(), altImportSpec(), altSetSpec(), altGeometrySpec()}}
+		subcommands: []commandSpec{altDraftSpec(root), altReviewSpec(root), altAcceptSpec(), altImportSpec(), altSetSpec(), altGeometrySpec(root)}}
 }
 
 // altPlace is a paper directory and its output directory, from the arguments and the settings.
 type altPlace struct {
+	root              string
 	directory, output string
 	settings          ojson.Object
 }
 
-func newAltPlace(rest []string, output string) altPlace {
+func newAltPlace(root string, rest []string, output string) altPlace {
 	if len(rest) > 1 {
 		fail("at most one paper directory is expected, not " + strings.Join(rest, " "))
 	}
-	place := altPlace{directory: ".", output: output}
+	place := altPlace{root: root, directory: ".", output: output}
 	if len(rest) == 1 {
 		place.directory = rest[0]
 	}
@@ -56,18 +56,18 @@ func newAltPlace(rest []string, output string) altPlace {
 func (p altPlace) sidecar() *figdesc.Sidecar {
 	sidecar, err := figdesc.Read(filepath.Join(p.directory, figdesc.FileName))
 	if err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	return sidecar
 }
 
 // document is the last conversion's document, from the output directory's bundle.
-func (p altPlace) document() rec.Map {
+func (p altPlace) document() map[string]any {
 	path := filepath.Join(p.output, "document.json.gz")
 	if _, err := os.Stat(path); err != nil {
-		rec.Fail("No conversion in %s: convert the paper first (relatex), then run relatex alt", p.output)
+		failRuntime("No conversion in %s: convert the paper first (relatex), then run relatex alt", p.output)
 	}
-	return rec.AsMap(readBundle(path)["document"])
+	return requireMap(readBundle(p.root, path)["document"])
 }
 
 // altDraftRequest is what an alt draft command line asked for.
@@ -77,7 +77,16 @@ type altDraftRequest struct {
 	limit                int64
 }
 
-func altDraftSpec() commandSpec {
+func altSubSpec(name, description, long, usage string, options []clihelp.Option,
+	args clihelp.ArgsValidator, run func([]string) ojson.Object,
+) commandSpec {
+	return commandSpec{
+		name: name, description: description, long: long, usage: Name + " alt " + usage,
+		options: options, args: args, human: altHuman(name), run: run,
+	}
+}
+
+func altDraftSpec(root string) commandSpec {
 	var request altDraftRequest
 	options := []clihelp.Option{
 		textFlag("-o, --output <dir>", "The conversion's product directory (default: the project cache's)", &request.output),
@@ -87,29 +96,30 @@ func altDraftSpec() commandSpec {
 		switchFlag("--redraft", "Draft again figures whose draft is current (never an entry you wrote or accepted)",
 			func() { request.redraft = true }),
 	}
-	return commandSpec{name: "draft", description: "Draft a description for each figure of the last conversion that has none",
-		long:  "Drafts a description for each figure of the last conversion that has none, with alt_text.command",
-		usage: Name + " alt draft [DIRECTORY] [options]", options: options, args: clihelp.MaximumNArgs(1),
-		human: altHuman("draft"), run: func(rest []string) ojson.Object { return altDraft(rest, request) }}
+	return altSubSpec("draft",
+		"Draft a description for each figure of the last conversion that has none",
+		"Drafts a description for each figure of the last conversion that has none, with alt_text.command",
+		"draft [DIRECTORY] [options]", options, clihelp.MaximumNArgs(1),
+		func(rest []string) ojson.Object { return altDraft(root, rest, request) })
 }
 
-func altDraft(rest []string, request altDraftRequest) ojson.Object {
+func altDraft(root string, rest []string, request altDraftRequest) ojson.Object {
 	output, allowUpload, limit, redraft := request.output, request.allowUpload, int(request.limit), request.redraft
-	place := newAltPlace(rest, output)
+	place := newAltPlace(root, rest, output)
 	settings := altTextSettings(place.settings)
 	if len(settings.command) == 0 {
-		rec.Fail("No drafting command: set alt_text.command in %s (see the guide's Figure descriptions page)", globalConfigPath())
+		failRuntime("No drafting command: set alt_text.command in %s (see the guide's Figure descriptions page)", globalConfigPath())
 	}
 	settings.checkKeyFile()
 	document := place.document()
 	sidecar := place.sidecar()
 	approve(sidecar, settings, allowUpload)
-	drafter := &alttext.Drafter{Command: settings.command, Model: settings.model, Timeout: settings.timeout, Today: today(),
+	drafter := &alttext.Drafter{Root: root, Command: settings.command, Model: settings.model, Timeout: settings.timeout, Today: today(),
 		Env:   settings.environment(),
 		Limit: limit, Redraft: redraft, Notify: func(key, outcome string) { warn(messages, "figure "+key+": "+outcome) }}
 	outcome, err := drafter.Run(document, sidecar)
 	if err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	status := "success"
 	if len(outcome.Failed) > 0 || len(outcome.TooLong) > 0 {
@@ -131,36 +141,36 @@ func approve(sidecar *figdesc.Sidecar, settings altSettings, allowUpload bool) {
 		return
 	}
 	if !allowUpload {
-		rec.Fail("The drafting command sends figures off this machine (alt_text.uploads is true), each with its caption, the text "+
+		failRuntime("The drafting command sends figures off this machine (alt_text.uploads is true), each with its caption, the text "+
 			"around its references and, for a vector figure, its geometry and label text. Approve it once for this "+
 			"paper with relatex alt draft --allow-upload (recorded in %s), or set alt_text.uploads to false for a local command",
 			figdesc.FileName)
 	}
 	approval := figdesc.Approval{Upload: true, Approved: today(), Command: filepath.Base(settings.command[0])}
 	if err := sidecar.RecordApproval(approval); err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	if err := sidecar.Write(); err != nil {
 		panic(systemCall(err))
 	}
 }
 
-func altReviewSpec() commandSpec {
+func altReviewSpec(root string) commandSpec {
 	output := ""
 	options := []clihelp.Option{textFlag("-o, --output <dir>", "The conversion's product directory (default: the project cache's)", &output)}
 	return commandSpec{name: "review", description: "Write the page of every figure with its description, for review",
 		long:  "Writes " + alttext.ReviewName + " in the output directory (the current directory unless the output setting says otherwise): each figure with its caption, the text citing it and its description",
 		usage: Name + " alt review [DIRECTORY] [--output DIR]", options: options, args: clihelp.MaximumNArgs(1),
-		human: altHuman("review"), run: func(rest []string) ojson.Object { return altReview(rest, output) }}
+		human: altHuman("review"), run: func(rest []string) ojson.Object { return altReview(root, rest, output) }}
 }
 
-func altReview(rest []string, output string) ojson.Object {
-	place := newAltPlace(rest, output)
+func altReview(root string, rest []string, output string) ojson.Object {
+	place := newAltPlace(root, rest, output)
 	document := place.document()
 	sidecar := place.sidecar()
-	figures := figdesc.Figures(document)
+	figures := figdesc.Figures(root, document)
 	// The page is what the command was asked for: it goes to the output directory, not the product.
-	directory := expandPath(rec.AsString(place.settings.Get("output")))
+	directory := expandPath(requireString(place.settings.Get("output")))
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		panic(systemCall(err))
 	}
@@ -201,10 +211,11 @@ func altAcceptSpec() commandSpec {
 		textFlag("--paper <directory>", "The paper directory holding "+figdesc.FileName+" (default .)", &directory),
 		switchFlag("--all", "Accept every draft", func() { all = true }),
 	}
-	return commandSpec{name: "accept", description: "Mark model drafts reviewed: their text becomes yours",
-		long:  "Marks model drafts reviewed (provenance = \"reviewed\"): their text becomes yours",
-		usage: Name + " alt accept NAME... | --all [DIRECTORY] [--paper DIRECTORY]", options: options, args: clihelp.MinimumNArgs(0),
-		human: altHuman("accept"), run: func(rest []string) ojson.Object { return altAccept(rest, directory, all) }}
+	return altSubSpec("accept",
+		"Mark model drafts reviewed: their text becomes yours",
+		"Marks model drafts reviewed (provenance = \"reviewed\"): their text becomes yours",
+		"accept NAME... | --all [DIRECTORY] [--paper DIRECTORY]", options, clihelp.MinimumNArgs(0),
+		func(rest []string) ojson.Object { return altAccept(rest, directory, all) })
 }
 
 func altAccept(rest []string, directory string, all bool) ojson.Object {
@@ -221,7 +232,7 @@ func altAccept(rest []string, directory string, all bool) ojson.Object {
 	for _, key := range rest {
 		done, err := sidecar.Accept(key, today())
 		if err != nil {
-			rec.Fail("%v", err)
+			failRuntime("%v", err)
 		}
 		if done {
 			accepted = append(accepted, key)
@@ -256,12 +267,12 @@ func altImport(rest []string, directory string) ojson.Object {
 	}
 	decisions, err := figdesc.ReadReview(expandPath(rest[0]))
 	if err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	sidecar := altPlace{directory: expandPath(directory)}.sidecar()
 	outcome, err := sidecar.Import(decisions, today())
 	if err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	if len(outcome.Accepted)+len(outcome.Edited) > 0 {
 		if err := sidecar.Write(); err != nil {
@@ -308,7 +319,7 @@ func altSet(rest []string, directory string, fields map[string]string) ojson.Obj
 	}
 	sidecar := altPlace{directory: expandPath(directory)}.sidecar()
 	if err := sidecar.SetTexts(rest[0], fields); err != nil {
-		rec.Fail("%v", err)
+		failRuntime("%v", err)
 	}
 	if err := sidecar.Write(); err != nil {
 		panic(systemCall(err))
@@ -331,7 +342,7 @@ func names(list []string) []any {
 	return result
 }
 
-func anyList(maps []rec.Map) []any {
+func anyList(maps []map[string]any) []any {
 	result := make([]any, len(maps))
 	for index, item := range maps {
 		result[index] = ojson.Object{{"figure", item["figure"]}, {"reason", item["reason"]}}
@@ -360,7 +371,7 @@ func altTextSettings(settings ojson.Object) altSettings {
 	result := altSettings{uploads: section.Get("uploads") != false, timeout: 120 * time.Second}
 	list, _ := section.Get("command").([]any)
 	for _, item := range list {
-		result.command = append(result.command, rec.AsString(item))
+		result.command = append(result.command, requireString(item))
 	}
 	if len(result.command) > 0 {
 		result.command[0] = expandHome(result.command[0])
@@ -391,7 +402,7 @@ func expandHome(path string) string {
 func validateAltText(value any, path string) {
 	section, ok := value.(ojson.Object)
 	if !ok {
-		rec.Fail("%s: \"alt_text\" must be an object", path)
+		failRuntime("%s: \"alt_text\" must be an object", path)
 	}
 	for _, pair := range section {
 		valid := true
@@ -413,10 +424,10 @@ func validateAltText(value any, path string) {
 			number, isNumber := pair.Value().(int64)
 			valid = isNumber && number >= 1 && number <= 3600
 		default:
-			rec.Fail("%s: unknown setting \"alt_text.%s\"", path, pair.Key())
+			failRuntime("%s: unknown setting \"alt_text.%s\"", path, pair.Key())
 		}
 		if !valid {
-			rec.Fail("%s: \"alt_text.%s\" must be %s", path, pair.Key(), altExpected[pair.Key()])
+			failRuntime("%s: \"alt_text.%s\" must be %s", path, pair.Key(), altExpected[pair.Key()])
 		}
 	}
 }
@@ -443,6 +454,6 @@ func stringList(value any) bool {
 // it keeps figures local; a paper from someone else could otherwise run code or skip the approval.
 func refuseProjectAltText(values ojson.Object, path string) {
 	if values.Has("alt_text") {
-		rec.Fail("%s: \"alt_text\" may be set only in the global configuration (%s)", path, globalConfigPath())
+		failRuntime("%s: \"alt_text\" may be set only in the global configuration (%s)", path, globalConfigPath())
 	}
 }

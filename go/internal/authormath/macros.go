@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 var (
@@ -67,7 +66,7 @@ func boundaryAt(text string, at int) bool {
 
 // forbidden is body.match?(FORBIDDEN).
 func forbidden(body string) bool {
-	for index := 0; index < len(body); index++ {
+	for index := range len(body) {
 		if body[index] == '\\' && forbiddenAt(body, index+1) {
 			return true
 		}
@@ -102,6 +101,14 @@ func forbiddenAt(text string, start int) bool {
 	return false
 }
 
+// MacroRecord is one math_macro record from the collector's inspection stream.
+type MacroRecord struct {
+	Name               string
+	Meaning            string
+	HasMeaning         bool
+	InvalidMeaningType string
+}
+
 // Macro is a kept macro: its parameter count, its body and whether it makes a formula in text.
 type Macro struct {
 	Parameters int64
@@ -111,26 +118,27 @@ type Macro struct {
 	Paired Paired
 }
 
-// Map is the macro as the document stores it.
-func (m Macro) Map() rec.Map {
-	result := rec.Map{"parameters": m.Parameters, "body": m.Body}
-	if m.TextMode {
-		result["text_mode"] = true
-	}
-	if m.Paired.Open != "" {
-		result["paired"] = m.Paired.Map()
-	}
-	return result
-}
-
 // classify is MathMacros.classify: the kept macros, closed under use (a body may use only
 // standard commands and other kept macros), and the rejected names with their reasons.
-func classify(records []rec.Map) (*omap.Map[string, Macro], *omap.Map[string, string]) {
-	meanings := omap.New[string, any]()
-	for _, row := range records {
-		meanings.Set(rec.FetchString(row, "name"), row["meaning"])
-	}
+func classify(records []MacroRecord) (*omap.Map[string, Macro], *omap.Map[string, string]) {
+	meanings := macroMeanings(records)
 	kept := omap.New[string, Macro]()
+	shapes := macroShapes(meanings, kept)
+	closeUnderUse(kept, shapes, meanings)
+	return kept, rejectedShapes(shapes)
+}
+
+// macroMeanings indexes the records by name, later records winning.
+func macroMeanings(records []MacroRecord) *omap.Map[string, MacroRecord] {
+	meanings := omap.New[string, MacroRecord]()
+	for _, row := range records {
+		meanings.Set(row.Name, row)
+	}
+	return meanings
+}
+
+// macroShapes keeps the macros that shape, recording each name's macro or rejection reason.
+func macroShapes(meanings *omap.Map[string, MacroRecord], kept *omap.Map[string, Macro]) *omap.Map[string, any] {
 	shapes := omap.New[string, any]()
 	for _, name := range meanings.Keys() {
 		if strings.HasSuffix(name, " ") {
@@ -144,25 +152,40 @@ func classify(records []rec.Map) (*omap.Map[string, Macro], *omap.Map[string, st
 			shapes.Set(name, reason)
 		}
 	}
+	return shapes
+}
+
+// closeUnderUse drops the kept macros whose bodies use a name that is no kept macro.
+func closeUnderUse(kept *omap.Map[string, Macro], shapes *omap.Map[string, any], meanings *omap.Map[string, MacroRecord]) {
 	for {
-		dropped := []string{}
-		for _, name := range kept.Keys() {
-			macro, _ := kept.Get(name)
-			for _, used := range used(macro.Body) {
-				if meanings.Has(used) && !kept.Has(used) {
-					dropped = append(dropped, name)
-					break
-				}
-			}
-		}
+		dropped := macrosUsingRejected(kept, meanings)
 		if len(dropped) == 0 {
-			break
+			return
 		}
 		for _, name := range dropped {
 			shapes.Set(name, "math.macro_uses_rejected")
 			kept.Delete(name)
 		}
 	}
+}
+
+// macrosUsingRejected are the kept macros whose body uses a rejected name.
+func macrosUsingRejected(kept *omap.Map[string, Macro], meanings *omap.Map[string, MacroRecord]) []string {
+	dropped := []string{}
+	for _, name := range kept.Keys() {
+		macro, _ := kept.Get(name)
+		for _, used := range used(macro.Body) {
+			if meanings.Has(used) && !kept.Has(used) {
+				dropped = append(dropped, name)
+				break
+			}
+		}
+	}
+	return dropped
+}
+
+// rejectedShapes is the rejected names with their reasons.
+func rejectedShapes(shapes *omap.Map[string, any]) *omap.Map[string, string] {
 	rejected := omap.New[string, string]()
 	for _, name := range shapes.Keys() {
 		value, _ := shapes.Get(name)
@@ -170,24 +193,27 @@ func classify(records []rec.Map) (*omap.Map[string, Macro], *omap.Map[string, st
 			rejected.Set(name, reason)
 		}
 	}
-	return kept, rejected
+	return rejected
 }
 
-func shape(name string, meanings *omap.Map[string, any]) (Macro, string) {
-	value, _ := meanings.Get(name)
-	meaning, ok := value.(string)
-	if value == nil {
+func shape(name string, meanings *omap.Map[string, MacroRecord]) (Macro, string) {
+	row, _ := meanings.Get(name)
+	if !row.HasMeaning {
+		if row.InvalidMeaningType != "" {
+			fail("no implicit conversion of %s into String", row.InvalidMeaningType)
+		}
 		return Macro{}, "math.macro_not_macro"
 	}
-	if !ok {
-		rec.Fail("no implicit conversion of %T into String", value)
-	}
+	meaning := row.Meaning
 	inner := &meaning
 	if match := protectedMeaning.FindStringSubmatch(meaning); match != nil && match[1] == name {
 		inner = nil
-		if protected, found := meanings.Get(name + " "); found && protected != nil {
-			text := rec.AsString(protected)
-			inner = &text
+		protected, found := meanings.Get(name + " ")
+		if found && protected.InvalidMeaningType != "" {
+			fail("expected a string, got %s", protected.InvalidMeaningType)
+		}
+		if found && protected.HasMeaning {
+			inner = &protected.Meaning
 		}
 	}
 	if inner != nil {
@@ -215,10 +241,10 @@ func plain(meaning string) (Macro, string) {
 	if !found || !parameterHead.MatchString(head) {
 		return Macro{}, "math.macro_unread"
 	}
-	body = rec.Strip(body)
+	body = stripText(body)
 	wrapped := ensuremath.FindStringSubmatch(body)
 	if wrapped != nil && balanced(wrapped[1]) {
-		body = rec.Strip(wrapped[1])
+		body = stripText(wrapped[1])
 	}
 	if forbidden(body) || !balanced(body) {
 		return Macro{}, "math.macro_complex"
@@ -255,7 +281,7 @@ func used(text string) []string {
 
 // usedBy is MathMacros.used_by: the kept macros a set of TeX texts uses, with the kept macros
 // their bodies use, by name.
-func usedBy(kept *omap.Map[string, Macro], texts []string) rec.Map {
+func usedBy(kept *omap.Map[string, Macro], texts []string) map[string]Macro {
 	wanted := []string{}
 	for _, text := range texts {
 		for _, name := range used(text) {
@@ -279,10 +305,10 @@ func usedBy(kept *omap.Map[string, Macro], texts []string) rec.Map {
 		}
 		wanted = append(wanted, more...)
 	}
-	result := rec.Map{}
+	result := make(map[string]Macro, len(wanted))
 	for _, name := range wanted {
 		macro, _ := kept.Get(name)
-		result[name] = macro.Map()
+		result[name] = macro
 	}
 	return result
 }

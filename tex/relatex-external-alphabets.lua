@@ -64,6 +64,12 @@ function M.variant(declaration)
     return bold and (italic and 'bold-italic' or 'bold') or (italic and 'italic' or 'normal')
   end
   if encoding == 'OML' and family == 'cmm' then return bold and 'bold-italic' or 'italic' end
+  -- stix sets its math letters in LS1/stix/m/it, whose Latin slots are ASCII: read upright, LuaMML wrote every letter
+  -- mathvariant normal where the PDF prints italic (papers3/0549). Its operators font (LS1/stix/m/n) stays upright.
+  -- STIX Two declares the same (LS1/stix2/m/it): $d\mu$ read one upright identifier (case 20261124-cov-mathsym-stix2).
+  if encoding == 'LS1' and (family == 'stix' or family == 'stix2') then
+    return bold and (italic and 'bold-italic' or 'bold') or (italic and 'italic' or 'normal')
+  end
   -- txfonts' math italic letters (txmi) are the Latin letters of Computer Modern's OML.
   if encoding == 'U' and family == 'txmi' then return bold and 'bold-italic' or 'italic' end
   if encoding == 'OMS' and family == 'cmsy' then return bold and 'bold-script' or 'script' end
@@ -76,6 +82,13 @@ function M.variant(declaration)
   -- bbm's and dsfont's roman alphabets keep their characters at ASCII slots; their sans and
   -- typewriter siblings (bbmss, bbmtt, dsss) and bbold's other encoding stay as they are.
   if encoding == 'U' and (family == 'bbm' or family == 'dsrom') then return 'double-struck' end
+end
+
+-- True when family id is the math letters (\symletters) and its declaration an italic alphabet.
+function M.italic_letters(id, declaration)
+  local letters = token.create('symletters')
+  local variant = M.variant(declaration)
+  return letters.cmdname == 'char_given' and letters.mode == id and (variant == 'italic' or variant == 'bold-italic')
 end
 
 function M.bind(id, declaration)

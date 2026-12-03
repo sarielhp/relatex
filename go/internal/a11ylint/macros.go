@@ -17,9 +17,10 @@ import (
 
 // macro is an author's command: its number of arguments, whether the first is optional, and its body.
 type macro struct {
-	arguments int
-	optional  bool
-	body      string
+	arguments  int
+	optional   bool
+	defaultArg string
+	body       string
 }
 
 var (
@@ -43,10 +44,10 @@ func addMacros(defined map[string]macro, text string) {
 	for _, match := range definition.FindAllStringSubmatchIndex(text, -1) {
 		name := submatch(text, match, 1) + submatch(text, match, 2)
 		count, _ := strconv.Atoi(submatch(text, match, 3))
-		_, after, optional := argument(text, match[1], '[', ']')
+		defaultArg, after, optional := argument(text, match[1], '[', ']')
 		body, _, ok := argument(text, after, '{', '}')
 		if ok && name != "" {
-			defined[name] = macro{arguments: count, optional: optional && count > 0, body: body}
+			defined[name] = macro{arguments: count, optional: optional && count > 0, defaultArg: defaultArg, body: body}
 		}
 	}
 }
@@ -59,11 +60,11 @@ func submatch(text string, match []int, group int) string {
 }
 
 // call is one use of an author's command in a text: where it starts and ends, and its arguments
-// (the optional one first when the command has one; "" when the call leaves it out).
+// (the optional one first, with its declared default when the call leaves it out).
 type call struct {
 	start, end int
 	arguments  []string
-	optional   bool // the call gives the optional argument
+	defaulted  bool // argument #1 came from the definition
 }
 
 // calls are the uses of command name in text whose arguments are all there.
@@ -97,7 +98,10 @@ func readCall(text string, start, size int, definition macro) (call, bool) {
 	mandatory := definition.arguments
 	if definition.optional {
 		value, after, given := argument(text, use.end, '[', ']')
-		use.arguments, use.optional, use.end = append(use.arguments, value), given, after
+		if !given {
+			value = definition.defaultArg
+		}
+		use.arguments, use.defaulted, use.end = append(use.arguments, value), !given, after
 		mandatory--
 	}
 	for range mandatory {
@@ -167,7 +171,7 @@ func innerCommands(body string, defined map[string]macro, itself string) []strin
 func inputPaths(text string) []string {
 	paths := []string{}
 	for _, match := range inputPath.FindAllStringSubmatch(text, -1) {
-		for _, part := range strings.Split(match[1], "}") {
+		for part := range strings.SplitSeq(match[1], "}") {
 			if path := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(part), "{")); path != "" {
 				paths = append(paths, path)
 			}

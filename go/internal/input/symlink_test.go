@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // linkedSource is a paper directory with one extra entry made by add, captured into a stage.
@@ -34,8 +32,8 @@ func linkedSource(t *testing.T, add func(source, outside string) error) *Archive
 
 func paths(archive *Archive) map[string]bool {
 	found := map[string]bool{}
-	for _, file := range rec.FetchList(archive.Manifest, "files") {
-		found[rec.AsString(rec.AsMap(file)["path"])] = true
+	for _, file := range archive.Manifest["files"].([]any) {
+		found[file.(map[string]any)["path"].(string)] = true
 	}
 	return found
 }
@@ -46,7 +44,7 @@ func onlySkip(t *testing.T, archive *Archive, path, code string) {
 	if len(skipped) != 1 {
 		t.Fatalf("skipped: %v", skipped)
 	}
-	entry := rec.AsMap(skipped[0])
+	entry := skipped[0].(map[string]any)
 	if entry["path"] != path || entry["code"] != code {
 		t.Fatalf("skipped: %v", entry)
 	}

@@ -7,7 +7,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/zgzip"
 )
 
@@ -34,9 +33,7 @@ func writeZip(path string, names []string, read func(name string) []byte) {
 	for _, name := range names {
 		plain := read(name)
 		packed, err := zgzip.Deflate(plain, zgzip.Default)
-		if err != nil {
-			rec.Fail("%v", err)
-		}
+		check(err)
 		entry := zipEntry{name: name, crc: crc32.ChecksumIEEE(plain), size: len(plain), packed: len(packed), offset: output.Len(),
 			extraUT: extra}
 		writeLocalHeader(&output, entry)
@@ -55,9 +52,7 @@ func writeZip(path string, names []string, read func(name string) []byte) {
 	binary.LittleEndian.PutUint32(end[12:], uint32(size))
 	binary.LittleEndian.PutUint32(end[16:], uint32(start))
 	output.Write(end)
-	if err := os.WriteFile(path, output.Bytes(), 0o644); err != nil {
-		rec.Fail("%v", err)
-	}
+	check(os.WriteFile(path, output.Bytes(), 0o644))
 }
 
 // dosDate is 1980-01-01 in MS-DOS date form; its time of day is 0.

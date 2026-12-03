@@ -41,7 +41,7 @@ func load() {
 		}
 		var target strings.Builder
 		valid := true
-		for _, code := range strings.Fields(fields[1]) {
+		for code := range strings.FieldsSeq(fields[1]) {
 			value, err := strconv.ParseUint(code, 16, 32)
 			if err != nil {
 				valid = false

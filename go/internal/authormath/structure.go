@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
@@ -27,9 +27,10 @@ type projected struct {
 // structure, else where they first differ. The structure folds what differs between the
 // paper's fonts and the standard preamble: an mrow of one element is that element, empty mrow
 // and mtext elements (anchors) go, adjacent identifiers of one variant are one (\rm RMS), and
-// an equation number's text is not compared.
+// an equation number's text is not compared. Both sides read a letter LuaMML wrote as an
+// operator as the identifier the document exports (mathml.LetterIdentifiers).
 func difference(original, typeset string) string {
-	return compare(projection(original), projection(typeset), "")
+	return compare(projection(mathml.LetterIdentifiers(original)), projection(mathml.LetterIdentifiers(typeset)), "")
 }
 
 func projection(mathml string) *projected {
@@ -132,7 +133,7 @@ func leafDifference(left, right *projected, path string) string {
 // projected children.
 func inspect(node *projected) string {
 	if node.leaf {
-		return rec.InspectString(node.text)
+		return inspectString(node.text)
 	}
 	parts := make([]string, len(node.children))
 	for index, child := range node.children {
@@ -144,9 +145,9 @@ func inspect(node *projected) string {
 func inspectNode(node *projected) string {
 	attributes := make([]string, len(node.attributes))
 	for index, attribute := range node.attributes {
-		attributes[index] = rec.InspectString(attribute)
+		attributes[index] = inspectString(attribute)
 	}
-	return "[" + rec.InspectString(node.name) + ", [" + strings.Join(attributes, ", ") + "], " + inspect(node) + "]"
+	return "[" + inspectString(node.name) + ", [" + strings.Join(attributes, ", ") + "], " + inspect(node) + "]"
 }
 
 // prefix is text[0, count] by characters.

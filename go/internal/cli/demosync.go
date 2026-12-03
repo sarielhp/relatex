@@ -7,7 +7,6 @@ import (
 	"github.com/sarielhp/clihelp"
 
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/syncdemo"
 )
 
@@ -34,7 +33,7 @@ func demoSyncCommand(rest []string, output string) ojson.Object {
 	product, output = expandPath(product), expandPath(output)
 	stats, err := syncdemo.Write(product, output)
 	if err != nil {
-		rec.Fail("demo-sync: %v", err)
+		failRuntime("demo-sync: %v", err)
 	}
 	return ojson.Object{{"status", "success"}, {"product", product}, {"output", output}, {"page", filepath.Join(output, "index.html")},
 		{"words", int64(stats.Words)}, {"owned", int64(stats.Owned)}, {"matched", int64(stats.Matched)}, {"exact", int64(stats.Exact)},
@@ -49,6 +48,6 @@ func demoSyncHuman(result ojson.Object) string {
 		percent = 100 * float64(matched) / float64(words)
 	}
 	return fmt.Sprintf("Wrote %s\n  %d of %d prose words map to the source (%.1f%%; %d with a column, %d with the line only)\n"+
-		"  %d of %d formulas map to a source range\n", rec.ToS(result.Get("page")), matched, words, percent, number("exact"),
+		"  %d of %d formulas map to a source range\n", toString(result.Get("page")), matched, words, percent, number("exact"),
 		number("line_only"), number("formulas_mapped"), number("formulas"))
 }

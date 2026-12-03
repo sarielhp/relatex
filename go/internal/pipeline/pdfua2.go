@@ -14,7 +14,6 @@ import (
 	"github.com/sarielhp/relatex/internal/pdffonts"
 	"github.com/sarielhp/relatex/internal/pdftag"
 	"github.com/sarielhp/relatex/internal/pdfua"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The tagged PDF's route (decision 105): route 2 tags the ordinary PDF from the model (pdftag). It
@@ -36,7 +35,7 @@ func (c *conversion) tagged(directory string) ojson.Object {
 func (c *conversion) route2(directory string) (ojson.Object, string) {
 	target := filepath.Join(directory, filepath.Base(c.pdf))
 	return TagOrdinary(pdftag.Options{Output: c.exportRoot, PDF: c.pdf, Target: target,
-		Glyphs: filepath.Join(c.options.Root, "tex", "relatex-symbol-glyphs.txt")}), target
+		Glyphs: filepath.Join(c.options.Root, "tex", "relatex-glyph-names.tsv")}), target
 }
 
 // TagOrdinary tags the ordinary PDF of an export directory by route 2 and validates it with
@@ -56,11 +55,11 @@ func TagOrdinary(options pdftag.Options) ojson.Object {
 	}
 	data, err := json.Marshal(report)
 	if err != nil {
-		rec.Fail("tagged PDF: %v", err)
+		fail("tagged PDF: %v", err)
 	}
 	plain, err := ojson.Decode(bytes.NewReader(data))
 	if err != nil {
-		rec.Fail("tagged PDF: %v", err)
+		fail("tagged PDF: %v", err)
 	}
 	found := append(validation.Diagnostics(), figureFontDiagnostics(validation, report)...)
 	found = append(found, route2Diagnostics(report)...)

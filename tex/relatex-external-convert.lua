@@ -75,27 +75,82 @@ function M.wrap_scripts(list)
   wrap_scripts(list)
 end
 
+-- LuaMML takes a delimiter whose small character is slot 0 for the null delimiter (\left.), whatever its family, and
+-- writes \nulldelimiterspace. TeX's null delimiter is family 0 and slot 0; MnSymbol sets [ in slot 0 of its
+-- large-symbols family (\delcode`[ = family 3, slot 0), so every \left[ lost its bracket (papers6/1573). On the copy
+-- only, such a delimiter reads as the character the remap gave its slot (relatex-math-remap), a fence's mo.
+local delimiter_id, stretchy_data
+local function slot_zero_delimiter(delimiter, code_of)
+  if delimiter.small_char ~= 0 or delimiter.small_fam == 0 then return end
+  local code = code_of(delimiter.small_fam, 0)
+  if not code then return end
+  local char = utf8.char(code)
+  local mo = {[0] = 'mo', char, ['tex:family'] = delimiter.small_fam, stretchy = not stretchy_data[char] or nil,
+    lspace = 0, rspace = 0, [':nodes'] = {delimiter}, [':actual'] = char}
+  local props = node.getproperty(delimiter) or {}
+  if props.mathml_table ~= nil or props.mathml_core ~= nil then return end
+  props.mathml_table, props.mathml_core = mo, mo
+  node.setproperty(delimiter, props)
+end
+local delimiter_fields = {'delim', 'left', 'right'}
+local function read_delimiters(list, code_of)
+  for n in node.traverse(list) do
+    for _, field in ipairs(delimiter_fields) do
+      local child = n[field]
+      if child and node.is_node(child) and child.id == delimiter_id then slot_zero_delimiter(child, code_of) end
+    end
+    for _, field in ipairs(fields) do
+      local child = n[field]
+      if child and node.is_node(child) then
+        if child.id == sub_mlist then read_delimiters(child.list, code_of) else read_delimiters(child, code_of) end
+      end
+    end
+  end
+end
+function M.slot_zero_delimiters(list, code_of)
+  noad_kinds()
+  delimiter_id = delimiter_id or node.id('delim')
+  stretchy_data = stretchy_data or require('luamml-data-stretchy')
+  read_delimiters(list, code_of)
+end
+
 -- LuaMML reads a text glyph's font with font.getfont, which has no table for a font TeX loaded
 -- itself (the picture fonts line10 and lcircle10 of a \vector in a display): while it converts,
 -- such a font reads as TeX's own record (font.getcopy), as the table readers do.
-local faces = {}
+-- A drawing font's glyph (xy-pic's arrow pieces, picture mode's line segments: relatex-glyphs) is no character: LuaMML
+-- reads its slot ("/" for xycmat10 "2F, books:0007's diagrams) unless the font gives a Unicode value, so while it
+-- converts such a font gives U+FFFD, which the converter declares as math.unmapped_glyph.
+local faces, drawings = {}, {}
+local function drawing_face(id, found)
+  if drawings[id] == nil then
+    local characters = {}
+    for slot in pairs(found.characters or {}) do characters[slot] = {unicode = 0xFFFD} end
+    drawings[id] = setmetatable({characters = characters}, {__index = found})
+  end
+  return drawings[id]
+end
 local function face(getfont, id)
   local found = getfont(id)
-  if found or not font.getcopy then return found end
-  if faces[id] == nil then faces[id] = font.getcopy(id) or false end
-  return faces[id] or nil
+  if not found and font.getcopy then
+    if faces[id] == nil then faces[id] = font.getcopy(id) or false end
+    found = faces[id] or nil
+  end
+  if found and require('relatex-glyphs').drawing_font(found.name) then return drawing_face(id, found) end
+  return found
 end
 
 function M.observe(head, operation)
   local copied = node.copy_list(head)
+  -- operation may unlink nodes of its copy (relatex-notes.drop_marks): list.head is what is flushed.
+  local list = {head = copied}
   local getfont = font.getfont
   font.getfont = function(id) return face(getfont, id) end
   local ok, result = xpcall(function()
     properties(head, copied, {})
-    return operation(copied)
+    return operation(copied, list)
   end, debug.traceback)
   font.getfont = getfont
-  node.flush_list(copied)
+  node.flush_list(list.head)
   if not ok then error(result) end
   return result
 end

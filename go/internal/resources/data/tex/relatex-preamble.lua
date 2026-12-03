@@ -112,10 +112,14 @@ end
 -- declaration (name, type) is kept here in order, and the collector observes the named lists
 -- once it starts (decision 046, amendment 1). \ltd@declare@list is redefined by the collector,
 -- so a declaration after it starts goes to it directly.
+-- mdwlist's compact lists (\makecompactlist{NAME}{BASE}: itemize*, enumerate*, description*) call \BASE
+-- directly, never \begin{BASE}, so BASE's hooks never fire: each is declared here as an alias of its base,
+-- numbered by enumerate's counters when BASE is enumerate (papers6/0316). Only a name mdwlist itself
+-- defined is declared: an \@ifdefinable clash (enumitem's inline enumerate* first) leaves that name alone.
 M.lists = {}
 
-function M.declare_list(name, base)
-  M.lists[#M.lists + 1] = {name=name, base=base}
+function M.declare_list(name, base, counter)
+  M.lists[#M.lists + 1] = {name=name, base=base, counter=counter}
 end
 
 tex.print(luatexbase.registernumber('catcodetable@atletter'), {
@@ -123,6 +127,15 @@ tex.print(luatexbase.registernumber('catcodetable@atletter'), {
   [[\def\ltd@observe@enumitem{\let\ltd@enit@newlist\enit@newlist]],
   [[  \def\enit@newlist##1##2##3##4{\ltd@declare@list{##2}{##3}\ltd@enit@newlist{##1}{##2}{##3}{##4}}}]],
   [[\AddToHook{package/enumitem/after}[relatex-preamble-lists]{\ltd@observe@enumitem}]],
+  [[\def\ltd@declare@compactlist#1#2{\directlua{ltd_preamble.declare_list('\luaescapestring{#1}',]],
+  [[  '\luaescapestring{#2}','\luaescapestring{#2}'=='enumerate' and 'enum' or nil)}}]],
+  [[\def\ltd@observe@compactlist#1#2{\def\ltd@compact@expected{\@compact@list{#2}}%]],
+  [[  \expandafter\ifx\csname #1\endcsname\ltd@compact@expected\ltd@declare@compactlist{#1}{#2}\fi}]],
+  [[\def\ltd@observe@mdwlist{\ltd@observe@compactlist{itemize*}{itemize}%]],
+  [[  \ltd@observe@compactlist{enumerate*}{enumerate}\ltd@observe@compactlist{description*}{description}%]],
+  [[  \let\ltd@mdw@makecompactlist@i\makecompactlist@i%]],
+  [[  \def\makecompactlist@i##1##2{\ltd@mdw@makecompactlist@i{##1}{##2}\ltd@observe@compactlist{##1}{##2}}}]],
+  [[\AddToHook{package/mdwlist/after}[relatex-preamble-lists]{\ltd@observe@mdwlist}]],
 })
 
 return M

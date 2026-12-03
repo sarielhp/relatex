@@ -27,7 +27,9 @@ The rules are what make this work. Every change passes the same gates (build, st
 tests), and every change to the conversion is verified on real papers against their PDFs by checks that
 are independent of the converter (see [verification](#verify-against-pdf) and
 [independent checks](#independent-checks)). A check is never loosened to make a paper pass; a choice
-that is a genuine fork goes to the author. The design records behind this FAQ are the agents' and the
+that is a genuine fork goes to the author. Every fix also adds a minimal, self-contained LaTeX case
+judged purely by observable output (failing before the fix and passing after), so regression coverage
+stays independent of internal formats. The design records behind this FAQ are the agents' and the
 author's shared memory of why each choice was made.
 
 <a id="engine-lualatex"></a>
@@ -41,9 +43,11 @@ typeset material (paragraphs, math, boxes) before it is flattened into a PDF pag
 
 The collector only reads. It does not change a node, insert anything visible or rewrite the output, and
 the build with the collector must produce the same text and the same page images as an ordinary build
-(see [verification](#verify-against-pdf)). Running the engine does not by itself reveal structure,
-reading order or the meaning of a formula; those are recovered from what the engine recorded and then
-checked, which is most of the work.
+(see [verification](#verify-against-pdf)). While TeX typesets, the collector also records a print tree
+of the containers TeX builds (floats, captions, tables, cells, lists, notes, formulas, headings, page
+furniture) and stamps each shipped glyph with its enclosing box and scope entities and a copy ordinal for
+repeated boxes. Structural membership is therefore read from what TeX actually built rather than inferred
+after the fact, and then verified against the PDF.
 
 <a id="verify-against-pdf"></a>
 ## Why verify against the PDF?
@@ -63,11 +67,13 @@ together.
 ## Why are the checks independent of the converter?
 
 A check that shares the converter's code shares its mistakes. The acceptance checks are written
-separately and read the evidence of a separate probe build, the reference PDF and what the converter
-published, then compare them. An early version had the checker re-parse the author's LaTeX to know what to
-expect; it needed another special case for nearly every new paper and never converged, because a small
-reader only approximates TeX. The checks now take their expectations from what TeX itself did (the
-expanded math lists, the converged auxiliary files) and never expand a macro themselves.
+separately and judge the exported document strictly against observables: the printed values and role
+marks recorded during a separate probe build, the expanded math lists, and the ordinary reference PDF.
+An early version had the checker re-parse the author's LaTeX or mirror the converter's rules in Ruby to
+know what to expect; it needed another special case for nearly every new paper and risked repeating the
+converter's own bugs. Neither the checks nor the front-matter reader parse LaTeX source anymore: front
+matter comes only from TeX's class role marks (an unprofiled class stays untyped and declared), every
+declared loss must name its exact printed text, and no check duplicates a product rule.
 
 <a id="diagnostics"></a>
 ## Why diagnostics instead of stopping?
@@ -86,10 +92,11 @@ that they no longer describe the source.
 ## Is it safe to convert someone else's LaTeX?
 
 Not by design. TeX can run Lua and read files, so the measures around a build limit accidents, they do
-not make hostile input safe. On Linux the build runs in a sandbox that sees the paper, the TeX
-installation and system libraries, and has no network; where no sandbox exists (Windows) TeX's own file
-limits apply, and every run records that fact as a diagnostic so the export says how it was made.
-reLaTeX is meant for sources you trust.
+not make hostile input safe. On Linux every TeX pass—including the main build, retypesetting author
+macros to verify math, and font generation—runs in a sandbox that sees only the paper, the TeX
+installation and system libraries, has no network, and does not depend on the caller's shell environment;
+where no sandbox exists (Windows) TeX's own file limits apply to every TeX run, and every run records
+that fact as a diagnostic so the export says how it was made. reLaTeX is meant for sources you trust.
 
 <a id="epub3"></a>
 ## Why is EPUB 3 the target?
@@ -112,20 +119,27 @@ relative references. `document.json` holds structure only and no binary content 
 most of its size); figures and fonts are files next to it, and a manifest keeps a SHA-256 for each.
 Nothing depends on where the directory lives, so it can be zipped, served or opened from disk.
 
-The output directory holds only the formats you asked for, each under a plain name. Intermediate records
-(the engine run, the page layout, caches) are reLaTeX's own and live in a cache, not in your directory.
-A book is also one file per chapter, but the whole page is built and verified first and the split is cut
-from it afterwards (see [books](#books)).
+By default, reLaTeX writes only the formats you asked for directly into the calling directory (`html/`,
+`markdown/`, `typst/`, `NAME.epub`, `NAME-tagged.pdf`), or under an explicit `-o` directory, with no
+extra wrapper folder and strict ownership tracking so an existing unowned file or directory is never
+overwritten. Intermediate records (the engine run, the page layout, caches, ownership lists, and any
+failed run's set-aside products) are reLaTeX's own and live in a project cache, not in your directory.
+A book is also one file per chapter, cut mechanically from the whole page (see [books](#books)).
 
 <a id="figures-and-fonts"></a>
 ## Why are figures kept as originals and SVG, and fonts only by name?
 
 Figures are files named after the LaTeX source they came from: `\includegraphics{figs/plot.pdf}` becomes
 `figs/plot.svg` for display and keeps `figs/plot.pdf` beside it. A hash is not a name a person can find;
-a name from the source is. A figure the paper draws itself (TikZ, for example) is numbered in reading
-order. The original always stays next to the derived form so nothing is lost by the conversion, and the
-same names serve HTML, Markdown and Typst. A vector figure whose SVG would be enormous is shown as a raster
-image instead.
+a name from the source is. When a document includes several pages of the same PDF
+(`\includegraphics[page=N]`), each page becomes its own numbered figure beside the single original PDF;
+a figure the paper draws itself (TikZ, for example) is numbered in reading order. Figure names that
+differ only in case are deduplicated or numbered with a warning so exports stay portable across
+case-insensitive filesystems. Legacy graphic formats that stock LuaLaTeX rejects (`.ps`, xfig `.pstex`,
+and `.ipe`) are converted automatically where possible or replaced by a placeholder with a diagnostic
+instead of stopping the build. The original always stays next to the derived form so nothing is lost by
+the conversion, and the same names serve HTML, Markdown and Typst. A vector figure whose SVG would be
+enormous is shown as a raster image instead.
 
 Fonts are named, or linked as their original files where the licence allows, and never converted or
 embedded as data. Text is set with real browser fonts rather than copies of the PDF's glyphs, so the
@@ -149,12 +163,13 @@ render from the MathML, which stays the truth.
 <a id="books"></a>
 ## Why are books split after verification?
 
-A book on one page is unusable, and readers and EPUB systems expect one file per chapter. But the whole
-verification (document model, browser checks, accessibility measures) rests on a single page. Splitting
-the model, or verifying each chapter alone, would weaken what is proven and touch every check. So reLaTeX
-builds and verifies the whole page exactly as for a paper, then cuts it into a contents page and chapter
-files mechanically, and a separate check proves the cut faithful to the whole. A document without chapters
-is not split.
+A book on one page is unusable, and readers and EPUB systems expect one file per chapter. Because the
+document model and its structural checks rest on a single whole page, reLaTeX builds the whole page
+exactly as for a paper, cuts it mechanically into a contents page and chapter files, and proves the cut
+faithful to the whole. A whole book page can be far too large for a single browser tab, so browser
+verification then loads one chapter check-page at a time and reassembles the inventories into the whole
+page's verification (reporting any individual page that still exceeds the browser size ceiling rather
+than hanging). A document without chapters is not split.
 
 Large books also drove the storage format: layout data is kept as part files that no reader holds whole,
 and large traces are read page by page, so memory stays bounded by a page rather than a book. An index is
@@ -186,8 +201,11 @@ is thin the plain reading wins.
 ## How are tables, headers and similar structure decided?
 
 A table becomes a grid of typed cells that keep what the engine knew: cell contents, spans, the rules that
-were painted, cell colours, and nested tables to any depth. Whatever cannot be modelled falls back
-per table, never for the whole document, and the fallback is text rather than a picture.
+were painted, cell colours, and nested tables to any depth. A cell that holds multiple paragraphs, lists,
+or nested tables records its block structure recursively as span ranges over the cell's inline content
+(derived strictly from where TeX started each block rather than guessed from text), so every output can
+render cell blocks without duplicating words. Whatever cannot be modelled falls back per table, never for
+the whole document, and the fallback is text rather than a picture.
 
 Header cells are decided from typesetting evidence, in a fixed order: what the author states (a hint
 file or the source's own head declaration, such as a long table's repeated head or a class's table-head
@@ -203,7 +221,10 @@ Citations, bibliography entries and cross-references form a typed graph in the d
 keys and targets, and each entry points at its block. This is read from the package that produced it
 (natbib, biblatex, plain `\bibitem`) at the point where the engine resolves it, so the exported links go
 where the PDF's links go. Links and citations get names that say what they point to. A cluster is one
-call, and a citation that runs through mathematics keeps its identity.
+call, and a citation that runs through mathematics keeps its identity. If a shipped `.bbl` file is left
+over from another bibliography system or rejected for an incompatible biblatex format version, reLaTeX
+sets it aside with a warning so the bibliography processor can generate a fresh one instead of stopping
+the build.
 
 <a id="synctex"></a>
 ## How does it relate to SyncTeX and my editor?
@@ -211,8 +232,14 @@ call, and a citation that runs through mathematics keeps its identity.
 Every word a reader sees maps back to the source file, line and, where TeX allows, column, and each link
 says how it was established. reLaTeX writes a word-level SyncTeX file, so an editor that reads one can
 go from a word to its source and back instead of to a line. The `rlx` command works like latexmk for this:
-it builds only the products an editor needs, seeded with the previous run's converged files, and it
-honours `TEXINPUTS`, because a tool that behaves like a LaTeX engine has to find files the way one does.
+it builds only the products an editor needs, seeded with the previous run's converged files. Builds
+honour `TEXINPUTS`, `BIBINPUTS`, `BSTINPUTS` and the local time zone (unless run hermetically), because
+a tool that behaves like a LaTeX engine has to find files and set dates the way one does.
+
+To inspect word-level alignment directly in a browser, a separate `demo-sync` command builds an
+interactive side-by-side HTML and LaTeX source page from the full product's source map and glyph owners
+without modifying the export. It is a separate command rather than an export flag so the EPUB-bound HTML
+stays free of scripts and source text.
 
 <a id="accessibility-claim"></a>
 ## Why does reLaTeX care about accessibility, and what does it claim?
@@ -289,8 +316,11 @@ the product. They are not on the product path, which is why a different language
 is shared between what is judged and what judges. The TeX side stays Lua. There is no Python anywhere
 in the program; external programs (LuaLaTeX, qpdf, MuPDF, Poppler, Chromium) are used as they are.
 The Go code is split into layers (utilities, model, core, outputs) so each output reads a finished
-document model and never reaches into the analysis. Arithmetic is rounded explicitly so that the same source
-gives the same bytes on Windows arm64 as on Linux.
+document model and never reaches into the analysis, and construct-specific readers (floats, notes,
+tables, and similar areas) live in periphery packages plugged into a small kernel through explicit
+interfaces. External helpers are resolved through explicit configuration rather than relying on the
+caller's shell environment, and arithmetic is rounded explicitly so that the same source gives the same
+bytes on Windows arm64 as on Linux.
 
 <a id="incremental"></a>
 ## How does incremental conversion and caching work?
@@ -311,14 +341,17 @@ whole installation: packages, classes, definition files, font metrics, and the s
 from. The global toolchain fingerprint is recorded and warns, but never stops a run. Only a change in a
 file the document used triggers a rebuild of its reference, which must match exactly in text and page
 pixels; where it does not, a tolerant comparison accepts a rebuild whose glyphs are all present and moved
-only within a small distance, or whose size variants of delimiters differ, and reports the evidence.
+only within a small distance, or whose size variants of delimiters differ, adopts that rebuild as the new
+reference while logging the replaced one and the evidence, and flags anything beyond tolerance as drift
+until accepted explicitly.
 
 <a id="not-supported"></a>
 ## What does reLaTeX not do?
 
 - **No pdfLaTeX or XeLaTeX emulation.** A source must build under LuaLaTeX. A small set of shims makes the
-  common pdfTeX and XeTeX idioms build (primitive names, legacy input encodings, a few packages), but
-  a document that only works with DVI-era graphics or other engines is out of scope.
+  common pdfTeX and XeTeX idioms—and a few legacy LaTeX 2.09 packages absent from TeX Live, with a
+  warning diagnostic—build (primitive names, legacy input encodings, a few packages), but a document that
+  only works with DVI-era graphics or other engines is out of scope.
 - **No repair of silent TeX failures.** A build that ends with an unbalanced group, or one that
   skips a missing `\include`, produces a PDF that does not show what the author wrote, so it is excluded
   rather than converted.

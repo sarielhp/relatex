@@ -8,7 +8,7 @@ import (
 func tableItemsOf(t *testing.T, body string) []Item {
 	t.Helper()
 	source := "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n" + body + "\n\\end{document}\n"
-	items := lint(t, writePaper(t, map[string]string{"main.tex": source}), Options{}, nil)
+	items := lint(t, writePaper(t, map[string]string{"main.tex": source}), Options{Root: testRepoRoot}, nil)
 	found := []Item{}
 	for _, item := range items {
 		if item.Kind == "table" {
@@ -44,7 +44,7 @@ func TestLintSkipsLayoutTabulars(t *testing.T) {
 	// The pictures stay figure items: only the table item goes.
 	source := "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n" + grid + "\n\\end{document}\n"
 	figures := 0
-	for _, item := range lint(t, writePaper(t, map[string]string{"main.tex": source}), Options{}, nil) {
+	for _, item := range lint(t, writePaper(t, map[string]string{"main.tex": source}), Options{Root: testRepoRoot}, nil) {
 		if item.Kind == "figure" {
 			figures++
 		}

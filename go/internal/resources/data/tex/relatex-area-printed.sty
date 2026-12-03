@@ -1,0 +1,127 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-area-printed}[2026/11/25 collector module: every document (area: printed-text probes)]
+% A collector module (tex/relatex-modules.json): loaded by the kernel for every document (area: printed-text probes).
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+% The printed mark of a note: what the call prints (\@makefnmark, which sets \@thefnmark in its box) at the
+% three note-call hooks, and what the body prints (\@thefnmark) at the body hooks. The Lua reader keeps it
+% until the hook's own call records the note (ltd_external_notes).
+\def\ltd@probe@mark{%
+  \ltd@probe{\@makefnmark}
+    {\directlua{ltd.probe.keep(\number\ltd@probebox, '\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}}
+\def\ltd@probe@body{%
+  \ltd@probe{\begingroup\let\protect\noexpand\xdef\ltd@probe@text{\@thefnmark}\endgroup\ltd@probe@show}
+    {\directlua{ltd.probe.keep(\number\ltd@probebox, '\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}%
+  \ltd@probe{\reset@font\footnotesize\@makefnmark}{\directlua{ltd.probe.prefer_mark(\number\ltd@probebox)}}}
+% Citations (docs/reviews/collector-2026-11.md, "Citations in shadow"): the printed text of a citation number and
+% of a bibliography label, kept until the citation hook's own record takes it. A label is printed in text mode, so
+% these are typeset as printed, with no math wrapper. \ltd@probe@keep{TOKEN} records the expansion of TOKEN as the source.
+\def\ltd@probe@keep#1{\directlua{ltd.probe.keep(\number\ltd@probebox, '\luaescapestring{\detokenize\expandafter{#1}}')}}
+% natbib's number link ({\citenumfont{N}}), N the number of the link's own key (\ltd@cite@num, which
+% relatex-external-citations sets from b@KEY: \NAT@num belongs to the next key when a compressed list prints a
+% link late); an author-year link and a numbers-mode \citeauthor print a name, not a number
+% (\ltd@nat@numberlink, defined there and spelled without \ifNAT@ so that skipping this text does not count it).
+\def\ltd@probe@cite{%
+  \ifnum\ltd@nat@numberlink=\@ne
+    \ltd@probe{{\citenumfont{\ltd@cite@num}}}{\ltd@probe@keep\ltd@cite@num}%
+  \else
+    \ltd@probe@none{author-year link text}\NAT@num
+  \fi}
+% natbib's bibliography label (\NAT@anchor{key}{#1} prints \@biblabel{#1}, nothing for an empty #1).
+\def\ltd@probe@natanchor#1{%
+  \ltd@probe{\def\ltd@tempa{#1}\ifx\ltd@tempa\@empty\else\@biblabel{#1}\fi}{\ltd@probe@keep{#1}}}
+% Whatever the argument prints; the Lua hook knows the source.
+\def\ltd@probe@print#1{\ltd@probe{#1}{\ltd@probe@keep\@empty}}
+\def\ltd@probe@none#1#2{\directlua{ltd.probe.unobserved('#1', '\luaescapestring{\detokenize\expandafter{#2}}')}}
+% Caption heads (docs/reviews/collector-2026-11.md, "Step 7 T2 facts as built"): the label argument of a caption
+% formatter (\@makecaption{\fnum@TYPE}{text}, the caption package's \caption@@make, which a subcaption and a
+% \caption* reach with their own label) is what the caption prints before its separator. A before-hook with the
+% formatter's arguments typesets it in the scratch box; ltd.caption_head gives it to the caption open around it.
+% Only a formatter with exactly two undelimited arguments is hooked, after every package has defined it. The caption
+% package passes a \caption* the label too and prints none: that head is an observed empty text. The label is
+% typeset with a \relax after it: an author's \fnum@TYPE that takes the separator as its argument (papers4/0919:
+% \renewcommand{\fnum@table}[1]{...}, which eats @makecaption's colon) takes the \relax, not the group's closing brace.
+% The probe runs under the hook class caption-head, so an error it raises names the class for the crash fallback
+% (a head that uses what only its formatter defines: a class \@makecaption that sets \@capfont for \fnum@figure).
+\def\ltd@probe@head#1{\ltd@ifhookon{caption-head}{\ltd@probe{\ltd@unlessstar{#1\relax}}{\directlua{ltd.caption_head(
+  \number\ltd@probebox, '\luaescapestring{\detokenize{#1}}')}}}{}}
+\ExplSyntaxOn
+\cs_new_protected:Npn \ltd@unlessstar #1
+  { \cs_if_exist:cTF { ifcaption@star } { \legacy_if:nF { caption@star } {#1} } {#1} }
+% Guarded (step B): a formatter that exists but has another shape is a hook_unattached diagnostic of the class
+% caption-head (no head probe); one the paper does not define is no loss. The class switches every head probe off.
+% The hand wrapper of relatex-external-floats.sty probes its head itself.
+\cs_new_protected:Npn \__ltd_head_hook:n #1
+  {
+    \bool_lazy_and:nnT { \cs_if_exist_p:c {#1} } { ! \cs_if_eq_p:cN {#1} \ltd@makecaption@hand }
+      {
+        \exp_args:Nnc \ltd@ifhookableas { caption-head } {#1} { 12 }
+          { \AddToHookWithArguments{cmd/#1/before}[relatex-caption-head]{\ltd@probe@head{##1}} }
+          { }
+      }
+  }
+% aipproc's formatters take the number only (\AIP@makefigurecaption{\thefigure}{text}) and print the head their
+% \AIPfigurecaptionheadformat sets from it ("FIGURE 1.", papers3/0852): that is the head probed.
+\cs_new_protected:Npn \__ltd_format_head_hook:nn #1 #2
+  {
+    \cs_if_exist:cT {#1}
+      { \AddToHookWithArguments{cmd/#1/before}[relatex-caption-head]{\ltd@probe@head{#2{##1}}} }
+  }
+\AddToHook{begindocument}
+  {
+    \ltd@ifhookon { caption-head }
+      {
+        \__ltd_format_head_hook:nn { AIP@makefigurecaption } { \AIPfigurecaptionheadformat }
+        \__ltd_format_head_hook:nn { AIP@maketablecaption } { \AIPtablecaptionheadformat }
+        \clist_map_function:nN
+          { @makecaption, caption@@make, @makefigurecaption, @maketablecaption, SFB@makefigurecaption,
+            SFB@maketablecaption, algocf@makecaption@plain, algocf@makecaption@boxed, algocf@makecaption@ruled,
+            @makesidecaption, @makecaption@plano, @makealgocaption }
+          \__ltd_head_hook:n
+      }
+      { \cs_set:Npn \ltd@probe@head #1 { } }
+  }
+% Theorem heads (same section): the head a theorem prints, name, number and note with their punctuation, is a box,
+% \@labels, until its first paragraph begins and takes it (amsthm and amsart set it in \deferred@thm@head, the kernel
+% and ntheorem through \item). It is read at para/begin, before the paragraph's own \everypar takes it, and nothing
+% is typeset. No token is added after the head macro: microtype's \leftprotrusion, which \item ends with, looks past
+% the font switch and \ignorespaces after it to the first letter, and any other token stops it (papers6/1388).
+\AddToHook{para/begin}[relatex-theorem-head]{\ifvoid\@labels\else\directlua{ltd.theorem_head(\number\@labels)}\fi}
+% A body that opens with a list adds the first item's label to the head's box (\@item under \if@inlabel), and the
+% paragraph that takes them begins with both. The head is read before that, at the start of the list's first \@item
+% (ltd.theorem_item). The tokens come before every token of \@item, so nothing scans past them.
+% Guarded (step B): a class \@item the kernel cannot patch is hook_unattached.
+\ltd@ifhookable\@item{+}{\AddToHook{cmd/@item/before}[relatex-theorem-head]{\directlua{ltd.theorem_item(\ifvoid\@labels-1\else\number\@labels\fi)}}}{}
+\ExplSyntaxOff
+% Heading numbers (same section): \@svsec, the number a numbered heading prints as its \@sect set it, typeset in the
+% scratch box when the heading ends. ltd.heading_finished inserts it only for a heading whose counter moved and whose
+% \@svsec is new, after every token of the heading command (nothing scans past its end: \@xsect's \ignorespaces
+% stops at it, in vertical mode, where the spaces it would have skipped are ignored anyway).
+\def\ltd@probe@heading{\ltd@probe{\@svsec}{\directlua{ltd.heading_printed(\number\ltd@probebox)}}}
+% Chapters and parts print their number in their own head: the number as the class prints it (memoir's
+% \printchapternum and \printpartnum, KOMA's \chapterformat and \partformat), else \thechapter and \thepart (the
+% kernel prints \@chapapp\space\thechapter and \partname\nobreakspace\thepart: the number is the part after the
+% name). ltd.heading_finished inserts it when a numbered chapter or part head ends, in vertical mode.
+\def\ltd@probe@chapter{\ltd@probe{\ltd@chapternumber}{\directlua{ltd.heading_printed(\number\ltd@probebox,
+  '\luaescapestring{\detokenize\expandafter{\ltd@chapternumber}}')}}}
+\def\ltd@probe@part{\ltd@probe{\ltd@partnumber}{\directlua{ltd.heading_printed(\number\ltd@probebox,
+  '\luaescapestring{\detokenize\expandafter{\ltd@partnumber}}')}}}
+% A chapter is numbered when \@chapter stepped its counter: its value as \chapter begins is kept (ltd.chapter_command).
+\AddToHook{begindocument}{%
+  \@ifundefined{chapter}{}{\ltd@ifhookable\chapter{+}{\AddToHook{cmd/chapter/before}[relatex-chapter-number]{\directlua{ltd.chapter_command()}}}{}}%
+  \@ifundefined{printchapternum}
+    {\@ifundefined{chapterformat}{\def\ltd@chapternumber{\thechapter}}{\def\ltd@chapternumber{\chapterformat}}}
+    {\def\ltd@chapternumber{\printchapternum}}%
+  \@ifundefined{printpartnum}
+    {\@ifundefined{partformat}{\def\ltd@partnumber{\thepart}}{\def\ltd@partnumber{\partformat}}}
+    {\def\ltd@partnumber{\printpartnum}}}
+% Page numbers: \thepage typeset in the scratch box at shipout/before, after ltd.shipout counted the page, with
+% \protect as text sets it (the output routine may have left it \noexpand). The hook's code runs inside the shipout,
+% where nothing scans the tokens after it.
+\def\ltd@probe@page{\ltd@probe{\let\protect\@typeset@protect\thepage}{\directlua{ltd.page_printed(\number\ltd@probebox)}}}
+\PopDefaultHookLabel
+\endinput

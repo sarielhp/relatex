@@ -10,7 +10,6 @@ import (
 	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/pipeline"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // layerOrder is LayerRun::ORDER.
@@ -71,7 +70,7 @@ func mathSupport() ojson.Object {
 }
 
 // capabilityReport is Capabilities.report(public:).
-func capabilityReport(public bool) ojson.Object {
+func capabilityReport(root string, public bool) ojson.Object {
 	helpers := ojson.Object{}
 	for _, tool := range []string{"mutool", "synctex", "typst", "bibtex", "biber", "qpdf", "pdftotext", "pdftoppm", "bwrap"} {
 		path := helperPath(tool)
@@ -90,7 +89,7 @@ func capabilityReport(public bool) ojson.Object {
 			stages = append(stages, name)
 		}
 	}
-	return ojson.Object{{"schema_version", int64(1)}, {"version", version()}, {"layers", capabilityLayers()},
+	return ojson.Object{{"schema_version", int64(1)}, {"version", version(root)}, {"layers", capabilityLayers()},
 		{"availability", "implemented"}, {"qualification", "Independent per-input verification is separate from feature availability"},
 		{"readers", capabilityReaders()}, {"acceptance_profiles", words("authored-workflow-1", "frozen-draw-7", "frozen-draw-12")},
 		{"math_support", mathSupport()},
@@ -99,9 +98,9 @@ func capabilityReport(public bool) ojson.Object {
 		{"stopped", words("stress_tests", "automatic_stress_triggers", "broad_sampling")}, {"helpers", helpers}}
 }
 
-func capabilitiesSpec() commandSpec {
+func capabilitiesSpec(root string) commandSpec {
 	return commandSpec{name: "capabilities", description: "Print what this build implements, as JSON", usage: Name + " capabilities",
-		args: clihelp.NoArgs, human: capabilitiesHuman, run: func([]string) ojson.Object { return capabilityReport(false) }}
+		args: clihelp.NoArgs, human: capabilitiesHuman, run: func([]string) ojson.Object { return capabilityReport(root, false) }}
 }
 
 // layersSpec is ProductCLI#layers: an attempt's pipeline record, or one stage's receipt.
@@ -118,14 +117,14 @@ func layers(attempt, stage string) ojson.Object {
 	pipeline.ExpandAtRest(root)
 	pipeline, ok := readOrdered(filepath.Join(root, "layers/pipeline.json")).(ojson.Object)
 	if !ok {
-		rec.Fail("undefined method 'fetch'")
+		failRuntime("undefined method 'fetch'")
 	}
 	if stage == "" {
 		return pipeline
 	}
 	stages, _ := pipeline.Get("stages").([]any)
 	if !pipeline.Has("stages") {
-		panic(rec.Failure{Message: `key not found: "stages"`, Lookup: true})
+		lookupFail(`key not found: "stages"`)
 	}
 	for _, row := range stages {
 		receipt, isObject := row.(ojson.Object)
@@ -133,10 +132,10 @@ func layers(attempt, stage string) ojson.Object {
 			return receipt
 		}
 		if isObject && !receipt.Has("layer") {
-			panic(rec.Failure{Message: `key not found: "layer"`, Lookup: true})
+			lookupFail(`key not found: "layer"`)
 		}
 	}
-	rec.Fail("Requested stage has not completed")
+	failRuntime("Requested stage has not completed")
 	return nil
 }
 

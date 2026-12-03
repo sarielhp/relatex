@@ -18,11 +18,21 @@ local runin_attr = luatexbase.new_attribute('relatex.flow.runin')
 -- A display's tag: the material amsmath's \maketag@@@ (or the kernel's \@eqnnum) sets, never an
 -- \eqref's number, which is formatted the same way in the text (approved 2026-11-10).
 local tag_attr = luatexbase.new_attribute('relatex.flow.tag')
+-- The owner and slot a footnote call's glyph had in its own box before a formula that holds the box
+-- (a \footnote in a display, a matrix or $..$) took the glyph over: the call's box is then read as a
+-- flow occurrence of its own, beside the formula's (M.retained).
+local note_owner_attr = luatexbase.new_attribute('relatex.flow.note_owner')
+local note_slot_attr = luatexbase.new_attribute('relatex.flow.note_slot')
 local glyph, rule, glue, hlist, vlist, disc = node.id('glyph'), node.id('rule'), node.id('glue'), node.id('hlist'), node.id('vlist'), node.id('disc')
 local penalty = node.id('penalty')
 local kern = node.id('kern')
 local math_node = node.id('math')
 local margin_kern = node.id('margin_kern')
+-- LuaTeX's init and select discretionaries: the pair a ligature over two hyphenation points makes.
+local first_disc, second_disc
+for id, name in pairs(node.subtypes('disc')) do
+  if name == 'first' then first_disc = id elseif name == 'second' then second_disc = id end
+end
 local emit, math, character, owner, reference = nil, nil, nil, 0, 0
 local layout_discretionary
 local notes, graphics
@@ -30,6 +40,8 @@ local reference_stack = {}
 local symbol_stack, symbol = {}, 0
 local pending_diagnostics = {}
 local owner_contexts = {}
+-- The owners that are a footnote call's own box (one text item with a note mark).
+local call_boxes = {}
 local math_max = _G.math.max
 
 function M.start(writer, bridge, decoder, discretionary_reader, note_reader, graphic_reader)
@@ -61,6 +73,8 @@ end
 
 function M.reference_begin(target, selector)
   if not emit then return end
+  -- A reference inside a probed value is no reference of the paper; its end pops the marker.
+  if require('relatex-probe').active then reference_stack[#reference_stack + 1] = false; return end
   reference = reference + 1
   reference_stack[#reference_stack + 1] = tex.getattribute(reference_attr) or -2147483647
   tex.setattribute(reference_attr, reference)
@@ -73,7 +87,7 @@ function M.cref_labels(first, second)
   cref_queue = {first, second}
 end
 function M.cref_begin()
-  M.reference_begin(table.remove(cref_queue, 1) or '', '\\@firstoffive')
+  M.reference_begin(table.remove(cref_queue, 1) or '', '\\cref')
 end
 
 -- hyperref's \autoref: the label it names, kept for the span its patched number opens.
@@ -88,7 +102,8 @@ end
 function M.reference_end()
   if not emit then return end
   assert(#reference_stack > 0, 'Unbalanced reference context')
-  tex.setattribute(reference_attr, table.remove(reference_stack))
+  local saved = table.remove(reference_stack)
+  if saved ~= false then tex.setattribute(reference_attr, saved) end
 end
 
 -- relatex-proof.sty reports a \qedsymbol it does not pin; once it is wrapped as a QED mark (decision 176) that
@@ -331,11 +346,20 @@ end
 -- replacement, f- before the break and f after it): its slot serves one glyph per character,
 -- so the post-break piece is owned too (papers6/0689 read "efects"); the inserted hyphen then
 -- stays layout-only whatever the slots left. An unbroken line still ships the replacement itself.
-local function broken_slots(n)
+-- The second disc of a ligature's pair (LuaTeX's select discretionary, `second_disc`) never ships its replacement
+-- unbroken; broken there, its replacement ends the line (the pre-break text: "suff-" over an f + fi ligature) and its
+-- post-break list starts the next. Both stand for the first disc's replacement (the whole ligature), so they take its
+-- slots (`source`, the first disc); a hyphen in that replacement is then the inserted one.
+local function broken_slots(n, source)
+  source = source or n
+  local before = source == n and n.pre or n.replace
   local slots, echoes, ligature = {}, {}, false
-  for g in node.traverse_id(glyph, n.replace) do
+  local first_slot, last_slot
+  for g in node.traverse_id(glyph, source.replace) do
     local id, slot = node.has_attribute(g, owner_attr), node.has_attribute(g, slot_attr)
     if id == owner and slot then
+      first_slot = first_slot or slot
+      last_slot = slot
       for copy = 1, spelled(g) do
         slots[#slots + 1] = g
         echoes[#slots] = copy > 1
@@ -343,21 +367,25 @@ local function broken_slots(n)
       ligature = ligature or spelled(g) > 1
     end
   end
-  if #slots == 0 or literal_hyphen_pair(n) then return end
-  local index = 1
-  for _, list in ipairs({n.pre, n.post}) do
+  if #slots == 0 or literal_hyphen_pair(source) then return end
+  local ok_disc, text_disc = pcall(require, 'relatex-text-discretionary')
+  local index, first_glyph = 1, nil
+  for _, list in ipairs({before, n.post}) do
     for g in node.traverse_id(glyph, list) do
-      if index > #slots then return end
-      local inserted_hyphen = ligature and (g.char == 45 or g.char == 8208) and list == n.pre
-      if node.has_attribute(g, owner_attr) == nil and not inserted_hyphen then
+      if index > #slots then break end
+      local inserted = ok_disc and text_disc.inserted_hyphen(g, list == before, ligature, n.post ~= nil, index - 1)
+        or (ligature and (g.char == 45 or g.char == 8208) and list == before)
+      if node.has_attribute(g, owner_attr) == nil and not inserted then
         for _, attribute in ipairs{owner_attr, slot_attr, reference_attr, fragment_attr} do
           node.set_attribute(g, attribute, node.has_attribute(slots[index], attribute) or -2147483647)
         end
         if echoes[index] then node.set_attribute(g, echo_attr, 1) end
+        first_glyph = first_glyph or g
         index = index + 1
       end
     end
   end
+  if ok_disc then text_disc.observe(source, before, n.post, owner, first_slot, last_slot, ligature, character, first_glyph) end
 end
 
 -- A line broken at a discretionary ends in the hyphen the break inserted: TeX moves the
@@ -387,6 +415,29 @@ local function recomposed_math(n, prior, state)
   return item and now and (item.type ~= 'math' or item.fragment ~= now.fragment)
 end
 
+-- Whether an \item is open: from \@item (which sets the label box) to the paragraph that takes the box. Every box
+-- captured meanwhile is the item's label (item_label on its flow_candidate), never a box the author typed at a paragraph's
+-- start (`$\bullet$ text`).
+local item_open, item_boxes = false, 0
+function M.item_open(flag) item_open, item_boxes = flag, 0 end
+
+-- Whether a paragraph is open on the current vertical list: an unrestricted horizontal level above the nearest
+-- vertical one. \@item packs its label boxes in vertical mode; a box packed inside a paragraph is the paragraph's own
+-- (flushleft's `\item\relax` packs no box, papers/0198: the author's `{\color{red}$\blacksquare$} text` is no label).
+local vertical_mode, horizontal_mode
+for id, name in pairs(tex and tex.getmodevalues and tex.getmodevalues() or {}) do
+  if name == 'vertical' then vertical_mode = id elseif name == 'horizontal' then horizontal_mode = id end
+end
+local function in_paragraph()
+  if not horizontal_mode then return false end
+  for level = tex.nest.ptr, 0, -1 do
+    local mode = tex.nest[level].mode
+    if mode == horizontal_mode then return true end
+    if mode == vertical_mode or mode == -vertical_mode then return false end
+  end
+  return false
+end
+
 -- The float each caption context belongs to (0 for a caption outside any float).
 local caption_floats = {}
 function M.caption_entity(entity, float)
@@ -395,27 +446,43 @@ end
 
 -- A caption set as a box (a one-line caption is an \hbox to \hsize) in a float that wrapfig
 -- inserts into the next paragraph is that float's caption, not the paragraph's text (cohort 73,
--- third cohort 726). The captions of the paragraph's own float (side-by-side minipages) stay with it.
+-- third cohort 726). So is a caption of the paragraph's own float: two minipages side by side, each
+-- with its picture and one-line caption, are one paragraph line of the float, and each caption keeps
+-- its own owner and slots as a caption set as a paragraph (a longer one) already does (papers2/0387
+-- Figures 1 and 2: both read as one paragraph of the float, no caption of their own).
 local function foreign_caption(prior, state)
-  local float = caption_floats[prior.entity]
-  return state.group == 'paragraph' and float ~= nil and float ~= state.entity
+  return state.group == 'paragraph' and caption_floats[prior.entity] ~= nil
 end
 
 local function foreign_paragraph(n, state)
   local prior = owner_contexts[node.has_attribute(n, owner_attr)]
-  if not prior or prior.entity == state.entity then return false end
+  -- A paragraph of the same context is one paragraph broken by a display, never foreign. Entity 0 is no
+  -- context: every paragraph before the first section has it, so a title page set as a minipage inside a
+  -- paragraph (CSL.cls, arXiv 2210.07084) would otherwise read all of it as the enclosing paragraph's.
+  if not prior or (prior.entity == state.entity and state.entity ~= 0) then return false end
   return (prior.group == 'paragraph' or foreign_caption(prior, state)) and not recomposed_math(n, prior, state)
 end
 
+-- A paragraph starts at the item `slot` of this owner when the glyph that makes the item belongs to another
+-- paragraph owner than the item before it, or when it began a paragraph inside the owner it was read from (a
+-- minipage's paragraphs, repacked once by the cell and again by the table that holds it). `slot` is the
+-- observable the reading binds to the item: the paragraph breaks of a table cell come from it.
 local function paragraph_boundary(n, state)
   if state.group ~= 'paragraph' then return end
   local previous = node.has_attribute(n, owner_attr)
   local context = owner_contexts[previous]
   if not context or context.group ~= 'paragraph' then return end
+  local slot = #state.items + 1
   if state.paragraph and state.paragraph ~= previous and #state.items > 0 then
     state.space = ' '
-    emit('diagnostic', {code='flow_paragraph_boundary', source='observed-paragraph-owners',
-      owner=owner, previous_owner=state.paragraph, next_owner=previous})
+    state.starts[slot] = true
+    emit('slot_fact', {type='paragraph_boundary',
+      owner=owner, previous_owner=state.paragraph, next_owner=previous, slot=slot})
+  elseif #state.items > 0 and context.starts and context.starts[node.has_attribute(n, slot_attr)] then
+    state.starts[slot] = true
+    emit('slot_fact', {type='paragraph_boundary',
+      owner=owner, previous_owner=previous, next_owner=previous, slot=slot,
+      inherited_slot=node.has_attribute(n, slot_attr)})
   end
   state.paragraph = previous
 end
@@ -506,29 +573,59 @@ end
 -- or that plus its extra space after a sentence) and one declared text font does. Nil otherwise.
 local function sets_space(id, width)
   local f = id and font.getfont(id)
-  local parameters = f and f.parameters
+  local parameters = (id and font.getparameters and font.getparameters(id)) or (f and f.parameters)
   local space = parameters and parameters.space
   -- An OpenType font's parameters are scaled reals (218234.88sp); its glue rounds them.
   local function near(value) return width - value < 1 and value - width < 1 end
   return space ~= nil and space > 0 and (near(space) or near(space + (parameters.extra_space or 0)))
 end
 local function foreign_space_style(space, glyph_font)
-  if not space or space.font ~= glyph_font or not M.text_styles or not M.text_styles.space_font then return end
-  if sets_space(glyph_font, space.width) or not M.text_styles.identity_of(glyph_font) then return end
+  if not space or not space.font or not M.text_styles or not M.text_styles.space_font then return end
+  if sets_space(space.font, space.width) or sets_space(glyph_font, space.width) or not M.text_styles.identity_of(glyph_font) then return end
   return M.text_styles.space_font(function(id) return sets_space(id, space.width) end)
 end
 
+-- A user kern between words of font font_id is a word gap when it is as wide as the font's interword space
+-- (\enspace packed into a box), or when it closes a run of adjacent user kerns that reaches the font's narrowest
+-- interword space, its space less its shrink: revtex prints a subsubsection reference \thesection\,\thesubsection\,
+-- with an empty subsection letter, "II\,\,2" (papers2/0355), a gap as wide as a word space at 8pt as at 10pt.
+-- One thin space, a thinner run and a font kern are none. userkern is the kern subtype of a user kern. This reader and
+-- relatex-probe's read a printed number alike, so a reference's text is its label's printed number.
+function M.kern_gap(n, font_id, userkern)
+  if not font_id or not userkern or n.subtype ~= userkern or n.kern <= 0 then return false end
+  local parameters = font.getfont(font_id)
+  local space = parameters and parameters.parameters and parameters.parameters.space or 0
+  if space <= 0 then return false end
+  if n.kern >= space then return true end
+  local run, before = n.kern, n.prev
+  while before and before.id == n.id and before.subtype == userkern and before.kern > 0 do
+    run, before = run + before.kern, before.prev
+  end
+  return run > n.kern and run >= space - (parameters.parameters.space_shrink or 0)
+end
+
 local userkern
-local function word_gap(n, state)
-  if n.id ~= kern or not state.font then return false end
+local function kern_subtype()
   if userkern == nil then
     userkern = false
     for id, name in pairs(node.subtypes('kern')) do if name == 'userkern' then userkern = id end end
   end
-  if not userkern or n.subtype ~= userkern or n.kern <= 0 then return false end
-  local parameters = font.getfont(state.font)
-  local space = parameters and parameters.parameters.space or 0
-  return space > 0 and n.kern >= space
+  return userkern
+end
+local function word_gap(n, state)
+  if n.id ~= kern or not state.font then return false end
+  return M.kern_gap(n, state.font, kern_subtype())
+end
+
+-- A positive author kern after a text item (ccicons' \ccby sets \kern0.1em between two symbols) that is no word gap
+-- still moves the next glyph: a slot_fact record of type kern holds its width (sp) at the item it follows, by owner and slot, so the
+-- word check accepts a native gap that is exactly that kern. Nothing in the node list changes.
+local function record_user_kern(n, state)
+  if n.id ~= kern or n.kern <= 0 or n.subtype ~= kern_subtype() then return false end
+  local last = state.items[#state.items]
+  if not (last and last.type == 'text') then return false end
+  emit('slot_fact', {type = 'kern', owner = owner, slot = #state.items, width = n.kern})
+  return true
 end
 
 -- A glue of no natural width takes the width its box sets it to: the \hfil after a table of
@@ -546,23 +643,22 @@ local SET_TOLERANCE = 0.01
 local function set_word_gap(n, state, box)
   -- Only a horizontal box sets a gap between words: a vertical box's \vss (the raised A of the
   -- \LaTeX logo) is set to a height.
-  if not box or box.id ~= hlist or state.group == 'math' or not state.font then return false end
+  if not box or box.id ~= hlist or state.group == 'math' or state.role == 'code' or not state.font then return false end
   local parameters = font.getfont(state.font)
   local space = parameters and parameters.parameters.space or 0
   local narrowest = space - (parameters and parameters.parameters.space_shrink or 0)
   return space > 0 and node.effective_glue(n, box) >= narrowest * (1 - SET_TOLERANCE)
 end
 
--- soul's \hl, \ul and \st set each interword space as rule leaders over the font's own interword
--- glue (the highlight or line painted across the gap): that gap is a word space ("Asymmetric
--- encryption", slides/0018). A rule fill (\hrulefill: no width) or a fixed drawn line (no stretch
--- or shrink, or one far from the font's space) is no word.
-local function leader_word_space(n, state)
-  if n.id ~= glue or not n.leader or n.leader.id ~= rule or not state.font then return false end
-  if n.stretch_order ~= 0 or n.shrink_order ~= 0 or (n.stretch == 0 and n.shrink == 0) then return false end
-  local parameters = font.getfont(state.font)
-  local space = parameters and parameters.parameters.space or 0
-  return space > 0 and n.width >= space / 2 and n.width <= space * 2
+-- Word-space rules an area module registers: a glue or kern its predicate
+-- (n, state) accepts is a word space, tested where the paragraph walk tested the rule before, in registration order.
+-- soul's leaders (relatex-flow-leaders.lua) are the first.
+M.word_space_rules = {}
+local function registered_word_space(n, state)
+  for _, rule in ipairs(M.word_space_rules) do
+    if rule(n, state) then return true end
+  end
+  return false
 end
 
 -- A backspace as wide as a word gap (\hskip -1em after a heading number's \quad, cvpr) takes
@@ -574,9 +670,20 @@ local function word_backspace(n, state)
   if n.id == kern and userkern and n.subtype == userkern then width = n.kern end
   if n.id == glue and (n.subtype == 0 or n.subtype == 13) then width = n.width end
   if not width or width >= 0 then return false end
+  -- ulem's \uline sets each word as rule leaders of the word's width (between two overlaps of minus a pixel), then a
+  -- kern of minus that width, then the word: the kern takes back its own leaders, not the word space before them
+  -- ("shows that the \uline{expected optimism}", papers2/0482). A kern that closes a run of glue and kerns holding
+  -- leaders, whose advances it cancels, is no backspace over a gap.
+  local before, advance, leaders = n.prev, width, false
+  while before and (before.id == glue or before.id == kern) do
+    advance = advance + (before.id == glue and before.width or before.kern)
+    leaders = leaders or (before.id == glue and before.leader ~= nil)
+    before = before.prev
+  end
+  if leaders and advance == 0 then return false end
   local parameters = font.getfont(state.font)
   local space = parameters and parameters.parameters.space or 0
-  return space > 0 and -width >= space
+  return space > 0 and -width >= space and width
 end
 
 -- The rows of an overlay (\ooalign: \baselineskip 0pt and \lineskiplimit -\maxdimen, the circle
@@ -606,6 +713,9 @@ local function leading_width(list)
       local inner, found = leading_width(n.head)
       if found then return width + inner, true end
       width = width + (n.width or 0)
+    elseif n.id == disc and n.replace then
+      local inner, found = leading_width(n.replace)
+      if found then return width + inner, true end
     end
   end
   return width, false
@@ -615,26 +725,29 @@ end
 -- under the other) has another subtype and is a line of its own.
 local line_subtype = 1
 
--- The first glyph of a list that an owner has read, with its owner and slot.
+-- The first glyph of a list that an owner has read, with its owner and slot. A discretionary's replacement is read
+-- where it stands (collect reads it): a literal hyphen opening a row is a disc whose replacement is its "-", and skipping
+-- it put the row's start after the sign ("- 2.5" in a table cell, papers6/1507).
 local function first_read(list)
   for n in node.traverse(list) do
     if n.id == glyph or n.id == rule then
       local who, slot = node.has_attribute(n, owner_attr), node.has_attribute(n, slot_attr)
       if who and slot then return who, slot end
-    elseif (n.id == hlist or n.id == vlist) and n.head then
-      local who, slot = first_read(n.head)
+    elseif ((n.id == hlist or n.id == vlist) and n.head) or (n.id == disc and n.replace) then
+      local who, slot = first_read(n.id == disc and n.replace or n.head)
       if who then return who, slot end
     end
   end
   return nil
 end
 
--- Whether a row of the vertical list comes before the row.
-local function row_before(n)
-  local m = n.prev
-  while m do
+-- Whether a row of the vertical list comes before the row. The list is walked forward from its head: the
+-- first node's prev need not be nil (an alignment's rows keep a prev to TeX's own list head, whose stale prev
+-- points back at the row), so walking prev pointers circled for ever (arXiv 2007.08523, an align after an eqnarray).
+local function row_before(head, n)
+  for m in node.traverse(head) do
+    if m == n then return false end
     if m.id == hlist then return true end
-    m = m.prev
   end
   return false
 end
@@ -664,6 +777,9 @@ end
 -- relatex-external-math's math-mode underline), 3 on struck-out glyphs (soul's \st; relatex-external.sty).
 -- soul's \ul marks its words 1; soul draws its lines as leaders, read as word spaces (leader_word_space).
 local text_decorations = {[1] = 'underline', [3] = 'strike'}
+
+-- More than a point above the line: a raised glyph (a citation's superscript number, M.collect's state.raise).
+local script_raise = 65536
 
 local function decoration(n)
   local attribute = luatexbase.attributes['relatex.decoration']
@@ -738,9 +854,26 @@ local function space_before_captured_math(n, state)
   local key = owner_id .. ':' .. slot
   if not recorded_math_space[key] or state.space ~= '' then
     recorded_math_space[key] = true
-    emit('diagnostic', {code = 'math_space', owner = owner_id, slot = slot, space = state.space})
+    emit('slot_fact', {type = 'math_space', owner = owner_id, slot = slot, space = state.space})
   end
   state.space, state.space_glue = '', nil
+end
+
+-- The role mark (relatex-roles) of the front matter the glyph was typeset in: the flow item it makes carries it
+-- in the run only; the stream's flow records stay as they are.
+local function note_role(state, n)
+  local roles = _G.ltd and _G.ltd.roles
+  local name = roles and roles.of(n)
+  if name then
+    state.roles = state.roles or {}
+    state.roles[#state.items] = name
+  end
+  local entry, inst, call
+  if roles then entry, inst, call = roles.entry_of(n) end
+  if entry then
+    state.marks = state.marks or {}
+    state.marks[#state.items] = {entry, inst, call}
+  end
 end
 
 local function collect(head, state, overwrite, box)
@@ -758,8 +891,9 @@ local function collect(head, state, overwrite, box)
       end
       -- A picture inside \href (\orcidlink's logo) names its link: an ORCID logo becomes the link.
       if M.external_links then M.external_links.identify(n, item) end
-      state.space, state.gaps = '', 0
+      state.space, state.gaps, state.gap_width = '', 0, 0
       state.items[#state.items + 1] = item
+      note_role(state, n)
       node.set_attribute(n, owner_attr, owner)
       node.set_attribute(n, slot_attr, #state.items)
     elseif M.is_symbol_box(n) then
@@ -767,8 +901,9 @@ local function collect(head, state, overwrite, box)
         width = n.width, height = n.height, depth = n.depth, rules = count_rules(n.head)}
       if qed_ids[item.symbol] then M.qed_item(n, item) end
       if notes then notes.identify(n, item) end
-      state.space, state.gaps = '', 0
+      state.space, state.gaps, state.gap_width = '', 0, 0
       state.items[#state.items + 1] = item
+      note_role(state, n)
       node.set_attribute(n, owner_attr, owner)
       node.set_attribute(n, slot_attr, #state.items)
     elseif decoration_rule(n) then
@@ -780,7 +915,7 @@ local function collect(head, state, overwrite, box)
     elseif n.id == glyph or (n.id == rule and n.width ~= 0 and n.height + n.depth > 0) or (running_rule(n) and not frames_paragraph(head, state)) then
       local item = (graphics and graphics.identity(n)) or math.identity(n)
       local changed_math = item and item.fragment ~= node.has_attribute(n, fragment_attr)
-      if (not layout_discretionary(n) or carried_text(n, overwrite))
+      if (state.code_break or not layout_discretionary(n) or carried_text(n, overwrite))
           and (overwrite or changed_math or not node.has_attribute(n, owner_attr)) then
         paragraph_boundary(n, state)
         if item and item.type == 'image' then
@@ -832,6 +967,9 @@ local function collect(head, state, overwrite, box)
           end
         end
         if M.citations then M.citations.identify(n, item) end
+        -- A citation's glyph set more than a point above its line (the cite package's superscript \@citess,
+        -- natbib's \textsuperscript) prints as a superscript: its span is marked so (script).
+        if item.citation and item.type == 'text' and (state.raise or 0) > script_raise then item.script = 'super' end
         if M.external_links then M.external_links.identify(n, item) end
         if notes then notes.identify(n, item) end
         if M.rich_tables then
@@ -845,8 +983,18 @@ local function collect(head, state, overwrite, box)
         if item.type == 'text' and item.space == ' ' and n.id == glyph then
           item.space_style = foreign_space_style(state.space_glue, n.font)
         end
-        state.space, state.space_glue, state.gaps = '', nil, 0
+        state.space, state.space_glue, state.gaps, state.gap_width = '', nil, 0, 0
         state.items[#state.items + 1] = item
+        note_role(state, n)
+        if item.type == 'text' and item.note_mark then call_boxes[owner] = true end
+        -- A call glyph the call's own box owned (text, note_mark) keeps that identity once a formula
+        -- takes it over; the first owner is the box's, later takeovers (the paragraph) keep it.
+        local previous = node.has_attribute(n, owner_attr)
+        if item.type == 'math' and item.note_mark and previous and previous ~= owner and call_boxes[previous]
+            and not node.has_attribute(n, note_owner_attr) then
+          node.set_attribute(n, note_owner_attr, previous)
+          node.set_attribute(n, note_slot_attr, node.has_attribute(n, slot_attr))
+        end
         node.set_attribute(n, owner_attr, owner)
         node.set_attribute(n, slot_attr, #state.items)
       elseif math and math.identity(n) then
@@ -863,9 +1011,11 @@ local function collect(head, state, overwrite, box)
     -- is a hairline (an author mark's gap).
     elseif n.id == glue and (n.subtype == 13 or n.subtype == 0)
         and (n.width > hairline(state) or set_word_gap(n, state, box)) then
+      if n.subtype == 13 and M.text_styles and M.text_styles.space_glue then M.text_styles.space_glue(state.font, n) end
       state.space, state.gaps = ' ', (state.gaps or 0) + 1
+      state.gap_width = (state.gap_width or 0) + n.width
       state.space_glue = {width = n.width, font = state.font}
-    elseif leader_word_space(n, state) then
+    elseif registered_word_space(n, state) then
       state.space = ' '
       state.space_glue = {width = n.width, font = state.font}
     -- \newline and \\ end a line with \hfil\break: stretch but no width, so the words on both
@@ -878,24 +1028,33 @@ local function collect(head, state, overwrite, box)
       state.space = ' '
     elseif word_gap(n, state) then
       state.space, state.gaps = ' ', (state.gaps or 0) + 1
+      state.gap_width = (state.gap_width or 0) + n.kern
+    elseif record_user_kern(n, state) then
+      -- recorded only
     -- A backspace takes back one word gap: where two gaps stand before it (acmsmall's theorem head: the
     -- label's \enspace, then the \labelsep the item adds, which the head's \hskip-\labelsep cancels) the
-    -- other still separates the head from its body ("LEMMA 3.2. Let").
+    -- other still separates the head from its body ("LEMMA 3.2. Let"). Where the gaps' widths outrun the
+    -- backspaces, a gap still prints: amsthm's \thm@headsep before an item label that opens the theorem (the
+    -- \labelwidth glue it adds, less \labelwidth and \labelsep: papers5:1185 "Assumption II.1. (A1)").
     elseif word_backspace(n, state) then
       state.gaps = (state.gaps or 1) - 1
-      if state.gaps <= 0 then state.space = '' end
+      state.gap_width = (state.gap_width or 0) + word_backspace(n, state)
+      if state.gaps <= 0 and state.gap_width <= hairline(state) then state.space = '' end
     elseif n.id == hlist or n.id == vlist then
       -- A raised accent is the one glyph of a box set between its accent kerns.
       state.accent_box = n.id == hlist and n.head ~= nil and n.head.next == nil and n.head.id == glyph and accent_set(n)
       local vertical_line = state.in_vlist and n.id == hlist
-      local outer, positioned = state.in_vlist, state.positioned
+      local outer, positioned, raise = state.in_vlist, state.positioned, state.raise
+      -- A box in a horizontal list is raised by its negative shift (\raise, a formula's script box); in a
+      -- vertical list the shift moves it sideways.
+      if not outer and n.shift and n.shift ~= 0 then state.raise = (raise or 0) - n.shift end
       state.in_vlist = n.id == vlist
       state.positioned = positioned or (graphics and graphics.limits and graphics.limits.positioned(n))
       collect(n.head, state, overwrite, n)
-      state.in_vlist, state.positioned = outer, positioned
+      state.in_vlist, state.positioned, state.raise = outer, positioned, raise
       -- A row of a box after another row starts a line: the item that opens it is recorded with the width the
       -- row sets before its text (the tab indent), so the reading ends the line before it.
-      if vertical_line and n.subtype ~= line_subtype and row_before(n) then
+      if vertical_line and n.subtype ~= line_subtype and row_before(head, n) then
         local who, slot = first_read(n.head)
         if who then emit('flow_row', {owner = who, slot = slot, indent = (leading_width(n.head))}) end
       end
@@ -907,16 +1066,30 @@ local function collect(head, state, overwrite, box)
       -- does a row the next row overlays (\ooalign).
       if vertical_line and following_line(head, n) and not overlaid_row(n) then
         local last = state.items[#state.items]
-        if last and not (last.text and last.text:sub(-1) == '-') and not hyphenated_line(n) then state.space = ' ' end
+        if last and not (last.text and last.text:sub(-1) == '-') and not hyphenated_line(n) then
+          state.space = ' '
+          state.breaks = state.breaks or {}
+          state.breaks[#state.items] = true
+        end
       end
     elseif n.id == disc then
       -- A hyphen in a formula's text (\text{$2\ell$-cycle}) is a discretionary beside the formula's glyphs; its
       -- glyph has no fragment (relatex-math marks no discretionary) and keeps the owner the formula's capture
       -- gave it: read again (a tcolorbox repacks its lines) it made a paragraph "-" between the rows of an
       -- align* (papers2/0236).
-      collect(n.replace, state, overwrite and not math_text(n), box)
-      literal_hyphen(n)
-      broken_slots(n)
+      -- The second disc of a ligature's pair (LuaTeX's init/select, "suf-fi" over an f + fi ligature): its replacement
+      -- is no text of its own (papers6/1404 read "suffiff-cent"); unbroken, the first disc's replacement ships the
+      -- whole ligature; broken at the first, the first's post-break list becomes the second's replacement.
+      if second_disc and n.subtype == second_disc then
+        local first = n.prev
+        if first and first.id == disc and first.subtype == first_disc then broken_slots(n, first) end
+      elseif state.role == 'code' and not n.replace and M.code_break then
+        M.code_break(n, state, function(list) collect(list, state, overwrite and not math_text(n), box) end)
+      else
+        collect(n.replace, state, overwrite and not math_text(n), box)
+        literal_hyphen(n)
+        broken_slots(n)
+      end
     end
   end
 end
@@ -929,11 +1102,25 @@ function M.capture(head, group, entity, role)
   owner = owner + 1
   owner_contexts[owner] = {group = group or 'box', entity = entity}
   if M.text_styles then M.text_styles.new_owner() end
-  local state = {items = {}, space = '', entity = entity, group = group or 'box'}
+  local state = {items = {}, starts = {}, space = '', entity = entity, group = group or 'box', role = role}
   collect(head, state, group == 'paragraph' or group == 'math')
   owner_contexts[owner].items = state.items
+  owner_contexts[owner].starts = state.starts
+  -- \@item ends the paragraph before it itself (a paragraph captured with no label box yet is that one); the paragraph
+  -- that takes the label box is the first captured after a box, and it is not the label.
+  local labelled = item_open and group ~= 'paragraph' and not in_paragraph()
+  if item_open then
+    if group ~= 'paragraph' then item_boxes = item_boxes + 1 elseif item_boxes > 0 then item_open, item_boxes = false, 0 end
+  end
   if #state.items > 0 then
-    emit('flow_candidate', {owner = owner, group = group or 'box', entity = entity, role = role, items = state.items})
+    -- The print-tree box entity in force as the owner is captured (relatex-tree): the reading takes note membership
+    -- from it (go/internal/notes/membership.go).
+    local tree = _G.ltd and _G.ltd.tree
+    local box_entity = tree and tree.current_box() or 0
+    emit('flow_candidate', {owner = owner, group = group or 'box', entity = entity, role = role, items = state.items,
+      item_label = labelled or nil, box_entity = box_entity > 0 and box_entity or nil})
+    if state.roles then _G.ltd.roles.note_items(owner, state.roles, #state.items) end
+    if state.roles or state.marks then _G.ltd.roles.note_entries(owner, state.roles, state.marks, state.breaks, #state.items, role) end
   end
 end
 
@@ -959,7 +1146,7 @@ local function mark_underline_rules(head)
 end
 
 luatexbase.add_to_callback('post_mlist_to_hlist_filter', function(head)
-  if not emit then return head end
+  if not emit or require('relatex-probe').active then return head end
   local entity, role = math.context()
   mark_underline_rules(head)
   M.capture(head, 'math', entity, role)
@@ -1082,7 +1269,7 @@ function M.audit_text_color(n, page)
   local id, slot = node.has_attribute(n, owner_attr), node.has_attribute(n, slot_attr)
   if not id or not slot then return end
   local color = fill_color(colors[#colors])
-  if color then emit('diagnostic', {code = 'text_paint', page = page, owner = id, slot = slot, color = color}) end
+  if color then emit('slot_fact', {type = 'text_paint', page = page, owner = id, slot = slot, color = color}) end
 end
 
 -- Document language (decision 080, plan A1). Every babel or polyglossia language switch sets this
@@ -1111,7 +1298,7 @@ function M.language_main(name, source, options, metadata)
     M.language_sync(name)
     main_language = language_ids[name]
   end
-  emit('diagnostic', {code = 'document_language', source = source,
+  emit('language', {type = 'document', source = source,
     language = source ~= 'none' and name or nil, class_options = options,
     metadata_language = metadata ~= '' and metadata or nil})
 end
@@ -1122,7 +1309,7 @@ function M.audit_text_language(n, page)
   if not language or language == main_language then return end
   local id, slot = node.has_attribute(n, owner_attr), node.has_attribute(n, slot_attr)
   if not id or not slot then return end
-  emit('diagnostic', {code = 'text_language', page = page, owner = id, slot = slot, language = language_names[language]})
+  emit('slot_fact', {type = 'text_language', page = page, owner = id, slot = slot, language = language_names[language]})
 end
 
 -- A collected rule records its running size (its box's), its fill color and its overlay
@@ -1139,7 +1326,7 @@ function M.audit_running_rule(n, parent, page)
     if running_rule(n) or color or left or x ~= 1 or y ~= 1 then
       local function size(value, box, factor) return round((value == running and box or value) * factor) end
       local function scaled(value) return value and round(value * x) end
-      emit('diagnostic', {code = 'rule_paint', page = page, owner = id, slot = slot, color = color,
+      emit('slot_fact', {type = 'rule_paint', page = page, owner = id, slot = slot, color = color,
         margin_left = scaled(left), margin_right = scaled(right), width = size(n.width, parent.width, x),
         height = size(n.height, parent.height, y), depth = size(n.depth, parent.depth, y)})
     end
@@ -1158,11 +1345,15 @@ function M.audit_running_rule(n, parent, page)
     table = luatexbase.attributes['relatex.table'] and node.has_attribute(n, luatexbase.attributes['relatex.table'])})
 end
 
-function M.retained(n, runs)
+function M.retained(n, runs, page)
   local visible_rule = n.id == rule and n.width ~= 0 and n.height + n.depth > 0 or running_rule(n)
   if n.id ~= glyph and not visible_rule and not M.is_symbol_box(n) and not M.graphic_of(n) then return false end
   local id = node.has_attribute(n, owner_attr)
   if not id then return false end
+  if n.id == glyph and page then
+    local ok_disc, text_disc = pcall(require, 'relatex-text-discretionary')
+    if ok_disc then text_disc.shipped(n, page, emit) end
+  end
   local slot = node.has_attribute(n, slot_attr)
   -- The second half of a split ligature: its slot is read with the first half.
   if node.has_attribute(n, echo_attr) then return true end
@@ -1170,9 +1361,25 @@ function M.retained(n, runs)
   if last and last.owner == id and last.last + 1 == slot then
     last.last = slot
   else
+    M.flush_notes(runs)
     runs[#runs + 1] = {owner = id, first = slot, last = slot}
   end
+  local note = node.has_attribute(n, note_owner_attr)
+  if note then
+    runs.notes = runs.notes or {}
+    runs.notes[#runs.notes + 1] = {owner = note, first = node.has_attribute(n, note_slot_attr),
+      last = node.has_attribute(n, note_slot_attr)}
+  end
   return true
+end
+
+-- The calls of footnotes the formula just read holds: their boxes are read as occurrences right after
+-- the formula's run (never inside it), before the next run or at the end of the page.
+function M.flush_notes(runs)
+  local notes = runs.notes
+  if not notes then return end
+  runs.notes = nil
+  for _, run in ipairs(notes) do runs[#runs + 1] = run end
 end
 
 -- True on the post-break half of a split ligature: it repeats its first half's slot, so a consumer that

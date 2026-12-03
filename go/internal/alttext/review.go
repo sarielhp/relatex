@@ -36,14 +36,16 @@ func States(figures []*figdesc.Figure, sidecar *figdesc.Sidecar) []Status {
 			state.Label, state.Class = "decorative", "done"
 		case entry == nil || figdesc.Normalize(entry.Alt) == "":
 			state.Label, state.Class = "no description", "missing"
-		case entry.SHA256 != "" && entry.SHA256 != identity && entry.Provenance == figdesc.Model:
+		case entry.SHA256 != "" && !entry.Matches(identity) && entry.Provenance == figdesc.Model:
 			state.Label, state.Class = "draft of an earlier version of the figure (not used; draft again)", "stale"
-		case entry.SHA256 != "" && entry.SHA256 != identity:
+		case entry.SHA256 != "" && !entry.Matches(identity):
 			state.Label, state.Class = "written for an earlier version of the figure: check it", "stale"
 		case entry.Provenance == figdesc.Model:
 			state.Label, state.Class = "draft, not reviewed", "draft"
 		case entry.Provenance == figdesc.Reviewed:
 			state.Label, state.Class = "reviewed", "done"
+		case entry.Provenance == figdesc.Sampled:
+			state.Label, state.Class = "reviewed by AI, sampled by the author", "done"
 		default:
 			state.Label, state.Class = "your text", "done"
 		}

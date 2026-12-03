@@ -1,8 +1,8 @@
 package html
 
 import (
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablelayout"
+	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
 // layoutTableRole is the role attribute of a table_grid: a grid the accessibility report presumes
@@ -11,8 +11,8 @@ import (
 // grid whose header cells are known (an inferred or marked header row) is never presumed a layout.
 // The page, the report and the browser checks read tablelayout's predicate and header source, so
 // they cannot drift.
-func layoutTableRole(grid, nodes rec.Map) string {
-	if !tablelayout.Presentational(grid, nodes) {
+func layoutTableRole(root string, grid *paperdoc.Grid, nodes map[string]any) string {
+	if grid == nil || !tablemodel.PresentationalRecord(root, grid.Map(), nodes) {
 		return ""
 	}
 	return ` role="presentation"`

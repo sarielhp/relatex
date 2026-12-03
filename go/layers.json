@@ -11,24 +11,24 @@
   "output_groups": [["html", "split"], ["alttext", "figscan"]],
   "layers": {
     "utilities": [
-      "affine", "authordir", "bibclean", "bibstyle", "canonjson", "command", "confusables", "fspath", "gaplocate", "geometry", "inkdiff", "legacyinput", "lockfile", "ojson", "omap", "rec", "rubynum", "rubyuri", "schema", "stream", "texaccents", "typstvendor", "resourcestager", "tryarxiv",
-      "wcag", "xmltree", "zgzip"
+      "affine", "authordir", "bibclean", "bibstyle", "canonjson", "command", "confusables", "fold", "fspath", "gaplocate", "geometry", "inkdiff", "legacyinput", "lockfile", "ojson", "omap", "records", "rubynum", "rubyuri", "schema", "stagefail", "stream", "texaccents", "typstvendor", "resourcestager", "tryarxiv",
+      "reportclone", "wcag", "xmltree", "zgzip"
     ],
     "model": [
-      "authortex", "authorhints", "bookindex", "bundle", "contrast", "diagnostics", "extlinks", "figdesc", "figures",
-      "fontmodel", "frontmatter", "glyphowner", "inline", "langtag", "language", "links", "mathintent", "mathml", "mathsource",
-      "mathtokens", "mediamodel", "nativetrace", "paintmodel", "paperdoc", "sourcealt", "sourcemap", "sourcetext",
-      "stylemodel", "svgoutline", "tablehints", "tablelayout", "tablelayout/tablefixture", "tablemodel"
+      "area/floats", "area/formulas", "area/headings", "area/lists", "areas", "authortex", "authorhints", "bookindex", "bundle", "contrast", "diagnostics", "extlinks", "figdesc", "figures", "judgefile",
+      "fontmodel", "frontmatter", "frontpage", "glyphowner", "inline", "langtag", "language", "links", "mathintent", "mathml", "mathsource",
+      "mathtokens", "mediamodel", "nativetrace", "paintmodel", "paperdoc", "printtree", "roles", "sourcealt", "sourcemap", "sourcetext",
+      "stylemodel", "svgoutline", "tablemodel", "tablemodel/tablefixture"
     ],
     "core": [
-      "artifacts", "assets", "authormath", "engine", "evidence", "fontbinding", "formulatex", "input", "inspect",
+      "artifacts", "assets", "authormath", "engine", "evidence", "fontbinding", "formulatex", "input",
       "layout", "media", "notes", "papersource", "pdfpaint", "reading", "sourcefonts",
-      "structure", "synchronize", "tables", "texsandbox", "textstyle"
+      "structure", "synchronize", "area/tables", "texsandbox", "textstyle"
     ],
     "outputs": [
-      "a11ylint", "accessibility", "alttext", "browser", "epub", "figscan", "glyphnames", "html", "htmlkit", "mathexport", "pagetree", "pdffonts",
+      "a11ylint", "accessibility", "alttext", "browser", "epub", "figscan", "glyphnames", "html", "htmlkit", "mathexport", "pagetree", "pdffonts", "reviewpage",
       "pdftag", "pdfua", "semantic", "split", "syncdemo", "synctexout", "typstsource"
     ],
-    "orchestration": ["a11yreport", "cli", "cmd/relatex", "cmd/stageresources", "cmd/try_arxiv", "exportwriter", "pipeline", "resources"]
+    "orchestration": ["a11yreport", "cli", "cmd/printtree-dump", "cmd/relatex", "cmd/stageresources", "cmd/try_arxiv", "exportwriter", "pipeline", "resources"]
   }
 }

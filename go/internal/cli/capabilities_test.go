@@ -14,13 +14,10 @@ import (
 )
 
 func TestCapabilitiesOmitRemovedVerifyStage(t *testing.T) {
-	if Root == "" {
-		Root, _ = filepath.Abs("../../..")
-	}
 	if slices.Contains(layerOrder, "verify") {
 		t.Fatalf("layerOrder still contains verify: %v", layerOrder)
 	}
-	report := capabilityReport(true)
+	report := capabilityReport(repositoryRoot(t), true)
 	layers, _ := report.Get("layers").(ojson.Object)
 	if layers.Has("verify") {
 		t.Fatal("capabilityLayers still reports verify")
@@ -37,9 +34,7 @@ func TestCapabilitiesOmitRemovedVerifyStage(t *testing.T) {
 }
 
 func TestCapabilityReadersIncludeCurrentBundleAndSourceMapSchemas(t *testing.T) {
-	if Root == "" {
-		Root, _ = filepath.Abs("../../..")
-	}
+	root := repositoryRoot(t)
 	readers := capabilityReaders()
 	bundles, _ := readers.Get("bundle").([]any)
 	if !slices.Contains(bundles, any(bundle.Version)) {
@@ -49,8 +44,8 @@ func TestCapabilityReadersIncludeCurrentBundleAndSourceMapSchemas(t *testing.T) 
 	if !slices.Contains(maps, any(sourcemap.Schema)) {
 		t.Fatalf("readers.source_map = %v, missing %q", maps, sourcemap.Schema)
 	}
-	checkSchemaEnum(t, filepath.Join(Root, "schemas/bundle.schema.json"), bundle.Version)
-	checkSchemaEnum(t, filepath.Join(Root, "schemas/source-map.schema.json"), sourcemap.Schema)
+	checkSchemaEnum(t, filepath.Join(root, "schemas/bundle.schema.json"), bundle.Version)
+	checkSchemaEnum(t, filepath.Join(root, "schemas/source-map.schema.json"), sourcemap.Schema)
 }
 
 func checkSchemaEnum(t *testing.T, path, want string) {

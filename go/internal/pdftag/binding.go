@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/sarielhp/relatex/internal/fold"
+
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -116,7 +118,7 @@ func mathChars(mathml string) []rune {
 }
 
 // isHyphen is a glyph the reading drops at a line break.
-func isHyphen(r rune) bool { return r == '-' || r == '‐' || r == '­' }
+func isHyphen(r rune) bool { return fold.IsLineBreakHyphen(r) }
 
 // matchAt matches word at pos, skipping hyphens inside it; it returns the end.
 func (s *glyphStream) matchAt(word []rune, pos int) (int, bool) {
@@ -200,7 +202,7 @@ func (a *aligner) text(p piece) {
 		a.cursor = a.high
 		a.locate(words, 0)
 	}
-	for index := 0; index < len(words); index++ {
+	for index := range words {
 		runes := normalized(words[index])
 		if len(runes) == 0 {
 			continue

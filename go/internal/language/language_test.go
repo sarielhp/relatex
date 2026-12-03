@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/langtag"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func TestTagMapsBabelAndPolyglossiaNames(t *testing.T) {
@@ -24,10 +24,11 @@ func TestTagMapsBabelAndPolyglossiaNames(t *testing.T) {
 }
 
 func TestReadDeclaredLanguage(t *testing.T) {
-	evidence := Read([]rec.Map{{"code": "document_language", "source": "babel", "language": "ngerman", "class_options": ""},
-		{"code": "text_language", "language": "english"}, {"code": "text_language", "language": "klingon"},
-		{"code": "text_language", "language": "klingon"}})
-	if !rec.Equal(evidence.Main, rec.Map{"tag": "de", "source": "babel", "name": "ngerman"}) || evidence.Undeclared {
+	evidence := Read([]map[string]any{{"kind": "language", "type": "document", "source": "babel", "language": "ngerman", "class_options": ""},
+		{"kind": "slot_fact", "type": "text_language", "language": "english"},
+		{"kind": "slot_fact", "type": "text_language", "language": "klingon"},
+		{"kind": "slot_fact", "type": "text_language", "language": "klingon"}})
+	if !canonjson.Equal(evidence.Main, map[string]any{"tag": "de", "source": "babel", "name": "ngerman"}) || evidence.Undeclared {
 		t.Errorf("main = %v, undeclared %v", evidence.Main, evidence.Undeclared)
 	}
 	if !slices.Equal(evidence.Unknown, []string{"klingon"}) {
@@ -37,28 +38,28 @@ func TestReadDeclaredLanguage(t *testing.T) {
 
 // babel with nil declares no language: undeclared, with the class option or metadata still read.
 func TestBabelNilDeclaresNothing(t *testing.T) {
-	none := Read([]rec.Map{{"code": "document_language", "source": "babel", "language": "nil", "class_options": "11pt"}})
+	none := Read([]map[string]any{{"kind": "language", "type": "document", "source": "babel", "language": "nil", "class_options": "11pt"}})
 	if !none.Undeclared || len(none.Unknown) != 0 || none.Main["source"] != SourceDefault {
 		t.Errorf("babel nil: %+v", none)
 	}
-	option := Read([]rec.Map{{"code": "document_language", "source": "babel", "language": "nil", "class_options": "11pt,french"}})
+	option := Read([]map[string]any{{"kind": "language", "type": "document", "source": "babel", "language": "nil", "class_options": "11pt,french"}})
 	if option.Undeclared || option.Main["tag"] != "fr" || option.Main["source"] != SourceClassOption {
 		t.Errorf("babel nil with a class option: %+v", option)
 	}
 }
 
 func TestReadUndeclaredAndClassOptionLanguage(t *testing.T) {
-	for _, rows := range [][]rec.Map{nil, {{"code": "document_language", "source": "none", "class_options": "11pt,a4paper"}}} {
+	for _, rows := range [][]map[string]any{nil, {{"kind": "language", "type": "document", "source": "none", "class_options": "11pt,a4paper"}}} {
 		evidence := Read(rows)
-		if !evidence.Undeclared || !rec.Equal(evidence.Main, rec.Map{"tag": "en", "source": "default"}) {
+		if !evidence.Undeclared || !canonjson.Equal(evidence.Main, map[string]any{"tag": "en", "source": "default"}) {
 			t.Errorf("rows %v: main = %v, undeclared %v", rows, evidence.Main, evidence.Undeclared)
 		}
 	}
-	evidence := Read([]rec.Map{{"code": "document_language", "source": "none", "class_options": "11pt, french,a4paper"}})
-	if evidence.Undeclared || !rec.Equal(evidence.Main, rec.Map{"tag": "fr", "source": "class_option", "name": "french"}) {
+	evidence := Read([]map[string]any{{"kind": "language", "type": "document", "source": "none", "class_options": "11pt, french,a4paper"}})
+	if evidence.Undeclared || !canonjson.Equal(evidence.Main, map[string]any{"tag": "fr", "source": "class_option", "name": "french"}) {
 		t.Errorf("class option: main = %v", evidence.Main)
 	}
-	unknown := Read([]rec.Map{{"code": "document_language", "source": "polyglossia", "language": "klingon"}})
+	unknown := Read([]map[string]any{{"kind": "language", "type": "document", "source": "polyglossia", "language": "klingon"}})
 	if unknown.Undeclared || unknown.Main["tag"] != Undetermined || !slices.Equal(unknown.Unknown, []string{"klingon"}) {
 		t.Errorf("unknown main language: %+v", unknown)
 	}
@@ -67,19 +68,19 @@ func TestReadUndeclaredAndClassOptionLanguage(t *testing.T) {
 // TestReadDocumentMetadataLanguage: \DocumentMetadata{lang=…} (decision 096) declares the language
 // when no language package does; a class option yields to it, babel does not.
 func TestReadDocumentMetadataLanguage(t *testing.T) {
-	metadata := Read([]rec.Map{{"code": "document_language", "source": "none", "class_options": "french", "metadata_language": "de-AT"}})
-	if metadata.Undeclared || !rec.Equal(metadata.Main, rec.Map{"tag": "de-AT", "source": "metadata", "name": "de-AT"}) {
+	metadata := Read([]map[string]any{{"kind": "language", "type": "document", "source": "none", "class_options": "french", "metadata_language": "de-AT"}})
+	if metadata.Undeclared || !canonjson.Equal(metadata.Main, map[string]any{"tag": "de-AT", "source": "metadata", "name": "de-AT"}) {
 		t.Errorf("metadata: main = %v", metadata.Main)
 	}
-	plain := Read([]rec.Map{{"code": "document_language", "source": "none", "metadata_language": "pl"}})
+	plain := Read([]map[string]any{{"kind": "language", "type": "document", "source": "none", "metadata_language": "pl"}})
 	if plain.Main["tag"] != "pl" || plain.Main["source"] != SourceMetadata {
 		t.Errorf("a bare tag: main = %v", plain.Main)
 	}
-	babel := Read([]rec.Map{{"code": "document_language", "source": "babel", "language": "polish", "metadata_language": "en"}})
+	babel := Read([]map[string]any{{"kind": "language", "type": "document", "source": "babel", "language": "polish", "metadata_language": "en"}})
 	if babel.Main["tag"] != "pl" || babel.Main["source"] != SourceBabel {
 		t.Errorf("babel: main = %v", babel.Main)
 	}
-	unknown := Read([]rec.Map{{"code": "document_language", "source": "none", "metadata_language": "not a tag"}})
+	unknown := Read([]map[string]any{{"kind": "language", "type": "document", "source": "none", "metadata_language": "not a tag"}})
 	if !unknown.Undeclared || !slices.Equal(unknown.Unknown, []string{"not a tag"}) {
 		t.Errorf("unknown: %+v", unknown)
 	}

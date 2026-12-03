@@ -26,6 +26,8 @@ type Input struct {
 type Options struct {
 	Keys []string
 	All  bool
+	// Document holds plain text macros from the build's local recorder inputs.
+	Document DocumentMacros
 	// Math, when set, writes every inline formula of a printed field (decision 172, the plan's decision A).
 	Math MathRoute
 }
@@ -76,6 +78,7 @@ func CleanFiles(paths []string, opts Options) (string, Report, error) {
 // CleanInputs parses and cleans one or more in-memory .bib inputs for the selected entries.
 func CleanInputs(inputs []Input, opts Options) (string, Report, error) {
 	env := newMacroEnv()
+	env.document = opts.Document
 	entries, byLowerKey, err := collectInputs(inputs, env)
 	if err != nil {
 		return "", Report{}, err
@@ -129,24 +132,28 @@ func collectInputs(inputs []Input, env *macroEnv) ([]Entry, map[string]int, erro
 	return entries, byLowerKey, nil
 }
 
+// allEntries marks every entry included and returns them in order.
+func allEntries(included []bool) []int {
+	queue := make([]int, 0, len(included))
+	for i := range included {
+		included[i] = true
+		queue = append(queue, i)
+	}
+	return queue
+}
+
 func selectEntries(entries []Entry, byLowerKey map[string]int, env *macroEnv, opts Options) ([]Entry, []string, []string) {
 	included := make([]bool, len(entries))
 	var queue []int
 	var missingKeys []string
 	if opts.All {
-		for i := range entries {
-			included[i] = true
-			queue = append(queue, i)
-		}
+		queue = allEntries(included)
 	} else {
 		seenReq := map[string]bool{}
 		for _, key := range opts.Keys {
 			trimmed := strings.TrimSpace(key)
-			if trimmed == "" {
-				continue
-			}
 			lower := strings.ToLower(trimmed)
-			if seenReq[lower] {
+			if trimmed == "" || seenReq[lower] {
 				continue
 			}
 			seenReq[lower] = true
@@ -208,7 +215,7 @@ func entryParentRefs(entry Entry, env *macroEnv) []string {
 			}
 			continue
 		}
-		for _, part := range strings.Split(expanded, ",") {
+		for part := range strings.SplitSeq(expanded, ",") {
 			if k := strings.TrimSpace(part); k != "" {
 				refs = append(refs, k)
 			}

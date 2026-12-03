@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func TestCaptionTagsKeepOneEdgeFigcaption(t *testing.T) {
-	nodes := rec.Map{"a": rec.Map{"type": "paragraph"}, "b": rec.Map{"type": "paragraph"},
-		"first": rec.Map{"type": "float_caption"}, "middle": rec.Map{"type": "float_caption"}, "last": rec.Map{"type": "float_caption"}}
+	nodes := map[string]any{"a": map[string]any{"type": "paragraph"}, "b": map[string]any{"type": "paragraph"},
+		"first": map[string]any{"type": "float_caption"}, "middle": map[string]any{"type": "float_caption"}, "last": map[string]any{"type": "float_caption"}}
 	cases := []struct {
 		children []any
 		want     map[string]string
@@ -22,7 +21,7 @@ func TestCaptionTagsKeepOneEdgeFigcaption(t *testing.T) {
 		{[]any{"a", "middle", "last"}, map[string]string{"middle": "div", "last": "figcaption"}},
 	}
 	for _, c := range cases {
-		got := htmlkit.CaptionTags(rec.Map{"children": c.children}, nodes)
+		got := htmlkit.CaptionTags(map[string]any{"children": c.children}, nodes)
 		if len(got) != len(c.want) {
 			t.Errorf("%v: %v", c.children, got)
 		}
@@ -35,13 +34,13 @@ func TestCaptionTagsKeepOneEdgeFigcaption(t *testing.T) {
 }
 
 func TestInlineCaptionIsADivisionReadOnceWhereItStands(t *testing.T) {
-	p := &Paper{nodes: rec.Map{
-		"f":  rec.Map{"id": "f", "type": "figure_float", "children": []any{"p1", "c", "p2"}},
-		"c":  rec.Map{"id": "c", "type": "float_caption", "children": []any{}},
-		"p1": rec.Map{"id": "p1", "type": "figure_float", "children": []any{}},
-		"p2": rec.Map{"id": "p2", "type": "figure_float", "children": []any{}},
-	}}
-	html := p.floatNode(rec.FetchMap(p.nodes, "f"))
+	p := testPaper(nil, map[string]any{
+		"f":  map[string]any{"id": "f", "type": "figure_float", "children": []any{"p1", "c", "p2"}},
+		"c":  map[string]any{"id": "c", "type": "float_caption", "children": []any{}},
+		"p1": map[string]any{"id": "p1", "type": "figure_float", "children": []any{}},
+		"p2": map[string]any{"id": "p2", "type": "figure_float", "children": []any{}},
+	})
+	html := p.floatNode(p.doc.Nodes["f"])
 	for _, want := range []string{`<figure id="f" data-structure="figure_float" class="figure_float" style="margin:0">`,
 		`<div id="c" data-structure="float_caption" class="figcaption"></div>`} {
 		if !strings.Contains(html, want) {

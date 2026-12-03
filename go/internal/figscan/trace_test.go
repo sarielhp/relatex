@@ -2,6 +2,7 @@ package figscan
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,7 +12,8 @@ import (
 
 // traceCases are real figures without Ipe source (decision 123, step 4): books/0003's cairo,
 // Asymptote, Ghostscript and dvips figures and a pdfTeX bitmap wrapper, and paper figures
-// from matplotlib, gnuplot, Inkscape, Mathematica and a relatex-cut TeX drawing.
+// from matplotlib, gnuplot, Inkscape, Mathematica and a relatex-cut TeX drawing; papers5/1403 Fig15
+// is a matplotlib scatter whose circle markers each sit in their own clip and transparency group.
 var traceCases = []struct {
 	file, source string
 }{
@@ -19,6 +21,7 @@ var traceCases = []struct {
 	{"dvips-draw_ball", SourceTrace}, {"bitmap-fd_single", SourceBitmap}, {"cairo-normalization", SourceTrace},
 	{"matplotlib-surv_slice", SourceTrace}, {"gnuplot-Fig3", SourceTrace}, {"inkscape-frey12", SourceTrace},
 	{"mathematica-fg_nonAbelian", SourceTrace}, {"tex-fig-1", SourceTrace},
+	{"matplotlib-scatter-Fig15", SourceTrace},
 }
 
 // TestTraceGolden compares the trace fallback's text and JSON forms with the checked outputs
@@ -108,5 +111,45 @@ func stubMutool(t *testing.T, bin, seen string) {
 	body := "#!/bin/sh\nif [ \"$1\" = \"show\" ]; then\n  printf '%s\\n' \"$2\" > \"" + seen + "\"\n  echo 1\n  exit 0\nfi\necho '<document><page/></document>'\n"
 	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestTraceScatterMarks: a traced filled circle is a closed shape, so its fill is kept and alike
+// markers collapse into one run that counts every marker drawn, coincident ones too. mutool trace
+// of papers5/1403 Fig15 paints 386 blue sample markers (339 distinct places at 0.1 units) and 6
+// red centre dots; before the fix every circle lost its fill and stayed a separate path.
+func TestTraceScatterMarks(t *testing.T) {
+	figure := scanCase(t, "matplotlib-scatter-Fig15", 1)
+	want := map[string][2]int{"#1f77b4": {386, 339}, "#ff0000": {6, 0}}
+	for _, n := range flatten(figure.Nodes) {
+		if n.Count == 0 || want[n.Fill] == [2]int{} {
+			continue
+		}
+		if got := [2]int{n.Count, n.Positions}; got != want[n.Fill] {
+			t.Fatalf("%s run: count, positions %v, want %v", n.Fill, got, want[n.Fill])
+		}
+		if n.Fill == "#1f77b4" {
+			checkSamplePanels(t, n.Fits)
+		}
+		delete(want, n.Fill)
+	}
+	if len(want) > 0 {
+		t.Fatalf("no collapsed run for %v", want)
+	}
+}
+
+// checkSamplePanels: the sample markers of Fig15's two right-hand panels lie around the dashed
+// circle of each (radius about 10 units, centred on the red dot); every marker is in one fit.
+func checkSamplePanels(t *testing.T, fits []Fit) {
+	t.Helper()
+	markers := 0
+	for _, fit := range fits {
+		markers += fit.Markers
+		if fit.Panel == nil || fit.Curve != "circle" || math.Abs(fit.Radius-10) > 0.5 || fit.In+fit.Off != fit.Markers {
+			t.Fatalf("sample panel fit %+v", fit)
+		}
+	}
+	if len(fits) != 2 || markers != 386 {
+		t.Fatalf("%d fits over %d markers, want 2 over 386", len(fits), markers)
 	}
 }

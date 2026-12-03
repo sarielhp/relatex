@@ -6,7 +6,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/browser"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // browserCheck is one setting of the "browser" section: null, or a value its test accepts.
@@ -41,15 +40,15 @@ var browserChecks = []browserCheck{
 func validateBrowser(value any, path string) {
 	section, ok := value.(ojson.Object)
 	if !ok {
-		rec.Fail("%s: \"browser\" must be an object", path)
+		failRuntime("%s: \"browser\" must be an object", path)
 	}
 	for _, pair := range section {
 		index := slices.IndexFunc(browserChecks, func(check browserCheck) bool { return check.name == pair.Key() })
 		if index < 0 {
-			rec.Fail("%s: unknown setting \"browser.%s\"", path, pair.Key())
+			failRuntime("%s: unknown setting \"browser.%s\"", path, pair.Key())
 		}
 		if check := browserChecks[index]; pair.Value() != nil && !check.test(pair.Value()) {
-			rec.Fail("%s: \"browser.%s\" must be %s", path, check.name, check.expected)
+			failRuntime("%s: \"browser.%s\" must be %s", path, check.name, check.expected)
 		}
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
@@ -99,7 +98,7 @@ func parseMath(mathml string) *xmltree.Node {
 func (m *mathWriter) convert(mathml string) string {
 	root := parseMath(mathml)
 	if root == nil || root.Name != "math" {
-		rec.Fail("Unsupported MathML root")
+		fail("Unsupported MathML root")
 	}
 	m.display = root.Attrs["display"] == "block"
 	return m.sequence(root.Elements())
@@ -255,14 +254,14 @@ func (m *mathWriter) node(element *xmltree.Node) string {
 	case "mtable":
 		return "mat(delim: #none, " + m.tableRows(element, ", ", "; ") + ")"
 	}
-	rec.Fail("Unsupported MathML element %s", element.Name)
+	fail("Unsupported MathML element %s", element.Name)
 	return ""
 }
 
 func (m *mathWriter) child(element *xmltree.Node, index int) string {
 	children := element.Elements()
 	if index >= len(children) {
-		rec.Fail("Incomplete MathML %s", element.Name)
+		fail("Incomplete MathML %s", element.Name)
 	}
 	return m.node(children[index])
 }
@@ -280,7 +279,7 @@ func (m *mathWriter) style(element *xmltree.Node) string {
 }
 
 func (m *mathWriter) identifier(element *xmltree.Node) string {
-	text := rec.Strip(element.Content())
+	text := strip(element.Content())
 	if text == "" {
 		return ""
 	}
@@ -298,7 +297,7 @@ func (m *mathWriter) identifier(element *xmltree.Node) string {
 }
 
 func (m *mathWriter) number(element *xmltree.Node) string {
-	text := rec.Strip(element.Content())
+	text := strip(element.Content())
 	if numberText.MatchString(text) {
 		return text
 	}
@@ -363,6 +362,9 @@ func symbol(char string, upright bool) string {
 	if !named && !asciiAlnum.MatchString(base) {
 		name = mathEscape(name)
 	}
+	if radicalSigns[base] {
+		name = quote(base)
+	}
 	if upright && kind == "" && asciiLetter.MatchString(base) {
 		name = "upright(" + name + ")"
 	}
@@ -416,7 +418,7 @@ func letter(char string) bool {
 }
 
 func operator(text string) string {
-	text = rec.Strip(text)
+	text = strip(text)
 	if text == "" {
 		return ""
 	}
@@ -426,13 +428,20 @@ func operator(text string) string {
 	if name, ok := mathNames[text]; ok {
 		return name
 	}
+	if radicalSigns[text] {
+		return quote(text)
+	}
 	return mathEscape(text)
 }
+
+// radicalSigns are the characters Typst math reads as root functions, which need an argument: a
+// radical sign as a token of its own (a check mark in a table, papers6/0641) is quoted, the character.
+var radicalSigns = map[string]bool{"√": true, "∛": true, "∜": true}
 
 // mathText is TypstSourceMath#text.
 func mathText(value string) string {
 	value = strings.ReplaceAll(value, "\u00A0", " ")
-	if rec.Strip(value) == "" {
+	if strip(value) == "" {
 		return ""
 	}
 	return quote(value)
@@ -489,7 +498,7 @@ var floatPrefix = regexp.MustCompile(`\A[ \t\n\v\f\r]*[+-]?(?:[0-9]+(?:_[0-9]+)*
 
 // rubyToF is String#to_f: the leading decimal number, 0.0 without one.
 func rubyToF(text string) float64 {
-	match := strings.ReplaceAll(rec.Strip(floatPrefix.FindString(text)), "_", "")
+	match := strings.ReplaceAll(strip(floatPrefix.FindString(text)), "_", "")
 	if number, err := strconv.ParseFloat(match, 64); err == nil {
 		return number
 	}
@@ -509,7 +518,7 @@ func (m *mathWriter) scripts(element *xmltree.Node) string {
 		expected = 2
 	}
 	if len(children) == 0 || len(children)-1 != expected {
-		rec.Fail("Incomplete MathML %s", element.Name)
+		fail("Incomplete MathML %s", element.Name)
 	}
 	base, rest := children[0], children[1:]
 	var sub, sup string
@@ -549,7 +558,7 @@ func (m *mathWriter) limits(element *xmltree.Node) string {
 		expected = 2
 	}
 	if len(children) == 0 || len(children)-1 != expected {
-		rec.Fail("Incomplete MathML %s", element.Name)
+		fail("Incomplete MathML %s", element.Name)
 	}
 	base, rest := children[0], children[1:]
 	var under, over *xmltree.Node
@@ -569,7 +578,7 @@ func (m *mathWriter) limits(element *xmltree.Node) string {
 		over = nil
 	}
 	inner := m.node(base)
-	isLarge := slices.Contains(large, rec.Strip(base.Content())) || slices.Contains(operators, inner)
+	isLarge := slices.Contains(large, strip(base.Content())) || slices.Contains(operators, inner)
 	if !isLarge || !atom(inner) {
 		inner = "limits(" + argument(inner) + ")"
 	}
@@ -605,7 +614,7 @@ func (m *mathWriter) accented(base, under, over *xmltree.Node) (string, bool) {
 	if mark == nil || (under != nil && over != nil) {
 		return "", false
 	}
-	text := rec.Strip(mark.Content())
+	text := strip(mark.Content())
 	table := underAccents
 	if over != nil {
 		table = accents
@@ -626,7 +635,7 @@ func balancedGroup(text string) bool {
 		return false
 	}
 	depth := 0
-	for index := 0; index < len(text); index++ {
+	for index := range len(text) {
 		switch text[index] {
 		case '(':
 			depth++
@@ -703,10 +712,9 @@ func balance(text string) string {
 			}
 		}
 	}
-	marks := append(unmatched, open...)
+	marks := slices.Concat(unmatched, open)
 	slices.Sort(marks)
-	for index := len(marks) - 1; index >= 0; index-- {
-		at := marks[index]
+	for _, at := range slices.Backward(marks) {
 		runes = append(runes[:at], append([]rune{'\\'}, runes[at:]...)...)
 	}
 	return string(runes)

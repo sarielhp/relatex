@@ -61,7 +61,7 @@ func trySlots(directory string, count int) (*slot, error) {
 		if held, err := lockfile.TryLock(file); err == nil && held {
 			return &slot{file: file}, nil
 		}
-		file.Close()
+		_ = file.Close()
 	}
 	return nil, nil
 }
@@ -71,5 +71,5 @@ func (s *slot) release() {
 		return
 	}
 	_ = lockfile.Unlock(s.file) // closing releases it too
-	s.file.Close()
+	_ = s.file.Close()
 }

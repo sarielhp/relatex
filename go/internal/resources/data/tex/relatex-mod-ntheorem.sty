@@ -1,0 +1,41 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-ntheorem}[2026/11/25 collector module: ntheorem]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses ntheorem.
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+\ExplSyntaxOn
+% ntheorem's \@thm takes #1#2#3 (environment, counter, title) as amsthm's does, but ntheorem has
+% no \thm@style, so neither hook above observes it (book 0003: references to its theorems found
+% no theorem context). Its environments end with their \begin group as amsthm's do. cleveref
+% keeps the original as \cref@thmnoarg.
+\cs_new_protected:Npn \__ltd_ntheorem_hook:n #1
+  {
+    \AddToHookWithArguments{cmd/#1/before}[relatex-external-theorems]
+      {
+        \exp_args:Nee \__ltd_theorem_begin:nn {amsthm} {\@currenvir}
+        \directlua{ltd.theorem_context('\luaescapestring{\@currenvir}',
+          '\luaescapestring{##2}', '\luaescapestring{\text_purify:n {##3}}')}
+      }
+  }
+\cs_new:Npn \__ltd_ntheorem_signature:n #1
+  {
+    \bool_lazy_and_p:nn { \cs_if_exist_p:c {#1} }
+      { \str_if_eq_p:ee { \exp_args:Nc \cs_argument_spec:N {#1} } { \c_hash_str 1 \c_hash_str 2 \c_hash_str 3 } }
+  }
+\@ifpackageloaded{ntheorem}
+  {
+    \cs_if_exist:NF \thm@style
+      {
+        \bool_if:nTF { \__ltd_ntheorem_signature:n {@thm} }
+          { \__ltd_ntheorem_hook:n {@thm} }
+          { \bool_if:nT { \__ltd_ntheorem_signature:n {cref@thmnoarg} } { \__ltd_ntheorem_hook:n {cref@thmnoarg} } }
+      }
+  }
+  {}
+\ExplSyntaxOff
+\PopDefaultHookLabel
+\endinput

@@ -1,0 +1,147 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-area-roles}[2026/11/25 collector module: every document (area: front-matter role marks)]
+% A collector module (tex/relatex-modules.json): loaded by the kernel for every document (area: front-matter role marks).
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+% Role marks (extension roles-0.1, docs/reviews/collector-2026-11.md 4.4 level 0): what \maketitle and the abstract
+% environment typeset carries the attribute relatex.role, which no token in the text stands for. Defining
+% \ltd@norole before the package loads turns it off (the tests compare a document with and without).
+\ifcsname ltd@norole\endcsname\else
+\directlua{ltd.roles = require('relatex-roles');ltd.roles.install(ltd)}
+\AddToHook{env/abstract/begin}{\directlua{ltd.roles.enter('abstract')}}
+\AddToHook{env/abstract/after}{\directlua{ltd.roles.leave()}}
+\AddToHook{begindocument/end}[relatex-role-abstract]
+  {\ifcsname abstract\endcsname\directlua{ltd.roles.installed('abstract')}\else\directlua{ltd.roles.undefined('abstract','(no-environment)')}\fi}
+% The role table (tex/relatex-roles.json, step 5): the profile whose macros the paper defines is installed at
+% \begin{document}. A slot (a macro that holds a value) is bracketed at \maketitle when it is not empty, a setter by
+% the hooks around it, a list (amsart's \addresses) by a rewrite of the list that brackets each call's body. The
+% bracket macros are protected: no \edef, \mark or case change expands them, and they set only attributes.
+\AddToHook{begindocument/end}[relatex-role-profile]{\directlua{ltd.roles.profile()}}
+\protected\def\ltd@role@enter#1{\directlua{ltd.roles.enter_entry(#1)}}
+\protected\def\ltd@role@leave{\directlua{ltd.roles.leave_entry()}}
+\protected\def\ltd@role@step{\directlua{ltd.roles.step()}}
+% \ltd@role@typed{entry}{\macro}: a class that changes the case of a value as it prints it (amsart's \uppercasenonmath
+% \@title, \MakeUppercase{\authors}) prints no letter of the author's own case, so the value is typed once more as the
+% author gave it, in the printed-facts scratch box (never shipped, the collector's readers standing still), just before
+% the class changes its case, and read as that entry's typed text (decision 196: the printed case is a style, the author's text
+% the value). Line breaks are spaces, \and a word, and notes, labels and index entries are dropped, so nothing global
+% (a counter, a label, an anchor) moves.
+\ifdefined\ltd@probe
+  \protected\def\ltd@role@typed#1#2{%
+    \directlua{ltd.roles.scratch(1)}%
+    \ltd@probe{\def\\{\@ifstar\ltd@role@cr\ltd@role@cr}\let\newline\ltd@role@cr\def\and{ and }\let\thanks\@gobble
+      \let\footnote\@gobble\let\footnotemark\relax\let\label\@gobble\let\index\@gobble\let\linebreak\ltd@role@cr
+      \let\ltd@role@enter\@gobble\let\ltd@role@leave\relax\let\ltd@role@step\relax
+      \let\address\ltd@role@gobbleopt\let\curraddr\ltd@role@gobbleopt\let\email\ltd@role@gobbleopt
+      \let\urladdr\ltd@role@gobbleopt#2}%
+      {\directlua{ltd.roles.typed(#1, \number\ltd@probebox)}}%
+    \directlua{ltd.roles.scratch(0)}}
+  % amsart's \address[..]{..} (and \curraddr, \email, \urladdr) given inside \author adds to the global \addresses when
+  % the names are typeset: the names typed once more add nothing (papers4/0957 printed its address twice).
+  \def\ltd@role@gobbleopt{\@ifnextchar[\ltd@role@gobbleoptarg\@gobble}
+  \def\ltd@role@gobbleoptarg[#1]#2{}
+  \def\ltd@role@cr{\@ifnextchar[\ltd@role@crarg{ }}
+  \def\ltd@role@crarg[#1]{ }
+  % \ltd@role@typedby{entry}{\command}: while the setter runs, \command types its argument as given (in the fonts the
+  % setter selected, so no font is loaded that the paper would not load) before it changes its case; restored after.
+  \protected\def\ltd@role@typedby#1#2{%
+    \expandafter\let\csname ltd@typedorig@\expandafter\@gobble\string#2\endcsname#2%
+    \def#2##1{\ltd@role@typed{#1}{##1}\csname ltd@typedorig@\expandafter\@gobble\string#2\endcsname{##1}}}
+  \protected\def\ltd@role@typedrestore#1{%
+    \expandafter\let\expandafter#1\csname ltd@typedorig@\expandafter\@gobble\string#1\endcsname}
+\else
+  \protected\def\ltd@role@typed#1#2{}
+  \protected\def\ltd@role@typedby#1#2{}
+  \protected\def\ltd@role@typedrestore#1{}
+\fi
+% A value's leading spaces (\author{<newline>Ann}) stay before \ltd@role@enter: TeX skips them where it looks ahead (an
+% alignment cell's start, \ignorespaces) and the protected enter would stop that look, so a space would be typeset
+% (IEEEtran's \@author in its \halign). \ltd@slot@N is the value without them, \ltd@orig@N the value as given.
+% A value that is only \@empty (jheppub's \def\@abstract{\@empty}, which \maketitle tests with \if!\@abstract!) prints
+% nothing and is left unbracketed too.
+\def\ltd@role@emptyvalue{\@empty}
+% \ltd@role@wrapslotas{key}{entry}{\macro}: the same under a key of its own (one part of a slot of several macros).
+\def\ltd@role@wrapslot#1#2{\ltd@role@wrapslotas{#1}{#1}#2}
+\def\ltd@role@wrapslotas#1#2#3{%
+  \ifx#3\@empty\else\ifx#3\relax\else\ifx#3\ltd@role@emptyvalue\else
+    \ltd@role@keep{#1}#3%
+    \edef#3{\ltd@role@spaces\noexpand\ltd@role@enter{#2}\expandafter\noexpand\csname ltd@slot@#1\endcsname
+      \noexpand\ltd@role@leave}%
+    \expandafter\let\csname ltd@wrapped@#1\endcsname#3%
+  \fi\fi\fi}
+% \ltd@role@unwrapslot: at the end of \maketitle a slot the class kept (IEEEtran keeps \@title and \@author for its
+% peer review title page) holds its own value again; one the class emptied or changed stays as the class left it.
+\def\ltd@role@unwrapslot#1#2{%
+  \expandafter\ifx\csname ltd@wrapped@#1\endcsname#2%
+    \expandafter\let\expandafter#2\csname ltd@orig@#1\endcsname
+  \fi}
+% \ltd@role@gunwrapslot: the same, globally, while the class's \maketitle still runs (a profile's `unwrap_before`): the
+% value is read again in a group the class opened, after the slot printed (aa cuts its running head from \aa@author).
+\def\ltd@role@gunwrapslot#1#2{%
+  \expandafter\ifx\csname ltd@wrapped@#1\endcsname#2%
+    \global\expandafter\let\expandafter#2\csname ltd@orig@#1\endcsname
+  \fi}
+% \ltd@role@wraptoks: a token register the class typesets with \the (jheppub's \auth@toks, \affil@toks) is bracketed
+% like a slot for the time of \maketitle; \ltd@role@unwraptoks gives it back its value. \the in an \edef expands no
+% further, so the value is kept as given.
+\def\ltd@role@wraptoks#1#2{%
+  \expandafter\edef\csname ltd@toks@#1\endcsname{\the#2}%
+  \edef\ltd@role@tmp{\noexpand\ltd@role@enter{#1}\the#2\noexpand\ltd@role@leave}%
+  #2=\expandafter{\ltd@role@tmp}}
+\def\ltd@role@unwraptoks#1#2{#2=\expandafter\expandafter\expandafter{\csname ltd@toks@#1\endcsname}}
+% \ltd@role@wrapslotopen: no \ltd@role@leave after the text: a \\ that ends the value of an author block in a tabular is
+% followed by \end{tabular}, whose \crcr drops the empty row only when no token stands between.
+\def\ltd@role@wrapslotopen#1#2{%
+  \ifx#2\@empty\else\ifx#2\relax\else\ifx#2\ltd@role@emptyvalue\else
+    \ltd@role@keep{#1}#2%
+    \edef#2{\ltd@role@spaces\noexpand\ltd@role@enter{#1}\expandafter\noexpand\csname ltd@slot@#1\endcsname}%
+    \expandafter\let\csname ltd@wrapped@#1\endcsname#2%
+  \fi\fi\fi}
+\ExplSyntaxOn
+\tl_new:N \ltd@role@spaces
+\cs_new_protected:Npn \ltd@role@keep #1#2
+  {
+    \cs_set_eq:cN { ltd@orig@#1 } #2
+    \cs_set_eq:cN { ltd@slot@#1 } #2
+    \tl_clear:N \ltd@role@spaces
+    \bool_while_do:nn { \exp_args:Nv \tl_if_head_is_space_p:n { ltd@slot@#1 } }
+      {
+        \tl_put_right:Nn \ltd@role@spaces { ~ }
+        \exp_args:Nc \tl_set:Nf { ltd@slot@#1 } { \use:c { ltd@slot@#1 } }
+      }
+  }
+\ExplSyntaxOff
+\let\ltd@and\relax
+\def\ltd@role@andstep{\let\ltd@and\and\def\and{\ltd@role@step\ltd@and}}
+\def\ltd@role@andrestore{\ifx\ltd@and\relax\else\let\and\ltd@and\let\ltd@and\relax\fi}
+\ExplSyntaxOn
+\tl_new:N \g__ltd_role_list_tl
+\cs_new_protected:Npn \ltd@role@split #1#2 { \tl_replace_all:Nnn #1 {#2} { #2 \ltd@role@step } }
+\cs_new_protected:Npn \ltd@role@rewrite #1#2
+  { \begingroup \tl_gclear:N \g__ltd_role_list_tl #2 #1 \endgroup \tl_gset_eq:NN #1 \g__ltd_role_list_tl }
+\cs_new_protected:Npn \ltd@role@listcall #1#2
+  {
+    \cs_set:cpn {#1} ##1 ##2
+      {
+        % A blank value (\email{ }) stays as given: amsart tests it with \@ifnotempty and prints nothing for it.
+        \tl_if_blank:nTF {##2}
+          { \tl_gput_right:Nx \g__ltd_role_list_tl { \exp_not:c {#1} { \exp_not:n {##1} } { \exp_not:n {##2} } } }
+          {
+            \tl_gput_right:Nx \g__ltd_role_list_tl
+              { \exp_not:c {#1} { \exp_not:n {##1} } { \exp_not:N \ltd@role@enter {#2} \exp_not:n {##2} \exp_not:N \ltd@role@leave } }
+          }
+      }
+  }
+\cs_new_protected:Npn \ltd@role@liststep #1
+  {
+    \cs_set:cpn {#1} ##1
+      { \tl_gput_right:Nx \g__ltd_role_list_tl { \exp_not:c {#1} { \exp_not:n {##1} } \exp_not:N \ltd@role@step } }
+  }
+\ExplSyntaxOff
+\fi
+\PopDefaultHookLabel
+\endinput

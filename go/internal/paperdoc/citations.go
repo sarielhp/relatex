@@ -1,57 +1,190 @@
 package paperdoc
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"unicode"
-
-	"github.com/sarielhp/relatex/internal/inline"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/schema"
 )
 
 // bibliographyLabel is CitationEvidence::BIBLIOGRAPHY_LABEL: a number, or an alphabetic label
 // (amsalpha's ADM25, BLT+25, Szé20; biblatex's G E97).
-var bibliographyLabel = regexp.MustCompile(`\A(?:[1-9][0-9]*[a-z]?|\p{L}[\p{L}0-9+.-]*(?: [\p{L}0-9+.-]*[0-9][\p{L}0-9+.-]*)?|\p{L}[^\\{}$^_~#%]*[0-9]{4}[a-z]?)\z`)
+var bibliographyLabel = regexp.MustCompile(`\A(?:[1-9][0-9]*[a-z]?\.?|\p{L}[\p{L}0-9+.'’-]*(?: [\p{L}0-9+.'’-]*[0-9][\p{L}0-9+.'’-]*)?|\p{L}[^\\{}$^_~#%]*(?:[0-9]{4}[a-z]?|,))\z`)
 
-// projectCitations is PaperCitations.project: the typed graph of observed citations.
-func projectCitations(evidence, nodes rec.Map, order []any) rec.Map {
-	if evidence == nil {
-		return ValidateCitations(nil, nodes, order)
+// CitationEntry is one bibliography entry in a projected citation graph.
+type CitationEntry struct {
+	ID     int64
+	Key    string
+	Number string
+	Blocks []string
+}
+
+// CitationCall is one citation cluster in a projected citation graph.
+type CitationCall struct {
+	ID      int64
+	Keys    []string
+	Targets []int64
+}
+
+// CitationLink is one citation hyperlink in a projected citation graph.
+type CitationLink struct {
+	ID       int64
+	Citation int64
+	Key      string
+	Number   string
+	Entry    int64
+}
+
+// CitationGraph is the typed graph of observed citations stored in document.json.
+type CitationGraph struct {
+	Status    string
+	Qualified bool
+	Entries   []*CitationEntry
+	Calls     []*CitationCall
+	Links     []*CitationLink
+}
+
+// Map converts CitationGraph into its document.json object representation.
+func (g *CitationGraph) Map() map[string]any {
+	if g == nil {
+		return nil
 	}
-	if rec.Fetch(evidence, "status") != "verified" {
-		rec.Fail("Unverified citation graph input")
+	entries := make([]any, len(g.Entries))
+	for i, e := range g.Entries {
+		entries[i] = map[string]any{"id": e.ID, "key": e.Key, "number": e.Number, "blocks": anyList(e.Blocks)}
+	}
+	calls := make([]any, len(g.Calls))
+	for i, c := range g.Calls {
+		calls[i] = map[string]any{"id": c.ID, "keys": anyList(c.Keys), "targets": anyList(c.Targets)}
+	}
+	links := make([]any, len(g.Links))
+	for i, l := range g.Links {
+		links[i] = map[string]any{"id": l.ID, "citation": l.Citation, "key": l.Key, "number": l.Number, "entry": l.Entry}
+	}
+	return map[string]any{
+		"status":    g.Status,
+		"qualified": g.Qualified,
+		"entries":   entries,
+		"calls":     calls,
+		"links":     links,
+	}
+}
+
+// CitationGraphFromMap decodes a citation graph object into a typed CitationGraph.
+func CitationGraphFromMap(m map[string]any) *CitationGraph {
+	if m == nil {
+		return nil
+	}
+	g := &CitationGraph{
+		Status:    strField(m, "status"),
+		Qualified: m["qualified"] == true,
+	}
+	if raw, ok := m["entries"].([]any); ok {
+		for _, v := range raw {
+			em := asMap(v)
+			g.Entries = append(g.Entries, &CitationEntry{
+				ID:     asInt(em["id"]),
+				Key:    asString(em["key"]),
+				Number: asString(em["number"]),
+				Blocks: stringSlice(em["blocks"]),
+			})
+		}
+	}
+	if raw, ok := m["calls"].([]any); ok {
+		for _, v := range raw {
+			cm := asMap(v)
+			g.Calls = append(g.Calls, &CitationCall{
+				ID:      asInt(cm["id"]),
+				Keys:    stringSlice(cm["keys"]),
+				Targets: intSlice(cm["targets"]),
+			})
+		}
+	}
+	if raw, ok := m["links"].([]any); ok {
+		for _, v := range raw {
+			lm := asMap(v)
+			g.Links = append(g.Links, &CitationLink{
+				ID:       asInt(lm["id"]),
+				Citation: asInt(lm["citation"]),
+				Key:      asString(lm["key"]),
+				Number:   asString(lm["number"]),
+				Entry:    asInt(lm["entry"]),
+			})
+		}
+	}
+	return g
+}
+
+func strField(m map[string]any, key string) string {
+	s, _ := m[key].(string)
+	return s
+}
+
+func stringSlice(v any) []string {
+	list, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, len(list))
+	for i, item := range list {
+		out[i] = asString(item)
+	}
+	return out
+}
+
+func intSlice(v any) []int64 {
+	list, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]int64, len(list))
+	for i, item := range list {
+		out[i] = asInt(item)
+	}
+	return out
+}
+
+// projectCitationsTyped projects typed citation evidence onto document nodes.
+func projectCitationsTyped(evidence *CitationInput, nodes map[string]*Node, order []string) *CitationGraph {
+	if evidence == nil {
+		return validateCitations(nil, nodes, order)
+	}
+	if evidence.Status != "verified" {
+		fail("Unverified citation graph input")
 	}
 	for _, id := range order {
-		reattachClosingPunctuation(rec.FetchList(node(nodes, id), "content"))
+		reattachClosingPunctuationTyped(typedNode(nodes, id).Content)
 	}
-	entries := []any{}
-	for _, value := range rec.FetchList(evidence, "entries") {
-		entry := rec.AsMap(value)
-		blocks := []any{}
+	entries := make([]*CitationEntry, 0, len(evidence.Entries))
+	for _, entry := range evidence.Entries {
+		blocks := []string{}
 		for _, id := range order {
-			for _, span := range rec.FetchList(node(nodes, id), "content") {
-				if rec.Equal(rec.AsMap(span)["bibliography_entry"], rec.Fetch(entry, "id")) {
+			for _, span := range typedNode(nodes, id).Content {
+				if span.BibliographyEntry != nil && *span.BibliographyEntry == entry.ID {
 					blocks = append(blocks, id)
 					break
 				}
 			}
 		}
-		entries = append(entries, rec.Merge(rec.Pick(entry, "id", "key", "number"), rec.Map{"blocks": blocks}))
+		entries = append(entries, &CitationEntry{ID: entry.ID, Key: entry.Key, Number: entry.Number, Blocks: blocks})
 	}
-	calls := []any{}
-	for _, call := range rec.FetchList(evidence, "calls") {
-		calls = append(calls, rec.Pick(rec.AsMap(call), "id", "keys", "targets"))
+	calls := make([]*CitationCall, 0, len(evidence.Calls))
+	for _, call := range evidence.Calls {
+		calls = append(calls, &CitationCall{ID: call.ID, Keys: slices.Clone(call.Keys), Targets: slices.Clone(call.Targets)})
 	}
-	graph := rec.Map{"status": "projected", "qualified": false, "entries": entries, "calls": calls,
-		"links": rec.Fetch(evidence, "links")}
-	return ValidateCitations(graph, nodes, order)
+	links := make([]*CitationLink, 0, len(evidence.Links))
+	for _, link := range evidence.Links {
+		links = append(links, &CitationLink{ID: link.ID, Citation: link.Citation, Key: link.Key, Number: link.Number, Entry: link.Entry})
+	}
+	graph := &CitationGraph{Status: "projected", Qualified: false, Entries: entries, Calls: calls, Links: links}
+	return validateCitations(graph, nodes, order)
 }
 
-func node(nodes rec.Map, id any) rec.Map {
-	found, ok := nodes[rec.AsString(id)].(rec.Map)
-	if !ok {
-		panic(rec.Failure{Message: "key not found: " + toS(id), Lookup: true})
+func typedNode(nodes map[string]*Node, id string) *Node {
+	found, ok := nodes[id]
+	if !ok || found == nil {
+		lookupFail("key not found: " + id)
 	}
 	return found
 }
@@ -71,64 +204,69 @@ func rubyPunct(character rune) bool {
 	return character < 0x80 && unicode.IsSymbol(character)
 }
 
-// reattachClosingPunctuation: REVTeX closes an entry with its period when the next \bibitem
+// reattachClosingPunctuationTyped: REVTeX closes an entry with its period when the next \bibitem
 // runs; punctuation that ends an entry's block belongs to that entry.
-func reattachClosingPunctuation(content []any) {
-	if len(content) == 0 {
+func reattachClosingPunctuationTyped(content []*Span) {
+	if len(content) == 0 || content[0].BibliographyEntry == nil {
 		return
 	}
-	owner := rec.AsMap(content[0])["bibliography_entry"]
-	if !truthy(owner) {
-		return
-	}
-	for index := len(content) - 1; index >= 0; index-- {
-		span := rec.AsMap(content[index])
-		entry := span["bibliography_entry"]
-		if rec.Equal(entry, owner) {
+	owner := *content[0].BibliographyEntry
+	for _, span := range slices.Backward(content) {
+		if span.BibliographyEntry == nil {
 			break
 		}
-		text, _ := span["text"].(string)
-		if !truthy(entry) || rec.Fetch(span, "type") != "text" || !punctuation(text) {
+		if *span.BibliographyEntry == owner {
 			break
 		}
-		span["bibliography_entry"] = owner
+		if span.Type != "text" || !punctuation(textOf(span.Text)) {
+			break
+		}
+		span.BibliographyEntry = new(owner)
 	}
 }
 
-// citationGraph is PaperCitations' validation of a graph against the document.
+// citationGraph validates a typed CitationGraph against typed document nodes.
 type citationGraph struct {
-	graph   rec.Map
-	nodes   rec.Map
-	order   []any
-	spans   []rec.Map
-	entries map[any]rec.Map
-	calls   map[any]rec.Map
-	links   map[any]rec.Map
-	ids     map[string][]any
-	cited   map[any]any
+	graph    *CitationGraph
+	nodes    map[string]*Node
+	order    []string
+	spans    []*Span
+	entries  map[int64]*CitationEntry
+	calls    map[int64]*CitationCall
+	links    map[int64]*CitationLink
+	entryIDs []int64
+	callIDs  []int64
+	linkIDs  []int64
+	cited    map[string]int64
 }
 
-// ValidateCitations is PaperCitations.validate!(graph, nodes, order).
-func ValidateCitations(graph, nodes rec.Map, order []any) (result rec.Map) {
+// ValidateCitationsTyped validates a typed citation graph against typed document nodes.
+func ValidateCitationsTyped(graph *CitationGraph, nodes map[string]*Node, order []string) (err error) {
+	defer returnFailure(&err)
+	validateCitations(graph, nodes, order)
+	return nil
+}
+
+func validateCitations(graph *CitationGraph, nodes map[string]*Node, order []string) *CitationGraph {
 	defer incomplete("Incomplete paper citation graph: ")
-	content := []any{}
+	content := []*Span{}
 	for _, id := range order {
-		content = append(content, rec.FetchList(node(nodes, id), "content")...)
+		content = append(content, typedNode(nodes, id).Content...)
 	}
-	// Citations in a modeled table sit in its cells.
-	g := &citationGraph{graph: graph, nodes: nodes, order: order, spans: inline.Deep(content), ids: map[string][]any{}}
+	g := &citationGraph{graph: graph, nodes: nodes, order: order, spans: deepSpans(content)}
 	if graph == nil {
 		for _, span := range g.spans {
-			for _, field := range citationFields {
-				if _, ok := span[field]; ok {
-					rec.Fail("Citation spans without a graph")
-				}
+			if span.Citation != nil || span.CitationLink != nil || span.BibliographyEntry != nil ||
+				hasExtraKey(span.Extra, "citation") || hasExtraKey(span.Extra, "citation_link") || hasExtraKey(span.Extra, "bibliography_entry") {
+				fail("Citation spans without a graph")
 			}
 		}
 		return nil
 	}
-	schema.Validate(graph, contract("paper-citations.schema.json"), "$")
-	g.entries, g.calls, g.links = g.catalog("entries"), g.catalog("calls"), g.catalog("links")
+	if graph.Status != "projected" || graph.Qualified {
+		fail("Invalid paper citation graph status")
+	}
+	g.catalog()
 	g.validateEntries()
 	g.validateCalls()
 	g.validateLinks()
@@ -136,27 +274,33 @@ func ValidateCitations(graph, nodes rec.Map, order []any) (result rec.Map) {
 	return graph
 }
 
-func (g *citationGraph) catalog(field string) map[any]rec.Map {
-	rows := rec.FetchList(g.graph, field)
-	index := map[any]rec.Map{}
-	for _, value := range rows {
-		row := rec.AsMap(value)
-		id := rec.Fetch(row, "id")
-		if _, seen := index[id]; !seen {
-			g.ids[field] = append(g.ids[field], id)
+func catalogCitationItems[T any](items []T, getID func(T) int64) (map[int64]T, []int64) {
+	index := make(map[int64]T, len(items))
+	ids := make([]int64, 0, len(items))
+	for _, item := range items {
+		id := getID(item)
+		if id < 1 {
+			fail("Invalid paper citation identity")
 		}
-		index[id] = row
+		if _, seen := index[id]; seen {
+			fail("Duplicate paper citation identity")
+		}
+		index[id] = item
+		ids = append(ids, id)
 	}
-	if len(index) != len(rows) {
-		rec.Fail("Duplicate paper citation identity")
-	}
-	return index
+	return index, ids
 }
 
-func fetchID(index map[any]rec.Map, id any) rec.Map {
+func (g *citationGraph) catalog() {
+	g.entries, g.entryIDs = catalogCitationItems(g.graph.Entries, func(e *CitationEntry) int64 { return e.ID })
+	g.calls, g.callIDs = catalogCitationItems(g.graph.Calls, func(c *CitationCall) int64 { return c.ID })
+	g.links, g.linkIDs = catalogCitationItems(g.graph.Links, func(l *CitationLink) int64 { return l.ID })
+}
+
+func fetchCitationID[T any](index map[int64]T, id int64) T {
 	row, ok := index[id]
 	if !ok {
-		panic(rec.Failure{Message: "key not found: " + toS(id), Lookup: true})
+		lookupFail("key not found: " + strconv.FormatInt(id, 10))
 	}
 	return row
 }
@@ -164,36 +308,42 @@ func fetchID(index map[any]rec.Map, id any) rec.Map {
 func (g *citationGraph) validateEntries() {
 	// A key may name several items (a repeated or empty \bibitem key): LaTeX numbers its
 	// citations with the last of them, so that item is the key's only target.
-	g.cited = map[any]any{}
-	for _, id := range g.ids["entries"] {
-		g.cited[rec.Fetch(g.entries[id], "key")] = id
+	g.cited = map[string]int64{}
+	for _, id := range g.entryIDs {
+		g.cited[g.entries[id].Key] = id
 	}
-	for _, id := range g.ids["entries"] {
+	for _, id := range g.entryIDs {
 		entry := g.entries[id]
-		if !bibliographyLabel.MatchString(rec.FetchString(entry, "number")) {
-			rec.Fail("Invalid paper bibliography number")
+		// An entry's number is its printed label (decision 196, citations rule 2): empty for an item
+		// that prints none (an author-year list), a bibliography label otherwise.
+		if entry.Number != "" && !bibliographyLabel.MatchString(entry.Number) {
+			fail("Invalid paper bibliography number")
 		}
-		expected := []any{}
+		expected := []string{}
 		for _, block := range g.order {
 			if g.ownsEntry(block, id, entry) {
 				expected = append(expected, block)
 			}
 		}
-		if len(expected) == 0 || !rec.Equal(expected, rec.FetchList(entry, "blocks")) {
-			rec.Fail("Bibliography target coverage differs")
+		if len(expected) == 0 || !slices.Equal(expected, entry.Blocks) {
+			fail("Bibliography target coverage differs")
 		}
 	}
 }
 
-// ownsEntry: entries merged under one number (REVTeX \cite{a,*b}) share their item's block.
-func (g *citationGraph) ownsEntry(block, id any, entry rec.Map) bool {
-	content := rec.FetchList(node(g.nodes, block), "content")
+// ownsEntry: entries merged under one number (REVTeX \cite{a,*b}) share their item's block. An
+// item that prints no number has no label to share: its block holds no other entry.
+func (g *citationGraph) ownsEntry(block string, id int64, entry *CitationEntry) bool {
+	content := typedNode(g.nodes, block).Content
 	found := false
-	owners := []any{}
-	for _, value := range content {
-		owner := rec.AsMap(value)["bibliography_entry"]
-		found = found || rec.Equal(owner, id)
-		if !includes(owners, owner) {
+	owners := []int64{}
+	for _, span := range content {
+		if span.BibliographyEntry == nil {
+			continue
+		}
+		owner := *span.BibliographyEntry
+		found = found || owner == id
+		if !slices.Contains(owners, owner) {
 			owners = append(owners, owner)
 		}
 	}
@@ -201,44 +351,39 @@ func (g *citationGraph) ownsEntry(block, id any, entry rec.Map) bool {
 		return false
 	}
 	for _, owner := range owners {
-		// Content with no entry of its own (a \line standing for a repeated author) is the item's.
-		if !truthy(owner) {
-			continue
-		}
-		if !rec.Equal(rec.Fetch(fetchID(g.entries, owner), "number"), rec.Fetch(entry, "number")) {
-			rec.Fail("Mixed bibliography block ownership")
+		if fetchCitationID(g.entries, owner).Number != entry.Number || (entry.Number == "" && owner != id) {
+			fail("Mixed bibliography block ownership")
 		}
 	}
 	return true
 }
 
 func (g *citationGraph) validateCalls() {
-	for _, id := range g.ids["calls"] {
+	for _, id := range g.callIDs {
 		call := g.calls[id]
-		keys := rec.FetchList(call, "keys")
-		actual := []any{}
-		for _, target := range rec.FetchList(call, "targets") {
-			key := rec.Fetch(fetchID(g.entries, target), "key")
-			if !rec.Equal(g.cited[key], target) {
-				rec.Fail("Citation targets an item its key no longer names")
+		actual := make([]string, 0, len(call.Targets))
+		for _, target := range call.Targets {
+			key := fetchCitationID(g.entries, target).Key
+			if g.cited[key] != target {
+				fail("Citation targets an item its key no longer names")
 			}
 			actual = append(actual, key)
 		}
 		// An author may repeat a key within one \cite; each still resolves to its own entry.
-		if len(keys) == 0 || !rec.Equal(actual, keys) {
-			rec.Fail("Citation cluster lost keys or targets")
+		if len(call.Keys) == 0 || !slices.Equal(actual, call.Keys) {
+			fail("Citation cluster lost keys or targets")
 		}
 	}
 }
 
 func (g *citationGraph) validateLinks() {
-	for _, id := range g.ids["links"] {
+	for _, id := range g.linkIDs {
 		link := g.links[id]
-		call := fetchID(g.calls, rec.Fetch(link, "citation"))
-		entry := fetchID(g.entries, rec.Fetch(link, "entry"))
-		if !includes(rec.FetchList(call, "keys"), rec.Fetch(link, "key")) || !rec.Equal(rec.Fetch(entry, "key"), rec.Fetch(link, "key")) ||
-			!rec.Equal(rec.Fetch(entry, "number"), rec.Fetch(link, "number")) || !rec.Equal(g.cited[rec.Fetch(link, "key")], rec.Fetch(link, "entry")) {
-			rec.Fail("Citation hyperlink target mismatch")
+		call := fetchCitationID(g.calls, link.Citation)
+		entry := fetchCitationID(g.entries, link.Entry)
+		if !slices.Contains(call.Keys, link.Key) || entry.Key != link.Key ||
+			entry.Number != link.Number || g.cited[link.Key] != link.Entry {
+			fail("Citation hyperlink target mismatch")
 		}
 	}
 }
@@ -247,20 +392,37 @@ func (g *citationGraph) validateSpans() {
 	for _, span := range g.spans {
 		g.validateSpan(span)
 	}
-	for field, index := range map[string]map[any]rec.Map{"citation": g.calls, "citation_link": g.links, "bibliography_entry": g.entries} {
-		actual := []any{}
-		for _, span := range g.spans {
-			if value := span[field]; truthy(value) && !includes(actual, value) {
-				actual = append(actual, value)
-			}
+	g.checkCoverage(g.calls, func(s *Span) *int64 { return s.Citation })
+	g.checkCoverage(g.links, func(s *Span) *int64 { return s.CitationLink })
+	g.checkCoverage(g.entries, func(s *Span) *int64 { return s.BibliographyEntry })
+}
+
+func (g *citationGraph) checkCoverage(expectedLen any, get func(*Span) *int64) {
+	seen := map[int64]bool{}
+	actual := []int64{}
+	for _, span := range g.spans {
+		if value := get(span); value != nil && !seen[*value] {
+			seen[*value] = true
+			actual = append(actual, *value)
 		}
-		if !sameIDs(actual, index) {
-			rec.Fail("Paper citation graph coverage differs")
+	}
+	switch idx := expectedLen.(type) {
+	case map[int64]*CitationCall:
+		if !sameCitationIDs(actual, idx) {
+			fail("Paper citation graph coverage differs")
+		}
+	case map[int64]*CitationLink:
+		if !sameCitationIDs(actual, idx) {
+			fail("Paper citation graph coverage differs")
+		}
+	case map[int64]*CitationEntry:
+		if !sameCitationIDs(actual, idx) {
+			fail("Paper citation graph coverage differs")
 		}
 	}
 }
 
-func sameIDs(actual []any, index map[any]rec.Map) bool {
+func sameCitationIDs[T any](actual []int64, index map[int64]T) bool {
 	if len(actual) != len(index) {
 		return false
 	}
@@ -272,33 +434,114 @@ func sameIDs(actual []any, index map[any]rec.Map) bool {
 	return true
 }
 
-func (g *citationGraph) validateSpan(span rec.Map) {
-	fields := rec.Pick(span, citationFields...)
-	if len(fields) == 0 {
+func (g *citationGraph) validateSpan(span *Span) {
+	hasRaw := hasExtraKey(span.Extra, "citation") || hasExtraKey(span.Extra, "citation_link") || hasExtraKey(span.Extra, "bibliography_entry")
+	if hasRaw {
+		if span.Type != "text" && span.Type != "reference" && span.Type != "math" {
+			fail("Citation identity on unsupported content")
+		}
+		fail("Invalid paper citation span identity")
+	}
+	if span.Citation == nil && span.CitationLink == nil && span.BibliographyEntry == nil {
 		return
 	}
-	if !slices.Contains([]any{"text", "reference", "math"}, rec.Fetch(span, "type")) {
-		rec.Fail("Citation identity on unsupported content")
+	if span.Type != "text" && span.Type != "reference" && span.Type != "math" {
+		fail("Citation identity on unsupported content")
 	}
-	for _, value := range fields {
-		if !rec.Positive(value) {
-			rec.Fail("Invalid paper citation span identity")
+	for _, ptrVal := range []*int64{span.Citation, span.CitationLink, span.BibliographyEntry} {
+		if ptrVal != nil && *ptrVal <= 0 {
+			fail("Invalid paper citation span identity")
 		}
 	}
-	if citation, ok := span["citation"]; ok {
-		fetchID(g.calls, citation)
+	if span.Citation != nil {
+		fetchCitationID(g.calls, *span.Citation)
 	}
-	if entry, ok := span["bibliography_entry"]; ok {
-		fetchID(g.entries, entry)
+	if span.BibliographyEntry != nil {
+		fetchCitationID(g.entries, *span.BibliographyEntry)
 	}
-	link, ok := span["citation_link"]
-	if !ok {
+	if span.CitationLink == nil {
 		return
 	}
-	if span["type"] == "reference" {
-		rec.Fail("Nested citation hyperlink")
+	if span.Type == "reference" {
+		fail("Nested citation hyperlink")
 	}
-	if !rec.Equal(rec.Fetch(fetchID(g.links, link), "citation"), span["citation"]) {
-		rec.Fail("Citation span belongs to a different cluster")
+	if span.Citation == nil || fetchCitationID(g.links, *span.CitationLink).Citation != *span.Citation {
+		fail("Citation span belongs to a different cluster")
 	}
+}
+
+func (b *builder) pruneUnlinkedCitationsTyped() {
+	if b.citations == nil {
+		return
+	}
+	all := []*Span{}
+	for _, id := range b.order {
+		all = append(all, b.nodes[id].Content...)
+	}
+	targetless := map[int64]bool{}
+	for _, call := range b.citations.Calls {
+		if len(call.Keys) == 0 {
+			targetless[call.ID] = true
+		}
+	}
+	calls, links := map[int64]bool{}, map[int64]bool{}
+	for _, span := range deepSpans(all) {
+		if span.Citation != nil && targetless[*span.Citation] && span.CitationLink == nil {
+			span.Citation = nil
+		}
+		if span.Citation != nil {
+			calls[*span.Citation] = true
+		}
+		if span.CitationLink != nil {
+			links[*span.CitationLink] = true
+		}
+	}
+	keptCalls := make([]CitationCall, 0, len(b.citations.Calls))
+	for _, call := range b.citations.Calls {
+		if calls[call.ID] {
+			keptCalls = append(keptCalls, call)
+		}
+	}
+	keptLinks := make([]CitationLink, 0, len(b.citations.Links))
+	for _, link := range b.citations.Links {
+		if links[link.ID] {
+			keptLinks = append(keptLinks, link)
+		}
+	}
+	b.citations.Calls, b.citations.Links = keptCalls, keptLinks
+}
+
+func (b *builder) citationEvidenceTyped(retention *CitationInput, reason string, events bool) *CitationInput {
+	if reason == "" && retention != nil && retention.Status != "verified" {
+		reason = fmt.Sprintf("%d unresolved bibliography numbers", retention.DiagnosticsCount)
+	}
+	if reason == "" && events && retention == nil {
+		reason = "citation evidence is incomplete"
+	}
+	if reason != "" {
+		b.diagnostics.Add("citation.unverified", "Citations are plain text: "+reason, nil)
+		return nil
+	}
+	if retention == nil {
+		return nil
+	}
+	repeated := map[string]bool{}
+	for _, warning := range retention.Warnings {
+		switch warning.Code {
+		case "bibliography_key_repeated":
+			if !repeated[warning.Key] {
+				b.diagnostics.Add("citation.repeated_key", fmt.Sprintf("Bibliography key %q names more than one item; its citations link to the last, as LaTeX numbers them",
+					warning.Key), nil)
+			}
+			repeated[warning.Key] = true
+		case "citation_key_undefined":
+			b.diagnostics.Add("citation.undefined", fmt.Sprintf("Citation key %q is undefined (no bibliography item): TeX printed «?» for it, kept as unlinked text",
+				warning.Key), nil)
+		default:
+			b.diagnostics.Add("citation.link_number_differs", fmt.Sprintf("Citation link to %s records number %s; the bibliography numbers it %s",
+				warning.Key, warning.Recorded, warning.Bibliography), nil)
+		}
+	}
+	owned := *retention // Pruning replaces Calls and Links on the builder's copy.
+	return &owned
 }

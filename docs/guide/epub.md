@@ -9,7 +9,7 @@ relatex --html --epub     # the reading page and the package
 ```
 
 The package is `NAME.epub`, where NAME is the main file's name. It is made from the same
-verified document as the reading page ([Converting a paper](converting.md#formats)), so it has the
+document as the reading page ([Converting a paper](converting.md#formats)), so it has the
 same text, numbering, references and citations.
 
 ## What is in the package
@@ -40,7 +40,8 @@ EPUB/fonts/...otf            the fonts, as files
   missing, for example how many figures have no text alternative, and claims conformance only
   when the accessibility checks established it ([Accessibility](accessibility.md)).
 
-The same source gives the same bytes. The modification date is `SOURCE_DATE_EPOCH` when set.
+Package bytes depend on the build inputs and date. The modification date uses a valid
+`SOURCE_DATE_EPOCH` first, then the PDF's creation date, then a fixed fallback.
 
 ## Books
 

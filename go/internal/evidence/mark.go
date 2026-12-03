@@ -1,5 +1,7 @@
 package evidence
 
+// frozen: legacy reading for streams without printed-0.1 (collector step 3); no new cases.
+
 import (
 	"regexp"
 	"strings"

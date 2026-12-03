@@ -23,7 +23,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/figdesc"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // PromptVersion names the instructions a draft was made with; a new version may redraft. Version 2
@@ -39,8 +38,9 @@ import (
 // picture shows, and asks for complete sentences (decision 133); version 8 adds which picture of its
 // figure the describer sees: its place, subcaption, or Ipe view, layers and labels (decision 133);
 // version 9 gives plot values only where the picture prints them, calls an axis logarithmic only by
-// its tick labels, states connections only where drawn, and says OCR text may be wrong (decision 138); version 10 describes only what is visible or stated, gives a purpose only in the text's words, draws no conclusions, takes names only from printed labels and says "unlabeled" for the rest (decision 138, amended; plans/status/2026-11-16-a11y-night/describer-prompt.md).
-const PromptVersion = "relatex-alt-10"
+// its tick labels, states connections only where drawn, and says OCR text may be wrong (decision 138); version 10 describes only what is visible or stated, gives a purpose only in the text's words, draws no conclusions, takes names only from printed labels and says "unlabeled" for the rest (decision 138, amended; plans/status/2026-11-16-a11y-night/describer-prompt.md); version 11 explains the geometry's fit lines under a run of alike markers and the shape cap, and asks to look at the picture again for each statement (plans/figure-descriptions-2026-11-30.md, measured blind); version 12 says tick labels are marks, not where an axis or the data begin and end (round 3: 14 of the 96 errors the two graders found).
+// Version 13 uses the geometry's counts for omitted paths and runs without guessing run sizes.
+const PromptVersion = "relatex-alt-13"
 
 // Length limits a draft is held to (decisions 123, 125): an answer over them is asked again once
 // with shortenNote appended to the prompt, and is kept as it is, never cut, when still over. They
@@ -71,14 +71,18 @@ func (d Description) TooLong() bool {
 		len(strings.Fields(d.Details)) > detailsWordLimit
 }
 
-// rasterDPI is the resolution a PDF figure is rendered at for a describer that reads pictures.
-const rasterDPI = "200"
+// Render a PDF view at up to 200 dpi, within the describer's 2000-pixel long side.
+const (
+	rasterDPI     = 200
+	rasterMaxSide = 2000
+)
 
 // describerOutputLimit bounds what a describer may print: an alternative is a few sentences.
 const describerOutputLimit = 64 * 1024
 
 // Drafter runs the author's describing command over the figures that need a draft.
 type Drafter struct {
+	Root    string        // repository root where schemas/ lives
 	Command []string      // the program and its arguments; the figure file is appended
 	Model   string        // the name the drafts record
 	Timeout time.Duration // per figure
@@ -101,35 +105,47 @@ type Outcome struct {
 	Stale   []string // kept, but written for other bytes than the figure has now
 	Waiting []string // beyond the limit; the next run sends them
 	TooLong []string // drafted, but over the length limits after asking again (alt.too_long)
-	Failed  []rec.Map
+	Failed  []map[string]any
+}
+
+// preexisting keeps the figures the sidecar already settles (from the source, from another provenance, or
+// a matching draft without a redraft) and reports whether the figure was kept.
+func (d *Drafter) preexisting(figure *figdesc.Figure, entry *figdesc.Entry, outcome *Outcome) bool {
+	switch {
+	case figure.FromSource() || figure.FromMacro():
+		outcome.Kept = append(outcome.Kept, figure.Key)
+		return true
+	case entry != nil && entry.Provenance != figdesc.Model:
+		outcome.Kept = append(outcome.Kept, figure.Key)
+		if entry.SHA256 != "" && !entry.Matches(figure.Identity()) {
+			outcome.Stale = append(outcome.Stale, figure.Key)
+		}
+		return true
+	case !d.Redraft && entry != nil && entry.Matches(figure.Identity()) && figdesc.Normalize(entry.Alt) != "":
+		outcome.Cached = append(outcome.Cached, figure.Key)
+		return true
+	}
+	return false
 }
 
 // Run drafts what the figures of document need into sidecar, saving it after every figure so an
 // interrupted run keeps what it had.
-func (d *Drafter) Run(document rec.Map, sidecar *figdesc.Sidecar) (Outcome, error) {
+func (d *Drafter) Run(document map[string]any, sidecar *figdesc.Sidecar) (Outcome, error) {
 	outcome := Outcome{}
 	d.temp = command.Scratch("alt-draft-")
-	defer os.RemoveAll(d.temp)
-	language := rec.ToS(rec.AsMap(document["language"])["tag"])
+	defer func() { _ = os.RemoveAll(d.temp) }()
+	langObj, _ := document["language"].(map[string]any)
+	language, _ := langObj["tag"].(string)
 	sent := 0
-	for _, figure := range figdesc.Figures(document) {
+	figures := figdesc.Figures(d.Root, document)
+	ambiguous := sidecar.LegacyCropDrafts(figures)
+	for _, figure := range figures {
 		entry := sidecar.Entries[figure.Key]
 		identity := figure.Identity()
-		switch {
-		case figure.FromSource() || figure.FromMacro():
-			outcome.Kept = append(outcome.Kept, figure.Key)
-			continue
-		case entry != nil && entry.Provenance != figdesc.Model:
-			outcome.Kept = append(outcome.Kept, figure.Key)
-			if entry.SHA256 != "" && entry.SHA256 != identity {
-				outcome.Stale = append(outcome.Stale, figure.Key)
-			}
-			continue
-		case !d.Redraft && entry != nil && entry.SHA256 == identity && figdesc.Normalize(entry.Alt) != "":
-			outcome.Cached = append(outcome.Cached, figure.Key)
+		if d.preexisting(figure, entry, &outcome) {
 			continue
 		}
-		if other := sidecar.BySHA(identity, figure.Key); other != nil && !d.Redraft {
+		if other := sidecar.BySHA(identity, figure.Key, ambiguous); other != nil && !d.Redraft {
 			draft := figdesc.Entry{Key: figure.Key, Alt: other.Alt, Long: other.Long, Details: other.Details, Model: other.Model, SHA256: identity,
 				Prompt: other.Prompt, Drafted: other.Drafted, RestedOn: other.RestedOn}
 			if err := d.save(sidecar, draft); err != nil {
@@ -145,7 +161,7 @@ func (d *Drafter) Run(document rec.Map, sidecar *figdesc.Sidecar) (Outcome, erro
 		sent++
 		description, answered, err := d.describeShort(document, figure, language)
 		if err != nil {
-			outcome.Failed = append(outcome.Failed, rec.Map{"figure": figure.Key, "reason": err.Error()})
+			outcome.Failed = append(outcome.Failed, map[string]any{"figure": figure.Key, "reason": err.Error()})
 			d.notify(figure.Key, "failed: "+err.Error())
 			continue
 		}
@@ -181,7 +197,7 @@ func (d *Drafter) modelOf(a answer) string {
 // describeShort describes the figure and, when the answer is over the length limits, asks once
 // more with shortenNote; a second answer that fails or is empty leaves the first one. The answer it
 // returns is the run whose text it keeps, so the draft names the model that wrote that text.
-func (d *Drafter) describeShort(document rec.Map, figure *figdesc.Figure, language string) (Description, answer, error) {
+func (d *Drafter) describeShort(document map[string]any, figure *figdesc.Figure, language string) (Description, answer, error) {
 	first, err := d.describe(document, figure, language, "")
 	if err != nil {
 		return Description{}, answer{}, err
@@ -199,6 +215,9 @@ func (d *Drafter) describeShort(document rec.Map, figure *figdesc.Figure, langua
 }
 
 func (d *Drafter) save(sidecar *figdesc.Sidecar, draft figdesc.Entry) error {
+	if !strings.Contains(draft.SHA256, "#") {
+		draft.View = "whole"
+	}
 	if err := sidecar.PutDraft(draft); err != nil {
 		return err
 	}
@@ -216,12 +235,12 @@ func (d *Drafter) notify(key, outcome string) {
 // A vector figure's geometry is in the prompt and in the file RELATEX_FIGURE_GEOMETRY (decision 123).
 // What it prints is the description; the model it names in the file RELATEX_DESCRIBER_MODEL_FILE is
 // the one that answered (decision 133).
-func (d *Drafter) describe(document rec.Map, figure *figdesc.Figure, language, note string) (answer, error) {
+func (d *Drafter) describe(document map[string]any, figure *figdesc.Figure, language, note string) (answer, error) {
 	directory, err := os.MkdirTemp(d.temp, "figure-")
 	if err != nil {
 		return answer{}, err
 	}
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	path, mime, err := writeImage(document, figure, directory)
 	if err != nil {
 		return answer{}, err
@@ -251,7 +270,7 @@ func (d *Drafter) describe(document rec.Map, figure *figdesc.Figure, language, n
 		if errors.Is(limited.Err(), context.DeadlineExceeded) {
 			return answer{}, fmt.Errorf("no answer within %s", d.Timeout)
 		}
-		return answer{}, fmt.Errorf("%v%s", err, lastLine(stderr.String()))
+		return answer{}, fmt.Errorf("%w%s", err, lastLine(stderr.String()))
 	}
 	if stdout.Len() > describerOutputLimit {
 		return answer{}, fmt.Errorf("printed %d bytes; a description is a few sentences", stdout.Len())
@@ -330,7 +349,7 @@ func lastLine(text string) string {
 // are, a PDF rendered to PNG (the PDF itself when pdftocairo is missing or fails), anything
 // else as it is. A PDF is rendered at the figure's own page and box (decision 123). It returns
 // the file and its MIME type.
-func placeImage(document rec.Map, figure *figdesc.Figure, directory string) (string, string, error) {
+func placeImage(document map[string]any, figure *figdesc.Figure, directory string) (string, string, error) {
 	data, mime := figure.Image(document)
 	extension := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "application/pdf": ".pdf",
 		"image/svg+xml": ".svg"}[mime]
@@ -359,30 +378,34 @@ func placeImage(document rec.Map, figure *figdesc.Figure, directory string) (str
 // crop box, graphicx's default; decision 123 amendment 3), as its geometry is read: the media box
 // may hold leftovers of the drawing program around the figure, which the paper never prints.
 func rasterArgs(figure *figdesc.Figure, path, target string) []string {
-	page := figure.Page
-	if page < 1 {
-		page = 1
-	}
+	page := max(1, figure.Page)
 	number := strconv.Itoa(page)
-	args := []string{"-png", "-singlefile", "-r", rasterDPI, "-f", number, "-l", number}
+	args := []string{"-png", "-singlefile", "-f", number, "-l", number}
 	// pdftocairo renders only the media and crop boxes; a view measured in another box renders whole.
-	if len(figure.Box) != 4 && slices.Contains([]string{"", "cropbox"}, figure.PageBox) {
+	view := len(figure.Box) == 4 && slices.Contains([]string{"", "mediabox", "cropbox"}, figure.PageBox)
+	pageBoxName := "mediabox"
+	if figure.PageBox == "cropbox" || (figure.PageBox == "" && !view) {
 		args = append(args, "-cropbox")
+		pageBoxName = "cropbox"
 	}
-	if len(figure.Box) == 4 && slices.Contains([]string{"", "mediabox", "cropbox"}, figure.PageBox) {
-		if figure.PageBox == "cropbox" {
-			args = append(args, "-cropbox")
-		}
-		x, y, width, height := cropPixels(figure.Box)
+	if view {
+		box := figure.Box
+		side := max(box[2]-box[0], box[3]-box[1])
+		dpi := min(float64(rasterDPI), rasterMaxSide*72/max(1, side))
+		args = append(args, "-r", strconv.FormatFloat(dpi, 'f', -1, 64))
+		x, y, width, height := cropPixels(box, dpi)
 		args = append(args, "-x", strconv.Itoa(x), "-y", strconv.Itoa(y), "-W", strconv.Itoa(width), "-H", strconv.Itoa(height))
+	} else if box, ok := filePageBox(path, page, pageBoxName); ok && max(box.Width(), box.Height())*rasterDPI <= rasterMaxSide*72 {
+		args = append(args, "-r", strconv.Itoa(rasterDPI))
+	} else {
+		args = append(args, "-scale-to", strconv.Itoa(rasterMaxSide))
 	}
 	return append(args, path, target)
 }
 
 // cropPixels is a box in bp from the page's top-left corner as pdftocairo's crop integers: pixels
-// at rasterDPI.
-func cropPixels(box []float64) (int, int, int, int) {
-	dpi, _ := strconv.ParseFloat(rasterDPI, 64)
+// at the resolution used for this view.
+func cropPixels(box []float64, dpi float64) (int, int, int, int) {
 	pixels := func(bp float64) int { return int(math.Round(bp * dpi / 72)) }
 	x, y := pixels(box[0]), pixels(box[1])
 	width, height := pixels(box[2])-x, pixels(box[3])-y
@@ -476,7 +499,9 @@ Answer in two or three paragraphs, separated by one empty line:
 2. A short description: at most 40 words in complete sentences that add to the alternative
    (never repeat it). Its first word names something in the picture; for example "The shaded
    region is the separator. Its vertices split the rest of the planar graph into two parts."
-   For a plot: the axes with their quantities and ranges as the tick labels print them, and the
+   For a plot: the axes with their quantities and their first and last tick labels ("ticks from
+   2005 to 2013": the axis and the data may run past them, so never say the axis or the data
+   run from the first to the last tick unless they plainly end there), and the
    trend in words, with a value only where the picture prints it or a curve plainly meets a
    labelled tick (leave out a value you would have to estimate). For a diagram: its main parts,
    how many there are (from the geometry) and how they connect.
@@ -521,6 +546,12 @@ Answer in two or three paragraphs, separated by one empty line:
   from the picture and may miss or misread words (a lost minus sign, a skipped tick label); use
   it for the wording of small print and check its numbers against the picture. Use the picture
   for the overall layout.
+- A "fit" line under a group of alike markers says which curve the markers follow (a line, a
+  quadratic, a cubic or a circle, or one curve read left to right) and how many lie off it; use
+  its counts and its trend words ("rising then falling"), never its coordinates. "Not on one
+  curve" means the markers are spread out. When the geometry leaves shapes out, use the counts
+  in each "plus 5 more not listed (3 alike runs, 2 paths)" line for the units it names.
+  Do not guess how many members are in the omitted runs.
 - Name each label by its printed text (the geometry's "printed" text, or what the picture shows),
   never by its LaTeX source or macro names.
 - Never put the geometry's coordinates, radii, pen widths or opacities in the text; values the
@@ -529,6 +560,14 @@ Answer in two or three paragraphs, separated by one empty line:
 - In the geometry x grows to the right and y grows upward. State an orientation or order
   (clockwise, above, left of) only when you are certain of it; leave out what you cannot tell,
   without listing it.
+- Before you answer, look at the picture again for each statement you make: the kind and style
+  of each mark (filled or open, solid or dashed); every count (count twice, or say "many" when
+  unsure); which part joins which and how the panels sit; every label quoted as printed, and no
+  label the picture does not print; each arrow's direction and whether each curve rises or falls;
+  anything drawn that you left out (an inset, a band, a second panel); the number of series and
+  which legend entry matches which style; tick labels as printed, never taken for where an axis or
+  the data begin and end; which side (left,
+  right, above, below) things are on. Leave out a statement you cannot confirm.
 - A tiny decoration (a bullet, a logo, an ornament) gets a few words and no description.
 - End every part with a complete sentence. Print only the text, with no preface, heading (other
   than "Details:"), list markers or quotation marks.

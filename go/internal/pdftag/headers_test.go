@@ -8,15 +8,12 @@ import (
 	"sort"
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
 // headerFixture is a table of test/fixtures/table_headers (tablelayout's header rule cases) as the
 // model reads it from document.json.
 func headerFixture(t *testing.T, name string) *tableGrid {
 	t.Helper()
-	tablemodel.Root = filepath.Join("..", "..", "..")
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "test", "fixtures", "table_headers", name+".json"))
 	if err != nil {
 		t.Fatal(err)
@@ -58,8 +55,11 @@ func tableOutline(table *selem) string {
 // marked header has TD cells only. RELATEX_UPDATE_GOLDEN=1 rewrites the golden.
 func TestTableHeaderTags(t *testing.T) {
 	var outline strings.Builder
+	root := filepath.Join("..", "..", "..")
 	for _, name := range []string{"bold_first_column", "multicolumn_groups", "rule_after_every_column"} {
-		table := newBuilder(&document{}).table(headerFixture(t, name))
+		b := newBuilder(&document{})
+		b.root = root
+		table := b.table(headerFixture(t, name))
 		outline.WriteString("# " + name + "\n" + tableOutline(table))
 	}
 	path := filepath.Join("testdata", "table-headers.golden")

@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // TestChessAltNamesTheDiagramAndItsPosition: the size is named only off 8 by 8, and the position
@@ -31,11 +30,11 @@ func TestChessAltNamesTheDiagramAndItsPosition(t *testing.T) {
 // author's gets the derived one (provenance inferred); the author's alt and the figure's
 // \relatexalt still win, and a picture that is no chess diagram gets none.
 func TestAChessDiagramIsDescribedByItsPosition(t *testing.T) {
-	chessRow := func(graphic int64) rec.Map {
-		return rec.Map{"code": "picture_alternative", "graphic": graphic, "drawing": "chess", "files": int64(5),
+	chessRow := func(graphic int64) map[string]any {
+		return map[string]any{"code": "picture_alternative", "graphic": graphic, "drawing": "chess", "files": int64(5),
 			"ranks": int64(5), "fen": "5/5/5/5/Q4"}
 	}
-	evidence := Read([]rec.Map{
+	evidence := Read([]map[string]any{
 		chessRow(1),
 		chessRow(2), {"code": "picture_alternative", "graphic": int64(2), "alt": "The author's board"},
 		chessRow(3), {"code": "picture_alternative", "graphic": int64(3), "figure": int64(7)},
@@ -60,7 +59,7 @@ func TestAChessDiagramIsDescribedByItsPosition(t *testing.T) {
 			t.Errorf("graphic %d: %+v %v, want %+v %v", test.graphic, got, ok, test.want, test.ok)
 		}
 	}
-	span := rec.Map{}
+	span := map[string]any{}
 	Apply(span, derived)
 	if span["alt_provenance"] != figdesc.Inferred || span["alt"] != derived.Alt {
 		t.Errorf("applied %v", span)

@@ -3,7 +3,7 @@ package contrast
 import (
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // Backdrops are the fills the PDF paints behind a faint ink's text (decision 113, the text paint
@@ -16,16 +16,19 @@ type Backdrop struct {
 	Text string
 }
 
-// DocumentBackdrops are the document's recorded backdrops; nil when it has none.
-func DocumentBackdrops(document rec.Map) Backdrops {
-	paint, _ := document["text_paint"].(rec.Map)
+// DocumentBackdropsOf are the document's recorded backdrops; nil when it has none.
+func DocumentBackdropsOf(doc *paperdoc.Document) Backdrops {
+	if doc == nil {
+		return nil
+	}
+	paint, _ := doc.Extra["text_paint"].(map[string]any)
 	list, _ := paint["backdrops"].([]any)
 	if len(list) == 0 {
 		return nil
 	}
 	result := Backdrops{}
 	for _, value := range list {
-		entry := rec.AsMap(value)
+		entry, _ := value.(map[string]any)
 		ink, _ := entry["ink"].(string)
 		fill, _ := entry["fill"].(string)
 		text, _ := entry["text"].(string)
@@ -36,18 +39,20 @@ func DocumentBackdrops(document rec.Map) Backdrops {
 	return result
 }
 
-// Of is the fill the PDF paints behind a text span: among its ink's backdrops, the one whose text
+// OfSpan is the fill the PDF paints behind a text span: among its ink's backdrops, the one whose text
 // holds the most of the span's characters, word by word (a word may hold a picture's two colours,
 // a title page's band and the frame below it), the one the ink reads worst on among equals; ""
 // when the span is not text in a recorded ink or one of its words is on no backdrop (the paper).
-func (b Backdrops) Of(span rec.Map) string {
-	color, colored := span["color"].(string)
-	text, texted := span["text"].(string)
-	backdrops := b[color]
-	if !colored || !texted || span["type"] == "rule" || len(backdrops) == 0 {
+func (b Backdrops) OfSpan(span *paperdoc.Span) string {
+	if span == nil || span.Color == nil || span.Text == nil || span.Type == "rule" {
 		return ""
 	}
-	words := strings.Fields(text)
+	color := *span.Color
+	backdrops := b[color]
+	if len(backdrops) == 0 {
+		return ""
+	}
+	words := strings.Fields(*span.Text)
 	if len(words) == 0 {
 		return ""
 	}

@@ -7,11 +7,11 @@ package svgoutline
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/geometry"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // number is SVGPathBounds::NUMBER.
@@ -126,7 +126,7 @@ func tokens(path string) []string {
 		}
 		token := number.FindString(path[index:])
 		if token == "" {
-			rec.Fail("Malformed SVG outline path")
+			fail("Malformed SVG outline path")
 		}
 		result = append(result, token)
 		index += len(token)
@@ -144,13 +144,13 @@ func (p *pathBounds) parse(path string) {
 		}
 		size, ok := arity[strings.ToUpper(command)]
 		if !ok {
-			rec.Fail("Unsupported SVG outline command")
+			fail("Unsupported SVG outline command")
 		}
 		values := []any{}
 		for _, token := range data[index:min(index+size, len(data))] {
 			value, valid := rubyFloat(token)
 			if !valid {
-				rec.Fail("Invalid SVG outline coordinate")
+				fail("Invalid SVG outline coordinate")
 			}
 			values = append(values, value)
 		}
@@ -158,7 +158,7 @@ func (p *pathBounds) parse(path string) {
 		index += size
 		command = implicitCommand(command)
 		if size > 0 && index > len(data) {
-			rec.Fail("Incomplete SVG outline segment")
+			fail("Incomplete SVG outline segment")
 		}
 	}
 }
@@ -191,7 +191,7 @@ func (p *pathBounds) draw(command string, values []float64) {
 	kind := strings.ToUpper(command)
 	relative := command != kind
 	if p.start == nil && kind != "M" {
-		rec.Fail("SVG outline must begin with moveto")
+		fail("SVG outline must begin with moveto")
 	}
 	var points [][2]float64
 	if kind != "H" && kind != "V" && kind != "Z" {
@@ -335,7 +335,7 @@ func parseTransform(text string) []float64 {
 			index++
 		}
 		if name == "" || index >= len(text) || text[index] != '(' {
-			rec.Fail("Malformed SVG transform")
+			fail("Malformed SVG transform")
 		}
 		var values []float64
 		values, index = transformParameters(text, index+1)
@@ -358,11 +358,11 @@ func transformParameters(text string, index int) ([]float64, int) {
 		}
 		token := number.FindString(text[index:])
 		if token == "" {
-			rec.Fail("Invalid SVG transform parameter")
+			fail("Invalid SVG transform parameter")
 		}
 		value, ok := rubyFloat(token)
 		if !ok {
-			rec.Fail("Invalid SVG transform parameter")
+			fail("Invalid SVG transform parameter")
 		}
 		values = append(values, value)
 		index += len(token)
@@ -398,7 +398,7 @@ func transformMatrix(name string, values []float64) []float64 {
 		}
 		return []float64{1, tangent, 0, 1, 0, 0}
 	}
-	rec.Fail("Unsupported SVG transform")
+	fail("Unsupported SVG transform")
 	return nil
 }
 
@@ -411,12 +411,10 @@ func floats(values []float64) []any {
 }
 
 func transformArity(values []float64, allowed ...int) {
-	for _, size := range allowed {
-		if len(values) == size {
-			return
-		}
+	if slices.Contains(allowed, len(values)) {
+		return
 	}
-	rec.Fail("SVG transform arity differs")
+	fail("SVG transform arity differs")
 }
 
 func rotation(values []float64) []float64 {

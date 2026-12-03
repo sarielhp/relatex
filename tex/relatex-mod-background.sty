@@ -1,0 +1,22 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-background}[2026/11/27 collector module: background]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses background.
+% Its hooks keep the label they had in the kernel file (relatex), so their order is the kernel's.
+\PushDefaultHookLabel{relatex}
+% background.sty draws \bg@material inside shipout/background (via everypage), after shipout/before
+% has already observed the page box. Bracket \bg@material as 'background' page decoration (and
+% graphics decoration so its tikzpicture is not treated as an unsupported graphic), then observe
+% those 'background'-tagged nodes at shipout.
+\ltd@ifhookable\bg@material{+}{%
+  \AddToHook{cmd/bg@material/before}[relatex-background]{%
+    \directlua{ltd.page_begin('background'); if ltd.graphics then ltd.graphics.limits.decoration(true) end}}%
+  \AddToHook{cmd/bg@material/after}[relatex-background]{%
+    \directlua{if ltd.graphics then ltd.graphics.limits.decoration(false) end; ltd.page_end()}}}{}
+\AddToHook{shipout}[relatex-background]{%
+  \directlua{ltd.shipout_decorations(tex.box['ShipoutBox'], 'background')}}
+\PopDefaultHookLabel
+\endinput

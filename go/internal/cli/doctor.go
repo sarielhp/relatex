@@ -14,7 +14,6 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/pdfpaint"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
@@ -47,6 +46,7 @@ type doctorReport struct {
 	Ready       bool              `json:"ready"`
 	Tools       []toolCheck       `json:"tools"`
 	TeXLive     string            `json:"texlive_root"`
+	TeXInstall  string            `json:"install_tex,omitempty"`
 	Missing     []string          `json:"missing_tex_files"`
 	Sandbox     string            `json:"sandbox"`
 	Directories map[string]string `json:"directories"`
@@ -56,36 +56,37 @@ type doctorReport struct {
 const (
 	texLiveLinux   = "TeX Live from https://tug.org/texlive/ (install-tl), or RELATEX_TEXLIVE / RELATEX_ENGINE"
 	texLiveWindows = "TeX Live from https://tug.org/texlive/windows.html (install-tl-windows.exe), or RELATEX_TEXLIVE"
-	popplerLinux   = "apt install poppler-utils"
 	popplerWindows = "scoop install poppler"
 )
 
-func doctorTools() []toolSpec {
+func doctorTools(d linuxDistro) []toolSpec {
+	tex := d.texLive()
+	poppler := d.packages("poppler-utils", "poppler-utils", "poppler")
 	return []toolSpec{
-		{"lualatex", "--version", findEngine, true, texLiveLinux, texLiveWindows},
-		{"kpsewhich", "--version", beside("kpsewhich"), true, texLiveLinux, texLiveWindows},
-		{"luaotfload-tool", "--version", beside("luaotfload-tool"), true, texLiveLinux, texLiveWindows},
-		{"biber", "--version", beside("biber"), false, texLiveLinux, texLiveWindows},
-		{"bibtex", "--version", beside("bibtex"), false, texLiveLinux, texLiveWindows},
-		{"makeindex", "", beside("makeindex"), false, texLiveLinux, texLiveWindows},
-		{"epstopdf", "--version", beside("epstopdf"), false, texLiveLinux, texLiveWindows},
-		{"vftovp", "--version", findVFtoVP, true, texLiveLinux, texLiveWindows},
-		{"mutool", "-v", resolved("mutool"), true, "MuPDF " + pinnedMuPDF() + " (https://mupdf.com/releases)",
+		{"lualatex", "--version", findEngine, true, tex, texLiveWindows},
+		{"kpsewhich", "--version", beside("kpsewhich"), true, tex, texLiveWindows},
+		{"luaotfload-tool", "--version", beside("luaotfload-tool"), true, tex, texLiveWindows},
+		{"biber", "--version", beside("biber"), false, d.biber(), texLiveWindows},
+		{"bibtex", "--version", beside("bibtex"), false, tex, texLiveWindows},
+		{"makeindex", "", beside("makeindex"), false, tex, texLiveWindows},
+		{"epstopdf", "--version", beside("epstopdf"), false, tex, texLiveWindows},
+		{"vftovp", "--version", findVFtoVP, true, tex, texLiveWindows},
+		{"mutool", "-v", resolved("mutool"), true, d.mupdf(),
 			"scoop install mupdf (MuPDF " + pinnedMuPDF() + ")"},
-		{"qpdf", "--version", resolved("qpdf"), true, "apt install qpdf", "scoop install qpdf"},
-		{"pdfinfo", "-v", resolved("pdfinfo"), true, popplerLinux, popplerWindows},
-		{"pdftocairo", "-v", resolved("pdftocairo"), true, popplerLinux, popplerWindows},
-		{"pdftotext", "-v", resolved("pdftotext"), true, popplerLinux, popplerWindows},
-		{"pdftoppm", "-v", resolved("pdftoppm"), true, popplerLinux, popplerWindows},
-		{"typst", "--version", resolved("typst"), false, "https://github.com/typst/typst/releases", "scoop install typst"},
-		{"browser", "", findBrowser, false, "apt install chromium, or RELATEX_CHROMIUM",
+		{"qpdf", "--version", resolved("qpdf"), true, d.commonPackage("qpdf"), "scoop install qpdf"},
+		{"pdfinfo", "-v", resolved("pdfinfo"), true, poppler, popplerWindows},
+		{"pdftocairo", "-v", resolved("pdftocairo"), true, poppler, popplerWindows},
+		{"pdftotext", "-v", resolved("pdftotext"), true, poppler, popplerWindows},
+		{"pdftoppm", "-v", resolved("pdftoppm"), true, poppler, popplerWindows},
+		{"typst", "--version", resolved("typst"), false, d.typst(), "scoop install typst"},
+		{"browser", "", findBrowser, false, d.browser(),
 			"Microsoft Edge (part of Windows), or RELATEX_CHROMIUM"},
-		{"verapdf", "--version", resolved("verapdf"), false, "https://verapdf.org/software/", "https://verapdf.org/software/"},
-		{"zstd", "--version", onPath("zstd"), false, "apt install zstd", "scoop install zstd"},
-		{"rsvg-convert", "--version", resolved("rsvg-convert"), false, "apt install librsvg2-bin", "scoop install rsvg-convert"},
-		{"tesseract", "--version", resolved("tesseract"), false, "apt install tesseract-ocr", "scoop install tesseract"},
-		{"mktextfm", "", beside("mktextfm"), false, texLiveLinux, texLiveWindows},
-		{"mf", "--version", findMetafont, false, texLiveLinux, texLiveWindows},
+		{"verapdf", "--version", resolved("verapdf"), false, d.veraPDF(), "https://verapdf.org/software/"},
+		{"zstd", "--version", resolved("zstd"), false, d.commonPackage("zstd"), "scoop install zstd"},
+		{"rsvg-convert", "--version", resolved("rsvg-convert"), false, d.packages("librsvg2-bin", "librsvg2-tools", "librsvg"), "scoop install rsvg-convert"},
+		{"tesseract", "--version", resolved("tesseract"), false, d.ocr(), "scoop install tesseract"},
+		{"mktextfm", "", beside("mktextfm"), false, tex, texLiveWindows},
+		{"mf", "--version", findMetafont, false, tex, texLiveWindows},
 	}
 }
 
@@ -95,12 +96,13 @@ var doctorEffects = map[string]string{
 	"bibtex":       "papers with \\bibliography or biblatex backend=bibtex cannot build their bibliography",
 	"makeindex":    "papers with an index (\\printindex) get no index entries",
 	"epstopdf":     "EPS figures are not converted and their drawings are missing",
+	"ghostscript":  "EPS figures are not converted (epstopdf runs Ghostscript) and their drawings are missing",
 	"typst":        "no Typst output and no Typst check of the bibliography",
 	"browser":      "no browser rendering of the HTML (screenshots, MathML checks)",
 	"verapdf":      "no PDF/UA validation of the tagged PDF",
 	"zstd":         "stage caches stay uncompressed (larger on disk)",
 	"rsvg-convert": "the check that a redrawn SVG figure matches its source reports a render failure instead of a verdict",
-	"tesseract":    "no OCR of text inside bitmap figures; their alt-text drafts rest on the picture alone",
+	"tesseract":    "no OCR of text inside bitmap figures or drawn as pen strokes; their alt-text drafts rest on the picture alone",
 	"mktextfm":     "fonts with no ready TFM metrics (Metafont fonts) cannot be generated and the build fails on them",
 	"mf":           "Metafont fonts cannot be generated (mktextfm needs it)",
 	"fc-list":      "installed system fonts are not found; papers that load them by name (fontspec) fall back to TeX Live fonts",
@@ -114,19 +116,21 @@ func findMetafont(engine string) (string, string) {
 	return beside("mf-nowin")(engine)
 }
 
-// extraTools are the programs only some platforms have: fontconfig on Unix (Windows scans its font folders).
-func extraTools() []toolSpec {
+// extraTools are the programs only some platforms have: fontconfig on Unix (Windows scans its font folders),
+// and Ghostscript as a program of its own (on Windows epstopdf runs TeX Live's).
+func extraTools(d linuxDistro) []toolSpec {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
-	return []toolSpec{{"fc-list", "--version", onPath("fc-list"), false, "apt install fontconfig", ""}}
+	return []toolSpec{{"ghostscript", "--version", resolved("ghostscript"), false, d.commonPackage("ghostscript"), ""},
+		{"fc-list", "--version", resolved("fc-list"), false, d.commonPackage("fontconfig"), ""}}
 }
 
 // doctorSpec is relatex doctor: every program relatex starts, with its path, version and where it was
 // found (a RELATEX_* variable, TeX Live, beside the engine or PATH), and how to install a missing
 // one; then the TeX files, the sandbox and the directories relatex uses. It exits 1 when a
 // required program is missing. With a paper it checks that paper's TeX files instead.
-func doctorSpec() commandSpec {
+func doctorSpec(root string) commandSpec {
 	asJSON, withTlmgr, main := false, false, ""
 	options := []clihelp.Option{
 		switchFlag("--json", "Print the JSON form instead of the text form", func() { asJSON = true }),
@@ -150,39 +154,45 @@ func doctorSpec() commandSpec {
 			if withTlmgr || main != "" {
 				fail("--tlmgr and --main need a paper: relatex doctor PAPER")
 			}
-			return doctor(asJSON)
+			return doctor(root, asJSON)
 		}}
 }
 
-func doctor(asJSON bool) ojson.Object {
-	report := diagnose()
+func doctor(root string, asJSON bool) ojson.Object {
+	report := diagnose(root, hostDistro())
 	status := 0
 	if !report.Ready {
 		status = 1
 	}
 	if asJSON {
-		data, _ := json.MarshalIndent(report, "", "  ")
+		data, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			failRuntime("%v", err)
+		}
 		panic(&exitRequest{stdout: string(data) + "\n", status: status})
 	}
 	panic(&exitRequest{stdout: report.text(), status: status})
 }
 
-func diagnose() doctorReport {
-	report := doctorReport{Version: version(), Platform: runtime.GOOS + "/" + runtime.GOARCH, Ready: true,
+func diagnose(root string, d linuxDistro) doctorReport {
+	report := doctorReport{Version: version(root), Platform: runtime.GOOS + "/" + runtime.GOARCH, Ready: true,
 		TeXLive: command.TeXLiveRoot(), Sandbox: sandboxMode(), Directories: doctorDirectories(),
 		Notes: platformNotes()}
 	engine, _ := findEngine("")
-	for _, spec := range append(doctorTools(), extraTools()...) {
+	for _, spec := range append(doctorTools(d), extraTools(d)...) {
 		check := spec.check(engine)
 		report.Ready = report.Ready && (check.Path != "" || !check.Required)
 		report.Tools = append(report.Tools, check)
 	}
 	if runtime.GOOS != "windows" {
-		check := toolSpec{"bwrap", "--version", onPath("bwrap"), true, "apt install bubblewrap", ""}.check(engine)
+		check := toolSpec{"bwrap", "--version", resolved("bwrap"), true, d.commonPackage("bubblewrap"), ""}.check(engine)
 		report.Ready = report.Ready && check.Path != ""
 		report.Tools = append(report.Tools, check)
 	}
 	report.Missing = missingTeXFiles(engine)
+	if d != "" && engine != "" && len(report.Missing) > 0 {
+		report.TeXInstall = d.texLive()
+	}
 	report.Ready = report.Ready && len(report.Missing) == 0
 	return report
 }
@@ -262,14 +272,14 @@ func onPath(name string) func(string) (string, string) {
 }
 
 func findBrowser(string) (string, string) {
+	if source := browser.RemoteSource(); source != "" {
+		return "remote browser", source
+	}
 	if path := os.Getenv("RELATEX_CHROMIUM"); path != "" {
 		return command.Executable(path), "RELATEX_CHROMIUM"
 	}
 	if path := command.ConfiguredTool("browser"); path != "" {
 		return command.Executable(path), "config"
-	}
-	if endpoint := os.Getenv(browser.EndpointVariable); endpoint != "" {
-		return endpoint, browser.EndpointVariable
 	}
 	if path := browser.DefaultBrowser(); command.IsExecutable(path) {
 		return path, "default"
@@ -282,7 +292,7 @@ func findBrowser(string) (string, string) {
 func missingTeXFiles(engine string) (missing []string) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			if _, ok := recovered.(rec.Failure); !ok {
+			if _, ok := anyFailureMessage(recovered); !ok {
 				panic(recovered)
 			}
 			missing = []string{"(the TeX installation cannot be inspected)"}
@@ -291,7 +301,7 @@ func missingTeXFiles(engine string) (missing []string) {
 	if engine == "" {
 		return []string{"(no lualatex)"}
 	}
-	for name, value := range rec.AsMap(texsandbox.Current(engine).Report["files"]) {
+	for name, value := range requireMap(texsandbox.Current(engine).Report["files"]) {
 		if value == nil {
 			missing = append(missing, name)
 		}
@@ -322,6 +332,9 @@ func (r doctorReport) text() string {
 	fmt.Fprintf(&out, "\nTeX Live  %s\n", r.TeXLive)
 	if len(r.Missing) > 0 {
 		fmt.Fprintf(&out, "  missing TeX files: %s\n", strings.Join(r.Missing, ", "))
+	}
+	if r.TeXInstall != "" {
+		fmt.Fprintf(&out, "  install: %s\n", r.TeXInstall)
 	}
 	fmt.Fprintf(&out, "Sandbox   %s\n", r.Sandbox)
 	for _, name := range []string{"cache", "temporary", "config"} {

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // codeCSS sets a listing as its PDF prints it: the lines' own text styles name the font, so the
@@ -19,24 +19,23 @@ pre.code > code { font: inherit; }
 // A float the page break placed between two lines (a table or figure printed where the listing
 // continues) is a child too: the listing is then a div of one pre per run of lines, the float
 // written between them where it stands.
-func (p *Paper) codeNode(identifier string, node rec.Map) string {
+func (p *Paper) codeNode(identifier string, node *paperdoc.Node) string {
 	runs := [][]string{{}}
 	floats := []string{}
-	for _, child := range rec.FetchList(node, "children") {
-		id := rec.AsString(child)
+	for _, id := range node.Children {
 		line := p.node(id)
-		kind := rec.FetchString(line, "type")
+		kind := line.Type
 		if slices.Contains(floatTypes, kind) {
 			floats = append(floats, p.RenderNode(id))
 			runs = append(runs, []string{})
 			continue
 		}
 		if kind != "paragraph" {
-			rec.Fail("A code block holds only its lines")
+			fail("A code block holds only its lines")
 		}
 		runs[len(runs)-1] = append(runs[len(runs)-1], p.withLongDescriptions(func() string {
 			return "<code id=\"" + id + "\" data-block=\"paragraph\" class=\"code-line\">" +
-				p.spans(rec.FetchList(line, "content")) + "</code>"
+				p.spans(line.Content) + "</code>"
 		}))
 	}
 	if len(floats) == 0 {

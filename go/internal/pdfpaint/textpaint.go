@@ -1,6 +1,7 @@
 package pdfpaint
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -13,11 +14,9 @@ import (
 	"time"
 
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/fontbinding"
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/nativetrace"
 	"github.com/sarielhp/relatex/internal/paintmodel"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The text paint proof of PDFTextPaint: a bounded native paint profile. Unsupported ink is
@@ -28,45 +27,66 @@ var (
 	unsupportedElements = []string{"clip_stroke_text", "mask"}
 )
 
-// CaptureText is PDFTextPaint.new(pdf, pdf_media_groups:).capture and its directory.
-func CaptureText(pdf string, mediaGroups bool) (paint rec.Map, directory string) {
+// TextPaintProof is the typed native text paint proof written to paint.json.
+type TextPaintProof struct {
+	Pages         int64
+	Glyphs        int64
+	Status        string
+	PDFSHA256     string
+	HelperSHA256  string
+	TraceSHA256   string
+	Color         string
+	SchemaVersion string
+	GroupProfile  string
+	Canvas        string
+	Inks          []string
+	Backdrops     []paintmodel.Backdrop
+}
+
+func captureText(pdf string, mediaGroups bool, figures ...FigureBoxes) (proof TextPaintProof, directory string) {
 	pdf, _ = filepath.Abs(pdf)
 	directory = filepath.Join(command.Scratch("text-paint-"), "evidence")
 	if exists(directory) {
-		rec.Fail("Text paint output must be new")
+		fail("Text paint output must be new")
 	}
 	mkdir(directory)
 	original, helper := command.FileDigest(pdf), command.FileDigest(tool())
 	runText([]string{tool(), "-v"}, directory, "version", directory, 5*time.Second)
-	if data, _ := os.ReadFile(filepath.Join(directory, "version.log")); !SupportedVersion(rec.Strip(string(data))) {
-		rec.Fail("Unsupported text paint helper")
+	if data, _ := os.ReadFile(filepath.Join(directory, "version.log")); !SupportedVersion(stripText(string(data))) {
+		fail("Unsupported text paint helper")
 	}
 	path := filepath.Join(directory, "text.xml")
 	runText(command.MutoolDrawCommand(tool(), "-F", "trace", "-o", path, filepath.Base(pdf)), directory, "trace", filepath.Dir(pdf), 60*time.Second)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
-	pages, glyphs, inks, canvas, backdrops := inspectTrace(data, mediaGroups)
+	figureBoxes := readFigureBoxes(pdf)
+	if len(figures) > 0 {
+		figureBoxes = figures[0]
+	}
+	pages, glyphs, inks, canvas, backdrops := inspectTrace(data, mediaGroups, figureBoxes)
 	if command.FileDigest(pdf) != original || command.FileDigest(tool()) != helper {
-		rec.Fail("Text paint PDF or helper changed")
+		fail("Text paint PDF or helper changed")
 	}
-	paint = rec.Map{"pages": pages, "glyphs": glyphs, "status": "native_text_paint_verified", "pdf_sha256": original,
-		"helper_sha256": helper, "trace_sha256": command.FileDigest(path), "color": paintmodel.Color}
+	proof = TextPaintProof{
+		Pages:        pages,
+		Glyphs:       glyphs,
+		Status:       "native_text_paint_verified",
+		PDFSHA256:    original,
+		HelperSHA256: helper,
+		TraceSHA256:  command.FileDigest(path),
+		Color:        paintmodel.Color,
+		Canvas:       canvas,
+		Inks:         inks,
+		Backdrops:    backdrops,
+	}
 	if mediaGroups {
-		paint["schema_version"], paint["group_profile"] = paintmodel.TextVersion, paintmodel.MediaGroupProfile
+		proof.SchemaVersion = paintmodel.TextVersion
+		proof.GroupProfile = paintmodel.MediaGroupProfile
 	}
-	if canvas != "" {
-		paint["canvas"] = canvas
-	}
-	if len(inks) > 0 {
-		paint["inks"] = inks
-	}
-	if len(backdrops) > 0 {
-		paint["backdrops"] = backdrops
-	}
-	fontbinding.WriteJSON(filepath.Join(directory, "paint.json"), paint)
-	return paint, directory
+	writeTextProofJSON(filepath.Join(directory, "paint.json"), proof)
+	return proof, directory
 }
 
 func runText(arguments []string, directory, name, workdir string, timeout time.Duration) {
@@ -95,17 +115,13 @@ func (t *traceState) addInk(hex string) {
 }
 
 // inkList is the distinct non-black fills, sorted.
-func (t *traceState) inkList() []any {
+func (t *traceState) inkList() []string {
 	list := make([]string, 0, len(t.inks))
 	for hex := range t.inks {
 		list = append(list, hex)
 	}
 	slices.Sort(list)
-	result := make([]any, len(list))
-	for index, hex := range list {
-		result[index] = hex
-	}
-	return result
+	return list
 }
 
 // linkLayerText: ocgx2's ocgcolorlinks sets a link's text as a clip (render mode 7) and
@@ -113,53 +129,68 @@ func (t *traceState) inkList() []any {
 // screen): the glyphs are painted, in the layer's colour. A clip text is accepted only when
 // a fill inside a layer follows before any other text or page; anything else stays
 // unsupported.
-func linkLayerText(name string, open []*node, state *traceState) bool {
+func linkLayerText(name string, open []*node, state *traceState, figureBoxes FigureBoxes) bool {
 	switch name {
 	case "clip_text":
 		if state.clipText {
-			rec.Fail("Unsupported text paint operation")
+			fail("Unsupported text paint operation")
+		}
+		if unsupportedGroupText(open, figureBoxes) {
+			fail("Unsupported PDF media compositing group")
+		}
+		// papers4/0991: a placed raster figure's own labels, set as clips its image is filled through,
+		// inside the figure's group: the graphic's paint, and no page text, so the clip stays closed.
+		if placedFigureRun(open, figureBoxes) && !inLayer(open) {
+			state.texts++
+			return true
 		}
 		state.clipText = true
 		state.texts++
 		return true
 	case "fill_path":
-		for _, row := range open {
-			if row.Name == "layer" {
-				state.clipText = false
-				break
-			}
+		if inLayer(open) {
+			state.clipText = false
 		}
 	case "fill_text", "page":
 		if state.clipText {
-			rec.Fail("Unsupported text paint operation")
+			fail("Unsupported text paint operation")
 		}
 	}
 	return false
 }
 
+// inLayer reports whether an optional-content layer encloses the element.
+func inLayer(open []*node) bool {
+	return slices.ContainsFunc(open, func(row *node) bool { return row.Name == "layer" })
+}
+
 // inspectTrace is PDFTextPaint.inspect_trace!: one streaming pass over mutool's trace, every
 // element checked as it is read.
-func inspectTrace(data []byte, mediaGroups bool) (pages, glyphs int64, inks []any, canvas string, backdrops []any) {
+func inspectTrace(data []byte, mediaGroups bool, figures ...FigureBoxes) (pages, glyphs int64, inks []string, canvas string, backdrops []paintmodel.Backdrop) {
 	if nativetrace.Declared(data) {
-		rec.Fail("Text paint trace declarations forbidden")
+		fail("Text paint trace declarations forbidden")
 	}
-	state := inspectPieces(data, mediaGroups)
+	var figureBoxes FigureBoxes
+	if len(figures) > 0 {
+		figureBoxes = figures[0]
+	}
+	state := inspectPieces(data, mediaGroups, figureBoxes)
 	if state.clipText {
-		rec.Fail("Unsupported text paint operation")
+		fail("Unsupported text paint operation")
 	}
 	for index, page := range state.pages {
 		if page != int64(index+1) {
-			rec.Fail("Incomplete text paint pages")
+			fail("Incomplete text paint pages")
 		}
 	}
 	if len(state.pages) == 0 {
-		rec.Fail("Incomplete text paint pages")
+		fail("Incomplete text paint pages")
 	}
 	if state.texts == 0 {
-		rec.Fail("Missing native text paint")
+		fail("Missing native text paint")
 	}
 	if state.glyphs <= 0 {
-		rec.Fail("Empty native text paint")
+		fail("Empty native text paint")
 	}
 	canvas = canvasOf(state.canvas.pages, len(state.pages))
 	return int64(len(state.pages)), state.glyphs, state.inkList(), canvas, state.backdrop.backdrops(canvas)
@@ -168,7 +199,7 @@ func inspectTrace(data []byte, mediaGroups bool) (pages, glyphs int64, inks []an
 // inspectPieces reads the trace: a large one in runs of whole pages side by side, whose totals add up. A
 // page may not end inside a clipped text run (the next element fails), so each run starts clean and one
 // that ends in one fails as the whole read does; the first failing run in order is raised.
-func inspectPieces(data []byte, mediaGroups bool) *traceState {
+func inspectPieces(data []byte, mediaGroups bool, figureBoxes FigureBoxes) *traceState {
 	pieces := nativetrace.Pieces(data)
 	if pieces == nil {
 		pieces = [][]byte{data}
@@ -177,20 +208,18 @@ func inspectPieces(data []byte, mediaGroups bool) *traceState {
 	failures := make([]any, len(pieces))
 	var group sync.WaitGroup
 	for index, piece := range pieces {
-		group.Add(1)
-		go func() {
-			defer group.Done()
+		group.Go(func() {
 			defer func() { failures[index] = recover() }()
 			state := &traceState{}
 			eachElement(piece, func(name string, attrs map[string]string, open []*node) {
 				state.canvas.visit(name, attrs, open)
 				state.backdrop.visit(name, attrs, open)
-				inspectElement(name, attrs, open, state, mediaGroups)
+				inspectElement(name, attrs, open, state, mediaGroups, figureBoxes)
 			})
 			state.canvas.finish()
 			state.backdrop.closePath()
 			states[index] = state
-		}()
+		})
 	}
 	group.Wait()
 	for _, failure := range failures {
@@ -201,7 +230,7 @@ func inspectPieces(data []byte, mediaGroups bool) *traceState {
 	merged := &traceState{}
 	for index, state := range states {
 		if state.clipText && index < len(states)-1 {
-			rec.Fail("Unsupported text paint operation")
+			fail("Unsupported text paint operation")
 		}
 		merged.pages = append(merged.pages, state.pages...)
 		merged.texts += state.texts
@@ -221,52 +250,70 @@ func inspectPieces(data []byte, mediaGroups bool) *traceState {
 	return merged
 }
 
-func inspectElement(name string, attrs map[string]string, open []*node, state *traceState, mediaGroups bool) {
+func inspectElement(name string, attrs map[string]string, open []*node, state *traceState, mediaGroups bool, figureBoxes FigureBoxes) {
 	if slices.Contains(unsupportedElements, name) {
-		rec.Fail("Unsupported text paint operation")
+		fail("Unsupported text paint operation")
 	}
-	if linkLayerText(name, open, state) {
+	if linkLayerText(name, open, state, figureBoxes) {
 		return
 	}
 	switch name {
 	case "page":
-		state.pages = append(state.pages, rec.ToI(attrs["number"]))
+		state.pages = append(state.pages, toInt(attrs["number"]))
 	case "fill_text", "stroke_text":
-		for _, row := range open {
-			if row.Name == "tile" {
-				rec.Fail("Unsupported text paint operation")
-			}
-			if row.Name == "group" && alphaValue(row.Attrs) < 1 {
-				rec.Fail("Unsupported PDF media compositing group")
-			}
-		}
-		state.addInk(verifyInk(attrs))
-		state.texts++
+		inspectTextRun(attrs, open, state, figureBoxes)
 	case "g":
-		if glyphRun(open) {
+		if glyphRun(open) && !transparentRun(open[len(open)-2].Attrs) {
 			state.glyphs++
 		}
 	case "group":
-		var page map[string]string
-		for index := len(open) - 1; index >= 0; index-- {
-			if open[index].Name == "page" {
-				page = open[index].Attrs
-				break
-			}
-		}
-		if ok := tryGroup(attrs, page); !ok {
-			if !mediaGroups {
-				verifyGroup(attrs, page)
-			}
-			parents := []map[string]string{}
-			for _, row := range open {
-				if row.Name == "group" {
-					parents = append(parents, row.Attrs)
-				}
-			}
-			verifyMediaGroup(attrs, page, parents)
+		inspectGroup(attrs, open, mediaGroups)
+	}
+}
+
+// inspectGroup checks one compositing group against the media group and figure evidence.
+func inspectGroup(attrs map[string]string, open []*node, mediaGroups bool) {
+	page := openPage(open)
+	if tryGroup(attrs, page) {
+		return
+	}
+	if !mediaGroups {
+		verifyGroup(attrs, page)
+	}
+	parents := []map[string]string{}
+	for _, row := range open {
+		if row.Name == "group" {
+			parents = append(parents, row.Attrs)
 		}
 	}
+	verifyMediaGroup(attrs, page, parents)
+}
+
+// openPage is the attrs of the nearest open page, nil when none is open.
+func openPage(open []*node) map[string]string {
+	for _, item := range slices.Backward(open) {
+		if item.Name == "page" {
+			return item.Attrs
+		}
+	}
+	return nil
+}
+
+// inspectTextRun counts a text run's ink, unless it is transparent or composed unsupportedly.
+func inspectTextRun(attrs map[string]string, open []*node, state *traceState, figureBoxes FigureBoxes) {
+	for _, row := range open {
+		if row.Name == "tile" {
+			fail("Unsupported text paint operation")
+		}
+	}
+	if unsupportedGroupText(open, figureBoxes) {
+		fail("Unsupported PDF media compositing group")
+	}
+	if transparentRun(attrs) {
+		return // a run at alpha 0 lays no ink: neither ink nor counted text
+	}
+	state.addInk(verifyInk(attrs, figureRun(open)))
+	state.texts++
 }
 
 // alphaValue is a group's alpha; an unreadable one counts as transparent.
@@ -282,6 +329,172 @@ func alphaValue(attrs map[string]string) float64 {
 	return value
 }
 
+// FigureBoxes are placed non-raster graphic boxes in page-bottom coordinates.
+type FigureBoxes map[int64][][4]float64
+
+// readFigureBoxes: the placed graphics TeX recorded in the glyph map the acceptance reads, the
+// external pass that probe.json names (PDFTextPaint.figure_boxes_from_pdf), two directories above
+// the PDF. Never a pass file that merely lies beside the PDF: a control PDF's higher-numbered pass
+// is another build. No probe, no pass or no such map gives no figure evidence.
+func readFigureBoxes(pdf string) FigureBoxes {
+	probe := filepath.Dir(filepath.Dir(filepath.Dir(pdf)))
+	data, err := os.ReadFile(filepath.Join(probe, "probe.json"))
+	if err != nil {
+		return nil
+	}
+	var report struct {
+		Results struct {
+			External struct {
+				Passes *int64 `json:"passes"`
+			} `json:"external"`
+		} `json:"results"`
+	}
+	if json.Unmarshal(data, &report) != nil || report.Results.External.Passes == nil {
+		return nil
+	}
+	return decodeFigureBoxes(filepath.Join(probe, "external", "output", fmt.Sprintf("pass-%d.jsonl.glyphs.jsonl", *report.Results.External.Passes)))
+}
+
+// decodeFigureBoxes reads NativeFigures.boxes: each page's included PDFs (images less the rasters).
+func decodeFigureBoxes(path string) FigureBoxes {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	boxes := FigureBoxes{}
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	for {
+		var page struct {
+			Page    int64       `json:"page"`
+			Height  float64     `json:"height"`
+			Images  [][]float64 `json:"images"`
+			Rasters [][]float64 `json:"rasters"`
+		}
+		if decoder.Decode(&page) != nil {
+			break
+		}
+		height := page.Height / 65781.76
+		for _, image := range page.Images {
+			if len(image) != 4 || slices.ContainsFunc(page.Rasters, func(r []float64) bool { return slices.Equal(r, image) }) {
+				continue
+			}
+			x0, top := image[0]/65781.76, image[1]/65781.76
+			x1, bottom := image[2]/65781.76, image[3]/65781.76
+			boxes[page.Page] = append(boxes[page.Page], [4]float64{x0, height - bottom, x1, height - top})
+		}
+	}
+	return boxes
+}
+
+// unsupportedGroupText admits only the two exact, figure-local Normal group alphas found in
+// papers4/0958. The text is excluded from the page reading as graphic paint; document text
+// through a translucent or out-of-profile group remains unsupported.
+func unsupportedGroupText(open []*node, figureBoxes FigureBoxes) bool {
+	translucent := false
+	for _, row := range open {
+		if row.Name != "group" {
+			continue
+		}
+		if alphaValue(row.Attrs) < 1 || !mediaProfile(row.Attrs) {
+			translucent = true
+			if !figureTranslucentProfile(row.Attrs) {
+				return true
+			}
+		}
+	}
+	return translucent && !placedFigureRun(open, figureBoxes)
+}
+
+// placedFigureRun is PDFTextPaint.placed_figure_run?: a group whose box is a graphic TeX placed.
+func placedFigureRun(open []*node, figureBoxes FigureBoxes) bool {
+	var page map[string]string
+	for _, item := range slices.Backward(open) {
+		if item.Name == "page" {
+			page = item.Attrs
+			break
+		}
+	}
+	if page == nil {
+		return false
+	}
+	for _, row := range open {
+		if row.Name != "group" {
+			continue
+		}
+		box := floats(row.Attrs["bbox"])
+		if len(box) != 4 {
+			continue
+		}
+		for _, placed := range figureBoxes[toInt(page["number"])] {
+			if samePlacedBox(box, placed, page["mediabox"]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// samePlacedBox compares a group's trace box with a placed graphic's box (page-bottom coordinates),
+// converting through the page height as NativePageBox.placed_graphics does.
+func samePlacedBox(group []float64, placed [4]float64, mediabox string) bool {
+	bounds := floats(mediabox)
+	if len(bounds) != 4 {
+		return false
+	}
+	height := math.Abs(bounds[3] - bounds[1])
+	trace := []float64{placed[0], height - placed[3], placed[2], height - placed[1]}
+	for index := range group {
+		if math.Abs(group[index]-trace[index]) > 0.1 {
+			return false
+		}
+	}
+	return true
+}
+
+// mediaProfile: isolation and knockout 0 or 1, blend mode Normal, 0 < alpha <= 1.
+func mediaProfile(attrs map[string]string) bool {
+	return mediaAttributes(attrs) && slices.Contains([]string{"0", "1"}, attrs["isolated"]) &&
+		slices.Contains([]string{"0", "1"}, attrs["knockout"]) && attrs["blendmode"] == "Normal" &&
+		alphaValue(attrs) > 0 && alphaValue(attrs) <= 1
+}
+
+// mediaAttributes: a group with exactly the traced attributes and a numeric alpha.
+func mediaAttributes(attrs map[string]string) bool {
+	if len(attrs) != 5 {
+		return false
+	}
+	for _, key := range []string{"alpha", "bbox", "blendmode", "isolated", "knockout"} {
+		if !hasKey(attrs, key) {
+			return false
+		}
+	}
+	_, err := strconv.ParseFloat(attrs["alpha"], 64)
+	return err == nil
+}
+
+// figureTranslucentProfile: papers4/0958's Canva placed PDF paints text inside isolated Normal
+// groups at exactly alpha .7 and .85.
+func figureTranslucentProfile(attrs map[string]string) bool {
+	return mediaAttributes(attrs) && attrs["isolated"] == "1" && attrs["knockout"] == "0" &&
+		attrs["blendmode"] == "Normal" && slices.Contains([]string{".7", ".85"}, attrs["alpha"])
+}
+
+// transparentRun: a text run whose fill alpha is exactly zero (a \phantom-like colour or a transparency
+// package's invisible text) lays no ink, like render mode 3: its glyphs are neither painted text nor
+// counted, as the independent checker reads it (pdf_text_paint.rb). An unreadable alpha is not
+// transparent (verifyInk rejects it).
+func transparentRun(attrs map[string]string) bool {
+	text, ok := attrs["alpha"]
+	if !ok {
+		return false
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	return err == nil && value == 0
+}
+
 // glyphRun: a glyph inside a span of a filled, clipped or stroked text run.
 func glyphRun(open []*node) bool {
 	if len(open) < 2 || open[len(open)-1].Name != "span" {
@@ -293,8 +506,10 @@ func glyphRun(open []*node) bool {
 // verifyInk is the paint of one painted text run: opaque, in DeviceGray, DeviceRGB, DeviceCMYK
 // or a named process separation. It
 // returns the color as #rrggbb, "" for black (the default, which is not recorded). Translucent
-// ink and other color spaces are rejected, never recolored.
-func verifyInk(attrs map[string]string) string {
+// document ink and other color spaces are rejected, never recolored; a run inside a figure's own
+// group (figureRun) is that figure's paint, opacity included: its asset carries it, so it is no
+// document ink and records none (PDFTextPaint.verify_run!).
+func verifyInk(attrs map[string]string, figure bool) string {
 	alpha, ok := attrs["alpha"]
 	if !ok {
 		alpha = "1"
@@ -302,12 +517,36 @@ func verifyInk(attrs map[string]string) string {
 	space := attrs["colorspace"]
 	hex, supported := InkHex(space, strings.Fields(attrs["color"]))
 	if strings.HasPrefix(space, "Separation(") && !supported {
-		rec.Fail("Unsupported native text separation ink")
+		fail("Unsupported native text separation ink")
 	}
-	if !supported || alpha != "1" {
-		rec.Fail("Text paint profile requires native opaque ink")
+	translucent := figure && alphaValue(attrs) > 0 && alphaValue(attrs) < 1
+	if !supported || (alpha != "1" && !translucent) {
+		fail("Text paint profile requires native opaque ink")
+	}
+	if translucent {
+		return ""
 	}
 	return hex
+}
+
+// figureRun is PDFTextPaint.figure_run?: the run lies inside a group whose box is not the ordinary page group.
+func figureRun(open []*node) bool {
+	var page map[string]string
+	for _, item := range slices.Backward(open) {
+		if item.Name == "page" {
+			page = item.Attrs
+			break
+		}
+	}
+	return page != nil && slices.ContainsFunc(open, func(row *node) bool {
+		return row.Name == "group" && !pageGroup(row.Attrs, page)
+	})
+}
+
+func pageGroup(attrs, page map[string]string) (ok bool) {
+	defer rescueFailure(&ok)
+	box := floats(attrs["bbox"])
+	return len(box) == 4 && floatsEqual(box, floats(page["mediabox"]))
 }
 
 // processSeparations: a process ink named as a separation colorant; its tint 1 is the full
@@ -380,7 +619,7 @@ func verifyGroup(attrs, page map[string]string) {
 	defer rescueArgument("Invalid native text compositing group: ")
 	expected := map[string]string{"isolated": "1", "knockout": "0", "blendmode": "Normal", "alpha": "1"}
 	if !sameExcept(attrs, expected, "bbox") {
-		rec.Fail("Unsupported native text compositing group")
+		fail("Unsupported native text compositing group")
 	}
 	box := floats(fetchAttribute(attrs, "bbox"))
 	finite := len(box) == 4
@@ -388,10 +627,10 @@ func verifyGroup(attrs, page map[string]string) {
 		finite = finite && !isInfinite(value)
 	}
 	if !finite || !(box[0] < box[2]) || !(box[1] < box[3]) {
-		rec.Fail("Invalid native text compositing bounds")
+		fail("Invalid native text compositing bounds")
 	}
 	if page == nil || !floatsEqual(box, floats(page["mediabox"])) {
-		rec.Fail("Text compositing group must cover the ordinary PDF page")
+		fail("Text compositing group must cover the ordinary PDF page")
 	}
 }
 
@@ -400,7 +639,7 @@ func isInfinite(value float64) bool { return math.IsInf(value, 0) || math.IsNaN(
 func fetchAttribute(attrs map[string]string, name string) string {
 	value, ok := attrs[name]
 	if !ok {
-		rec.RaiseArgument("key not found: %q", name)
+		raiseArgument("key not found: %q", name)
 	}
 	return value
 }
@@ -432,11 +671,17 @@ func verifyMediaGroup(attrs, page map[string]string, parents []map[string]string
 		supported = supported && slices.Contains(values, attrs[key])
 	}
 	if !supported {
-		rec.Fail("Unsupported PDF media compositing group")
+		fail("Unsupported PDF media compositing group")
 	}
 	box := geometry.Box(geometry.Floats(floats(fetchAttribute(attrs, "bbox"))))
 	if page == nil {
-		rec.Fail("PDF media group has no page")
+		fail("PDF media group has no page")
+	}
+	// A nested group that is neither isolated nor knockout, Normal and opaque composites as its parent does:
+	// it changes no paint, and its box only clips, so a box beyond the page (an embedded figure whose form box
+	// reaches past the page, papers5/1192) leaves every painted glyph as the parent paints it.
+	if len(parents) > 0 && attrs["isolated"] == "0" && attrs["knockout"] == "0" && alphaValue(attrs) == 1 && box[0] < box[2] && box[1] < box[3] {
+		return
 	}
 	bounds := geometry.Box(geometry.Floats(floats(fetchAttribute(page, "mediabox"))))
 	inside := inPage(box, bounds) && box[0] < box[2] && box[1] < box[3]
@@ -445,7 +690,7 @@ func verifyMediaGroup(attrs, page map[string]string, parents []map[string]string
 		covered = covered || enclosing(parent, bounds)
 	}
 	if !inside && !covered {
-		rec.Fail("Unbound PDF media group extent")
+		fail("Unbound PDF media group extent")
 	}
 }
 

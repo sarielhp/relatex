@@ -88,7 +88,7 @@ func TestHeadingItemsSkipBeamer(t *testing.T) {
 	for name, source := range slides {
 		t.Run(name, func(t *testing.T) {
 			directory := writePaper(t, map[string]string{"main.tex": source})
-			for _, item := range lint(t, directory, Options{}, nil) {
+			for _, item := range lint(t, directory, Options{Root: testRepoRoot}, nil) {
 				if item.Kind == "heading" {
 					t.Errorf("beamer heading %+v", item)
 				}
@@ -104,7 +104,7 @@ func TestAnnotateHeading(t *testing.T) {
 	directory := writePaper(t, map[string]string{"main.tex": source})
 	before := treeHash(t, directory)
 	destination := filepath.Join(t.TempDir(), "review")
-	marks := annotate(t, directory, destination, Options{})
+	marks := annotate(t, directory, destination, Options{Root: testRepoRoot})
 	if after := treeHash(t, directory); after != before {
 		t.Fatal("the original changed")
 	}

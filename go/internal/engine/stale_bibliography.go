@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 var (
@@ -60,14 +58,6 @@ func (p *Probe) setAsideRejectedBibliography(b build) {
 func (p *Probe) setAsideBibliography(b build, reason, writer string) {
 	name := b.job + ".bbl"
 	check(os.Rename(filepath.Join(b.working, name), filepath.Join(b.output, "supplied.bbl")))
-	degradation := rec.Map{"layer": "engine", "level": "warning", "reason": name + " " + reason,
-		"effect": "it is ignored and " + writer}
-	p.lock.Lock()
-	defer p.lock.Unlock()
-	for _, existing := range p.degradations {
-		if rec.Equal(existing, degradation) {
-			return
-		}
-	}
-	p.degradations = append(p.degradations, degradation)
+	p.addDegradation(Degradation{Layer: "engine", Level: "warning", Reason: name + " " + reason,
+		Effect: "it is ignored and " + writer})
 }

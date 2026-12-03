@@ -17,10 +17,21 @@ func TestStandardClassChapterNames(t *testing.T) {
 	if files[4].Name != "chapter-01.html" || files[5].Name != "appendix-a.html" {
 		t.Errorf("files %s and %s", files[4].Name, files[5].Name)
 	}
-	for heading, want := range map[string]string{"Chapter 12": "12", "Kapitel 3": "3", "Appendix B": "B", "1 Introduction": "1",
-		"Chapter 1 First Steps": "1", "Further Reading": "", "A Survey of Methods": "", "Chapter One": ""} {
-		if got := chapterNumber(heading); got != want {
-			t.Errorf("chapterNumber(%q) = %q, want %q", heading, got, want)
-		}
+}
+
+// The heading-number switch: a chapter whose number the collector saw print is named by that number, not by its
+// heading's text ("Appendix A" printed above a heading that reads "2"); a chapter observed unnumbered is named by its
+// title. Without a printed number the heading's text is read, as in TestWriteSplitsABookByChapter.
+func TestChapterNamesUseThePrintedNumber(t *testing.T) {
+	document := bookDocument(bookCounters)
+	nodes := document["nodes"].(map[string]any)
+	nodes["h2a"].(map[string]any)["semantics"].(map[string]any)["printed_number"] = ""
+	nodes["h3a"].(map[string]any)["semantics"].(map[string]any)["printed_number"] = "Appendix A"
+	files, reason := Write(document, bookPage)
+	if files == nil {
+		t.Fatalf("no split: %s", reason)
+	}
+	if files[4].Name != "1-grids.html" || files[5].Name != "appendix-a.html" {
+		t.Errorf("files %s and %s", files[4].Name, files[5].Name)
 	}
 }

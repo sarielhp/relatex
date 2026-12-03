@@ -200,11 +200,11 @@ func replaceGlyphs(node *rxNode, glyphs map[*rxNode]*pictureGlyph, fonts picture
 	}
 	for _, child := range node.children {
 		// Layout whitespace between two glyphs of a run is dropped: the run's text holds its spaces.
-		if len(run) > 0 && child.kind == "text" && strings.TrimSpace(child.text) == "" {
+		if layoutSpace(run, child) {
 			continue
 		}
 		glyph, ok := glyphs[child]
-		if ok && (len(run) == 0 || continues(run[len(run)-1], glyph)) {
+		if ok && continuesRun(run, glyph) {
 			run = append(run, glyph)
 			continue
 		}
@@ -215,10 +215,8 @@ func replaceGlyphs(node *rxNode, glyphs map[*rxNode]*pictureGlyph, fonts picture
 			run = append(run, glyph)
 			continue
 		}
-		if child.kind == "element" {
-			if err := replaceGlyphs(child, glyphs, fonts); err != nil {
-				return err
-			}
+		if err := replaceElement(child, glyphs, fonts); err != nil {
+			return err
 		}
 		children = append(children, child)
 	}
@@ -227,6 +225,24 @@ func replaceGlyphs(node *rxNode, glyphs map[*rxNode]*pictureGlyph, fonts picture
 	}
 	node.children = children
 	return nil
+}
+
+// layoutSpace: child is the whitespace TeX set between two glyphs of run.
+func layoutSpace(run []*pictureGlyph, child *rxNode) bool {
+	return len(run) > 0 && child.kind == "text" && strings.TrimSpace(child.text) == ""
+}
+
+// continuesRun: the glyph continues run (or opens it).
+func continuesRun(run []*pictureGlyph, glyph *pictureGlyph) bool {
+	return len(run) == 0 || continues(run[len(run)-1], glyph)
+}
+
+// replaceElement replaces the runs in an element's children.
+func replaceElement(child *rxNode, glyphs map[*rxNode]*pictureGlyph, fonts pictureFonts) error {
+	if child.kind != "element" {
+		return nil
+	}
+	return replaceGlyphs(child, glyphs, fonts)
 }
 
 // continues: the glyph follows the run's last one in its font, size and turn, on its baseline and

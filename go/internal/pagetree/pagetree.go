@@ -3,10 +3,10 @@
 package pagetree
 
 import (
+	"errors"
+	"fmt"
 	"html"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Node is one piece of a page: an element (name set), or text (name empty). Text is held decoded
@@ -181,7 +181,7 @@ func (p *parser) rawText(element *Node) {
 	closing := "</" + element.Name
 	end := strings.Index(strings.ToLower(p.source[p.at:]), closing)
 	if end < 0 {
-		rec.Fail("page: unterminated <%s> in the page", element.Name)
+		panic(fmt.Errorf("page: unterminated <%s> in the page", element.Name))
 	}
 	if end > 0 {
 		element.Children = []*Node{{Text: p.source[p.at : p.at+end]}}
@@ -215,7 +215,7 @@ func (p *parser) readAttributes(element *Node) bool {
 	for {
 		p.skipSpace()
 		if p.at >= len(p.source) {
-			rec.Fail("page: unterminated <%s> in the page", element.Name)
+			panic(fmt.Errorf("page: unterminated <%s> in the page", element.Name))
 		}
 		switch {
 		case p.source[p.at] == '>':
@@ -227,7 +227,7 @@ func (p *parser) readAttributes(element *Node) bool {
 		}
 		name := p.readName()
 		if name == "" {
-			rec.Fail("page: malformed attribute in <%s>", element.Name)
+			panic(fmt.Errorf("page: malformed attribute in <%s>", element.Name))
 		}
 		element.Attrs = append(element.Attrs, Attribute{name, p.readValue()})
 	}
@@ -245,7 +245,7 @@ func (p *parser) readValue() string {
 		quote := p.source[p.at]
 		end := strings.IndexByte(p.source[p.at+1:], quote)
 		if end < 0 {
-			rec.Fail("page: unterminated attribute value")
+			panic(errors.New("page: unterminated attribute value"))
 		}
 		value := p.source[p.at+1 : p.at+1+end]
 		p.at += end + 2

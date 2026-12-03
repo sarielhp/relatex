@@ -154,7 +154,7 @@ func patchNewBefore(old []string, added [][]string) []int {
 // patchSpans is each replaced line and each insertion, in old-line order.
 func patchSpans(count int, added [][]string, replaces []bool) []patchSpan {
 	spans := []patchSpan{}
-	for index := 0; index < count; index++ {
+	for index := range count {
 		if replaces[index] {
 			spans = append(spans, patchSpan{index, index + 1})
 		}

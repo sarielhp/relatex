@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/mathml"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Attr is an attribute as REXML holds it: its expanded name and its raw (escaped) value.
@@ -45,12 +44,6 @@ type Node struct {
 // ParsePaper is PaperMathML.parse!(source).root: validated, then read as REXML reads it.
 func ParsePaper(source string) *Node {
 	mathml.ParsePaper(source)
-	return parseRaw(source)
-}
-
-// Parse is MathML.parse!(source).root.
-func Parse(source string) *Node {
-	mathml.Parse(source)
 	return parseRaw(source)
 }
 
@@ -347,7 +340,7 @@ func parseRaw(source string) *Node {
 		p.at++
 	}
 	if p.at >= len(p.source) {
-		rec.Fail("Expected a MathML root")
+		fail("Expected a MathML root")
 	}
 	return p.element(nil)
 }

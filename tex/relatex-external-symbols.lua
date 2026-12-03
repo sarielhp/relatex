@@ -77,6 +77,12 @@ local operator_accents = {
   {'bar',22,0xAF},{'tilde',126,0x2DC},{'ddot',127,0xA8},
   {'breve',21,0x2D8},{'check',20,0x2C7},{'hat',94,0x5E}
 }
+-- T1's accent slots (t1enc.def: \` 0, \' 1, \^ 2, \~ 3, \" 4, \H 5, \r 6, \v 7, \u 8, \= 9, \. 10) as the
+-- math accents a T1 operators font declares there, spelled as the OT1 ones above and as accent_text reads them.
+local t1_accents = {
+  {'grave',0,0x60},{'acute',1,0xB4},{'hat',2,0x5E},{'tilde',3,0x2DC},{'ddot',4,0xA8},{'mathring',6,0x2DA},
+  {'check',7,0x2C7},{'breve',8,0x2D8},{'bar',9,0xAF},{'dot',10,0x2D9}
+}
 
 local function family_declared(command, family)
   local value = token.create(command)
@@ -185,6 +191,20 @@ function M.mapping(family, declaration)
     if type(mathcode) == 'table' and mathcode[2] == family and mathcode[3] == char and (roman or char == 96) then
       mapping[char] = code
     end
+  end
+  if next(mapping) then return mapping end
+end
+
+-- T1 fixes slots 0-10 as its accents in every font: fourier sets its operators in T1 (futs) and declares \bar, \hat
+-- ... on those slots (\DeclareMathAccent{\bar}{\mathalpha}{operators}{9}), which reached MathML as the control
+-- characters of their codes (\bar{\mu} as a TAB, papers6:0886). Apart from M.mapping: the family stays a text family
+-- for LuaMML, whose letters still join into one name (\exp, \sinh, \operatorname{Aut}).
+function M.accents(family, declaration)
+  if not (declaration:match('^T1/[%w]+/m/n$') or declaration:match('^T1/[%w]+/bx?/n$'))
+      or not family_declared('symoperators', family) then return nil end
+  local mapping = {}
+  for _, spec in ipairs(t1_accents) do
+    if accent_declared(spec[1], family, spec[2]) then mapping[spec[2]] = spec[3] end
   end
   if next(mapping) then return mapping end
 end

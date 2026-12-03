@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/legacyinput"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 func hexSHA(data []byte) string {
@@ -18,7 +18,7 @@ func hexSHA(data []byte) string {
 
 // latin1Input is the input manifest and probe report of test/fixtures/compat/latin1.tex (a source in
 // latin1) beside an ASCII file, as the probe re-encoded it.
-func latin1Input(t *testing.T) ([]any, rec.Map, []byte, string) {
+func latin1Input(t *testing.T) ([]any, map[string]any, []byte, string) {
 	t.Helper()
 	original, err := os.ReadFile(filepath.Join("..", "..", "..", "test", "fixtures", "compat", "latin1.tex"))
 	if err != nil {
@@ -29,20 +29,20 @@ func latin1Input(t *testing.T) ([]any, rec.Map, []byte, string) {
 		t.Fatal("the fixture is not latin1")
 	}
 	files := []any{
-		rec.Map{"path": "figs", "directory": true},
-		rec.Map{"path": "main.tex", "sha256": hexSHA(original), "bytes": int64(len(original))},
-		rec.Map{"path": "macros.sty", "sha256": hexSHA([]byte("ascii")), "bytes": int64(5)},
+		map[string]any{"path": "figs", "directory": true},
+		map[string]any{"path": "main.tex", "sha256": hexSHA(original), "bytes": int64(len(original))},
+		map[string]any{"path": "macros.sty", "sha256": hexSHA([]byte("ascii")), "bytes": int64(5)},
 	}
-	report := rec.Map{
-		"compatibility": []any{rec.Map{"shim": "inputenc"}},
-		"reencoded_inputs": []any{rec.Map{"path": "main.tex", "encoding": "latin1",
+	report := map[string]any{
+		"compatibility": []any{map[string]any{"shim": "inputenc"}},
+		"reencoded_inputs": []any{map[string]any{"path": "main.tex", "encoding": "latin1",
 			"sha256": hexSHA(original), "reencoded_sha256": hexSHA(text)}},
 	}
 	return files, report, original, hexSHA(text)
 }
 
-func reencodedFilesFailure(files []any, report rec.Map, original []byte) (err error) {
-	defer rec.Recover(&err)
+func reencodedFilesFailure(files []any, report map[string]any, original []byte) (err error) {
+	defer stagefail.Recover(&err)
 	reencodedFiles(files, report, func(string) []byte { return original })
 	return nil
 }
@@ -57,18 +57,18 @@ func TestBuiltSourceFilesNameTheReencodedCopy(t *testing.T) {
 		}
 		return original
 	})
-	if got := rec.AsMap(result[1])["sha256"]; got != reencoded {
+	if got := asMap(result[1])["sha256"]; got != reencoded {
 		t.Fatalf("main.tex %v, want %s", got, reencoded)
 	}
-	if rec.AsMap(files[1])["sha256"] != hexSHA(original) {
+	if asMap(files[1])["sha256"] != hexSHA(original) {
 		t.Fatal("the input manifest changed")
 	}
 	for _, index := range []int{0, 2} {
-		if !rec.Equal(result[index], files[index]) {
+		if !equalValues(result[index], files[index]) {
 			t.Fatalf("row %d changed: %v", index, result[index])
 		}
 	}
-	if got := reencodedFiles(files, rec.Map{}, nil); len(got) != 3 || !rec.Equal(got[1], files[1]) {
+	if got := reencodedFiles(files, map[string]any{}, nil); len(got) != 3 || !equalValues(got[1], files[1]) {
 		t.Fatalf("without a record the rows stay: %v", got)
 	}
 }
@@ -83,7 +83,7 @@ func TestBuiltSourceFilesRefuseARecordTheArchiveDoesNotBear(t *testing.T) {
 	if err := reencodedFilesFailure(missing, report, original); err == nil {
 		t.Error("a record for a file the input does not list was believed")
 	}
-	changed := rec.Map{"path": "main.tex", "sha256": hexSHA([]byte("x"))}
+	changed := map[string]any{"path": "main.tex", "sha256": hexSHA([]byte("x"))}
 	if err := reencodedFilesFailure([]any{changed}, report, original); err == nil {
 		t.Error("a manifest row with another digest was believed")
 	}

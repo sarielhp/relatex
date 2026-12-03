@@ -1,6 +1,7 @@
 package a11ylint
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"regexp"
@@ -8,16 +9,19 @@ import (
 
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/figures"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // Item is one gap only the author can close: where it is, what it is and how to fix it.
 type Item struct {
-	Kind    string `json:"kind"` // figure, draft, drawing, language, table, link, colour, caption, heading, math
-	File    string `json:"file"`
-	Line    int    `json:"line"`
-	Message string `json:"message"`
-	Fix     string `json:"fix"`
+	recordedSource string // resolved graphics path at the literal call
+	convertedEPS   bool   // the literal EPS call was matched to this export key
+	ExportBlock    string `json:"export_block,omitempty"` // caption block in the export
+	Kind           string `json:"kind"`                   // figure, draft, drawing, language, table, link, colour, caption, heading, math
+	File           string `json:"file"`
+	Line           int    `json:"line"`
+	Message        string `json:"message"`
+	Fix            string `json:"fix"`
 	// For a figure: its sidecar key, the file as the source names it and where its
 	// \includegraphics starts in the file (Annotate's placeholder goes there).
 	Key    string `json:"key,omitempty"`
@@ -41,35 +45,8 @@ type Item struct {
 
 // Options choose the opt-in parts of the report.
 type Options struct {
-	Math bool // the document-level summary of ambiguous math (never per occurrence)
-}
-
-// Paper is what the lint reads: the source files, the sidecar and, when there is one, the last
-// conversion's figures.
-type Paper struct {
-	Files   []*File
-	Sidecar *figdesc.Sidecar
-	// Directory is the paper's source directory, where relatex/hints.json holds author hints (decision
-	// 122); "" when the caller does not give it.
-	Directory string
-	// Drawings are the last conversion's figures that no \includegraphics names (TikZ and other
-	// drawings), by their sidecar names, with whether something describes them.
-	Drawings []Drawing
-	// Complex are the last conversion's figures that look complex (decision 110), with whether a
-	// long description reached the export.
-	Complex []ComplexFigure
-	// Included are the last conversion's figures included from a file, with where TeX included them
-	// (decision 115); nil without a conversion that recorded it.
-	Included []IncludedFigure
-	// SourceMap is the last conversion's line-to-page map (the bundle's source_map), for Crops;
-	// nil without a conversion that recorded it.
-	SourceMap rec.Map
-	// QEDKeys are the figure keys of images the last conversion's QED symbols show: marks named "End of
-	// proof" by the export (decision 176), no figures to describe.
-	QEDKeys map[string]bool
-	// Export is the open structural items of the export's accessibility.json (decision 184), nil
-	// without one.
-	Export *Export
+	Root string // repository root where schemas/ lives
+	Math bool   // the document-level summary of ambiguous math (never per occurrence)
 }
 
 // onlyMarks: every id is the image of a QED mark (and there is at least one).
@@ -100,11 +77,22 @@ type Drawing struct {
 
 // Lint is the report: every item, in file order, then the document-level ones.
 func Lint(paper Paper, options Options) []Item {
+	if paper.Sidecar == nil {
+		paper.Sidecar = &figdesc.Sidecar{}
+	}
 	items := languageItems(paper.Files)
+	hints, hintData, hintErr := readHints(paper, options.Root)
 	tables, keys := newTableContext(paper.Files), takesKeys(paper.Files)
+	tables.hints = hints
+	graphics := staticGraphics(paper.Files)
+	current := paper.sourcesMatchExport()
+	tables.current = current && hintErr == nil && paper.hintsMatchExport(hintData)
+	paper.epsKeys = paper.convertedKeys(graphics, current)
 	beamer := beamerPaper(paper.Files)
 	for _, file := range paper.Files {
+		tables.measured = paper.Export.matchTableFloats(file)
 		items = append(items, figureItems(file, paper, keys)...)
+		items = append(items, discardedDescriptionItems(file, tables.macros, paper.Sidecar)...)
 		items = append(items, tableItems(file, tables)...)
 		items = append(items, linkItems(file)...)
 		items = append(items, colourItems(file, tables.macros)...)
@@ -116,14 +104,14 @@ func Lint(paper Paper, options Options) []Item {
 			items = append(items, drawnItems(file)...)
 		}
 	}
-	items = append(items, includedItems(paper, staticGraphics(paper.Files), graphicCommands(macros(paper.Files)))...)
+	items = append(items, includedItems(paper, graphics, graphicCommands(macros(paper.Files)))...)
 	items = append(items, drawingItems(paper)...)
 	items = append(items, complexItems(paper)...)
-	items = append(items, hintItems(paper)...)
+	items = append(items, hintItems(paper, hints, hintErr)...)
 	if options.Math {
 		items = append(items, mathItems(paper.Files)...)
 	}
-	return collapseRepeats(withoutQEDMarks(mergeExport(items, paper), paper))
+	return collapseRepeats(withoutQEDMarks(mergeExport(items, paper, hints), paper))
 }
 
 // shownPlaces bounds how many further places a collapsed figure item names.
@@ -142,7 +130,7 @@ func collapseRepeats(items []Item) []Item {
 	others := map[string][]string{}
 	kept := make([]Item, 0, len(items))
 	for _, item := range items {
-		name := path.Clean(cleanName(item.Target))
+		name := path.Clean(cmp.Or(item.recordedSource, cleanName(item.Target)))
 		if item.Key == "" || name == "." || (item.Kind != "figure" && item.Kind != "draft") {
 			kept = append(kept, item)
 			continue
@@ -179,12 +167,15 @@ func figureItems(file *File, paper Paper, takesKeys bool) []Item {
 	acm := isACM(file.Text)
 	for _, match := range graphic.FindAllStringIndex(file.Text, -1) {
 		options, after, hasOptions := argument(file.Text, match[1], '[', ']')
-		name, _, ok := argument(file.Text, after, '{', '}')
+		name, end, ok := argument(file.Text, after, '{', '}')
 		name = strings.TrimSpace(name)
 		if !ok || strings.Contains(name, "#") || renderedInDrawing(file, match[0], drawings) {
 			continue
 		}
-		item := Item{File: file.Path, Line: file.Line(match[0]), Offset: match[0], Key: figures.SourceName(cleanName(name)), Target: name}
+		line := file.Line(match[0])
+		item := Item{File: file.Path, Line: line, Offset: match[0], Key: paper.graphicKey(name, file.Path, line), Target: name}
+		item.recordedSource = paper.recordedSource(item, file.Line(end-1))
+		item.convertedEPS = paper.epsKeys[graphicPlace{file.Path, line, name}] != ""
 		keys := keyValues(options)
 		if alt, has := keys["alt"]; has {
 			items = append(items, placeholderItems(item, alt)...)
@@ -239,7 +230,7 @@ func sidecarItems(item Item, entry *figdesc.Entry, acm bool) []Item {
 	switch {
 	case entry != nil && entry.Provenance == figdesc.Model:
 		item.Kind, item.Message = "draft", "figure "+item.Target+" has a model draft nobody has reviewed"
-		item.Fix = "relatex alt review, correct [figs." + item.Key + "] in " + figdesc.FileName + ", then relatex alt accept " + item.Key
+		item.Fix = "relatex alt review, correct " + figdesc.EntryHeader(item.Key) + " in " + figdesc.FileName + ", then relatex alt accept " + item.Key
 	case entry != nil && (figdesc.Normalize(entry.Alt) != "" || entry.Decorative):
 		return nil
 	default:
@@ -267,9 +258,9 @@ func figureNote(item Item, command string, given figureOptions) Item {
 	}
 	item.Suggestion = strings.TrimSpace(command) + "[" + options + "alt={…}]{" + item.Target + "}"
 	item.NoteLine = item.Line
-	sidecar := fmt.Sprintf("or in %s beside the main file: [figs.%s] with alt = \"…\" (after a conversion, "+
+	sidecar := fmt.Sprintf("or in %s beside the main file: %s with alt = \"…\" (after a conversion, "+
 		"relatex alt draft drafts it, relatex alt review shows it, relatex alt accept %s keeps a checked draft)",
-		figdesc.FileName, item.Key, item.Key)
+		figdesc.FileName, figdesc.EntryHeader(item.Key), item.Key)
 	switch {
 	case !given.keys:
 		item.Note = `this paper loads graphics, whose \includegraphics takes no alt key: load graphicx instead and write ` +
@@ -287,7 +278,7 @@ func figureFix(name, key string, acm bool) string {
 	if acm {
 		fix += `, \Description{…} in its figure`
 	}
-	return fix + `, or [figs.` + key + `] alt = "…" in ` + figdesc.FileName + ` (relatex alt draft drafts one); ` +
+	return fix + `, or ` + figdesc.EntryHeader(key) + ` alt = "…" in ` + figdesc.FileName + ` (relatex alt draft drafts one); ` +
 		`artifact (or alt={}) if it is decoration`
 }
 
@@ -402,12 +393,12 @@ func drawingItems(paper Paper) []Item {
 		entry := paper.Sidecar.Entries[drawing.Key]
 		if entry != nil && (figdesc.Normalize(entry.Alt) != "" || entry.Decorative) {
 			if entry.Provenance == figdesc.Model {
-				items = append(items, Item{Kind: "draft", File: file, Line: line, Message: "drawing figs/" + drawing.Key + " has a model draft nobody has reviewed",
+				items = append(items, Item{Kind: "draft", File: file, Line: line, Key: drawing.Key, Message: "drawing figs/" + drawing.Key + " has a model draft nobody has reviewed",
 					Fix: "relatex alt review, then relatex alt accept " + drawing.Key})
 			}
 			continue
 		}
-		items = append(items, Item{Kind: "drawing", File: file, Line: line, Message: "drawing figs/" + drawing.Key + " (from the last conversion) has no description",
+		items = append(items, Item{Kind: "drawing", File: file, Line: line, Key: drawing.Key, Message: "drawing figs/" + drawing.Key + " (from the last conversion) has no description",
 			Fix: fmt.Sprintf("[figs.%s] alt = \"…\" in %s, or \\Description{…} in its figure (acmart); relatex alt draft drafts one",
 				drawing.Key, figdesc.FileName)})
 	}
@@ -416,16 +407,40 @@ func drawingItems(paper Paper) []Item {
 
 // WithConversion adds a conversion's figures to the paper: the drawings no \includegraphics names
 // and the figures that look complex (decision 110), read from its document.
-func (paper Paper) WithConversion(document rec.Map) Paper {
+func (paper Paper) WithConversion(document map[string]any) Paper {
+	return paper.withConversion(paperdoc.FromMap(document), document)
+}
+
+// WithConversionTyped adds a conversion's figures from a typed paper document, if present.
+func (paper Paper) WithConversionTyped(document *paperdoc.Document) Paper {
+	var raw map[string]any
+	if document != nil {
+		raw = document.Map()
+	}
+	return paper.withConversion(document, raw)
+}
+
+func (paper Paper) withConversion(document *paperdoc.Document, raw map[string]any) Paper {
 	paper.Drawings = []Drawing{}
-	marks := qedImageIDs(document)
-	for _, figure := range figdesc.Figures(document) {
+	paper.images = map[string]exportImage{}
+	if raw == nil {
+		return paper
+	}
+	marks := qedImageIDsTyped(document)
+	for _, figure := range figdesc.Figures(paper.Root, raw) {
 		if onlyMarks(figure.IDs, marks) {
 			if paper.QEDKeys == nil {
 				paper.QEDKeys = map[string]bool{}
 			}
 			paper.QEDKeys[figure.Key] = true
 			continue
+		}
+		image := exportImage{key: figure.Key, source: figure.Source()}
+		if figure.Rendered() {
+			image.source = ""
+		}
+		for _, id := range figure.IDs {
+			paper.images[id] = image
 		}
 		if !figure.Included() || figure.Rendered() {
 			paper.Drawings = append(paper.Drawings, Drawing{Key: figure.Key, Described: figure.Described(), Places: figure.Places})

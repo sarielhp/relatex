@@ -3,36 +3,34 @@ package html
 import (
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func referencePaper(language string) *Paper {
-	nodes := rec.Map{
-		"math":   rec.Map{"type": "display_math"},
-		"row":    rec.Map{"type": "math_row"},
-		"figure": rec.Map{"type": "figure_float"},
-		"table":  rec.Map{"type": "table_float"},
-		"th":     rec.Map{"type": "theorem", "semantics": rec.Map{"title": "Lemma"}, "children": []any{"thp"}},
-		"thp":    rec.Map{"type": "paragraph", "children": []any{}},
-		"thm":    rec.Map{"type": "theorem", "semantics": rec.Map{"title": "Theorem"}, "children": []any{"thmp"}},
-		"thmp":   rec.Map{"type": "paragraph", "children": []any{}},
-		"blank":  rec.Map{"type": "theorem", "semantics": rec.Map{"title": ""}, "children": []any{"blankp"}},
-		"blankp": rec.Map{"type": "paragraph", "children": []any{}},
-		"head":   rec.Map{"type": "heading"},
-		"item":   rec.Map{"type": "list_item", "children": []any{"itemp"}},
-		"itemp":  rec.Map{"type": "paragraph", "children": []any{}},
-		"orphan": rec.Map{"type": "paragraph", "children": []any{}},
+	nodes := map[string]any{
+		"math":   map[string]any{"type": "display_math"},
+		"row":    map[string]any{"type": "math_row"},
+		"figure": map[string]any{"type": "figure_float"},
+		"table":  map[string]any{"type": "table_float"},
+		"th":     map[string]any{"type": "theorem", "semantics": map[string]any{"title": "Lemma"}, "children": []any{"thp"}},
+		"thp":    map[string]any{"type": "paragraph", "children": []any{}},
+		"thm":    map[string]any{"type": "theorem", "semantics": map[string]any{"title": "Theorem"}, "children": []any{"thmp"}},
+		"thmp":   map[string]any{"type": "paragraph", "children": []any{}},
+		"blank":  map[string]any{"type": "theorem", "semantics": map[string]any{"title": ""}, "children": []any{"blankp"}},
+		"blankp": map[string]any{"type": "paragraph", "children": []any{}},
+		"head":   map[string]any{"type": "heading"},
+		"item":   map[string]any{"type": "list_item", "children": []any{"itemp"}},
+		"itemp":  map[string]any{"type": "paragraph", "children": []any{}},
+		"orphan": map[string]any{"type": "paragraph", "children": []any{}},
 	}
-	document := rec.Map{}
+	document := map[string]any{}
 	if language != "" {
-		document["language"] = rec.Map{"tag": language}
+		document["language"] = map[string]any{"tag": language}
 	}
-	return &Paper{document: document, nodes: nodes}
+	return testPaper(document, nodes)
 }
 
-func referenceSpan(text, target string) rec.Map {
-	return rec.Map{"type": "reference", "label": "l", "text": text, "target": target}
+func referenceSpan(text, target string) map[string]any {
+	return map[string]any{"type": "reference", "label": "l", "text": text, "target": target}
 }
 
 // A cross-reference is named by its target's kind and its text, unless the sentence says the
@@ -63,7 +61,7 @@ func TestReferenceNames(t *testing.T) {
 		{"de", "thp", "3.2", "", "Lemma 3.2"},
 	}
 	for _, row := range rows {
-		got := referencePaper(row.language).referenceName(referenceSpan(row.text, row.target), row.previous)
+		got := referencePaper(row.language).referenceName(testSpan(referenceSpan(row.text, row.target)), row.previous)
 		if got != row.want {
 			t.Errorf("%s/%s after %q: %q, want %q", row.language, row.target, row.previous, got, row.want)
 		}
@@ -74,12 +72,12 @@ func TestReferenceNames(t *testing.T) {
 // markup as it was.
 func TestReferenceMarkup(t *testing.T) {
 	paper := referencePaper("en")
-	named := paper.baseSpan(referenceSpan("16", "math"))
+	named := paper.baseSpan(testSpan(referenceSpan("16", "math")))
 	if !strings.Contains(named, `aria-label="Equation 16"`) || !strings.Contains(named, ">16</a>") {
 		t.Errorf("named reference %s", named)
 	}
 	paper.previous = "Eq. ("
-	plain := paper.baseSpan(referenceSpan("16", "math"))
+	plain := paper.baseSpan(testSpan(referenceSpan("16", "math")))
 	want := `<a data-kind="reference" data-label="l" href="#math">16</a>`
 	if plain != want {
 		t.Errorf("unnamed reference %q, want %q", plain, want)

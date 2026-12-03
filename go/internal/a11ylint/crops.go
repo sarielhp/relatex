@@ -15,7 +15,6 @@ import (
 	"time"
 
 	runtimetools "github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/sourcemap"
 )
 
@@ -101,9 +100,12 @@ func (Poppler) Render(pdf, output string, page int, region PixelRegion) error {
 // (words with a page, a box in points and their source lines): at most MaxCrops, in item order,
 // the items without a box left out. product is the conversion's product directory, holding the
 // export's ordinary PDF.
-func Crops(paper Paper, items []Item, product string) (crops []Crop, err error) {
-	defer rec.Recover(&err)
-	crops = cropBoxes(paper.SourceMap, items)
+func Crops(paper Paper, items []Item, product string) ([]Crop, error) {
+	sm, err := resolveCropSourceMap(paper)
+	if err != nil {
+		return nil, err
+	}
+	crops := CropBoxesTyped(sm, items)
 	if len(crops) == 0 {
 		return nil, nil
 	}
@@ -147,25 +149,23 @@ func exportPDF(product string) (string, error) {
 	return matches[0], nil
 }
 
-// sourceWord is one word of the source map and where its source lines name it.
-type wordRows map[string]map[int][]rec.Map
+// wordRows indexes source map words by source file and line.
+type wordRows map[string]map[int][]sourcemap.Word
 
 // lineIndex is the source map's words by file and source line, in reading order.
-func lineIndex(m rec.Map) wordRows {
+func lineIndex(m *sourcemap.Map) wordRows {
 	index := wordRows{}
-	for _, word := range sourcemap.Selection(m) {
-		for _, value := range rec.FetchList(word, "origins") {
-			origin := rec.AsMap(value)
-			file := rec.AsString(rec.Fetch(origin, "file"))
-			first := int(rec.FetchInt(origin, "line"))
+	for _, word := range m.Words {
+		for _, origin := range word.Origins {
+			first := int(origin.Line)
 			last := first
-			if value, ok := origin["end_line"]; ok {
-				last = int(rec.AsInt(value))
+			if origin.EndLine != nil {
+				last = int(*origin.EndLine)
 			}
-			rows := index[file]
+			rows := index[origin.File]
 			if rows == nil {
-				rows = map[int][]rec.Map{}
-				index[file] = rows
+				rows = map[int][]sourcemap.Word{}
+				index[origin.File] = rows
 			}
 			for line := first; line <= last; line++ {
 				rows[line] = append(rows[line], word)
@@ -176,14 +176,10 @@ func lineIndex(m rec.Map) wordRows {
 }
 
 // pageSizes are the map's page dimensions in points by page number.
-func pageSizes(m rec.Map) map[int]pageSize {
-	sizes := map[int]pageSize{}
-	for _, value := range rec.FetchList(m, "pages") {
-		page := rec.AsMap(value)
-		number := int(rec.FetchInt(page, "number"))
-		width, _ := rec.Number(rec.Fetch(page, "width"))
-		height, _ := rec.Number(rec.Fetch(page, "height"))
-		sizes[number] = pageSize{width: width, height: height}
+func pageSizes(m *sourcemap.Map) map[int]pageSize {
+	sizes := make(map[int]pageSize, len(m.Pages))
+	for _, page := range m.Pages {
+		sizes[int(page.Number)] = pageSize{width: page.Width, height: page.Height}
 	}
 	return sizes
 }
@@ -192,10 +188,10 @@ type pageSize struct {
 	width, height float64
 }
 
-// cropBoxes is the pure part of Crops: the items that have a box in the source map, padded and
-// clamped to their page, named in order.
-func cropBoxes(sourceMap rec.Map, items []Item) []Crop {
-	if len(sourceMap) == 0 {
+// CropBoxesTyped is the pure typed part of Crops: the items that have a box in the source map,
+// padded and clamped to their page, named in order.
+func CropBoxesTyped(sourceMap *sourcemap.Map, items []Item) []Crop {
+	if sourceMap == nil {
 		return nil
 	}
 	rows, sizes := lineIndex(sourceMap), pageSizes(sourceMap)
@@ -235,7 +231,7 @@ func itemCrop(index int, item Item, rows wordRows, sizes map[int]pageSize) (Crop
 	if len(words) == 0 {
 		return Crop{}, false
 	}
-	page := int(rec.FetchInt(words[0], "page"))
+	page := int(words[0].Page)
 	size, ok := sizes[page]
 	if page <= 0 || !ok || size.width <= 0 || size.height <= 0 {
 		return Crop{}, false
@@ -250,7 +246,7 @@ func itemCrop(index int, item Item, rows wordRows, sizes map[int]pageSize) (Crop
 
 // placeWords is the words of an item's line; when the line has none (a command that draws
 // nothing itself), the words of the caption below it, as far as the run of lines goes.
-func placeWords(rows map[int][]rec.Map, line int) []rec.Map {
+func placeWords(rows map[int][]sourcemap.Word, line int) []sourcemap.Word {
 	if words := rows[line]; len(words) > 0 {
 		return words
 	}
@@ -258,7 +254,7 @@ func placeWords(rows map[int][]rec.Map, line int) []rec.Map {
 		if len(rows[start]) == 0 {
 			continue
 		}
-		words := append([]rec.Map{}, rows[start]...)
+		words := append([]sourcemap.Word{}, rows[start]...)
 		for next := start + 1; next < start+cropRun && len(rows[next]) > 0; next++ {
 			words = append(words, rows[next]...)
 		}
@@ -268,13 +264,13 @@ func placeWords(rows map[int][]rec.Map, line int) []rec.Map {
 }
 
 // wordBox is the union of the words' boxes on page.
-func wordBox(words []rec.Map, page int) (Box, bool) {
+func wordBox(words []sourcemap.Word, page int) (Box, bool) {
 	box, found := Box{}, false
 	for _, word := range words {
-		if int(rec.FetchInt(word, "page")) != page {
+		if int(word.Page) != page {
 			continue
 		}
-		for _, value := range rec.FetchList(word, "boxes") {
+		for _, value := range word.Boxes {
 			one, ok := boxOf(value)
 			if !ok {
 				continue
@@ -290,19 +286,17 @@ func wordBox(words []rec.Map, page int) (Box, bool) {
 }
 
 // boxOf is one [x0, y0, x1, y1] box of the map, when it is finite and ordered.
-func boxOf(value any) (Box, bool) {
-	values := rec.AsList(value)
-	coordinate := func(index int) (float64, bool) {
-		number, ok := rec.Number(rec.Index(values, index))
-		return number, ok && !math.IsInf(number, 0) && !math.IsNaN(number)
+func boxOf(values []float64) (Box, bool) {
+	if len(values) != 4 {
+		return Box{}, false
 	}
-	box := Box{}
-	var ok [4]bool
-	box.MinX, ok[0] = coordinate(0)
-	box.MinY, ok[1] = coordinate(1)
-	box.MaxX, ok[2] = coordinate(2)
-	box.MaxY, ok[3] = coordinate(3)
-	if len(values) != 4 || !ok[0] || !ok[1] || !ok[2] || !ok[3] || box.MinX > box.MaxX || box.MinY > box.MaxY {
+	for _, value := range values {
+		if math.IsInf(value, 0) || math.IsNaN(value) {
+			return Box{}, false
+		}
+	}
+	box := Box{MinX: values[0], MinY: values[1], MaxX: values[2], MaxY: values[3]}
+	if box.MinX > box.MaxX || box.MinY > box.MaxY {
 		return Box{}, false
 	}
 	return box, true
@@ -317,18 +311,18 @@ func (b Box) Union(other Box) Box {
 // Padded grows the box by pad points on every side and clamps it to the page.
 func (b Box) Padded(pad, width, height float64) Box {
 	padded := Box{
-		MinX: clamp(math.Max(0, b.MinX-pad), 0, width),
-		MinY: clamp(math.Max(0, b.MinY-pad), 0, height),
-		MaxX: clamp(math.Min(width, b.MaxX+pad), 0, width),
-		MaxY: clamp(math.Min(height, b.MaxY+pad), 0, height),
+		MinX: clamp(math.Max(0, b.MinX-pad), width),
+		MinY: clamp(math.Max(0, b.MinY-pad), height),
+		MaxX: clamp(math.Min(width, b.MaxX+pad), width),
+		MaxY: clamp(math.Min(height, b.MaxY+pad), height),
 	}
 	if padded.MaxX-padded.MinX < 0.5 {
-		padded.MaxX = clamp(padded.MinX+0.5, 0, width)
-		padded.MinX = clamp(padded.MaxX-0.5, 0, width)
+		padded.MaxX = clamp(padded.MinX+0.5, width)
+		padded.MinX = clamp(padded.MaxX-0.5, width)
 	}
 	if padded.MaxY-padded.MinY < 0.5 {
-		padded.MaxY = clamp(padded.MinY+0.5, 0, height)
-		padded.MinY = clamp(padded.MaxY-0.5, 0, height)
+		padded.MaxY = clamp(padded.MinY+0.5, height)
+		padded.MinY = clamp(padded.MaxY-0.5, height)
 	}
 	return padded
 }
@@ -345,6 +339,6 @@ func (b Box) Region(dpi int) PixelRegion {
 	return region
 }
 
-func clamp(value, low, high float64) float64 {
-	return math.Min(math.Max(value, low), high)
+func clamp(value, high float64) float64 {
+	return math.Min(math.Max(value, 0), high)
 }

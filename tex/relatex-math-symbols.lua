@@ -14,6 +14,10 @@ local declarations = {
   [3] = {{'ast', 'symsymbols', 2, 0x2217}, {'square', 'symAMSa', 0, 0x25A1}},
   [121] = {{'dagger', 'symsymbols', 2, 0x2020}},
   [122] = {{'ddagger', 'symsymbols', 2, 0x2021}},
+  -- \mapstochar, the symbols font's mapsto bar (fontmath.ltx: \mathrel, slot "37): fourier's FMS futsy names the
+  -- glyph "mapstochar", a name for no character, so the slot read as the digit 7 in every \mapsto (papers5/1370).
+  -- As cmsy's "mapsto" reads, it is ↦ (the bar and its arrow print the one arrow the document spells).
+  [0x37] = {{'mapstochar', 'symsymbols', 3, 0x21A6}},
   -- newtx (newtxmath, newtxsf) set \square from its AMSm font ntxsym, slot 131; its \textsquare
   -- (the \openbox of amsthm and Beamer proofs) selects that very font as text.
   [131] = {{'square', 'symAMSm', 0, 0x25A1}}
@@ -25,6 +29,43 @@ local function declaration(entry, slot)
       or type(family.mode) ~= 'number' or family.mode % 1 ~= 0 or family.mode < 0 or family.mode > 15 then return end
   if command.mode ~= entry[3] * 4096 + family.mode * 256 + slot then return end
   return family.mode, command.mode
+end
+
+-- The fonts each family held whenever TeX converted a formula, by style (M.observe_families). A glyph is decoded at
+-- shipout, when a family holds only the fonts of the last formula's size: a 12pt paper's \mapsto (papers5/1370,
+-- fouriernc's fncsy at 12pt) shipped after a formula of another size found another font there and read the slot's
+-- digit 7. A font the family held when a formula was converted is that family's font, whatever size comes last.
+local family_fonts = {}
+
+local function note_families()
+  for family = 0, 15 do
+    for style = 0, 2 do
+      local id = tex.getfontoffamily(family, style)
+      if id and id > 0 then
+        family_fonts[family] = family_fonts[family] or {}
+        if family_fonts[family][id] == nil then family_fonts[family][id] = style end
+      end
+    end
+  end
+end
+
+-- Records the families' fonts before every formula is converted (once; a reading callback that changes nothing).
+local observing = false
+function M.observe_families()
+  if observing or not (luatexbase and luatexbase.add_to_callback) then return end
+  observing = true
+  luatexbase.add_to_callback('pre_mlist_to_hlist_filter', function()
+    note_families()
+    return true
+  end, 'relatex.math.symbols.families')
+end
+
+-- The style in which a family holds a font: now, or when TeX converted a formula; nil when it never held it.
+local function family_style(family, id)
+  for style = 0, 2 do
+    if tex.getfontoffamily(family, style) == id then return style end
+  end
+  return family_fonts[family] and family_fonts[family][id]
 end
 
 -- QED can be boxed at one font size and decoded after its group has ended.
@@ -106,13 +147,11 @@ local function mathcode_symbol(n)
   local code = tex.getmathcode(typed)
   local family = type(code) == 'table' and code[2]
   if not family or code[3] ~= n.char then return end
-  for style = 0, 2 do
-    if tex.getfontoffamily(family, style) == n.font then
-      local text = utf8.char(typed)
-      return text, {source = 'luatex-mathcode-family', command = text, family = family, mathcode = code[1] * 4096 + family * 256 + n.char,
-        style = style, font = n.font, char = n.char, text = text}
-    end
-  end
+  local style = family_style(family, n.font)
+  if style == nil then return end
+  local text = utf8.char(typed)
+  return text, {source = 'luatex-mathcode-family', command = text, family = family, mathcode = code[1] * 4096 + family * 256 + n.char,
+    style = style, font = n.font, char = n.char, text = text}
 end
 
 function M.decode(n)
@@ -124,16 +163,13 @@ function M.decode(n)
   local found, evidence
   for _, entry in ipairs(declarations[n.char] or {}) do
     local family, mathcode = declaration(entry, n.char)
-    if family then
-      for style = 0, 2 do
-        if tex.getfontoffamily(family, style) == n.font then
-          local text = utf8.char(entry[4])
-          if found and found ~= text then return nil, 'conflict' end
-          found = text
-          evidence = {source = 'luatex-mathchar-family', command = entry[1], family_command = entry[2],
-            family = family, mathcode = mathcode, style = style, font = n.font, char = n.char, text = text}
-        end
-      end
+    local style = family and family_style(family, n.font)
+    if style ~= nil then
+      local text = utf8.char(entry[4])
+      if found and found ~= text then return nil, 'conflict' end
+      found = text
+      evidence = {source = 'luatex-mathchar-family', command = entry[1], family_command = entry[2],
+        family = family, mathcode = mathcode, style = style, font = n.font, char = n.char, text = text}
     end
   end
   if found == nil then return mathcode_symbol(n) end

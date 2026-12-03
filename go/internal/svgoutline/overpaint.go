@@ -2,9 +2,8 @@ package svgoutline
 
 import (
 	"math"
+	"slices"
 	"strconv"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Overpaints are copies of one glyph at one placement that repaint.go's identical repaints do not
@@ -24,7 +23,7 @@ import (
 
 // strokeCompanion is the half line width (points) of a use that strokes its outline without filling
 // it, plainly opaque, or -1.
-func strokeCompanion(use *element, matrix []any) float64 {
+func strokeCompanion(use *element, matrix [6]float64) float64 {
 	stroke, stroked := use.attrs["stroke"]
 	if use.attrs["fill"] != "none" || !stroked || stroke == "none" || signature(use) == "" {
 		return -1
@@ -37,23 +36,42 @@ func strokeCompanion(use *element, matrix []any) float64 {
 		}
 		width = value
 	}
-	values := make([]float64, 4)
-	for index := range values {
-		values[index], _ = rec.Number(matrix[index])
+	return width * math.Sqrt(math.Abs(matrix[0]*matrix[3]-matrix[1]*matrix[2])) / 2
+}
+
+// A glyph shown in text render mode 1 (stroked, not filled: R's plot symbols, ZapfDingbats "l", set
+// as outlines) is one stroke_text record in the paint trace and one use that strokes its outline
+// without filling it in the page SVG. It binds to that use when the use is the only stroke-only
+// one at its placement and its line adds no more than the overprint tolerance of ink around the
+// measured outline, as a stroke companion does (strokedUse); a wider line is ink the outline does
+// not measure.
+func (b *binder) bindStroked(paint *Paint, id string, matches []Use) *OutlineBinding {
+	stroked := []Use{}
+	for _, entry := range matches {
+		if entry.Use >= 0 && int(entry.Use) < len(b.svg.strokes) && b.svg.strokes[entry.Use] >= 0 {
+			stroked = append(stroked, entry)
+		}
 	}
-	return width * math.Sqrt(math.Abs(float64(values[0]*values[3])-float64(values[1]*values[2]))) / 2
+	strokeWidths(paint, paint)
+	if len(stroked) > 1 && b.repeatedUses(stroked, paint) {
+		stroked = stroked[:1] // the same symbol plotted again at one point
+	}
+	if len(stroked) != 1 || b.svg.strokeInk(int(stroked[0].Use), paint) > overprint {
+		fail("Native glyph has no SVG outline placement: %s (%d matches)", id, len(stroked))
+	}
+	return bindingFromUse(stroked[0], paint)
 }
 
 // strokedUse: entry is a stroke companion that adds at most the overprint tolerance of ink, and the
 // filled use it strokes (filledUse) is other, other painted again, or a copy other hides. paint is
 // the paint bound to other, or nil: when entry strokes other itself, its ink is strokeInk's.
-func (o *Outlines) strokedUse(entry, other, paint rec.Map) bool {
-	stroke := int(rec.FetchInt(entry, "use"))
-	filled := o.filledUse(stroke)
-	if filled == nil {
+func (o *Outlines) strokedUse(entry, other Use, paint *Paint) bool {
+	stroke := int(entry.Use)
+	filled, ok := o.filledUse(stroke)
+	if !ok {
 		return false
 	}
-	if filled["use"] == other["use"] {
+	if filled.Use == other.Use {
 		return o.strokeInk(stroke, paint) <= overprint
 	}
 	return o.strokes[stroke] <= overprint && (o.repaintedUse(filled, other) || o.hiddenUse(filled, other))
@@ -66,39 +84,36 @@ func (o *Outlines) strokedUse(entry, other, paint rec.Map) bool {
 // the fill's paint, carries the line width of its stroke in the paint trace (stroke_line_width) and
 // the SVG's width is that line width, the ink is the trace's width transformed by the CTM
 // (stroke_device_width); otherwise it is the SVG's width.
-func (o *Outlines) strokeInk(stroke int, paint rec.Map) float64 {
+func (o *Outlines) strokeInk(stroke int, paint *Paint) float64 {
 	drawn := o.strokes[stroke]
-	line, lined := rec.Number(paint["stroke_line_width"])
-	device, measured := rec.Number(paint["stroke_device_width"])
-	if !lined || !measured || !(line > 0) || !(device >= 0) || math.IsInf(device, 0) || math.Abs(2*drawn-line) > 1e-4*line {
+	if paint == nil || !paint.HasStrokeWidths || !(paint.StrokeLineWidth > 0) ||
+		!(paint.StrokeDeviceWidth >= 0) || math.IsInf(paint.StrokeDeviceWidth, 0) ||
+		math.Abs(2*drawn-paint.StrokeLineWidth) > 1e-4*paint.StrokeLineWidth {
 		return drawn
 	}
-	return device / 2
+	return paint.StrokeDeviceWidth / 2
 }
 
-// filledUse is the filled use whose stroke companion the use at stroke is (filledUses), or nil.
-func (o *Outlines) filledUse(stroke int) rec.Map {
+// filledUse is the filled use whose stroke companion the use at stroke is (filledUses), or false.
+func (o *Outlines) filledUse(stroke int) (Use, bool) {
 	if stroke < 0 || stroke >= len(o.filled) || o.filled[stroke] < 0 {
-		return nil
+		return Use{}, false
 	}
-	return o.Uses[o.filled[stroke]]
+	return o.TypedUses[o.filled[stroke]], true
 }
 
 // filledUses is, by use index, the filled use a stroke companion strokes, or -1: the nearest earlier
 // filled use of its outline at its placement whose run the stroke's run repeats (mirroredRun).
 func (o *Outlines) filledUses() []int {
-	result := make([]int, len(o.Uses))
+	result := make([]int, len(o.TypedUses))
 	fills := map[string][]int{}
-	for stroke, entry := range o.Uses {
+	for stroke, entry := range o.TypedUses {
 		result[stroke] = -1
-		path := rec.FetchString(entry, "path")
 		if o.strokes[stroke] < 0 {
-			fills[path] = append(fills[path], stroke)
+			fills[entry.Path] = append(fills[entry.Path], stroke)
 			continue
 		}
-		candidates := fills[path]
-		for position := len(candidates) - 1; position >= 0; position-- {
-			fill := candidates[position]
+		for _, fill := range slices.Backward(fills[entry.Path]) {
 			if o.companion(fill, stroke) && mirroredRun(fill, stroke-fill, func(at int) bool { return o.companion(at, at+stroke-fill) }) {
 				result[stroke] = fill
 				break
@@ -114,69 +129,148 @@ func (o *Outlines) companion(fill, stroke int) bool {
 	if fill < 0 || stroke >= len(o.strokes) || o.strokes[fill] >= 0 || o.strokes[stroke] < 0 {
 		return false
 	}
-	entry, filled := o.Uses[stroke], o.Uses[fill]
-	return entry["path"] == filled["path"] && Close(rec.FetchList(entry, "matrix"), rec.FetchList(filled, "matrix"))
+	entry, filled := o.TypedUses[stroke], o.TypedUses[fill]
+	return entry.Path == filled.Path && closeMatrix(entry.Matrix, filled.Matrix)
 }
 
-// hiddenUse: entry is an earlier opaque copy of other's shape at its placement, whatever its color.
-func (o *Outlines) hiddenUse(entry, other rec.Map) bool {
-	left, right := rec.FetchInt(entry, "use"), rec.FetchInt(other, "use")
+// inklessUse: the use itself is fully transparent (fill-opacity 0) and strokes nothing, so it adds no
+// ink wherever it lies: the hidden copy of a figure's labels that some plotting tools draw over the
+// visible ones (1912.02959, p6).
+func inklessUse(use *element) bool {
+	if use.attrs["fill-opacity"] != "0" {
+		return false
+	}
+	for node := use; node != nil; node = node.parent {
+		if value, present := node.attrs["stroke"]; present {
+			return value == "none"
+		}
+	}
+	return true
+}
+
+// visibleUses are the matches that add ink: when some match is inkless and another is not, the
+// inkless ones are copies that show nothing. Without such a mix the matches stay as they are.
+func (o *Outlines) visibleUses(matches []Use) []Use {
+	visible := []Use{}
+	for _, entry := range matches {
+		if entry.Use < 0 || int(entry.Use) >= len(o.inkless) || !o.inkless[entry.Use] {
+			visible = append(visible, entry)
+		}
+	}
+	if len(visible) == 0 {
+		return matches
+	}
+	return visible
+}
+
+// inklessCopy: entry paints nothing and sits where the bound use does.
+func (o *Outlines) inklessCopy(entry, other Use) bool {
+	return entry.Use >= 0 && int(entry.Use) < len(o.inkless) && o.inkless[entry.Use] &&
+		entry.Path == other.Path && closeMatrix(entry.Matrix, other.Matrix)
+}
+
+// A stack of copies drawn a little apart (three plot stars 0.0005 pt apart, 0.001 pt end to end) is
+// hidden as a chain: each copy lies under the next within the tolerance (hiddenChain).
+func (o *Outlines) hiddenUse(entry, other Use) bool {
+	return o.hiddenStep(entry, other) || o.hiddenChain(entry, other)
+}
+
+// chainReach is how many uses apart the ends of a chain of hidden copies may lie in the page SVG.
+const chainReach = 64
+
+// hiddenChain: the uses between entry and other, in paint order, lead from one to the other, each
+// hidden under the next.
+func (o *Outlines) hiddenChain(entry, other Use) bool {
+	left, right := int(entry.Use), int(other.Use)
+	if left < 0 || left >= right || right-left > chainReach || right >= len(o.TypedUses) {
+		return false
+	}
+	current := entry
+	for index := left + 1; index <= right; index++ {
+		next := o.TypedUses[index]
+		if o.hiddenStep(current, next) {
+			if index == right {
+				return true
+			}
+			current = next
+		}
+	}
+	return false
+}
+
+func (o *Outlines) hiddenStep(entry, other Use) bool {
+	left, right := entry.Use, other.Use
 	if left < 0 || left >= right || int(right) >= len(o.shapes) {
 		return false
 	}
-	return o.shapes[left] != "" && o.shapes[left] == o.shapes[right] && entry["path"] == other["path"] &&
-		Close(rec.FetchList(entry, "matrix"), rec.FetchList(other, "matrix"))
+	return o.shapes[left] != "" && o.shapes[left] == o.shapes[right] && entry.Path == other.Path &&
+		closeMatrix(entry.Matrix, other.Matrix)
 }
 
 // topCopy is the use a glyph painted several times binds to: the last filled match, when every
-// other match is hidden under it or is the stroke companion of a copy; nil otherwise. paint is the
+// other match is hidden under it or is the stroke companion of a copy; false otherwise. paint is the
 // paint the glyph binds.
-func (o *Outlines) topCopy(matches []rec.Map, paint rec.Map) rec.Map {
-	var top rec.Map
+func (o *Outlines) topCopy(matches []Use, paint *Paint) (Use, bool) {
+	var top Use
+	found := false
 	for _, entry := range matches {
-		if index := rec.FetchInt(entry, "use"); index >= 0 && int(index) < len(o.strokes) && o.strokes[index] < 0 {
+		if entry.Use >= 0 && int(entry.Use) < len(o.strokes) && o.strokes[entry.Use] < 0 {
 			top = entry
+			found = true
 		}
 	}
-	if top == nil {
-		return nil
+	if !found {
+		return Use{}, false
 	}
 	for _, entry := range matches {
-		if entry["use"] != top["use"] && !o.hiddenUse(entry, top) && !o.strokedUse(entry, top, paint) {
-			return nil
+		if entry.Use != top.Use && !o.hiddenUse(entry, top) && !o.strokedUse(entry, top, paint) {
+			return Use{}, false
 		}
 	}
-	return top
+	return top, true
 }
 
 // strokeWidths gives the fill the line width of its stroke from the paint trace, as the layout reads
 // it (line_width, and device_line_width through the CTM), for strokeInk.
-func strokeWidths(fill, stroke rec.Map) {
-	line, lined := stroke["line_width"]
-	device, measured := stroke["device_line_width"]
-	if lined && measured {
-		fill["stroke_line_width"], fill["stroke_device_width"] = line, device
+func strokeWidths(fill, stroke *Paint) {
+	if stroke.HasLineWidth {
+		fill.StrokeLineWidth = stroke.LineWidth
+		fill.StrokeDeviceWidth = stroke.DeviceLineWidth
+		fill.HasStrokeWidths = true
+		if fill.raw != nil {
+			fill.raw["stroke_line_width"] = stroke.LineWidth
+			fill.raw["stroke_device_width"] = stroke.DeviceLineWidth
+		}
 	}
 }
 
-// strokedFill: the paints are one glyph filled and then stroked at one placement, once or more often,
-// each stroke in the stroke run that repeats the fill's run (mirroredRun).
-func (b *binder) strokedFill(matches []rec.Map) bool {
-	if len(matches) < 2 || len(matches)%2 != 0 {
+// strokedFill: the paints are one glyph filled, once or more often, and stroked at one placement, each
+// stroke in the stroke run that repeats the run of the fill before it (mirroredRun): a glyph shown in
+// text render mode 2, alone or after the same glyph shown filled (a checkmark set as fill, then as fill
+// and stroke: three paints, papers6/1469). The first stroke gives the first fill its line width.
+func (b *binder) strokedFill(matches []*Paint) bool {
+	first := -1
+	for index, entry := range matches {
+		if !samePaint(entry, matches[0]) {
+			return false
+		}
+		switch entry.Operation {
+		case "fill_text":
+		case "stroke_text":
+			if index == 0 || matches[index-1].Operation != "fill_text" || !b.strokesFill(matches[index-1].Index, entry.Index) {
+				return false
+			}
+			if first < 0 {
+				first = index
+			}
+		default:
+			return false
+		}
+	}
+	if first < 0 {
 		return false
 	}
-	for index, entry := range matches {
-		operation := "fill_text"
-		if index%2 == 1 {
-			operation = "stroke_text"
-		}
-		if entry["operation"] != operation || !samePaint(entry, matches[0]) {
-			return false
-		}
-		if index%2 == 1 && !b.strokesFill(rec.FetchInt(matches[index-1], "index"), rec.FetchInt(entry, "index")) {
-			return false
-		}
-	}
+	strokeWidths(matches[0], matches[first])
 	return true
 }
 
@@ -185,7 +279,7 @@ func (b *binder) strokesFill(fill, stroke int64) bool {
 	distance := stroke - fill
 	return distance > 0 && mirroredRun(int(fill), int(distance), func(at int) bool {
 		filled, stroked := b.byIndex[int64(at)], b.byIndex[int64(at)+distance]
-		return filled != nil && stroked != nil && filled["operation"] == "fill_text" && stroked["operation"] == "stroke_text" &&
+		return filled != nil && stroked != nil && filled.Operation == "fill_text" && stroked.Operation == "stroke_text" &&
 			samePaint(stroked, filled)
 	})
 }
@@ -208,19 +302,14 @@ func mirroredRun(at, distance int, pairs func(int) bool) bool {
 
 // samePaint: equal font, glyph and text at one placement; the font may be another subset of one
 // font (repaint.go).
-func samePaint(entry, first rec.Map) bool {
-	if paintFont(rec.Fetch(entry, "font")) != paintFont(rec.Fetch(first, "font")) {
+func samePaint(entry, first *Paint) bool {
+	if paintFont(entry.Font) != paintFont(first.Font) {
 		return false
 	}
-	for _, key := range paintName {
-		if !rec.Equal(rec.Fetch(entry, key), rec.Fetch(first, key)) {
-			return false
-		}
+	if entry.Glyph != first.Glyph || requirePaintText(entry) != requirePaintText(first) {
+		return false
 	}
-	for _, key := range paintPlacement {
-		if !Close(rec.FetchList(entry, key), rec.FetchList(first, key)) {
-			return false
-		}
-	}
-	return true
+	return closeMatrix(entry.Matrix, first.Matrix) &&
+		closePair(entry.Baseline, first.Baseline) &&
+		closePair(entry.Advance, first.Advance)
 }

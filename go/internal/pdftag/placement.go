@@ -36,12 +36,45 @@ func (t *tagger) prepare(number int, p page) *prepared {
 		}
 	}
 	if err == nil {
-		result.mapper, err = mapPaints(result.items, t.painted[number], t.file.frameOf(p), paints)
+		result.mapper, err = t.mapPage(number, result.items, t.file.frameOf(p), paints)
 	}
 	if err != nil {
 		result.failure = err.Error()
 	}
 	return result
+}
+
+// mapPage maps a page's glyphs to the layout's. A page the layout's list does not cover to the last
+// paint is mapped again with the list padded (padPaints); a page that mapped as it was stays so,
+// because padding changes where a page that ends in forms the layout lacks is taken to end.
+func (t *tagger) mapPage(number int, items []item, frame pageFrame, paints tracePaints) (*glyphMapper, error) {
+	mapper, err := mapPaints(items, t.painted[number], frame, paints)
+	if err == nil {
+		return mapper, nil
+	}
+	padded := padPaints(t.painted[number], paints)
+	if len(padded) == len(t.painted[number]) {
+		return mapper, err
+	}
+	if again, errAgain := mapPaints(items, padded, frame, paints); errAgain == nil {
+		t.painted[number] = padded
+		return again, nil
+	}
+	return mapper, err
+}
+
+// padPaints extends a page's painted glyphs to the paint of the content's last glyph. The layout
+// numbers every paint but binds no glyph to one it skipped, and a page whose last glyph is such a
+// paint (an xy arrow tip drawn twice, nothing after it: papers6 1404) has no entry for it, so the
+// glyph had no position to check and the page was left unbound.
+func padPaints(painted []paintedGlyph, paints tracePaints) []paintedGlyph {
+	if len(paints.of) == 0 {
+		return painted
+	}
+	for len(painted) <= paints.of[len(paints.of)-1] {
+		painted = append(painted, paintedGlyph{unknown: true})
+	}
+	return painted
 }
 
 // usedCodes are the codes every page shows, by font, with those a later glyph is placed

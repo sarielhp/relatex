@@ -7,8 +7,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/paintmodel"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
 // classicTolerance is PDFTableGeometry::TOLERANCE_BP.
@@ -24,15 +22,45 @@ var bpDenominator = spPerPoint * texPointsPerInch
 
 var spPerPoint, texPointsPerInch = 65_536.0, 72.27
 
+// ClassicBorder is one vertical border on a classic grid cell.
+type ClassicBorder struct {
+	X, Width, Height, Depth float64
+}
+
+// ClassicCell is one cell of a classic table grid.
+type ClassicCell struct {
+	Text                       string
+	WidthSP, HeightSP, DepthSP float64
+	Borders                    []ClassicBorder
+}
+
+// ClassicHorizBorder is one horizontal border of a classic table grid.
+type ClassicHorizBorder struct {
+	AfterRow      int64
+	Width, Height float64
+}
+
+// ClassicGrid is the typed representation of a classic table grid.
+type ClassicGrid struct {
+	Rows              [][]ClassicCell
+	HorizontalBorders []ClassicHorizBorder
+}
+
+// ClassicMatch is the verified geometry result for one classic table.
+type ClassicMatch struct {
+	Rules          int64
+	Glyphs         int64
+	MaximumErrorBP float64 `json:"maximum_error_bp"`
+}
+
 // classicGeometry is PDFTableGeometry: an isolated classic table matched against
 // independently interpreted PDF paint.
 type classicGeometry struct {
-	grid rec.Map
+	grid ClassicGrid
 	page int64
 }
 
-func newClassicGeometry(grid rec.Map, page int64) *classicGeometry {
-	tablemodel.ValidateShape(grid)
+func newClassicGeometry(grid ClassicGrid, page int64) *classicGeometry {
 	return &classicGeometry{grid: grid, page: page}
 }
 
@@ -43,22 +71,22 @@ type stroke struct {
 	colorspace, color string
 }
 
-func (g *classicGeometry) verify(data []byte) (result rec.Map) {
+func (g *classicGeometry) verify(data []byte) *ClassicMatch {
 	defer rescueArgument("Invalid PDF table paint: ")
 	document, err := parseTree(data)
 	if err != nil {
-		rec.RaiseArgument("%s", firstLine(err.Error()))
+		raiseArgument("%s", firstLine(err.Error()))
 	}
 	pages := []int64{}
 	for _, page := range document.Descendants("page") {
-		pages = append(pages, rec.ToI(page.Attrs["number"]))
+		pages = append(pages, toInt(page.Attrs["number"]))
 	}
 	if !slices.Equal(pages, []int64{g.page}) {
-		rec.Fail("Unexpected PDF paint page")
+		fail("Unexpected PDF paint page")
 	}
 	for _, name := range unsupportedClassic {
 		if len(document.Descendants(name)) > 0 {
-			rec.Fail("Unsupported clipped or composited table paint")
+			fail("Unsupported clipped or composited table paint")
 		}
 	}
 	native := []stroke{}
@@ -73,28 +101,28 @@ func (g *classicGeometry) verify(data []byte) (result rec.Map) {
 		}
 	}
 	if top == nil {
-		rec.Fail("Table paint needs horizontal anchors")
+		fail("Table paint needs horizontal anchors")
 	}
-	matches := []rec.Map{}
+	matches := []*ClassicMatch{}
 	for _, anchor := range native {
 		if found := g.tableMatch(document, native, expected, *top, anchor); found != nil {
 			matches = append(matches, found)
 		}
 	}
 	if len(matches) != 1 {
-		rec.Fail("PDF table paint has missing or ambiguous geometry/text")
+		fail("PDF table paint has missing or ambiguous geometry/text")
 	}
 	return matches[0]
 }
 
 // tableMatch: a page may contain other tables or horizontal rules; only a complete, unique
 // geometry-and-text match establishes ownership.
-func (g *classicGeometry) tableMatch(document *node, native, expected []stroke, top, anchor stroke) (result rec.Map) {
+func (g *classicGeometry) tableMatch(document *node, native, expected []stroke, top, anchor stroke) (result *ClassicMatch) {
 	if anchor.kind != "horizontal" || math.Abs(anchor.width-top.width) > classicTolerance ||
 		math.Abs((anchor.x2-anchor.x1)-top.x2) > classicTolerance {
 		return nil
 	}
-	defer rescueToNil(&result)
+	defer rescueClassicMatch(&result)
 	origin := [2]float64{anchor.x1 - top.x1, anchor.y1 - top.y1}
 	box := strokeBounds(expected)
 	box = [4]float64{box[0] + origin[0], box[1] + origin[0], box[2] + origin[1], box[3] + origin[1]}
@@ -105,25 +133,13 @@ func (g *classicGeometry) tableMatch(document *node, native, expected []stroke, 
 		}
 	}
 	if len(rules) != len(expected) {
-		rec.Fail("PDF rule coverage differs from table")
+		fail("PDF rule coverage differs from table")
 	}
 	errors := matchStrokes(expected, rules, origin)
 	for _, rule := range rules {
 		classicBlack(rule.colorspace, rule.color)
 	}
-	return rec.Map{"rules": int64(len(rules)), "glyphs": g.verifyText(document, rules), "maximum_error_bp": paintmodel.Maximum(errors)}
-}
-
-// rescueToNil is rescue Failure; nil.
-func rescueToNil(result *rec.Map) {
-	recovered := recover()
-	if recovered == nil {
-		return
-	}
-	if failure, ok := recovered.(rec.Failure); !ok || failure.Lookup {
-		panic(recovered)
-	}
-	*result = nil
+	return &ClassicMatch{Rules: int64(len(rules)), Glyphs: g.verifyText(document, rules), MaximumErrorBP: paintmodel.Maximum(errors)}
 }
 
 // strokeBounds is [x1 min, x2 max, y1 min, y2 max].
@@ -153,31 +169,31 @@ func strokeIntersects(rule stroke, box [4]float64) bool {
 
 func classicBlack(space, value string) {
 	if !black(space, floats(value)) {
-		rec.Fail("Unsupported nonblack table paint")
+		fail("Unsupported nonblack table paint")
 	}
 }
 
 func (g *classicGeometry) verifyText(document *node, rules []stroke) int64 {
 	box := strokeBounds(rules)
-	native := ""
+	var native strings.Builder
 	glyphs := int64(0)
 	for _, span := range spansOf(document) {
 		text, count, ok := classicRun(span, box)
 		if ok {
-			native += text
+			native.WriteString(text)
 			glyphs += count
 		}
 	}
-	expected := ""
-	for _, row := range rec.FetchList(g.grid, "rows") {
-		for _, cell := range rec.AsList(row) {
-			expected += rec.FetchString(rec.AsMap(cell), "text")
+	var expected strings.Builder
+	for _, row := range g.grid.Rows {
+		for _, cell := range row {
+			expected.WriteString(cell.Text)
 		}
 	}
-	native = whitespace.ReplaceAllString(native, "")
-	expected = whitespace.ReplaceAllString(expected, "")
-	if expected == "" || native != expected {
-		rec.Fail("PDF table text coverage differs")
+	nativeText := whitespace.ReplaceAllString(native.String(), "")
+	expectedText := whitespace.ReplaceAllString(expected.String(), "")
+	if expectedText == "" || nativeText != expectedText {
+		fail("PDF table text coverage differs")
 	}
 	return glyphs
 }
@@ -195,7 +211,7 @@ func classicRun(span *node, box [4]float64) (string, int64, bool) {
 	parent := span.Parent
 	transform := floats(parent.FetchAttr("transform"))
 	if len(transform) != 6 {
-		rec.Fail("Unsupported PDF text transform")
+		fail("Unsupported PDF text transform")
 	}
 	characters := []*node{}
 	for _, glyph := range span.Children {
@@ -210,10 +226,10 @@ func classicRun(span *node, box [4]float64) (string, int64, bool) {
 		return "", 0, false
 	}
 	if !identityPrefix(transform) {
-		rec.Fail("Unsupported rotated table text")
+		fail("Unsupported rotated table text")
 	}
 	if alpha, ok := parent.Attr("alpha"); ok && !opaque(alpha) {
-		rec.Fail("Unsupported translucent table text")
+		fail("Unsupported translucent table text")
 	}
 	classicBlack(parent.FetchAttr("colorspace"), parent.FetchAttr("color"))
 	var text strings.Builder
@@ -230,16 +246,16 @@ func strokeOf(path *node) stroke {
 		finite = finite && !math.IsInf(value, 0) && !math.IsNaN(value)
 	}
 	if !identityPrefix(transform) || !finite {
-		rec.Fail("Unsupported ordinary PDF stroke transform")
+		fail("Unsupported ordinary PDF stroke transform")
 	}
 	if linecap, _ := path.Attr("linecap"); linecap != "0,0,0" {
-		rec.Fail("Unsupported ordinary PDF stroke caps")
+		fail("Unsupported ordinary PDF stroke caps")
 	}
 	if alpha, ok := path.Attr("alpha"); ok && !opaque(alpha) {
-		rec.Fail("Unsupported translucent ordinary PDF stroke")
+		fail("Unsupported translucent ordinary PDF stroke")
 	}
 	if !slices.Equal(path.Names(), []string{"moveto", "lineto"}) {
-		rec.Fail("Unsupported ordinary PDF stroke path")
+		fail("Unsupported ordinary PDF stroke path")
 	}
 	xs, ys := []float64{}, []float64{}
 	for _, command := range path.Children {
@@ -249,11 +265,11 @@ func strokeOf(path *node) stroke {
 	x1, x2 := minmax(xs)
 	y1, y2 := minmax(ys)
 	if x1 != x2 && y1 != y2 {
-		rec.Fail("Non-axis-aligned ordinary PDF stroke")
+		fail("Non-axis-aligned ordinary PDF stroke")
 	}
 	width := rubyFloat(path.FetchAttr("linewidth"))
 	if math.IsInf(width, 0) || math.IsNaN(width) || !(width > 0) {
-		rec.Fail("Unsupported PDF hairline or nonfinite stroke")
+		fail("Unsupported PDF hairline or nonfinite stroke")
 	}
 	kind := "vertical"
 	if y1 == y2 {
@@ -291,7 +307,7 @@ func matchStrokes(expected, native []stroke, origin [2]float64) []float64 {
 			}
 		}
 		if len(candidates) != 1 {
-			rec.Fail("Ordinary PDF rule geometry differs from model")
+			fail("Ordinary PDF rule geometry differs from model")
 		}
 		matched := unmatched[candidates[0]]
 		unmatched = deleteStrokes(unmatched, matched)
@@ -321,60 +337,50 @@ func strokeClose(a, b stroke) bool {
 // bp is TableGridRules#bp.
 func bp(value float64) float64 { return value * 72.0 / bpDenominator }
 
-func spNumber(m rec.Map, key string) float64 {
-	value, ok := rec.Number(rec.Fetch(m, key))
-	if !ok {
-		rec.Fail("undefined method '+' for %T", m[key])
-	}
-	return value
-}
-
 // expectedRules is TableGridRules#expected_rules: the classic grid's rule strokes in bp.
 func (g *classicGeometry) expectedRules() []stroke {
 	rules := []stroke{}
-	borders := rec.FetchList(g.grid, "horizontal_borders")
 	y := 0.0
-	for rowIndex, item := range rec.FetchList(g.grid, "rows") {
-		row := rec.AsList(item)
+	for rowIndex, row := range g.grid.Rows {
 		x := 0.0
-		for _, value := range row {
-			cell := rec.AsMap(value)
-			for _, entry := range rec.FetchList(cell, "borders") {
-				border := rec.AsMap(entry)
-				center := x + spNumber(border, "x") + float64(spNumber(border, "width")/2.0)
+		for _, cell := range row {
+			for _, border := range cell.Borders {
+				center := x + border.X + float64(border.Width/2.0)
 				rules = append(rules, stroke{kind: "vertical", x1: bp(center), x2: bp(center), y1: bp(y),
-					y2: bp(y + spNumber(border, "height") + spNumber(border, "depth")), width: bp(spNumber(border, "width"))})
+					y2: bp(y + border.Height + border.Depth), width: bp(border.Width)})
 			}
-			x += spNumber(cell, "width_sp")
+			x += cell.WidthSP
 		}
-		first := rec.AsMap(rec.Index(row, 0))
-		y += spNumber(first, "height_sp") + spNumber(first, "depth_sp")
-		for _, entry := range borders {
-			border := rec.AsMap(entry)
-			if rec.Equal(border["after_row"], int64(rowIndex+1)) {
-				y += spNumber(border, "height")
+		if len(row) == 0 {
+			lookupFail("index 0 outside of array bounds: 0...0")
+		}
+		first := row[0]
+		y += first.HeightSP + first.DepthSP
+		for _, border := range g.grid.HorizontalBorders {
+			if border.AfterRow == int64(rowIndex+1) {
+				y += border.Height
 			}
 		}
 	}
-	for _, entry := range borders {
-		rules = append(rules, g.horizontalRule(rec.AsMap(entry)))
+	for _, border := range g.grid.HorizontalBorders {
+		rules = append(rules, g.horizontalRule(border))
 	}
 	return rules
 }
 
-func (g *classicGeometry) horizontalRule(border rec.Map) stroke {
-	after := rec.FetchInt(border, "after_row")
-	height := spNumber(border, "height")
+func (g *classicGeometry) horizontalRule(border ClassicHorizBorder) stroke {
+	after := border.AfterRow
+	height := border.Height
 	y := 0.0
-	rows := rec.FetchList(g.grid, "rows")
-	for _, item := range rows[:min(int(after), len(rows))] {
-		first := rec.AsMap(rec.Index(rec.AsList(item), 0))
-		y += spNumber(first, "height_sp") + spNumber(first, "depth_sp")
+	for _, row := range g.grid.Rows[:min(int(after), len(g.grid.Rows))] {
+		if len(row) == 0 {
+			lookupFail("index 0 outside of array bounds: 0...0")
+		}
+		y += row[0].HeightSP + row[0].DepthSP
 	}
-	for _, entry := range rec.FetchList(g.grid, "horizontal_borders") {
-		rule := rec.AsMap(entry)
-		if other := rec.AsInt(rule["after_row"]); other > 0 && other < after {
-			y += spNumber(rule, "height")
+	for _, rule := range g.grid.HorizontalBorders {
+		if rule.AfterRow > 0 && rule.AfterRow < after {
+			y += rule.Height
 		}
 	}
 	if after == 0 {
@@ -382,5 +388,5 @@ func (g *classicGeometry) horizontalRule(border rec.Map) stroke {
 	} else {
 		y += float64(height / 2.0)
 	}
-	return stroke{kind: "horizontal", x1: 0.0, x2: bp(spNumber(border, "width")), y1: bp(y), y2: bp(y), width: bp(height)}
+	return stroke{kind: "horizontal", x1: 0.0, x2: bp(border.Width), y1: bp(y), y2: bp(y), width: bp(height)}
 }

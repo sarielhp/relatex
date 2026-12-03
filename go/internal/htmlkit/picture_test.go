@@ -1,11 +1,12 @@
 package htmlkit
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/mediamodel"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/ojson"
 )
 
 // labelledPicture is a picture as decision 137 leaves it: MuPDF's drawing (a nested svg, a glyph
@@ -65,15 +66,15 @@ func TestInlineSVGNeedsTextAndNoForbiddenElement(t *testing.T) {
 }
 
 // pictureDocument is one image span showing svg, its source a crop (a picture TeX drew) or a file.
-func pictureDocument(svg, source string) (rec.Map, rec.Map) {
+func pictureDocument(svg, source string) (map[string]any, map[string]any) {
 	original := mediamodel.Encoded([]byte("%PDF crop"), "application/pdf")
 	shown := mediamodel.Encoded([]byte(svg), "image/svg+xml")
-	asset := rec.Map{"schema_version": mediamodel.MediaVersion, "sha256": original["sha256"],
-		"representations": rec.Map{"original": original, "html": shown}}
-	span := rec.Map{"id": "n-1", "type": "image", "asset": asset["sha256"], "source": source, "width_sp": int64(1_966_080),
+	asset := map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": original["sha256"],
+		"representations": map[string]any{"original": original, "html": shown}}
+	span := map[string]any{"id": "n-1", "type": "image", "asset": asset["sha256"], "source": source, "width_sp": int64(1_966_080),
 		"height_sp": int64(1_310_720)}
-	document := rec.Map{"block_order": []any{"b"}, "nodes": rec.Map{"b": rec.Map{"id": "b", "content": []any{span}}},
-		"assets": rec.Map{"items": rec.Map{rec.ToS(asset["sha256"]): asset}}}
+	document := map[string]any{"block_order": []any{"b"}, "nodes": map[string]any{"b": map[string]any{"id": "b", "content": []any{span}}},
+		"assets": map[string]any{"items": map[string]any{ojson.ToS(asset["sha256"]): asset}}}
 	return document, span
 }
 
@@ -82,15 +83,13 @@ func TestInlinePictureIsAPictureTeXDrewWithLabels(t *testing.T) {
 	if _, inline := InlinePicture(document, span); !inline {
 		t.Fatal("a cropped picture with labels is not inline")
 	}
-	for name, change := range map[string]func(rec.Map){
-		"author file": func(s rec.Map) { s["source"] = "figs/plot.pdf" },
-		"decorative":  func(s rec.Map) { s["decorative"] = true },
-		"linked":      func(s rec.Map) { s["external_link"] = "x" },
+	for name, change := range map[string]func(map[string]any){
+		"author file": func(s map[string]any) { s["source"] = "figs/plot.pdf" },
+		"decorative":  func(s map[string]any) { s["decorative"] = true },
+		"linked":      func(s map[string]any) { s["external_link"] = "x" },
 	} {
-		changed := rec.Map{}
-		for key, value := range span {
-			changed[key] = value
-		}
+		changed := map[string]any{}
+		maps.Copy(changed, span)
 		change(changed)
 		if _, inline := InlinePicture(document, changed); inline {
 			t.Errorf("%s: inline", name)

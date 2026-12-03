@@ -1,7 +1,6 @@
 package pdftag
 
 import (
-	"encoding/json"
 	"slices"
 	"strconv"
 	"testing"
@@ -30,10 +29,10 @@ func box(glyphs []paintedGlyph, first, count int) bounds {
 
 // quadOf is a box as /QuadPoints writes it: four corners, each x then y, in the annotation's
 // unrotated user space (y up), which is the layout's frame turned over the page's height. The
-// numbers are json.Number as qpdf's JSON gives them.
-func quadOf(b bounds, frame pageFrame) []any {
-	number := func(value float64) json.Number { return json.Number(strconv.FormatFloat(value, 'f', -1, 64)) }
-	var points []any
+// numbers are pdfNumber as qpdf's JSON gives them.
+func quadOf(b bounds, frame pageFrame) pdfArray {
+	number := func(value float64) pdfNumber { return pdfNumber(strconv.FormatFloat(value, 'f', -1, 64)) }
+	var points pdfArray
 	for _, corner := range [][2]float64{{b[0], b[1]}, {b[2], b[1]}, {b[0], b[3]}, {b[2], b[3]}} {
 		ux, uy := frame.user(corner[0], corner[1])
 		points = append(points, number(ux), number(uy))
@@ -59,7 +58,7 @@ func linkTagger(painted []paintedGlyph, leaves []string, elements map[string]str
 }
 
 // sameLeaves binds every glyph of the line to leaf.
-func sameLeaves(glyphs []paintedGlyph, leaf string) []string {
+func sameLeaves(glyphs []paintedGlyph, leaf string) []string { //nolint:unparam // the leaf is part of the binding; the package's other link tests also bind to p
 	leaves := make([]string, len(glyphs))
 	for index := range leaves {
 		leaves[index] = leaf
@@ -129,7 +128,7 @@ func TestLinkQuadsAcrossLines(t *testing.T) {
 	tagger := linkTagger(glyphs, sameLeaves(glyphs, "p"), map[string]string{"p": "P"})
 	frame := pageFrame{box: [4]float64{0, 0, 612, 792}}
 	points := append(quadOf(box(first, 4, 3), frame), quadOf(box(second, 0, 3), frame)...)
-	rects := rectangles(map[string]any{"/QuadPoints": points}, frame)
+	rects := rectangles(pdfDict{"/QuadPoints": points}, frame)
 	if len(rects) != 2 {
 		t.Fatalf("quads %v", rects)
 	}
@@ -171,23 +170,25 @@ func TestOrderCheckReadsLinkTextInItsHost(t *testing.T) {
 		2: glyphText(glyphs, roles, []int{9, 10, 11}),
 	}}
 	// The written /K: the P's first mark ("see"), then the Link (its MCID and its OBJR), then the
-	// P's rest ("now"). Numbers are read back from qpdf's JSON, so they are json.Number as there.
-	pdf := func(value int) json.Number { return json.Number(strconv.Itoa(value)) }
-	tree := map[string]any{
-		"/S": "/Document",
-		"/K": []any{
-			map[string]any{"/Type": "/StructElem", "/S": "/P", "/K": []any{
-				map[string]any{"/Type": "/MCR", "/Pg": "6 0 R", "/MCID": pdf(0)},
-				map[string]any{"/Type": "/StructElem", "/S": "/Link", "/K": []any{
-					map[string]any{"/Type": "/MCR", "/Pg": "6 0 R", "/MCID": pdf(1)},
-					map[string]any{"/Type": "/OBJR"},
+	// P's rest ("now"). Numbers are read back from qpdf's JSON, so they are pdfNumber as there.
+	pdf := func(value int) pdfNumber { return pdfNumber(strconv.Itoa(value)) }
+	tree := pdfDict{
+		"/S": pdfStringValue("/Document"),
+		"/K": pdfArray{
+			pdfDict{"/Type": pdfStringValue("/StructElem"), "/S": pdfStringValue("/P"), "/K": pdfArray{
+				pdfDict{"/Type": pdfStringValue("/MCR"), "/Pg": pdfStringValue("6 0 R"), "/MCID": pdf(0)},
+				pdfDict{"/Type": pdfStringValue("/StructElem"), "/S": pdfStringValue("/Link"), "/K": pdfArray{
+					pdfDict{"/Type": pdfStringValue("/MCR"), "/Pg": pdfStringValue("6 0 R"), "/MCID": pdf(1)},
+					pdfDict{"/Type": pdfStringValue("/OBJR")},
 				}},
-				map[string]any{"/Type": "/MCR", "/Pg": "6 0 R", "/MCID": pdf(2)},
+				pdfDict{"/Type": pdfStringValue("/MCR"), "/Pg": pdfStringValue("6 0 R"), "/MCID": pdf(2)},
 			}},
 		},
 	}
 	reader := &treeReader{file: &pdfFile{}, pageIndex: map[string]int{"6 0 R": 1}, texts: texts}
-	reader.walk(tree, 0)
+	if err := reader.walk(tree, 0); err != nil {
+		t.Fatal(err)
+	}
 	if len(reader.found) != 1 || reader.found[0].role != "P" {
 		t.Fatalf("read back %+v", reader.found)
 	}
@@ -208,17 +209,19 @@ func TestOrderCheckReadsLinkTextInItsHost(t *testing.T) {
 	if len(alone) != 1 || alone[0] != cited {
 		t.Fatalf("a paragraph holding only a link is listed %v", alone)
 	}
-	onlyLink := map[string]any{
-		"/S": "/Document",
-		"/K": []any{map[string]any{"/Type": "/StructElem", "/S": "/P", "/K": []any{
-			map[string]any{"/Type": "/StructElem", "/S": "/Link", "/K": []any{
-				map[string]any{"/Type": "/MCR", "/Pg": "6 0 R", "/MCID": pdf(4)},
+	onlyLink := pdfDict{
+		"/S": pdfStringValue("/Document"),
+		"/K": pdfArray{pdfDict{"/Type": pdfStringValue("/StructElem"), "/S": pdfStringValue("/P"), "/K": pdfArray{
+			pdfDict{"/Type": pdfStringValue("/StructElem"), "/S": pdfStringValue("/Link"), "/K": pdfArray{
+				pdfDict{"/Type": pdfStringValue("/MCR"), "/Pg": pdfStringValue("6 0 R"), "/MCID": pdf(4)},
 			}},
 		}}},
 	}
 	texts[1][4] = glyphText(glyphs, roles, []int{4, 5, 6, 7})
 	reader = &treeReader{file: &pdfFile{}, pageIndex: map[string]int{"6 0 R": 1}, texts: texts}
-	reader.walk(onlyLink, 0)
+	if err := reader.walk(onlyLink, 0); err != nil {
+		t.Fatal(err)
+	}
 	if len(reader.found) != 1 || reader.found[0].role != "P" || reader.found[0].text.plain != "[12]" {
 		t.Fatalf("a paragraph holding only a link reads back %+v", reader.found)
 	}
@@ -241,8 +244,8 @@ func TestSecondLinkOverLinkedTextGoesToTheHost(t *testing.T) {
 	b := box(glyphs, 4, 4)
 	x0, y0 := frame.user(b[0], b[1])
 	x1, y1 := frame.user(b[2], b[3])
-	number := func(value float64) json.Number { return json.Number(strconv.FormatFloat(value, 'f', -1, 64)) }
-	rect := []any{number(x0), number(y0), number(x1), number(y1)}
+	number := func(value float64) pdfNumber { return pdfNumber(strconv.FormatFloat(value, 'f', -1, 64)) }
+	rect := pdfArray{number(x0), number(y0), number(x1), number(y1)}
 	root := &selem{role: "Document"}
 	second := &selem{role: "Link"}
 	(&treeWriter{t: tagger}).placeLink(second, 1, rect, frame, root)

@@ -1,22 +1,25 @@
 package nativetrace
 
 import (
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // The expectations are Ruby's Kernel#Float.
 func TestFloatIsRubysKernelFloat(t *testing.T) {
-	for text, want := range map[string]float64{"1": 1, " 2.5 ": 2.5, "-.5": -0.5, "1e3": 1000, "+4": 4} {
-		if got := Float(text); got != want {
-			t.Errorf("Float(%q) = %v, want %v", text, got, want)
+	cases := []struct {
+		text string
+		want float64
+	}{{"1", 1}, {" 2.5 ", 2.5}, {"-.5", -0.5}, {"1e3", 1000}, {"+4", 4}}
+	for _, c := range cases {
+		if got := Float(c.text); got != c.want {
+			t.Errorf("Float(%q) = %v, want %v", c.text, got, c.want)
 		}
 	}
 	for _, text := range []string{"abc", "1.5.2", "inf", "nan", ""} {
 		func() {
 			defer func() {
-				if _, ok := recover().(rec.ArgumentError); !ok {
+				if _, ok := recover().(stagefail.ArgumentError); !ok {
 					t.Errorf("Float(%q) did not raise an ArgumentError", text)
 				}
 			}()

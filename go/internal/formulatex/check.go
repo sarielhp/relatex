@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/sarielhp/relatex/internal/authormath"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
@@ -44,16 +43,49 @@ type pending struct {
 // Check gives each math node whose TeX round-trips its formula_tex: the TeX written from its
 // MathML, typeset again with Preamble alone in one LuaLaTeX run, and compared with the node's
 // MathML by decision 064's projection. Formulas known from the cache are not typeset again.
-func Check(nodes []rec.Map, work, engine string) Summary {
+func Check(nodes []map[string]any, root, work, engine string) Summary {
+	formulas := make([]FormulaCheck, len(nodes))
+	for i, node := range nodes {
+		if node["type"] == "math" {
+			formulas[i].MathML, _ = node["mathml"].(string)
+		}
+	}
+	summary, err := CheckFormulas(formulas, root, work, engine)
+	if err != nil {
+		panic(err)
+	}
+	for i, formula := range formulas {
+		if formula.TeX != nil {
+			nodes[i]["formula_tex"] = formula.TeX.Map()
+		}
+	}
+	return summary
+}
+
+// FormulaCheck pairs the observed MathML with its verified TeX, when there is one.
+type FormulaCheck struct {
+	MathML string
+	TeX    *VerifiedTeX
+}
+
+// VerifiedTeX is the TeX annotation of a formula that round-tripped.
+type VerifiedTeX struct {
+	Text        string
+	Environment string
+}
+
+// CheckFormulas verifies each formula's derived TeX and records successful round trips.
+func CheckFormulas(formulas []FormulaCheck, root, work, engine string) (_ Summary, err error) {
+	defer texsandbox.Recover(&err)
 	started := time.Now()
 	summary := Summary{Failures: map[string]int{}, typeset: map[string]string{}}
 	doctor := texsandbox.Current(engine)
-	prefix := keyPrefix(doctor)
+	prefix := keyPrefix(doctor, root)
 	outcomes := map[string]result{}
 	candidates := []pending{}
-	for _, node := range nodes {
-		mathml, ok := node["mathml"].(string)
-		if node["type"] != "math" || !ok || mathml == "" {
+	for _, formula := range formulas {
+		mathml := formula.MathML
+		if mathml == "" {
 			continue
 		}
 		key := cacheKey(prefix, mathml)
@@ -64,23 +96,32 @@ func Check(nodes []rec.Map, work, engine string) Summary {
 			outcomes[key] = cached
 			continue
 		}
-		formula, err := Write(mathml)
-		if err != nil {
-			outcomes[key] = result{Status: "failed", Class: err.Error()}
+		formula, writeErr := Write(mathml)
+		if writeErr != nil {
+			outcomes[key] = result{Status: "failed", Class: writeErr.Error()}
 			writeCache(key, outcomes[key])
 			continue
 		}
 		outcomes[key] = result{Status: "pending"}
 		candidates = append(candidates, pending{key: key, mathml: mathml, formula: formula})
 	}
-	for key, outcome := range roundTrip(candidates, work, doctor) {
+	trip, err := roundTrip(candidates, root, work, doctor)
+	if err != nil {
+		return Summary{}, err
+	}
+	// A run that typeset none of its formulas failed as a whole (luaotfload without a writable cache,
+	// a crash): its outcomes say nothing about the formulas, so the next run tries them again.
+	kept := !typesetNothing(trip)
+	for key, outcome := range trip {
 		outcomes[key] = outcome
-		writeCache(key, outcome)
+		if kept {
+			writeCache(key, outcome)
+		}
 	}
 	summary.Typeset = len(candidates)
-	for _, node := range nodes {
-		mathml, ok := node["mathml"].(string)
-		if node["type"] != "math" || !ok || mathml == "" {
+	for i := range formulas {
+		mathml := formulas[i].MathML
+		if mathml == "" {
 			continue
 		}
 		summary.Formulas++
@@ -93,52 +134,68 @@ func Check(nodes []rec.Map, work, engine string) Summary {
 			continue
 		}
 		summary.Verified++
-		node["formula_tex"] = texField(outcome)
+		formulas[i].TeX = &VerifiedTeX{Text: outcome.Text, Environment: outcome.Environment}
 	}
 	summary.Seconds = time.Since(started).Seconds()
-	return summary
+	return summary, nil
 }
 
-func texField(outcome result) rec.Map {
-	field := rec.Map{"text": outcome.Text}
-	if outcome.Environment != "" {
-		field["environment"] = outcome.Environment
+// Map encodes the verified formula TeX annotation.
+func (tex *VerifiedTeX) Map() map[string]any {
+	field := map[string]any{"text": tex.Text}
+	if tex.Environment != "" {
+		field["environment"] = tex.Environment
 	}
 	return field
 }
 
 // roundTrip typesets the candidates in one run and judges each against its MathML.
-func roundTrip(candidates []pending, work string, doctor *texsandbox.Doctor) map[string]result {
+func roundTrip(candidates []pending, root, work string, doctor *texsandbox.Doctor) (map[string]result, error) {
 	outcomes := map[string]result{}
 	if len(candidates) == 0 {
-		return outcomes
+		return outcomes, nil
 	}
 	if err := os.MkdirAll(work, 0o755); err != nil {
-		rec.Fail("%v", err)
+		return nil, err
 	}
 	ids := make([]string, len(candidates))
 	for index, item := range candidates {
 		ids[index] = authormath.CandidateID(index)
 		if err := os.WriteFile(filepath.Join(work, ids[index]+".tex"), []byte(candidateSource(item.formula)), 0o644); err != nil {
-			rec.Fail("%v", err)
+			return nil, err
 		}
 	}
-	typesetter := &authormath.Typesetter{Directory: work, Header: Preamble, Doctor: doctor, Attempt: "formula-tex"}
-	typeset := typesetter.Typeset(ids)
+	typesetter := &authormath.Typesetter{Directory: work, Header: Preamble, Doctor: doctor, ResourceRoot: root, Attempt: "formula-tex"}
+	typeset, err := typesetter.Typeset(ids)
+	if err != nil {
+		return nil, err
+	}
 	for index, item := range candidates {
 		outcomes[item.key] = judge(item, typeset[ids[index]])
 	}
-	return outcomes
+	return outcomes, nil
 }
+
+// typesetNothing reports whether a round trip with candidates typeset none of them.
+func typesetNothing(outcomes map[string]result) bool {
+	for _, outcome := range outcomes {
+		if outcome.Class != notTypeset {
+			return false
+		}
+	}
+	return len(outcomes) > 0
+}
+
+// notTypeset is the failure class of a candidate TeX gave no MathML for.
+const notTypeset = "not typeset"
 
 // judge compares a candidate's typeset MathML with its own: formulas nested in it (a \text's
 // math, a \left's measured delimiter) come before it, so the last one is the candidate's.
-func judge(item pending, typeset any) result {
-	list, _ := typeset.([]any)
+func judge(item pending, list []string) result {
 	if len(list) == 0 {
-		return result{Status: "failed", Class: "not typeset"}
+		return result{Status: "failed", Class: notTypeset}
 	}
-	last, _ := list[len(list)-1].(string)
+	last := list[len(list)-1]
 	if difference := authormath.Difference(item.mathml, last); difference != "" {
 		return result{Status: "failed", Class: differenceClass(difference), typeset: last}
 	}

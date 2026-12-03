@@ -5,6 +5,28 @@ import "math"
 // ellipseSamples is how many points stand for an ellipse in distances.
 const ellipseSamples = 32
 
+// partGeometry is the unrounded outline used to compare translated shapes. For a cubic the
+// points sample the curve and the bounds include its exact extrema between samples.
+type partGeometry struct {
+	points []Point
+	bounds [4]float64
+}
+
+func partBounds(p Part) ([4]float64, bool) {
+	if p.geometry != nil {
+		return p.geometry.bounds, true
+	}
+	points := outline(p)
+	if len(points) == 0 {
+		return [4]float64{}, false
+	}
+	return rawExtent(points), true
+}
+
+func unionBounds(a, b [4]float64) [4]float64 {
+	return [4]float64{min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])}
+}
+
 // outline is a part as polylines in normalized coordinates: what distances and lengths use.
 func outline(p Part) []Point {
 	switch p.Shape {

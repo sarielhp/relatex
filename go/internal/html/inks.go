@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/contrast"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // inkColor is a paint color as CSS: the text paint is the theme's ink (the light theme's ink
@@ -15,7 +15,7 @@ import (
 func (p *Paper) inkColor(color string) string {
 	if p.declaredInks == nil {
 		p.declaredInks = map[string]bool{}
-		for _, ink := range declaredInks(p.document) {
+		for _, ink := range declaredInks(p.doc) {
 			p.declaredInks[ink] = true
 		}
 	}
@@ -33,28 +33,31 @@ func (p *Paper) inkColor(color string) string {
 }
 
 // inks are the document's text inks (decision 070), #rrggbb.
-func inks(document rec.Map) []string {
-	paint, ok := document["text_paint"].(rec.Map)
+func inks(doc *paperdoc.Document) []string {
+	if doc == nil {
+		return nil
+	}
+	paint, ok := doc.Extra["text_paint"].(map[string]any)
 	if !ok {
 		return nil
 	}
 	values := []string{}
 	list, _ := paint["inks"].([]any) // a paint without colored text declares no inks
 	for _, value := range list {
-		values = append(values, rec.ToS(value))
+		values = append(values, toS(value))
 	}
 	return values
 }
 
 // declaredInks are the inks the page declares as custom properties: the text paint's inks and
 // every color of a text span, sorted.
-func declaredInks(document rec.Map) []string {
+func declaredInks(doc *paperdoc.Document) []string {
 	set := map[string]bool{}
-	for _, ink := range inks(document) {
+	for _, ink := range inks(doc) {
 		set[ink] = true
 	}
-	if _, ok := document["nodes"].(rec.Map); ok {
-		for ink := range contrast.Inks(document) {
+	if doc != nil && doc.Nodes != nil {
+		for ink := range contrast.InksOf(doc) {
 			set[ink] = true
 		}
 	}
@@ -69,20 +72,20 @@ func declaredInks(document rec.Map) []string {
 // inksCSS declares the document's inks. The light theme shows the PDF's colors, except an ink
 // whose adjustment for contrast the document records (§7.4 decision 1); the dark theme shows each
 // ink raised by the smallest lightness change that reads at 4.5:1 on its backgrounds.
-func inksCSS(document rec.Map) string {
-	values := declaredInks(document)
-	darkFills, lightFills, fillRules := fillInksCSS(document)
+func inksCSS(doc *paperdoc.Document) string {
+	values := declaredInks(doc)
+	darkFills, lightFills, fillRules := fillInksCSS(doc)
 	if len(values) == 0 && darkFills == "" {
 		return ""
 	}
 	backgrounds := map[string][]string{}
-	if _, ok := document["nodes"].(rec.Map); ok {
-		backgrounds = contrast.Inks(document)
+	if doc != nil && doc.Nodes != nil {
+		backgrounds = contrast.InksOf(doc)
 	}
-	recorded := contrast.Recorded(document)
+	recorded := contrast.RecordedOf(doc)
 	hidden := map[string]bool{}
-	if _, ok := document["nodes"].(rec.Map); ok {
-		hidden = contrast.Hidden(document)
+	if doc != nil && doc.Nodes != nil {
+		hidden = contrast.HiddenOf(doc)
 	}
 	var dark, light strings.Builder
 	dark.WriteString(darkFills)
@@ -104,7 +107,7 @@ func inksCSS(document rec.Map) string {
 		"@media (prefers-color-scheme: light) { :root:not([data-theme=\"dark\"]) { " + light.String() + "} }\n" + fillRules
 }
 
-// hiddenText marks a text the author hid (an ink invisible on the PDF page, contrast.Hidden) as
+// hiddenText marks a text the author hid (an ink invisible on the PDF page, contrast.HiddenOf) as
 // hidden from assistive technology too: the page keeps it invisible, as the PDF does.
 func (p *Paper) hiddenText(html, color string) string {
 	if color == "" || p.fill != "" { // text on an author's fill is painted: never hidden
@@ -112,8 +115,8 @@ func (p *Paper) hiddenText(html, color string) string {
 	}
 	if p.hiddenInks == nil {
 		p.hiddenInks = map[string]bool{}
-		if _, ok := p.document["nodes"].(rec.Map); ok {
-			p.hiddenInks = contrast.Hidden(p.document)
+		if p.doc != nil && p.doc.Nodes != nil {
+			p.hiddenInks = contrast.HiddenOf(p.doc)
 		}
 	}
 	if !p.hiddenInks[color] {

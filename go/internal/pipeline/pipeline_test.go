@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 func write(t *testing.T, path, text string) {
@@ -27,7 +28,7 @@ func failure(t *testing.T, run func()) (message string) {
 	t.Helper()
 	defer func() {
 		if value := recover(); value != nil {
-			message = value.(rec.Failure).Message
+			message = value.(stagefail.Failure).Message
 		}
 	}()
 	run()
@@ -75,7 +76,7 @@ func TestStageCacheMissHitForceAndResume(t *testing.T) {
 	if forcedRun.cache.Get("reason") != "explicitly forced" {
 		t.Fatalf("reason %v", forcedRun.cache.Get("reason"))
 	}
-	if !rec.Equal(ojson.Plain(second.result), rec.Map{"made": true}) {
+	if !canonjson.Equal(ojson.Plain(second.result), map[string]any{"made": true}) {
 		t.Fatalf("result %v", second.result)
 	}
 	// A previous attempt's completed stage is resumed when the cache lacks the entry.
@@ -122,4 +123,20 @@ func TestForcedStagesIncludeTheirDependents(t *testing.T) {
 			t.Fatalf("forced(%q) message %q", unknown, message)
 		}
 	}
+}
+
+func TestReconcileReceiptKeepsArgumentPanic(t *testing.T) {
+	run := stageRun{root: t.TempDir(), layers: &layers{directory: t.TempDir()}, receipt: ojson.Object{{"layer", "reconcile"}}}
+	argument := stagefail.ArgumentError{Message: `invalid value for Float(): "bad"`}
+	defer func() {
+		if got := recover(); got != argument {
+			t.Fatalf("reconcile panic = %#v, want %#v", got, argument)
+		}
+		receipt, ok := readJSONMap(filepath.Join(run.root, "stage.json"))
+		if !ok || receipt["status"] != "failed" || receipt["error_class"] != "stagefail.ArgumentError" || receipt["error"] != `{invalid value for Float(): "bad"}` {
+			t.Fatalf("stage receipt: %#v", receipt)
+		}
+	}()
+	defer run.finish()
+	raiseReconcileError(stagefail.ReturnedArgumentError{ArgumentError: argument})
 }

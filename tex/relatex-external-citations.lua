@@ -5,6 +5,7 @@
 -- This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
 -- Native Natbib execution and retained logical slots; no PDF/node rewriting.
 local M = {}
+local probe = require('relatex-probe')
 local citation_attr = luatexbase.new_attribute('relatex.citation')
 local link_attr = luatexbase.new_attribute('relatex.citation.link')
 local entry_attr = luatexbase.new_attribute('relatex.bibliography.entry')
@@ -20,6 +21,20 @@ function M.profile(source)
   profile = source
 end
 
+-- The printed text the hook's probe read (relatex-probe), taken whether or not a record follows so that no
+-- probe waits for another hook; nil when the stream carries no printed facts (extension printed-0.1 off).
+local function printed(source)
+  local seen = probe.take(source)
+  if seen.tex == "" then seen.tex = source end
+  if _G.ltd and _G.ltd.printed_labels then return seen end
+end
+
+-- A printed record for a label the hook cannot probe, or nil when the stream carries none.
+local function unprinted(reason, source)
+  if _G.ltd and _G.ltd.printed_labels then return {unobserved = reason, tex = source} end
+end
+M.unprinted, M.printed = unprinted, printed
+
 local function record(code, fields)
   fields.code, fields.source = code, profile
   emit('diagnostic', fields)
@@ -27,48 +42,75 @@ end
 
 function M.start(writer, observer) emit, flow = writer, observer end
 
+-- The math list being built nearest the current one (an \hbox in a script is inside its formula), or false;
+-- with stop_at_vertical, false across a vertical list (a table cell sets text, papers2/0355).
+local function enclosing_formula(stop_at_vertical)
+  for level = tex.nest and tex.nest.ptr or -1, 0, -1 do
+    local nest = tex.nest[level]
+    if nest and math.abs(nest.mode) == 267 then return nest.head end
+    if stop_at_vertical and nest and math.abs(nest.mode) == 1 then return false end
+  end
+  return false
+end
+
+-- Calls that print their numbers in a formula of their own: the cite package's superscript \@citess,
+-- \mbox{$^{\hbox{8--12}}$}, run for a \cite outside any formula (relatex-external-latex-citations.sty calls
+-- M.own_print). That formula prints only the call: it reads as text (relatex-external-math asks
+-- M.own_formula), and each number is linked as hyperref links it. The control build's math oracle
+-- (relatex-oracle) sets the same formulas aside.
+local own_calls = {}
+
+-- A citation inside a probed value is no citation of the paper: the observers push markers that their
+-- ends pop (a nested call, a false link) and record nothing.
 function M.begin(keys)
+  if probe.active then call_stack[#call_stack + 1] = {nested=true}; return end
   calls = calls + 1
   call_stack[#call_stack + 1] = {id=calls, old=tex.getattribute(citation_attr)}
   tex.setattribute(citation_attr, calls)
   record('citation_call', {citation=calls, requested=keys})
 end
 
+-- The open call prints its numbers in a formula of its own (see own_calls); not inside another formula.
+function M.own_print()
+  local call = call_stack[#call_stack]
+  if call and not call.nested and not enclosing_formula() then own_calls[call.id] = true end
+end
+
 -- A citation command that calls the citex body directly (natbib's \citenum). Inside an observed
 -- call the body belongs to that call: it is not a second one.
-function M.begin_direct(keys)
+function M.begin_direct(keys, sort)
+  if probe.active then call_stack[#call_stack + 1] = {nested=true}; return end
   local call = call_stack[#call_stack]
   if call then
     call_stack[#call_stack + 1] = {id=call.id, nested=true}
     return
   end
   M.begin(keys)
+  if sort then M.sorted(keys) end
 end
 
 function M.sorted(keys)
+  if probe.active then return end
   local call = call_stack[#call_stack]
   if call then record('citation_sorted', {citation=call.id, keys=keys}) end
 end
 
-function M.link_begin(key, number)
+function M.link_begin(key, number, seen)
+  if probe.active then link_stack[#link_stack + 1] = false; return end
+  seen = seen or printed(number or token.get_macro('NAT@num'))
   local call = call_stack[#call_stack]
   if not call then
     link_stack[#link_stack + 1] = false
     record('unsupported_citation_hook_context', {key=key})
     return
   end
-  -- A formula is one span of the export, linkable once: the cite package's superscript prints
-  -- every number of a call inside one formula, and only its first number carries a link.
   -- The numbers sit in an \hbox of the script, so the nearest enclosing math list names the formula.
-  local formula
-  for level = tex.nest and tex.nest.ptr or -1, 0, -1 do
-    local nest = tex.nest[level]
-    if nest and math.abs(nest.mode) == 267 then
-      formula = nest.head
-      break
-    end
-  end
-  if formula then
+  -- A call's own formula (own_calls) is text: every number is linked. Any other formula is one span of
+  -- the export, linkable once: only its first number carries a link.
+  -- A vertical list between them (a tabular is \hbox{$\vcenter{\halign..}$}) sets text, not that formula's scripts:
+  -- a citation in a table cell links each number (papers2/0355).
+  local formula = enclosing_formula(true)
+  if formula and not own_calls[call.id] then
     if call.math_head == formula then
       link_stack[#link_stack + 1] = false
       return
@@ -78,11 +120,61 @@ function M.link_begin(key, number)
   links = links + 1
   link_stack[#link_stack + 1] = {id=links, old=tex.getattribute(link_attr)}
   tex.setattribute(link_attr, links)
-  record('citation_link', {citation=call.id, citation_link=links, key=key, number=number or token.get_macro('NAT@num')})
+  record('citation_link', {citation=call.id, citation_link=links, key=key, number=number or token.get_macro('NAT@num'), printed=seen})
+end
+
+-- Whether a formula prints only the numbers of calls that opened it (own_calls) with their commas and dashes:
+-- every glyph and math character in it carries such a call's attribute, and it holds no fraction, radical,
+-- accent or other structure. Such a formula is text (relatex-external-math). Each check returns whether the
+-- node is the call's print and whether it holds a character.
+local plain_kinds = {glue = true, kern = true, penalty = true, whatsit = true}
+local own_list
+local function own_node(n)
+  local kind = node.type(n.id)
+  if kind == 'glyph' or kind == 'math_char' or kind == 'math_text_char' then
+    local call = node.has_attribute(n, citation_attr)
+    return call ~= nil and own_calls[call] == true, true
+  elseif kind == 'hlist' or kind == 'vlist' or kind == 'sub_box' or kind == 'sub_mlist' then
+    local inner = n.head or n.list
+    if not inner then return true, false end
+    return own_list(inner)
+  elseif kind == 'disc' then
+    if not n.replace then return true, false end
+    return own_list(n.replace)
+  elseif kind == 'noad' then
+    local found = false
+    for _, field in ipairs({'nucleus', 'sub', 'sup'}) do
+      local part = n[field]
+      if part then
+        local own, seen = own_node(part)
+        if not own then return false, seen end
+        found = found or seen
+      end
+    end
+    return true, found
+  end
+  return plain_kinds[kind] == true, false
+end
+
+own_list = function(head)
+  local found = false
+  for n in node.traverse(head) do
+    local own, seen = own_node(n)
+    if not own then return false, found end
+    found = found or seen
+  end
+  return true, found
+end
+
+function M.own_formula(head)
+  if next(own_calls) == nil then return false end
+  local own, found = own_list(head)
+  return own and found
 end
 
 -- A link whose target cannot be identified: its text prints unlinked, recorded by key.
 function M.unidentified_link(key, reason)
+  if probe.active then link_stack[#link_stack + 1] = false; return end
   link_stack[#link_stack + 1] = false
   record('unsupported_citation_link', {key=key, reason=reason})
 end
@@ -151,16 +243,28 @@ function M.entry(key)
     tex.setattribute(entry_attr, entries)
   end
   bibliography.reserved = nil
+  bibliography.key = key
   record('bibliography_entry', {entry=bibliography.entry, bibliography=bibliography.id, key=key})
 end
 
-function M.anchor(key, number)
+-- natbib before 8.0 has no \NAT@anchor: the first \@biblabel of an observed item anchors it with the
+-- number it prints (\NAT@num). The widest-label argument is printed before any item and anchors none.
+function M.label_anchor(number)
+  local seen = printed(number or '')
+  local bibliography = bibliography_stack[#bibliography_stack]
+  if bibliography and bibliography.entry and bibliography.key and bibliography.anchored ~= bibliography.entry then
+    M.anchor(bibliography.key, number or '', seen)
+  end
+end
+
+function M.anchor(key, number, seen)
+  seen = seen or printed(number)
   local bibliography = bibliography_stack[#bibliography_stack]
   -- An item outside an observed bibliography was already reported by M.entry.
   if not bibliography then return end
   assert(bibliography.entry, 'Bibliography anchor without item')
   bibliography.anchored = bibliography.entry
-  record('bibliography_anchor', {entry=bibliography.entry, key=key, number=number})
+  record('bibliography_anchor', {entry=bibliography.entry, key=key, number=number, printed=seen})
 end
 
 -- A class may print item labels without \@biblabel (jpconf: \list{[\arabic{enumi}]}).
@@ -168,7 +272,7 @@ end
 function M.fallback_anchor(key, number)
   local bibliography = bibliography_stack[#bibliography_stack]
   if bibliography and bibliography.entry and bibliography.anchored ~= bibliography.entry then
-    M.anchor(key, number)
+    M.anchor(key, number, unprinted('label not printed by \\@biblabel', number))
   end
 end
 

@@ -11,12 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/authordir"
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/schema"
 )
 
@@ -80,7 +80,7 @@ func (h *Hints) Get(section, key string) (Hint, bool) {
 
 // Parse reads hints from the paper's source files, in input order (a later file wins), then from
 // relatex/hints.json (which wins over every comment). contract is schemas/relatex-hints.schema.json.
-func Parse(sources []Source, data []byte, contract rec.Map) (*Hints, error) {
+func Parse(sources []Source, data []byte, contract map[string]any) (*Hints, error) {
 	hints := &Hints{Sections: map[string]map[string]Hint{}}
 	for _, source := range sources {
 		hints.comments(source)
@@ -95,7 +95,7 @@ func Parse(sources []Source, data []byte, contract rec.Map) (*Hints, error) {
 
 // Read reads the paper's hints from directory: its main file and the files it loads, then
 // relatex/hints.json beside it. load follows the paper's inputs (a11ylint.Load).
-func Read(directory, main string, load Reader, contract rec.Map) (*Hints, error) {
+func Read(directory, main string, load Reader, contract map[string]any) (*Hints, error) {
 	sources, err := load(directory, main)
 	if err != nil {
 		return nil, err
@@ -160,14 +160,14 @@ func (h *Hints) set(section, key string, hint Hint) {
 }
 
 // json reads relatex/hints.json and validates it against the hints schema.
-func (h *Hints) json(data []byte, contract rec.Map) (err error) {
+func (h *Hints) json(data []byte, contract map[string]any) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			failure, ok := recovered.(rec.Failure)
+			failure, ok := recovered.(error)
 			if !ok {
 				panic(recovered)
 			}
-			err = errors.New(failure.Message)
+			err = errors.New(failure.Error())
 		}
 	}()
 	value, decodeErr := canonjson.Decode(strings.NewReader(string(data)))
@@ -175,12 +175,12 @@ func (h *Hints) json(data []byte, contract rec.Map) (err error) {
 		return decodeErr
 	}
 	schema.Validate(value, contract, "$")
-	object, ok := value.(rec.Map)
+	object, ok := value.(map[string]any)
 	if !ok {
 		return errors.New("relatex/hints.json is not an object")
 	}
 	for section, value := range object {
-		entries, ok := value.(rec.Map)
+		entries, ok := value.(map[string]any)
 		if !ok {
 			return errors.New("relatex/hints.json section " + section + " is not an object")
 		}
@@ -200,6 +200,9 @@ func hintText(section, key string, value any) (string, error) {
 	if section == TablesSection {
 		return tableValue(key, value)
 	}
+	if section == ColourCaptionsSection {
+		return colourValue(key, value)
+	}
 	text, ok := value.(string)
 	if !ok {
 		return "", errors.New("relatex/hints.json hint " + key + " is not a string")
@@ -208,10 +211,5 @@ func hintText(section, key string, value any) (string, error) {
 }
 
 func knownSection(section string) bool {
-	for _, name := range Sections {
-		if section == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(Sections, section)
 }

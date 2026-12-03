@@ -5,8 +5,6 @@ import (
 	"math"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // TeX builds a tall bar (\left| around a tall formula) from copies of an extensible delimiter's
@@ -24,11 +22,11 @@ import (
 
 // recoverStackedMarks inserts, after each run of bold-flagged stacked marks, a copy for every piece of
 // its paint column that MuPDF dropped, and numbers the page's glyphs again when it inserted any.
-func recoverStackedMarks(glyphs []rec.Map, flags []int64, painted []rec.Map, number int64) []rec.Map {
+func recoverStackedMarks(glyphs []*Glyph, flags []int64, painted []*PaintGlyph, number int64) []*Glyph {
 	if len(flags) != len(glyphs) {
-		rec.Fail("Metric glyph flags differ")
+		fail("Metric glyph flags differ")
 	}
-	result := make([]rec.Map, 0, len(glyphs))
+	result := make([]*Glyph, 0, len(glyphs))
 	inserted := false
 	for index := 0; index < len(glyphs); {
 		end := markRunEnd(glyphs, index)
@@ -41,7 +39,7 @@ func recoverStackedMarks(glyphs []rec.Map, flags []int64, painted []rec.Map, num
 		if anyBold(flags[index:end]) {
 			last := glyphs[end-1]
 			for missing := len(stackedColumn(last, painted)) - (end - index); missing > 0; missing-- {
-				result = append(result, copyRecord(last))
+				result = append(result, copyGlyph(last))
 				inserted = true
 			}
 		}
@@ -49,7 +47,7 @@ func recoverStackedMarks(glyphs []rec.Map, flags []int64, painted []rec.Map, num
 	}
 	if inserted {
 		for position, glyph := range result {
-			glyph["id"] = fmt.Sprintf("p%d-g%d", number, position+1)
+			glyph.ID = fmt.Sprintf("p%d-g%d", number, position+1)
 		}
 	}
 	return result
@@ -57,9 +55,9 @@ func recoverStackedMarks(glyphs []rec.Map, flags []int64, painted []rec.Map, num
 
 // markRunEnd is the end of the run of zero-width marks of one character, font, line and origin that
 // starts at index; index itself when glyphs[index] is no such mark.
-func markRunEnd(glyphs []rec.Map, index int) int {
+func markRunEnd(glyphs []*Glyph, index int) int {
 	first := glyphs[index]
-	if !nonspacingMark(rec.FetchString(first, "text")) {
+	if !nonspacingMark(first.Text) {
 		return index
 	}
 	end := index
@@ -69,10 +67,9 @@ func markRunEnd(glyphs []rec.Map, index int) int {
 	return end
 }
 
-func sameMark(glyph, first rec.Map) bool {
-	return rec.FetchString(glyph, "text") == rec.FetchString(first, "text") && rec.Equal(glyph["font"], first["font"]) &&
-		rec.Equal(glyph["line"], first["line"]) && within(rec.FetchList(glyph, "baseline"), rec.FetchList(first, "baseline")) &&
-		zeroWidth(glyph)
+func sameMark(glyph, first *Glyph) bool {
+	return glyph.Text == first.Text && glyph.HasFont == first.HasFont && glyph.Font == first.Font &&
+		glyph.Line == first.Line && withinPair(glyph.Baseline, first.Baseline) && zeroWidth(glyph)
 }
 
 func nonspacingMark(text string) bool {
@@ -93,11 +90,11 @@ func anyBold(flags []int64) bool {
 // its character and font glyph at one horizontal place around the paints whose own origins lie
 // within check_for_fake_bold's distance of the mark's origin. Nil when no paint lies that near, or
 // the near paints are not in one column.
-func stackedColumn(mark rec.Map, painted []rec.Map) []rec.Map {
-	reach := fakeBoldDistance * nativeSize(mark)
+func stackedColumn(mark *Glyph, painted []*PaintGlyph) []*PaintGlyph {
+	reach := fakeBoldDistance * mark.Size
 	near := []int{}
 	for index, paint := range painted {
-		if sameCharacter(paint, mark) && nearOrigin(rec.FetchList(paint, "baseline"), rec.FetchList(mark, "baseline"), reach) {
+		if sameCharacter(paint, mark) && nearOrigin(paint.Baseline, mark.Baseline, reach) {
 			near = append(near, index)
 		}
 	}
@@ -120,37 +117,26 @@ func stackedColumn(mark rec.Map, painted []rec.Map) []rec.Map {
 // fakeBoldDistance is MuPDF's FAKE_BOLD_MAX_DIST, a fraction of the glyph's size.
 const fakeBoldDistance = 0.1
 
-func nativeSize(record rec.Map) float64 {
-	size, _ := rec.Number(record["size"])
-	return size
+func sameCharacter(paint *PaintGlyph, mark *Glyph) bool {
+	return paint.Text == mark.Text && paintFont(paint.Font) == mark.Font
 }
 
-func sameCharacter(paint, mark rec.Map) bool {
-	return rec.FetchString(paint, "text") == rec.FetchString(mark, "text") && paintFont(paint["font"]) == rec.ToS(mark["font"])
-}
-
-func sameColumn(paint, other rec.Map) bool {
-	return rec.Equal(paint["font"], other["font"]) && rec.Equal(paint["glyph"], other["glyph"]) &&
-		rec.FetchString(paint, "text") == rec.FetchString(other, "text") &&
-		within(rec.FetchList(paint, "baseline")[:1], rec.FetchList(other, "baseline")[:1])
+func sameColumn(paint, other *PaintGlyph) bool {
+	return paint.Font == other.Font && paint.Glyph == other.Glyph &&
+		paint.Text == other.Text && withinSlice(paint.Baseline[:1], other.Baseline[:1])
 }
 
 // nearOrigin: each axis less than reach apart, as check_for_fake_bold compares.
-func nearOrigin(origin, other []any, reach float64) bool {
+func nearOrigin(origin, other [2]float64, reach float64) bool {
 	for axis := range 2 {
-		a, _ := rec.Number(origin[axis])
-		b, _ := rec.Number(other[axis])
-		if !(math.Abs(a-b) < reach) {
+		if !(math.Abs(origin[axis]-other[axis]) < reach) {
 			return false
 		}
 	}
 	return true
 }
 
-func copyRecord(record rec.Map) rec.Map {
-	copied := make(rec.Map, len(record))
-	for key, value := range record {
-		copied[key] = value
-	}
-	return copied
+func copyGlyph(record *Glyph) *Glyph {
+	copied := *record
+	return &copied
 }

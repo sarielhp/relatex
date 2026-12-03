@@ -1,7 +1,6 @@
 package pdftag
 
 import (
-	"encoding/base64"
 	"reflect"
 	"testing"
 )
@@ -9,23 +8,22 @@ import (
 func TestFigureFontsReadsTheFormsFontsAndCreator(t *testing.T) {
 	collection := append([]byte("ttcf\x00\x01\x00\x00"), []byte("the rest of a fake collection")...)
 	file := &pdfFile{
-		objects: map[string]any{
-			objectKey("10 0 R"): map[string]any{"value": map[string]any{
-				"/Subtype": "/Form", "/PTEX.InfoDict": "11 0 R",
-				"/Resources": map[string]any{"/Font": map[string]any{"/F1": "12 0 R"}}}},
-			objectKey("11 0 R"): map[string]any{"value": map[string]any{"/Creator": "b:feff005700500053"}},
-			objectKey("12 0 R"): map[string]any{"value": map[string]any{
-				"/Type": "/Font", "/Subtype": "/Type0", "/BaseFont": "/ABCDEF+Fake",
-				"/DescendantFonts": []any{"13 0 R"}}},
-			objectKey("13 0 R"): map[string]any{"value": map[string]any{
-				"/Type": "/Font", "/Subtype": "/CIDFontType2", "/BaseFont": "/ABCDEF+Fake",
-				"/FontDescriptor": "14 0 R"}},
-			objectKey("14 0 R"): map[string]any{"value": map[string]any{
-				"/Type": "/FontDescriptor", "/FontFile2": "15 0 R"}},
-			objectKey("15 0 R"): map[string]any{"stream": map[string]any{
-				"data": base64.StdEncoding.EncodeToString(collection)}},
+		objects: qpdfObjects{
+			objectKey("10 0 R"): qpdfObject{value: pdfDict{
+				"/Subtype": pdfStringValue("/Form"), "/PTEX.InfoDict": pdfStringValue("11 0 R"),
+				"/Resources": pdfDict{"/Font": pdfDict{"/F1": pdfStringValue("12 0 R")}}}},
+			objectKey("11 0 R"): qpdfObject{value: pdfDict{"/Creator": pdfStringValue("b:feff005700500053")}},
+			objectKey("12 0 R"): qpdfObject{value: pdfDict{
+				"/Type": pdfStringValue("/Font"), "/Subtype": pdfStringValue("/Type0"), "/BaseFont": pdfStringValue("/ABCDEF+Fake"),
+				"/DescendantFonts": pdfArray{pdfStringValue("13 0 R")}}},
+			objectKey("13 0 R"): qpdfObject{value: pdfDict{
+				"/Type": pdfStringValue("/Font"), "/Subtype": pdfStringValue("/CIDFontType2"), "/BaseFont": pdfStringValue("/ABCDEF+Fake"),
+				"/FontDescriptor": pdfStringValue("14 0 R")}},
+			objectKey("14 0 R"): qpdfObject{value: pdfDict{
+				"/Type": pdfStringValue("/FontDescriptor"), "/FontFile2": pdfStringValue("15 0 R")}},
+			objectKey("15 0 R"): testStream(collection),
 		},
-		patch: map[string]any{},
+		patch: qpdfObjects{},
 	}
 	tagger := &tagger{file: file, builder: &builder{sources: map[string]string{"fig": "Figures/f.pdf"}},
 		prepared: []*prepared{{

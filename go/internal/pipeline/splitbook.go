@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/sarielhp/relatex/internal/browser"
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/split"
 )
 
@@ -27,7 +27,7 @@ func (c *conversion) splitBook(root string) {
 	}
 	data, err := os.ReadFile(pagePath)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	page := string(data)
 	files, reason := split.Write(c.document, page)
@@ -48,7 +48,7 @@ func (c *conversion) splitBook(root string) {
 	listed := make([]any, len(files))
 	for index, file := range files {
 		if err := os.WriteFile(filepath.Join(directory, file.Name), []byte(file.HTML), 0o644); err != nil {
-			rec.Fail("%v", err)
+			fail("%v", err)
 		}
 		digest := sha256.Sum256([]byte(file.HTML))
 		listed[index] = ojson.Object{{"name", file.Name}, {"title", file.Title}, {"kind", file.Kind},
@@ -61,11 +61,36 @@ func (c *conversion) splitBook(root string) {
 		{"page", "html/index.html"}, {"page_sha256", hex.EncodeToString(pageDigest[:])}, {"files", listed}})
 }
 
+// browserBook is the split the browser checks read a book through, one page at a time (the whole page
+// is too large for one browser tab): the split of the reading page, proved faithful to it, with its
+// check pages (split.CheckPages). Nil for a paper, a book whose page stays whole or whose split is not
+// faithful: the whole page is then checked, when it is within the browser's size limits. The split
+// published later is cut again from the page the checks verified (splitBook).
+func (c *conversion) browserBook(root string) *browser.Book {
+	pagePath := filepath.Join(root, "html", "index.html")
+	if c.options.Split == "none" || !isFile(pagePath) {
+		return nil
+	}
+	data, err := os.ReadFile(pagePath)
+	if err != nil {
+		fail("%v", err)
+	}
+	files, _ := split.Write(c.document, string(data))
+	if files == nil {
+		return nil
+	}
+	pages, err := split.CheckPages(string(data), files)
+	if err != nil {
+		return nil
+	}
+	return &browser.Book{Pages: pages, Files: files}
+}
+
 // publishSplit copies the split files (not split.json) to the root of the publication.
 func publishSplit(directory, root string) {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
-		rec.Fail("%v", err)
+		fail("%v", err)
 	}
 	for _, entry := range entries {
 		if entry.Type().IsRegular() && filepath.Ext(entry.Name()) == ".html" {

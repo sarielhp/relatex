@@ -35,10 +35,45 @@ local function counter_family(name)
   return aliases[name] and aliases[name].counter or name
 end
 
+-- An algorithmic environment (algorithmic.sty, algorithmicx's algpseudocode) sets its numbered lines as a raw
+-- \begin{list}: they are an algorithm's lines, no list (papers5:1263). The environment is recorded as a range,
+-- kind range (range algorithmic) begin {id} .. end {id}, in a float or not: its line numbers ("2:") are the
+-- algorithm's, no item labels (papers6/0819, papers5/1242, slides/0017, 0023 set it outside any float).
+local algorithms, algorithm_total, algorithm_open = 0, 0, {}
+function M.algorithm(step)
+  algorithms = math.max(algorithms + step, 0)
+  if not emit then return end
+  if step > 0 then
+    algorithm_total = algorithm_total + 1
+    algorithm_open[#algorithm_open + 1] = algorithm_total
+    emit('range', {type = 'begin', range = 'algorithmic', id = algorithm_total})
+  elseif #algorithm_open > 0 then
+    emit('range', {type = 'end', range = 'algorithmic', id = table.remove(algorithm_open)})
+  end
+end
+
 function M.begin(kind, depth)
   local base = base_of(kind)
-  frames[#frames + 1] = {kind=kind, base=base, depth=depth + 1, item=false}
-  if base then core.enter(roles[base]) end
+  -- A raw \begin{list}{LABEL}{DECLARATIONS} is known only once \list has run its declarations: its first
+  -- item decides (raw_item).
+  -- A raw list a caption is set in (MELBA's \@makecaption hangs a long caption's label as \begin{list}{#1:}, papers/0161)
+  -- is the caption's layout, no list.
+  local raw = kind == 'list' and algorithms == 0 and not (core.in_caption and core.in_caption())
+  frames[#frames + 1] = {kind=kind, base=base, depth=depth + 1, item=false, raw=raw}
+  if base then core.enter(roles[base], base) end
+end
+
+-- A raw list is ordered when its declarations called \usecounter (\if@nmbrlist, its counter \@listctr), and
+-- unordered when it prints a label of its own (\@itemlabel not empty: compactItemize's $\bullet$); a list
+-- with an empty label (\begin{list}{}{...}, the indentation idiom) stays no list.
+local function raw_item(frame, numbered, counter, labelled)
+  frame.raw = false
+  if numbered and counter ~= '' then
+    frame.base, frame.counter = 'enumerate', counter
+  elseif labelled then
+    frame.base = 'itemize'
+  end
+  if frame.base then core.enter(roles[frame.base], 'list') end
 end
 
 -- The counter of an ordered item: the family's name and the item's depth among the open lists
@@ -51,12 +86,13 @@ local function item_counter(frame)
   return romans[level] and family .. romans[level]
 end
 
-function M.item(kind, depth)
+function M.item(kind, depth, numbered, counter, labelled)
   local frame = frames[#frames]
   if not frame then return end
+  if frame.raw and kind == 'list' and depth == frame.depth then raw_item(frame, numbered, counter, labelled) end
   -- center, quote, flushleft and theorems are trivlists: their internal \item is no list item;
   -- nor is an item of an inline list.
-  if not base_of(kind) or not frame.base then return end
+  if not (base_of(kind) or kind == 'list') or not frame.base then return end
   if kind ~= frame.kind or depth ~= frame.depth then
     emit('diagnostic', {code='unsupported_list_context', source='latex-list-hooks',
       environment=kind, depth=depth, expected_environment=frame.kind, expected_depth=frame.depth})
@@ -66,7 +102,7 @@ function M.item(kind, depth)
   core.enter('list_item')
   frame.item = true
   if frame.base == 'enumerate' then
-    local counter = item_counter(frame)
+    local counter = frame.counter or item_counter(frame)
     if counter then core.name_context(counter) end
   end
 end

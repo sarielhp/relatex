@@ -22,11 +22,13 @@ import (
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/pagetree"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // Options name the package and pin what the document alone does not say.
 type Options struct {
+	Root     string // repository root where schemas/ lives
 	Name     string // the file's stem, as the PDF's: paper gives paper.epub; "document" when empty
 	Source   string // the SHA-256 of the sources the document came from, for the identifier
 	Modified string // dcterms:modified, CCYY-MM-DDThh:mm:ssZ (ModifiedDate)
@@ -39,27 +41,46 @@ type Options struct {
 	// Page writes the reading page's files beside it in a directory (figures, fonts, the accent
 	// font) and returns the page: the html output's, which the export writer supplies (decision
 	// 102), so the package reads the page as the export directory holds it.
-	Page func(document rec.Map, directory string) string
+	Page func(document map[string]any, directory string) string
+	// PageDocument is Page for typed paperdoc callers.
+	PageDocument func(doc *paperdoc.Document, directory string) string
 }
 
 // resourceDirectories are the folders beside the page that the package carries.
 var resourceDirectories = []string{"figs", fontmodel.FontsDirectory}
 
+func fail(format string, args ...any) { stagefail.Fail(format, args...) }
+
 // Write packages the document into directory/<name>.epub and returns the export report.
-func Write(document rec.Map, directory string, options Options) ojson.Object {
+func Write(document map[string]any, directory string, options Options) ojson.Object {
+	return writeDocument(paperdoc.FromMap(document), document, directory, options)
+}
+
+// WriteDocument packages a typed paper document into directory/<name>.epub and returns the export report.
+func WriteDocument(doc *paperdoc.Document, directory string, options Options) ojson.Object {
+	return writeDocument(doc, doc.Map(), directory, options)
+}
+
+func writeDocument(doc *paperdoc.Document, raw map[string]any, directory string, options Options) ojson.Object {
 	staging, err := os.MkdirTemp(directory, ".package-")
 	if err != nil {
-		rec.Fail("%v", err)
+		stagefail.Fail("%v", err)
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
-	p := preparePage(options.Page(document, staging))
-	documents, whole, chapters := splitBookPage(p, document, options.Split)
+	var source string
+	if options.PageDocument != nil {
+		source = options.PageDocument(doc, staging)
+	} else {
+		source = options.Page(raw, staging)
+	}
+	p := preparePage(source)
+	documents, whole, chapters := splitBookPage(p, doc, options.Split)
 	name := options.Name
 	if name == "" {
 		name = "document"
 	}
 	file := name + ".epub"
-	metadata := assemble(p, documents, staging, unshownFiles(document, p), publicationMetadata(document, p, options), options,
+	metadata := assemble(p, documents, staging, unshownFiles(options.Root, raw, p), publicationMetadata(doc, p, options), options,
 		filepath.Join(directory, file))
 	split := "sections"
 	if chapters {
@@ -130,7 +151,7 @@ func packageFiles(p *page, documents []contentDocument, pages []pageEntry, stagi
 		}
 		data, err := os.ReadFile(filepath.Join(staging, filepath.FromSlash(relative)))
 		if err != nil {
-			rec.Fail("%v", err)
+			stagefail.Fail("%v", err)
 		}
 		files[relative] = data
 		items = append(items, item{itemID(relative, taken), relative, mediaType(relative), nil})
@@ -142,8 +163,8 @@ func packageFiles(p *page, documents []contentDocument, pages []pageEntry, stagi
 // does not show (a source PDF beside its SVG), which the export directory keeps beside the derived
 // forms (decision 058) and a reading system cannot use, and the file of a figure shown as inline SVG
 // (decision 146), whose markup the content document holds. The package leaves them out.
-func unshownFiles(document rec.Map, p *page) map[string]bool {
-	displayed, originals := figures.Plan(document)
+func unshownFiles(root string, document map[string]any, p *page) map[string]bool {
+	displayed, originals := figures.Plan(root, document)
 	shown := map[string]bool{}
 	p.body.Walk(func(n *pagetree.Node) {
 		if source, ok := n.Attr("src"); ok {
@@ -176,7 +197,7 @@ func resourceFiles(staging string) []string {
 			return nil
 		})
 		if err != nil && !os.IsNotExist(err) {
-			rec.Fail("%v", err)
+			stagefail.Fail("%v", err)
 		}
 	}
 	sort.Strings(result)
@@ -185,18 +206,23 @@ func resourceFiles(staging string) []string {
 
 // publicationMetadata is the package's metadata from the document: its title, authors and
 // language, and the accessibility evidence (assemble adds the identifier and the pages).
-func publicationMetadata(document rec.Map, p *page, options Options) Metadata {
-	metadata := Metadata{Title: p.title(), Language: htmlkit.DocumentLanguage(document), Modified: options.Modified,
+func publicationMetadata(doc *paperdoc.Document, p *page, options Options) Metadata {
+	metadata := Metadata{Title: p.title(), Language: htmlkit.DocumentLanguageOf(doc), Modified: options.Modified,
 		Access: evidence(p)}
 	metadata.Access.Claim = options.Claim
-	metadata.Access.Drafts = draftedImages(rec.FetchMap(document, "nodes"), 0)
+	metadata.Access.Drafts = imagesWithProvenance(doc, "model")
+	metadata.Access.Sampled = imagesWithProvenance(doc, "sampled")
 	if metadata.Modified == "" {
 		metadata.Modified = ModifiedDate("")
 	}
-	if front, ok := document["frontmatter"].(rec.Map); ok {
+	if front, ok := doc.FrontmatterRecord(); ok {
 		authors, _ := front["authors"].([]any)
 		for _, author := range authors {
-			if name, ok := rec.AsMap(author)["name"].(string); ok && strings.TrimSpace(name) != "" {
+			entry, isMap := author.(map[string]any)
+			if !isMap {
+				stagefail.Fail("expected an object, got %T", author)
+			}
+			if name, ok := entry["name"].(string); ok && strings.TrimSpace(name) != "" {
 				metadata.Creators = append(metadata.Creators, strings.Join(strings.Fields(name), " "))
 			}
 		}
@@ -236,24 +262,42 @@ func evidence(p *page) Accessibility {
 	return access
 }
 
-// draftedImages counts the image spans below value (table cells included) whose description is a
-// model's draft nobody has reviewed (decision 086, alt_provenance "model").
-func draftedImages(value any, depth int) int {
-	if depth > 200 {
+// imagesWithProvenance counts the image spans in doc (table cells included) whose description has
+// the provenance: "model", a draft nobody has reviewed (decision 086), or "sampled", a draft reviewed by
+// AI and sampled by the author (decision 202).
+func imagesWithProvenance(doc *paperdoc.Document, provenance string) int {
+	if doc == nil {
 		return 0
 	}
 	count := 0
-	switch typed := value.(type) {
-	case rec.Map:
-		if typed["type"] == "image" && typed["alt_provenance"] == "model" {
+	for _, node := range doc.Nodes {
+		if node == nil {
+			continue
+		}
+		count += spansWithProvenance(node.Content, provenance, 0)
+	}
+	return count
+}
+
+func spansWithProvenance(spans []*paperdoc.Span, provenance string, depth int) int {
+	if depth > 64 {
+		return 0
+	}
+	count := 0
+	for _, span := range spans {
+		if span == nil {
+			continue
+		}
+		if span.Type == "image" && span.AltProvenance != nil && *span.AltProvenance == provenance {
 			count++
 		}
-		for _, child := range typed {
-			count += draftedImages(child, depth+1)
+		if span.Image != nil && span.Image.Type == "image" && span.Image.AltProvenance != nil && *span.Image.AltProvenance == provenance {
+			count++
 		}
-	case []any:
-		for _, child := range typed {
-			count += draftedImages(child, depth+1)
+		if span.Grid != nil {
+			for _, cell := range span.Grid.Cells {
+				count += spansWithProvenance(cell.Content, provenance, depth+1)
+			}
 		}
 	}
 	return count
@@ -342,7 +386,7 @@ func ReadClaim(path string) string {
 	if err != nil {
 		return ""
 	}
-	report, ok := ojson.Plain(value).(rec.Map)
+	report, ok := ojson.Plain(value).(map[string]any)
 	if !ok {
 		return ""
 	}

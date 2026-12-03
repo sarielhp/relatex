@@ -2,6 +2,7 @@ package pdftag
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -52,11 +53,11 @@ func (w *treeWriter) write(root *selem, results []pageResult) error {
 		w.linkAnnotations(index, p, root)
 	}
 	if !prune(root) {
-		return fmt.Errorf("nothing of the document was bound to the PDF")
+		return errors.New("nothing of the document was bound to the PDF")
 	}
 	settleContents(root)
 	order(root)
-	w.namespace = w.file.add(map[string]any{"/Type": "/Namespace", "/NS": "u:" + pdf2Namespace})
+	w.namespace = w.addNamespace(pdf2Namespace)
 	w.assign(root)
 	w.destinations(root)
 	treeRoot := w.file.add(nil)
@@ -64,8 +65,8 @@ func (w *treeWriter) write(root *selem, results []pageResult) error {
 	for index, p := range w.pages {
 		w.page(index, p, results[index])
 	}
-	w.file.set(treeRoot, map[string]any{"/Type": "/StructTreeRoot", "/K": w.refs[root],
-		"/ParentTree": w.parentTree(), "/ParentTreeNextKey": len(w.pages) + len(w.annots),
+	w.file.set(treeRoot, pdfDict{"/Type": pdfStringValue("/StructTreeRoot"), "/K": pdfStringValue(w.refs[root]),
+		"/ParentTree": w.parentTree(), "/ParentTreeNextKey": pdfInt(len(w.pages) + len(w.annots)),
 		"/Namespaces": w.namespaces()})
 	w.catalog(treeRoot)
 	return nil
@@ -137,13 +138,10 @@ func (w *treeWriter) assign(element *selem) {
 func (w *treeWriter) element(element *selem, parent string) {
 	ref := w.refs[element]
 	w.roles[element.role]++
-	dict := map[string]any{"/Type": "/StructElem", "/S": "/" + element.role, "/P": parent, "/NS": w.namespaceOf(element.role),
-		"/K": w.kids(element)}
-	w.attributes(element, dict)
-	if target := w.refs[element.ref]; element.ref != nil && target != "" {
-		dict["/Ref"] = []any{target}
-	}
-	w.file.set(ref, dict)
+	record := structureElement{role: element.role, parent: parent, namespace: w.namespaceOf(element.role), kids: w.kids(element)}
+	w.attributes(element, &record)
+	record.reference = w.refs[element.ref]
+	w.file.set(ref, record.dictionary())
 	for _, kid := range element.kids {
 		w.element(kid, ref)
 	}
@@ -155,46 +153,50 @@ func (w *treeWriter) namespaceOf(role string) string {
 		return w.namespace
 	}
 	if w.legacy == "" {
-		w.legacy = w.file.add(map[string]any{"/Type": "/Namespace", "/NS": "u:" + pdf17Namespace})
+		w.legacy = w.addNamespace(pdf17Namespace)
 	}
 	return w.legacy
 }
 
+func (w *treeWriter) addNamespace(name string) string {
+	return w.file.add(pdfDict{"/Type": pdfStringValue("/Namespace"), "/NS": pdfStringValue("u:" + name)})
+}
+
 // namespaces are the namespaces the tree uses.
-func (w *treeWriter) namespaces() []any {
+func (w *treeWriter) namespaces() pdfArray {
 	if w.legacy == "" {
-		return []any{w.namespace}
+		return pdfArray{pdfStringValue(w.namespace)}
 	}
-	return []any{w.namespace, w.legacy}
+	return pdfArray{pdfStringValue(w.namespace), pdfStringValue(w.legacy)}
 }
 
 // kids is an element's /K: marked content, kid elements in their order, then links.
-func (w *treeWriter) kids(element *selem) []any {
+func (w *treeWriter) kids(element *selem) pdfArray {
 	type entry struct {
 		page, first int
-		value       any
+		value       pdfValue
 	}
 	var entries []entry
 	for _, m := range element.mcrs {
 		pageRef := w.pages[m.page-1].ref
-		entries = append(entries, entry{m.page, m.first, map[string]any{"/Type": "/MCR", "/Pg": pageRef, "/MCID": m.mcid}})
+		entries = append(entries, entry{m.page, m.first, m.reference(pageRef)})
 		w.parents[m.page-1] = setAt(w.parents[m.page-1], m.mcid, w.refs[element])
 	}
 	for _, kid := range element.kids {
 		page, first := position(kid)
-		entries = append(entries, entry{page, first, w.refs[kid]})
+		entries = append(entries, entry{page, first, pdfStringValue(w.refs[kid])})
 	}
 	if element.leaf != "" {
 		slices.SortStableFunc(entries, func(a, b entry) int {
 			return cmp.Or(cmp.Compare(a.page, b.page), cmp.Compare(a.first, b.first))
 		})
 	}
-	values := make([]any, 0, len(entries)+1)
+	values := make(pdfArray, 0, len(entries)+1)
 	for _, e := range entries {
 		values = append(values, e.value)
 	}
 	if element.objr != nil {
-		values = append(values, element.objr)
+		values = append(values, element.objr.dictionary())
 		w.annots[element.key-len(w.pages)] = w.refs[element]
 	}
 	return values
@@ -209,41 +211,41 @@ func setAt(list []string, index int, value string) []string {
 }
 
 // attributes adds an element's alternative text, MathML, language and list or table attributes.
-func (w *treeWriter) attributes(element *selem, dict map[string]any) {
+func (w *treeWriter) attributes(element *selem, record *structureElement) {
 	if element.alt != "" {
-		dict["/Alt"] = "u:" + element.alt
+		record.alt = "u:" + element.alt
 	}
 	if element.mathml != "" {
-		files := []any{w.mathFile(element)}
+		files := []string{w.mathFile(element)}
 		if element.tex != "" {
 			files = append(files, w.texFile(element))
 		}
-		dict["/AF"] = files
+		record.files = files
 	}
 	if element.long != "" {
-		dict["/AF"] = []any{w.descriptionFile(element)}
+		record.files = []string{w.descriptionFile(element)}
 	}
 	switch element.role {
 	case "Document":
-		dict["/Lang"] = "u:" + w.language
+		record.language = "u:" + w.language
 	case "L":
-		dict["/A"] = map[string]any{"/O": "/List", "/ListNumbering": "/Disc"}
+		record.attributes = pdfDict{"/O": pdfStringValue("/List"), "/ListNumbering": pdfStringValue("/Disc")}
 	case "TH", "TD":
-		dict["/A"] = cellAttributes(element)
+		record.attributes = cellAttributes(element)
 	}
 }
 
 // cellAttributes are a table cell's spans and, for a header, its scope.
-func cellAttributes(element *selem) map[string]any {
-	attributes := map[string]any{"/O": "/Table"}
+func cellAttributes(element *selem) pdfDict {
+	attributes := pdfDict{"/O": pdfStringValue("/Table")}
 	if element.role == "TH" {
-		attributes["/Scope"] = cmp.Or(element.scope, "/Column")
+		attributes["/Scope"] = pdfStringValue(cmp.Or(element.scope, "/Column"))
 	}
 	if element.span[0] > 1 {
-		attributes["/ColSpan"] = element.span[0]
+		attributes["/ColSpan"] = pdfInt(element.span[0])
 	}
 	if element.span[1] > 1 {
-		attributes["/RowSpan"] = element.span[1]
+		attributes["/RowSpan"] = pdfInt(element.span[1])
 	}
 	return attributes
 }
@@ -262,9 +264,7 @@ func (w *treeWriter) texFile(element *selem) string {
 // formulaFile writes one supplementary associated file of a formula: its stream and its Filespec.
 func (w *treeWriter) formulaFile(extension, subtype, desc, text string) string {
 	name := fmt.Sprintf("formula-%d.%s", len(w.file.patch), extension)
-	stream := w.file.addStream(map[string]any{"/Type": "/EmbeddedFile", "/Subtype": subtype}, []byte(text))
-	return w.file.add(map[string]any{"/Type": "/Filespec", "/F": "u:" + name, "/UF": "u:" + name,
-		"/AFRelationship": "/Supplement", "/Desc": "u:" + desc, "/EF": map[string]any{"/F": stream, "/UF": stream}})
+	return w.associatedFile(name, subtype, desc, text)
 }
 
 // LongDescriptionDesc is the /Desc of a Figure's long description file (decision 110), as the
@@ -275,29 +275,35 @@ const LongDescriptionDesc = "Long description"
 // UTF-8 text supplementing the Figure, whose /Alt stays the short text (decision 110).
 func (w *treeWriter) descriptionFile(element *selem) string {
 	name := fmt.Sprintf("figure-description-%d.txt", len(w.file.patch))
-	stream := w.file.addStream(map[string]any{"/Type": "/EmbeddedFile", "/Subtype": "/text/plain"}, []byte(element.long))
-	return w.file.add(map[string]any{"/Type": "/Filespec", "/F": "u:" + name, "/UF": "u:" + name,
-		"/AFRelationship": "/Supplement", "/Desc": "u:" + LongDescriptionDesc, "/EF": map[string]any{"/F": stream, "/UF": stream}})
+	return w.associatedFile(name, "/text/plain", LongDescriptionDesc, element.long)
+}
+
+func (w *treeWriter) associatedFile(name, subtype, description, text string) string {
+	stream := pdfStringValue(w.file.addStream(pdfDict{"/Type": pdfStringValue("/EmbeddedFile"), "/Subtype": pdfStringValue(subtype)}, []byte(text)))
+	filename := pdfStringValue("u:" + name)
+	return w.file.add(pdfDict{"/Type": pdfStringValue("/Filespec"), "/F": filename, "/UF": filename,
+		"/AFRelationship": pdfStringValue("/Supplement"), "/Desc": pdfStringValue("u:" + description),
+		"/EF": pdfDict{"/F": stream, "/UF": stream}})
 }
 
 // parentTree maps each page's MCIDs and each annotation to their elements.
-func (w *treeWriter) parentTree() map[string]any {
-	var nums []any
+func (w *treeWriter) parentTree() pdfDict {
+	var nums pdfArray
 	for index := range w.pages {
-		list := make([]any, 0, len(w.parents[index]))
+		list := make(pdfArray, 0, len(w.parents[index]))
 		for _, ref := range w.parents[index] {
 			if ref == "" {
 				list = append(list, nil)
 				continue
 			}
-			list = append(list, ref)
+			list = append(list, pdfStringValue(ref))
 		}
-		nums = append(nums, index, list)
+		nums = append(nums, pdfInt(index), list)
 	}
 	for index, ref := range w.annots {
-		nums = append(nums, len(w.pages)+index, ref)
+		nums = append(nums, pdfInt(len(w.pages)+index), pdfStringValue(ref))
 	}
-	return map[string]any{"/Nums": nums}
+	return pdfDict{"/Nums": nums}
 }
 
 // page writes a page's new content and its structure keys. The content replaces the page's
@@ -305,33 +311,25 @@ func (w *treeWriter) parentTree() map[string]any {
 // new stream, slides 0005 page 10); the page's further streams, if any, are emptied.
 func (w *treeWriter) page(index int, p page, result pageResult) {
 	dict := copyDict(p.dict)
-	refs := []any{dict["/Contents"]}
-	if list, ok := w.file.resolve(dict["/Contents"]).([]any); ok && len(list) > 0 {
-		refs = list
+	if result.content != nil {
+		dict["/Contents"] = w.replacePageContent(dict["/Contents"], result.content)
 	}
-	for at, value := range refs {
-		ref, _ := value.(string)
-		if result.content == nil {
-			break // the page could not be read: its content stays as it was, reported
-		}
-		data := result.content
-		if at > 0 {
-			data = nil
-		}
-		w.file.setStream(ref, map[string]any{}, data)
-	}
-	dict["/Contents"] = refs[0]
-	dict["/StructParents"] = index
-	dict["/Tabs"] = "/S"
+	dict["/StructParents"] = pdfInt(index)
+	dict["/Tabs"] = pdfStringValue("/S")
 	w.file.set(p.ref, dict)
 }
 
-func copyDict(dict map[string]any) map[string]any {
-	clone := make(map[string]any, len(dict))
-	for key, value := range dict {
-		clone[key] = value
+func (w *treeWriter) replacePageContent(contents pdfValue, data []byte) pdfValue {
+	refs := pdfArray{contents}
+	if list := w.file.array(contents); len(list) > 0 {
+		refs = list
 	}
-	return clone
+	for _, value := range refs {
+		ref := textOf(value)
+		w.file.setStream(ref, w.file.refDict(ref), data)
+		data = nil
+	}
+	return refs[0]
 }
 
 // documentTitle is the front matter's title, else the first heading, else the job name.

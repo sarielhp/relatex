@@ -8,7 +8,8 @@ package geometry
 import (
 	"math"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/rubynum"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // Identity is Geometry::IDENTITY.
@@ -24,18 +25,27 @@ var bigPoints, texPoints = 72.0, 72.27
 
 // Numbers is Geometry.numbers: a vector of count finite numbers, as floats.
 func Numbers(values []any, count int) []float64 {
+	result, err := ReadNumbers(values, count)
+	if err != nil {
+		panic(err)
+	}
+	return result
+}
+
+// ReadNumbers checks the length and finite coordinates of a JSON geometry vector.
+func ReadNumbers(values []any, count int) ([]float64, error) {
 	if len(values) != count {
-		rec.Fail("Invalid geometry vector")
+		return nil, stagefail.Failure{Message: "Invalid geometry vector"}
 	}
 	result := make([]float64, count)
 	for index, value := range values {
-		number, ok := rec.Number(value)
+		number, ok := rubynum.Number(value)
 		if !ok || math.IsInf(number, 0) || math.IsNaN(number) {
-			rec.Fail("Nonfinite geometry coordinate")
+			return nil, stagefail.Failure{Message: "Nonfinite geometry coordinate"}
 		}
 		result[index] = number
 	}
-	return result
+	return result, nil
 }
 
 // Floats converts a float vector to JSON values.
@@ -58,7 +68,7 @@ func Inverse(matrix []float64) []float64 {
 	a, b, c, d, e, f := matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]
 	determinant := float64(a*d) - float64(b*c)
 	if determinant == 0 {
-		rec.Fail("Singular placement transform")
+		stagefail.Fail("Singular placement transform")
 	}
 	return []float64{d / determinant, -b / determinant, -c / determinant, a / determinant,
 		(float64(c*f) - float64(d*e)) / determinant, (float64(b*e) - float64(a*f)) / determinant}
@@ -77,7 +87,7 @@ func Compose(outer, inner []float64) []float64 {
 func Box(values []any) []float64 {
 	box := Numbers(values, 4)
 	if !(box[0] <= box[2] && box[1] <= box[3]) {
-		rec.Fail("Reversed geometry box")
+		stagefail.Fail("Reversed geometry box")
 	}
 	return box
 }
@@ -85,7 +95,7 @@ func Box(values []any) []float64 {
 // TransformedBox is Geometry.transformed_box: the bounds of a box's four transformed corners.
 func TransformedBox(matrix, box []float64) []float64 {
 	if !(box[0] <= box[2] && box[1] <= box[3]) {
-		rec.Fail("Reversed geometry box")
+		stagefail.Fail("Reversed geometry box")
 	}
 	x0, y0, x1, y1 := box[0], box[1], box[2], box[3]
 	corners := [4][2]float64{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}

@@ -13,9 +13,7 @@ import (
 	"github.com/sarielhp/relatex/internal/inline"
 	"github.com/sarielhp/relatex/internal/paintmodel"
 	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/rec"
 	"github.com/sarielhp/relatex/internal/stylemodel"
-	"github.com/sarielhp/relatex/internal/tablelayout"
 	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
@@ -42,7 +40,13 @@ const (
 }))`
 	frontmatterScript = `(() => {
   /* A formula's TeX annotation (decisions 100, 141) is not shown: the link's text leaves it out. */
-  const shownText = e => { const c = e.cloneNode(true); c.querySelectorAll("annotation, annotation-xml").forEach(a => a.remove()); return c.textContent; };
+  /* MathML lays out no white space between its elements, only inside its token elements (mi, mn, mo, mtext, ms):
+     the spaces that set a link letter apart are not shown. */
+  const shownText = e => { const c = e.cloneNode(true); c.querySelectorAll("annotation, annotation-xml").forEach(a => a.remove());
+    const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT), unshown = [];
+    while (w.nextNode()) { const p = w.currentNode.parentElement;
+      if (p && p.closest("math") && !p.closest("mi, mn, mo, mtext, ms") && !w.currentNode.data.trim()) unshown.push(w.currentNode); }
+    unshown.forEach(t => t.remove()); return c.textContent; };
   const visible = e => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0 &&
     getComputedStyle(e).visibility === 'visible';
   const textStart = e => {
@@ -64,7 +68,7 @@ const (
       ...(e.querySelector('math') ? {math_node:e.querySelector('math').id} : {
         block:e.closest('[data-block]')?.id || null,
         ...(e.closest('[data-rich-cell]') ? {cell:e.closest('[data-rich-cell]').dataset.richCell} : {}),
-        span:[...(e.closest('[data-cell-content]') || e.closest('[data-block]'))?.children || []].flatMap(c => c.classList.contains('runin-heading') ? [...c.children] : [c]).flatMap(c => c.hasAttribute('data-join') ? [...c.children] : [c]).filter(c => !c.hasAttribute('data-join-cont')).indexOf(e.parentElement),
+        span:(g => g(g, e.closest('[data-cell-content]') || e.closest('[data-block]')))((g, el) => [...el?.children || []].flatMap(c => c.hasAttribute('data-cell-block') ? g(g, c) : [c])).flatMap(c => c.classList.contains('runin-heading') ? [...c.children] : [c]).flatMap(c => c.hasAttribute('data-join') ? [...c.children] : [c]).filter(c => !c.hasAttribute('data-join-cont')).indexOf(e.parentElement),
         start:textStart(e)}),rel:e.getAttribute('rel'),visible:visible(e)}))
   };
 })()`
@@ -79,49 +83,52 @@ func rubySpaceOrBOM(character rune) bool { return unicode.IsSpace(character) || 
 // styled is an expected text run style; table marks the pixel-exact table projection, whose
 // runs keep their TeX pixel size while the others are relative to the reader text size.
 type styled struct {
-	style rec.Map
+	style map[string]any
 	table bool
 }
 
-// expectedStyles is PaperTextStyleBrowser.expected_styles.
-func expectedStyles(document rec.Map) []styled {
-	nodes := rec.FetchMap(document, "nodes")
+func expectedStyles(document paperView) []styled {
+	nodes := document.nodes()
 	result := []styled{}
-	for _, id := range rec.FetchList(document, "block_order") {
-		for _, span := range fontmodel.NoteLabelSpans(document, id) {
-			result = append(result, styled{style: rec.FetchMap(span, "style")})
+	for _, id := range document.blocks() {
+		labels, err := fontmodel.NoteLabelSpans(document.record, id)
+		if err != nil {
+			panic(err)
 		}
-		for _, value := range rec.FetchList(rec.Node(nodes, id), "content") {
-			result = append(result, spanStyles(rec.AsMap(value))...)
+		for _, span := range labels {
+			result = append(result, styled{style: fetchMap(span, "style")})
+		}
+		for _, value := range fetchList(nodeByID(nodes, id), "content") {
+			result = append(result, spanStyles(document.resourceRoot, asMap(value))...)
 		}
 	}
 	return result
 }
 
-func spanStyles(span rec.Map) []styled {
+func spanStyles(root string, span map[string]any) []styled {
 	if style, ok := span["style"]; ok {
-		return []styled{{style: rec.AsMap(style)}}
+		return []styled{{style: asMap(style)}}
 	}
 	if span["type"] != "table_grid" {
 		return nil
 	}
-	grid := rec.FetchMap(span, "grid")
+	grid := fetchMap(span, "grid")
 	result := []styled{}
 	if grid["schema_version"] == tablemodel.Version {
-		classic := tablelayout.ClassicProjection(grid) != nil
-		for _, inner := range inline.Flat([]any{span}, true) {
+		classic := readClassicGrid(root, grid) != nil
+		for _, inner := range inline.Flat(root, []any{span}, true) {
 			if style, ok := inner["style"]; ok {
-				result = append(result, styled{style: rec.AsMap(style), table: classic})
+				result = append(result, styled{style: asMap(style), table: classic})
 			}
 		}
 		return result
 	}
-	for _, row := range rec.FetchList(grid, "rows") {
-		for _, cell := range rec.AsList(row) {
-			runs, _ := rec.AsMap(cell)["runs"].([]any)
+	for _, row := range fetchList(grid, "rows") {
+		for _, cell := range asListVal(row) {
+			runs, _ := asMap(cell)["runs"].([]any)
 			for _, run := range runs {
-				if style, ok := rec.AsMap(run)["style"]; ok {
-					result = append(result, styled{style: rec.AsMap(style), table: true})
+				if style, ok := asMap(run)["style"]; ok {
+					result = append(result, styled{style: asMap(style), table: true})
 				}
 			}
 		}
@@ -129,27 +136,24 @@ func spanStyles(span rec.Map) []styled {
 	return result
 }
 
-// verifyTextStyles is PaperTextStyleBrowser.verify!.
-func verifyTextStyles(inventory, document rec.Map) {
+func verifyTextStyles(inventory *domSnapshot, document paperView) {
 	expected := expectedStyles(document)
-	actual, _ := inventory["text_styles"].([]any)
-	if len(expected) != len(actual) {
-		rec.Fail("Browser changed text style count")
-	}
-	base := stylemodel.BaseSize(document)
+	actual, _ := inventory.textStyles.raw.([]any)
+	rejectIf(len(expected) != len(actual), "Browser changed text style count")
+	base := stylemodel.BaseSize(document.record)
 	for index, want := range expected {
-		observed := rec.AsMap(actual[index])
-		if !rec.Equal(rec.Fetch(observed, "style"), want.style) {
-			rec.Fail("Browser changed observed text font identity")
-		}
-		properties := stylemodel.Properties(want.style)
+		observed := fieldsOf(actual[index])
+		expectEqual(observed("style").required(), want.style, "Browser changed observed text font identity")
+		style, ok := stylemodel.DecodeStyle(want.style)
+		rejectIf(!ok, "Invalid observed text font")
+		properties := checked(stylemodel.PropertiesOf(style))
 		if !want.table {
 			// Reading text is sized against the body size, at the browser root text size.
-			root, _ := rec.Number(rec.Fetch(observed, "root"))
-			properties["fontSize"] = float64(rec.FetchInt(want.style, "size_sp")) / float64(base) * root
+			root, _ := numberOf(observed("root").required())
+			properties.FontSize = float64(style.SizeSP) / float64(base) * root
 		}
-		if fontmodel.ForStyle(document, want.style) != nil {
-			properties["fontFamily"] = htmlkit.FontFamily(document, want.style)
+		if lookupFont(document.record, want.style) != nil {
+			properties.FontFamily = htmlkit.FontFamily(document.record, want.style)
 		}
 		verifyStyleProperties(observed, properties, want.style)
 	}
@@ -157,170 +161,176 @@ func verifyTextStyles(inventory, document rec.Map) {
 
 var styleKeys = []string{"fontWeight", "fontStyle", "fontVariantCaps"}
 
-func verifyStyleProperties(observed, properties, style rec.Map) {
-	for _, key := range styleKeys {
-		if rec.Equal(rec.Fetch(observed, key), properties[key]) {
+func verifyStyleProperties(observed func(string) field, properties stylemodel.CSSProperties, style map[string]any) {
+	expected := []any{properties.FontWeight, properties.FontStyle, properties.FontVariantCaps}
+	for i, key := range styleKeys {
+		if equalValues(observed(key).required(), expected[i]) {
 			continue
 		}
-		rec.Fail("Browser changed visible text styling: %s for %s (%s)", inspectKeys(observed), inspectKeys(properties),
-			rec.Inspect(rec.Pick(style, "family", "series", "shape")))
+		fail("Browser changed visible text styling: %s for %s (%s)", inspectKeys([]any{observed(styleKeys[0]).raw, observed(styleKeys[1]).raw, observed(styleKeys[2]).raw}), inspectKeys(expected),
+			inspectValue(pickKeys(style, "family", "series", "shape")))
 	}
-	size, _ := rec.Number(rec.Fetch(observed, "fontSize"))
-	expected, _ := rec.Number(rec.Fetch(properties, "fontSize"))
-	if math.Abs(size-expected) >= 1.0/64 {
-		rec.Fail("Browser changed text font size")
-	}
-	if properties["fontFamily"] != "unknown" && !rec.Equal(rec.Fetch(observed, "fontFamily"), properties["fontFamily"]) {
-		rec.Fail("Browser changed text font family: %s for %s", rec.ToS(observed["fontFamily"]), rec.ToS(properties["fontFamily"]))
+	size, _ := numberOf(observed("fontSize").required())
+	rejectIf(math.Abs(size-properties.FontSize) >= 1.0/64, "Browser changed text font size")
+	if properties.FontFamily != "unknown" && !equalValues(observed("fontFamily").required(), properties.FontFamily) {
+		fail("Browser changed text font family: %s for %s", toS(observed("fontFamily").raw), toS(properties.FontFamily))
 	}
 }
 
 // inspectKeys is keys.zip(values).to_h.inspect for the style keys.
-func inspectKeys(values rec.Map) string {
+func inspectKeys(values []any) string {
 	parts := []string{}
-	for _, key := range styleKeys {
-		parts = append(parts, rec.InspectString(key)+"=>"+rec.Inspect(values[key]))
+	for i, key := range styleKeys {
+		parts = append(parts, inspectString(key)+"=>"+inspectValue(values[i]))
 	}
 	return "{" + strings.Join(parts, ", ") + "}"
 }
 
 // verifyPlatformFonts is SourceFonts.verify_platform!: a linked font must be the face the
 // browser used; named fonts may resolve to any face.
-func verifyPlatformFonts(inventory, document rec.Map) {
-	fonts, _ := document["fonts"].(rec.Map)
+func verifyPlatformFonts(inventory *domSnapshot, document paperView) {
+	fonts, _ := document.fonts.raw.(map[string]any)
 	items, _ := fonts["items"].([]any)
 	linked := false
 	for _, font := range items {
-		linked = linked || truthy(rec.AsMap(font)["file"])
+		linked = linked || truthy(asMap(font)["file"])
 	}
 	if !linked {
 		return
 	}
-	expected := fontmodel.PresentationSpans(document)
-	actual := rec.FetchList(inventory, "platform_fonts")
-	if len(actual) != len(expected) {
-		rec.Fail("Browser source-font coverage changed")
+	expected, err := fontmodel.PresentationSpans(document.resourceRoot, document.record)
+	if err != nil {
+		panic(err)
 	}
+	actual := inventory.platformFonts.list()
+	rejectIf(len(actual) != len(expected), "Browser source-font coverage changed")
 	for index, span := range expected {
-		font := fontmodel.ForStyle(document, rec.FetchMap(span, "style"))
+		font, lookupErr := span.LookupFont(document.record)
+		if lookupErr != nil {
+			panic(lookupErr)
+		}
 		if font == nil || !truthy(font["file"]) {
 			continue
 		}
-		verifyFaces(rec.AsList(actual[index]), span, font)
+		verifyFaces(asListVal(actual[index]), span, font)
 	}
 }
 
-func verifyFaces(faces []any, span, font rec.Map) {
-	text := rec.FetchString(span, "text")
-	if len(faces) == 0 && rec.Strip(text) != "" {
-		rec.Fail("Linked font did not render")
+func lookupFont(document, style map[string]any) map[string]any {
+	font, err := fontmodel.LookupFont(document, style)
+	if err != nil {
+		panic(err)
 	}
+	return font
+}
+
+func verifyFaces(faces []any, span fontmodel.PresentationSpan, font map[string]any) {
+	if span.TextError != nil {
+		panic(span.TextError)
+	}
+	text := span.Text
+	rejectIf(len(faces) == 0 && stripText(text) != "", "Linked font did not render")
 	used := []string{}
 	all := true
 	for _, value := range faces {
-		face := rec.AsMap(value)
-		all = all && truthy(rec.Fetch(face, "isCustomFont")) && rec.Equal(rec.Fetch(face, "postScriptName"), font["postscript_name"])
-		used = append(used, rec.ToS(face["postScriptName"])+":"+rec.ToS(face["glyphCount"]))
+		face := asMap(value)
+		all = all && truthy(fetch(face, "isCustomFont")) && equalValues(fetch(face, "postScriptName"), font["postscript_name"])
+		used = append(used, toS(face["postScriptName"])+":"+toS(face["glyphCount"]))
 	}
 	if !all {
-		rec.Fail("Browser substituted a linked font %s in %s: %s", rec.ToS(rec.Fetch(font, "postscript_name")),
-			rec.InspectString(text), strings.Join(used, " "))
+		fail("Browser substituted a linked font %s in %s: %s", toS(fetch(font, "postscript_name")),
+			inspectString(text), strings.Join(used, " "))
 	}
 }
 
-// verifyTextPaint is PDFTextPaint.verify_browser!.
-func verifyTextPaint(inventory, document rec.Map) {
-	if !truthy(document["text_paint"]) {
+func verifyTextPaint(inventory *domSnapshot, document paperView) {
+	if !truthy(document.textPaint.raw) {
 		return
 	}
-	observed := rec.FetchList(inventory, "text_paint")
+	observed := inventory.textPaint.list()
 	allowed := map[string]bool{textPaintColor: true}
-	for _, hex := range paintmodel.SpanColors(document) {
+	for _, hex := range must(paintmodel.SpanColors(document.record)) {
 		allowed[cssRGB(hex)] = true
 	}
 	all := len(observed) > 0
 	for _, value := range observed {
-		row := rec.AsMap(value)
-		all = all && allowed[rec.ToS(row["color"])] && rec.Equal(row["opacity"], "1")
+		row := asMap(value)
+		all = all && allowed[toS(row["color"])] && equalValues(row["opacity"], "1")
 	}
-	if !all {
-		rec.Fail("Browser changed native text ink")
-	}
+	rejectIf(!all, "Browser changed native text ink")
 }
 
-// citationFields is PaperCitations::FIELDS.
 var citationFields = []string{"citation", "citation_link", "bibliography_entry"}
 
-// verifyCitations is PaperCitationBrowser.verify!.
-func verifyCitations(inventory, document rec.Map) {
-	catalogs := map[string]map[any]rec.Map{}
-	graph, _ := document["citations"].(rec.Map)
-	for _, field := range []string{"calls", "links", "entries"} {
-		catalogs[field] = map[any]rec.Map{}
-		if graph == nil {
-			continue
+func verifyCitations(inventory *domSnapshot, document paperView) {
+	graph, _ := document.citations.raw.(map[string]any)
+	catalog := func(name string) map[any]citationRecord {
+		rows := map[any]citationRecord{}
+		if graph != nil {
+			for _, value := range fetchList(graph, name) {
+				r := fieldsOf(value)
+				rows[r("id").required()] = citationRecord{r("keys"), r("targets"), r("entry"), r("blocks")}
+			}
 		}
-		for _, row := range rec.FetchList(graph, field) {
-			catalogs[field][rec.Fetch(rec.AsMap(row), "id")] = rec.AsMap(row)
-		}
+		return rows
 	}
-	external := map[any]rec.Map{}
-	frontmatter, _ := document["frontmatter"].(rec.Map)
+	catalogs := citationCatalogs{catalog("calls"), catalog("links"), catalog("entries")}
+	external := map[any]field{}
+	frontmatter, _ := document.frontmatter.raw.(map[string]any)
 	links, _ := frontmatter["links"].([]any)
 	for _, value := range links {
-		if row := rec.AsMap(value); hasKey(row, "math_node") {
-			external[rec.Fetch(row, "math_node")] = row
+		if row := asMap(value); hasKey(row, "math_node") {
+			external[fetch(row, "math_node")] = readField(row, "href")
 		}
 	}
 	expected := []any{}
-	for _, id := range rec.FetchList(document, "block_order") {
-		for index, value := range rec.FetchList(rec.Node(rec.FetchMap(document, "nodes"), id), "content") {
-			span := rec.AsMap(value)
+	for _, id := range document.blocks() {
+		for index, value := range fetchList(nodeByID(document.nodes(), id), "content") {
+			span := asMap(value)
 			link := external[span["node"]]
 			// A linked text span holds its links as nested anchors; only math becomes the link itself.
 			if hasKey(span, extlinks.Field) && span["type"] != "text" {
-				link = rec.Map{"href": paperdoc.ExternalHref(document, span)}
+				link = field{"href", paperdoc.ExternalHref(document.record, span), true}
 			}
 			if row := expectedCitation(span, id, int64(index), catalogs, link); row != nil {
 				expected = append(expected, row)
 			}
 		}
 	}
-	if !rec.Equal(rec.FetchList(inventory, "citations"), expected) {
-		rec.Fail("Browser changed citation clusters or bibliography links")
-	}
+	expectEqual(inventory.citations.list(), expected, "Browser changed citation clusters or bibliography links")
 }
 
-func hasKey(m rec.Map, key string) bool {
+func hasKey(m map[string]any, key string) bool {
 	_, ok := m[key]
 	return ok
 }
 
-func expectedCitation(span rec.Map, block any, index int64, catalogs map[string]map[any]rec.Map, external rec.Map) rec.Map {
-	fields := rec.Pick(span, citationFields...)
+type citationRecord struct{ keys, targets, entry, blocks field }
+type citationCatalogs struct{ calls, links, entries map[any]citationRecord }
+
+func expectedCitation(span map[string]any, block any, index int64, catalogs citationCatalogs, external field) map[string]any {
+	fields := pickKeys(span, citationFields...)
 	if len(fields) == 0 {
 		return nil
 	}
-	var call, link rec.Map
+	var call, link *citationRecord
 	if truthy(span["citation"]) {
-		call = fetchCatalog(catalogs["calls"], span["citation"])
+		call = fetchCatalog(catalogs.calls, span["citation"])
 	}
 	if truthy(span["citation_link"]) {
-		link = fetchCatalog(catalogs["links"], span["citation_link"])
+		link = fetchCatalog(catalogs.links, span["citation_link"])
 	}
-	if link != nil && external != nil {
-		rec.Fail("External URL overlaps an internal citation link")
-	}
+	rejectIf(link != nil && external.name != "", "External URL overlaps an internal citation link")
 	var href any
 	if link != nil {
-		entry := fetchCatalog(catalogs["entries"], rec.Fetch(link, "entry"))
-		href = "#" + rec.ToS(rec.FetchList(entry, "blocks")[0])
+		entry := fetchCatalog(catalogs.entries, link.entry.required())
+		href = "#" + toS(entry.blocks.list()[0])
 	}
-	if external != nil {
-		href = rec.Fetch(external, "href")
+	if external.name != "" {
+		href = external.required()
 	}
 	if span["type"] == "reference" {
-		href = "#" + rec.ToS(rec.Fetch(span, "target"))
+		href = "#" + toS(fetch(span, "target"))
 	}
 	tag := "span"
 	if href != nil {
@@ -328,63 +338,54 @@ func expectedCitation(span rec.Map, block any, index int64, catalogs map[string]
 	}
 	var keys, targets any
 	if call != nil {
-		keys, targets = rec.Fetch(call, "keys"), rec.Fetch(call, "targets")
+		keys, targets = call.keys.required(), call.targets.required()
 	}
-	return rec.Map{"block": block, "index": index, "identities": fields, "tag": tag, "href": href, "keys": keys, "targets": targets}
+	return map[string]any{"block": block, "index": index, "identities": fields, "tag": tag, "href": href, "keys": keys, "targets": targets}
 }
 
-func fetchCatalog(catalog map[any]rec.Map, id any) rec.Map {
+func fetchCatalog(catalog map[any]citationRecord, id any) *citationRecord {
 	row, ok := catalog[id]
 	if !ok {
-		panic(rec.Failure{Message: "key not found: " + rec.Inspect(id), Lookup: true})
+		lookupFail("key not found: " + inspectValue(id))
 	}
-	return row
+	return &row
 }
 
-// verifyFrontmatter is PaperFrontmatterBrowser.verify!.
-func verifyFrontmatter(inventory, document rec.Map) {
-	observed := rec.FetchMap(inventory, "frontmatter")
-	front, _ := document["frontmatter"].(rec.Map)
+func verifyFrontmatter(inventory *domSnapshot, document paperView) {
+	observed := asMap(inventory.frontmatter.required())
+	front, _ := document.frontmatter.raw.(map[string]any)
 	var metadata any
 	if front != nil {
-		metadata = rec.Pick(front, "title", "authors", "abstract")
+		metadata = pickKeys(front, "title", "authors", "abstract")
 	}
-	if !rec.Equal(rec.Fetch(observed, "metadata"), metadata) {
-		rec.Fail("Browser changed structured front matter")
-	}
+	expectEqual(fetch(observed, "metadata"), metadata, "Browser changed structured front matter")
 	// The reading page shows no source page notices (decision 016, amendment 2026-11-17): the
 	// retained decorations stay in the model, and none may appear in the page.
-	if shown := rec.FetchList(observed, "decorations"); len(shown) > 0 {
-		rec.Fail("Browser page shows retained page decorations")
+	if shown := fetchList(observed, "decorations"); len(shown) > 0 {
+		fail("Browser page shows retained page decorations")
 	}
-	descriptors := extlinks.Descriptors(document, true)
+	descriptors := must(extlinks.ReadDescriptors(document.resourceRoot, document.record, true))
 	for _, row := range descriptors {
-		extlinks.SafeHref(rec.Fetch(row, "href"))
+		must(extlinks.ReadHref(fetch(row, "href")))
 	}
 	// A blank text link is plain text on the page (decision 135): no anchor may show it.
 	links := []any{}
-	for _, row := range extlinks.Anchored(document, descriptors) {
-		links = append(links, rec.Merge(row, rec.Map{"rel": "noopener noreferrer", "visible": true}))
+	for _, row := range must(extlinks.AnchoredRecords(document.record, descriptors)) {
+		links = append(links, mergeMaps(row, map[string]any{"rel": "noopener noreferrer", "visible": true}))
 	}
 	// Each link names its block and position; the listing order (amsart prints addresses at
 	// the end) carries nothing.
-	if seen, wanted := sortByID(rec.FetchList(observed, "links")), sortByID(links); !rec.Equal(seen, wanted) {
-		rec.Fail("Browser changed external links or admitted unsafe targets: %s", firstDifference(seen, wanted))
+	if seen, wanted := sortByID(fetchList(observed, "links")), sortByID(links); !equalValues(seen, wanted) {
+		fail("Browser changed external links or admitted unsafe targets: %s", firstDifference(seen, wanted))
 	}
 }
 
 // firstDifference names the first link the page shows otherwise than the document lists it.
 func firstDifference(seen, wanted []any) string {
 	for index := range max(len(seen), len(wanted)) {
-		var shown, listed any
-		if index < len(seen) {
-			shown = seen[index]
-		}
-		if index < len(wanted) {
-			listed = wanted[index]
-		}
-		if !rec.Equal(shown, listed) {
-			return fmt.Sprintf("the page shows %s where the document lists %s", rec.Inspect(shown), rec.Inspect(listed))
+		shown, listed := at(seen, index), at(wanted, index)
+		if !equalValues(shown, listed) {
+			return fmt.Sprintf("the page shows %s where the document lists %s", inspectValue(shown), inspectValue(listed))
 		}
 	}
 	return "no single link differs"
@@ -394,7 +395,7 @@ func firstDifference(seen, wanted []any) string {
 func sortByID(rows []any) []any {
 	sorted := append([]any{}, rows...)
 	sort.SliceStable(sorted, func(i, j int) bool {
-		return rec.ToS(rec.AsMap(sorted[i])["id"]) < rec.ToS(rec.AsMap(sorted[j])["id"])
+		return toS(asMap(sorted[i])["id"]) < toS(asMap(sorted[j])["id"])
 	})
 	return sorted
 }

@@ -1,0 +1,195 @@
+// Package reviewpage is `relatex review` (decision 202): a page served on this machine only where the
+// author answers the items an AI review round judged (relatex/judge.toml) — figure-description drafts
+// and captions that name colours. The queue puts escalations first, then revisions, then a random
+// sample of the items the judges accepted; once that sample is answered clean, one bulk accept closes
+// the rest as "sampled" (reviewed by AI, sampled by the author), never as the author's own review.
+// Every answer is written at once where the checks read it (relatex/alt.toml, relatex/hints.json) and
+// recorded in judge.toml.
+package reviewpage
+
+import (
+	"path/filepath"
+
+	"github.com/sarielhp/relatex/internal/figdesc"
+	"github.com/sarielhp/relatex/internal/judgefile"
+)
+
+// Kinds of a card.
+const (
+	FigureCard  = "figure"
+	CaptionCard = "caption"
+)
+
+// Groups of the queue, in its order.
+const (
+	GroupEscalate = "escalate"
+	GroupRevise   = "revise"
+	GroupStale    = "stale"    // a verdict exists, but on an older figure, draft text or caption: judge again
+	GroupUnjudged = "unjudged" // no verdict at all: the judge round never covered it
+	GroupSample   = "sample"
+)
+
+// Paper is one paper directory to review: its relatex/ files and its last export.
+type Paper struct {
+	Root   string         // repository root where schemas/ lives
+	Name   string         // how the page names it (the directory, or a store item)
+	Dir    string         // the paper directory holding relatex/
+	Output string         // the export directory: figs/, accessibility.json
+	Doc    map[string]any // the export's document (document.json.gz), nil without one
+	Report map[string]any // the export's accessibility.json, nil without one
+
+}
+
+// Card is one item the page shows.
+type Card struct {
+	ID       string            `json:"id"`
+	Paper    string            `json:"paper"`
+	Kind     string            `json:"kind"`
+	Key      string            `json:"key"`
+	Group    string            `json:"group"`
+	Verdict  string            `json:"verdict"`
+	Reason   string            `json:"reason"`
+	Proposed map[string]string `json:"proposed,omitempty"`
+	Alt      string            `json:"alt,omitempty"`
+	Long     string            `json:"long,omitempty"`
+	Details  string            `json:"details,omitempty"`
+	Caption  string            `json:"caption,omitempty"`
+	Images   []string          `json:"images"` // addresses on the page; files holds what they serve
+	Answer   string            `json:"answer,omitempty"`
+	Pool     string            `json:"pool"`               // the sample pool: the kind and the judge pair (poolName)
+	NoImage  string            `json:"no_image,omitempty"` // why a caption card shows no figure
+
+	paper  int
+	files  []string // the figure files shown, in the export directory
+	sha    string   // the figure's or caption's sha256
+	accept bool     // a current judge accept: a member of the pool the sample is drawn from
+}
+
+// figureCards are a paper's figure cards: every model draft, and the drafts answered on this page
+// before (judge.toml author), each with its current verdict.
+func figureCards(index int, paper Paper, sidecar *figdesc.Sidecar, judged *judgefile.File) []*Card {
+	images := figureImages(paper)
+	cards := []*Card{}
+	for _, key := range sidecar.Keys() {
+		entry := sidecar.Entries[key]
+		verdict := judged.Figures[key]
+		answered := verdict != nil && verdict.Author != ""
+		if entry.Provenance != figdesc.Model && !answered {
+			continue
+		}
+		card := &Card{ID: cardID(index, FigureCard, key), Paper: paper.Name, Kind: FigureCard, Key: key, Alt: entry.Alt,
+			Long: entry.Long, Details: entry.Details, files: images[key], paper: index, sha: entry.SHA256}
+		current := verdict != nil && verdict.SHA256 == entry.SHA256 &&
+			(answered || verdict.TextSHA256 == judgefile.TextSHA(entry.Alt, entry.Long, entry.Details))
+		judge(card, verdict, current)
+		card.Pool = poolName(FigureCard, verdict, judged)
+		cards = append(cards, card)
+	}
+	return cards
+}
+
+// judge copies a verdict onto its card and sorts it into a group. A missing verdict is "unjudged" and a verdict on an
+// older figure, draft or caption is "stale": both are plain review cards that show no verdict (a stale verdict is never
+// presented as the judges' word on this text) and sit outside every sample pool, so no bulk accept reaches them.
+func judge(card *Card, verdict *judgefile.Verdict, current bool) {
+	if verdict != nil {
+		card.Answer = verdict.Author
+	}
+	switch {
+	case verdict == nil:
+		card.Group, card.Reason = GroupUnjudged, "The judges have not seen this item: the AI review round did not cover it. Review it yourself."
+		return
+	case !current:
+		card.Group, card.Reason = GroupStale, "The judges saw an older text or figure than this one, so their verdict does not apply here. "+
+			"It needs judging again; until then review it yourself."
+		return
+	}
+	card.Verdict, card.Reason, card.Proposed = verdict.Verdict, verdict.Reason, verdict.Proposed
+	switch verdict.Verdict {
+	case judgefile.Accept:
+		card.Group, card.accept = GroupSample, true
+	case judgefile.Revise:
+		card.Group = GroupRevise
+	default:
+		card.Group = GroupEscalate
+	}
+}
+
+// captionCards are a paper's colour-caption cards: the use_of_color gaps of its accessibility.json,
+// and captions answered here before, keyed as decision 188 keys them.
+func captionCards(index int, paper Paper, judged *judgefile.File) []*Card {
+	figures, floats := []*figdesc.Figure{}, (*floatIndex)(nil)
+	if paper.Doc != nil {
+		figures, floats = figdesc.Figures(paper.Root, paper.Doc), newFloatIndex(paper.Doc)
+	}
+	cards := []*Card{}
+	for _, item := range colourGaps(paper.Report) {
+		key := text(item["label"])
+		if key == "" {
+			key = text(item["number"])
+		}
+		if key == "" {
+			continue
+		}
+		sha, caption := text(item["sha256"]), text(item["text"])
+		card := &Card{ID: cardID(index, CaptionCard, key), Paper: paper.Name, Kind: CaptionCard, Key: key, Caption: caption,
+			paper: index, sha: sha}
+		card.files, card.NoImage = captionImages(paper, floats, figures, item)
+		verdict := judged.Captions[key]
+		judge(card, verdict, verdict != nil && verdict.SHA256 == sha)
+		card.Pool = poolName(CaptionCard, verdict, judged)
+		cards = append(cards, card)
+	}
+	return cards
+}
+
+// colourGaps are the use_of_color row's gap items of an accessibility report.
+func colourGaps(report map[string]any) []map[string]any {
+	rows, _ := report["structural"].([]any)
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		if text(row["check"]) != "use_of_color" {
+			continue
+		}
+		items, _ := row["items"].([]any)
+		gaps := make([]map[string]any, 0, len(items))
+		for _, item := range items {
+			if found, ok := item.(map[string]any); ok {
+				gaps = append(gaps, found)
+			}
+		}
+		return gaps
+	}
+	return nil
+}
+
+// figureImages are the figures of the export by their sidecar name.
+func figureImages(paper Paper) map[string][]string {
+	images := map[string][]string{}
+	if paper.Doc == nil {
+		return images
+	}
+	for _, figure := range figdesc.Figures(paper.Root, paper.Doc) {
+		images[figure.Key] = append(images[figure.Key], filepath.Join(paper.Output, filepath.FromSlash(figure.File)))
+	}
+	return images
+}
+
+func text(value any) string {
+	found, _ := value.(string)
+	return found
+}
+
+// poolName is the sample pool of a card: its kind and the judge pair of its verdict (the verdict's own judges, else
+// the file's). Each pair's accepts are sampled apart, so the author's sample measures each pair's error rate on its
+// own (decision 202: the first round used three pairs).
+func poolName(kind string, verdict *judgefile.Verdict, file *judgefile.File) string {
+	judges := ""
+	if file != nil {
+		judges = file.Models
+	}
+	if verdict != nil && verdict.Judges != "" {
+		judges = verdict.Judges
+	}
+	return kind + " judged by " + judges
+}

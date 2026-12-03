@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/langtag"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // Undetermined is the tag of a document whose declared main language has no known tag (decision
@@ -31,77 +30,89 @@ const (
 	SourceDefault  = "default"
 )
 
-// A babel main language of nil (babel loaded without a language, or \selectlanguage{nil}) declares
-// none: the declaration falls through to the metadata and the class options, and the document stays
-// undeclared when they say nothing, so the text decides (decision 111).
-
-// Evidence is what the records say about languages.
-type Evidence struct {
-	// Main is document.json's language: tag, source and, when declared, the TeX name.
-	Main rec.Map
-	// Undeclared: nothing in the source names a language; Main is the default.
-	Undeclared bool
-	// Unknown lists the names (main or span) the table cannot map, in order of first use.
-	Unknown []string
+// Language is document.json's language object: tag, source, optional TeX name and detection evidence.
+type Language struct {
+	Tag      string
+	Source   string
+	Name     string
+	Evidence *DetectionEvidence
 }
 
-// Read reads the document_language and text_language records among rows (stream records or
-// an inspection's diagnostics).
-func Read(rows []rec.Map) Evidence {
-	evidence := Evidence{Main: rec.Map{"tag": langtag.Default, "source": SourceDefault}, Undeclared: true}
+// Record is one document_language or text_language collector record.
+type Record struct {
+	Code             string
+	Source           string
+	Language         string
+	MetadataLanguage string
+	ClassOptions     string
+}
+
+// ReadResult is the typed result of reading language records.
+type ReadResult struct {
+	Main       Language
+	Undeclared bool
+	Unknown    []string
+}
+
+// ReadRecords reads typed document_language and text_language records.
+func ReadRecords(rows []Record) ReadResult {
+	result := ReadResult{
+		Main:       Language{Tag: langtag.Default, Source: SourceDefault},
+		Undeclared: true,
+	}
 	seen := map[string]bool{}
 	unknown := func(name string) {
 		if !seen[name] {
 			seen[name] = true
-			evidence.Unknown = append(evidence.Unknown, name)
+			result.Unknown = append(result.Unknown, name)
 		}
 	}
 	for _, row := range rows {
-		switch row["code"] {
+		switch row.Code {
 		case "document_language":
-			evidence.declare(row, unknown)
+			result.declare(row, unknown)
 		case "text_language":
-			if name := text(row["language"]); name != "" {
-				if _, ok := langtag.Tag(name); !ok {
-					unknown(name)
+			if row.Language != "" {
+				if _, ok := langtag.Tag(row.Language); !ok {
+					unknown(row.Language)
 				}
 			}
 		}
 	}
-	return evidence
+	return result
 }
 
-func (e *Evidence) declare(row rec.Map, unknown func(string)) {
-	source, name := text(row["source"]), text(row["language"])
+func (r *ReadResult) declare(row Record, unknown func(string)) {
+	source, name := row.Source, row.Language
 	if (source == SourceBabel || source == SourcePolyglossia) && !strings.EqualFold(name, "nil") {
 		if tag, ok := langtag.Tag(name); ok {
-			e.Main, e.Undeclared = rec.Map{"tag": tag, "source": source, "name": name}, false
+			r.Main, r.Undeclared = Language{Tag: tag, Source: source, Name: name}, false
 			return
 		}
 		if name != "" {
 			unknown(name)
-			e.Main, e.Undeclared = rec.Map{"tag": Undetermined, "source": source, "name": name}, false
+			r.Main, r.Undeclared = Language{Tag: Undetermined, Source: source, Name: name}, false
 		}
 		return
 	}
 	// Without a language package, \DocumentMetadata{lang=…} names it as a tag (or a name).
-	if declared := strings.TrimSpace(text(row["metadata_language"])); declared != "" {
+	if declared := strings.TrimSpace(row.MetadataLanguage); declared != "" {
 		tag, ok := langtag.Tag(declared)
 		if !ok && langtag.Valid(declared) {
 			tag, ok = declared, true
 		}
 		if ok {
-			e.Main, e.Undeclared = rec.Map{"tag": tag, "source": SourceMetadata, "name": declared}, false
+			r.Main, r.Undeclared = Language{Tag: tag, Source: SourceMetadata, Name: declared}, false
 			return
 		}
 		unknown(declared)
 	}
 	// Without a language package a class option may still name the language (babel's rule: the
 	// last language option is the main one).
-	for _, option := range strings.Split(text(row["class_options"]), ",") {
+	for option := range strings.SplitSeq(row.ClassOptions, ",") {
 		option = strings.TrimSpace(option)
 		if tag, ok := langtag.Named(option); ok {
-			e.Main, e.Undeclared = rec.Map{"tag": tag, "source": SourceClassOption, "name": option}, false
+			r.Main, r.Undeclared = Language{Tag: tag, Source: SourceClassOption, Name: option}, false
 		}
 	}
 }
@@ -114,10 +125,4 @@ func SpanTag(name, mainTag string) string {
 		return ""
 	}
 	return tag
-}
-
-// text is a record's optional string field: "" when absent.
-func text(value any) string {
-	s, _ := value.(string)
-	return s
 }

@@ -3,8 +3,6 @@ package sourcealt
 import (
 	"fmt"
 	"regexp"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // fenPlacement is FEN's piece placement field as chessboard stores a board: ranks of piece letters
@@ -14,15 +12,12 @@ var fenPlacement = regexp.MustCompile(`\A[KQRBNPkqrbnp0-9]+(/[KQRBNPkqrbnp0-9]+)
 // standardSide is the side of a standard chessboard, which ChessAlt does not name.
 const standardSide = 8
 
-// chess is the description relatex derives for a chess diagram (decision 163) from the position its
-// picture_alternative record gives: false when the picture is no chess diagram.
-func chess(row rec.Map) (Description, bool) {
-	if row["drawing"] != "chess" {
+// chessDesc is the description relatex derives for a chess diagram (decision 163) from the position
+// its picture_alternative record gives: false when the picture is no chess diagram.
+func chessDesc(drawing string, files, ranks int64, fen string) (Description, bool) {
+	if drawing != "chess" {
 		return Description{}, false
 	}
-	files, _ := row["files"].(int64)
-	ranks, _ := row["ranks"].(int64)
-	fen, _ := row["fen"].(string)
 	return Description{Alt: ChessAlt(files, ranks, fen), Inferred: true}, true
 }
 

@@ -1,13 +1,10 @@
 package input
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 func failure(t *testing.T, run func()) string {
@@ -16,9 +13,8 @@ func failure(t *testing.T, run func()) string {
 	func() {
 		defer func() {
 			recovered := recover()
-			var caught rec.Failure
-			if err, ok := recovered.(error); ok && errors.As(err, &caught) {
-				message = caught.Message
+			if err, ok := recovered.(error); ok {
+				message = err.Error()
 				return
 			}
 			if recovered != nil {
@@ -52,8 +48,8 @@ func TestDirectorySnapshotRoundTripsAndSelectsTheMain(t *testing.T) {
 	if archive.Manifest["main"] != "paper.tex" || archive.Manifest["selection"] != "only top-level .tex file besides prefix.tex, prelim.tex" {
 		t.Fatalf("selection: %v %v", archive.Manifest["main"], archive.Manifest["selection"])
 	}
-	files := rec.FetchList(archive.Manifest, "files")
-	if len(files) != 3 || rec.AsMap(files[0])["path"] != "figs/a.txt" {
+	files, _ := archive.Manifest["files"].([]any)
+	if len(files) != 3 || files[0].(map[string]any)["path"] != "figs/a.txt" {
 		t.Fatalf("inventory: %v", files)
 	}
 	extracted, err := os.ReadFile(filepath.Join(archive.Directory, "files", "figs/a.txt"))
@@ -97,6 +93,32 @@ func TestAColonInsideANameIsSafe(t *testing.T) {
 	}
 }
 
+func TestSnapshotIgnoresInterruptedProductPublication(t *testing.T) {
+	source := t.TempDir()
+	writeSource := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(source, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(source, "chapter"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	authored := []string{"paper.tex", ".draft.tmp", ".draft.tex.418.tmp", "chapter/notes.tmp",
+		".figure.pdf.123.tmp", "chapter/.paper.bbl.0.tmp", ".relatex-pub-draft.pdf.001.tmp", ".draft.pdf.notes.tmp", "chapter/.paper.synctex.gz.AB12.tmp", ".draft.bbl.001.tmp", ".draft.pdf.4294967296.tmp"}
+	for _, name := range authored {
+		writeSource(name)
+	}
+	before := Capture(source, t.TempDir(), "paper.tex", nil, nil)
+	for _, name := range []string{".relatex-pub-paper.pdf.418.tmp", "chapter/.relatex-pub-paper.bbl.0.tmp", "chapter/.relatex-pub-paper.synctex.gz.4294967295.tmp"} {
+		writeSource(name)
+	}
+	after := Capture(source, t.TempDir(), "paper.tex", nil, nil)
+	if len(after.Manifest["files"].([]any)) != len(authored) || before.Manifest["zip_sha256"] != after.Manifest["zip_sha256"] {
+		t.Fatalf("interrupted publication changed snapshot: %v", after.Manifest["files"])
+	}
+}
+
 // Files differing only in letter case are distinct files (LuaLaTeX on Linux reads both): both
 // survive the snapshot, identical or not, instead of failing as a colliding ZIP path.
 func TestCaseDifferingFilesBothSurviveTheSnapshot(t *testing.T) {
@@ -124,7 +146,7 @@ func TestCaseDifferingFilesBothSurviveTheSnapshot(t *testing.T) {
 			t.Fatalf("%s: %q %v", name, got, err)
 		}
 	}
-	if n := len(rec.FetchList(archive.Manifest, "files")); n != len(files) {
-		t.Fatalf("inventory has %d files, want %d", n, len(files))
+	if list, _ := archive.Manifest["files"].([]any); len(list) != len(files) {
+		t.Fatalf("inventory has %d files, want %d", len(list), len(files))
 	}
 }

@@ -1,10 +1,10 @@
 package paperdoc
 
 import (
+	"slices"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/inline"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/links"
 )
 
 // Decorative images relatex infers (decision 111), conservatively: only marks that show nothing a
@@ -36,19 +36,17 @@ const (
 	Inferred = "inferred"
 )
 
-// InferDecorative marks the document's undescribed invisible images, repeated tiny drawn marks
-// and drawn rules decorative with provenance "inferred"; it returns how many it marked.
-func InferDecorative(nodes rec.Map) int {
-	images := []rec.Map{}
-	for _, value := range nodes {
-		content, _ := rec.AsMap(value)["content"].([]any)
-		images = append(images, inline.OfType(content, "image")...)
+// InferDecorative marks decorative images with inferred provenance, including the generated
+// ORCID logo whose enclosing link supplies its name. It returns how many it marked.
+func InferDecorative(nodes map[string]*Node) int {
+	images := []*Span{}
+	for _, node := range nodes {
+		images = append(images, spansOfType(node.Content, "image")...)
 	}
 	repeats := map[string]int{}
 	bars := map[[2]int64]int{}
 	for _, image := range images {
-		asset, _ := image["asset"].(string)
-		repeats[asset]++
+		repeats[textOf(image.Asset)]++
 		if bar(image) {
 			bars[barSize(image)]++
 		}
@@ -56,102 +54,100 @@ func InferDecorative(nodes rec.Map) int {
 	rows := ornamentRows(nodes)
 	marked := 0
 	for _, image := range images {
-		if !undescribed(image) {
+		if hasImageAlternative(image) {
 			continue
 		}
-		asset, _ := image["asset"].(string)
-		id, _ := image["id"].(string)
-		if invisible(image) || rule(image) || bar(image) && bars[barSize(image)] >= barRepeats || ornament(image) && (repeats[asset] >= ornamentRepeats || rows[id]) {
-			image["decorative"], image["alt_provenance"] = true, Inferred
+		asset, id := textOf(image.Asset), textOf(image.ID)
+		if decorativeMark(image, bars[barSize(image)] >= barRepeats, repeats[asset] >= ornamentRepeats || rows[id]) {
+			image.Decorative, image.AltProvenance = new(true), new(Inferred)
 			marked++
 		}
 	}
 	return marked
 }
 
+func decorativeMark(image *Span, repeatedBar, repeatedOrnament bool) bool {
+	// A linked image is named by its link and was never inferred decorative, except the generated ORCID
+	// logo, which shows nothing its link does not say.
+	if image.ExternalLink != nil {
+		return textOf(image.Source) == links.OrcidSource
+	}
+	return invisible(image) || rule(image) || bar(image) && repeatedBar || ornament(image) && repeatedOrnament
+}
+
 // ornamentRows are the ids of the tiny drawn marks that stand in a row of at least ornamentRepeats marks
 // of about one size (within rowToleranceSP), next to each other in a paragraph with at most spaces between
 // them: a theme's navigation dots, where the current frame's dot is drawn once (so not repeated) and a point
 // narrower, but sits among its neighbours.
-func ornamentRows(nodes rec.Map) map[string]bool {
+func ornamentRows(nodes map[string]*Node) map[string]bool {
 	rows := map[string]bool{}
-	for _, value := range nodes {
-		content, _ := rec.AsMap(value)["content"].([]any)
-		run := []rec.Map{}
-		flush := func() {
-			if len(run) >= ornamentRepeats {
-				for _, image := range run {
-					id, _ := image["id"].(string)
-					if id != "" {
-						rows[id] = true
-					}
-				}
-			}
-			run = run[:0]
-		}
-		for _, item := range content {
-			span, _ := item.(rec.Map)
-			text, _ := span["text"].(string)
-			switch {
-			case span["type"] == "text" && strings.TrimSpace(text) == "":
-			case span["type"] == "image" && ornament(span):
-				if len(run) > 0 && !sameSize(run[0], span) {
-					flush()
-				}
-				run = append(run, span)
-			default:
-				flush()
-			}
-		}
-		flush()
+	for _, node := range nodes {
+		ornamentNodeRuns(node.Content, rows)
 	}
 	return rows
 }
 
-// sameSize: the two marks' sides agree to within rowToleranceSP.
-func sameSize(a, b rec.Map) bool {
-	near := func(key string) bool {
-		x, _ := a[key].(int64)
-		y, _ := b[key].(int64)
-		return x-y <= rowToleranceSP && y-x <= rowToleranceSP
-	}
-	return near("width_sp") && near("height_sp")
-}
-
-// undescribed: no alternative, decorative mark or link of its own (the ORCID logo is its link's).
-func undescribed(image rec.Map) bool {
-	for _, key := range []string{"alt", "decorative", "long_description", "external_link"} {
-		if _, has := image[key]; has {
-			return false
+// ornamentNodeRuns collects the ids of one node's runs of same-size ornaments into rows.
+func ornamentNodeRuns(spans []*Span, rows map[string]bool) {
+	run := []*Span{}
+	for _, span := range spans {
+		text := textOf(span.Text)
+		switch {
+		case span.Type == "text" && strings.TrimSpace(text) == "":
+		case span.Type == "image" && ornament(span):
+			if len(run) > 0 && !sameSize(run[0], span) {
+				markOrnamentRun(run, rows)
+				run = run[:0]
+			}
+			run = append(run, span)
+		default:
+			markOrnamentRun(run, rows)
+			run = run[:0]
 		}
 	}
-	return true
+	markOrnamentRun(run, rows)
 }
 
-func within(image rec.Map, limit int64) bool {
-	width, wide := image["width_sp"].(int64)
-	height, high := image["height_sp"].(int64)
-	return wide && high && width <= limit && height <= limit
+// markOrnamentRun marks a run's ids when it holds enough marks.
+func markOrnamentRun(run []*Span, rows map[string]bool) {
+	if len(run) < ornamentRepeats {
+		return
+	}
+	for _, image := range run {
+		if id := textOf(image.ID); id != "" {
+			rows[id] = true
+		}
+	}
 }
 
-func invisible(image rec.Map) bool { return within(image, invisibleSP) }
+// sameSize: the two marks' sides agree to within rowToleranceSP.
+func sameSize(a, b *Span) bool {
+	near := func(x, y int64) bool { return x-y <= rowToleranceSP && y-x <= rowToleranceSP }
+	return near(intOr(a.WidthSP), intOr(b.WidthSP)) && near(intOr(a.HeightSP), intOr(b.HeightSP))
+}
+
+func hasImageAlternative(image *Span) bool {
+	return image.Alt != nil || image.Decorative != nil || image.LongDescription != nil
+}
+
+func within(image *Span, limit int64) bool {
+	return image.WidthSP != nil && image.HeightSP != nil && *image.WidthSP <= limit && *image.HeightSP <= limit
+}
+
+func invisible(image *Span) bool { return within(image, invisibleSP) }
 
 // ornament: a picture the source draws (rendered from the PDF), not a file the author included.
-func ornament(image rec.Map) bool {
+func ornament(image *Span) bool {
 	return drawn(image) && within(image, ornamentSP)
 }
 
 // rule: a drawn line thinner than 2 pt and at least 20 pt long, which shows nothing a
 // description could say. A short thin mark is a dot (invisible or a bullet), not a rule.
-func rule(image rec.Map) bool {
-	if !drawn(image) {
+func rule(image *Span) bool {
+	if !drawn(image) || image.WidthSP == nil || image.HeightSP == nil {
 		return false
 	}
-	width, wide := image["width_sp"].(int64)
-	height, high := image["height_sp"].(int64)
-	if !wide || !high {
-		return false
-	}
+	width, height := *image.WidthSP, *image.HeightSP
 	short, long := width, height
 	if height < width {
 		short, long = height, width
@@ -162,40 +158,45 @@ func rule(image rec.Map) bool {
 // bar: a drawn line at most 4 bp thick and 100 pt long: a theme's frame rule or progress bar when it
 // recurs at one size (barRepeats). A progress bar shows a fraction the page already gives as its
 // heading and position.
-func bar(image rec.Map) bool {
+func bar(image *Span) bool {
 	if !drawn(image) {
 		return false
 	}
-	width, _ := image["width_sp"].(int64)
-	height, _ := image["height_sp"].(int64)
+	width, height := intOr(image.WidthSP), intOr(image.HeightSP)
 	short, long := min(width, height), max(width, height)
 	return short > 0 && short <= barThinSP && long >= barLongSP
 }
 
 // barSize is the picture's width and height in sp rounded to tenths of a point, so that bars of one
 // size share a key.
-func barSize(image rec.Map) [2]int64 {
+func barSize(image *Span) [2]int64 {
 	const tenth = 6_554
-	width, _ := image["width_sp"].(int64)
-	height, _ := image["height_sp"].(int64)
+	width, height := intOr(image.WidthSP), intOr(image.HeightSP)
 	return [2]int64{(width + tenth/2) / tenth, (height + tenth/2) / tenth}
 }
 
 // drawn: the source rendered the picture from the PDF, rather than including a file.
-func drawn(image rec.Map) bool {
-	source, _ := image["source"].(string)
-	return strings.HasPrefix(source, "rendered/")
+func drawn(image *Span) bool {
+	return strings.HasPrefix(textOf(image.Source), "rendered/")
 }
 
-// detailsField is fields plus an image's details (decision 125) when it has them: a text beside the
-// long description it extends (a span without one keeps the key unexpected, so it fails).
-func detailsField(span rec.Map, fields []string) []string {
-	value, has := span["description_details"]
-	if !has {
-		return fields
+func validateDescribed(span *Span, long, details bool, provenance string) {
+	if span.Alt == nil || strings.TrimSpace(*span.Alt) == "" || !slices.Contains([]string{"author", "model", "reviewed", "sampled", "source", "source_macro", Inferred}, provenance) {
+		fail("Invalid figure description")
 	}
-	if text, isText := value.(string); !isText || strings.TrimSpace(text) == "" {
-		rec.Fail("Invalid figure description")
+	if long && (span.LongDescription == nil || strings.TrimSpace(*span.LongDescription) == "") {
+		fail("Invalid figure description")
 	}
-	return append(fields, "description_details")
+	if !long && details {
+		fail("Invalid figure description")
+	}
+	if details && (span.DescriptionDetails == nil || strings.TrimSpace(*span.DescriptionDetails) == "") {
+		fail("Invalid figure description")
+	}
+}
+
+func validateDecorative(span *Span, provenance string) {
+	if span.Decorative == nil || !*span.Decorative || !slices.Contains([]string{"author", "source", Inferred}, provenance) {
+		fail("Invalid figure description")
+	}
 }

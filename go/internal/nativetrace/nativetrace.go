@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // Declared reports whether XML text holds a declaration or entity, which traces may not.
@@ -34,11 +34,11 @@ type Node struct {
 // child is the root element) of a trace without declarations.
 func Parse(data []byte) *Node {
 	if Declared(data) {
-		rec.Fail("Native trace declarations forbidden")
+		stagefail.Fail("Native trace declarations forbidden")
 	}
 	document, err := parseByPages(data)
 	if err != nil {
-		rec.Fail("Invalid native trace XML: %s", FirstLine(err.Error()))
+		stagefail.Fail("Invalid native trace XML: %s", FirstLine(err.Error()))
 	}
 	return document
 }
@@ -101,15 +101,13 @@ func parseByPagesForced(data []byte) (*Node, error) {
 	failures := make([]error, len(pieces))
 	var group sync.WaitGroup
 	for index, text := range pieces {
-		group.Add(1)
-		go func() {
-			defer group.Done()
+		group.Go(func() {
 			document, err := ParseTree(text)
 			if err == nil {
 				roots[index] = document.Children[0]
 			}
 			failures[index] = err
-		}()
+		})
 	}
 	group.Wait()
 	if slices.ContainsFunc(failures, func(err error) bool { return err != nil }) {
@@ -194,7 +192,7 @@ func FirstLine(text string) string {
 // ancestors, outermost first, in document order.
 func EachElement(data []byte, visit func(name string, attrs map[string]string, open []*Node)) {
 	if Declared(data) {
-		rec.Fail("Native trace declarations forbidden")
+		stagefail.Fail("Native trace declarations forbidden")
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(readable(data)))
 	open := []*Node{}
@@ -204,7 +202,7 @@ func EachElement(data []byte, visit func(name string, attrs map[string]string, o
 			break
 		}
 		if err != nil {
-			rec.Fail("Invalid native trace XML: %s", FirstLine(err.Error()))
+			stagefail.Fail("Invalid native trace XML: %s", FirstLine(err.Error()))
 		}
 		switch typed := token.(type) {
 		case xml.StartElement:
@@ -216,7 +214,7 @@ func EachElement(data []byte, visit func(name string, attrs map[string]string, o
 		}
 	}
 	if len(open) != 0 {
-		rec.Fail("Truncated native trace XML")
+		stagefail.Fail("Truncated native trace XML")
 	}
 }
 
@@ -267,7 +265,7 @@ func (n *Node) Attr(name string) (string, bool) {
 func (n *Node) FetchAttr(name string) string {
 	value, ok := n.Attrs[name]
 	if !ok {
-		rec.RaiseArgument("key not found: %q", name)
+		stagefail.RaiseArgument("key not found: %q", name)
 	}
 	return value
 }
@@ -280,7 +278,7 @@ func Float(text string) float64 {
 	bare := strings.TrimLeft(trimmed, "+-")
 	if err != nil || trimmed == "" || strings.ContainsAny(text, "xXpP") || strings.EqualFold(bare, "inf") ||
 		strings.EqualFold(bare, "infinity") || strings.EqualFold(trimmed, "nan") {
-		rec.RaiseArgument("invalid value for Float(): %q", text)
+		stagefail.RaiseArgument("invalid value for Float(): %q", text)
 	}
 	return value
 }
@@ -349,11 +347,11 @@ func (p *Pages) Page(index int) *Node {
 	text := slices.Concat(p.prefix, p.data[p.starts[index]:p.stops[index]], p.suffix)
 	document, err := ParseTree(text)
 	if err != nil {
-		rec.Fail("Invalid native trace XML: %s", FirstLine(err.Error()))
+		stagefail.Fail("Invalid native trace XML: %s", FirstLine(err.Error()))
 	}
 	root := document.Children[0]
 	if len(root.Children) != 1 || root.Children[0].Name != "page" {
-		rec.Fail("Invalid native trace XML: page %d is not one page element\n", index+1)
+		stagefail.Fail("Invalid native trace XML: page %d is not one page element\n", index+1)
 	}
 	return root.Children[0]
 }

@@ -61,7 +61,7 @@ func TestFixturePackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 	names := []string{}
 	for _, file := range archive.File {
 		names = append(names, file.Name)
@@ -96,7 +96,7 @@ func compareGolden(t *testing.T, archive *zip.ReadCloser) {
 			t.Fatal(err)
 		}
 		data, err := io.ReadAll(reader)
-		reader.Close()
+		_ = reader.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,6 +104,11 @@ func compareGolden(t *testing.T, archive *zip.ReadCloser) {
 		files[name] = string(data)
 		for _, found := range pageMarker.FindAllString(string(data), -1) {
 			markers = append(markers, name+": "+found)
+		}
+	}
+	for _, mark := range []string{"citation-excerpt", "nested-proof", "beamer-title"} {
+		if strings.Count(files["section-2.xhtml"], `data-relatex-repeat="`+mark+`"`) != 1 {
+			t.Errorf("packaged section lost or duplicated repeat mark %q", mark)
 		}
 	}
 	files["markers.txt"] = strings.Join(markers, "\n") + "\n"

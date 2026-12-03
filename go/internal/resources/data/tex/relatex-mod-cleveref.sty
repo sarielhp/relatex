@@ -1,0 +1,25 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-cleveref}[2026/11/25 collector module: cleveref]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses cleveref.
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+% cleveref prints \cref, \Cref and \crefrange itself: each label of the call names its own link,
+% in order, and the link's text ("fig. 3") is that label's use. The label queue is filled where
+% the call names its labels and drained by the links the formats open.
+\AddToHookWithArguments{cmd/@@@setcref/before}[relatex-external-reference]{%
+  \directlua{ltd.flow.cref_labels('\luaescapestring{#2}')}}
+\AddToHookWithArguments{cmd/@@@setcrefrange/before}[relatex-external-reference]{%
+  \directlua{ltd.flow.cref_labels('\luaescapestring{#2}', '\luaescapestring{#3}')}}
+\AddToHook{begindocument/end}[relatex-external-reference]{%
+  \@ifundefined{cref@hyperlink}{}{%
+    \let\ltd@cref@hyperlink\cref@hyperlink
+    \def\cref@hyperlink#1#2#3\@nil{%
+      \directlua{ltd.flow.cref_begin()}%
+      \ltd@cref@hyperlink{#1}{#2}#3\@nil
+      \directlua{ltd.flow.reference_end()}}}}
+\PopDefaultHookLabel
+\endinput

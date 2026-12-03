@@ -10,10 +10,7 @@ import (
 	"time"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/fontmodel"
 	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
 // TestReplay writes each corpus bundle's Typst source and compares every file with Ruby's
@@ -27,17 +24,17 @@ func TestReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	Root, tablemodel.Root, fontmodel.Root, paperdoc.Root = root, root, root, root
 	papers, err := os.ReadDir(filepath.Join(corpus, "export_corpus"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, paper := range papers {
-		t.Run(paper.Name(), func(t *testing.T) { replayPaper(t, corpus, paper.Name()) })
+		t.Run(paper.Name(), func(t *testing.T) { replayPaper(t, corpus, paper.Name(), root) })
 	}
 }
 
-func replayPaper(t *testing.T, corpus, paper string) {
+func replayPaper(t *testing.T, corpus, paper, root string) {
+	t.Helper()
 	bundles, _ := filepath.Glob(filepath.Join(corpus, "export_corpus", paper, "output", "run-*", "document.json.gz"))
 	references, _ := filepath.Glob(filepath.Join(corpus, "typst_ref", paper, "export-*"))
 	if len(bundles) != 1 || len(references) != 1 {
@@ -46,10 +43,10 @@ func replayPaper(t *testing.T, corpus, paper string) {
 	document := readBundle(t, bundles[0])
 	out := t.TempDir()
 	if os.Getenv("RELATEX_TYPST_WARM") != "" {
-		paperdoc.Validate(document)
+		paperdoc.Validate(document, root)
 	}
 	started := time.Now()
-	var report rec.Map
+	var report map[string]any
 	var losses []any
 	func() {
 		defer func() {
@@ -57,19 +54,20 @@ func replayPaper(t *testing.T, corpus, paper string) {
 				t.Fatalf("Go writer failed: %v", recovered)
 			}
 		}()
-		report, losses = Write(document, out)
+		report, losses = Write(document, out, root)
 	}()
 	t.Logf("%s: Go %.2fs", paper, time.Since(started).Seconds())
 	compareFiles(t, references[0], out)
-	expected := decodeFile(t, filepath.Join(references[0], "export.json")).(rec.Map)
-	want, _ := canonjson.Marshal(rec.Map{"writer": expected["writer"], "losses": expected["losses"]})
-	got, _ := canonjson.Marshal(rec.Map{"writer": report, "losses": losses})
+	expected := decodeFile(t, filepath.Join(references[0], "export.json")).(map[string]any)
+	want, _ := canonjson.Marshal(map[string]any{"writer": expected["writer"], "losses": expected["losses"]})
+	got, _ := canonjson.Marshal(map[string]any{"writer": report, "losses": losses})
 	if !bytes.Equal(want, got) {
 		t.Errorf("report differs:\n ruby %s\n go   %s", want, got)
 	}
 }
 
 func compareFiles(t *testing.T, reference, out string) {
+	t.Helper()
 	names := map[string]bool{}
 	for _, directory := range []string{reference, out} {
 		entries, err := os.ReadDir(directory)
@@ -110,12 +108,13 @@ func excerpt(text []byte, at int) string {
 	return string(text[start:end])
 }
 
-func readBundle(t *testing.T, path string) rec.Map {
+func readBundle(t *testing.T, path string) map[string]any {
+	t.Helper()
 	file, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	reader, err := gzip.NewReader(file)
 	if err != nil {
 		t.Fatal(err)
@@ -124,15 +123,16 @@ func readBundle(t *testing.T, path string) rec.Map {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rec.FetchMap(rec.FetchMap(rec.AsMap(value), "payload"), "document")
+	return value.(map[string]any)["payload"].(map[string]any)["document"].(map[string]any)
 }
 
 func decodeFile(t *testing.T, path string) any {
+	t.Helper()
 	file, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	value, err := canonjson.Decode(file)
 	if err != nil {
 		t.Fatal(err)

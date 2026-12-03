@@ -36,15 +36,26 @@ func Configure(settings Settings) {
 }
 
 // current is the configured settings with the environment's endpoint over them.
-func current() Settings {
+func current() (Settings, string) {
 	configMu.Lock()
 	settings := configured
 	configMu.Unlock()
+	source := "config"
 	if endpoint := strings.TrimSpace(os.Getenv(EndpointVariable)); endpoint != "" {
 		settings.Endpoint = endpoint
+		source = EndpointVariable
 	}
 	settings.Endpoint = strings.TrimRight(settings.Endpoint, "/")
-	return settings
+	if !settings.remote() {
+		source = ""
+	}
+	return settings, source
+}
+
+// RemoteSource names the setting that selected a remote browser, or "" for a local browser.
+func RemoteSource() string {
+	_, source := current()
+	return source
 }
 
 // remote is whether the settings name a browser endpoint.

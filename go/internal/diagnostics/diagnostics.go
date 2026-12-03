@@ -6,6 +6,7 @@
 package diagnostics
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,7 +14,8 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/rec"
+	"github.com/sarielhp/relatex/internal/rubynum"
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 // Levels is Diagnostics::LEVELS, most severe first.
@@ -30,54 +32,54 @@ type Place struct {
 
 // Diagnostics collects the entries of one export.
 type Diagnostics struct {
-	profile   rec.Map
+	profile   map[string]any
 	overrides map[string]string
 	strict    bool
-	entries   []rec.Map
+	entries   []map[string]any
 	// orders keeps each entry's location keys in the order given, for Lines.
 	orders [][]Place
 }
 
 // LoadProfile reads ROOT/profiles/diagnostics.json.
-func LoadProfile(root string) (rec.Map, error) {
+func LoadProfile(root string) (map[string]any, error) {
 	file, err := os.Open(filepath.Join(root, "profiles", "diagnostics.json"))
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	value, err := canonjson.Decode(file)
 	if err != nil {
 		return nil, err
 	}
-	profile, ok := value.(rec.Map)
+	profile, ok := value.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("diagnostics profile is not an object")
+		return nil, errors.New("diagnostics profile is not an object")
 	}
 	return profile, nil
 }
 
 // New is Diagnostics.new(overrides:, strict:, profile:).
-func New(profile rec.Map, overrides map[string]string, strict bool) *Diagnostics {
+func New(profile map[string]any, overrides map[string]string, strict bool) *Diagnostics {
 	for _, level := range overrides {
 		if !slices.Contains(Levels, level) {
-			rec.Fail("Unknown diagnostic level: %s", level)
+			stagefail.Fail("Unknown diagnostic level: %s", level)
 		}
 	}
-	return &Diagnostics{profile: profile, overrides: overrides, strict: strict, entries: []rec.Map{}}
+	return &Diagnostics{profile: profile, overrides: overrides, strict: strict, entries: []map[string]any{}}
 }
 
 // Add is Diagnostics#add; magnitude is nil without one.
-func (d *Diagnostics) Add(code, message string, magnitude any, location ...Place) rec.Map {
+func (d *Diagnostics) Add(code, message string, magnitude any, location ...Place) map[string]any {
 	level := d.Level(code, magnitude)
 	if d.strict && level != "whatever" {
-		rec.Fail("%s: %s", code, message)
+		stagefail.Fail("%s: %s", code, message)
 	}
-	entry := rec.Map{"code": code, "level": level, "message": message}
+	entry := map[string]any{"code": code, "level": level, "message": message}
 	if truthy(magnitude) {
 		entry["magnitude"] = magnitude
 	}
 	if len(location) > 0 {
-		places := rec.Map{}
+		places := map[string]any{}
 		for _, place := range location {
 			places[place.Key] = place.Value
 		}
@@ -92,25 +94,52 @@ func truthy(value any) bool { return value != nil && value != false }
 
 // Level is Diagnostics#level.
 func (d *Diagnostics) Level(code string, magnitude any) string {
-	spec, ok := rec.FetchMap(d.profile, "codes")[code].(rec.Map)
+	codesVal, hasCodes := d.profile["codes"]
+	if !hasCodes {
+		panic(stagefail.Failure{Message: `key not found: "codes"`, Lookup: true})
+	}
+	codes, ok := codesVal.(map[string]any)
 	if !ok {
-		rec.Fail("Unregistered diagnostic code: %s", code)
+		stagefail.Fail("expected an object, got %T", codesVal)
+	}
+	spec, ok := codes[code].(map[string]any)
+	if !ok {
+		stagefail.Fail("Unregistered diagnostic code: %s", code)
 	}
 	if level, overridden := d.overrides[code]; overridden {
 		return level
 	}
 	if truthy(magnitude) {
-		size, _ := rec.Number(magnitude)
+		size, _ := rubynum.Number(magnitude)
 		thresholds, _ := spec["thresholds"].([]any)
 		for _, value := range thresholds {
-			row := rec.AsMap(value)
-			bound, _ := rec.Number(rec.Fetch(row, "up_to"))
+			row, isRow := value.(map[string]any)
+			if !isRow {
+				stagefail.Fail("expected an object, got %T", value)
+			}
+			upTo, hasBound := row["up_to"]
+			if !hasBound {
+				panic(stagefail.Failure{Message: `key not found: "up_to"`, Lookup: true})
+			}
+			bound, _ := rubynum.Number(upTo)
 			if size <= bound {
-				return rec.FetchString(row, "level")
+				return requireString(row, "level")
 			}
 		}
 	}
-	return rec.FetchString(spec, "level")
+	return requireString(spec, "level")
+}
+
+func requireString(m map[string]any, key string) string {
+	raw, ok := m[key]
+	if !ok {
+		panic(stagefail.Failure{Message: fmt.Sprintf("key not found: %q", key), Lookup: true})
+	}
+	text, ok := raw.(string)
+	if !ok {
+		stagefail.Fail("expected a string, got %T", raw)
+	}
+	return text
 }
 
 // Entries are the entries as JSON values.
@@ -123,8 +152,8 @@ func (d *Diagnostics) Entries() []any {
 }
 
 // Counts is Diagnostics#counts.
-func (d *Diagnostics) Counts() rec.Map {
-	counts := rec.Map{}
+func (d *Diagnostics) Counts() map[string]any {
+	counts := map[string]any{}
 	for _, level := range Levels {
 		count := int64(0)
 		for _, entry := range d.entries {
@@ -148,7 +177,8 @@ func (d *Diagnostics) Lines(minimum string) []string {
 	tallies := []*tally{}
 	seen := map[string]*tally{}
 	for position, entry := range d.entries {
-		level := slices.Index(Levels, entry["level"].(string))
+		levelText, _ := entry["level"].(string)
+		level := slices.Index(Levels, levelText)
 		if level > slices.Index(Levels, minimum) {
 			continue
 		}
@@ -172,7 +202,7 @@ func (d *Diagnostics) Lines(minimum string) []string {
 	return lines
 }
 
-func describe(entry rec.Map, order []Place) string {
+func describe(entry map[string]any, order []Place) string {
 	places := make([]string, len(order))
 	for index, place := range order {
 		places[index] = fmt.Sprintf("%s %v", place.Key, place.Value)
@@ -185,6 +215,6 @@ func describe(entry rec.Map, order []Place) string {
 }
 
 // Map is Diagnostics#to_h.
-func (d *Diagnostics) Map() rec.Map {
-	return rec.Map{"schema_version": Version, "counts": d.Counts(), "entries": d.Entries()}
+func (d *Diagnostics) Map() map[string]any {
+	return map[string]any{"schema_version": Version, "counts": d.Counts(), "entries": d.Entries()}
 }

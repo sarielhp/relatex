@@ -1,0 +1,22 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-area-equations}[2026/11/25 collector module: every document (area: equations without amsmath)]
+% A collector module (tex/relatex-modules.json): loaded by the kernel for every document (area: equations without amsmath).
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+% Without amsmath the kernel equation still owns its \label (the AMS package hooks it otherwise).
+\@ifundefined{ltd@external@ams}{%
+  \AddToHook{env/equation/begin}{\directlua{ltd.equation_begin('equation')}}%
+\AddToHook{env/equation/after}{\directlua{ltd.equation_end()}}%
+% The kernel eqnarray has rows to bind as the AMS alignments do.
+\directlua{ltd.external_equations = require('relatex-external-equations');ltd.external_equations.install(ltd)}%
+\@for\ltd@env:=eqnarray,eqnarray*\do{%
+  \expanded{\noexpand\AddToHook{env/\ltd@env/begin}{%
+    \noexpand\directlua{ltd.equation_begin('\ltd@env');ltd.external_equations.begin('\ltd@env')}}}%
+  \expanded{\noexpand\AddToHook{env/\ltd@env/after}{%
+    \noexpand\directlua{ltd.external_equations.finish();ltd.equation_end()}}}}}{}
+\PopDefaultHookLabel
+\endinput

@@ -2,10 +2,8 @@ package layout
 
 import (
 	"slices"
-	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/nativetrace"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // A whole-formula /ActualText (decision 190): an equation tagged with its TeX source as ActualText over
@@ -21,13 +19,13 @@ import (
 // structured text spreads onto it (an unanchored companion mark's character joins the glyph before it).
 type formula struct {
 	text   string
-	paints []rec.Map
+	paints []*PaintGlyph
 	spread []string
 }
 
 // wholeFormula is the formula an /ActualText over several glyphs makes, when its text has a character
 // for each glyph of the trace; the last glyph takes the rest.
-func wholeFormula(content *nativetrace.Node, recordOf map[*nativetrace.Node]rec.Map) (formula, bool) {
+func wholeFormula(content *nativetrace.Node, recordOf map[*nativetrace.Node]*PaintGlyph) (formula, bool) {
 	if kind, _ := content.Attr("type"); kind != "actualtext" {
 		return formula{}, false
 	}
@@ -52,92 +50,64 @@ func wholeFormula(content *nativetrace.Node, recordOf map[*nativetrace.Node]rec.
 	return found, len(found.paints) > 0
 }
 
-// respell replaces the structured text's spread characters of every formula by its glyphs' own, and
-// returns the records, and their flags, without the characters left over. A formula the structured text does not show
-// spread, glyph by glyph, is left as it is.
-func (u *unicodeGlyphs) respell(records []rec.Map, flags []int64) ([]rec.Map, []int64) {
-	dropped := map[int]bool{}
-	for _, found := range u.formulas {
-		found.apply(records, flags, dropped)
-	}
-	if len(dropped) == 0 || len(flags) != len(records) {
-		return records, flags
-	}
-	kept, keptFlags := make([]rec.Map, 0, len(records)-len(dropped)), make([]int64, 0, len(records)-len(dropped))
-	for index, record := range records {
-		if !dropped[index] {
-			kept, keptFlags = append(kept, record), append(keptFlags, flags[index])
-		}
-	}
-	return kept, keptFlags
-}
-
 // ownText is the text a painted glyph draws: its Unicode, not an ActualText replacement.
-func ownText(paint rec.Map) string {
-	if drawn, replaced := paint["drawn_text"]; replaced {
-		return rec.ToS(drawn)
+func ownText(paint *PaintGlyph) string {
+	if paint.HasDrawnText {
+		return paint.DrawnText
 	}
-	return rec.FetchString(paint, "text")
+	return paint.Text
 }
 
-// apply changes the formula's records when every glyph finds its spread characters in the structured
-// text, and at least one glyph's own text differs from them. The structured text decides how the
-// leftover characters lie: after the last glyph's own, or after the one before it with the final
-// character alone on the last glyph (papers6/1253).
-func (f formula) apply(records []rec.Map, flags []int64, dropped map[int]bool) {
-	if f.place(records, flags, dropped, f.spread) {
-		return
+// spreadMatch locates every glyph's spread characters in the original extraction.
+// The remainder can precede the last glyph (papers6/1253).
+func (f formula) spreadMatch(m measuredGlyphs) []glyphEdit {
+	if edits := f.matchChains(m, f.spread); edits != nil {
+		return edits
 	}
 	last := len(f.spread) - 1
 	rest := []rune(f.spread[last])
 	if last == 0 || len(rest) < 2 {
-		return
+		return nil
 	}
 	early := slices.Clone(f.spread)
 	early[last-1] += string(rest[:len(rest)-1])
 	early[last] = string(rest[len(rest)-1:])
-	f.place(records, flags, dropped, early)
+	return f.matchChains(m, early)
 }
 
-// place gives the formula's records their glyphs' own text where the structured text spells spread.
-func (f formula) place(records []rec.Map, flags []int64, dropped map[int]bool, spread []string) bool {
-	chains := make([]chain, len(f.paints))
+func (f formula) matchChains(m measuredGlyphs, spread []string) []glyphEdit {
+	var edits []glyphEdit
 	taken := map[int]bool{}
 	differs := false
 	for index, paint := range f.paints {
-		found, ok := chainOf(records, flags, paint, spread[index], taken)
-		if !ok {
-			return false
+		found, ok := m.chainOf(paint, spread[index], taken)
+		own := []rune(ownText(paint))
+		if !ok || len(own) > len(found.spelled) {
+			return nil
 		}
-		chains[index] = found
-		for _, position := range append(slices.Clone(found.spelled), found.spaces...) {
-			taken[position] = true
+		differs = differs || string(own) != spread[index]
+		for offset, pos := range found.spelled {
+			edit := glyphEdit{start: pos, end: pos + 1}
+			if offset < len(own) {
+				g := copyGlyph(m.glyphs[pos])
+				g.Text = string(own[offset])
+				if index == 0 && offset == 0 {
+					g.ActualText, g.HasActualText = f.text, true
+				}
+				edit.replacement = measuredGlyphs{[]*Glyph{g}, m.flags[pos : pos+1]}
+			}
+			taken[pos] = true
+			edits = append(edits, edit)
 		}
-		own := ownText(paint)
-		differs = differs || own != spread[index]
-		if utf8.RuneCountInString(own) > len(found.spelled) {
-			return false
+		for _, pos := range found.spaces {
+			taken[pos] = true
+			edits = append(edits, glyphEdit{start: pos, end: pos + 1})
 		}
 	}
 	if !differs {
-		return false
+		return nil
 	}
-	for index, paint := range f.paints {
-		own := []rune(ownText(paint))
-		for offset, position := range chains[index].spelled {
-			if offset < len(own) {
-				records[position]["text"] = string(own[offset])
-			} else {
-				dropped[position] = true
-			}
-		}
-		for _, position := range chains[index].spaces {
-			dropped[position] = true
-		}
-	}
-	first := chains[0].spelled[0]
-	records[first]["actual_text"] = f.text
-	return true
+	return edits
 }
 
 // chain is the structured records one painted glyph's spread characters take: the ones that spell
@@ -148,15 +118,15 @@ type chain struct {
 
 // chainOf is the first untaken structured record at the paint's origin, in its font, that starts the
 // characters the structured text spreads onto it, with the records after it that spell the rest.
-func chainOf(records []rec.Map, flags []int64, paint rec.Map, characters string, taken map[int]bool) (chain, bool) {
-	font := paintFont(paint["font"])
-	for index, record := range records {
-		if taken[index] || rec.ToS(record["font"]) != font ||
-			firstCharacter(rec.FetchString(record, "text")) != firstCharacter(characters) ||
-			!within(rec.FetchList(record, "baseline"), rec.FetchList(paint, "baseline")) {
+func (m measuredGlyphs) chainOf(paint *PaintGlyph, characters string, taken map[int]bool) (chain, bool) {
+	font := paintFont(paint.Font)
+	for index, record := range m.glyphs {
+		if taken[index] || record.Font != font ||
+			firstCharacter(record.Text) != firstCharacter(characters) ||
+			!withinPair(record.Baseline, paint.Baseline) {
 			continue
 		}
-		if found, ok := spells(records, flags, index, characters, taken); ok {
+		if found, ok := m.spells(index, characters, paint, taken); ok {
 			return found, true
 		}
 	}
@@ -165,16 +135,18 @@ func chainOf(records []rec.Map, flags []int64, paint rec.Map, characters string,
 
 // spells: the records from index, none taken, spell characters one rune each, a synthetic space
 // between them left out.
-func spells(records []rec.Map, flags []int64, index int, characters string, taken map[int]bool) (chain, bool) {
+func (m measuredGlyphs) spells(index int, characters string, paint *PaintGlyph, taken map[int]bool) (chain, bool) {
 	found := chain{}
+	records, flags := m.glyphs, m.flags
 	position := index
 	for _, character := range characters {
-		for position < len(records) && !taken[position] && string(character) != " " && rec.FetchString(records[position], "text") == " " &&
+		for position < len(records) && !taken[position] && string(character) != " " && records[position].Text == " " &&
 			position < len(flags) && flags[position]&syntheticFlag != 0 {
 			found.spaces = append(found.spaces, position)
 			position++
 		}
-		if position >= len(records) || taken[position] || rec.FetchString(records[position], "text") != string(character) {
+		if position >= len(records) || taken[position] || records[position].Text != string(character) ||
+			(position != index && !continuation(records[position], paint)) {
 			return chain{}, false
 		}
 		found.spelled = append(found.spelled, position)

@@ -10,7 +10,6 @@ import (
 
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/nativetrace"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // tolerance is PDFUnicodeGlyphs::TOLERANCE; maxComponents is MAX_COMPONENTS.
@@ -23,17 +22,35 @@ const (
 // (svgoutline.fontPrefix); a structured-text font name is compared as it is.
 var subsetPrefix = regexp.MustCompile(`\A[^+]*\+`)
 
+// PaintGlyph is one glyph record from the PDF paint trace.
+type PaintGlyph struct {
+	Index           int64
+	Glyph           string
+	Text            string
+	DrawnText       string
+	HasDrawnText    bool
+	Font            string
+	Operation       string
+	Matrix          [6]float64
+	Baseline        [2]float64
+	Advance         [2]float64
+	Fill            string
+	LineWidth       float64
+	DeviceLineWidth float64
+	HasLineWidth    bool
+}
+
 // unicodeGlyphs is PDFUnicodeGlyphs: ToUnicode can give one painted glyph several Unicode
 // characters. Structured text emits extra zero-advance records; only the paint trace proves
 // ownership.
 type unicodeGlyphs struct {
-	painted  []rec.Map
-	groups   map[string][]rec.Map
+	painted  []*PaintGlyph
+	groups   map[string][]*PaintGlyph
 	formulas []formula
 }
 
 // paintFont is a paint record's font name as the structured text writes it.
-func paintFont(name any) string { return subsetPrefix.ReplaceAllString(rec.ToS(name), "") }
+func paintFont(name string) string { return subsetPrefix.ReplaceAllString(name, "") }
 
 func firstCharacter(text string) string {
 	_, size := utf8.DecodeRuneInString(text)
@@ -41,8 +58,8 @@ func firstCharacter(text string) string {
 }
 
 func newUnicodeGlyphs(page *nativetrace.Node) *unicodeGlyphs {
-	u := &unicodeGlyphs{groups: map[string][]rec.Map{}}
-	recordOf := map[*nativetrace.Node]rec.Map{}
+	u := &unicodeGlyphs{groups: map[string][]*PaintGlyph{}}
+	recordOf := map[*nativetrace.Node]*PaintGlyph{}
 	for _, span := range page.Descendants("span") {
 		records, nodes := paintedGlyphs(span)
 		u.painted = append(u.painted, records...)
@@ -56,10 +73,9 @@ func newUnicodeGlyphs(page *nativetrace.Node) *unicodeGlyphs {
 		}
 	}
 	for index, glyph := range u.painted {
-		glyph["index"] = int64(index)
-		text := rec.FetchString(glyph, "text")
-		if utf8.RuneCountInString(text) > 1 {
-			key := paintFont(glyph["font"]) + "\x00" + firstCharacter(text)
+		glyph.Index = int64(index)
+		if utf8.RuneCountInString(glyph.Text) > 1 {
+			key := paintFont(glyph.Font) + "\x00" + firstCharacter(glyph.Text)
 			u.groups[key] = append(u.groups[key], glyph)
 		}
 	}
@@ -70,7 +86,7 @@ func newUnicodeGlyphs(page *nativetrace.Node) *unicodeGlyphs {
 func required(element *nativetrace.Node, name string) string {
 	value, ok := element.Attr(name)
 	if !ok {
-		rec.Fail("PDF trace element lacks %s", name)
+		fail("PDF trace element lacks %s", name)
 	}
 	return value
 }
@@ -79,14 +95,14 @@ func numbers(element *nativetrace.Node, name string, count int) []float64 {
 	return geometry.Numbers(geometry.Floats(nativetrace.Floats(required(element, name))), count)
 }
 
-func paintedGlyphs(span *nativetrace.Node) ([]rec.Map, []*nativetrace.Node) {
+func paintedGlyphs(span *nativetrace.Node) ([]*PaintGlyph, []*nativetrace.Node) {
 	transform := numbers(span.Parent, "transform", 6)
 	matrix := numbers(span, "trm", 4)
 	direction := matrix[:2]
 	if mode, _ := span.Attr("wmode"); mode == "1" {
 		direction = matrix[2:]
 	}
-	records, nodes := []rec.Map{}, []*nativetrace.Node{}
+	records, nodes := []*PaintGlyph{}, []*nativetrace.Node{}
 	for _, glyph := range span.Children {
 		if glyph.Name != "g" {
 			continue
@@ -96,10 +112,10 @@ func paintedGlyphs(span *nativetrace.Node) ([]rec.Map, []*nativetrace.Node) {
 		id, anchored := glyph.Attr("glyph")
 		if !anchored {
 			if len(records) == 0 {
-				rec.Fail("Unanchored PDF Unicode continuation")
+				fail("Unanchored PDF Unicode continuation")
 			}
 			last := records[len(records)-1]
-			last["text"] = rec.FetchString(last, "text") + text
+			last.Text += text
 			continue
 		}
 		advance := nativetrace.Float(required(glyph, "adv"))
@@ -109,13 +125,22 @@ func paintedGlyphs(span *nativetrace.Node) ([]rec.Map, []*nativetrace.Node) {
 		advanceX, advanceY := geometry.Point([]float64{transform[0], transform[1], transform[2], transform[3], 0, 0},
 			direction[0]*advance, direction[1]*advance)
 		placed := geometry.Compose(transform, []float64{matrix[0], matrix[1], matrix[2], matrix[3], x, y})
-		record := rec.Map{"glyph": id, "text": text, "font": font, "operation": span.Parent.Name,
-			"matrix": geometry.Floats(placed), "baseline": []any{baselineX, baselineY}, "advance": []any{advanceX, advanceY}}
-		if actual != "" && actual != text {
-			record["text"], record["drawn_text"] = actual, text
+		var placedArr [6]float64
+		copy(placedArr[:], placed)
+		record := &PaintGlyph{
+			Glyph:     id,
+			Text:      text,
+			Font:      font,
+			Operation: span.Parent.Name,
+			Matrix:    placedArr,
+			Baseline:  [2]float64{baselineX, baselineY},
+			Advance:   [2]float64{advanceX, advanceY},
+			Fill:      paintColor(span.Parent),
 		}
-		if fill := paintColor(span.Parent); fill != "" {
-			record["fill"] = fill
+		if actual != "" && actual != text {
+			record.Text = actual
+			record.DrawnText = text
+			record.HasDrawnText = true
 		}
 		lineWidths(record, span.Parent, transform)
 		records, nodes = append(records, record), append(nodes, glyph)
@@ -136,13 +161,15 @@ func paintColor(operation *nativetrace.Node) string {
 		return ""
 	}
 	digits := ""
+	var digitsSb164 strings.Builder
 	for _, field := range fields {
 		value, err := strconv.ParseFloat(field, 64)
 		if err != nil || value < 0 || value > 1 {
 			return ""
 		}
-		digits += fmt.Sprintf("%02x", int(math.Round(value*255)))
+		digitsSb164.WriteString(fmt.Sprintf("%02x", int(math.Round(value*255))))
 	}
+	digits += digitsSb164.String()
 	if len(fields) == 1 {
 		digits = strings.Repeat(digits, 3)
 	}
@@ -152,7 +179,7 @@ func paintColor(operation *nativetrace.Node) string {
 // lineWidths gives a stroked glyph's paint its line width as the trace writes it, in the user space
 // of the text, and through the CTM (transform) in points: MuPDF 1.28.2's page SVG draws the first
 // (svgoutline.strokeInk), the PDF the second.
-func lineWidths(record rec.Map, operation *nativetrace.Node, transform []float64) {
+func lineWidths(record *PaintGlyph, operation *nativetrace.Node, transform []float64) {
 	text, ok := operation.Attr("linewidth")
 	if operation.Name != "stroke_text" || !ok {
 		return
@@ -161,8 +188,10 @@ func lineWidths(record rec.Map, operation *nativetrace.Node, transform []float64
 	if !(width > 0) || math.IsInf(width, 0) {
 		return
 	}
-	expansion := math.Sqrt(math.Abs(float64(transform[0]*transform[3]) - float64(transform[1]*transform[2])))
-	record["line_width"], record["device_line_width"] = width, width*expansion
+	expansion := math.Sqrt(math.Abs(transform[0]*transform[3] - transform[1]*transform[2]))
+	record.LineWidth = width
+	record.DeviceLineWidth = width * expansion
+	record.HasLineWidth = true
 }
 
 // actualText is the replacement text (/ActualText) of the marked content a paint operation lies in
@@ -182,11 +211,13 @@ func actualText(operation *nativetrace.Node) string {
 	return text
 }
 
-func within(left, right []any) bool {
+func withinPair(left, right [2]float64) bool {
+	return abs(left[0]-right[0]) <= tolerance && abs(left[1]-right[1]) <= tolerance
+}
+
+func withinSlice(left, right []float64) bool {
 	for index := range left {
-		a, _ := rec.Number(left[index])
-		b, _ := rec.Number(right[index])
-		if !(abs(a-b) <= tolerance) {
+		if !(abs(left[index]-right[index]) <= tolerance) {
 			return false
 		}
 	}
@@ -202,16 +233,16 @@ func abs(value float64) float64 {
 
 // bind is PDFUnicodeGlyphs#bind: a run of structured-text records that one painted glyph's
 // Unicode string spells becomes that glyph.
-func (u *unicodeGlyphs) bind(records []rec.Map) []rec.Map {
-	result := []rec.Map{}
+func (u *unicodeGlyphs) bind(records []*Glyph) []*Glyph {
+	result := []*Glyph{}
 	for index := 0; index < len(records); {
 		first := records[index]
-		key := rec.ToS(first["font"]) + "\x00" + firstCharacter(rec.FetchString(first, "text"))
-		var match rec.Map
-		var parts []rec.Map
+		key := first.Font + "\x00" + firstCharacter(first.Text)
+		var match *PaintGlyph
+		var parts []*Glyph
 		count := 0
 		for _, paint := range u.groups[key] {
-			if !within(rec.FetchList(paint, "baseline"), rec.FetchList(first, "baseline")) {
+			if !withinPair(paint.Baseline, first.Baseline) {
 				continue
 			}
 			if components := componentsFor(records, index, paint); components != nil {
@@ -224,36 +255,29 @@ func (u *unicodeGlyphs) bind(records []rec.Map) []rec.Map {
 			index++
 			continue
 		}
-		merged := rec.Map{}
-		for name, value := range first {
-			merged[name] = value
-		}
-		list := make([]any, len(parts))
-		for position, part := range parts {
-			list[position] = part
-		}
-		merged["text"], merged["unicode_binding"], merged["unicode_components"] = rec.Fetch(match, "text"), match, list
-		result = append(result, merged)
+		merged := *first
+		merged.Text = match.Text
+		merged.UnicodeBinding = match
+		merged.UnicodeComponents = parts
+		result = append(result, &merged)
 		index += len(parts)
 	}
 	return result
 }
 
-func componentsFor(records []rec.Map, index int, paint rec.Map) []rec.Map {
+func componentsFor(records []*Glyph, index int, paint *PaintGlyph) []*Glyph {
 	first := records[index]
-	target := rec.FetchString(paint, "text")
-	components := []rec.Map{}
+	target := paint.Text
+	components := []*Glyph{}
 	var text strings.Builder
 	for _, record := range records[index:min(index+maxComponents, len(records))] {
-		for _, key := range []string{"font", "line", "size"} {
-			if !rec.Equal(record[key], first[key]) {
-				return nil
-			}
+		if record.HasFont != first.HasFont || record.Font != first.Font || record.Line != first.Line || record.Size != first.Size {
+			return nil
 		}
 		if len(components) > 0 && !continuation(record, paint) {
 			return nil
 		}
-		text.WriteString(rec.FetchString(record, "text"))
+		text.WriteString(record.Text)
 		if !strings.HasPrefix(target, text.String()) {
 			return nil
 		}
@@ -265,18 +289,11 @@ func componentsFor(records []rec.Map, index int, paint rec.Map) []rec.Map {
 	return nil
 }
 
-func continuation(record, paint rec.Map) bool {
-	quad := rec.FetchList(record, "metric_quad")
-	if !within(quad[0:2], quad[2:4]) || !within(quad[4:6], quad[6:8]) {
+func continuation(record *Glyph, paint *PaintGlyph) bool {
+	q := record.MetricQuad
+	if !withinSlice(q[0:2], q[2:4]) || !withinSlice(q[4:6], q[6:8]) {
 		return false
 	}
-	baseline, advance := rec.FetchList(paint, "baseline"), rec.FetchList(paint, "advance")
-	endpoint := make([]any, len(baseline))
-	for position := range baseline {
-		a, _ := rec.Number(baseline[position])
-		b, _ := rec.Number(advance[position])
-		endpoint[position] = a + b
-	}
-	at := rec.FetchList(record, "baseline")
-	return within(at, endpoint) || within(at, baseline)
+	endpoint := [2]float64{paint.Baseline[0] + paint.Advance[0], paint.Baseline[1] + paint.Advance[1]}
+	return withinPair(record.Baseline, endpoint) || withinPair(record.Baseline, paint.Baseline)
 }

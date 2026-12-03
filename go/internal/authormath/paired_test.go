@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/authortex"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // TestPairedDelimiters: the meanings TeX Live's mathtools gives \DeclarePairedDelimiter,
@@ -18,10 +17,13 @@ func TestPairedDelimiters(t *testing.T) {
 	wrapper := func(name string) string {
 		return `\@nameuse {MT_delim_\MH_cs_to_str:N \` + name + ` _star_wrapper:nnn}`
 	}
-	records := []rec.Map{}
+	records := []MacroRecord{}
 	add := func(name, star string) {
-		records = append(records, rec.Map{"name": name, "meaning": `->\protect \` + name + `  `},
-			rec.Map{"name": name + " ", "meaning": choice(name)}, rec.Map{"name": name + "* ", "meaning": star})
+		records = append(records,
+			MacroRecord{Name: name, Meaning: `->\protect \` + name + `  `, HasMeaning: true},
+			MacroRecord{Name: name + " ", Meaning: choice(name), HasMeaning: true},
+			MacroRecord{Name: name + "* ", Meaning: star, HasMeaning: true},
+		)
 	}
 	add("abs", `#1->`+wrapper("abs")+`{\left \lvert }{#1}{\right \rvert }`)
 	add("bars", `#1->`+wrapper("bars")+`{\left |}{#1}{\right |}`)
@@ -58,7 +60,7 @@ func TestPairedDelimiters(t *testing.T) {
 	if got := PairedBlock(document); got != wantBlock {
 		t.Errorf("paired block\n got %q\nwant %q", got, wantBlock)
 	}
-	if got := PairedBlock(rec.Map{"plain": rec.Map{"parameters": int64(1), "body": "x"}}); got != "" {
+	if got := PairedBlock(map[string]Macro{"plain": {Parameters: 1, Body: "x"}}); got != "" {
 		t.Errorf("no paired delimiter, block %q", got)
 	}
 }
@@ -66,8 +68,8 @@ func TestPairedDelimiters(t *testing.T) {
 // TestPairedVariant: Markdown ships no formula that uses a paired delimiter starred or sized, for
 // its macro block defines only the plain form (decision 114, amendment 2026-11-13).
 func TestPairedVariant(t *testing.T) {
-	kept := rec.Map{"abs": rec.Map{"parameters": int64(1), "body": `\mathopen|#1\mathclose|`, "paired": rec.Map{"open": "|"}},
-		"plain": rec.Map{"parameters": int64(1), "body": `|#1|`}}
+	kept := map[string]any{"abs": map[string]any{"parameters": int64(1), "body": `\mathopen|#1\mathclose|`, "paired": map[string]any{"open": "|"}},
+		"plain": map[string]any{"parameters": int64(1), "body": `|#1|`}}
 	cases := map[string]bool{`\abs{x}`: false, `\abs*{x}`: true, `\abs [\big]{x}`: true, `\abs{x} + \abs[\Big]{y}`: true,
 		`\absval*{x}`: false, `\plain*{x}`: false, `\abs{[0,1]}`: false}
 	for text, want := range cases {

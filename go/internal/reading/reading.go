@@ -3,19 +3,12 @@ package reading
 import (
 	"slices"
 
-	"github.com/sarielhp/relatex/internal/language"
-	"github.com/sarielhp/relatex/internal/links"
-	"github.com/sarielhp/relatex/internal/media"
-	"github.com/sarielhp/relatex/internal/notes"
+	"github.com/sarielhp/relatex/internal/areas"
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/stream"
+	"github.com/sarielhp/relatex/internal/printtree"
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/structure"
-	"github.com/sarielhp/relatex/internal/tables"
-	"github.com/sarielhp/relatex/internal/textstyle"
 )
-
-var citationFields = []string{"citation", "citation_link", "bibliography_entry"}
 
 // runningSize is a rule dimension TeX left running (the box's own).
 const runningSize = -1_073_741_824
@@ -25,7 +18,7 @@ var keptDiagnostics = []string{"unclassified_flow_glyph", "unsupported_qed_defin
 	"unsupported_graphic_transform", "unsupported_table_layout", "unsupported_document_page_total",
 	"unsupported_list_context", "unsupported_citation_retention",
 	"unsupported_citation_hook_context", "unsupported_external_alignment",
-	"unclosed_structural_context", "heading_inside_block"}
+	"unclosed_structural_context", "heading_inside_block", "hook_unattached"}
 
 type ruleKey struct{ owner, slot any }
 
@@ -38,294 +31,432 @@ type blockKey struct {
 
 // pendingMath is a formula whose retained nodes the reading is still consuming.
 type pendingMath struct {
-	block             rec.Map
+	block             *Block
 	remaining         int64
-	citation          rec.Map
+	citation          Citation
 	cell, table       any
 	externalLink      any
 	formula           any
 	nested            map[any]int64
-	span              rec.Map
+	calls             []any // the footnote calls the formula holds, whose boxes occurrences read after it
+	span              *Span
 	occurrence        any
-	marker            rec.Map
+	noteMark          any
+	noteNumber        any
 	foreign           int
 	citationsUnlinked bool
 	// references are the reference spans printed inside this formula, one per source use.
-	references  []rec.Map
+	references  []*Span
 	referenceAt map[any]int
 	// enclosing is the one reference every node of the formula prints in (a formula set wholly
 	// inside a \hyperref text), nil when a node prints outside it or in another one.
 	enclosing any
 	read      bool
 	// tag is the display's number span, given its glyphs' style when the formula is read (tagSpan).
-	tag rec.Map
+	tag *Span
 }
 
 // enclosingLink: the reference a formula is set wholly inside, and the formula's math span.
 type enclosingLink struct {
 	reference any
-	span      rec.Map
+	span      *Span
 }
 
 // Evidence is ReadingEvidence.
 type Evidence struct {
 	// tagSpans and tagMath: the text spans and formulas read from tag-marked items (tagmarks.go).
-	tagSpans map[uintptr]int
+	tagSpans map[*Span]int
 	tagMath  map[string]bool
 	// tagStyles: the text style a formula's tag glyphs are set in (item tag_style), by formula id.
-	tagStyles   map[string]rec.Map
-	records     []rec.Map
-	textStyles  textstyle.Catalog
-	ownerStyles map[any]rec.Map
-	cellStyles  map[string]rec.Map
+	tagStyles map[string]*StyleValue
+	input     *StreamInput
+	// tabularray: the tabularray tables TeX set as one formula, their source line by formula id (tabularray.go).
+	tabularray map[string]int64
+	// homes: the float paragraph each picture was set in, by graphic id (picturehome.go).
+	homes map[string]int64
+	// marksOutsideTitles: the note marks printed outside a run-in title (dropRunInMark), built once.
+	marksOutsideTitles map[any]bool
+	textStyles         *styleCatalog
+	ownerStyles        map[any]*StyleValue
+	cellStyles         map[string]*StyleValue
 	// fontStyles: the style of a direct TeX font its items name by ID (item.font).
-	fontStyles    map[int64]rec.Map
+	fontStyles    map[int64]*StyleValue
 	pages         *pageEvidence
-	retention     rec.Map
+	retention     *MathRetention
 	scopes        *scopes
-	graphics      *media.Graphics
-	rendered      *media.Rendered
-	externalLinks map[int64]rec.Map
+	media         *readingMedia
+	externalLinks map[int64]*ExternalLink
 	droppedLinks  []any
-	owners        *omap.Map[any, rec.Map]
-	references    *omap.Map[any, rec.Map]
-	formulas      *omap.Map[any, rec.Map]
-	fragments     *omap.Map[any, rec.Map]
-	symbols       *omap.Map[any, rec.Map]
+	owners        *omap.Map[any, *FlowCandidate]
+	references    *omap.Map[any, *ReferenceRecord]
+	formulas      *omap.Map[any, *FormulaCandidate]
+	fragments     *omap.Map[any, *MathFragment]
+	symbols       *omap.Map[any, *SymbolCandidate]
 	symbolShapes  *omap.Map[any, []any]
 	parents       map[any]any
-	rulePaint     map[ruleKey][][]any
+	floats        map[any]bool
+	bodies        map[any]any
+	// floatTree is the floats area's membership (decision 200; areas.NoFloats without one).
+	floatTree areas.Floats
+	// formulaTree is the formulas area's places (decision 200; areas.NoFormulas without one).
+	formulaTree areas.Formulas
+	// listTree is the lists area's places (decision 200; areas.NoLists without one).
+	listTree areas.Lists
+	// headingTree is the headings area's titles (decision 200; areas.NoHeadings without one).
+	headingTree areas.Headings
+	rulePaint   map[ruleKey][][]any
 	// textPaint is the non-black fill color the shipout recorded for a glyph's flow slot.
 	textPaint map[ruleKey]string
 	// textLanguage is the BCP 47 tag of a glyph set in a language other than the document's.
 	textLanguage map[ruleKey]string
 	// mathSpace is the word space ahead of a formula an enclosing box reads again (code math_space).
 	mathSpace map[ruleKey]string
+	// paragraphStarts are the flow items a paragraph starts at inside one owner (slot_fact records of type paragraph_boundary), by owner and slot;
+	// paragraphStart is set while such an item is read, and the first span it makes records it in its table origin.
+	paragraphStarts map[ruleKey]bool
+	paragraphStart  bool
+	// captionEntities are the numbered caption contexts; captionStart is the one whose paragraph starts at the item being read.
+	captionEntities map[any]bool
+	// paragraphNext is the owner whose paragraph starts at a paragraph boundary (its next_owner), by owner and slot.
+	paragraphNext map[ruleKey]any
+	captionStart  any
 	// rowIndents is the leading width of the row of a box that a flow slot opens (rowlines.go).
 	rowIndents  map[ruleKey]int64
 	mainTag     string
 	symbolCount int
-	origins     map[uintptr]rec.Map
-	// registered keeps every span in origins reachable, so no other map takes its address.
-	registered  []rec.Map
-	blocks      []rec.Map
-	diagnostics []rec.Map
+	origins     map[*Span]*SpanOrigin
+	blocks      []*Block
+	diagnostics []*Diagnostic
 
-	mathNodes  []nodeKey
-	mathNext   int
-	mathIndex  int
-	pending    *pendingMath
-	nestedMath []any
+	mathNodes []nodeKey
+	mathNext  int
+	mathIndex int
+	pending   *pendingMath
+	// foreignPending: a formula of a foreign flow (a float set beside an open formula) that a line
+	// break left open; the flow's next line, read beside the same open formula, resumes it (papers6/0519).
+	foreignPending *pendingMath
+	// foreignFlow: the float (else the context) of the flow whose line left foreignPending open: the
+	// float's text and its displays are contexts and flow owners of their own.
+	foreignFlow any
+	nestedMath  []any
+	// multline: the lines of a multline recorded as several formulas, read into one display (multline.go).
+	multline multlineJoins
+	// callHosts: the block of the formula that holds each footnote call (by note id); the call box's
+	// occurrence (tex/relatex-flow.lua note_owner) is read into that block, not a block of its own.
+	callHosts map[any]*Block
 	// mathReferences holds the reference spans each occurrence prints inside its formula.
-	mathReferences []rec.Map
+	mathReferences []*MathReferenceEntry
 	// enclosingLinks: by occurrence, the formulas set wholly inside one reference's text, with the
 	// reference and the formula's math span.
 	enclosingLinks map[any]enclosingLink
 	payloads       map[string]string
+	// taggedFormulas: the formulas whose glyphs the collector marked as a display tag (tagmarks.go).
+	taggedFormulas map[string]int64
 	ownerProgress  *omap.Map[any, int64]
 	ownerUses      map[any]int64
 	referenceCnt   int
 	retainedRefs   []any
-	targets        []rec.Map
+	targets        []*Target
 	mathRows       *mathRows
-	structure      rec.Map
-	notes          *notes.Notes
-	noteReport     rec.Map
+	structure      *structure.Result
+	notes          *readingNotes
+	noteReport     *NotesReport
 	lastOwners     map[partition]any
-	lastBlocks     map[partition]rec.Map
+	lastBlocks     map[partition]*Block
 	lastKeys       map[partition]blockKey
-	shipped        map[any][]rec.Map
-	formulaMathML  map[any]string
+	// readPartition is the partition of the owner read last (readAny: one was read).
+	readPartition partition
+	readAny       bool
+	shipped       map[any][]FlowOccurrence
+	formulaMathML map[any]string
 	// printedPages is each shipped page's printed number (\thepage); blockIndex finds a block by id.
 	printedPages map[int64]string
-	blockIndex   map[any]rec.Map
+	blockIndex   map[any]*Block
 	// slotBlocks: the block each shipped flow item went into (slots.go).
-	slotBlocks map[SlotKey]rec.Map
+	slotBlocks map[SlotKey]*Block
 	// titleSlots: the flow items of run-in titles (runin.go).
 	titleSlots map[SlotKey]bool
-	// furniture: the candidates set as page decoration (labels.go), read once.
-	furniture map[int64]bool
-	// headingCounters: the counter of each heading context (labels.go), read once.
-	headingCounters map[any]string
+	// titles: the plain title \nameref prints for each resolved label (namerefs.go).
+	titles map[any]string
+	// starredTitles: the labels whose target is a heading that prints no number (anchortargets.go).
+	starredTitles map[any]bool
 	// unowned: the labels the reading found no block for before the tables were projected (targets.go).
-	unowned []rec.Map
+	unowned []*LabelRecord
+	// marks: the labels that name a front-matter mark, not a numbered element (frontmark.go).
+	marks map[any]bool
+	// restated: the printed number of the labels whose recorded number names another label's (restated.go).
+	restated map[any]string
 
 	activeTable, activeCell any
 	activeSlot              int64
-	activeCopy              int64
+	// activeOwner: the flow owner whose items are being read.
+	activeOwner any
+	activeCopy  int64
+	// tablesReader, tree and glyphs supply table membership when the report starts.
+	tablesReader TablesReader
+	tree         []printtree.Entity
+	glyphs       printtree.Glyphs
+	tables       areas.Tables
 }
 
-// Retain sets the math retention a report is read against (an evidence built with a nil retention waits for it).
-func (e *Evidence) Retain(retention rec.Map) *Evidence {
+// Retain sets the math retention a report is read against.
+func (e *Evidence) Retain(retention *MathRetention) *Evidence {
 	e.retention = retention
 	return e
 }
 
-// New is ReadingEvidence.new(records, math_retention, pdf_page_count: proof).
-func New(records []rec.Map, retention rec.Map, proof any) *Evidence {
-	e := &Evidence{records: records, retention: retention}
-	e.textStyles = textstyle.NewCatalog(records)
-	e.ownerStyles = unobservedOwnerStyles(records, e.textStyles)
-	e.cellStyles = unobservedCellStyles(records, e.ownerStyles)
-	e.fontStyles = unobservedFontStyles(records, e.textStyles)
-	e.pages = &pageEvidence{records: records, proof: proof}
-	e.printedPages = PrintedPages(records)
-	e.scopes = newScopes(records)
-	e.graphics = media.NewGraphics(records)
-	e.rendered = media.NewRendered(records)
-	e.externalLinks = links.Catalog(records)
-	e.owners = e.inventory("flow_candidate", "owner")
-	e.references = e.inventory("reference", "reference")
-	e.formulas = e.inventory("math_candidate", "formula")
-	e.fragments = e.inventory("math_fragment", "fragment")
-	e.symbols = e.inventory("symbol_candidate", "symbol")
+// Glyphs sets the pass's glyph map (nil without one), which the tables area reads.
+func (e *Evidence) Glyphs(glyphs printtree.Glyphs) *Evidence {
+	e.glyphs = glyphs
+	return e
+}
+
+// New builds the reading pass from the decoded stream and its construct area registry.
+func New(input *StreamInput, tree []printtree.Entity, proof *PageProof, plugged Areas) (*Evidence, error) {
+	e := &Evidence{
+		input: input, tree: tree,
+		textStyles: input.styles, media: input.media,
+		externalLinks: input.ExternalLinks, mainTag: input.MainLanguageTag,
+	}
+	if err := e.bindAreas(plugged); err != nil {
+		return nil, err
+	}
+	if input.styles != nil {
+		if err := e.inferStyles(input.records, input.styles); err != nil {
+			return nil, err
+		}
+	}
+	e.cellStyles = unobservedCellStyles(input.FlowCandidates, e.ownerStyles)
+	e.pages = &pageEvidence{input: input, proof: proof}
+	e.printedPages = input.PrintedPages()
+	e.floatTree = readFloatsTyped(plugged.Floats, tree, input.ContextBoxes)
+	e.formulaTree = readFormulasTyped(plugged.Formulas, tree, input.ContextBoxes)
+	e.listTree = readListsTyped(plugged.Lists, tree, input.ContextBoxes)
+	e.headingTree = readHeadingsTyped(plugged.Headings, tree)
+	scopes, err := newScopes(input, e.floatTree)
+	if err != nil {
+		return nil, err
+	}
+	e.scopes = scopes
+	if err := e.initInventories(input); err != nil {
+		return nil, err
+	}
+	if err := e.initMaps(input); err != nil {
+		return nil, err
+	}
+	e.declareUntreedFloats()
+	e.declareUntreedFormulas()
+	return e, nil
+}
+
+func (e *Evidence) initInventories(input *StreamInput) error {
+	e.owners = omap.New[any, *FlowCandidate]()
+	for _, row := range e.panelOwners(input.FlowCandidates) {
+		if e.owners.Has(row.Owner) {
+			return stagefail.Failure{Message: "Duplicate flow_candidate identity"}
+		}
+		e.owners.Set(row.Owner, row)
+	}
+	e.references = omap.New[any, *ReferenceRecord]()
+	for _, row := range input.References {
+		if e.references.Has(row.Reference) {
+			return stagefail.Failure{Message: "Duplicate reference identity"}
+		}
+		e.references.Set(row.Reference, row)
+	}
+	e.formulas = omap.New[any, *FormulaCandidate]()
+	for _, row := range input.Formulas {
+		if e.formulas.Has(row.Formula) {
+			return stagefail.Failure{Message: "Duplicate math_candidate identity"}
+		}
+		e.formulas.Set(row.Formula, row)
+	}
+	e.fragments = omap.New[any, *MathFragment]()
+	for _, row := range input.Fragments {
+		if e.fragments.Has(row.Fragment) {
+			return stagefail.Failure{Message: "Duplicate math_fragment identity"}
+		}
+		e.fragments.Set(row.Fragment, row)
+	}
+	e.symbols = omap.New[any, *SymbolCandidate]()
+	for _, row := range input.Symbols {
+		if e.symbols.Has(row.Symbol) {
+			return stagefail.Failure{Message: "Duplicate symbol_candidate identity"}
+		}
+		e.symbols.Set(row.Symbol, row)
+	}
 	e.symbolShapes = omap.New[any, []any]()
+	return nil
+}
+
+func (e *Evidence) initMaps(input *StreamInput) error {
 	e.parents = map[any]any{}
+	e.floats = map[any]bool{}
+	bodies, err := floatBodies(input, e.floatTree)
+	if err != nil {
+		return err
+	}
+	e.bodies = bodies
 	e.rulePaint = map[ruleKey][][]any{}
 	e.textPaint = map[ruleKey]string{}
 	e.textLanguage = map[ruleKey]string{}
 	e.mathSpace = map[ruleKey]string{}
+	e.paragraphStarts = map[ruleKey]bool{}
+	e.captionEntities = map[any]bool{}
+	e.paragraphNext = map[ruleKey]any{}
 	e.rowIndents = map[ruleKey]int64{}
-	e.mainTag = rec.AsString(language.Read(records).Main["tag"])
-	for _, row := range records {
-		if row["kind"] == "context" {
-			e.parents[rec.Fetch(row, "entity")] = rec.Fetch(row, "parent")
-		}
-		if row["kind"] == "flow_row" {
-			e.rowIndents[ruleKey{row["owner"], row["slot"]}] = rec.AsInt(row["indent"])
-		}
-		if row["code"] == "text_paint" {
-			e.recordTextPaint(row)
-		}
-		if row["code"] == "math_space" {
-			e.mathSpace[ruleKey{row["owner"], row["slot"]}] = toS(row["space"])
-		}
-		if row["code"] == "text_language" {
-			e.recordTextLanguage(row)
-		}
-		if row["code"] == "rule_paint" {
-			name := ruleKey{row["owner"], row["slot"]}
-			e.rulePaint[name] = append(e.rulePaint[name],
-				[]any{row["width"], row["height"], row["depth"], row["color"], row["margin_left"], row["margin_right"]})
+	for _, ctx := range input.Contexts {
+		e.parents[ctx.Entity] = ctx.Parent
+	}
+	for _, row := range input.FlowRows {
+		e.rowIndents[ruleKey{row.Owner, row.Slot}] = row.Indent
+	}
+	for _, fact := range input.SlotFacts {
+		if fact.Type == "paragraph_boundary" && fact.HasSlot {
+			e.paragraphStarts[ruleKey{fact.Owner, fact.Slot}] = true
+			e.paragraphNext[ruleKey{fact.Owner, fact.Slot}] = fact.NextOwner
 		}
 	}
-	e.origins = map[uintptr]rec.Map{}
-	e.blocks = []rec.Map{}
-	e.diagnostics = []rec.Map{}
-	for _, record := range records {
-		if rec.Fetch(record, "kind") == "diagnostic" && slices.Contains(keptDiagnostics, toS(rec.Fetch(record, "code"))) {
-			e.diagnostics = append(e.diagnostics, record)
-		}
-	}
+	e.initDiagnostics(input.Diagnostics)
+	e.origins = map[*Span]*SpanOrigin{}
+	e.blocks = []*Block{}
 	e.ownerProgress = omap.New[any, int64]()
 	e.ownerUses = map[any]int64{}
-	e.targets = []rec.Map{}
-	e.structure = rec.Map{"status": "unavailable", "nodes": []any{}, "discarded_entities": []any{}}
-	if stream.Enabled(records[0], "notes-0.1") {
-		e.notes = notes.New(records)
-	}
+	e.targets = []*Target{}
 	e.lastOwners = map[partition]any{}
-	e.lastBlocks = map[partition]rec.Map{}
+	e.lastBlocks = map[partition]*Block{}
 	e.lastKeys = map[partition]blockKey{}
-	return e
+	return nil
 }
 
-// Report is ReadingEvidence#report.
-func (e *Evidence) Report() rec.Map {
-	header := e.records[0]
-	if !stream.Retained(header) {
-		return e.result("unavailable")
-	}
-	protocol := rec.Fetch(header, "protocol")
-	if !slices.Contains([]any{"0.3", "0.4", "0.5", "0.6"}, protocol) {
-		return e.result("unavailable")
-	}
-	if rec.Fetch(e.retention, "status") != "verified" {
-		return e.result("unresolved")
-	}
-	e.mathNodes = e.retainedMathNodes()
-	for _, record := range e.records {
-		if rec.Fetch(record, "kind") == "flow_occurrence" {
-			e.observe(record)
+func (e *Evidence) initDiagnostics(records []*DiagnosticRecord) {
+	e.diagnostics = []*Diagnostic{}
+	for _, row := range records {
+		if row.Code == "caption_context" && row.Numbered == true {
+			e.captionEntities[row.Entity] = true
+		}
+		e.recordFloatContext(row)
+		switch row.Code {
+		case "text_paint":
+			e.recordTextPaint(row)
+		case "math_space":
+			e.mathSpace[ruleKey{row.Owner, row.Slot}] = row.Space
+		case "text_language":
+			e.recordTextLanguage(row)
+		case "rule_paint":
+			name := ruleKey{row.Owner, row.Slot}
+			e.rulePaint[name] = append(e.rulePaint[name],
+				[]any{row.Width, row.Height, row.Depth, row.Raw["color"], row.MarginLeft, row.MarginRight})
+		}
+		if slices.Contains(keptDiagnostics, row.Code) {
+			e.diagnostics = append(e.diagnostics, decodeReadingDiagnostic(row.Raw, row.Code))
 		}
 	}
-	e.finishCoverage()
+}
+
+// Report runs the reading pass.
+func (e *Evidence) Report() (_ *Report, err error) {
+	// Scope membership and numeric record checks still raise stage failures.
+	defer stagefail.Recover(&err)
+	header := e.input.Header
+	if !header.Retained || !slices.Contains([]string{"0.3", "0.4", "0.5", "0.6"}, header.Protocol) {
+		return e.result("unavailable"), nil
+	}
+	if e.retention == nil || e.retention.Status != "verified" {
+		return e.result("unresolved"), nil
+	}
+	if err := e.readTables(); err != nil {
+		return nil, err
+	}
+	e.mathNodes = e.retainedMathNodes()
+	e.promoteHeadingCopies()
+	for _, record := range e.input.FlowOccurrences {
+		if err := e.observe(record); err != nil {
+			return nil, err
+		}
+	}
+	if err := e.finishCoverage(); err != nil {
+		return nil, err
+	}
 	e.blocks = attachEquationNumbers(e.blocks, e.isMarkedEquationNumber)
 	e.attachFlushLeftNumbers()
 	if e.notes == nil {
-		e.structure = structure.Report(e.records, e.blocks)
+		if err := e.readStructure(); err != nil {
+			return nil, err
+		}
 	}
-	if protocol == "0.5" || protocol == "0.6" {
-		e.mathRows = newMathRows(e.records, rec.FetchList(e.retention, "occurrences"))
+	if header.Protocol == "0.5" || header.Protocol == "0.6" {
+		var err error
+		e.mathRows, err = newMathRows(e.input.Maths, e.retention.Occurrences, e.formulaTree)
+		if err != nil {
+			return nil, err
+		}
 	}
-	e.resolveTargets()
+	if err := e.resolveTargets(); err != nil {
+		return nil, err
+	}
 	if target := e.pages.target(); target != nil {
 		e.targets = append(e.targets, target)
 	}
 	e.diagnostics = append(e.diagnostics, e.pages.diagnostics...)
 	e.resolveReferences()
+	if err := e.projectNotesAndTables(); err != nil {
+		return nil, err
+	}
+	e.declareDrawnLists()
+	e.declareUntreedHeadings()
+	e.filterResolvedDiagnostics()
+	if len(e.diagnostics) == 0 {
+		return e.result("verified"), nil
+	}
+	return e.result("unresolved"), nil
+}
+
+func (e *Evidence) projectNotesAndTables() error {
 	if e.notes != nil {
-		e.noteReport = e.notes.Project(e.blocks)
-		e.blocks = e.notes.MainBlocks()
-		for _, diagnostic := range rec.FetchList(e.noteReport, "diagnostics") {
-			e.diagnostics = append(e.diagnostics, rec.AsMap(diagnostic))
+		var err error
+		e.noteReport, e.blocks, err = e.notes.project(e.blocks)
+		if err != nil {
+			return err
 		}
-		e.structure = structure.Report(e.notes.MainRecords(), e.blocks)
+		e.diagnostics = append(e.diagnostics, e.noteReport.Diagnostics...)
+		if err := e.readStructure(); err != nil {
+			return err
+		}
 	}
-	e.blocks, e.diagnostics = tables.Project(e.records, e.blocks, e.diagnostics)
-	var rich bool
-	var dropped []any
-	e.blocks, e.diagnostics, e.targets, dropped, rich = tables.ProjectRich(e.records, e.origins, e.blocks, e.diagnostics, e.targets)
-	e.nestedMath = append(e.nestedMath, dropped...)
-	e.resolveProjectedTargets()
+	rich, err := e.projectTables()
+	if err != nil {
+		return err
+	}
+	if err := e.resolveProjectedTargets(); err != nil {
+		return err
+	}
 	if rich {
-		source := e.records
 		if e.notes != nil {
-			source = e.notes.MainRecords()
-			relocateCallsites(e.noteReport, e.blocks)
+			relocateCallsites(&e.noteReport.result, e.blocks)
 		}
-		e.structure = structure.Report(source, e.blocks)
+		return e.readStructure()
 	}
-	kept := []rec.Map{}
+	return nil
+}
+
+func (e *Evidence) filterResolvedDiagnostics() {
+	if e.media == nil {
+		return
+	}
+	kept := make([]*Diagnostic, 0, len(e.diagnostics))
 	for _, diagnostic := range e.diagnostics {
-		if !e.rendered.Resolved(diagnostic) {
+		if !e.media.DiagnosticResolved(diagnostic) {
 			kept = append(kept, diagnostic)
 		}
 	}
 	e.diagnostics = kept
-	if len(e.diagnostics) == 0 {
-		return e.result("verified")
-	}
-	return e.result("unresolved")
 }
 
-func (e *Evidence) inventory(kind, key string) *omap.Map[any, rec.Map] {
-	found := omap.New[any, rec.Map]()
-	for _, record := range e.records {
-		if rec.Fetch(record, "kind") != kind {
-			continue
-		}
-		id := rec.Fetch(record, key)
-		if found.Has(id) {
-			rec.Fail("Duplicate %s identity", kind)
-		}
-		found.Set(id, record)
-	}
-	return found
-}
-
-func maps(list []rec.Map) []any {
-	result := make([]any, len(list))
-	for index, item := range list {
-		result[index] = item
-	}
-	return result
-}
-
-func (e *Evidence) result(status string) rec.Map {
-	rows := []any{}
+func (e *Evidence) result(status string) *Report {
+	var rows []*MathRow
 	if e.mathRows != nil {
-		rows = e.mathRows.rowList()
+		rows = e.mathRows.rows
 	}
 	discardedReferences := []any{}
 	for _, id := range e.references.Keys() {
@@ -339,115 +470,96 @@ func (e *Evidence) result(status string) rec.Map {
 			discardedSymbols = append(discardedSymbols, id)
 		}
 	}
-	result := rec.Map{"status": status, "blocks": maps(e.blocks), "targets": maps(e.targets), "math_rows": rows,
-		"structure": e.structure, "discarded_references": discardedReferences, "discarded_symbols": discardedSymbols,
-		"diagnostics": maps(e.diagnostics)}
-	// Declared notes always appear: an early unresolved reading (such as unverified math) keeps an
-	// empty unresolved notes report, so consumers fail on the real reason, not a missing key.
-	if e.notes != nil {
-		result["notes"] = e.noteReport
-		if e.noteReport == nil {
-			result["notes"] = rec.Map{"status": "unresolved", "notes": []any{}, "discarded_notes": []any{},
-				"discarded_marks": []any{}, "diagnostics": []any{}}
-		}
+	return &Report{
+		Status:              status,
+		Blocks:              e.blocks,
+		Targets:             shownTargets(e.targets),
+		MathRows:            rows,
+		TaggedFormulas:      e.taggedFormulaList(),
+		Structure:           e.structure,
+		DiscardedReferences: discardedReferences,
+		DiscardedSymbols:    discardedSymbols,
+		Diagnostics:         e.diagnostics,
+		HasNotes:            e.notes != nil,
+		Notes:               e.noteReport,
+		NestedMath:          e.nestedMath,
+		MathContinuations:   e.multline.report(),
+		MathReferences:      e.mathReferences,
 	}
-	// Formulas printed inside another formula; the outer formula's MathML holds them.
-	if len(e.nestedMath) > 0 {
-		result["nested_math"] = e.nestedMath
-	}
-	// References printed inside a formula; its MathML still holds their printed numbers.
-	if len(e.mathReferences) > 0 {
-		result["math_references"] = maps(e.mathReferences)
-	}
-	return result
 }
 
 func (e *Evidence) retainedMathNodes() []nodeKey {
 	nodes := []nodeKey{}
-	for _, record := range e.records {
-		if rec.Fetch(record, "kind") != "math_occurrence" {
-			continue
-		}
-		for position := rec.FetchInt(record, "first"); position <= rec.FetchInt(record, "last"); position++ {
-			nodes = append(nodes, nodeKey{rec.Fetch(record, "formula"), rec.Fetch(record, "fragment"), position})
+	for _, record := range e.input.MathOccurrences {
+		for position := record.First; position <= record.Last; position++ {
+			nodes = append(nodes, nodeKey{record.Formula, record.Fragment, position})
 		}
 	}
 	return nodes
 }
 
-func (e *Evidence) observe(record rec.Map) {
-	owner, ok := e.owners.Get(rec.Fetch(record, "owner"))
-	if !ok || !less(rec.Fetch(owner, "seq"), rec.Fetch(record, "seq")) {
-		rec.Fail("Dangling or premature flow owner")
+func (e *Evidence) observe(record FlowOccurrence) error {
+	owner, ok := e.owners.Get(record.Owner)
+	if !ok {
+		return failure("Dangling or premature flow owner")
 	}
-	first, last := rec.FetchInt(record, "first"), rec.FetchInt(record, "last")
-	if !(first > 0 && first <= last && last <= int64(len(rec.FetchList(owner, "items")))) {
-		rec.Fail("Invalid retained flow range")
+	before, err := orderedNumbers(owner.Seq, record.Seq)
+	if err != nil {
+		return err
 	}
-	if e.paintedIntoBlock(owner, first, last) {
-		return
+	if !before {
+		return failure("Dangling or premature flow owner")
 	}
-	e.trackOwner(owner, first, last)
+	first, last := record.First, record.Last
+	if !(first > 0 && first <= last && last <= int64(len(owner.Items))) {
+		return failure("Invalid retained flow range")
+	}
+	e.interruptBesideCaption(owner)
+	if painted, err := e.paintedIntoBlock(owner, first, last); painted || err != nil {
+		return err
+	}
+	if err := e.trackOwner(owner, first, last); err != nil {
+		return err
+	}
 	if e.foreignToOpenFormula(owner) {
-		e.besideOpenFormula(func() { e.observeItems(owner, first, last, record) })
-		return
+		return e.besideOpenFormula(e.foreignFlowOf(owner), func() error { return e.observeItems(owner, first, last, record) })
 	}
-	e.observeItems(owner, first, last, record)
+	if e.foreignPending != nil {
+		return failure("Formula left open inside a flow beside an open formula")
+	}
+	return e.observeItems(owner, first, last, record)
 }
 
-func (e *Evidence) observeItems(owner rec.Map, first, last int64, record rec.Map) {
-	items := rec.FetchList(owner, "items")[first-1 : last]
-	for index, value := range items {
-		item := rec.AsMap(value)
-		e.activeTable = item["table"]
-		e.activeCell = item["table_cell"]
+func (e *Evidence) observeItems(owner *FlowCandidate, first, last int64, record FlowOccurrence) error {
+	items := owner.Items[first-1 : last]
+	for index, item := range items {
+		e.activeTable = item.Table
+		e.activeCell = item.TableCell
 		e.activeSlot = first + int64(index)
-		e.activeCopy = e.ownerUses[rec.Fetch(owner, "owner")]
+		e.activeOwner = owner.Owner
+		e.activeCopy = e.ownerUses[owner.Owner]
+		e.placeInTable(record.Page)
 		e.breakRow(owner, e.activeSlot)
-		e.observeTitled(item, owner, rec.Fetch(record, "page"))
-		e.recordSlot(owner, rec.Fetch(record, "page"))
-	}
-}
-
-// foreignToOpenFormula: a formula broken across a page or column break stays open while the
-// page ships a float set at its top: that flow, in a context outside the formula's, is no
-// \text{} of the formula.
-func (e *Evidence) foreignToOpenFormula(owner rec.Map) bool {
-	if e.pending == nil {
-		return false
-	}
-	formulaEntity := rec.FetchInt(e.pending.block, "entity")
-	entity := rec.FetchInt(owner, "entity")
-	// Every context descends from the document's: there, a flow with a context of its own is foreign.
-	if formulaEntity == 0 {
-		return entity != formulaEntity
-	}
-	for entity > 0 && entity != formulaEntity {
-		parent, ok := e.parents[entity]
-		if !ok {
-			parent = int64(0)
+		if e.paragraphStarts[ruleKey{owner.Owner, e.activeSlot}] {
+			e.paragraphStart = true
+			// The paragraph that starts is the next owner's: a numbered caption when that owner's context is one.
+			if next, found := e.owners.Get(e.paragraphNext[ruleKey{owner.Owner, e.activeSlot}]); found && e.captionEntities[next.Entity] {
+				e.captionStart = next.Entity
+			}
 		}
-		entity = rec.AsInt(parent)
+		// A numbered caption's own paragraph owner, read from its first item in a table cell, is that caption's paragraph (a
+		// figure's \caption in a minipage of a cell, papers3/0776: no repack boundary names it).
+		if first+int64(index) == 1 && item.TableCell != nil && e.captionEntities[owner.Entity] {
+			e.paragraphStart, e.captionStart = true, owner.Entity
+		}
+		if err := e.observeTitled(item, owner, record.Page); err != nil {
+			return err
+		}
+		e.recordSlot(owner, record.Page)
+		e.paragraphStart = false
+		e.captionStart = nil
 	}
-	return entity != formulaEntity
-}
-
-// besideOpenFormula: the foreign flow reads on its own, its formulas after the open
-// formula's own occurrences; the open formula then resumes, counting the occurrences the
-// foreign flow used.
-func (e *Evidence) besideOpenFormula(read func()) {
-	suspended := e.pending
-	base := e.mathIndex
-	first := base + 1 + len(suspended.nested) + suspended.foreign
-	e.pending = nil
-	e.mathIndex = first
-	read()
-	if e.pending != nil {
-		rec.Fail("Formula left open inside a flow beside an open formula")
-	}
-	suspended.foreign += e.mathIndex - first
-	e.mathIndex = base
-	e.pending = suspended
+	return nil
 }
 
 // paintedIntoBlock: a box holding only rules (a frame piece copied into each line of a
@@ -455,69 +567,69 @@ func (e *Evidence) besideOpenFormula(read func()) {
 // prints such rules between the lines of material nested in it (a listing with a background colour
 // inside a box: the box's paragraph holds one rule per listing line) reads them the same way: they
 // are painted into the line before, and the paragraph goes on after them without a block of its own.
-func (e *Evidence) paintedIntoBlock(owner rec.Map, first, last int64) bool {
+func (e *Evidence) paintedIntoBlock(owner *FlowCandidate, first, last int64) (bool, error) {
 	block := e.lastBlocks[e.readingPartition(owner)]
-	if block == nil || (rec.Fetch(owner, "group") == "paragraph" && !e.interruptedAt(owner, first)) {
-		return false
+	if block == nil || (owner.Group == "paragraph" && !e.interruptedAt(owner, first)) {
+		return false, nil
 	}
-	items := rec.FetchList(owner, "items")
 	sizes := [][]any{}
 	all := true
 	for slot := first; slot <= last; slot++ {
-		item := rec.AsMap(rec.Index(items, int(slot-1)))
-		e.activeTable = item["table"]
+		item := owner.Items[slot-1]
+		e.activeTable = item.Table
 		e.activeSlot = slot
 		size := e.ruleSize(item, owner)
 		sizes = append(sizes, size)
 		all = all && size != nil
 	}
 	if !all {
-		return false
+		return false, nil
 	}
 	for index, size := range sizes {
-		e.appendRule(block, rec.AsMap(rec.Index(items, int(first)+index-1)), size)
+		if err := e.appendRule(block, owner.Items[int(first)+index-1], size); err != nil {
+			return false, err
+		}
 	}
-	if rec.Fetch(owner, "group") == "paragraph" {
-		e.ownerProgress.Set(rec.Fetch(owner, "owner"), last)
+	if owner.Group == "paragraph" {
+		e.ownerProgress.Set(owner.Owner, last)
 	}
-	return true
+	return true, nil
 }
 
 // interruptedAt: the paragraph owner has read up to slot first-1 and the block read last belongs
 // to other material, printed inside it.
-func (e *Evidence) interruptedAt(owner rec.Map, first int64) bool {
-	id := rec.Fetch(owner, "owner")
+func (e *Evidence) interruptedAt(owner *FlowCandidate, first int64) bool {
+	id := owner.Owner
 	progress, ok := e.ownerProgress.Get(id)
 	previous, read := e.lastKeys[e.readingPartition(owner)]
-	return ok && read && progress == first-1 && progress < int64(len(rec.FetchList(owner, "items"))) && !rec.Equal(previous.owner, id)
+	return ok && read && progress == first-1 && progress < int64(len(owner.Items)) && !equalValues(previous.owner, id)
 }
 
 // neverShipped: slots no page ever ships (a trial typesetting, as IEEEtran measures a
 // biography) are absent, not reordered: the paragraph reads on, reported incomplete.
-func (e *Evidence) neverShipped(owner rec.Map, from, to int64) bool {
+func (e *Evidence) neverShipped(owner *FlowCandidate, from, to int64) bool {
 	if from > to {
 		return false
 	}
 	if e.shipped == nil {
-		e.shipped = map[any][]rec.Map{}
-		for _, row := range e.records {
-			if row["kind"] == "flow_occurrence" {
-				id := rec.Fetch(row, "owner")
-				e.shipped[id] = append(e.shipped[id], row)
+		e.shipped = map[any][]FlowOccurrence{}
+		if e.input != nil {
+			for _, row := range e.input.FlowOccurrences {
+				e.shipped[row.Owner] = append(e.shipped[row.Owner], row)
 			}
 		}
 	}
-	for _, row := range e.shipped[rec.Fetch(owner, "owner")] {
-		if rec.FetchInt(row, "first") <= to && rec.FetchInt(row, "last") >= from {
+	for _, row := range e.shipped[owner.Owner] {
+		if row.First <= to && row.Last >= from {
 			return false
 		}
 	}
 	return true
 }
 
-func (e *Evidence) readingPartition(owner rec.Map) partition {
+func (e *Evidence) readingPartition(owner *FlowCandidate) partition {
 	if e.notes != nil {
-		if note := e.notes.NoteForEntity(rec.Fetch(owner, "entity")); truthy(note) {
+		if note, found := e.notes.NoteForOwner(owner); found {
 			return partition{"note", note}
 		}
 	}
@@ -525,26 +637,27 @@ func (e *Evidence) readingPartition(owner rec.Map) partition {
 	return scope
 }
 
-func (e *Evidence) trackOwner(owner rec.Map, first, last int64) {
-	id := rec.Fetch(owner, "owner")
+func (e *Evidence) trackOwner(owner *FlowCandidate, first, last int64) error {
+	id := owner.Owner
 	part := e.readingPartition(owner)
-	if previousID, ok := e.lastOwners[part]; ok && !rec.Equal(previousID, id) {
+	if previousID, ok := e.lastOwners[part]; ok && !equalValues(previousID, id) {
 		previousOwner, _ := e.owners.Get(previousID)
 		progress, _ := e.ownerProgress.Get(previousID)
-		size := int64(len(rec.FetchList(previousOwner, "items")))
-		if rec.Fetch(previousOwner, "group") == "paragraph" && progress != size && !e.neverShipped(previousOwner, progress+1, size) &&
+		size := int64(len(previousOwner.Items))
+		if previousOwner.Group == "paragraph" && progress != size && !e.neverShipped(previousOwner, progress+1, size) &&
 			!e.strayCopy(owner) && !e.strayCopy(previousOwner) {
-			e.diagnostics = append(e.diagnostics, rec.Map{"code": "interleaved_reading_paragraph", "owner": previousID})
+			e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "interleaved_reading_paragraph", Owner: previousID})
 		}
 	}
 	e.lastOwners[part] = id
 	previous, _ := e.ownerProgress.Get(id)
-	if previous == int64(len(rec.FetchList(owner, "items"))) {
+	if previous == int64(len(owner.Items)) {
 		previous = 0
 		e.ownerUses[id]++
 	}
-	if first != previous+1 && rec.Fetch(owner, "group") == "paragraph" && !e.neverShipped(owner, previous+1, first-1) {
-		rec.Fail("Missing, reversed, or overlapping paragraph slots")
+	if first != previous+1 && owner.Group == "paragraph" && !e.neverShipped(owner, previous+1, first-1) {
+		return failure("Missing, reversed, or overlapping paragraph slots")
 	}
 	e.ownerProgress.Set(id, last)
+	return nil
 }

@@ -1,20 +1,21 @@
 package cli
 
 import (
+	"github.com/sarielhp/relatex/internal/canonjson"
+	"github.com/sarielhp/relatex/internal/stagefail"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/ojson"
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // failure is the message of the Failure run raises, or "".
 func failure(run func()) (message string) {
 	defer func() {
 		if value := recover(); value != nil {
-			message = value.(rec.Failure).Message
+			message = value.(stagefail.Failure).Message
 		}
 	}()
 	run()
@@ -36,7 +37,7 @@ func TestTemplateCarriesTheBrowserDefaults(t *testing.T) {
 	if !ok || section.Get("endpoint") != nil || section.Get("sessions") != nil || section.Get("token_file") != nil {
 		t.Errorf("template browser section = %v", values.Get("browser"))
 	}
-	if !rec.Equal(ojson.Plain(values), ojson.Plain(configDefaults())) {
+	if !canonjson.Equal(ojson.Plain(values), ojson.Plain(configDefaults())) {
 		t.Errorf("the template differs from the defaults:\n%v\n%v", ojson.Plain(values), ojson.Plain(configDefaults()))
 	}
 }

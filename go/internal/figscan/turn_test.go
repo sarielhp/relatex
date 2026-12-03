@@ -93,3 +93,19 @@ func TestTurnARealPlot(t *testing.T) {
 		t.Errorf("turned back differs")
 	}
 }
+
+func TestTurnRefitsMarkers(t *testing.T) {
+	f := scanCase(t, "ghostscript-quadratic", 1)
+	f.Turn(1)
+	for _, n := range flatten(f.Nodes) {
+		for _, fit := range n.Fits {
+			if fit.Markers == 27 {
+				if fit.Trend != "falling" || fit.Panel == nil || *fit.Panel != ([4]float64{2.3, 2.4, 97.7, 74.9}) {
+					t.Errorf("turned fit %+v", fit)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("no fit for the 27 markers")
+}

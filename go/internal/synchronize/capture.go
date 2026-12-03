@@ -3,9 +3,15 @@ package synchronize
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,40 +22,102 @@ import (
 	"github.com/sarielhp/relatex/internal/artifacts"
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/fold"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/mathsource"
 	"github.com/sarielhp/relatex/internal/omap"
-	"github.com/sarielhp/relatex/internal/rec"
-	"github.com/sarielhp/relatex/internal/sourcemap"
 	"github.com/sarielhp/relatex/internal/sourcetext"
 )
 
 // Schema is GlyphSourceMap::SCHEMA.
 const Schema = "source-map-2.0"
 
-// generated is GlyphSourceMap::GENERATED: files TeX writes and reads back in, with the calls
-// that read them: their text is that call's (a generated bibliography is \bibliography's).
-var generated = map[string][]string{".bbl": {"bibliography", "printbibliography"}, ".toc": {"tableofcontents"},
-	".lof": {"listoffigures"}, ".lot": {"listoftables"}, ".ind": {"printindex"}}
+var generated = map[string][]string{
+	".bbl": {"bibliography", "printbibliography"},
+	".toc": {"tableofcontents"},
+	".lof": {"listoffigures"},
+	".lot": {"listoftables"},
+	".ind": {"printindex"},
+}
 
-// textSource is SourceMap::TEXT_SOURCE.
 var textSource = regexp.MustCompile(`(?i)\.(?:tex|bib|sty|cls|ltx|cfg|def|lua)\z`)
 
-// source is a paper file TeX typeset text from: its text, math spans and visible text.
+// SourceFileInput describes one inventoried source file.
+type SourceFileInput struct {
+	Path      string
+	SHA256    string
+	Directory bool
+}
+
+// TypedOptions holds typed inputs to CaptureTyped.
+type TypedOptions struct {
+	GlyphMap, PDF, Synctex, Stream, SourceDirectory string
+	SourceFiles                                     []SourceFileInput
+	Prefixes                                        map[string]string
+}
+
+// Letter is one glyph of a math word with its own box and source origin.
+type Letter struct {
+	Text    string
+	Boxes   [][4]float64
+	Origins []Origin
+}
+
+// WordRecord is one typeset word with its boxes and source origins.
+type WordRecord struct {
+	ID               string
+	Page             int64
+	Text             string
+	NormalizedText   string
+	Boxes            [][4]float64
+	Baseline         [2]float64
+	Lines            [2]int64
+	SourcePrecision  string
+	Origins          []Origin
+	TransformUnknown bool
+	Letters          []Letter
+	Continues        string
+}
+
+// LogicalWord groups hyphenated word fragments with one combined source origin.
+type LogicalWord struct {
+	WordIDs []string
+	Origin  Origin
+}
+
+// CatalogEntry describes one source file included in the map catalog.
+type CatalogEntry struct {
+	ID       string
+	File     string
+	SHA256   string
+	Bytes    int64
+	Role     string
+	Encoding string
+	Text     string
+	HasText  bool
+}
+
+// Result is the typed output of CaptureTyped.
+type Result struct {
+	SchemaVersion   string
+	PDFSHA256       string
+	SynctexSHA256   string
+	GlyphMapSHA256  string
+	Coordinates     CoordinateSpec
+	Pages           []PageSize
+	SourceFiles     map[string]string
+	Words           []*WordRecord
+	LogicalWords    []LogicalWord
+	Sources         map[string]CatalogEntry
+	PrecisionPolicy string
+}
+
 type source struct {
 	text    string
 	spans   []*mathsource.Span
 	visible *sourcetext.Visible
 }
 
-// Options are GlyphSourceMap.new's arguments.
-type Options struct {
-	GlyphMap, PDF, Synctex, Stream, SourceDirectory string
-	SourceFiles                                     []any
-	Prefixes                                        map[string]string
-}
-
-// context is a word's source file and the lines TeX recorded around it.
 type context struct {
 	file          string
 	before, after int64
@@ -68,81 +136,114 @@ type capture struct {
 	generated  map[int64][]string
 	contexts   map[string]*context
 	math       *mathPlacement
-	generatedO map[int64]rec.Map
+	generatedO map[int64]*Origin
 }
 
-// Capture is GlyphSourceMap.new(...).capture.
-func Capture(options Options) rec.Map {
-	c := &capture{glyphs: readGlyphMap(options.GlyphMap), pdf: options.PDF, synctex: options.Synctex, stream: options.Stream,
-		files: map[string]string{}, generatedO: map[int64]rec.Map{}}
+// CaptureTyped builds the typed source map from TeX's glyph map and SyncTeX data.
+func CaptureTyped(options TypedOptions) (*Result, error) {
+	glyphs, err := readGlyphMap(options.GlyphMap)
+	if err != nil {
+		return nil, err
+	}
 	root, err := fspath.Real(options.SourceDirectory)
 	if err != nil {
-		rec.Fail("%v", err)
+		return nil, err
 	}
-	c.root = root
-	for _, value := range options.SourceFiles {
-		row := rec.AsMap(value)
-		if truthy(rec.Fetch(row, "directory")) {
+	files := map[string]string{}
+	for _, entry := range options.SourceFiles {
+		if entry.Directory {
 			continue
 		}
-		c.files[rec.FetchString(row, "path")] = rec.FetchString(row, "sha256")
+		files[entry.Path] = entry.SHA256
 	}
-	c.resolver = artifacts.New(c.root, c.files, options.Prefixes)
+	c := &capture{
+		glyphs: glyphs, pdf: options.PDF, synctex: options.Synctex, stream: options.Stream,
+		root: root, files: files, generatedO: map[int64]*Origin{},
+		resolver: artifacts.New(root, files, options.Prefixes),
+	}
 	return c.run()
 }
 
-func truthy(value any) bool { return value != nil && value != false }
-
-func (c *capture) run() rec.Map {
-	raw := synctexInputs(c.synctex)
+func (c *capture) run() (*Result, error) {
+	raw, err := synctexInputs(c.synctex)
+	if err != nil {
+		return nil, err
+	}
 	c.inputs = omap.New[int64, string]()
 	raw.Each(func(tag int64, path string) { c.inputs.Set(tag, c.sourceName(path)) })
-	c.texts = c.readableSources()
+	c.texts, err = c.readableSources()
+	if err != nil {
+		return nil, err
+	}
 	c.generated = map[int64][]string{}
 	raw.Each(func(tag int64, path string) {
 		if name, _ := c.inputs.Get(tag); name == "" {
-			if calls, ok := generated[rec.Extname(path)]; ok {
+			if calls, ok := generated[extname(path)]; ok {
 				c.generated[tag] = calls
 			}
 		}
 	})
 	c.contexts = c.wordContexts()
-	c.math = newMathPlacement(c.texts, c.shippedSources(), c.files)
+	shipped, err := c.shippedSources()
+	if err != nil {
+		return nil, err
+	}
+	c.math, err = newMathPlacement(c.texts, shipped, c.files)
+	if err != nil {
+		return nil, err
+	}
 	c.math.prepare(c.formulaSights())
 	c.math.alignWords(c.glyphs.words)
+	return c.assembleResult()
+}
+
+func (c *capture) assembleResult() (*Result, error) {
 	visible := omap.New[string, *sourcetext.Visible]()
 	c.texts.Each(func(name string, entry *source) { visible.Set(name, entry.visible) })
 	aligner := newAlignment(visible)
-	placements := aligner.align(c.items())
-	words := make([]any, len(c.glyphs.words))
-	byID := map[string]rec.Map{}
+	placements, err := aligner.align(c.items())
+	if err != nil {
+		return nil, err
+	}
+	words := make([]*WordRecord, len(c.glyphs.words))
+	byID := map[string]*WordRecord{}
 	for index, w := range c.glyphs.words {
-		row := c.mapWord(w, placements[w.id])
+		row, mapErr := c.mapWord(w, placements[w.id])
+		if mapErr != nil {
+			return nil, mapErr
+		}
 		words[index], byID[w.id] = row, row
 	}
 	for _, chain := range aligner.chains {
 		for at := 0; at+1 < len(chain); at++ {
-			byID[chain[at]]["continues"] = chain[at+1]
+			byID[chain[at]].Continues = chain[at+1]
 		}
 	}
-	result := rec.Map{"schema_version": Schema, "pdf_sha256": command.FileDigest(c.pdf),
-		"synctex_sha256": command.FileDigest(c.synctex), "glyph_map_sha256": c.glyphs.sha256,
-		"coordinates": Coordinates, "pages": c.glyphs.pageSizes(), "source_files": c.sourceFiles(),
-		"words": words, "logical_words": c.logicalWords(byID, aligner.chains, placements), "sources": c.catalog(),
-		"precision_policy": "TeX glyph positions and recorded lines; columns by aligning typeset and source text"}
-	result["index"] = sourcemap.Index(result)
-	return result
-}
-
-func (c *capture) sourceFiles() rec.Map {
-	result := rec.Map{}
-	for name, sha := range c.files {
-		result[name] = sha
+	logical, err := c.logicalWords(aligner.chains, placements)
+	if err != nil {
+		return nil, err
 	}
-	return result
+	catalog, err := c.catalog()
+	if err != nil {
+		return nil, err
+	}
+	sourceFiles := make(map[string]string, len(c.files))
+	maps.Copy(sourceFiles, c.files)
+	return &Result{
+		SchemaVersion:   Schema,
+		PDFSHA256:       command.FileDigest(c.pdf),
+		SynctexSHA256:   command.FileDigest(c.synctex),
+		GlyphMapSHA256:  c.glyphs.sha256,
+		Coordinates:     DefaultCoordinates,
+		Pages:           c.glyphs.pageSizes(),
+		SourceFiles:     sourceFiles,
+		Words:           words,
+		LogicalWords:    logical,
+		Sources:         catalog,
+		PrecisionPolicy: "TeX glyph positions and recorded lines; columns by aligning typeset and source text",
+	}, nil
 }
 
-// sourceName is the snapshot name of a file TeX read, "" when it is not one of the paper's.
 func (c *capture) sourceName(path string) string {
 	absolute := c.resolver.Translate(path, c.root)
 	name, inside := fspath.Cut(c.root, absolute)
@@ -159,9 +260,7 @@ func (c *capture) sourceName(path string) string {
 	return ""
 }
 
-// readableSources are the paper files TeX typeset text from, with their visible text, when
-// their text is UTF-8.
-func (c *capture) readableSources() *omap.Map[string, *source] {
+func (c *capture) readableSources() (*omap.Map[string, *source], error) {
 	texts := omap.New[string, *source]()
 	for _, name := range c.inputNames() {
 		if texts.Has(name) {
@@ -169,7 +268,7 @@ func (c *capture) readableSources() *omap.Map[string, *source] {
 		}
 		data, err := os.ReadFile(c.resolver.Resolve(name))
 		if err != nil {
-			rec.Fail("%v", err)
+			return nil, err
 		}
 		if !utf8.Valid(data) {
 			continue
@@ -182,10 +281,9 @@ func (c *capture) readableSources() *omap.Map[string, *source] {
 		}
 		texts.Set(name, &source{text: text, spans: spans, visible: sourcetext.New(text, masks)})
 	}
-	return texts
+	return texts, nil
 }
 
-// inputNames are the paper files among the inputs, in order, once each.
 func (c *capture) inputNames() []string {
 	names := []string{}
 	c.inputs.Each(func(_ int64, name string) {
@@ -196,63 +294,88 @@ func (c *capture) inputNames() []string {
 	return names
 }
 
-// shippedSources are the recorded locations of the shipped formulas, in reading order.
-func (c *capture) shippedSources() []formulaSource {
+func (c *capture) shippedSources() ([]formulaSource, error) {
 	shipped := []int64{}
 	for _, w := range c.glyphs.words {
 		if formula := w.formula(); formula > 0 && !slices.Contains(shipped, formula) {
 			shipped = append(shipped, formula)
 		}
 	}
-	recorded := c.formulaSources()
+	recorded, err := c.formulaSources()
+	if err != nil {
+		return nil, err
+	}
 	result := []formulaSource{}
 	for _, formula := range shipped {
 		if location, ok := recorded[formula]; ok {
 			result = append(result, formulaSource{formula, location})
 		}
 	}
-	return result
+	return result, nil
 }
 
-func (c *capture) formulaSources() map[int64]rec.Map {
-	sources := map[int64]rec.Map{}
+type rawMathRecord struct {
+	Kind    string          `json:"kind"`
+	Formula *int64          `json:"formula"`
+	Source  json.RawMessage `json:"source"`
+}
+
+type rawFormulaSource struct {
+	File    string `json:"file"`
+	Line    *int64 `json:"line"`
+	EndLine *int64 `json:"end_line"`
+}
+
+func (c *capture) formulaSources() (map[int64]FormulaLocation, error) {
+	sources := map[int64]FormulaLocation{}
 	if c.stream == "" {
-		return sources
+		return sources, nil
 	}
 	data, err := os.ReadFile(c.stream)
 	if err != nil {
-		return sources
+		return nil, err
 	}
 	reader := bufio.NewReader(bytes.NewReader(data))
 	for {
 		line, readErr := reader.ReadBytes('\n')
 		if bytes.Contains(line, []byte(`"kind":"math"`)) && bytes.Contains(line, []byte(`"source"`)) {
-			c.formulaSource(line, sources)
+			if parseErr := parseFormulaSource(line, sources); parseErr != nil {
+				return nil, parseErr
+			}
 		}
 		if errors.Is(readErr, io.EOF) {
-			return sources
+			return sources, nil
 		}
 	}
 }
 
-func (c *capture) formulaSource(line []byte, sources map[int64]rec.Map) {
-	value, err := canonjson.Decode(bytes.NewReader(line))
-	if err != nil {
-		rec.Fail("%v", err)
+func parseFormulaSource(line []byte, sources map[int64]FormulaLocation) error {
+	var record rawMathRecord
+	if err := json.Unmarshal(line, &record); err != nil {
+		return err
 	}
-	record := rec.AsMap(value)
-	location, ok := record["source"].(rec.Map)
-	if record["kind"] == "math" && truthy(record["source"]) {
-		if !ok {
-			rec.Fail("expected an object, got %T", record["source"])
-		}
-		sources[rec.FetchInt(record, "formula")] = location
+	trimmed := bytes.TrimSpace(record.Source)
+	if record.Kind != "math" || len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("false")) {
+		return nil
 	}
+	var rawLoc rawFormulaSource
+	if err := json.Unmarshal(trimmed, &rawLoc); err != nil {
+		return fmt.Errorf("expected an object for math source: %w", err)
+	}
+	if record.Formula == nil {
+		return errors.New("key not found: \"formula\"")
+	}
+	loc := FormulaLocation{File: rawLoc.File}
+	if rawLoc.Line != nil {
+		loc.Line, loc.HasLine = *rawLoc.Line, true
+	}
+	if rawLoc.EndLine != nil {
+		loc.EndLine, loc.HasEndLine = *rawLoc.EndLine, true
+	}
+	sources[*record.Formula] = loc
+	return nil
 }
 
-// wordContexts are each word's source file and lines: its own when TeX's tag names a paper
-// file, else those of the nearest words around it that have one (glue made inside a package,
-// as by listings or amsthm, carries the package's tag).
 func (c *capture) wordContexts() map[string]*context {
 	words := c.glyphs.words
 	own := make([]*context, len(words))
@@ -285,9 +408,6 @@ func (c *capture) wordContexts() map[string]*context {
 	return result
 }
 
-// ownContext is a word's own file and lines. When the glue after it was made in another
-// paper file than the glue before it (a heading that \begin{theorem} typesets after an
-// \input file ended), the word belongs to the file after it, at that line.
 func (c *capture) ownContext(w *word) *context {
 	beforeFile, _ := c.inputs.Get(w.tag())
 	afterFile, _ := c.inputs.Get(w.afterTag())
@@ -300,8 +420,6 @@ func (c *capture) ownContext(w *word) *context {
 	return &context{beforeFile, w.before(), w.after()}
 }
 
-// inherit: between words of two different files, the word goes with the following one:
-// package text such as a theorem or proof heading leads into what comes after it.
 func inherit(before, after *context) *context {
 	if before == nil {
 		return after
@@ -332,63 +450,73 @@ func (c *capture) items() []*item {
 			}
 		}
 		last := w.glyphs[len(w.glyphs)-1].text
-		result = append(result, &item{key: w.id, file: where.file, before: where.before, after: where.after, chars: chars,
-			lineEnd: w.lineEnd(), hyphen: slices.Contains(hyphens, last)})
+		result = append(result, &item{
+			key: w.id, file: where.file, before: where.before, after: where.after, chars: chars,
+			lineEnd: w.lineEnd(), hyphen: slices.Contains(fold.LineBreakHyphens(), last),
+		})
 	}
 	return result
 }
 
-func (c *capture) mapWord(w *word, found *placement) rec.Map {
+func (c *capture) mapWord(w *word, found *placement) (*WordRecord, error) {
 	where := c.contexts[w.id]
 	if where == nil {
 		where = &context{}
 	}
-	origin := c.originFor(w, found, where)
+	origin, err := c.originFor(w, found, where)
+	if err != nil {
+		return nil, err
+	}
 	precision := "none"
-	origins := []any{}
+	origins := []Origin{}
 	if origin != nil {
-		precision = rec.FetchString(origin, "precision")
-		origins = append(origins, origin)
+		precision = origin.Precision
+		origins = append(origins, *origin)
+	}
+	letters, err := c.letters(w)
+	if err != nil {
+		return nil, err
 	}
 	text := w.text()
-	row := rec.Map{"id": w.id, "page": w.page, "text": text, "normalized_text": norm.NFKC.String(text),
-		"boxes": []any{w.box()}, "baseline": w.baseline(), "lines": []any{w.before(), w.after()},
-		"source_precision": precision, "origins": origins}
-	if w.unknown() {
-		row["transform_unknown"] = true
-	}
-	if letters := c.letters(w); letters != nil {
-		row["letters"] = letters
-	}
-	return row
+	return &WordRecord{
+		ID:               w.id,
+		Page:             w.page,
+		Text:             text,
+		NormalizedText:   norm.NFKC.String(text),
+		Boxes:            [][4]float64{w.box()},
+		Baseline:         w.baseline(),
+		Lines:            [2]int64{w.before(), w.after()},
+		SourcePrecision:  precision,
+		Origins:          origins,
+		TransformUnknown: w.unknown(),
+		Letters:          letters,
+	}, nil
 }
 
-// letters are the glyphs of a math word, each with its own box and the source range of the
-// tokens that typeset it, when the word's origin is its tokens and they spell it glyph by glyph.
-func (c *capture) letters(w *word) []any {
-	origins := c.math.letterOrigins(w.id)
-	if origins == nil {
-		return nil
+func (c *capture) letters(w *word) ([]Letter, error) {
+	origins, err := c.math.letterOrigins(w.id)
+	if err != nil || origins == nil {
+		return nil, err
 	}
-	letters := make([]any, len(origins))
+	letters := make([]Letter, len(origins))
 	for index, origin := range origins {
 		g := w.glyphs[index]
-		box := g.box()
-		letters[index] = rec.Map{"text": g.text, "boxes": []any{[]any{box[0], box[1], box[2], box[3]}}, "origins": []any{origin}}
+		letters[index] = Letter{
+			Text:    g.text,
+			Boxes:   [][4]float64{g.box()},
+			Origins: []Origin{origin},
+		}
 	}
-	return letters
+	return letters, nil
 }
 
-// originFor is, in order: the word's own formula; a generated file's call; an exact
-// placement; the formula that text cut from it belongs to; any other placement; the word's
-// lines.
-func (c *capture) originFor(w *word, found *placement, where *context) rec.Map {
+func (c *capture) originFor(w *word, found *placement, where *context) (*Origin, error) {
 	if formula := w.formula(); formula > 0 {
-		if tokens := c.math.wordOrigin(w.id); tokens != nil {
-			return tokens
+		if tokens, err := c.math.wordOrigin(w.id); err != nil || tokens != nil {
+			return tokens, err
 		}
-		if math := c.math.origin(formula, where.file, where.before, where.after); math != nil {
-			return math
+		if mathOrig, err := c.math.origin(formula, where.file, where.before, where.after); err != nil || mathOrig != nil {
+			return mathOrig, err
 		}
 	}
 	if _, isGenerated := c.generated[w.tag()]; isGenerated {
@@ -398,8 +526,8 @@ func (c *capture) originFor(w *word, found *placement, where *context) rec.Map {
 		return c.originOf(found)
 	}
 	if w.attached > 0 {
-		if attached := c.math.origin(w.attached, where.file, where.before, where.after); attached != nil {
-			return attached
+		if attached, err := c.math.origin(w.attached, where.file, where.before, where.after); err != nil || attached != nil {
+			return attached, err
 		}
 	}
 	if found != nil {
@@ -408,78 +536,81 @@ func (c *capture) originFor(w *word, found *placement, where *context) rec.Map {
 	if _, known := c.files[where.file]; where.file != "" && known {
 		return lineOrigin(c.files, where.file, where.before, where.after)
 	}
-	return nil
+	return nil, nil
 }
 
-// generatedOrigin is the call that read a generated file in, found in the paper's readable
-// sources.
-func (c *capture) generatedOrigin(tag int64) rec.Map {
+func (c *capture) generatedOrigin(tag int64) (*Origin, error) {
 	if origin, ok := c.generatedO[tag]; ok {
-		return origin
+		return origin, nil
 	}
 	names := c.generated[tag]
-	var origin rec.Map
+	var origin *Origin
 	for _, name := range c.texts.Keys() {
 		entry, _ := c.texts.Get(name)
 		index := slices.IndexFunc(entry.visible.Calls, func(call sourcetext.Call) bool { return slices.Contains(names, call.Name) })
 		if index >= 0 {
 			call := entry.visible.Calls[index]
-			origin = c.spanOrigin(name, call.Start, call.Stop, "macro")
+			var err error
+			origin, err = c.spanOrigin(name, call.Start, call.Stop, "macro")
+			if err != nil {
+				return nil, err
+			}
 			break
 		}
 	}
 	c.generatedO[tag] = origin
-	return origin
+	return origin, nil
 }
 
-func (c *capture) originOf(found *placement) rec.Map {
+func (c *capture) originOf(found *placement) (*Origin, error) {
 	if found.precision == "line" {
 		return lineOrigin(c.files, found.file, found.lines[0], found.lines[1])
 	}
 	return c.spanOrigin(found.file, found.start, found.stop, found.precision)
 }
 
-func lineOrigin(files map[string]string, file string, before, after int64) rec.Map {
+func lineOrigin(files map[string]string, file string, before, after int64) (*Origin, error) {
 	sha, ok := files[file]
 	if !ok {
-		panic(rec.Failure{Message: "key not found: " + rec.InspectString(file), Lookup: true})
+		return nil, fmt.Errorf("key not found: %q", file)
 	}
 	line := max(before, 1)
-	origin := rec.Map{"file": file, "line": line, "precision": "line", "source_sha256": sha}
+	origin := &Origin{File: file, Line: line, Precision: "line", SourceSHA256: sha}
 	if after > line {
-		origin["end_line"] = after
+		origin.EndLine, origin.HasEndLine = after, true
 	}
-	return origin
+	return origin, nil
 }
 
-func (c *capture) spanOrigin(file string, start, stop int, precision string) rec.Map {
+func (c *capture) spanOrigin(file string, start, stop int, precision string) (*Origin, error) {
 	entry, _ := c.texts.Get(file)
 	return spanOrigin(entry, c.files, file, entry.visible.LineOf(start), entry.visible.LineOf(stop-1), start, stop, precision)
 }
 
-// spanOrigin is a span's origin: its lines, line-relative characters and their byte offsets.
-func spanOrigin(entry *source, files map[string]string, file string, line, endLine, start, stop int, precision string) rec.Map {
+func spanOrigin(entry *source, files map[string]string, file string, line, endLine, start, stop int, precision string) (*Origin, error) {
 	visible := entry.visible
 	first, ok := visible.LineStart(line)
 	last, endOK := visible.LineStart(endLine)
 	if !ok || !endOK {
-		rec.Fail("index %d outside of array bounds", max(line, endLine)-1)
-	}
-	characters := []any{int64(start - first), int64(stop - last)}
-	origin := rec.Map{"file": file, "line": int64(line), "precision": precision, "source_sha256": files[file],
-		"characters": characters}
-	if endLine != line {
-		origin["end_line"] = int64(endLine)
+		return nil, fmt.Errorf("index %d outside of array bounds", max(line, endLine)-1)
 	}
 	firstBytes, lastBytes, _ := visible.ByteOffsets(line, endLine, start-first, stop-last)
-	origin["byte_offsets"] = []any{int64(firstBytes), int64(lastBytes)}
-	return origin
+	return &Origin{
+		File:         file,
+		Line:         int64(line),
+		EndLine:      int64(endLine),
+		HasEndLine:   endLine != line,
+		Precision:    precision,
+		SourceSHA256: files[file],
+		Characters:   [2]int64{int64(start - first), int64(stop - last)},
+		HasChars:     true,
+		ByteOffsets:  [2]int64{int64(firstBytes), int64(lastBytes)},
+		HasBytes:     true,
+	}, nil
 }
 
-// logicalWords: a word hyphenated across line or page breaks, selectable as one word: its
-// fragments and one exact origin spanning the whole source word.
-func (c *capture) logicalWords(byID map[string]rec.Map, chains [][]string, placements map[string]*placement) []any {
-	result := []any{}
+func (c *capture) logicalWords(chains [][]string, placements map[string]*placement) ([]LogicalWord, error) {
+	result := []LogicalWord{}
 	for _, keys := range chains {
 		spans := make([]*placement, len(keys))
 		valid := true
@@ -490,19 +621,16 @@ func (c *capture) logicalWords(byID map[string]rec.Map, chains [][]string, place
 		if !valid {
 			continue
 		}
-		chain := make([]rec.Map, len(keys))
-		for index, key := range keys {
-			chain[index] = byID[key]
+		origin, err := c.spanOrigin(spans[0].file, spans[0].start, spans[len(spans)-1].stop, "exact")
+		if err != nil {
+			return nil, err
 		}
-		origin := c.spanOrigin(spans[0].file, spans[0].start, spans[len(spans)-1].stop, "exact")
-		result = append(result, sourcemap.Record(chain, []any{origin}))
+		result = append(result, LogicalWord{WordIDs: append([]string(nil), keys...), Origin: *origin})
 	}
-	return result
+	return result, nil
 }
 
-// catalog is SourceMap.catalog: the source files the map refers to, with their text when it
-// is valid UTF-8.
-func (c *capture) catalog() rec.Map {
+func (c *capture) catalog() (map[string]CatalogEntry, error) {
 	names := c.texts.Keys()
 	for name := range c.files {
 		if textSource.MatchString(name) {
@@ -511,26 +639,46 @@ func (c *capture) catalog() rec.Map {
 	}
 	slices.Sort(names)
 	names = slices.Compact(names)
-	result := rec.Map{}
+	result := map[string]CatalogEntry{}
 	for _, name := range names {
-		data, err := os.ReadFile(c.resolver.Resolve(name))
+		path := c.resolver.Resolve(name)
+		data, err := os.ReadFile(path)
 		if err != nil {
-			rec.Fail("%v", err)
+			return nil, err
 		}
 		if len(data) > 16*1024*1024 {
-			rec.Fail("Source catalog text exceeds size limit")
+			return nil, failError("Source catalog text exceeds size limit")
 		}
-		record := c.resolver.Source(name)
-		record["role"], record["encoding"] = "original", "unavailable"
-		if utf8.Valid(data) {
-			record["encoding"], record["text"] = "UTF-8", string(data)
+		entry, err := catalogEntry(name, path, data)
+		if err != nil {
+			return nil, err
 		}
-		result[name] = record
+		result[name] = entry
 	}
-	return result
+	return result, nil
 }
 
-// formulaSights are the formulas the words belong to, in word order, with their lines.
+func catalogEntry(name, path string, data []byte) (CatalogEntry, error) {
+	hash := command.FileDigest(path)
+	info, err := os.Stat(path)
+	if err != nil {
+		return CatalogEntry{}, err
+	}
+	identity, err := canonjson.Marshal([]any{name, hash})
+	if err != nil {
+		return CatalogEntry{}, err
+	}
+	sum := sha256.Sum256(identity)
+	entry := CatalogEntry{
+		ID: "source:" + hex.EncodeToString(sum[:]), File: name,
+		SHA256: hash, Bytes: info.Size(), Role: "original", Encoding: "unavailable",
+	}
+	if utf8.Valid(data) {
+		entry.Encoding, entry.Text, entry.HasText = "UTF-8", string(data), true
+	}
+	return entry, nil
+}
+
 func (c *capture) formulaSights() []formulaSight {
 	sights := []formulaSight{}
 	for _, w := range c.glyphs.words {
@@ -545,4 +693,13 @@ func (c *capture) formulaSights() []formulaSight {
 		}
 	}
 	return sights
+}
+
+func extname(path string) string {
+	trimmed := strings.TrimLeft(filepath.Base(path), ".")
+	ext := filepath.Ext(trimmed)
+	if ext == "." {
+		return ""
+	}
+	return ext
 }

@@ -4,12 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
 
 // inherited is MathPresentation::INHERITED.
@@ -54,7 +53,7 @@ func NewPresentation(xml string) *Presentation {
 func (p *Presentation) Path(node *Node) string {
 	path, ok := p.paths[node]
 	if !ok {
-		panic(rec.Failure{Message: "key not found: node", Lookup: true})
+		lookupFail("key not found: node")
 	}
 	return path
 }
@@ -63,7 +62,7 @@ func (p *Presentation) Path(node *Node) string {
 func (p *Presentation) Style(node *Node) Style {
 	style, ok := p.styles[node]
 	if !ok {
-		panic(rec.Failure{Message: "key not found: node", Lookup: true})
+		lookupFail("key not found: node")
 	}
 	return style
 }
@@ -72,12 +71,10 @@ func (p *Presentation) index(node *Node, location string, outer Style) {
 	// attributes.to_h.transform_values(&:to_s): the raw values.
 	script, hasScript := node.RawAttribute("scriptlevel")
 	if hasScript && !scriptLevel.MatchString(script) {
-		rec.Fail("%s @scriptlevel: expected an integer", location)
+		fail("%s @scriptlevel: expected an integer", location)
 	}
 	effective := Style{}
-	for name, value := range outer {
-		effective[name] = value
-	}
+	maps.Copy(effective, outer)
 	for _, name := range inherited {
 		if value, ok := node.RawAttribute(name); ok {
 			effective[name] = value
@@ -126,12 +123,10 @@ func (p *Presentation) childStyle(parent *Node, style Style, index int) Style {
 		return style
 	}
 	merged := Style{}
-	for name, value := range style {
-		merged[name] = value
-	}
+	maps.Copy(merged, style)
 	level, has := style["scriptlevel"]
 	if !has {
-		panic(rec.Failure{Message: `key not found: "scriptlevel"`, Lookup: true})
+		lookupFail(`key not found: "scriptlevel"`)
 	}
 	merged["displaystyle"] = "false"
 	merged["scriptlevel"] = strconv.Itoa(rubyInteger(level) + increment)
@@ -246,14 +241,12 @@ func fenceBoxChild(node *Node) bool {
 	if !known {
 		return false
 	}
-	for _, name := range append(slices.Clone(inherited), "mathbackground") {
-		if node.Has(name) {
-			return false
-		}
+	if slices.ContainsFunc(append(slices.Clone(inherited), "mathbackground"), node.Has) {
+		return false
 	}
 	if node.Name != "mo" {
 		for _, text := range node.Texts() {
-			if rec.Strip(text) != "" {
+			if stripText(text) != "" {
 				return false
 			}
 		}

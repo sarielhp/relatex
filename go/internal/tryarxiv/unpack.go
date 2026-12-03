@@ -105,7 +105,7 @@ func writeEntry(reader io.Reader, target string) error {
 		return err
 	}
 	if _, err := io.Copy(file, io.LimitReader(reader, maxUnpacked)); err != nil {
-		file.Close()
+		_ = file.Close()
 		return err
 	}
 	return file.Close()

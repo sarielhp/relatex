@@ -66,6 +66,21 @@ func ScanPicture(picture image.Image) (*Figure, error) {
 	if picture.Bounds().Dx() < ocrMinWidth {
 		picture, factor = doubled(picture), 2
 	}
+	words, err := readWords(tool, picture)
+	if err != nil {
+		return nil, err
+	}
+	if len(words) == 0 {
+		return nil, nil
+	}
+	bounds := picture.Bounds()
+	figure := ocrFigure(words, bounds.Dx(), bounds.Dy())
+	figure.Size = [2]float64{float64(bounds.Dx() / factor), float64(bounds.Dy() / factor)}
+	return figure, nil
+}
+
+// readWords reads the words of a picture in three passes: as it is, and turned a quarter each way.
+func readWords(tool string, picture image.Image) ([]ocrWord, error) {
 	tsv, err := runTesseract(tool, picture)
 	if err != nil {
 		return nil, err
@@ -85,19 +100,13 @@ func ScanPicture(picture image.Image) (*Figure, error) {
 	if err != nil {
 		return nil, err
 	}
-	words = mergeVertical(words, parseTSV(turnedTSV), fromCounterclockwise(bounds.Dx()), 2*turnedPass)
-	if len(words) == 0 {
-		return nil, nil
-	}
-	figure := ocrFigure(words, bounds.Dx(), bounds.Dy())
-	figure.Size = [2]float64{float64(bounds.Dx() / factor), float64(bounds.Dy() / factor)}
-	return figure, nil
+	return mergeVertical(words, parseTSV(turnedTSV), fromCounterclockwise(bounds.Dx()), 2*turnedPass), nil
 }
 
 // runTesseract runs tesseract's sparse-text mode on picture and returns its TSV.
 func runTesseract(tool string, picture image.Image) ([]byte, error) {
 	dir := command.Scratch("figscan-ocr-")
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	var encoded bytes.Buffer
 	if err := png.Encode(&encoded, picture); err != nil {
 		return nil, err
@@ -113,7 +122,7 @@ func runTesseract(tool string, picture image.Image) ([]byte, error) {
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("tesseract: %v: %s", err, firstLine(stderr.String()))
+		return nil, fmt.Errorf("tesseract: %w: %s", err, firstLine(stderr.String()))
 	}
 	if out.Len() == 0 {
 		return nil, errors.New("tesseract: no output")
@@ -234,7 +243,7 @@ func doubled(picture image.Image) image.Image {
 // parseTSV reads the words (level 5) of tesseract's TSV that it is confident of and that have text.
 func parseTSV(tsv []byte) []ocrWord {
 	words := []ocrWord{}
-	for _, row := range strings.Split(string(tsv), "\n") {
+	for row := range strings.SplitSeq(string(tsv), "\n") {
 		fields := strings.Split(strings.TrimRight(row, "\r"), "\t")
 		if len(fields) < 12 || fields[0] != "5" {
 			continue
@@ -288,6 +297,23 @@ type ocrLine struct {
 	box  [4]int
 	// vertical: the line was read in the picture turned a quarter (text set bottom to top or top to bottom).
 	vertical bool
+	// words are in tesseract's reading order.
+	words []ocrWord
+}
+
+func (w ocrWord) corners() [4]int {
+	return [4]int{w.box[0], w.box[1], w.box[0] + w.box[2], w.box[1] + w.box[3]}
+}
+
+func (l *ocrLine) add(word ocrWord) {
+	b := word.corners()
+	if len(l.words) == 0 {
+		l.text, l.box, l.vertical = word.text, b, word.vertical
+	} else {
+		l.text += " " + word.text
+		l.box = [4]int{min(l.box[0], b[0]), min(l.box[1], b[1]), max(l.box[2], b[2]), max(l.box[3], b[3])}
+	}
+	l.words = append(l.words, word)
 }
 
 // ocrLines joins the words of each line, lines in the order tesseract read them.
@@ -295,16 +321,13 @@ func ocrLines(words []ocrWord) []ocrLine {
 	lines := []ocrLine{}
 	index := map[[3]int]int{}
 	for _, word := range words {
-		right, bottom := word.box[0]+word.box[2], word.box[1]+word.box[3]
 		at, seen := index[word.line]
 		if !seen {
-			index[word.line] = len(lines)
-			lines = append(lines, ocrLine{text: word.text, box: [4]int{word.box[0], word.box[1], right, bottom}, vertical: word.vertical})
-			continue
+			at = len(lines)
+			index[word.line] = at
+			lines = append(lines, ocrLine{})
 		}
-		line := &lines[at]
-		line.text += " " + word.text
-		line.box = [4]int{min(line.box[0], word.box[0]), min(line.box[1], word.box[1]), max(line.box[2], right), max(line.box[3], bottom)}
+		lines[at].add(word)
 	}
 	return slices.Clip(lines)
 }

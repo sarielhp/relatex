@@ -5,11 +5,38 @@
 package stylemodel
 
 import (
+	"fmt"
 	"slices"
 	"unicode/utf8"
-
-	"github.com/sarielhp/relatex/internal/rec"
 )
+
+// Style is a validated observed text font style (NFSS or unobserved TeX font).
+type Style struct {
+	Source   string
+	FontID   int64
+	FontName string
+	SizeSP   int64
+	Encoding string
+	Family   string
+	Series   string
+	Shape    string
+	Generic  string
+}
+
+// StyledText is one styled text span's size and text, for computing the document body base size.
+type StyledText struct {
+	SizeSP int64
+	Text   string
+}
+
+// CSSProperties are the CSS font properties of a validated Style.
+type CSSProperties struct {
+	FontWeight      string
+	FontStyle       string
+	FontVariantCaps string
+	FontSize        float64
+	FontFamily      string
+}
 
 // Fields is TextStyle::FIELDS.
 var Fields = []string{"source", "font_id", "font_name", "size_sp", "encoding", "family", "series", "shape", "generic"}
@@ -46,30 +73,30 @@ var Shapes = map[string][2]string{"n": {"normal", "normal"}, "it": {"italic", "n
 	"fsc": {"normal", "small-caps"}, "fic": {"italic", "small-caps"}, "ui": {"normal", "normal"}, "u": {"normal", "normal"},
 	"ol": {"normal", "normal"}, "In": {"normal", "normal"}, "Isl": {slant, "normal"}}
 
-// Validate is TextStyle.validate!.
-func Validate(value any) rec.Map {
-	style, ok := value.(rec.Map)
-	valid := ok && rec.SameKeys(style, Fields) && slices.Contains([]any{"nfss-font-id", "unobserved-tex-font-id"}, style["source"])
-	for _, key := range []string{"font_id", "size_sp"} {
-		number, isInt := style[key].(int64)
-		valid = valid && isInt && number >= 1 && number <= 1_073_741_823
-	}
-	for _, key := range []string{"font_name", "encoding", "family", "series", "shape"} {
-		text, isString := style[key].(string)
+type styleError string
+
+func (e styleError) Error() string { return string(e) }
+
+// ValidateStyle checks that s satisfies all observed text font invariants.
+func ValidateStyle(s Style) error {
+	valid := slices.Contains([]string{"nfss-font-id", "unobserved-tex-font-id"}, s.Source) &&
+		s.FontID >= 1 && s.FontID <= 1_073_741_823 &&
+		s.SizeSP >= 1 && s.SizeSP <= 1_073_741_823
+	for _, text := range []string{s.FontName, s.Encoding, s.Family, s.Series, s.Shape} {
 		size := utf8.RuneCountInString(text)
-		valid = valid && isString && size >= 1 && size <= 256
+		valid = valid && size >= 1 && size <= 256
 	}
 	if !valid {
-		rec.Fail("Invalid observed text font")
+		return styleError("Invalid observed text font")
 	}
-	if _, ok := Weights[style["series"].(string)]; !ok {
-		rec.Fail("Unsupported observed text style (series %v, shape %v)", style["series"], style["shape"])
+	if _, ok := Weights[s.Series]; !ok {
+		return styleError(fmt.Sprintf("Unsupported observed text style (series %v, shape %v)", s.Series, s.Shape))
 	}
-	if _, ok := Shapes[style["shape"].(string)]; !ok {
-		rec.Fail("Unsupported observed text style (series %v, shape %v)", style["series"], style["shape"])
+	if _, ok := Shapes[s.Shape]; !ok {
+		return styleError(fmt.Sprintf("Unsupported observed text style (series %v, shape %v)", s.Series, s.Shape))
 	}
-	if !slices.Contains([]any{"serif", "sans-serif", "monospace", "unknown"}, style["generic"]) {
-		rec.Fail("Invalid generic font family")
+	if !slices.Contains([]string{"serif", "sans-serif", "monospace", "unknown"}, s.Generic) {
+		return styleError("Invalid generic font family")
 	}
-	return style
+	return nil
 }

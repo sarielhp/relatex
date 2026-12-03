@@ -36,7 +36,7 @@ func (c Complexity) String() string {
 func (f *Figure) Complexity() Complexity {
 	if f.complexity == nil {
 		measured := Complexity{}
-		if f.document != nil && f.span != nil {
+		if f.rawDoc != nil && f.rawSpan != nil {
 			if data, mime := f.displayed(); mime == "image/svg+xml" {
 				measured = MeasureSVG(string(data))
 			}
