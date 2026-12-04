@@ -20,7 +20,7 @@ func TestARuleOfAnInterruptedParagraphPaintsIntoTheLineBefore(t *testing.T) {
 	e.proseBlock(outer, int64(1))
 	requireReadingSuccess(t, e.trackOwner(line, 1, 2))
 	listing := e.proseBlock(line, int64(1))
-	if painted, err := e.paintedIntoBlock(outer, 3, 4); !painted || err != nil {
+	if painted, err := e.paintedIntoBlock(outer, 3, 4, int64(1)); !painted || err != nil {
 		t.Fatal("the rules of the interrupted paragraph were not painted into the line before")
 	}
 	rules := 0
@@ -31,6 +31,12 @@ func TestARuleOfAnInterruptedParagraphPaintsIntoTheLineBefore(t *testing.T) {
 	}
 	if rules != 2 {
 		t.Errorf("the line holds %d rules, want 2", rules)
+	}
+	// The painted rules are flow items of the line's block, not of the paragraph's last block.
+	for slot := int64(3); slot <= 4; slot++ {
+		if block := e.SlotBlocks()[SlotKey{1, slot, 1}]; block != listing.ID {
+			t.Errorf("rule slot %d names block %q, want %q", slot, block, listing.ID)
+		}
 	}
 	requireReadingSuccess(t, e.trackOwner(outer, 5, 5))
 	if last := e.proseBlock(outer, int64(1)); last.ID == listing.ID {
@@ -48,7 +54,7 @@ func TestARuleOfAnUninterruptedParagraphIsNotPainted(t *testing.T) {
 	outer, _ := e.owners.Get(int64(1))
 	requireReadingSuccess(t, e.trackOwner(outer, 1, 1))
 	e.proseBlock(outer, int64(1))
-	if painted, err := e.paintedIntoBlock(outer, 2, 2); painted || err != nil {
+	if painted, err := e.paintedIntoBlock(outer, 2, 2, int64(1)); painted || err != nil {
 		t.Error("a rule of an uninterrupted paragraph was painted into a block")
 	}
 }

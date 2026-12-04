@@ -55,6 +55,39 @@ func JoinMultline(parts []string) (joined string, ok bool) {
 	return builder.String(), true
 }
 
+// strayLabelCell is a multline row's label holding one hyphen and nothing else: a discretionary
+// break in a text box of a line (an \mbox{\small b-b}) is not the display's number. amsmath prints a
+// multline's number on its last line alone, yet relatex-external-equations.lua's loose_text reads
+// that break's hyphen as the line's tag and multline_tree writes it into the row's label (papers6/0689).
+var strayLabelCell = regexp.MustCompile(`<mtd intent=":equation-label"><mtext>[-‐‑]</mtext></mtd>`)
+
+// emptyLabelCell is the label cell multline_tree writes for a line that printed no number.
+const emptyLabelCell = `<mtd intent=":equation-label"><mtext></mtext></mtd>`
+
+// ClearStrayMultlineLabels blanks a lone-hyphen label on every multline row but the last. The last
+// row is kept whatever it holds, so a genuine printed tag is never dropped; a source that is not one
+// multline table, or holds no such label, is returned unchanged.
+func ClearStrayMultlineLabels(source string) string {
+	match := multlineTable.FindStringSubmatchIndex(source)
+	if match == nil {
+		return source
+	}
+	rows, ok := topRows(source[match[4]:match[5]])
+	if !ok {
+		return source
+	}
+	changed := false
+	for index := 0; index+1 < len(rows); index++ {
+		if cleared := strayLabelCell.ReplaceAllString(rows[index], emptyLabelCell); cleared != rows[index] {
+			rows[index], changed = cleared, true
+		}
+	}
+	if !changed {
+		return source
+	}
+	return source[:match[4]] + strings.Join(rows, "") + source[match[5]:]
+}
+
 // lineAlign is multline_tree's alignment of line index (from 0) of count lines.
 func lineAlign(index, count int) string {
 	switch {

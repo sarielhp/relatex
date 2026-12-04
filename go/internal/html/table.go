@@ -166,7 +166,7 @@ func (p *Paper) richTableCell(placed *tablemodel.Cell, typed *paperdoc.Cell, rec
 	}
 	// The cell's padding is its content's margin: Chromium widens spanning columns by fractions
 	// of a pixel to distribute a spanning cell's own padding.
-	style := "position:relative;box-sizing:border-box;border:0;min-width:0;width:0;padding:0;" +
+	style := "position:relative;isolation:isolate;box-sizing:border-box;border:0;min-width:0;width:0;padding:0;" +
 		"vertical-align:" + vertical + ";text-align:" + horizontal + ";white-space:" + wrapping + ";line-height:normal;"
 	content, fillBox := p.cellContent(typed)
 	rect := layout.CellRect(placed)
@@ -319,7 +319,7 @@ func richTableRule(rule map[string]any, ink string) string {
 	if ink != "" {
 		paint += ";color:" + ink
 	}
-	style := "position:absolute;display:block;" + paint + ";pointer-events:none;" + size + ";" + side + ":" + toS(offset) + "px"
+	style := "position:absolute;z-index:-1;display:block;" + paint + ";pointer-events:none;" + size + ";" + side + ":" + toS(offset) + "px"
 	encoded, err := canonjson.Marshal(rule)
 	if err != nil {
 		fail("%v", err)

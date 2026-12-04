@@ -440,7 +440,7 @@ func (b *builder) buildBlock(block *blockIn) {
 			content = append(content, b.buildSpan(span))
 		}
 	}
-	semantics := withTitle(b.semanticsFor(block.entity, "heading", "equation"), block, len(content))
+	semantics := withTitle(b.semanticsFor(block.titleEntityOrEntity(), "heading", "equation"), block, len(content))
 	node := b.store(b.uid("block", block.id), kind, mathChildren(content), block.id)
 	node.Semantics, node.Content = semantics, content
 }
@@ -517,11 +517,12 @@ func (b *builder) buildMathTyped(definitions map[int64][]string, occurrences []M
 			node.Index, node.Tag, node.HasTag, node.MathMLPath = new(row.index), clonePtr(row.tag), true, new(row.mathmlPath)
 			children = append(children, rowID)
 		}
+		payload = mathml.ClearStrayMultlineLabels(payload)
 		formula, _ := mathml.SplitEquationTag(payload, b.reading.taggedFormulas[strconv.FormatInt(formulaID, 10)])
 		if b.displayed[id] && !strings.Contains(formula, "display=") {
 			formula = strings.Replace(formula, "<math", "<math display=\"block\"", 1)
 		}
-		mapped := b.mappedMathML(mathml.LetterIdentifiers(mathml.CollapseHbar(formula)))
+		mapped := b.mappedMathML(mathml.UnescapeTextQuotes(mathml.LetterIdentifiers(mathml.CollapseHbar(formula))))
 		content := b.buildMathReferences(references[id], seenReferences)
 		node := b.store(b.uid("math", id), "math", children, id)
 		node.MathML, node.Tex = &mapped, map[string]any{"status": "unavailable"}

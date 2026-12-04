@@ -57,8 +57,29 @@ func DecodeStream(records []map[string]any) (_ *StreamInput, err error) {
 		kerns.candidates(candidate, in.ThinSpaces)
 	}
 	bindLeadingLabels(in)
+	dropCancelledPunctuationSpaces(in)
 	in.structure, in.structureErr = structure.DecodeStreamInput(records)
 	return in, nil
+}
+
+// bindCandidateText attaches the candidate text emitted right after a flow candidate
+// when the candidate counted every text item of the box.
+func bindCandidateText(in *StreamInput, row map[string]any) {
+	if len(in.FlowCandidates) == 0 {
+		return
+	}
+	last := in.FlowCandidates[len(in.FlowCandidates)-1]
+	seq, hasSeq := row["seq"].(int64)
+	flowSeq, hasFlowSeq := last.Seq.(int64)
+	glyphs, hasGlyphs := row["glyphs"].(int64)
+	group, _ := row["group"].(string)
+	text, hasText := row["text"].(string)
+	if !hasSeq || !hasFlowSeq || !hasGlyphs || !hasText || seq != flowSeq+1 ||
+		group != last.Group || !equalValues(row["entity"], last.Entity) ||
+		glyphs != countTextItems(last.Items) {
+		return
+	}
+	last.candidate, last.hasCandidate = text, true
 }
 
 func readPrintedNumbers(records []map[string]any) (map[string]evidence.Printed, map[string]evidence.Printed, error) {
@@ -141,7 +162,7 @@ func decodeStreamKind(kind string, row map[string]any, in *StreamInput) error {
 	case "math":
 		src, _ := row["source"].(map[string]any)
 		env, _ := src["environment"].(string)
-		in.Maths = append(in.Maths, MathRecord{Formula: row["formula"], MathML: toS(row["mathml"]), SourceEnv: env, SourceLine: src["line"]})
+		in.Maths = append(in.Maths, MathRecord{Formula: row["formula"], Entity: row["entity"], MathML: toS(row["mathml"]), SourceEnv: env, SourceLine: src["line"]})
 	case "symbol_candidate":
 		in.Symbols = append(in.Symbols, &SymbolCandidate{Seq: row["seq"], Symbol: row["symbol"], Name: row["name"]})
 	case "context":
@@ -165,7 +186,7 @@ func decodeStreamKind(kind string, row map[string]any, in *StreamInput) error {
 		}
 	case "heading":
 		if row["type"] == "context" {
-			in.HeadingContexts = append(in.HeadingContexts, HeadingContextRecord{Entity: row["entity"], Counter: toS(row["counter"])})
+			in.HeadingContexts = append(in.HeadingContexts, HeadingContextRecord{Entity: row["entity"], Counter: toS(row["counter"]), RunIn: truthy(row["runin"])})
 		}
 	case "theorem":
 		if row["type"] == "context" {
@@ -174,6 +195,7 @@ func decodeStreamKind(kind string, row map[string]any, in *StreamInput) error {
 		}
 	case "candidate":
 		in.Candidates = append(in.Candidates, CandidateRecord{Entity: row["entity"], Text: toS(row["text"])})
+		bindCandidateText(in, row)
 	case "rich_table":
 		switch row["type"] {
 		case "presence":

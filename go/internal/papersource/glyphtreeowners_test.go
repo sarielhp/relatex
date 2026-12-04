@@ -1,6 +1,7 @@
 package papersource
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/glyphowner"
@@ -68,6 +69,41 @@ func TestTreeFillClaimsTagOfUnplacedGlyphsOnly(t *testing.T) {
 	}
 }
 
+// A glyph inside a TikZ picture held in a display is the picture's own text, not the display's tag, even when TeX
+// did not place it (flag 8): the export keeps the picture as a figure (decision 162, papers/0191).
+func TestTreeFillGivesPictureGlyphNoTag(t *testing.T) {
+	entities := []printtree.Entity{
+		{ID: 1, Type: "display"},
+		{ID: 2, Type: "formula", Parent: 1, Info: map[string]any{"display": true}},
+		{ID: 3, Type: "picture", Parent: 2, Info: map[string]any{"picture": float64(3), "picture_kind": "tikz"}},
+		{ID: 4, Type: "formula", Parent: 3, Info: map[string]any{"formula": float64(9)}},
+	}
+	mathRef, tagText := "n-math", "(1)"
+	document := &paperdoc.Document{Nodes: map[string]*paperdoc.Node{
+		"n-math": {Type: "math"},
+		"n-disp": {Type: "display_math", Content: []*paperdoc.Span{
+			{Type: "math", Node: &mathRef}, {Type: "text", Text: &tagText},
+		}},
+	}}
+	owners := &glyphowner.Owners{Leaves: []string{"n-math", "n-disp"}, Pages: []glyphowner.Page{{
+		Number: 1, Text: []string{"x", "(", "1", ")", "y"},
+		X: []float64{100, 300, 305, 310, 500}, Y: []float64{50, 50, 50, 50, 50},
+		Leaf: []int{1, 0, 0, 0, 0}, Unknown: []int{1, 2, 3, 4},
+	}}}
+	index := &ownerIndex{owners: owners, leaves: map[string]int{"n-math": 1, "n-disp": 2}}
+	fill := newTreeFill(ownerTreeNodes(document), entities)
+	fill.boxes = [][]int64{{2, 2, 2, 2, 4}}
+	fill.decorated = [][]bool{make([]bool, 5)}
+	fill.count(index)
+	fill.fill(index)
+	if got := index.owners.Pages[0].Leaf[4]; got != 0 {
+		t.Fatalf("picture glyph owned by %q, want no node", index.owners.Leaves[got-1])
+	}
+	if got := index.owners.Pages[0].Leaf[1]; got != 2 {
+		t.Fatalf("tag glyph owned by %d, want the display block", got)
+	}
+}
+
 func TestTreeFillClaimsTagsCellsAndContainers(t *testing.T) {
 	index, fill := fillFixture()
 	fill.count(index)
@@ -99,9 +135,69 @@ func TestTreeFillNeedsEntities(t *testing.T) {
 func TestLineEndHyphenTakesTheGlyphBefore(t *testing.T) {
 	page := glyphowner.Page{Text: []string{"a", "-", "N", "b", "-", "c"}, Y: []float64{10, 10, 700, 20, 20, 20},
 		Leaf: []int{1, 0, 2, 1, 0, 1}}
-	inheritLineEndHyphens(page, []int64{1, 0, 2, 1, 0, 1}, make([]int64, 6))
+	inheritLineEndHyphens(&page, []int64{1, 0, 2, 1, 0, 1}, make([]int64, 6), make([]bool, 6))
 	if page.Leaf[1] != 1 || page.Leaf[4] != 0 {
 		t.Fatalf("leaves %v", page.Leaf)
+	}
+}
+
+// A \- discretionary between two inline formulas is the paragraph's text: the line-end hyphen takes the node of the
+// flow item beside it, not the formula's math node (whose MathML prints no hyphen). Without a flow item, inside a
+// formula or inside a line it takes no node and stays for inheritLineEndHyphens.
+func TestFormulaLineEndHyphenTakesTheParagraph(t *testing.T) {
+	formula := glyphMapPage{Page: 2}
+	formula.Glyphs.Owner = []int64{226, 0, 226}
+	formula.Glyphs.Slot = []int64{38, 0, 39}
+	formula.Glyphs.Formula = []int64{23, 0, 24}
+	owners := &glyphowner.Owners{Leaves: []string{"n-math", "n-par", "n-math2"}, Pages: []glyphowner.Page{{
+		Number: 2, Text: []string{"a", "-", "n"}, Y: []float64{10, 10, 700}, Leaf: []int{1, 0, 3}}}}
+	index := &ownerIndex{owners: owners, leaves: map[string]int{"n-math": 1, "n-par": 2, "n-math2": 3},
+		math:   map[string]bool{"n-math": true, "n-math2": true},
+		blocks: map[reading.SlotKey]string{{Owner: 226, Slot: 38, Page: 2}: "b40"}, nodes: map[string]string{"b40": "n-par"}}
+	index.inheritFormulaLineEndHyphens(&owners.Pages[0], formula)
+	inheritLineEndHyphens(&owners.Pages[0], formula.Glyphs.Owner, formula.Glyphs.Formula, make([]bool, 3))
+	if leaf := owners.Pages[0].Leaf[1]; leaf != 2 {
+		t.Fatalf("hyphen leaf %d, want the paragraph's 2 (%v)", leaf, owners.Pages[0].Leaf)
+	}
+	for name, mutate := range map[string]func(*glyphowner.Page, *glyphMapPage){
+		"no flow item":     func(*glyphowner.Page, *glyphMapPage) { index.blocks = map[reading.SlotKey]string{} },
+		"inside a formula": func(_ *glyphowner.Page, g *glyphMapPage) { g.Glyphs.Formula[1] = 23 },
+		"inside a line":    func(p *glyphowner.Page, _ *glyphMapPage) { p.Y[2] = p.Y[1] },
+		"after text":       func(p *glyphowner.Page, _ *glyphMapPage) { p.Leaf[0] = 2; index.math["n-par"] = false },
+	} {
+		page := glyphowner.Page{Number: 2, Text: []string{"a", "-", "n"}, Y: []float64{10, 10, 700}, Leaf: []int{1, 0, 3}}
+		glyphs := formula
+		glyphs.Glyphs.Owner = slices.Clone(formula.Glyphs.Owner)
+		glyphs.Glyphs.Slot = slices.Clone(formula.Glyphs.Slot)
+		glyphs.Glyphs.Formula = slices.Clone(formula.Glyphs.Formula)
+		index.blocks = map[reading.SlotKey]string{{Owner: 226, Slot: 38, Page: 2}: "b40"}
+		index.math = map[string]bool{"n-math": true, "n-math2": true}
+		mutate(&page, &glyphs)
+		index.inheritFormulaLineEndHyphens(&page, glyphs)
+		if page.Leaf[1] != 0 {
+			t.Fatalf("%s: hyphen leaf %d, want 0 (%v)", name, page.Leaf[1], page.Leaf)
+		}
+	}
+}
+
+// A line-end hyphen after a page decoration's glyph has no node to take: it is declared unplaced, while a hyphen
+// after an unowned glyph that is no decoration stays unexplained, and a hyphen inside a decoration line is no break.
+func TestDecorationLineEndHyphenIsDeclaredUnplaced(t *testing.T) {
+	decorated := []bool{true, false, false}
+	page := glyphowner.Page{Text: []string{"a", "-", "N"}, Y: []float64{10, 10, 700}, Leaf: []int{0, 0, 0}}
+	inheritLineEndHyphens(&page, []int64{50, 0, 50}, make([]int64, 3), decorated)
+	if !slices.Equal(page.Unknown, []int{1}) || page.Leaf[1] != 0 {
+		t.Fatalf("decoration hyphen: unknown %v leaves %v", page.Unknown, page.Leaf)
+	}
+	plain := glyphowner.Page{Text: []string{"a", "-", "N"}, Y: []float64{10, 10, 700}, Leaf: []int{0, 0, 0}}
+	inheritLineEndHyphens(&plain, []int64{50, 0, 50}, make([]int64, 3), make([]bool, 3))
+	if len(plain.Unknown) != 0 || plain.Leaf[1] != 0 {
+		t.Fatalf("unowned hyphen: unknown %v leaves %v", plain.Unknown, plain.Leaf)
+	}
+	inside := glyphowner.Page{Text: []string{"a", "-", "b"}, Y: []float64{10, 10, 10}, Leaf: []int{0, 0, 0}}
+	inheritLineEndHyphens(&inside, []int64{50, 0, 50}, make([]int64, 3), decorated)
+	if len(inside.Unknown) != 0 {
+		t.Fatalf("a hyphen inside a decoration line: unknown %v", inside.Unknown)
 	}
 }
 

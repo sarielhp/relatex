@@ -81,7 +81,7 @@ func drawnRule(rule *NativeRule) (bool, error) {
 	if rule.Math {
 		return false, nil
 	}
-	fill, err := AreaFillRule(rule)
+	fill, err := CellFillRule(rule)
 	return !fill, err
 }
 

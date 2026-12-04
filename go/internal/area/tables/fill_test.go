@@ -15,6 +15,21 @@ func TestAreaFillIsACellBackground(t *testing.T) {
 	}
 }
 
+// A soul \hl highlight is an area leader too, but of fixed height and depth behind a word: it is
+// rule paint, not the cell's background. Only a leader of running height and depth is a cell fill.
+func TestSoulHighlightIsNoCellFill(t *testing.T) {
+	call := map[string]any{"in_row": true, "native_leader": true, "height": int64(-1_073_741_824), "depth": int64(-1_073_741_824),
+		"rect_sp": []any{int64(0), int64(0), int64(6_000_000), int64(870_000)}}
+	highlight := map[string]any{"in_row": true, "native_leader": true, "height": int64(464_485), "depth": int64(199_065),
+		"rect_sp": []any{int64(0), int64(0), int64(1_500_000), int64(464_485)}}
+	if !isAreaFillRule(decodeObject[NativeRule](call)) || !isAreaFillRule(decodeObject[NativeRule](highlight)) {
+		t.Fatal("both leaders are areas in a row")
+	}
+	if !isCellFillRule(decodeObject[NativeRule](call)) || isCellFillRule(decodeObject[NativeRule](highlight)) {
+		t.Fatal("only the running leader is a cell fill")
+	}
+}
+
 // An empty cell under a \multirow prints no tagged node, so its native row has no entry for
 // column 0: the row's left edge is its first grid cell less that cell's column offset, not that
 // cell's own left (third cohort 789, a \cmidrule{2-8} under a \multirow).

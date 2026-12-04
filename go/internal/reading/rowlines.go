@@ -1,5 +1,12 @@
 package reading
 
+import "unicode"
+
+// spacingAccents are the spacing forms TeX may leave after a letter instead of composing the two:
+// \c{s} sets a cedilla glyph beside its s (papers6/1147). A row cannot open at one of them when a
+// letter stands before it; the accent's box paints under that letter.
+var spacingAccents = map[rune]bool{'¸': true, '˛': true, 'ˇ': true, '˘': true}
+
 // Rows of a box in a table cell: tabbing's rows, a box's rows set one under the other. Each row is
 // a flow owner of its own (or the items of one owner's run), and the words of two rows would read
 // as one line ("forI=1 tom doif violate"). The flow records, as a flow_row, the item that opens
@@ -17,7 +24,7 @@ func (e *Evidence) breakRow(owner *FlowCandidate, slot int64) {
 		return
 	}
 	indent, ok := e.rowIndents[ruleKey{owner.Owner, slot}]
-	if !ok {
+	if !ok || accentOverlay(owner, slot, indent) {
 		return
 	}
 	last := e.lastBlocks[e.readingPartition(owner)]
@@ -44,4 +51,26 @@ func (e *Evidence) breakRow(owner *FlowCandidate, slot int64) {
 	next.LineIndentSP, next.HasLineIndent = indent, true
 	e.origins[span] = next
 	push(last, span)
+}
+
+// accentOverlay: the row opens at a spacing accent after its letter, with a negative leading width.
+// TeX sets an accent it cannot place in the list ahead of its base in an \accent vlist whose leading
+// kern is -1000pt, so the collector records that box as a row; it paints under the letter before it
+// and opens none (papers6/1147). A real line that starts with a spacing accent has no negative
+// leading width and still breaks.
+func accentOverlay(owner *FlowCandidate, slot, indent int64) bool {
+	if indent >= 0 || slot < 2 || slot > int64(len(owner.Items)) {
+		return false
+	}
+	item := owner.Items[slot-1]
+	before := owner.Items[slot-2]
+	if item == nil || before == nil || item.Type != "text" || before.Type != "text" {
+		return false
+	}
+	chars := []rune(item.Text)
+	if len(chars) != 1 || !spacingAccents[chars[0]] {
+		return false
+	}
+	previous := []rune(before.Text)
+	return len(previous) > 0 && unicode.IsLetter(previous[len(previous)-1])
 }

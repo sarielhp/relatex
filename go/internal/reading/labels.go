@@ -470,14 +470,44 @@ func (e *Evidence) closingFormula(label *LabelRecord, next any, read map[any]*Bl
 }
 
 func (e *Evidence) richCaptionBlocks(label *LabelRecord) []*Block {
-	if label.Counter != "table" {
+	if label.Counter != "" && label.Counter != "table" {
 		return []*Block{}
 	}
+	caption := e.richCaptionRow(label, func(row *RichTableCaptionRecord) bool {
+		return equalValues(row.Anchor, label.Anchor)
+	})
+	if caption == nil && label.Counter == "" && !nonTableAnchor(label.Anchor) {
+		// A class that records no counter leaves the enclosing section's anchor on a caption
+		// label (aastex63's \tablecaption before the longtable records its own anchor): the row
+		// whose anchor prints the label's own table number ("table.4" for Table 4) is its caption.
+		if number := evidence.LiteralNumber(label.Number); number != nil && *number != "" {
+			caption = e.richCaptionRow(label, func(row *RichTableCaptionRecord) bool {
+				return tableAnchorNumber(row.Anchor) == *number
+			})
+		}
+	}
+	if caption == nil {
+		return []*Block{}
+	}
+	cell := caption.Cell
+	for _, block := range e.blocks {
+		if hasSpan(block, func(span *Span) bool {
+			origin := e.origins[span]
+			return origin != nil && origin.HasCell && equalValues(origin.Cell, cell)
+		}) {
+			return []*Block{block}
+		}
+	}
+	return []*Block{}
+}
+
+// richCaptionRow is the caption row after the label, else the last one before it, among those
+// match names.
+func (e *Evidence) richCaptionRow(label *LabelRecord, match func(*RichTableCaptionRecord) bool) *RichTableCaptionRecord {
 	var caption, following *RichTableCaptionRecord
 	for i := range e.input.RichTableCaptions {
 		row := &e.input.RichTableCaptions[i]
-		if row.Source != tablemodel.RichSource ||
-			!equalValues(row.Anchor, label.Anchor) {
+		if row.Source != tablemodel.RichSource || !match(row) {
 			continue
 		}
 		switch {
@@ -494,19 +524,17 @@ func (e *Evidence) richCaptionBlocks(label *LabelRecord) []*Block {
 	if caption == nil {
 		caption = following
 	}
-	if caption == nil {
-		return []*Block{}
+	return caption
+}
+
+// tableAnchorNumber is the number a table anchor prints ("4" of hyperref's "table.4").
+func tableAnchorNumber(anchor any) string {
+	text, _ := anchor.(string)
+	number, found := strings.CutPrefix(text, "table.")
+	if !found {
+		return ""
 	}
-	cell := caption.Cell
-	for _, block := range e.blocks {
-		if hasSpan(block, func(span *Span) bool {
-			origin := e.origins[span]
-			return origin != nil && origin.HasCell && equalValues(origin.Cell, cell)
-		}) {
-			return []*Block{block}
-		}
-	}
-	return []*Block{}
+	return number
 }
 
 func (e *Evidence) theoremTargetBlocks(label *LabelRecord) ([]*Block, error) {
@@ -563,4 +591,15 @@ func (e *Evidence) unnumberedBoxBlocks(label *LabelRecord) []*Block {
 	return one(e.blocksWhere(func(block *Block) bool {
 		return equalValues(block.Entity, entity) && boxTitle.MatchString(leadingText(block))
 	}))
+}
+
+// nonTableAnchor reports whether anchor names a non-table target that must not match a table caption.
+func nonTableAnchor(anchor any) bool {
+	text, _ := anchor.(string)
+	for _, prefix := range []string{"equation.", "figure.", "item.", "Hfootnote."} {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+	return false
 }

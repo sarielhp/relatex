@@ -190,19 +190,20 @@ type NativeCellEntry struct {
 
 // NativeRule is one painted rule rectangle inside a native table fragment.
 type NativeRule struct {
-	RectSP    []any
-	RectValid bool
-	Width     any
-	Height    any
-	Depth     any
-	Math      bool
-	InRow     bool
-	RuleStyle string
-	DashSP    any
-	HasDashSP bool
-	GapSP     any
-	HasGapSP  bool
-	Color     string
+	RectSP       []any
+	RectValid    bool
+	Width        any
+	Height       any
+	Depth        any
+	Math         bool
+	InRow        bool
+	NativeLeader bool
+	RuleStyle    string
+	DashSP       any
+	HasDashSP    bool
+	GapSP        any
+	HasGapSP     bool
+	Color        string
 }
 
 // RuleLook is the visual style of a rule segment beyond solid black.

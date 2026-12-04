@@ -39,25 +39,30 @@ type ownerIndex struct {
 	qedAliases map[int64][]slotRef
 	formulas   map[[2]int64]string // math occurrence by formula and page
 	nodes      map[string]string   // node id by inspection key
+	math       map[string]bool     // formula nodes
 	leaves     map[string]int
 	owners     *glyphowner.Owners
 }
+
+// glyphPictureColumn is the glyph map's picture column: the graphic limit that set each glyph.
+type glyphPictureColumn []int64
 
 // glyphMapPage is the part of a glyph map page the owners read.
 type glyphMapPage struct {
 	Page   int `json:"page"`
 	Glyphs struct {
-		Text      []string `json:"text"`
-		DX        []int64  `json:"dx"`
-		DY        []int64  `json:"dy"`
-		EX        []int64  `json:"ex"`
-		Formula   []int64  `json:"formula"`
-		Owner     []int64  `json:"owner"`
-		Slot      []int64  `json:"slot"`
-		Flags     []int64  `json:"flags"`
-		Font      []int64  `json:"font"`
-		Char      []int64  `json:"char"`
-		BoxEntity []int64  `json:"box_entity"`
+		Text      []string           `json:"text"`
+		DX        []int64            `json:"dx"`
+		DY        []int64            `json:"dy"`
+		EX        []int64            `json:"ex"`
+		Formula   []int64            `json:"formula"`
+		Owner     []int64            `json:"owner"`
+		Slot      []int64            `json:"slot"`
+		Flags     []int64            `json:"flags"`
+		Font      []int64            `json:"font"`
+		Char      []int64            `json:"char"`
+		BoxEntity []int64            `json:"box_entity"`
+		Picture   glyphPictureColumn `json:"picture"`
 	} `json:"glyphs"`
 	// Metrics is each glyph's {width, height, depth} in sp before expansion, by "font:char".
 	Metrics map[string][]int64 `json:"metrics"`
@@ -180,7 +185,7 @@ func imageItems(content []*paperdoc.Span, into []*paperdoc.Span) []*paperdoc.Spa
 
 func newOwnerIndex(document *paperdoc.Document, occurrences []MathOccurrence,
 	blocks map[reading.SlotKey]string, leads map[string]string) *ownerIndex {
-	index := &ownerIndex{blocks: blocks, formulas: map[[2]int64]string{}, nodes: map[string]string{},
+	index := &ownerIndex{blocks: blocks, formulas: map[[2]int64]string{}, nodes: map[string]string{}, math: map[string]bool{},
 		leaves: map[string]int{}, owners: &glyphowner.Owners{SchemaVersion: glyphowner.Version, Leaves: []string{}}}
 	index.addOccurrences(occurrences, leads)
 	index.rankNodes(document)
@@ -219,6 +224,7 @@ func (o *ownerIndex) rankNodes(document *paperdoc.Document) {
 		preference, ranked := leafPreference[node.Type]
 		if node.Type == "math" {
 			preference, ranked = 0, true
+			o.math[id] = true
 		}
 		if key == "" || !ranked {
 			continue
@@ -287,22 +293,38 @@ func (o *ownerIndex) page(page glyphMapPage) error {
 	result := glyphowner.Page{Number: page.Page, X: make([]float64, size), Y: make([]float64, size),
 		Text: g.Text, Leaf: make([]int, size)}
 	x, y := int64(0), int64(0)
+	pictures := pictureColumn(page)
 	for at := range size {
 		x, y = x+g.DX[at], y+g.DY[at]
 		result.X[at], result.Y[at] = bigPoints(x), bigPoints(y)
 		if g.Flags[at]&unknownPosition != 0 {
 			result.Unknown = append(result.Unknown, at)
 		}
+		// A glyph a picture drew is the picture's own text (decision 162): its export is the figure, not a
+		// document node, and the print tree's fill leaves a TikZ picture's glyphs to the figure (reown).
+		if pictures[at] > 0 {
+			continue
+		}
 		if node := o.owner(page.Page, g.Formula[at], g.Owner[at], g.Slot[at]); node != "" {
 			result.Leaf[at] = o.leaf(node)
 		}
 	}
 	inheritBroken(result.Leaf, g.Owner, g.Formula)
-	inheritLineEndHyphens(result, g.Owner, g.Formula)
+	o.inheritFormulaLineEndHyphens(&result, page)
+	inheritLineEndHyphens(&result, g.Owner, g.Formula, o.decorated(page))
 	inheritPageBreakLigature(result, g.Owner, g.Formula)
 	result.Text = compatibleGlyphTexts(g.Text)
 	o.owners.Pages = append(o.owners.Pages, result)
 	return nil
+}
+
+// pictureColumn is a page's picture column (the graphic limit that set each glyph, 0 for the document's
+// text): zeros when the map has none (decision 162 added it after decision 105).
+func pictureColumn(page glyphMapPage) glyphPictureColumn {
+	if len(page.Glyphs.Picture) == len(page.Glyphs.Text) {
+		return page.Glyphs.Picture
+	}
+	return make(glyphPictureColumn, len(page.Glyphs.Text))
 }
 
 // compatibleGlyphTexts spells each glyph's text as NFKC does, the form the native checks read: one
@@ -356,17 +378,72 @@ func (o *ownerIndex) leaf(node string) int {
 	return leaf
 }
 
-// inheritLineEndHyphens gives a hyphen TeX made at a line break without a flow item (a discretionary's pre-break
-// text) the node of the glyph before it when the next glyph starts another line or the page ends: the break led
-// into a footnote or float, not back into the paragraph, so inheritBroken finds no node on both sides.
-func inheritLineEndHyphens(page glyphowner.Page, owners, formulas []int64) {
+// inheritFormulaLineEndHyphens gives a line-end hyphen TeX set after an inline formula, with no flow item and no
+// formula material, the node of the flow item beside it: the \- discretionary between two formulas is the
+// paragraph's text, not the formula's (the formula's MathML prints no hyphen), so inheritLineEndHyphens must not
+// give it the formula's math node.
+func (o *ownerIndex) inheritFormulaLineEndHyphens(page *glyphowner.Page, glyphs glyphMapPage) {
+	g := glyphs.Glyphs
 	for at := 1; at < len(page.Leaf); at++ {
-		if page.Leaf[at] != 0 || page.Leaf[at-1] == 0 || owners[at] != 0 || formulas[at] != 0 || !lineHyphen(page.Text[at]) {
+		if page.Leaf[at] != 0 || g.Owner[at] != 0 || g.Formula[at] != 0 || !lineHyphen(page.Text[at]) {
 			continue
 		}
-		if at+1 == len(page.Leaf) || page.Y[at+1] != page.Y[at] {
-			page.Leaf[at] = page.Leaf[at-1]
+		if at+1 < len(page.Leaf) && page.Y[at+1] == page.Y[at] {
+			continue
 		}
+		if !o.mathLeaf(page.Leaf[at-1]) {
+			continue
+		}
+		if node := o.flowNode(glyphs.Page, at, glyphs); node != "" {
+			page.Leaf[at] = o.leaf(node)
+		}
+	}
+}
+
+// mathLeaf says whether a 1-based leaf names a formula node.
+func (o *ownerIndex) mathLeaf(leaf int) bool {
+	return leaf > 0 && leaf <= len(o.owners.Leaves) && o.math[o.owners.Leaves[leaf-1]]
+}
+
+// flowNode is the node of the reading block of the flow item beside a glyph (before it, then after it), "" for none.
+func (o *ownerIndex) flowNode(number, at int, glyphs glyphMapPage) string {
+	g := glyphs.Glyphs
+	for _, near := range []int{at - 1, at + 1} {
+		if near < 0 || near >= len(g.Owner) || g.Owner[near] <= 0 {
+			continue
+		}
+		block := o.blocks[reading.SlotKey{Owner: g.Owner[near], Slot: g.Slot[near], Page: int64(number)}]
+		if node := o.nodes[block]; node != "" {
+			return node
+		}
+	}
+	return ""
+}
+
+// inheritLineEndHyphens gives a hyphen TeX made at a line break without a flow item (a discretionary's pre-break
+// text) the node of the glyph before it when the next glyph starts another line or the page ends: the break led
+// into a footnote or float, not back into the paragraph, so inheritBroken finds no node on both sides. When the
+// glyph before it is a page decoration's (its flow item is an excluded_page_decoration), that glyph owns no node
+// either: the hyphen is a glyph TeX shipped for the decoration, so it is declared unplaced (Unknown), as the
+// decoration's recorded glyphs are excluded by their flow items.
+func inheritLineEndHyphens(page *glyphowner.Page, owners, formulas []int64, decorated []bool) {
+	added := false
+	for at := 1; at < len(page.Leaf); at++ {
+		if page.Leaf[at] != 0 || owners[at] != 0 || formulas[at] != 0 || !lineHyphen(page.Text[at]) {
+			continue
+		}
+		if at+1 < len(page.Leaf) && page.Y[at+1] == page.Y[at] {
+			continue
+		}
+		if page.Leaf[at-1] != 0 {
+			page.Leaf[at] = page.Leaf[at-1]
+		} else if at-1 < len(decorated) && decorated[at-1] {
+			page.Unknown = append(page.Unknown, at)
+			added = true
+		}
+	}
+	if added {
+		slices.Sort(page.Unknown)
 	}
 }
 

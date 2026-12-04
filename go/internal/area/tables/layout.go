@@ -57,7 +57,7 @@ func checkGridLayout(root string, grid *RichGrid) {
 
 func (l *layout) nativeRules(fragment *NativeFragment) {
 	for _, rule := range fragment.Rules {
-		if truthy(rule.Math) || isAreaFillRule(rule) {
+		if truthy(rule.Math) || isCellFillRule(rule) {
 			continue
 		}
 		rect := rule.RectSP

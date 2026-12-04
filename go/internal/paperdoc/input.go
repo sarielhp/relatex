@@ -172,8 +172,19 @@ type blockIn struct {
 	id, kind   string
 	entity     int64
 	titleSpans *int64
-	marker     *Marker
-	content    []*spanIn
+	// titleEntity is the run-in heading context that set the title, when it is not the block's.
+	titleEntity *int64
+	marker      *Marker
+	content     []*spanIn
+}
+
+// titleEntityOrEntity is the entity whose semantics the block carries: the run-in heading's when
+// its title was set in another context's paragraph, else the block's own.
+func (b *blockIn) titleEntityOrEntity() int64 {
+	if b.titleEntity != nil {
+		return *b.titleEntity
+	}
+	return b.entity
 }
 
 // structureIn is a structure tree: its nodes by id.

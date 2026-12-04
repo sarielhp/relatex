@@ -124,6 +124,8 @@ type FlowCandidate struct {
 	Role         string
 	ItemLabel    bool
 	leadingLabel *FlowCandidate // foreign label box opening a paragraph with two labels
+	candidate    string         // the collector's candidate text for the same box, when it read the whole box
+	hasCandidate bool
 	HasSeq       bool
 	BoxEntity    int64
 	HasBox       bool
@@ -171,6 +173,7 @@ type MathFragment struct {
 // MathRecord is one math record.
 type MathRecord struct {
 	Formula    any
+	Entity     any
 	MathML     string
 	SourceEnv  string
 	SourceLine any
@@ -289,6 +292,7 @@ type PageNumberRecord struct {
 type HeadingContextRecord struct {
 	Entity  any
 	Counter string
+	RunIn   bool
 }
 
 // TheoremContextRecord is one theorem record of type context.
@@ -505,7 +509,11 @@ type Block struct {
 	Content       []*Span
 	TitleSpans    int64
 	HasTitleSpans bool
-	ItemMarker    *ItemMarker
+	// TitleEntity is the run-in heading context that set the title, when it differs from the
+	// block's entity (a title set by inline math in another context's paragraph).
+	TitleEntity    any
+	HasTitleEntity bool
+	ItemMarker     *ItemMarker
 }
 
 // Target is one resolved \label target or the document page total.

@@ -40,6 +40,30 @@ func AreaFillRule(rule *NativeRule) (bool, error) {
 	return height > fillThickness, err
 }
 
+// runningDimension is TeX's running size, which a colortbl cell fill's leader takes for its height
+// and depth (as tall as the row). soul's \hl highlight is an area leader of fixed height and depth
+// behind a word: it is rule paint, not a cell's background.
+const runningDimension = -1_073_741_824
+
+// CellFillRule reports whether an area fill is a colortbl cell background (\rowcolor, \cellcolor,
+// \columncolor, \rowcolors): an area leader of running height and depth. A soul highlight
+// (\hl) is an area rule of fixed height and depth and stays rule paint.
+func CellFillRule(rule *NativeRule) (bool, error) {
+	fill, err := AreaFillRule(rule)
+	if err != nil || !fill || !rule.NativeLeader {
+		return false, err
+	}
+	height, err := ruleCoordinate(rule.Height)
+	if err != nil {
+		return false, err
+	}
+	depth, err := ruleCoordinate(rule.Depth)
+	if err != nil {
+		return false, err
+	}
+	return height == runningDimension && depth == runningDimension, nil
+}
+
 func ruleCoordinate(value any) (float64, error) {
 	n, ok := asNumber(value)
 	if !ok {

@@ -486,6 +486,9 @@ func decodeBlocks(values []any) []*blockIn {
 		if count, ok := block["title_spans"].(int64); ok {
 			decoded.titleSpans = &count
 		}
+		if entity, ok := block["title_entity"].(int64); ok {
+			decoded.titleEntity = &entity
+		}
 		if marker, ok := block["item_marker"].(map[string]any); ok {
 			decoded.marker = markerFromMap(marker)
 		}

@@ -44,6 +44,28 @@ func TestRuninTitleKeepsItsSpans(t *testing.T) {
 	}
 }
 
+// A run-in title's math names the heading context that set it (M.runin_begin holds the heading's
+// context around the title), even when the visible title ships in another context's paragraph.
+func TestRuninTitleMathNamesItsHeading(t *testing.T) {
+	e := testEvidence([]map[string]any{
+		{"kind": "heading", "type": "context", "entity": int64(7), "counter": "paragraph", "runin": true},
+		{"kind": "heading", "type": "context", "entity": int64(8), "counter": "subsection", "runin": false},
+		{"kind": "math_candidate", "entity": int64(7), "formula": int64(44), "display": false},
+		{"kind": "math", "entity": int64(7), "formula": int64(44)},
+		{"kind": "math_candidate", "entity": int64(8), "formula": int64(45), "display": false},
+		{"kind": "math", "entity": int64(8), "formula": int64(45)},
+	}, nil)
+	if heading, ok := e.titleHeading(&FlowItem{Type: "math", Formula: int64(44), RunInTitle: true}); !ok || heading != int64(7) {
+		t.Errorf("title math names %v (%v), want the run-in heading 7", heading, ok)
+	}
+	if _, ok := e.titleHeading(&FlowItem{Type: "math", Formula: int64(44)}); ok {
+		t.Error("math outside a run-in title names no heading")
+	}
+	if _, ok := e.titleHeading(&FlowItem{Type: "math", Formula: int64(45), RunInTitle: true}); ok {
+		t.Error("a displayed heading's math names no run-in title")
+	}
+}
+
 func overlayRule() *Span {
 	const width int64 = 500
 	return &Span{

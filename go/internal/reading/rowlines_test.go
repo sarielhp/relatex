@@ -80,3 +80,45 @@ func TestNoRowBreakWithoutARowInTheCell(t *testing.T) {
 		t.Errorf("a break after a break: block has %d spans, want 2", got)
 	}
 }
+
+// A row the collector records at a spacing accent after its letter, with a negative leading width,
+// is the accent's \accent vlist painting under the letter: it opens no row (papers6/1147).
+func TestAAccentOverlayOpensNoRow(t *testing.T) {
+	e, owner, block, _ := rowEvidence(-65536000)
+	owner.Items = []*FlowItem{
+		{Type: "text", Text: "x"},
+		{Type: "text", Text: "s"},
+		{Type: "text", Text: "¸"},
+	}
+	e.breakRow(owner, 3)
+	if got := len(block.Content); got != 1 {
+		t.Errorf("an accent overlay: block has %d spans, want 1", got)
+	}
+}
+
+// The same accent row with a real leading width, an ordinary item at a negative row, and a spacing
+// accent with no letter before it all still open a row.
+func TestRowsThatAreNoAccentOverlayStillBreak(t *testing.T) {
+	cases := map[string]struct {
+		indent int64
+		items  []*FlowItem
+	}{
+		"accent row at a real indent": {0, []*FlowItem{
+			{Type: "text", Text: "x"}, {Type: "text", Text: "s"}, {Type: "text", Text: "¸"},
+		}},
+		"negative row of a letter": {-65536000, []*FlowItem{
+			{Type: "text", Text: "x"}, {Type: "text", Text: "s"}, {Type: "text", Text: "c"},
+		}},
+		"accent after punctuation": {-65536000, []*FlowItem{
+			{Type: "text", Text: "x"}, {Type: "text", Text: ","}, {Type: "text", Text: "¸"},
+		}},
+	}
+	for name, row := range cases {
+		e, owner, block, _ := rowEvidence(row.indent)
+		owner.Items = row.items
+		e.breakRow(owner, 3)
+		if got := len(block.Content); got != 2 {
+			t.Errorf("%s: block has %d spans, want 2", name, got)
+		}
+	}
+}

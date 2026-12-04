@@ -528,7 +528,7 @@ func (e *Evidence) appendNoteMarker(block *Block, item *FlowItem) error {
 		id = item.NoteMark
 	}
 	last := lastSpan(block)
-	text := item.Space + item.Text
+	text := noteMarkerSpace(item, last) + item.Text
 	var style *StyleValue
 	if e.textStyles != nil {
 		var err error
@@ -553,6 +553,18 @@ func (e *Evidence) appendNoteMarker(block *Block, item *FlowItem) error {
 	}
 	push(block, e.rememberTableSpan(span))
 	return nil
+}
+
+// noteMarkerSpace is the space a note marker's text opens with. A \footnote swallows the word
+// space that follows it, so a marker right after another marker prints solid even when the
+// source sets a space between them ("a star and a dagger, no gap"). The flow still records that
+// space before the next marker, set in another font than the mark's (the collector's
+// space_style); it is not printed and is no part of the marker's text (papers4/1138).
+func noteMarkerSpace(item *FlowItem, last *Span) string {
+	if item.HasSpaceStyle && last != nil && (last.Type == "note_reference" || last.Type == "note_number") {
+		return ""
+	}
+	return item.Space
 }
 
 func noteMarkerID(sp *Span, isMark bool) any {

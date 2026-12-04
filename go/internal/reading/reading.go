@@ -176,6 +176,8 @@ type Evidence struct {
 	slotBlocks map[SlotKey]*Block
 	// titleSlots: the flow items of run-in titles (runin.go).
 	titleSlots map[SlotKey]bool
+	// headingMath: a run-in title's formula, by the heading context that set it (runin.go).
+	headingMath map[any]any
 	// titles: the plain title \nameref prints for each resolved label (namerefs.go).
 	titles map[any]string
 	// starredTitles: the labels whose target is a heading that prints no number (anchortargets.go).
@@ -515,7 +517,7 @@ func (e *Evidence) observe(record FlowOccurrence) error {
 		return failure("Invalid retained flow range")
 	}
 	e.interruptBesideCaption(owner)
-	if painted, err := e.paintedIntoBlock(owner, first, last); painted || err != nil {
+	if painted, err := e.paintedIntoBlock(owner, first, last, record.Page); painted || err != nil {
 		return err
 	}
 	if err := e.trackOwner(owner, first, last); err != nil {
@@ -567,7 +569,9 @@ func (e *Evidence) observeItems(owner *FlowCandidate, first, last int64, record 
 // prints such rules between the lines of material nested in it (a listing with a background colour
 // inside a box: the box's paragraph holds one rule per listing line) reads them the same way: they
 // are painted into the line before, and the paragraph goes on after them without a block of its own.
-func (e *Evidence) paintedIntoBlock(owner *FlowCandidate, first, last int64) (bool, error) {
+// The rules are flow items of the block they painted into: their slots are recorded there, or the
+// block names no flow item and the native checks fail closed.
+func (e *Evidence) paintedIntoBlock(owner *FlowCandidate, first, last int64, page any) (bool, error) {
 	block := e.lastBlocks[e.readingPartition(owner)]
 	if block == nil || (owner.Group == "paragraph" && !e.interruptedAt(owner, first)) {
 		return false, nil
@@ -589,6 +593,8 @@ func (e *Evidence) paintedIntoBlock(owner *FlowCandidate, first, last int64) (bo
 		if err := e.appendRule(block, owner.Items[int(first)+index-1], size); err != nil {
 			return false, err
 		}
+		e.activeSlot = first + int64(index)
+		e.recordSlot(owner, page)
 	}
 	if owner.Group == "paragraph" {
 		e.ownerProgress.Set(owner.Owner, last)

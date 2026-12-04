@@ -23,3 +23,16 @@ func TestRuninTitleSpans(t *testing.T) {
 		t.Error("a displayed heading has no run-in title")
 	}
 }
+
+// A paragraph carries the title entity of the run-in heading whose math set its title when that
+// heading is another context (a proof's paragraph), and its own entity otherwise.
+func TestRuninTitleEntity(t *testing.T) {
+	titled := blockOf(map[string]any{"type": "paragraph", "title_spans": int64(2), "title_entity": int64(7)})
+	if got := titled.titleEntityOrEntity(); got != int64(7) {
+		t.Errorf("title entity %d, want the heading's 7", got)
+	}
+	plain := blockOf(map[string]any{"type": "paragraph"})
+	if got := plain.titleEntityOrEntity(); got != plain.entity {
+		t.Errorf("entity %d, want the block's own %d", got, plain.entity)
+	}
+}

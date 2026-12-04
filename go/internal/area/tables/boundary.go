@@ -54,6 +54,16 @@ func isAreaFillRule(rule *NativeRule) bool {
 	return fill
 }
 
+// isCellFillRule reports whether a rule is a colortbl cell fill (an area leader of running height
+// and depth), which the page paints as the cell's background, not as a rule of its own.
+func isCellFillRule(rule *NativeRule) bool {
+	fill, err := tablemodel.CellFillRule(modelNativeRule(rule))
+	if err != nil {
+		panic(err)
+	}
+	return fill
+}
+
 func jointCover(fragment *NativeFragment, left, from, to, center float64, owners [][2]float64) float64 {
 	rules := make([]*tablemodel.NativeRule, len(fragment.Rules))
 	for i, rule := range fragment.Rules {
@@ -67,7 +77,14 @@ func jointCover(fragment *NativeFragment, left, from, to, center float64, owners
 }
 
 func modelNativeRule(rule *NativeRule) *tablemodel.NativeRule {
-	return &tablemodel.NativeRule{RectSP: rule.RectSP, InRow: truthy(rule.InRow), Math: truthy(rule.Math)}
+	return &tablemodel.NativeRule{
+		RectSP:       rule.RectSP,
+		Height:       rule.Height,
+		Depth:        rule.Depth,
+		InRow:        truthy(rule.InRow),
+		Math:         truthy(rule.Math),
+		NativeLeader: truthy(rule.NativeLeader),
+	}
 }
 
 func validateRichModel(root string, grid *RichGrid) [][]string {

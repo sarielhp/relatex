@@ -415,11 +415,12 @@ func decodeNativeCell(fields map[string]any) (NativeCellEntry, error) {
 
 func decodeNativeRule(rm map[string]any) *NativeRule {
 	nr := &NativeRule{
-		Width:  rm["width"],
-		Height: rm["height"],
-		Depth:  rm["depth"],
-		Math:   truthy(rm["math"]),
-		InRow:  truthy(rm["in_row"]),
+		Width:        rm["width"],
+		Height:       rm["height"],
+		Depth:        rm["depth"],
+		Math:         truthy(rm["math"]),
+		InRow:        truthy(rm["in_row"]),
+		NativeLeader: truthy(rm["native_leader"]),
 	}
 	if list, ok := rm["rect_sp"].([]any); ok {
 		nr.RectSP, nr.RectValid = list, true

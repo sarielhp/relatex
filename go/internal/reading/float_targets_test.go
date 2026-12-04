@@ -164,3 +164,21 @@ func TestLongtableLabelInsideItsCaptionNamesTheCaptionRowAfterIt(t *testing.T) {
 		t.Errorf("blocks %v, want the caption row's block", got)
 	}
 }
+
+// A class that records no counter and leaves the enclosing section's anchor on the label
+// (aastex63's \tablecaption before the longtable sets its own anchor) still names the caption
+// row whose anchor prints its own table number (papers2/0372 tab:nightlog).
+func TestLongtableLabelWithoutTableAnchorNamesItsCaptionRow(t *testing.T) {
+	cell := &Span{Type: "text", Text: "Table 4: Journal of observations", HasText: true}
+	grid := &Block{ID: "grid", Type: "paragraph", Entity: int64(5), Content: []*Span{cell}}
+	e := testEvidence([]map[string]any{
+		{"kind": "rich_table", "type": "caption", "source": "native-array-cells", "anchor": "table.4",
+			"cell": int64(9), "seq": int64(30)},
+	}, []*Block{grid})
+	e.origins[cell] = &SpanOrigin{Cell: int64(9), HasCell: true}
+	label := &LabelRecord{Name: "tab:nightlog", Number: "4", Counter: "", Anchor: "appendix.A",
+		Entity: int64(5), TargetEntity: int64(0), Seq: int64(29)}
+	if got := blockIDs(testTargetBlocks(t, e, label)); !slices.Equal(got, []string{"grid"}) {
+		t.Errorf("blocks %v, want the caption row's block", got)
+	}
+}

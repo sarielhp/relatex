@@ -117,6 +117,7 @@ func encodeBlocksSlice(blocks []*Block) []map[string]any {
 func blockToMap(b *Block, content []any) map[string]any {
 	m := map[string]any{"id": b.ID, "type": b.Type, "owner": b.Owner, "entity": b.Entity, "pages": b.Pages, "content": content}
 	setIf(m, "title_spans", b.TitleSpans, b.HasTitleSpans)
+	setIf(m, "title_entity", b.TitleEntity, b.HasTitleEntity)
 	if b.ItemMarker != nil {
 		im := map[string]any{"shape": b.ItemMarker.Shape}
 		setIf(im, "color", b.ItemMarker.Color, b.ItemMarker.HasColor)
@@ -129,6 +130,9 @@ func decodeBlockMap(m map[string]any) *Block {
 	b := &Block{ID: toS(m["id"]), Type: toS(m["type"]), Owner: m["owner"], Entity: m["entity"]}
 	b.Pages, _ = m["pages"].([]any)
 	b.TitleSpans, b.HasTitleSpans = m["title_spans"].(int64)
+	if entity, ok := m["title_entity"]; ok {
+		b.TitleEntity, b.HasTitleEntity = entity, true
+	}
 	if im, ok := m["item_marker"].(map[string]any); ok {
 		c, hasC := im["color"]
 		b.ItemMarker = &ItemMarker{Shape: toS(im["shape"]), Color: c, HasColor: hasC}

@@ -277,7 +277,7 @@ func (l *Layout) horizontal(fragment *NativeFragment, ruleX, ruleY, width, heigh
 		}
 		covered = rubynum.Add(covered, rubynum.Sub(last, first))
 		extent := rubynum.Sub(rect.Right, rect.Left)
-		l.appendRule(cell, "horizontal", chosen.side, rubynum.Div(rubynum.Sub(first, rect.Left), extent), rubynum.Div(rubynum.Sub(last, rect.Left), extent),
+		l.appendRule(cell, "horizontal", chosen.side, rubynum.Fdiv(rubynum.Sub(first, rect.Left), extent), rubynum.Fdiv(rubynum.Sub(last, rect.Left), extent),
 			height, rubynum.Sub(center, chosen.edge), look)
 	}
 	total := rubynum.Sum(l.ColumnWidths)
@@ -449,8 +449,8 @@ func (l *Layout) verticalSegment(fragment *NativeFragment, native *NativeRow, ru
 	rect := l.CellRect(cell)
 	logicalTop := rubynum.Sum(span(l.RowHeights, 0, row))
 	extent := rubynum.Sub(rect.Bottom, rect.Top)
-	start := rubynum.Div(rubynum.Sub(rubynum.Sub(rubynum.Add(logicalTop, from), rowTop), rect.Top), extent)
-	finish := rubynum.Div(rubynum.Sub(rubynum.Sub(rubynum.Add(logicalTop, to), rowTop), rect.Top), extent)
+	start := rubynum.Fdiv(rubynum.Sub(rubynum.Sub(rubynum.Add(logicalTop, from), rowTop), rect.Top), extent)
+	finish := rubynum.Fdiv(rubynum.Sub(rubynum.Sub(rubynum.Add(logicalTop, to), rowTop), rect.Top), extent)
 	offset := rubynum.Sub(rubynum.Sub(rubynum.Add(ruleX, rubynum.Fdiv(width, 2.0)), left), positions[boundary])
 	l.appendRule(cell, "vertical", side, start, finish, width, offset, look)
 	return nil

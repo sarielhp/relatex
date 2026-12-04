@@ -252,6 +252,11 @@ func (f *treeFill) owner(o *ownerIndex, p, at int, placed bool) string {
 		if entity == nil {
 			return ""
 		}
+		// A glyph inside a picture is the picture's own text, never its display's tag (decision 162: an exported
+		// TikZ picture is a figure only).
+		if !placed && f.inPicture(id) {
+			return ""
+		}
 		// A glyph inside a display formula's box that TeX did not set as formula material (the glyph map's formula
 		// column is 0: \eqno, \@eqnnum, \maketag@@@) is the display's tag: the block that prints it, else the container
 		// holding the display (a cell whose grid prints the tag beside the formula, papers5/1263).

@@ -85,6 +85,28 @@ func TestOwnerIndexBindsFormulasAndSlots(t *testing.T) {
 	}
 }
 
+// A glyph a picture drew (the glyph map's picture column) is the picture's own text: no document node owns
+// it, even when its flow item went into a block (decision 162; an exported TikZ picture is a figure only).
+func TestPictureGlyphsTakeNoNode(t *testing.T) {
+	document := &paperdoc.Document{Nodes: map[string]*paperdoc.Node{
+		"n-par": {Type: "paragraph", Provenance: paperdoc.Provenance{InspectionKey: "b1"}},
+	}}
+	slots := map[reading.SlotKey]string{{Owner: 5, Slot: 1, Page: 2}: "b1"}
+	page := glyphMapPage{Page: 2}
+	page.Glyphs.Text = []string{"x", "y"}
+	page.Glyphs.DX, page.Glyphs.DY = []int64{0, 0}, []int64{0, 0}
+	page.Glyphs.Formula, page.Glyphs.Owner, page.Glyphs.Slot = []int64{0, 0}, []int64{5, 5}, []int64{1, 1}
+	page.Glyphs.Flags, page.Glyphs.Picture = []int64{0, 0}, glyphPictureColumn{0, 3}
+	index := newOwnerIndex(document, nil, slots, nil)
+	if err := index.page(page); err != nil {
+		t.Fatal(err)
+	}
+	got := index.owners.Pages[0]
+	if got.Leaf[0] == 0 || got.Leaf[1] != 0 {
+		t.Fatalf("picture glyph leaves %v, want the document's text first and the picture's glyph unowned", got.Leaf)
+	}
+}
+
 // One glyph can paint several characters: an ellipsis ("…") is three periods to the native checks,
 // which read each character of a glyph's text as its own record. The owners' one entry per glyph
 // must spell them all, or the alignment looks for a second period the owners have no place for

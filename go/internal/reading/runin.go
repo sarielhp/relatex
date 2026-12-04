@@ -28,10 +28,38 @@ func (e *Evidence) observeTitled(item *FlowItem, owner *FlowCandidate, page any)
 	if titleSpans(block) == start {
 		if count := len(block.Content); count > 0 {
 			block.TitleSpans, block.HasTitleSpans = int64(count), true
+			if heading, ok := e.titleHeading(item); ok {
+				block.TitleEntity, block.HasTitleEntity = heading, true
+			}
 			e.titleSlot(owner, page)
 		}
 	}
 	return nil
+}
+
+// titleHeading is the run-in heading context that set an item's formula: the collector holds the
+// heading's context around the title (M.runin_begin), so a formula in the title records that
+// context even when the visible title ships in the paragraph of another context (a proof's).
+func (e *Evidence) titleHeading(item *FlowItem) (any, bool) {
+	if !item.RunInTitle || item.Formula == nil || e.input == nil {
+		return nil, false
+	}
+	if e.headingMath == nil {
+		e.headingMath = map[any]any{}
+		runIn := map[any]bool{}
+		for _, heading := range e.input.HeadingContexts {
+			if heading.RunIn {
+				runIn[heading.Entity] = true
+			}
+		}
+		for _, record := range e.input.Maths {
+			if runIn[record.Entity] {
+				e.headingMath[record.Formula] = record.Entity
+			}
+		}
+	}
+	entity, ok := e.headingMath[item.Formula]
+	return entity, ok
 }
 
 // titleSlot remembers that the active flow item is its block's run-in title, so its glyphs belong
