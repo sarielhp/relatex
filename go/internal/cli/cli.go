@@ -65,10 +65,14 @@ func rubyErrno(errno syscall.Errno) string {
 // messages is where a command warns while it runs (Kernel#warn's $stderr).
 var messages io.Writer = os.Stderr
 
+// terminalOutput is where a command's own text goes (Run's stdout), so it can read the terminal
+// width and decide whether to colour.
+var terminalOutput io.Writer = os.Stdout
+
 // Run is ProductCLI#run (with bin/relatex's choice between it and the development
 // commands): the exit status, after writing the report to stdout and messages to stderr.
 func Run(root string, arguments []string, stdout io.Writer, stderr *os.File) (status int) {
-	messages = stderr
+	messages, terminalOutput = stderr, stdout
 	conversionHuman = nil
 	command.Trace("relatex begins")
 	defer command.Trace("relatex ends")
@@ -102,17 +106,17 @@ func (s *session) report(stdout io.Writer, stderr io.Writer, colour bool) int {
 	switch {
 	case s.convert.human:
 		report := reportFile(toString(result.Get("directory")))
-		write(stderr, humanErrors(result, report, colour))
-		write(stdout, humanSummary(result, colour)+"\n")
+		write(stderr, humanErrors(result, report, colour, terminalWidth(stderr)))
+		write(stdout, humanSummary(result, colour, terminalWidth(stdout))+"\n")
 	default:
 		if lines := diagnosticLines(result); len(lines) > 0 {
-			write(stderr, diagnosticsText(lines, colour)+"\n")
+			write(stderr, diagnosticsText(lines, colour, terminalWidth(stderr))+"\n")
 		}
 		switch {
 		case summary != "":
 			write(stdout, summary+"\n")
 		case s.human != nil && !s.asReport:
-			write(stdout, s.human(result))
+			write(stdout, wrapText(s.human(result), terminalWidth(stdout)))
 		default:
 			write(stdout, string(ojson.Pretty(result))+"\n")
 		}
@@ -175,13 +179,13 @@ func finish(stdout io.Writer, stderr *os.File, colour bool, status *int) {
 		warn(stderr, "Error: "+typed.message)
 		*status = 2
 	case stagefail.Failure:
-		warn(stderr, failureOutput(typed.Message, colour))
+		warn(stderr, failureOutput(typed.Message, colour, terminalWidth(stderr)))
 		*status = 1
 	case systemFailure:
-		warn(stderr, failureOutput(typed.message, colour))
+		warn(stderr, failureOutput(typed.message, colour, terminalWidth(stderr)))
 		*status = 1
 	case error:
-		warn(stderr, failureOutput(typed.Error(), colour))
+		warn(stderr, failureOutput(typed.Error(), colour, terminalWidth(stderr)))
 		*status = 1
 	default:
 		panic(recovered)
@@ -301,11 +305,12 @@ func helperPath(name string) string {
 }
 
 // failureOutput is a failure as it is printed: for a person during a conversion that prints for one.
-func failureOutput(message string, colour bool) string {
+func failureOutput(message string, colour bool, widths ...int) string {
+	width := firstWidth(widths)
 	if conversionHuman != nil {
-		return withTeXNotice(message, humanFailure(message, colour), colour)
+		return withTeXNotice(message, humanFailure(message, colour, width), colour)
 	}
-	return withTeXNotice(message, failureText(message, colour), colour)
+	return withTeXNotice(message, failureText(message, colour, width), colour)
 }
 
 // Package-private stagefail and JSON decoding helpers.

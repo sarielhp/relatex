@@ -84,6 +84,67 @@ func TestHumanErrorsAreShortListedWithTheRest(t *testing.T) {
 	}
 }
 
+// On a terminal the summary puts the report on a dim line of its own instead of jamming it into
+// the sentence; a pipe keeps the one line scripts read.
+func TestHumanSummaryPutsTheReportOnItsOwnLineWithAWidth(t *testing.T) {
+	result := sampleResult(t, "diagnostic", 0, 1)
+	wide := humanSummary(result, false, 60)
+	if !strings.Contains(wide, "\n  Report:   ") || !strings.Contains(wide, "run.json") {
+		t.Errorf("wide summary = %q", wide)
+	}
+	if strings.Contains(wide, "report "+ojson.ToS(result.Get("directory"))) {
+		t.Errorf("report still inline: %q", wide)
+	}
+	narrow := humanSummary(result, false)
+	if !strings.Contains(narrow, "report ") || strings.Contains(narrow, "\n") {
+		t.Errorf("width-0 summary = %q", narrow)
+	}
+}
+
+// A conversion failure names its report and its evidence on separate lines, the report under the
+// same short link as the evidence directory.
+func TestHumanFailureNamesReportAndEvidenceSeparately(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	previous := conversionHuman
+	defer func() { conversionHuman = previous }()
+	work := filepath.Join(t.TempDir(), strings.Repeat("work", 12))
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "run.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	conversionHuman = &humanRun{attempt: work}
+	text := humanFailure("Conversion failed in layout: the page is too tall\nEvidence: "+work, false, 60)
+	if strings.Contains(text, "(report ") {
+		t.Errorf("report jammed inline: %q", text)
+	}
+	lines := strings.Split(text, "\n")
+	report, evidence := "", ""
+	for _, line := range lines {
+		if after, ok := strings.CutPrefix(line, "  Report:   "); ok {
+			report = after
+		}
+		if after, ok := strings.CutPrefix(line, "  Evidence: "); ok {
+			evidence = after
+		}
+	}
+	if report == "" || evidence == "" {
+		t.Fatalf("report or evidence line absent:\n%s", text)
+	}
+	if report != evidence+string(filepath.Separator)+"run.json" {
+		t.Errorf("report %q does not reuse evidence %q", report, evidence)
+	}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "  Report:") || strings.HasPrefix(line, "  Evidence:") {
+			continue // a path is one token and is never split
+		}
+		if visibleWidth(line) > 60 {
+			t.Errorf("line %q is %d wide", line, visibleWidth(line))
+		}
+	}
+}
+
 // --report keeps the JSON report on stdout; without it a conversion prints for a person.
 func TestReportIsAnOptionOfEveryConversionCommand(t *testing.T) {
 	for _, arguments := range [][]string{{"--report"}, {"convert", "--report"}, {"replay", "attempt", "--report"}} {

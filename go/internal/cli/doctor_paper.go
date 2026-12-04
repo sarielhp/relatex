@@ -438,42 +438,49 @@ func (r *paperReport) checkBibliography(bib bibUse, engine string) {
 	r.Ready = r.Ready && program.Found
 }
 
-// text is the report as doctor PAPER prints it.
-func (r *paperReport) text() string {
+// text is the report as doctor PAPER prints it on a pipe: plain and unwrapped.
+func (r *paperReport) text() string { return r.render(doctorStyle{}) }
+
+// render is the report as doctor PAPER prints it.
+func (r *paperReport) render(style doctorStyle) string {
 	var out strings.Builder
-	fmt.Fprintf(&out, "Paper     %s (%s read)\n", r.Main, countText(len(r.FilesRead), "source file"))
-	fmt.Fprintf(&out, "Checked   %d classes, packages and styles: %d bundled in the paper, %d missing\n", r.Checked, r.InPaper, len(r.Missing))
+	header := style.paint("Paper", "36") + "     " + r.Main + " (" + countText(len(r.FilesRead), "source file") + " read)"
+	out.WriteString(wrapText(header, style.width) + "\n")
+	checked := style.paint("Checked", "36") + fmt.Sprintf("   %d classes, packages and styles: %d bundled in the paper, %d missing",
+		r.Checked, r.InPaper, len(r.Missing))
+	out.WriteString(wrapText(checked, style.width) + "\n")
 	if r.LookupError != "" {
-		fmt.Fprintf(&out, "  MISSING  %s\n", r.LookupError)
+		out.WriteString(style.wrap("  "+style.paint(fmt.Sprintf("%-8s", "MISSING"), "1;31")+" ", strings.Repeat(" ", paperIndent), r.LookupError) + "\n")
 	}
+	cont := strings.Repeat(" ", paperIndent)
 	for _, missing := range r.Missing {
-		fmt.Fprintf(&out, "  MISSING  %-24s %s (\\%s)\n", missing.File, missing.Where, missing.Command)
-		fmt.Fprintf(&out, "  %-8s %-24s install: %s\n", "", "", missing.Hint)
+		prefix := "  " + style.paint(fmt.Sprintf("%-8s", "MISSING"), "1;31") + " " + fmt.Sprintf("%-24s", missing.File) + " "
+		out.WriteString(style.wrap(prefix, cont, fmt.Sprintf("%s (\\%s)", missing.Where, missing.Command)) + "\n")
+		out.WriteString(style.wrap(cont, cont, style.paint("install: "+missing.Hint, "2")) + "\n")
 	}
-	r.bibliographyText(&out)
-	out.WriteString("Not complete by design: only the files the source names are checked; the packages those load are not followed.\n")
+	out.WriteString(r.bibliographyText(style))
+	out.WriteString(wrapText("Not complete by design: only the files the source names are checked; the packages those load are not followed.", style.width) + "\n")
 	if r.Ready {
-		out.WriteString("\nReady.\n")
+		out.WriteString("\n" + style.paint("Ready.", "1;32") + "\n")
 	} else {
-		out.WriteString("\nNot ready: install the missing files and programs above.\n")
+		out.WriteString("\n" + style.paint("Not ready: install the missing files and programs above.", "1;31") + "\n")
 	}
 	return out.String()
 }
 
-func (r *paperReport) bibliographyText(out *strings.Builder) {
+func (r *paperReport) bibliographyText(style doctorStyle) string {
 	if r.Bibliography == nil {
-		out.WriteString("Bibliography  none needs a program\n")
-		return
+		return "Bibliography  none needs a program\n"
 	}
-	style := "BibTeX (\\bibliography)"
+	kind := "BibTeX (\\bibliography)"
 	if r.Bibliography.Biblatex {
-		style = "biblatex, backend " + map[bool]string{true: r.Bibliography.Backend, false: "biber (default)"}[r.Bibliography.Backend != ""]
+		kind = "biblatex, backend " + map[bool]string{true: r.Bibliography.Backend, false: "biber (default)"}[r.Bibliography.Backend != ""]
 	}
-	status := "ok " + r.Program.Path
+	status := style.paint("ok ", "32") + r.Program.Path
 	if !r.Program.Found {
-		status = "MISSING " + r.Program.Name + " install: " + r.Program.Hint
+		status = style.paint("MISSING ", "1;31") + r.Program.Name + " install: " + r.Program.Hint
 	}
-	fmt.Fprintf(out, "Bibliography  %s: %s\n", style, status)
+	return style.wrap("Bibliography  "+kind+": ", strings.Repeat(" ", 14), status) + "\n"
 }
 
 // doctorInstallHint is the install hint of a program in the program list, for this platform.
@@ -503,5 +510,5 @@ func doctorPaper(input, requested string, withTlmgr, asJSON bool) {
 		}
 		panic(&exitRequest{stdout: string(data) + "\n", status: status})
 	}
-	panic(&exitRequest{stdout: report.text(), status: status})
+	panic(&exitRequest{stdout: report.render(doctorStyleForOutput()), status: status})
 }

@@ -449,10 +449,30 @@ func (a *Archive) SelectMain(requested string, ignore []string) string {
 			files = append(files, path)
 		}
 	}
+	if requested != "" && !slices.Contains(files, requested) {
+		if reason := skippedReason(a.Manifest["skipped"], requested); reason != "" {
+			fail("Requested main is outside the archive, missing, or not a .tex file (skipped: %s)", reason)
+		}
+	}
 	selected, candidates, selection := sourceDirectory(filepath.Join(a.Directory, "files")).selectMain(files, requested, ignore)
 	a.Manifest["main"], a.Manifest["main_candidates"], a.Manifest["selection"] = selected, candidates, selection
 	a.write()
 	return selected
+}
+
+// skippedReason is the diagnostic recorded for a path skipped during a directory snapshot.
+func skippedReason(skipped any, path string) string {
+	entries, _ := skipped.([]any)
+	for _, value := range entries {
+		entry, _ := value.(map[string]any)
+		if entry["path"] != path {
+			continue
+		}
+		code, _ := entry["code"].(string)
+		reason, _ := entry["reason"].(string)
+		return strings.TrimSpace(code + ": " + reason)
+	}
+	return ""
 }
 
 func (d sourceDirectory) selectMain(files []string, requested string, ignore []string) (string, []any, string) {

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/command"
@@ -38,7 +39,35 @@ func pathExpression() string {
 	return `/[^\t\n\v\f\r :;,'"]+`
 }
 
+// minTerminalWidth is the narrowest width a terminal or COLUMNS may wrap to.
+const minTerminalWidth = 40
+
 var levelColours = map[string]string{"fatal": "1;31", "error": "31", "alert": "33", "warning": "36"}
+
+// terminalWidth is how many columns out wraps to: a valid COLUMNS wins, else the terminal's own
+// width when out is a terminal, else 0 (a pipe, a file or a test buffer keeps its lines whole).
+func terminalWidth(out any) int {
+	if columns := strings.TrimSpace(os.Getenv("COLUMNS")); columns != "" {
+		if width, err := strconv.Atoi(columns); err == nil && width > 0 {
+			return max(width, minTerminalWidth)
+		}
+	}
+	file, ok := out.(*os.File)
+	if !ok || file == nil || !isTerminal(file) {
+		return 0
+	}
+	width := terminalColumns(file)
+	if width <= 0 {
+		return 0
+	}
+	return max(width, minTerminalWidth)
+}
+
+// colourfulOut is colourful for a writer of any type: only a terminal gets ANSI codes.
+func colourfulOut(out any) bool {
+	file, ok := out.(*os.File)
+	return ok && colourful(file)
+}
 
 var levelPattern = regexp.MustCompile(`: (fatal|error|alert|warning)\[`)
 
@@ -58,24 +87,36 @@ func paint(text, code string, colour bool) string {
 }
 
 // failureText is TerminalReport.failure: `relatex: error: <message>`, its level word the only
-// red.
-func failureText(message string, colour bool) string {
+// red, wrapped to the first width when one is given.
+func failureText(message string, colour bool, widths ...int) string {
+	width := firstWidth(widths)
 	lines := messageLines(shorten(message))
 	head := ""
 	if len(lines) > 0 {
 		head = lines[0]
 	}
-	result := []string{"relatex: " + paint(levelWord, levelColours[levelWord], colour) + ": " + head}
+	headPrefix := "relatex: " + paint(levelWord, levelColours[levelWord], colour) + ": "
+	result := []string{wrapIndented(headPrefix, head, width)}
 	for _, line := range lines[1:] {
 		switch {
 		case strings.HasPrefix(line, "Evidence:"):
-			line = paint(line, "2", colour)
+			line = paint(wrapText(line, width), "2", colour)
 		case strings.HasPrefix(line, "  at "):
-			line = paint(line, "1", colour)
+			line = paint(wrapText(line, width), "1", colour)
+		default:
+			line = wrapText(line, width)
 		}
 		result = append(result, line)
 	}
 	return strings.Join(result, "\n")
+}
+
+// firstWidth is an optional wrapping width: 0 when a caller gives none.
+func firstWidth(widths []int) int {
+	if len(widths) > 0 {
+		return widths[0]
+	}
+	return 0
 }
 
 // messageLines is TerminalReport.lines: the message's lines, a long file name moved onto a
@@ -145,32 +186,34 @@ func pathMatches(line string) [][]int {
 	return matches
 }
 
-// diagnosticsText is TerminalReport.diagnostics: one per line, the level coloured.
-func diagnosticsText(lines []string, colour bool) string {
+// diagnosticsText is TerminalReport.diagnostics: one per line, the level coloured, wrapped to
+// the first width when one is given.
+func diagnosticsText(lines []string, colour bool, widths ...int) string {
+	width := firstWidth(widths)
 	painted := make([]string, len(lines))
 	for index, line := range lines {
-		painted[index] = levelPattern.ReplaceAllStringFunc(line, func(match string) string {
+		painted[index] = wrapText(levelPattern.ReplaceAllStringFunc(line, func(match string) string {
 			level := levelPattern.FindStringSubmatch(match)[1]
 			return ": " + paint(level, levelColours[level], colour) + "["
-		})
+		}), width)
 	}
 	return strings.Join(painted, "\n")
 }
 
-// shorten: directories named in the message, when long, become short links to them.
+// shorten: directories named in the message, when long, become short links to them; a file in
+// one keeps its name after the same link; a path under the home directory starts with ~.
 func shorten(message string) string {
+	links := map[string]string{}
 	var builder strings.Builder
 	last := 0
 	for _, match := range pathMatches(message) {
 		path := message[match[0]:match[1]]
-		if len(path) <= longPath {
-			continue
-		}
-		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		replacement := shortPath(links, path)
+		if replacement == path {
 			continue
 		}
 		builder.WriteString(message[last:match[0]])
-		builder.WriteString(link(path))
+		builder.WriteString(replacement)
 		last = match[1]
 	}
 	if last == 0 {
@@ -178,6 +221,55 @@ func shorten(message string) string {
 	}
 	builder.WriteString(message[last:])
 	return builder.String()
+}
+
+// shortPath is one path as a person reads it: under ~, or a long directory's short link, a file
+// under that link.
+func shortPath(links map[string]string, path string) string {
+	if len(path) <= longPath {
+		return homeShorten(path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return homeShorten(path)
+	}
+	if info.IsDir() {
+		return linkOnce(links, path)
+	}
+	parent := filepath.Dir(path)
+	if len(parent) <= longPath {
+		return homeShorten(path)
+	}
+	if parentInfo, err := os.Stat(parent); err != nil || !parentInfo.IsDir() {
+		return homeShorten(path)
+	}
+	return filepath.Join(linkOnce(links, parent), filepath.Base(path))
+}
+
+// linkOnce links a directory once per message, so a work directory and a file inside it show
+// the same short link.
+func linkOnce(links map[string]string, path string) string {
+	if target, ok := links[path]; ok {
+		return target
+	}
+	target := link(path)
+	links[path] = target
+	return target
+}
+
+// homeShorten replaces the home directory's prefix with ~.
+func homeShorten(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	if path == home {
+		return "~"
+	}
+	if strings.HasPrefix(path, home+string(filepath.Separator)) {
+		return "~" + path[len(home):]
+	}
+	return path
 }
 
 func link(path string) string {

@@ -329,6 +329,7 @@ func lintReport(items []a11ylint.Item, summary string, asJSON bool) string {
 		}
 		return string(data) + "\n"
 	}
+	width := terminalWidth(terminalOutput)
 	var out strings.Builder
 	counts := map[string]int{}
 	kinds := []string{}
@@ -337,9 +338,10 @@ func lintReport(items []a11ylint.Item, summary string, asJSON bool) string {
 		if item.Line > 0 {
 			location += fmt.Sprintf(":%d", item.Line)
 		}
-		fmt.Fprintf(&out, "%s: %s: %s\n  fix: %s\n", location, item.Kind, item.Message, item.Fix)
+		out.WriteString(wrapText(fmt.Sprintf("%s: %s: %s", location, item.Kind, item.Message), width) + "\n")
+		out.WriteString(wrapIndented("  fix: ", item.Fix, width) + "\n")
 		if item.Note != "" {
-			fmt.Fprintf(&out, "%s:%d: note: %s\n", item.File, max(item.NoteLine, 1), item.Note)
+			out.WriteString(wrapIndented(fmt.Sprintf("%s:%d: note: ", item.File, max(item.NoteLine, 1)), item.Note, width) + "\n")
 		}
 		if counts[item.Kind] == 0 {
 			kinds = append(kinds, item.Kind)

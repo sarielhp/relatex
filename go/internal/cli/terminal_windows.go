@@ -21,3 +21,16 @@ func isTerminal(file *os.File) bool {
 	}
 	return windows.SetConsoleMode(handle, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING) == nil
 }
+
+// terminalColumns is the console window's width in columns; 0 when it cannot be read.
+func terminalColumns(file *os.File) int {
+	var info windows.ConsoleScreenBufferInfo
+	if windows.GetConsoleScreenBufferInfo(windows.Handle(file.Fd()), &info) != nil {
+		return 0
+	}
+	width := int(info.Window.Right) - int(info.Window.Left) + 1
+	if width < 0 {
+		return 0
+	}
+	return width
+}

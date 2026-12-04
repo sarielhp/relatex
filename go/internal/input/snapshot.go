@@ -117,46 +117,91 @@ func directoryZIP(input, output string, exclude []string, products func([]string
 }
 
 // sourceFiles is SourceSnapshot.source_files: every regular file, plus every symbolic link to a
-// regular file inside the source (kept under the link's name with the target's bytes), failing
-// on more kept entries than the limit. Dangling links, links leaving the source or naming a
-// directory, and special files are skipped and returned as {path, code, reason} records.
+// regular file or a non-cyclic directory, kept under the link's name with the target's bytes,
+// failing on more kept entries than the limit. Dangling links, links to an ancestor directory
+// (a cycle), and special files are skipped and returned as {path, code, reason} records.
 func sourceFiles(input string, excluded []string) (files []string, skipped []any) {
-	files = []string{}
-	entries := int64(0)
-	err := filepath.WalkDir(input, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
+	root, err := fspath.Real(input)
+	check(err)
+	walker := snapshotWalker{input: input, excluded: excluded, ancestors: map[string]bool{root: true}}
+	check(walker.walk(input, root))
+	return walker.files, walker.skipped
+}
+
+// snapshotWalker is one directory walk. ancestors holds the actual paths of the directories on
+// the current stack, so a symbolic link back to one is a cycle rather than an endless descent.
+type snapshotWalker struct {
+	input     string
+	excluded  []string
+	ancestors map[string]bool
+	files     []string
+	skipped   []any
+	entries   int64
+}
+
+func (w *snapshotWalker) walk(directory, actual string) error {
+	entries, err := os.ReadDir(actual)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := w.visit(filepath.Join(directory, entry.Name()), filepath.Join(actual, entry.Name()), entry); err != nil {
 			return err
 		}
-		if path == input {
-			return nil
-		}
-		if entry.Type().IsRegular() && publicationStagingFile(entry.Name()) {
-			return nil
-		}
-		if slices.ContainsFunc(excluded, func(excludedPath string) bool { return within(path, excludedPath) }) {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if keep, reason := classify(input, path, entry); !keep {
-			skipped = append(skipped, skippedEntry(input, path, entry, reason))
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		entries++
-		if entries > Limits["entries"] {
-			fail("Source entry limit exceeded")
-		}
-		if !entry.IsDir() {
-			files = append(files, path)
-		}
+	}
+	return nil
+}
+
+func (w *snapshotWalker) skip(path string, entry fs.DirEntry, reason string) {
+	w.skipped = append(w.skipped, skippedEntry(w.input, path, entry, reason))
+}
+
+func (w *snapshotWalker) visit(path, actual string, entry fs.DirEntry) error {
+	if slices.ContainsFunc(w.excluded, func(excludedPath string) bool { return within(path, excludedPath) }) {
 		return nil
-	})
-	check(err)
-	return files, skipped
+	}
+	mode := entry.Type()
+	if mode.IsRegular() && publicationStagingFile(entry.Name()) {
+		return nil
+	}
+	if unportableName(entry.Name()) {
+		w.skip(path, entry, "file name with a backslash or control character cannot be stored portably in the snapshot")
+		return nil
+	}
+	isDirectory, isRegular := entry.IsDir(), mode.IsRegular()
+	if mode&fs.ModeSymlink != 0 {
+		target, err := fspath.Real(path)
+		if err != nil {
+			w.skip(path, entry, "dangling symbolic link")
+			return nil
+		}
+		info, err := os.Stat(target)
+		if err != nil {
+			w.skip(path, entry, "dangling symbolic link")
+			return nil
+		}
+		actual, isDirectory, isRegular = target, info.IsDir(), info.Mode().IsRegular()
+	}
+	if !isDirectory && !isRegular {
+		w.skip(path, entry, "special file (socket, FIFO or device)")
+		return nil
+	}
+	if isDirectory && w.ancestors[actual] {
+		w.skip(path, entry, "symbolic link cycle")
+		return nil
+	}
+	w.entries++
+	if w.entries > Limits["entries"] {
+		fail("Source entry limit exceeded")
+	}
+	if !isDirectory {
+		w.files = append(w.files, path)
+		return nil
+	}
+	w.ancestors[actual] = true
+	err := w.walk(path, actual)
+	delete(w.ancestors, actual)
+	return err
 }
 
 // skippedEntry is the record of a skipped entry: its relative path, diagnostic code and reason.
@@ -169,32 +214,6 @@ func skippedEntry(input, path string, entry fs.DirEntry, reason string) map[stri
 		code = "input.symlink_skipped"
 	}
 	return map[string]any{"path": fspath.Name(input, path), "code": code, "reason": reason}
-}
-
-// classify says whether a walked entry is kept, and why not when it is skipped. Links are
-// never followed into directories, so the walk cannot cycle.
-func classify(input, path string, entry fs.DirEntry) (bool, string) {
-	mode := entry.Type()
-	switch {
-	case unportableName(entry.Name()):
-		return false, "file name with a backslash or control character cannot be stored portably in the snapshot"
-	case entry.IsDir() || mode.IsRegular():
-		return true, ""
-	case mode&fs.ModeSymlink == 0:
-		return false, "special file (socket, FIFO or device)"
-	}
-	target, err := fspath.Real(path)
-	if err != nil {
-		return false, "dangling symbolic link"
-	}
-	if !within(target, input) {
-		return false, "symbolic link leading outside the source directory"
-	}
-	info, err := os.Stat(target)
-	if err != nil || !info.Mode().IsRegular() {
-		return false, "symbolic link to a directory or special file"
-	}
-	return true, ""
 }
 
 // verifyZIP is SourceSnapshot.verify_zip: every entry read back with the source file's digest.

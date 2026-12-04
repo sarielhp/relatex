@@ -527,7 +527,7 @@ func projectScratch(input string) string {
 	if root == "" {
 		root = filepath.Join(command.CacheRoot(), "projects")
 	}
-	return filepath.Join(root, name+"-"+hex.EncodeToString(sum[:])[:12])
+	return filepath.Join(root, name+"-"+hex.EncodeToString(sum[:])[:8])
 }
 
 // workspacePath is RunWorkspace#path: a path within the root that passes no symlink.

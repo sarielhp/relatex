@@ -171,7 +171,7 @@ func doctor(root string, asJSON bool) ojson.Object {
 		}
 		panic(&exitRequest{stdout: string(data) + "\n", status: status})
 	}
-	panic(&exitRequest{stdout: report.text(), status: status})
+	panic(&exitRequest{stdout: report.render(doctorStyleForOutput()), status: status})
 }
 
 func diagnose(root string, d linuxDistro) doctorReport {
@@ -322,59 +322,186 @@ func doctorDirectories() map[string]string {
 	return map[string]string{"cache": command.CacheRoot(), "temporary": temporary, "config": globalConfigPath()}
 }
 
-// text is the report as doctor prints it.
-func (r doctorReport) text() string {
-	var out strings.Builder
-	fmt.Fprintf(&out, "relatex %s (%s)\n\nPrograms\n", r.Version, r.Platform)
-	for _, check := range r.Tools {
-		out.WriteString(check.text())
+// doctorStyle is how the text form is drawn: colour on a terminal, wrapped to width columns.
+// The zero style is the old plain, unwrapped text that pipes, scripts and tests read.
+type doctorStyle struct {
+	colour bool
+	width  int
+}
+
+const (
+	programsIndent = 28
+	keyIndent      = 10
+	paperIndent    = 36
+)
+
+// paint colours text when the style asks for it.
+func (s doctorStyle) paint(text, code string) string { return paint(text, code, s.colour) }
+
+// wrap puts text after prefix, later lines under cont, when there is a width to wrap to.
+func (s doctorStyle) wrap(prefix, cont, text string) string {
+	if s.width > 0 {
+		return wrapHanging(prefix, cont, text, s.width)
 	}
-	fmt.Fprintf(&out, "\nTeX Live  %s\n", r.TeXLive)
+	return prefix + text
+}
+
+// doctorStyleForOutput reads the terminal behind the command's stdout.
+func doctorStyleForOutput() doctorStyle {
+	return doctorStyle{colour: colourfulOut(terminalOutput), width: terminalWidth(terminalOutput)}
+}
+
+// text is the report as doctor prints it on a pipe: plain and unwrapped.
+func (r doctorReport) text() string { return r.render(doctorStyle{}) }
+
+// render is the report as doctor prints it.
+func (r doctorReport) render(style doctorStyle) string {
+	var out strings.Builder
+	out.WriteString(style.paint("relatex "+r.Version+" ("+r.Platform+")", "1") + "\n\n")
+	out.WriteString(style.paint("Programs", "1") + "\n")
+	for _, check := range r.Tools {
+		out.WriteString(check.render(style))
+	}
+	out.WriteString("\n")
+	writeKeyRow(&out, style, "TeX Live", r.TeXLive)
 	if len(r.Missing) > 0 {
-		fmt.Fprintf(&out, "  missing TeX files: %s\n", strings.Join(r.Missing, ", "))
+		writeKeyLine(&out, style, style.paint("missing TeX files: "+strings.Join(r.Missing, ", "), "33"))
 	}
 	if r.TeXInstall != "" {
-		fmt.Fprintf(&out, "  install: %s\n", r.TeXInstall)
+		writeKeyLine(&out, style, style.paint("install: "+r.TeXInstall, "2"))
 	}
-	fmt.Fprintf(&out, "Sandbox   %s\n", r.Sandbox)
+	writeKeyRow(&out, style, "Sandbox", r.Sandbox)
 	for _, name := range []string{"cache", "temporary", "config"} {
-		fmt.Fprintf(&out, "%-9s %s\n", strings.ToUpper(name[:1])+name[1:], r.Directories[name])
+		writeKeyRow(&out, style, strings.ToUpper(name[:1])+name[1:], r.Directories[name])
 	}
 	for _, note := range r.Notes {
-		fmt.Fprintf(&out, "%s\n", note)
+		out.WriteString(wrapParagraph(note, style.width) + "\n")
 	}
+	out.WriteString(r.accessibility(style))
 	if r.Ready {
-		out.WriteString("\nReady.\n")
+		out.WriteString("\n" + style.paint("Ready.", "1;32") + "\n")
 	} else {
-		out.WriteString("\nNot ready: install the missing required programs above.\n")
+		out.WriteString("\n" + style.paint("Not ready: install the missing required programs above.", "1;31") + "\n")
 	}
 	return out.String()
 }
 
-func (c toolCheck) text() string {
-	if c.Path == "" {
-		kind, hint := "optional", c.Linux
-		if c.Required {
-			kind = "MISSING"
+// writeKeyRow is a labelled value under the key column.
+func writeKeyRow(out *strings.Builder, style doctorStyle, label, value string) {
+	prefix := style.paint(fmt.Sprintf("%-9s", label), "36") + " "
+	out.WriteString(style.wrap(prefix, strings.Repeat(" ", keyIndent), value) + "\n")
+}
+
+// writeKeyLine is an indented note under the key column.
+func writeKeyLine(out *strings.Builder, style doctorStyle, text string) {
+	prefix := strings.Repeat(" ", 2)
+	out.WriteString(style.wrap(prefix, strings.Repeat(" ", keyIndent), text) + "\n")
+}
+
+// accessibility lists the programs the --accessible claims and checks rest on, right above the
+// verdict.
+func (r doctorReport) accessibility(style doctorStyle) string {
+	var out strings.Builder
+	out.WriteString("\n" + style.paint("Accessibility", "1") + "\n")
+	cont := strings.Repeat(" ", programsIndent)
+	type claim struct {
+		name, needs string
+		required    bool
+	}
+	claims := []claim{
+		{"browser", "HTML WCAG 2.2 AA and EPUB Accessibility 1.1 claims", true},
+		{"verapdf", "PDF/UA-2 Tagged PDF claim", true},
+		{"tesseract", "optional: OCR of text in rasterized figures or drawn as strokes", false},
+	}
+	for _, claim := range claims {
+		check := r.tool(claim.name)
+		status, code := "ok", "32"
+		if check.Path == "" {
+			status, code = "missing", "33"
+			if claim.required {
+				code = "1;31"
+			}
 		}
+		prefix := "  " + style.paint(fmt.Sprintf("%-8s", status), code) + " " + fmt.Sprintf("%-16s", claim.name) + " "
+		out.WriteString(style.wrap(prefix, cont, claim.needs) + "\n")
+		if check.Path == "" {
+			hint := check.Linux
+			if runtime.GOOS == "windows" {
+				hint = check.Windows
+			}
+			if hint != "" {
+				out.WriteString(style.wrap(cont, cont, style.paint("install: "+hint, "2")) + "\n")
+			}
+		}
+	}
+	out.WriteString(style.wrap("  ", "  ", r.accessibilitySummary(style)) + "\n")
+	return out.String()
+}
+
+// accessibilitySummary is the one line on what the accessibility probes allow.
+func (r doctorReport) accessibilitySummary(style doctorStyle) string {
+	missing := []string{}
+	if r.tool("browser").Path == "" {
+		missing = append(missing, "HTML WCAG 2.2 AA and EPUB Accessibility 1.1 (browser)")
+	}
+	if r.tool("verapdf").Path == "" {
+		missing = append(missing, "PDF/UA-2 (verapdf)")
+	}
+	if len(missing) == 0 {
+		line := "All accessibility claims available (WCAG 2.2 AA, EPUB 1.1, PDF/UA-2)."
+		if r.tool("tesseract").Path == "" {
+			line += " OCR is unavailable."
+		}
+		return style.paint(line, "32")
+	}
+	return style.paint("Accessibility claims unavailable: "+strings.Join(missing, ", ")+".", "33")
+}
+
+// tool is one program's check by name.
+func (r doctorReport) tool(name string) toolCheck {
+	for _, check := range r.Tools {
+		if check.Name == name {
+			return check
+		}
+	}
+	return toolCheck{Name: name}
+}
+
+// text is one program as doctor prints it on a pipe.
+func (c toolCheck) text() string { return c.render(doctorStyle{}) }
+
+// render is one program as doctor prints it.
+func (c toolCheck) render(style doctorStyle) string {
+	var out strings.Builder
+	status, code := "ok", "32"
+	if c.Path == "" {
+		status, code = "optional", "33"
+		if c.Required {
+			status, code = "MISSING", "1;31"
+		}
+	}
+	prefix := "  " + style.paint(fmt.Sprintf("%-8s", status), code) + " " + fmt.Sprintf("%-16s", c.Name) + " "
+	cont := strings.Repeat(" ", programsIndent)
+	if c.Path == "" {
+		hint := c.Linux
 		if runtime.GOOS == "windows" {
 			hint = c.Windows
 		}
-		text := fmt.Sprintf("  %-8s %-16s install: %s\n", kind, c.Name, hint)
+		out.WriteString(style.wrap(prefix, cont, style.paint("install: "+hint, "2")) + "\n")
 		if c.Without != "" {
-			text += fmt.Sprintf("  %-8s %-16s without it: %s\n", "", "", c.Without)
+			out.WriteString(style.wrap(cont, cont, "without it: "+c.Without) + "\n")
 		}
 		if c.Note != "" {
-			text += fmt.Sprintf("  %-8s %-16s note: %s\n", "", "", c.Note)
+			out.WriteString(style.wrap(cont, cont, style.paint("note: "+c.Note, "2")) + "\n")
 		}
-		return text
+		return out.String()
 	}
-	text := fmt.Sprintf("  %-8s %-16s %s (%s)\n", "ok", c.Name, c.Path, c.Source)
+	out.WriteString(style.wrap(prefix, cont, c.Path+" ("+c.Source+")") + "\n")
 	if c.Version != "" {
-		text += fmt.Sprintf("  %-8s %-16s %s\n", "", "", c.Version)
+		out.WriteString(style.wrap(cont, cont, style.paint(c.Version, "2")) + "\n")
 	}
 	if c.Note != "" {
-		text += fmt.Sprintf("  %-8s %-16s note: %s\n", "", "", c.Note)
+		out.WriteString(style.wrap(cont, cont, style.paint("note: "+c.Note, "2")) + "\n")
 	}
-	return text
+	return out.String()
 }

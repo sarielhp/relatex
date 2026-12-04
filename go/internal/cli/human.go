@@ -169,15 +169,16 @@ func errorLines(result ojson.Object) []string {
 
 // humanErrors is the short list of error-level diagnostics: at most maxErrorLines, then how many
 // more the report holds.
-func humanErrors(result ojson.Object, report string, colour bool) string {
+func humanErrors(result ojson.Object, report string, colour bool, widths ...int) string {
+	width := firstWidth(widths)
 	lines := errorLines(result)
 	if len(lines) == 0 {
 		return ""
 	}
 	shown := lines[:min(len(lines), maxErrorLines)]
-	text := diagnosticsText(shown, colour)
+	text := diagnosticsText(shown, colour, width)
 	if more := len(lines) - len(shown); more > 0 {
-		text += fmt.Sprintf("\nand %d more in %s", more, report)
+		text += wrapText(fmt.Sprintf("\nand %d more in %s", more, homeShorten(report)), width)
 	}
 	return text + "\n"
 }
@@ -203,41 +204,85 @@ func requestedPlace(result ojson.Object) string {
 	return toString(result.Get("product"))
 }
 
-// humanSummary is the one line a conversion ends with.
-func humanSummary(result ojson.Object, colour bool) string {
+// humanSummary is the line a conversion ends with; a report path gets a line of its own when
+// there is a terminal width to wrap to.
+func humanSummary(result ojson.Object, colour bool, widths ...int) string {
+	width := firstWidth(widths)
 	errors, warnings := diagnosticCounts(result)
 	report := reportFile(toString(result.Get("directory")))
 	details := countText(errors, "error") + ", " + countText(warnings, "warning")
-	if report != "" {
-		details += "; report " + report
+	if width <= 0 && report != "" {
+		details += "; report " + homeShorten(report)
 	}
+	var line string
 	if result.Get("status") == "failed" {
 		reason := "see the report"
 		if lines := errorLines(result); len(lines) > 0 {
 			reason = lines[0]
 		}
-		return paint("Conversion failed", levelColours["error"], colour) + ": " + reason + " (" + details + ")"
+		line = paint("Conversion failed", levelColours["error"], colour) + ": " + reason + " (" + details + ")"
+	} else {
+		line = paint("Conversion succeeded", "32", colour) + ": " + homeShorten(requestedPlace(result)) + " (" + details + ")"
 	}
-	return paint("Conversion succeeded", "32", colour) + ": " + requestedPlace(result) + " (" + details + ")"
+	if width <= 0 {
+		return line
+	}
+	line = wrapText(line, width)
+	if report != "" {
+		line += "\n" + paint("  Report:   "+homeShorten(report), "2", colour)
+	}
+	return line
 }
 
-// humanFailure is what stops a conversion, for a person: the first line of the failure and the
-// report that holds the rest.
-func humanFailure(message string, colour bool) string {
+// humanFailure is what stops a conversion, for a person: the failure wrapped to the terminal,
+// then the report and the evidence on dim lines of their own.
+func humanFailure(message string, colour bool, widths ...int) string {
+	width := firstWidth(widths)
+	rawEvidence := evidencePath(messageLines(message))
 	lines := messageLines(shorten(message))
+	evidence := evidencePath(lines)
 	head := ""
 	if len(lines) > 0 {
 		head = lines[0]
 	}
-	text := paint("Conversion failed", levelColours["error"], colour) + ": " + head
+	label := paint("Conversion failed", levelColours["error"], colour)
+	prefix, headText := label+": ", head
 	if rest, said := strings.CutPrefix(head, "Conversion failed"); said {
-		text = paint("Conversion failed", levelColours["error"], colour) + rest
+		prefix, headText = label, rest
 	}
-	if report := reportFile(conversionHuman.attempt); report != "" {
-		text += " (report " + report + ")"
+	var out strings.Builder
+	out.WriteString(wrapHanging(prefix, strings.Repeat(" ", visibleWidth(prefix)), headText, width))
+	for _, line := range lines[min(1, len(lines)):] {
+		if strings.HasPrefix(strings.TrimSpace(line), "Evidence:") {
+			continue
+		}
+		out.WriteByte('\n')
+		out.WriteString(wrapText(line, width))
 	}
-	if len(lines) > 1 {
-		text += "\n" + strings.Join(lines[1:], "\n")
+	report := ""
+	if conversionHuman != nil {
+		report = reportFile(conversionHuman.attempt)
 	}
-	return text
+	if report != "" && rawEvidence != "" && strings.HasPrefix(report, rawEvidence+string(filepath.Separator)) {
+		report = evidence + report[len(rawEvidence):]
+	} else {
+		report = homeShorten(report)
+	}
+	if report != "" {
+		out.WriteString("\n" + paint("  Report:   "+report, "2", colour))
+	}
+	if evidence != "" {
+		out.WriteString("\n" + paint("  Evidence: "+evidence, "2", colour))
+	}
+	return out.String()
+}
+
+// evidencePath is the directory an Evidence line names, "" when there is none.
+func evidencePath(lines []string) string {
+	for _, line := range lines[min(1, len(lines)):] {
+		if after, ok := strings.CutPrefix(strings.TrimSpace(line), "Evidence:"); ok {
+			return strings.TrimSpace(after)
+		}
+	}
+	return ""
 }

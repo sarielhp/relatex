@@ -170,6 +170,56 @@ func TestDoctorRemoteBrowserReport(t *testing.T) {
 	}
 }
 
+// On a terminal doctor colours its headings and statuses and wraps to the width; on a pipe it
+// emits no ANSI codes at all and keeps its lines whole.
+func TestDoctorTextColoursAndWrapsOnlyWhenAsked(t *testing.T) {
+	report := doctorReport{Version: "9.9.9", Platform: "linux/amd64", Ready: true,
+		Tools: []toolCheck{
+			{Name: "lualatex", Path: "/opt/texlive/bin/lualatex", Source: "TeX Live", Required: true,
+				Version: "This is LuaHBTeX, a long version line that has to wrap somewhere on a terminal"},
+			{Name: "browser", Linux: "sudo apt install chromium", Without: "no browser rendering of the HTML"},
+			{Name: "verapdf", Path: "/usr/local/bin/verapdf", Source: "PATH"},
+			{Name: "tesseract", Path: "/usr/bin/tesseract", Source: "PATH"},
+		},
+		TeXLive: "/usr/local/texlive/2026", Sandbox: "none: TeX runs with its own file limits only",
+		Directories: map[string]string{"cache": "/c/cache", "temporary": "/c/tmp", "config": "/c/config"}}
+	plain := report.render(doctorStyle{})
+	if strings.Contains(plain, "\x1b[") {
+		t.Errorf("plain doctor has ANSI codes:\n%s", plain)
+	}
+	if !strings.Contains(plain, "Accessibility") || !strings.HasSuffix(plain, "Ready.\n") {
+		t.Errorf("plain doctor lacks the accessibility section or the last Ready line:\n%s", plain)
+	}
+	coloured := report.render(doctorStyle{colour: true, width: 60})
+	if !strings.Contains(coloured, "\x1b[") {
+		t.Error("coloured doctor has no ANSI codes")
+	}
+	for _, line := range strings.Split(coloured, "\n") {
+		if visibleWidth(line) > 60 {
+			t.Errorf("line %q is %d wide", line, visibleWidth(line))
+		}
+	}
+	if !strings.Contains(coloured, "Accessibility claims unavailable") {
+		t.Errorf("missing-claim summary absent:\n%s", coloured)
+	}
+}
+
+// The final line still says Ready. even though the Accessibility section names missing optional
+// programs, as docs/compliant/walkthrough.md tells instructors to confirm.
+func TestDoctorAccessibilitySectionPrecedesReady(t *testing.T) {
+	report := doctorReport{Version: "1", Platform: "linux/amd64", Ready: true,
+		Tools:       []toolCheck{{Name: "browser", Path: "/browser"}, {Name: "verapdf", Path: "/verapdf"}},
+		Directories: map[string]string{}}
+	text := report.render(doctorStyle{width: 80})
+	last := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if len(last) == 0 || last[len(last)-1] != "Ready." {
+		t.Errorf("last line is %q, want Ready.", last[len(last)-1])
+	}
+	if !strings.Contains(text, "All accessibility claims available (WCAG 2.2 AA, EPUB 1.1, PDF/UA-2).") {
+		t.Errorf("summary absent:\n%s", text)
+	}
+}
+
 func TestGuideExplainsUnmeasuredChecksAndPlatformSpecificEPSDoctor(t *testing.T) {
 	for _, guide := range []struct {
 		file     string
