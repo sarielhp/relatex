@@ -32,21 +32,7 @@ func (e *Evidence) unobservedItemBlocks(label *LabelRecord) []*Block {
 	if !strings.HasPrefix(label.Anchor, "Item.") && !custom {
 		return []*Block{}
 	}
-	var owner any
-	box := ""
-	for _, row := range e.input.FlowCandidates {
-		if !equalValues(row.Entity, label.Entity) {
-			continue
-		}
-		if less(row.Seq, label.Seq) {
-			box = markerBoxText(row)
-			continue
-		}
-		if row.Group == "paragraph" {
-			owner = row.Owner
-			break
-		}
-	}
+	owner, box := e.unobservedItemOwner(label)
 	if owner == nil {
 		return []*Block{}
 	}
@@ -56,6 +42,27 @@ func (e *Evidence) unobservedItemBlocks(label *LabelRecord) []*Block {
 			(opensWithMarker(leadingText(block), *marker) || custom && opensWithDelimitedMarker(leadingText(block), *marker) ||
 				inline && holdsWord(printedText(block), box))
 	}))
+}
+
+// unobservedItemOwner finds the first paragraph owner after label in label's entity along with
+// the last non-math marker box text recorded before label.
+func (e *Evidence) unobservedItemOwner(label *LabelRecord) (any, string) {
+	box := ""
+	for _, row := range e.input.FlowCandidates {
+		if !equalValues(row.Entity, label.Entity) {
+			continue
+		}
+		if less(row.Seq, label.Seq) {
+			if row.Group != "math" {
+				box = markerBoxText(row)
+			}
+			continue
+		}
+		if row.Group == "paragraph" {
+			return row.Owner, box
+		}
+	}
+	return nil, box
 }
 
 // countedLabelBlocks: a label on a user counter that a statement or a figure panel prints in
@@ -170,6 +177,32 @@ func customCounterLabel(label *LabelRecord) bool {
 var standardCounters = map[string]bool{"part": true, "chapter": true, "section": true, "subsection": true,
 	"subsubsection": true, "paragraph": true, "subparagraph": true, "equation": true, "figure": true, "table": true,
 	"footnote": true, "mpfootnote": true, "enumi": true, "enumii": true, "enumiii": true, "enumiv": true, "page": true}
+
+var listItemCounters = map[string]bool{"enumi": true, "enumii": true, "enumiii": true, "enumiv": true}
+
+// listItemEntity clears a stale list-item TargetEntity from an earlier closed list when a label
+// sits inside an unobserved/inline list (enumitem's enumerate*, paralist's inparaenum) whose
+// entity is neither TargetEntity nor a descendant of it (books/0003 item:obvious_affine_a/b).
+func (e *Evidence) listItemEntity(label *LabelRecord, entity any) any {
+	if !listItemCounters[label.Counter] || entity == nil || !positive(entity) || label.Entity == nil || !positive(label.Entity) {
+		return entity
+	}
+	if e.isEntityAncestor(entity, label.Entity) {
+		return entity
+	}
+	return int64(0)
+}
+
+func (e *Evidence) isEntityAncestor(ancestor, entity any) bool {
+	seen := map[any]bool{}
+	for current := entity; current != nil && positive(current) && !seen[current]; current = e.parents[current] {
+		if equalValues(current, ancestor) {
+			return true
+		}
+		seen[current] = true
+	}
+	return false
+}
 
 // algorithmicLineNumber is the number algorithmic prints before a numbered line ("15: ").
 var algorithmicLineNumber = regexp.MustCompile(`\A` + rubySpace + `*\d+:` + rubySpace + `+`)

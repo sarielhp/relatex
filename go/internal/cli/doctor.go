@@ -318,8 +318,27 @@ func sandboxMode() string {
 }
 
 func doctorDirectories() map[string]string {
-	temporary, _ := command.TempRoot()
-	return map[string]string{"cache": command.CacheRoot(), "temporary": temporary, "config": globalConfigPath()}
+	return map[string]string{"cache": command.CacheRoot(), "temporary": doctorTemporaryRoot(), "config": globalConfigPath()}
+}
+
+// doctorTemporaryRoot is the temporary directory relatex uses: RELATEX_TMP_ROOT when set, else a
+// TMPDIR the caller chose (not the system /tmp or /var/tmp, which relatex replaces at start-up),
+// else its own temporary root, else the system temporary directory.
+func doctorTemporaryRoot() string {
+	if root := os.Getenv("RELATEX_TMP_ROOT"); strings.TrimSpace(root) != "" {
+		return root
+	}
+	if directory := os.Getenv("TMPDIR"); directory != "" {
+		switch strings.TrimRight(directory, "/") {
+		case "", "/tmp", "/var/tmp":
+		default:
+			return directory
+		}
+	}
+	if temporary, ok := command.TempRoot(); ok && temporary != "" {
+		return temporary
+	}
+	return os.TempDir()
 }
 
 // doctorStyle is how the text form is drawn: colour on a terminal, wrapped to width columns.

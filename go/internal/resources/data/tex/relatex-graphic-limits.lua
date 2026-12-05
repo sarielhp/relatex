@@ -15,6 +15,14 @@ local link_attr = luatexbase.new_attribute('relatex.graphic.linkcolour')
 local space_attr = luatexbase.new_attribute('relatex.graphic.linkspace')
 -- Set on a picture that paints nothing but text (M.text_only): its kerns only position the text.
 local positioned_attr = luatexbase.new_attribute('relatex.graphic.positioned')
+-- Beamer's shrink (M.shrink_picture) marks the literals of the pgfpicture that scales a frame's text as moving
+-- text: the glyph map trusts them (relatex-glyph-map.lua trusted_literal, state 5) and reads the scale.
+local shrink_state = 5
+local state_attr
+local function state_attribute()
+  state_attr = state_attr or (luatexbase.attributes and luatexbase.attributes['relatex.graphic.state'])
+  return state_attr or nil
+end
 -- relatex-tables' context attribute, read to tell a table's rules from a picture's (decision 144).
 -- relatex-tables loads after this module, so it is looked up when the first picture begins.
 local table_attr
@@ -82,6 +90,10 @@ end
 -- is such a frame; its literals pass like link styling and it is no graphic context.
 local frame_next = false
 function M.frame_picture() frame_next = true end
+-- Beamer's shrunk frame sets its text through one pgfpicture whose transform scales it: the picture is no figure,
+-- its glyphs stay the frame's text, but its literals only move that text and its scale is read by the glyph map.
+local shrink_next = false
+function M.shrink_picture() shrink_next = true end
 -- Page furniture (a beamer theme's background, headline and footline: a slide-sized fill, the
 -- navigation dots, a progress bar) is decoration too: every picture begun inside it is.
 local decoration = 0
@@ -90,6 +102,13 @@ function M.decoration(on)
 end
 function M.begin(kind)
   assert(#stack < 64, 'Unsupported graphics context depth limit')
+  if shrink_next then
+    shrink_next = false
+    local state = state_attribute()
+    stack[#stack + 1] = {shrink=true, state=state, prior=state and (tex.getattribute(state) or -2147483647)}
+    if state then tex.setattribute(state, shrink_state) end
+    return
+  end
   if frame_next or decoration > 0 then
     frame_next = false
     stack[#stack + 1] = {frame=true, prior=tex.getattribute(link_attr) or -0x7FFFFFFF}
@@ -210,6 +229,10 @@ function M.end_picture()
 end
 function M.finish_picture()
   local frame = assert(table.remove(stack), 'Unbalanced unsupported graphics context')
+  if frame.shrink then
+    if frame.state then tex.setattribute(frame.state, frame.prior) end
+    return
+  end
   tex.setattribute(frame.frame and link_attr or attr, frame.prior)
   local tree = package.loaded['relatex-tree']
   if tree and frame.id then tree.close_box('picture') end
@@ -270,6 +293,10 @@ function M.retained(n, page)
   end
   if n.id ~= whatsit or n.subtype ~= literal then return end
   if node.has_attribute(n, link_attr) then return end
+  -- Beamer's shrink picture: its literals only place the frame's text (checked after graphic contexts so a
+  -- real pgfpicture/TikZ figure nested inside a shrunk frame still records its retained graphic source).
+  local state = state_attribute()
+  if state and node.has_attribute(n, state) == shrink_state then return end
   -- Some LuaTeX builds return the lookup key "data" for token-backed PDF
   -- literals (get_pdf_literal_direct_value has a duplicated type branch).
   -- That is not evidence of an empty/state-only literal. Reject uninspectable

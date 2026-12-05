@@ -372,7 +372,7 @@ local function broken_slots(n, source)
   local index, first_glyph = 1, nil
   for _, list in ipairs({before, n.post}) do
     for g in node.traverse_id(glyph, list) do
-      if index > #slots then break end
+      if index > #slots then return end -- record nothing rather than name glyphs that never got an owner
       local inserted = ok_disc and text_disc.inserted_hyphen(g, list == before, ligature, n.post ~= nil, index - 1)
         or (ligature and (g.char == 45 or g.char == 8208) and list == before)
       if node.has_attribute(g, owner_attr) == nil and not inserted then
@@ -622,9 +622,13 @@ end
 -- word check accepts a native gap that is exactly that kern. Nothing in the node list changes.
 local function record_user_kern(n, state)
   if n.id ~= kern or n.kern <= 0 or n.subtype ~= kern_subtype() then return false end
+  if #state.items > 0 or (state.gaps or 0) > 0 then
+    state.gap_width = (state.gap_width or 0) + n.kern
+  end
   local last = state.items[#state.items]
-  if not (last and last.type == 'text') then return false end
-  emit('slot_fact', {type = 'kern', owner = owner, slot = #state.items, width = n.kern})
+  if last and last.type == 'text' then
+    emit('slot_fact', {type = 'kern', owner = owner, slot = #state.items, width = n.kern})
+  end
   return true
 end
 
@@ -661,13 +665,17 @@ local function registered_word_space(n, state)
   return false
 end
 
--- A backspace as wide as a word gap (\hskip -1em after a heading number's \quad, cvpr) takes
--- the gap back: the words on both sides touch, so no logical space separates them.
-local function word_backspace(n, state)
+-- A negative user kern or plain glue (\!, \hskip -1em) that is neither picture positioning nor
+-- ulem's \uline leader cancellation reduces the horizontal gap between adjacent glyphs; when the
+-- net gap falls to a hairline or below, a pending word space is cancelled (Notation\!\! before
+-- amsthm's space, papers/0102; \hskip -1em after \quad, cvpr). Where positive gaps outrun
+-- backspaces (acmsmall's \enspace + \labelsep - \labelsep; amsthm's \thm@headsep + \labelwidth
+-- - \labelwidth - \labelsep, papers5:1185), a gap still prints.
+local function apply_negative_gap(n, state)
   -- A text-only picture's kerns place its text; they take back no word space.
-  if not state.font or state.space ~= ' ' or state.positioned then return false end
+  if not state.font or state.positioned or state.in_vlist then return false end
   local width
-  if n.id == kern and userkern and n.subtype == userkern then width = n.kern end
+  if n.id == kern and kern_subtype() and n.subtype == kern_subtype() then width = n.kern end
   if n.id == glue and (n.subtype == 0 or n.subtype == 13) then width = n.width end
   if not width or width >= 0 then return false end
   -- ulem's \uline sets each word as rule leaders of the word's width (between two overlaps of minus a pixel), then a
@@ -681,9 +689,13 @@ local function word_backspace(n, state)
     before = before.prev
   end
   if leaders and advance == 0 then return false end
-  local parameters = font.getfont(state.font)
-  local space = parameters and parameters.parameters.space or 0
-  return space > 0 and -width >= space and width
+  if #state.items > 0 or (state.gaps or 0) > 0 then
+    state.gap_width = (state.gap_width or 0) + width
+    if (state.gaps or 0) > 0 and state.gap_width <= hairline(state) then
+      state.space, state.space_glue, state.gaps = '', nil, 0
+    end
+  end
+  return true
 end
 
 -- The rows of an overlay (\ooalign: \baselineskip 0pt and \lineskiplimit -\maxdimen, the circle
@@ -856,7 +868,7 @@ local function space_before_captured_math(n, state)
     recorded_math_space[key] = true
     emit('slot_fact', {type = 'math_space', owner = owner_id, slot = slot, space = state.space})
   end
-  state.space, state.space_glue = '', nil
+  state.space, state.space_glue, state.gaps, state.gap_width = '', nil, 0, 0
 end
 
 -- The role mark (relatex-roles) of the front matter the glyph was typeset in: the flow item it makes carries it
@@ -999,6 +1011,10 @@ local function collect(head, state, overwrite, box)
         node.set_attribute(n, slot_attr, #state.items)
       elseif math and math.identity(n) then
         space_before_captured_math(n, state)
+      elseif not layout_discretionary(n) and node.has_attribute(n, owner_attr) then
+        -- An already-owned text glyph in a non-overwrite box (\eqref inside an align_set cell)
+        -- ends any pending gap before it, so leading glue never leaks across it onto following text.
+        state.space, state.space_glue, state.gaps, state.gap_width = '', nil, 0, 0
       end
     -- A box leader set once (acmart's affiliation comma, \cleaders\copy\@ACM@commabox) is that box's
     -- text; a fill that repeats its box (\dotfill) stays a gap (relatex-leaders).
@@ -1011,35 +1027,35 @@ local function collect(head, state, overwrite, box)
     -- is a hairline (an author mark's gap).
     elseif n.id == glue and (n.subtype == 13 or n.subtype == 0)
         and (n.width > hairline(state) or set_word_gap(n, state, box)) then
-      if n.subtype == 13 and M.text_styles and M.text_styles.space_glue then M.text_styles.space_glue(state.font, n) end
-      state.space, state.gaps = ' ', (state.gaps or 0) + 1
-      state.gap_width = (state.gap_width or 0) + n.width
-      state.space_glue = {width = n.width, font = state.font}
+      local effective = n.width > hairline(state) and n.width or node.effective_glue(n, box)
+      state.gap_width = (state.gap_width or 0) + effective
+      if state.gap_width > hairline(state) then
+        if n.subtype == 13 and M.text_styles and M.text_styles.space_glue then M.text_styles.space_glue(state.font, n) end
+        state.space, state.gaps = ' ', (state.gaps or 0) + 1
+        state.space_glue = {width = n.width, font = state.font}
+      end
     elseif registered_word_space(n, state) then
-      state.space = ' '
+      state.space, state.gaps, state.gap_width = ' ', 0, 0
       state.space_glue = {width = n.width, font = state.font}
     -- \newline and \\ end a line with \hfil\break: stretch but no width, so the words on both
-    -- sides would read as one.
-    elseif n.id == glue and n.next and n.next.id == penalty and n.next.penalty <= -10000 then
-      state.space = ' '
+    -- sides would read as one. Inside a box (a class's running-head \hbox) \break breaks no
+    -- line: the glue prints as nothing, so the words stay one (papers4/1090's "gap: Missingness").
+    elseif n.id == glue and n.next and n.next.id == penalty and n.next.penalty <= -10000
+        and state.group == 'paragraph' and not box then
+      state.space, state.gaps, state.gap_width = ' ', 0, 0
     -- A forced break with no glue before it (amsldoc's "often to the\break complex") still ends
     -- the paragraph's line: the words on the two lines are two words.
     elseif n.id == penalty and n.penalty <= -10000 and state.group == 'paragraph' and not box then
-      state.space = ' '
+      state.space, state.gaps, state.gap_width = ' ', 0, 0
     elseif word_gap(n, state) then
-      state.space, state.gaps = ' ', (state.gaps or 0) + 1
       state.gap_width = (state.gap_width or 0) + n.kern
+      if state.gap_width > hairline(state) then
+        state.space, state.gaps = ' ', (state.gaps or 0) + 1
+      end
     elseif record_user_kern(n, state) then
-      -- recorded only
-    -- A backspace takes back one word gap: where two gaps stand before it (acmsmall's theorem head: the
-    -- label's \enspace, then the \labelsep the item adds, which the head's \hskip-\labelsep cancels) the
-    -- other still separates the head from its body ("LEMMA 3.2. Let"). Where the gaps' widths outrun the
-    -- backspaces, a gap still prints: amsthm's \thm@headsep before an item label that opens the theorem (the
-    -- \labelwidth glue it adds, less \labelwidth and \labelsep: papers5:1185 "Assumption II.1. (A1)").
-    elseif word_backspace(n, state) then
-      state.gaps = (state.gaps or 1) - 1
-      state.gap_width = (state.gap_width or 0) + word_backspace(n, state)
-      if state.gaps <= 0 and state.gap_width <= hairline(state) then state.space = '' end
+      -- gap width updated and text-item thin kern recorded
+    elseif apply_negative_gap(n, state) then
+      -- gap width updated and cancelled if <= hairline
     elseif n.id == hlist or n.id == vlist then
       -- A raised accent is the one glyph of a box set between its accent kerns.
       state.accent_box = n.id == hlist and n.head ~= nil and n.head.next == nil and n.head.id == glyph and accent_set(n)
@@ -1066,8 +1082,9 @@ local function collect(head, state, overwrite, box)
       -- does a row the next row overlays (\ooalign).
       if vertical_line and following_line(head, n) and not overlaid_row(n) then
         local last = state.items[#state.items]
+        state.gap_width = 0
         if last and not (last.text and last.text:sub(-1) == '-') and not hyphenated_line(n) then
-          state.space = ' '
+          state.space, state.gaps = ' ', 0
           state.breaks = state.breaks or {}
           state.breaks[#state.items] = true
         end

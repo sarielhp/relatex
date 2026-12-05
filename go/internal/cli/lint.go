@@ -38,7 +38,7 @@ func lintSpec(root string) commandSpec {
 			" for the document (opt-in)", func() { request.math = true }),
 		switchFlag("--strict", "Exit with status 1 when anything is listed", func() { request.strict = true }),
 		switchFlag("--json", "Print the items as JSON", func() { request.asJSON = true }),
-		textFlag("--annotate <dir>", "Write the annotated review copy of the source to DIR (decision 098)", &request.annotate),
+		textFlag("--annotate <dir>", "Write the annotated review copy of the source to DIR", &request.annotate),
 		textFlag("--patch <file>", "Write the source suggestions as a unified diff to FILE (apply with patch -p1)", &request.patch),
 		textFlag("--accept <file>", "With --patch: keep only the items the review page's saved decisions tick (relatex/lint.toml)",
 			&request.accept),
@@ -290,9 +290,14 @@ func patchStats(diff string) (edits, files int) {
 	return edits, files
 }
 
-// lintPaper reads the paper's sources, its sidecar and the last conversion's drawn figures.
+// lintPaper reads the paper's sources, its sidecar and the last conversion's drawn figures. An
+// explicit --main wins; otherwise a .tex positional argument names the main file.
 func lintPaper(place altPlace, requested string) a11ylint.Paper {
-	main, err := a11ylint.FindMain(place.directory, requested)
+	main := requested
+	if main == "" {
+		main = place.main
+	}
+	main, err := a11ylint.FindMain(place.directory, main)
 	if err != nil {
 		failRuntime("%v", err)
 	}

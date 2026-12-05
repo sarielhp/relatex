@@ -44,6 +44,7 @@ func TestParseAbsolute(t *testing.T) {
 	}{
 		{"http://example.com/path?q=1#frag", URI{Scheme: new("http"), Host: new("example.com"), Query: new("q=1")}},
 		{"HTTP://User:Pass@example.com:8080/a", URI{Scheme: new("http"), Userinfo: new("User:Pass"), Host: new("example.com")}},
+		{"HTTP://Example.COM:8080/a", URI{Scheme: new("http"), Host: new("Example.COM")}},
 		{"HTTP://@host/", URI{Scheme: new("http"), Host: new("host")}},
 		{"http://[::1]:80/x", URI{Scheme: new("http"), Host: new("[::1]")}},
 		{"http://[v1.fe80::a]/", URI{Scheme: new("http"), Host: new("[v1.fe80::a]")}},

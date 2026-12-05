@@ -229,7 +229,7 @@ func applyPlace(item map[string]any, place gaplocate.Place) {
 	if place.Index > 0 {
 		item["table"], item["of"] = int64(place.Index), int64(place.Of)
 	}
-	putText(item, "caption", clip(place.Caption, 80))
+	putText(item, "caption", clip(place.Caption, colourCaptionLimit))
 }
 
 func optStr(value *string) any {

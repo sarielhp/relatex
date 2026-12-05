@@ -11,7 +11,7 @@ import (
 )
 
 // FontEvidence records the bindings written to fonts.json and to the table proof.
-type FontEvidence struct {
+type FontEvidence struct { //nolint:recvcheck // Value receiver on MarshalJSON satisfies json.Marshaler; UnmarshalJSON and records use *FontEvidence.
 	PDFSHA256     string
 	Bindings      map[string]FontBinding
 	schemaVersion *string // nil for newly constructed evidence
@@ -25,7 +25,7 @@ type fontEvidenceJSON struct {
 	Bindings      *map[string]FontBinding `json:"bindings,omitempty"`
 }
 
-func (e *FontEvidence) version() string {
+func (e FontEvidence) version() string { //nolint:recvcheck // Value receiver paired with MarshalJSON.
 	if e.schemaVersion != nil {
 		return *e.schemaVersion
 	}
@@ -33,7 +33,7 @@ func (e *FontEvidence) version() string {
 }
 
 // MarshalJSON encodes the font evidence preserving schema version and bindings presence.
-func (e *FontEvidence) MarshalJSON() ([]byte, error) {
+func (e FontEvidence) MarshalJSON() ([]byte, error) { //nolint:recvcheck // Non-pointer FontEvidence must satisfy json.Marshaler.
 	wire := fontEvidenceJSON{SchemaVersion: new(e.version()), PDFSHA256: e.PDFSHA256}
 	if e.Bindings != nil || e.bindingsNull {
 		wire.Bindings = &e.Bindings

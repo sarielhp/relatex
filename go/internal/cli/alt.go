@@ -30,10 +30,31 @@ func altSpec(root string) commandSpec {
 		subcommands: []commandSpec{altDraftSpec(root), altReviewSpec(root), altAcceptSpec(), altImportSpec(), altSetSpec(), altGeometrySpec(root)}}
 }
 
+// paperArg resolves a positional paper argument, as convert and doctor take it: a .tex file is its
+// directory with that file as the main file; a directory (or a path that is not a file yet) passes
+// as is. Any other regular file is refused with the paper forms named, never an internal path.
+func paperArg(path string) (directory, main string) {
+	info, err := os.Stat(expandPath(path))
+	if err != nil || !info.Mode().IsRegular() {
+		return path, ""
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".tex") {
+		fail(path + " is a file: expected a paper directory or a .tex file")
+	}
+	return filepath.Dir(path), filepath.Base(path)
+}
+
+// isTexFile is whether path is an existing regular .tex file.
+func isTexFile(path string) bool {
+	info, err := os.Stat(expandPath(path))
+	return err == nil && info.Mode().IsRegular() && strings.EqualFold(filepath.Ext(path), ".tex")
+}
+
 // altPlace is a paper directory and its output directory, from the arguments and the settings.
 type altPlace struct {
 	root              string
 	directory, output string
+	main              string // the main file, when the argument was a .tex file
 	settings          ojson.Object
 }
 
@@ -43,7 +64,7 @@ func newAltPlace(root string, rest []string, output string) altPlace {
 	}
 	place := altPlace{root: root, directory: ".", output: output}
 	if len(rest) == 1 {
-		place.directory = rest[0]
+		place.directory, place.main = paperArg(rest[0])
 	}
 	place.settings, _ = loadConfig(place.directory)
 	if place.output == "" {
@@ -189,12 +210,12 @@ func altReview(root string, rest []string, output string) ojson.Object {
 
 // splitDirectory takes the paper directory out of the positional arguments, as alt draft and alt review
 // read it: with --all the one positional is the directory; with names a last argument that is an
-// existing directory is (after at least one name). --paper keeps working.
+// existing directory or a .tex file is (after at least one name). --paper keeps working.
 func splitDirectory(rest []string, directory string, all bool) ([]string, string) {
 	if all && len(rest) == 1 {
 		return nil, rest[0]
 	}
-	if !all && len(rest) > 1 && isDirectory(rest[len(rest)-1]) {
+	if !all && len(rest) > 1 && (isDirectory(rest[len(rest)-1]) || isTexFile(rest[len(rest)-1])) {
 		return rest[:len(rest)-1], rest[len(rest)-1]
 	}
 	return rest, directory
@@ -223,6 +244,7 @@ func altAccept(rest []string, directory string, all bool) ojson.Object {
 	if all == (len(rest) > 0) {
 		fail("name the figures to accept, or give --all and no names")
 	}
+	directory, _ = paperArg(directory)
 	place := altPlace{directory: expandPath(directory)}
 	sidecar := place.sidecar()
 	if all {
@@ -265,6 +287,7 @@ func altImport(rest []string, directory string) ojson.Object {
 	if len(rest) == 2 {
 		directory = rest[1]
 	}
+	directory, _ = paperArg(directory)
 	decisions, err := figdesc.ReadReview(expandPath(rest[0]))
 	if err != nil {
 		failRuntime("%v", err)
@@ -317,6 +340,7 @@ func altSet(rest []string, directory string, fields map[string]string) ojson.Obj
 	if len(rest) == 2 {
 		directory = rest[1]
 	}
+	directory, _ = paperArg(directory)
 	sidecar := altPlace{directory: expandPath(directory)}.sidecar()
 	if err := sidecar.SetTexts(rest[0], fields); err != nil {
 		failRuntime("%v", err)

@@ -248,6 +248,16 @@ local function content(head, result, parent, own)
       local visible = n.id == glyph or (width > 0 and height + depth > 0)
       if visible then
         if n.id == glyph then result.glyphs = result.glyphs + 1 else result.rules = result.rules + 1 end
+        -- An included graphic is a rule node of its own subtype (as in paint, which emits no
+        -- 'rule' record for either): 'image', or 'box' when clipped (a form), the pair the
+        -- glyph map and math code call graphic -- never an ordinary (subtype 0) table rule,
+        -- which stays counted above and still must match its paint. The cell holds a picture,
+        -- whose own strokes are no table rules. Its ink here is that one rule node, covered
+        -- by its one flow slot, as a graphic_item's ink is covered by the picture's slot.
+        if n.id == rule and (rule_names[n.subtype] == 'image' or rule_names[n.subtype] == 'box') then
+          result.graphics = (result.graphics or 0) + 1
+          result.graphic_ink = (result.graphic_ink or 0) + 1
+        end
         if n.id == glyph then
           local face = face_of(n.font)
           local size = face and face.size or 0
@@ -311,15 +321,22 @@ local function identities(head, result, glyph_only, own)
   end
 end
 local function has_own_alignment(head, own, cache)
+  -- The cache is shared by nested tables during one scan: key it by the table asked about,
+  -- or a nested table's false answer hides the outer table's alignment (and its rows).
+  local own_cache = cache[own]
+  if not own_cache then
+    own_cache = {}
+    cache[own] = own_cache
+  end
   for item in node.traverse(head) do
     if item.id == hlist and item.subtype == alignment and node.has_attribute(item, table_attr) == own then
       return true
     elseif item.id == hlist or item.id == vlist then
       local key = node.direct.todirect(item)
-      local cached = cache[key]
+      local cached = own_cache[key]
       if cached == nil then
         cached = has_own_alignment(item.head, own, cache)
-        cache[key] = cached
+        own_cache[key] = cached
       end
       if cached then return true end
     end
@@ -423,9 +440,15 @@ local function next_logical_row(table_id)
   return next_row
 end
 local function stamp_cell_attr(head, serial_id, own)
+  local tree = package.loaded['relatex-tree']
+  local box_attr = luatexbase.attributes['relatex.box_entity']
   for item in node.traverse(head) do
     local foreign = own and (node.has_attribute(item, table_attr) or own) ~= own
-    if not foreign then
+    -- A float, note, note mark or furniture nested in the \noalign box is its own container:
+    -- its nodes are not this cell's.
+    local b = box_attr and node.has_attribute(item, box_attr)
+    local barrier = tree and tree.is_table_noalign and b and b > 0 and not tree.is_table_noalign(item)
+    if not foreign and not barrier then
       node.set_attribute(item, cell_attr, serial_id)
       if item.id == hlist or item.id == vlist then stamp_cell_attr(item.head, serial_id, own)
       elseif item.id == disc then

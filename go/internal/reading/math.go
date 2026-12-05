@@ -3,6 +3,7 @@ package reading
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/notes"
@@ -97,6 +98,7 @@ func (e *Evidence) observeMath(item *FlowItem, owner *FlowCandidate, page any) e
 
 func (e *Evidence) finishPendingMath(pending *pendingMath) error {
 	e.mathIndex += 1 + len(pending.nested) + pending.foreign
+	e.noteMergedTagRow(pending)
 	if style, known := e.tagStyles[toS(pending.formula)]; known && pending.tag != nil {
 		pending.tag.Style = style
 	}
@@ -117,6 +119,33 @@ func (e *Evidence) finishPendingMath(pending *pendingMath) error {
 	}
 	e.pending = nil
 	return nil
+}
+
+// noteMergedTagRow records a display formula whose mixed tag TeX set as part of the formula
+// itself (books/0004 page 541: \tag{for $r = ...$} on the last align* row, inside a proof
+// display the collector converts twice). No glyph of such a row is tag-marked (the shipped
+// conversion's tag glyphs carry no mark, where plain text marks them and the trial conversion
+// did), so the tag's math is no formula of its own beside the row: the finished MathML splices
+// it into the row's label cell (mathml.MergeMixedTagFormulas at the document build). A
+// tag-marked row's mixed tag keeps its tag formula, a formula of its own.
+func (e *Evidence) noteMergedTagRow(pending *pendingMath) {
+	if pending.block.Type != "display_math" {
+		return
+	}
+	if _, tagged := e.taggedFormulaSet()[toS(pending.formula)]; tagged {
+		return
+	}
+	source, err := e.formulaMathMLFor(pending.formula)
+	if err != nil || !strings.Contains(source, mathml.TagFormulaClass) {
+		return
+	}
+	if !mathml.HasMixedTagLabel(source) {
+		return
+	}
+	if e.mergedTagRows == nil {
+		e.mergedTagRows = map[string]int64{}
+	}
+	e.mergedTagRows[toS(pending.formula)] = asInt(pending.formula)
 }
 
 func (pending *pendingMath) hasMarker() bool {

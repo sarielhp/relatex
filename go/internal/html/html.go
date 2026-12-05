@@ -32,8 +32,8 @@ body { max-width: 110ch; margin: 1rem auto; padding: 0 1rem 2rem; line-height: 1
 nav { font-family: system-ui, sans-serif; border-top: 1px solid var(--rule); margin-top: 2.5rem; padding-top: 1rem; }
 nav h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
 nav ol { list-style: none; margin: 0; padding: 0; }
-nav ol :is(ol) { padding-left: 1.5rem; }
-nav li { margin: .25rem 0; }
+` + "nav ol ol { padding-left: 1.5rem; }\n" + //nolint:dupword // CSS descendant selector for nested ordered lists in nav.
+	`nav li { margin: .25rem 0; }
 a { color: var(--link); text-underline-offset: .2em; }
 h2, h3, h4, h5, h6 { font-size: 1.5em; line-height: 1.3; margin: 2rem 0 .83em; }
 h1.title { font-size: 1em; font-weight: normal; margin: 1rem 0; white-space: pre-wrap; }

@@ -233,6 +233,7 @@ type RuleSegment struct {
 	ThicknessSP any
 	OffsetSP    any
 	Look        RuleLook
+	AreaFill    bool
 }
 
 // ClassicCell is one cell in a classic table projection.

@@ -292,3 +292,40 @@ func TestWritePDFWithoutLayoutFails(t *testing.T) {
 	}()
 	w.Write("pdf", directory)
 }
+
+func TestWriteTypstCompilesDocumentPDF(t *testing.T) {
+	if command.Resolve("typst") == "" {
+		t.Skip("typst compiler not available")
+	}
+	directory := filepath.Join(t.TempDir(), "out")
+	w := &Writer{
+		Root:         "../../..",
+		CompileTypst: true,
+		Part: func(key string) any {
+			if key == "document" {
+				return minimalDocument()
+			}
+			return nil
+		},
+	}
+	report := w.Write("typst", directory)
+	found := false
+	for _, pair := range report {
+		if pair.Key() == "compilation" {
+			found = true
+			obj, ok := pair.Value().(ojson.Object)
+			if !ok {
+				t.Fatalf("compilation = %T, want ojson.Object", pair.Value())
+			}
+			if got := obj[0].Value(); got != "compiled" {
+				t.Errorf("compilation status = %v, want compiled", got)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("report has no compilation")
+	}
+	if _, err := os.Stat(filepath.Join(directory, "document.pdf")); err != nil {
+		t.Errorf("document.pdf: %v", err)
+	}
+}

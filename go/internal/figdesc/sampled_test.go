@@ -51,6 +51,20 @@ func TestSampledNeedsItsNames(t *testing.T) {
 	}
 }
 
+// The header of a sidecar relatex creates carries no internal decision jargon for the author.
+func TestSidecarHeaderHasNoDecisionJargon(t *testing.T) {
+	sidecar, err := Parse("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.Set("a", "alt", "A circle."); err != nil {
+		t.Fatal(err)
+	}
+	if text := string(sidecar.Bytes()); !strings.HasPrefix(text, "# Figure descriptions") || strings.Contains(text, "(decision") {
+		t.Errorf("sidecar header:\n%s", text)
+	}
+}
+
 // Applied, a sampled entry counts apart from the reviewed ones and keeps its provenance in the document.
 func TestApplyCountsSampled(t *testing.T) {
 	sidecar, _ := Parse(strings.Replace(sampledDraft, `"model"`, `"sampled"`, 1))

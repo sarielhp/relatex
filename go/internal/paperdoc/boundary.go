@@ -426,7 +426,8 @@ func decodeDegradationRow(row map[string]any) DegradationRow {
 
 func decodeReading(reading map[string]any) *readingIn {
 	r := &readingIn{verified: needKey(reading, "status") == "verified", blocks: decodeBlocks(needListKey(reading, "blocks")),
-		structure: decodeStructure(needMapKey(reading, "structure")), nestedMath: map[string]bool{}, taggedFormulas: map[string]bool{}}
+		structure: decodeStructure(needMapKey(reading, "structure")), nestedMath: map[string]bool{}, taggedFormulas: map[string]bool{},
+		mergedTags: map[string]bool{}}
 	notes := needMapKey(reading, "notes")
 	r.notesVerified, r.notesDetail = needKey(notes, "status") == "verified", notes["diagnostics"]
 	for _, value := range needListKey(notes, "notes") {
@@ -474,6 +475,10 @@ func decodeReadingMath(r *readingIn, reading map[string]any) {
 	tagged, _ := reading["tagged_formulas"].([]any)
 	for _, formula := range tagged {
 		r.taggedFormulas[ojson.ToS(formula)] = true
+	}
+	merged, _ := reading["merged_tag_formulas"].([]any)
+	for _, formula := range merged {
+		r.mergedTags[ojson.ToS(formula)] = true
 	}
 }
 

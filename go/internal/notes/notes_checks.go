@@ -102,20 +102,29 @@ func (n *Notes) resolveCallsite(block *Block, span *Span, callOwners map[*Span]i
 	if !hasNote && mark.Label == "" {
 		note, hasNote, expected = n.typedTarget(span)
 	}
-	if !hasNote || n.emptyView(note) {
+	var v *view
+	var verr error
+	if hasNote {
+		v, verr = n.view(note)
+	}
+	if !hasNote || verr != nil || (len(v.blocks) == 0 && n.untreed[note]) {
 		n.diagnostics = append(n.diagnostics, Diagnostic{Code: "unresolved_footnote_call", Mark: span.Mark, HasMark: true})
 		replaceWithText(span)
 		return nil
 	}
-	v, err := n.view(note)
-	if err != nil {
-		return err
+	if len(v.blocks) == 0 {
+		// The mark prints and hyperref links it, but the body's insert never reaches the page (a \footnote in a
+		// theorem's head set in an \hbox): TeX still printed a call, so the document keeps the call to an empty note
+		// rather than losing it. The note has no body text to print.
+		n.diagnostics = append(n.diagnostics, Diagnostic{Code: "footnote_body_unshipped", Mark: span.Mark, HasMark: true})
 	}
 	if !evidence.SameMark(stripSpace(span.Text), markReading(mark.Printed, expected)) {
 		n.diagnostics = append(n.diagnostics, Diagnostic{Code: "footnote_call_number_mismatch", Mark: span.Mark, HasMark: true})
 	}
 	span.Note, span.HasNote = note, true
-	span.TargetBlock = v.blocks[0].ID
+	if len(v.blocks) > 0 {
+		span.TargetBlock = v.blocks[0].ID
+	}
 	v.callsites = append(v.callsites, Callsite{ID: span.ID, Mark: span.Mark, Block: block.ID})
 	return nil
 }
@@ -128,11 +137,6 @@ func (n *Notes) callsiteOwner(block *Block, span *Span, callOwners map[*Span]int
 		return n.ownerOf(printer, true)
 	}
 	return n.ownerOf(block.Owner, block.HasOwner)
-}
-
-func (n *Notes) emptyView(note int64) bool {
-	v, err := n.view(note)
-	return err != nil || len(v.blocks) == 0
 }
 
 func (n *Notes) markOf(span *Span) (MarkRec, bool) {
@@ -261,6 +265,13 @@ func (n *Notes) validateBody(v *view) error {
 			code = "footnote_title_note"
 		}
 		n.diagnostics = append(n.diagnostics, Diagnostic{Code: code, Note: v.id, HasNote: true})
+	}
+	if len(v.blocks) == 0 {
+		// An empty note (its body's insert never reached the page) still owns the printed call: its structure is the
+		// note's own root, with no content.
+		v.structure = structure.Result{Status: "verified", Nodes: []structure.Node{{ID: v.entity, Role: "footnote", Content: []structure.ContentItem{}}},
+			DiscardedEntities: []int64{}}
+		return nil
 	}
 	streamIn, err := n.bodyStream(v)
 	if err != nil {

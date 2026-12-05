@@ -168,7 +168,7 @@ func (f *File) Verdict(caption bool, key string) *Verdict {
 
 // Bytes is the file's text, tables in a stable order: [judge], the figures and the captions by key.
 func (f *File) Bytes() []byte {
-	lines := []string{"# AI review verdicts (decision 202): written by the judge round, read by relatex review.",
+	lines := []string{"# AI review verdicts: written by the judge round, read by relatex review.",
 		"# No check reads this file; a verdict holds only for the figure, draft or caption whose sha256 it names.", "",
 		figdesc.TOMLHeader("judge")}
 	lines = appendSettings(lines, [][2]string{{"models", f.Models}, {"tool", f.Tool}, {"judged", f.Judged}})

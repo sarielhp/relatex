@@ -63,3 +63,44 @@ func TestHeadingLinesMeetAtALineBreak(t *testing.T) {
 		t.Errorf("a one-line heading is one span, got %v", block.Content)
 	}
 }
+
+// promoteHeadingCopies promotes only shipped paragraphs (never non-paragraph roles such as
+// captions), and marks the heading entity present so duplicate unshipped copies cannot promote a
+// second paragraph.
+func TestPromoteHeadingCopiesRequiresParagraphAndMarksPresent(t *testing.T) {
+	textItems := func(s string) []*FlowItem {
+		return []*FlowItem{{Type: "text", Text: s, HasText: true, Space: "", HasSpace: true}}
+	}
+	e := testEvidence(nil, nil)
+	e.input.Contexts = []ContextRecord{
+		{Entity: int64(10), Parent: int64(1)},
+		{Entity: int64(11), Parent: int64(10)},
+	}
+	e.input.FlowOccurrences = []FlowOccurrence{
+		{Owner: int64(3)},
+		{Owner: int64(4)},
+		{Owner: int64(5)},
+	}
+	// Two unshipped measured heading copies for entity 10.
+	measured1 := &FlowCandidate{Owner: int64(1), Role: "section", Entity: int64(10), Items: textItems("Frame Title")}
+	measured2 := &FlowCandidate{Owner: int64(2), Role: "section", Entity: int64(10), Items: textItems("Frame Title")}
+	// Shipped flows under heading context 10: a non-paragraph caption, then two paragraphs.
+	caption := &FlowCandidate{Owner: int64(3), Role: "caption", Entity: int64(11), Items: textItems("Frame Title")}
+	firstPara := &FlowCandidate{Owner: int64(4), Role: "paragraph", Entity: int64(11), Items: textItems("Frame Title")}
+	secondPara := &FlowCandidate{Owner: int64(5), Role: "paragraph", Entity: int64(11), Items: textItems("Frame Title")}
+	for _, flow := range []*FlowCandidate{measured1, measured2, caption, firstPara, secondPara} {
+		e.owners.Set(flow.Owner, flow)
+	}
+
+	e.promoteHeadingCopies()
+
+	if caption.Role != "caption" || caption.Entity != int64(11) {
+		t.Errorf("non-paragraph role was promoted: role=%q entity=%v", caption.Role, caption.Entity)
+	}
+	if firstPara.Role != "section" || firstPara.Entity != int64(10) {
+		t.Errorf("first paragraph not promoted: role=%q entity=%v", firstPara.Role, firstPara.Entity)
+	}
+	if secondPara.Role != "paragraph" || secondPara.Entity != int64(11) {
+		t.Errorf("duplicate paragraph was promoted: role=%q entity=%v", secondPara.Role, secondPara.Entity)
+	}
+}

@@ -336,7 +336,7 @@ func graphicLocation(files []*File, source string) (string, int) {
 		for _, match := range graphic.FindAllStringIndex(file.Text, -1) {
 			_, after, _ := argument(file.Text, match[1], '[', ']')
 			if name, _, ok := argument(file.Text, after, '{', '}'); ok && source != "" &&
-				figures.SourceName(strings.TrimSpace(name)) == figures.SourceName(source) {
+				figures.SourceName(cleanName(name)) == figures.SourceName(source) {
 				return file.Path, file.Line(match[0])
 			}
 		}

@@ -130,6 +130,9 @@ func decodeExportReport(report map[string]any) *ExportReport {
 		for _, raw := range sliceOf(row["items"]) {
 			entry.Items = append(entry.Items, decodeExportItem(mapOf(raw)))
 		}
+		for _, raw := range sliceOf(row["attested"]) {
+			entry.Attested = append(entry.Attested, decodeExportItem(mapOf(raw)))
+		}
 		parsed.Structural = append(parsed.Structural, entry)
 	}
 	return parsed

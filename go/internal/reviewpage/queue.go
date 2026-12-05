@@ -132,6 +132,9 @@ func captionCards(index int, paper Paper, judged *judgefile.File) []*Card {
 			continue
 		}
 		sha, caption := text(item["sha256"]), text(item["text"])
+		if place := text(item["caption"]); len(place) > len(caption) {
+			caption = place
+		}
 		card := &Card{ID: cardID(index, CaptionCard, key), Paper: paper.Name, Kind: CaptionCard, Key: key, Caption: caption,
 			paper: index, sha: sha}
 		card.files, card.NoImage = captionImages(paper, floats, figures, item)

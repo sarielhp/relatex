@@ -109,6 +109,19 @@ func TestDecodeUsesTheEncodingOfTheClassicMathFonts(t *testing.T) {
 		{"cmsy10", 1, "", "·"},
 		{"LMRoman10-Regular", 97, "a", "a"},
 		{"cmmi10", 200, "q", "q"},
+		// newtxmath's and newpxmath's OML math italic fonts paint a black star at \star's slot,
+		// whatever the collector read there: the shared OML table would spell the star operator.
+		{"zplmi", 0x3F, "⋆", "★"},
+		{"zplmi10", 0x3F, "⋆", "★"},
+		{"zplmi7", 0x3F, "", "★"},
+		{"ZPLBMI10", 0x3F, "★", "★"},
+		{"zplbbmi10", 0x3F, "⋆", "★"},
+		{"ntxmi10", 0x3F, "⋆", "★"},
+		{"ntxbmi10", 0x3F, "", "★"},
+		// Their alphabet fonts' slot 0x3F is not that star, and another code keeps the collector's text.
+		{"zplmia10", 0x3F, "⋆", "⋆"},
+		{"ntxmia10", 0x3F, "⋆", "⋆"},
+		{"zplmi10", 0x41, "A", "A"},
 	} {
 		if got := Decode(c.font, c.code, c.text); got != c.want {
 			t.Errorf("Decode(%s, %d, %q) = %q, want %q", c.font, c.code, c.text, got, c.want)

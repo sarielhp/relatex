@@ -70,10 +70,17 @@ func (s *Source) projectMarkedFrontmatter(stream *StreamInspection, document *pa
 }
 
 // untypedFrontmatter: no front matter is typed, so the title, authors and abstract stay body text; the export says
-// why, and the page decorations are kept on their own.
+// why, and the page decorations are kept on their own. An empty reason (role marks that typed no title or no author
+// and named nothing unobserved, or a failure without a message) still declares the loss, with a reason of its own.
 func (s *Source) untypedFrontmatter(stream *StreamInspection, document *paperdoc.Document, reason string) {
 	// Standalone decorations are optional when their binding fails.
 	_ = keepPageDecorations(stream.records, document)
+	if s.diagnostics == nil {
+		return
+	}
+	if reason == "" {
+		reason = "the role marks typed no title or no author"
+	}
 	s.diagnostics.Add("frontmatter.unsupported", "title, authors and abstract stay untyped body text ("+reason+")", nil)
 	s.declareEmailParagraphs(document)
 }

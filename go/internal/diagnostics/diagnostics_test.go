@@ -2,7 +2,10 @@ package diagnostics
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 func TestShippedProfileIncludesInputUnsafe(t *testing.T) {
@@ -25,4 +28,22 @@ func TestShippedProfileIncludesInputUnsafe(t *testing.T) {
 	if summary, _ := entry["summary"].(string); summary == "" {
 		t.Fatal("input.unsafe summary is empty")
 	}
+}
+
+func TestDiagnosticsLinesRejectsNonStringLevel(t *testing.T) {
+	d := &Diagnostics{
+		entries: []map[string]any{{"code": "bad.entry", "level": 123, "message": "malformed"}},
+		orders:  [][]Place{nil},
+	}
+	defer func() {
+		recovered := recover()
+		if recovered == nil {
+			t.Fatal("expected Lines to fail on non-string level")
+		}
+		failure, ok := recovered.(stagefail.Failure)
+		if !ok || !strings.Contains(failure.Message, "expected a string") {
+			t.Fatalf("unexpected panic: %#v", recovered)
+		}
+	}()
+	_ = d.Lines("fatal")
 }

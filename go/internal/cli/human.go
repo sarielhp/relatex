@@ -248,7 +248,9 @@ func humanFailure(message string, colour bool, widths ...int) string {
 	label := paint("Conversion failed", levelColours["error"], colour)
 	prefix, headText := label+": ", head
 	if rest, said := strings.CutPrefix(head, "Conversion failed"); said {
-		prefix, headText = label, rest
+		trimmed := strings.TrimLeft(rest, " \t")
+		prefix = label + rest[:len(rest)-len(trimmed)]
+		headText = trimmed
 	}
 	var out strings.Builder
 	out.WriteString(wrapHanging(prefix, strings.Repeat(" ", visibleWidth(prefix)), headText, width))

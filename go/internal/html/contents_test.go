@@ -127,3 +127,12 @@ func TestNoteReferenceIsRaisedAboveTheBaseline(t *testing.T) {
 		t.Errorf("the page style does not raise the footnote call mark")
 	}
 }
+
+func TestNavNestedListSelectorPreservesEPUB3Compatibility(t *testing.T) {
+	if !strings.Contains(pageStyle, "nav ol ol { padding-left: 1.5rem; }") {
+		t.Errorf("pageStyle missing nested nav ol ol rule")
+	}
+	if strings.Contains(pageStyle, ":is(") || strings.Contains(pageStyle, "nolint") {
+		t.Errorf("pageStyle contains unexpected selector or linter comment: %s", pageStyle)
+	}
+}

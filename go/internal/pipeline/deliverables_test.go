@@ -20,6 +20,31 @@ func TestDeliveriesNameEachRequestedFormat(t *testing.T) {
 	}
 }
 
+// The browser check's dom.json stays in the product but is not delivered to the author's html/.
+func TestCopyDeliverableLeavesDomJSONInTheProduct(t *testing.T) {
+	source := t.TempDir()
+	putFile(t, source, "index.html", "<p>x</p>")
+	putFile(t, source, "dom.json", "{}")
+	putFile(t, source, "stage.json", "{}")
+	putFile(t, source, "figs/plot.svg", "<svg/>")
+	putFile(t, source, "figs/dom.json", "{}")
+	destination := filepath.Join(t.TempDir(), "html")
+	copyDeliverable(source, destination, true)
+	if !stageRecord("dom.json") {
+		t.Error("dom.json is not a product-only record")
+	}
+	for _, kept := range []string{"index.html", "figs/plot.svg", "figs/dom.json"} {
+		if !present(destination, kept) {
+			t.Errorf("delivered html/ lacks %q", kept)
+		}
+	}
+	for _, left := range []string{"dom.json", "stage.json"} {
+		if present(destination, left) {
+			t.Errorf("delivered html/ holds the product-only %q", left)
+		}
+	}
+}
+
 func TestOwnedDeliveriesComeFromTheMarkerOrAnEarlierLayout(t *testing.T) {
 	output := t.TempDir()
 	if owned := ownedDeliveries(t.TempDir(), output, true); len(owned) != 0 {

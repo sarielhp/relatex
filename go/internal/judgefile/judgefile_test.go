@@ -54,6 +54,17 @@ func TestReadWriteRoundTrip(t *testing.T) {
 	}
 }
 
+// The header of a judge.toml relatex writes carries no internal decision jargon for the author.
+func TestHeaderHasNoDecisionJargon(t *testing.T) {
+	file, err := Parse(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(file.Bytes()); !strings.HasPrefix(text, "# AI review verdicts:") || strings.Contains(text, "(decision") {
+		t.Errorf("judge.toml header:\n%s", text)
+	}
+}
+
 // A verdict of a substitute pair names its own judges, which survive a rewrite (decision 202).
 func TestVerdictJudges(t *testing.T) {
 	text := strings.Replace(sample, `verdict = "revise"`, "verdict = \"revise\"\njudges = \"lumen/deepseek-v4.1,lumen/inkling-2-mini\"", 1)

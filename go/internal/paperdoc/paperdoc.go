@@ -46,7 +46,8 @@ var degradable = map[string]string{"unresolved_label_owner": "label.unresolved_o
 	"formula_membership_untreed": "math.untreed", "list_membership_untreed": "list.untreed",
 	"heading_membership_untreed": "heading.untreed",
 	"unresolved_footnote_call":   "note.unlinked_call", "footnote_body_untreed": "note.untreed",
-	"upward_multirow": "table.span_flattened", "cut_multirow": "table.span_shortened",
+	"footnote_body_unshipped": "note.empty_body",
+	"upward_multirow":         "table.span_flattened", "cut_multirow": "table.span_shortened",
 	"dropped_columns":        "table.columns_dropped",
 	"multiply_defined_label": "label.multiply_defined", "clamped_multirow": "table.span_flattened",
 	"citation_inside_math": "citation.unlinked_in_math", "unread_math_nodes": "math.nodes_unread",
@@ -141,7 +142,7 @@ func buildTyped(input BuildInput) *Document {
 func newBuilder(input BuildInput) *builder {
 	reading := input.Reading
 	if reading == nil {
-		reading = &readingIn{structure: &structureIn{}, nestedMath: map[string]bool{}, taggedFormulas: map[string]bool{}}
+		reading = &readingIn{structure: &structureIn{}, nestedMath: map[string]bool{}, taggedFormulas: map[string]bool{}, mergedTags: map[string]bool{}}
 	}
 	assets := input.Assets
 	if assets == nil {
@@ -329,7 +330,7 @@ func (b *builder) buildStructure(structure *structureIn, scope any, root *int64)
 func (b *builder) openSectionsWithHeadings() {
 	for _, id := range b.order {
 		section := b.nodes[id]
-		if section.Type != "section" {
+		if section == nil || section.Type != "section" {
 			continue
 		}
 		first := -1
@@ -445,28 +446,7 @@ func (b *builder) buildBlock(block *blockIn) {
 	node.Semantics, node.Content = semantics, content
 }
 
-func describe(image *Span, description sourcealt.Description) *Span {
-	prov := "source"
-	if description.Macro {
-		prov = "source_macro"
-	}
-	if description.Inferred {
-		prov = Inferred
-	}
-	image.AltProvenance = new(prov)
-	if description.Decorative {
-		image.Decorative = new(true)
-		return image
-	}
-	image.Alt = new(description.Alt)
-	if description.Long != "" {
-		image.LongDescription = new(description.Long)
-		if description.Details != "" {
-			image.DescriptionDetails = new(description.Details)
-		}
-	}
-	return image
-}
+var sha256Hex = regexp.MustCompile(`\A[0-9a-f]{64}\z`)
 
 func (b *builder) mappedMathML(mathml string) string {
 	if !strings.ContainsFunc(mathml, mathControl) {
@@ -517,12 +497,11 @@ func (b *builder) buildMathTyped(definitions map[int64][]string, occurrences []M
 			node.Index, node.Tag, node.HasTag, node.MathMLPath = new(row.index), clonePtr(row.tag), true, new(row.mathmlPath)
 			children = append(children, rowID)
 		}
-		payload = mathml.ClearStrayMultlineLabels(payload)
-		formula, _ := mathml.SplitEquationTag(payload, b.reading.taggedFormulas[strconv.FormatInt(formulaID, 10)])
+		formula := formulaMathML(payload, b.reading.taggedFormulas[strconv.FormatInt(formulaID, 10)], b.reading.mergedTags[strconv.FormatInt(formulaID, 10)])
 		if b.displayed[id] && !strings.Contains(formula, "display=") {
 			formula = strings.Replace(formula, "<math", "<math display=\"block\"", 1)
 		}
-		mapped := b.mappedMathML(mathml.UnescapeTextQuotes(mathml.LetterIdentifiers(mathml.CollapseHbar(formula))))
+		mapped := b.mappedMathML(mathml.CollapseOpenQuotes(mathml.UnescapeTextQuotes(mathml.LetterIdentifiers(mathml.CollapseHbar(formula)))))
 		content := b.buildMathReferences(references[id], seenReferences)
 		node := b.store(b.uid("math", id), "math", children, id)
 		node.MathML, node.Tex = &mapped, map[string]any{"status": "unavailable"}
@@ -531,5 +510,3 @@ func (b *builder) buildMathTyped(definitions map[int64][]string, occurrences []M
 		}
 	}
 }
-
-var sha256Hex = regexp.MustCompile(`\A[0-9a-f]{64}\z`)

@@ -80,12 +80,21 @@ func figureFontDiagnostics(validation pdfua.Validation, report pdftag.Report) []
 	return pdfua.FigureFontDiagnostics(validation, fonts)
 }
 
+// undescribedNames names at most five undescribed graphics, counting the rest it leaves out.
+func undescribedNames(missing []string) string {
+	text := strings.Join(missing[:min(5, len(missing))], ", ")
+	if len(missing) > 5 {
+		text += fmt.Sprintf(" … (+%d more)", len(missing)-5)
+	}
+	return text
+}
+
 // route2Diagnostics are route 2's own findings: undescribed figures and failed checks.
 func route2Diagnostics(report pdftag.Report) []pdfua.Diagnostic {
 	found := []pdfua.Diagnostic{}
 	if missing := report.Undescribed; len(missing) > 0 {
 		found = append(found, pdfua.Diagnostic{Code: "pdfua.undescribed", Message: fmt.Sprintf("%d graphics have no description "+
-			"from relatex/alt.toml and are tagged with their file name (%s)", len(missing), strings.Join(missing[:min(5, len(missing))], ", ")),
+			"from relatex/alt.toml and are tagged with their file name (%s)", len(missing), undescribedNames(missing)),
 			Magnitude: int64(len(missing))})
 	}
 	for _, alert := range report.Fonts.Alerts() {

@@ -25,40 +25,65 @@ func (e *Evidence) observeTitled(item *FlowItem, owner *FlowCandidate, page any)
 	if before == nil || before.ID != block.ID {
 		start = 0
 	}
-	if titleSpans(block) == start {
-		if count := len(block.Content); count > 0 {
-			block.TitleSpans, block.HasTitleSpans = int64(count), true
-			if heading, ok := e.titleHeading(item); ok {
-				block.TitleEntity, block.HasTitleEntity = heading, true
-			}
-			e.titleSlot(owner, page)
+	if titleSpans(block) != start || len(block.Content) == 0 {
+		return nil
+	}
+	count := len(block.Content)
+	block.TitleSpans, block.HasTitleSpans = int64(count), true
+	if !block.HasTitleEntity {
+		if heading, ok := e.titleHeadingForSpan(item, block.Content[:count]); ok {
+			block.TitleEntity, block.HasTitleEntity = heading, true
 		}
 	}
+	e.titleSlot(owner, page)
 	return nil
+}
+
+// titleHeadingForSpan finds the run-in heading context for the observed title item or any math
+// span already inside the run-in title span (such as a mixed text+math title).
+func (e *Evidence) titleHeadingForSpan(item *FlowItem, title []*Span) (any, bool) {
+	if heading, ok := e.titleHeading(item); ok {
+		return heading, true
+	}
+	for _, span := range title {
+		if span.Type == "math" {
+			if heading, ok := e.titleHeadingFormula(span.Formula); ok {
+				return heading, true
+			}
+		}
+	}
+	return nil, false
 }
 
 // titleHeading is the run-in heading context that set an item's formula: the collector holds the
 // heading's context around the title (M.runin_begin), so a formula in the title records that
 // context even when the visible title ships in the paragraph of another context (a proof's).
 func (e *Evidence) titleHeading(item *FlowItem) (any, bool) {
-	if !item.RunInTitle || item.Formula == nil || e.input == nil {
+	if item == nil || !item.RunInTitle {
+		return nil, false
+	}
+	return e.titleHeadingFormula(item.Formula)
+}
+
+func (e *Evidence) titleHeadingFormula(formula any) (any, bool) {
+	if formula == nil || e.input == nil {
 		return nil, false
 	}
 	if e.headingMath == nil {
 		e.headingMath = map[any]any{}
 		runIn := map[any]bool{}
 		for _, heading := range e.input.HeadingContexts {
-			if heading.RunIn {
+			if heading.RunIn && heading.Entity != nil {
 				runIn[heading.Entity] = true
 			}
 		}
 		for _, record := range e.input.Maths {
-			if runIn[record.Entity] {
+			if record.Entity != nil && record.Formula != nil && runIn[record.Entity] {
 				e.headingMath[record.Formula] = record.Entity
 			}
 		}
 	}
-	entity, ok := e.headingMath[item.Formula]
+	entity, ok := e.headingMath[formula]
 	return entity, ok
 }
 

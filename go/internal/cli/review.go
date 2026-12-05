@@ -75,6 +75,7 @@ func review(root string, directories []string, request reviewRequest) ojson.Obje
 // reviewPaper is a paper directory and its last export: the given output, else DIR/output when it
 // holds an export, else the project cache's product.
 func reviewPaper(root, directory, output string) reviewpage.Paper {
+	directory, _ = paperArg(directory)
 	directory = expandPath(directory)
 	if output == "" {
 		output = filepath.Join(directory, "output")

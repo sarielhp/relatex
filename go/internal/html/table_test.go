@@ -1,0 +1,119 @@
+package html
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sarielhp/relatex/internal/tablemodel"
+)
+
+func TestRichTableRuleSetsZIndexOnlyForAreaFill(t *testing.T) {
+	border := map[string]any{
+		"axis":         "horizontal",
+		"side":         "top",
+		"start":        0.0,
+		"end":          1.0,
+		"thickness_sp": int64(26_214),
+		"offset_sp":    int64(0),
+	}
+	borderHTML := richTableRule(border, "", false)
+	if strings.Contains(borderHTML, "z-index:-1") {
+		t.Errorf("border rule unexpectedly got z-index:-1: %s", borderHTML)
+	}
+
+	area := map[string]any{
+		"axis":         "horizontal",
+		"side":         "top",
+		"start":        0.0,
+		"end":          0.75,
+		"thickness_sp": int64(400_000),
+		"offset_sp":    int64(300_000),
+		"color":        "#ffff00",
+	}
+	areaHTML := richTableRule(area, "#ffff00", true)
+	if !strings.Contains(areaHTML, "z-index:-1;") {
+		t.Errorf("area fill rule missing z-index:-1: %s", areaHTML)
+	}
+}
+
+func TestRichTableCellBordersLackZIndexWhileAreaFillsKeepIt(t *testing.T) {
+	raw := map[string]any{
+		"schema_version":   tablemodel.Version,
+		"row_count":        int64(1),
+		"column_count":     int64(1),
+		"width_sp":         int64(2_000_000),
+		"column_widths_sp": []any{int64(2_000_000)},
+		"cells": []any{
+			map[string]any{
+				"id":             "c0-0",
+				"row":            int64(0),
+				"column":         int64(0),
+				"rowspan":        int64(1),
+				"colspan":        int64(1),
+				"alignment":      "l",
+				"vertical_align": "top",
+				"padding_sp":     int64(0),
+				"wrap":           true,
+				"width_sp":       int64(2_000_000),
+				"height_sp":      int64(500_000),
+				"depth_sp":       int64(200_000),
+				"source_cell":    int64(1),
+				"content":        []any{map[string]any{"type": "text", "text": "hello"}},
+			},
+		},
+		"native_fragments": []any{
+			map[string]any{
+				"page": int64(1),
+				"rows": []any{
+					map[string]any{
+						"row":       int64(0),
+						"origin_sp": []any{int64(1_000_000), int64(10_000_000)},
+						"height":    int64(500_000),
+						"depth":     int64(200_000),
+						"cells":     []any{map[string]any{"cell": int64(1), "left": int64(0)}},
+					},
+				},
+				"rules": []any{
+					map[string]any{
+						"rect_sp": []any{int64(1_000_000), int64(10_000_000 - 13_107), int64(2_000_000), int64(26_214)},
+						"math":    false,
+						"in_row":  false,
+					},
+					map[string]any{
+						"rect_sp":       []any{int64(1_000_000), int64(10_100_000), int64(1_500_000), int64(400_000)},
+						"math":          false,
+						"in_row":        true,
+						"native_leader": true,
+						"height":        int64(400_000),
+						"depth":         int64(100_000),
+						"color":         "#ffff00",
+					},
+				},
+			},
+		},
+	}
+	root := filepath.Join("..", "..", "..")
+	table, records, err := tablemodel.ReadTable(root, raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, err := tablemodel.NewLayout(table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := testPaper(nil, nil)
+	p.root = root
+	rendered := p.richTableCell(table.Data.Cells[0], nil, records, layout)
+	parts := strings.Split(rendered, "<span data-rich-rule=")
+	if len(parts) != 3 {
+		t.Fatalf("expected 2 rich rule spans, got %d in %s", len(parts)-1, rendered)
+	}
+	borderSpan, areaSpan := parts[1], parts[2]
+	if strings.Contains(borderSpan, "z-index:-1") {
+		t.Errorf("border rule span should not have z-index:-1: %s", borderSpan)
+	}
+	if !strings.Contains(areaSpan, "z-index:-1") {
+		t.Errorf("area fill rule span should have z-index:-1: %s", areaSpan)
+	}
+}

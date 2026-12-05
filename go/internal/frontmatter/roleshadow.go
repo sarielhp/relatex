@@ -98,7 +98,7 @@ type FrontInput struct {
 // marked as the title, the authors, their addresses, the abstract and the keywords, split by the author numbers the
 // marks carry. The export's front matter record is typed from it alone (Record). A class that prints in another case
 // keeps the printed text and the style (Style), never a guessed original.
-type RoleFront struct {
+type RoleFront struct { //nolint:recvcheck // Mutating methods use *RoleFront; read-only methods use RoleFront.
 	Profile  string
 	Title    RoleText
 	Abstract RoleText
@@ -547,7 +547,7 @@ func sizeGroups(spans []roleSpan) []roleSpan {
 // dropStrayWebAddresses drops the web addresses read among an author's addresses that are no text of a role that holds
 // addresses: amsart's \urladdr on the e-mail's line (papers4/1054) would leave every address of the paper untyped. One
 // TeX set in such a role stays (revtex's \homepage note, papers4/0877).
-func (s RoleFront) dropStrayWebAddresses() {
+func (s *RoleFront) dropStrayWebAddresses() { //nolint:recvcheck // Mutates s.Authors affiliations.
 	for at := range s.Authors {
 		s.Authors[at].Affiliations = slices.DeleteFunc(s.Authors[at].Affiliations, func(value string) bool {
 			return printedWebAddress.MatchString(value) && !s.composed(value, "authors", "address", "curraddr")

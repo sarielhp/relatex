@@ -424,6 +424,10 @@
       "level": "warning",
       "summary": "A footnote call whose text never comes as a footnote (REVTeX footinbib puts it in the bibliography) prints its mark, unlinked."
     },
+    "note.empty_body": {
+      "level": "warning",
+      "summary": "A footnote's body never reached the page (for example a \\footnote inside an \\hbox theorem title); its printed call links an empty note."
+    },
     "index.unstructured": {
       "level": "alert",
       "summary": "The typeset index does not read as the entries of its .ind file; it prints as plain paragraphs, its page numbers unlinked."

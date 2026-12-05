@@ -165,6 +165,7 @@ type readingIn struct {
 	continuations  []continuationIn
 	nestedMath     map[string]bool
 	taggedFormulas map[string]bool
+	mergedTags     map[string]bool
 }
 
 // blockIn is one reading block.

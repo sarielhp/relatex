@@ -7,6 +7,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/pdffonts"
+	"github.com/sarielhp/relatex/internal/pdftag"
 	"github.com/sarielhp/relatex/internal/pdfua"
 )
 
@@ -27,6 +28,27 @@ func TestPDFUARoutes(t *testing.T) {
 	}
 	if len(PDFUARoutes) != 2 {
 		t.Errorf("routes %v", PDFUARoutes)
+	}
+}
+
+// A truncated list of undescribed graphics counts the rest it leaves out.
+func TestUndescribedNamesCountsTheRest(t *testing.T) {
+	six := []string{"a.pdf", "b.pdf", "c.pdf", "d.pdf", "e.pdf", "f.pdf"}
+	found := route2Diagnostics(pdftag.Report{Undescribed: six})
+	if len(found) != 1 || found[0].Code != "pdfua.undescribed" {
+		t.Fatalf("diagnostics = %+v", found)
+	}
+	message := found[0].Message
+	if !strings.Contains(message, "6 graphics have no description") || !strings.Contains(message, "e.pdf … (+1 more)") ||
+		strings.Contains(message, "f.pdf") {
+		t.Errorf("message = %q", message)
+	}
+	five := route2Diagnostics(pdftag.Report{Undescribed: six[:5]})
+	if strings.Contains(five[0].Message, "more)") || !strings.Contains(five[0].Message, "e.pdf)") {
+		t.Errorf("five names need no ellipsis: %q", five[0].Message)
+	}
+	if got := undescribedNames(append(six, "g.pdf")); !strings.Contains(got, "… (+2 more)") {
+		t.Errorf("seven names: %q", got)
 	}
 }
 

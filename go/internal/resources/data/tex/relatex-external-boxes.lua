@@ -104,6 +104,18 @@ end
 M.graphic_box = graphic_box
 
 local box_tree
+-- Read an xy-pic or unexported diagram box as material inside its picture, as its cell
+-- formulas were set, restoring relatex.graphic.unsupported even on error.
+local function graphic_tree(box, graphic, bridge, arrays, state)
+  local attr = type(graphic) == 'number' and luatexbase.attributes['relatex.graphic.unsupported']
+  local saved = attr and tex.getattribute(attr)
+  if attr then tex.setattribute(attr, graphic) end
+  local ok, result, reason = pcall(box_tree, box, bridge, arrays, state)
+  if attr then tex.setattribute(attr, saved) end
+  if not ok then error(result, 0) end
+  return result, reason
+end
+
 local function piece(n, bridge, arrays, state, box)
   local identity = bridge.identity(n)
   if identity then
@@ -113,10 +125,17 @@ local function piece(n, bridge, arrays, state, box)
     state.seen[identity.formula], state.adopted[identity.formula] = true, true
     return stripped(tree)
   end
-  if graphic_box(n) then return false end
+  local graphic = graphic_box(n)
+  if graphic then
+    if graphic_kind(graphic) ~= 'xy' then return false end
+    return graphic_tree(n, graphic, bridge, arrays, state)
+  end
   if n.id == hlist or n.id == vlist then return box_tree(n, bridge, arrays, state) end
   if n.id == glyph then
-    local text, basis = glyphs.character(n)
+    local text, basis, evidence = glyphs.character(n)
+    -- A picture-mode line or circle font's glyph strokes a \line or \circle (the cancel package's slash): the
+    -- drawing is no character, so it adds no U+FFFD to the box's text (the box keeps its dimensions).
+    if not text and glyphs.is_picture_glyph(evidence) then return false end
     -- A known symbol font's glyph without a character (marvosym's \NoWash, slot 221) is U+FFFD, which the converter
     -- declares; failing the box let LuaMML write the slot's Latin-1 letter instead ("Ý", slides:0027).
     if not text and basis == 'symbol-font' then return {[0]='mtext', '\u{FFFD}'} end
@@ -332,11 +351,16 @@ local function kernel(value, bridge, arrays, adopted, failures, style)
   if props.mathml_table ~= nil then return end
   local box, state, tree, reason = value.head, {seen={}, adopted={}}, nil, nil
   local graphic = graphic_box(box)
-  if graphic then
-    -- An exported TikZ/PGF picture inside a formula is a figure only, never its MathML's text;
-    -- xy-pic and unexported diagrams keep their box reading.
-    if graphic_kind(graphic) ~= 'tikz' then return end
+  if graphic and graphic_kind(graphic) == 'tikz' then
+    -- An exported TikZ/PGF picture inside a formula is a figure only, never its MathML's text.
     tree = {[0]='mspace', width=length(box.width), height=length(box.height), depth=length(box.depth)}
+  elseif graphic then
+    -- xy-pic and unexported diagrams keep their box reading, through this box tree: their
+    -- drawing glyphs print nothing in it (a picture glyph is no piece), where leaving the
+    -- box to the converter spelled every arrow piece U+FFFD (books/0007 page 285).
+    tree = graphic_tree(box, graphic, bridge, arrays, state)
+    -- A box tree that cannot read the diagram keeps the converter's reading, as it was before.
+    if not tree then return end
   else
     tree, reason = box_tree(box, bridge, arrays, state)
     if not tree then failures[reason] = true; return end

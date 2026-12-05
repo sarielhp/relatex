@@ -226,6 +226,7 @@ The codes below are grouped by subject, most severe first in each group. The ful
 | `note.number_differs` | warning | A footnote mark could not be matched to its recorded number; the printed mark is kept and linked. |
 | `note.title_mark` | warning | An author note whose mark the class prints in the author line; the note is kept, its mark is not linked. |
 | `note.unlinked_call` | warning | A footnote call whose text never comes as a footnote (REVTeX footinbib puts it in the bibliography) prints its mark, unlinked. |
+| `note.empty_body` | warning | A footnote's body never reached the page (for example a `\footnote` inside an `\hbox` theorem title); its printed call links an empty note. |
 
 ### `paragraph`
 

@@ -1,6 +1,7 @@
 package reading
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -151,5 +152,127 @@ func TestFlushLeftNumberNeedsAnEquation(t *testing.T) {
 	e.attachFlushLeftNumbers()
 	if ids := blockIDs(e.blocks); len(ids) != 2 || e.blocks[0].Type != "paragraph" {
 		t.Errorf("blocks %v", e.blocks)
+	}
+}
+
+const alignRowMathML = `<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><mtable class="align"><mtr>` +
+	`<mtd intent=":equation-label"><mtext></mtext></mtd><mtd columnalign="right"><mrow/></mtd>` +
+	`<mtd columnalign="left"><mrow><mi>x</mi></mrow></mtd></mtr></mtable></math>`
+
+const holderTagOnlyMathML = `<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><mtable class="align"><mtr>` +
+	`<mtd intent=":equation-label"><mtext>((by Hölder’s ineq (55.4)))</mtext></mtd><mtd columnalign="right"><mrow/></mtd>` +
+	`<mtd columnalign="left"><mrow/></mtd></mtr></mtable></math>`
+
+// An align row that prints only its word tag (an empty row with \tag{\text{(by Holder's ineq
+// (55.4))}}, books/0004 page 541) sets no formula: it joins the row above as a text span and its
+// formula is consumed. An empty row printing only a bare number keeps its display, as does a
+// tag-only row in another entity or with no row above it.
+func TestTagOnlyAlignRowJoinsPreviousRow(t *testing.T) {
+	records := func(mathml string) []map[string]any {
+		return []map[string]any{
+			{"kind": "math", "formula": int64(1), "mathml": alignRowMathML},
+			{"kind": "math", "formula": int64(2), "mathml": mathml},
+		}
+	}
+	display := func(id string, entity, formula int64, occurrence string) *Block {
+		return &Block{ID: id, Type: "display_math", Entity: entity, Pages: []any{int64(1)},
+			Content: []*Span{{Type: "math", Formula: formula, Occurrence: occurrence}}}
+	}
+	e := testEvidence(records(holderTagOnlyMathML), []*Block{display("r1", int64(9), 1, "o1"), display("r2", int64(9), 2, "o2")})
+	e.attachFlushLeftNumbers()
+	if ids := blockIDs(e.blocks); len(ids) != 1 || ids[0] != "r1" {
+		t.Fatalf("blocks %v, want the first row only", ids)
+	}
+	last := e.blocks[0].Content[len(e.blocks[0].Content)-1]
+	if last.Type != "text" || last.Text != " ((by Hölder’s ineq (55.4)))" {
+		t.Errorf("tag span %v", last)
+	}
+	if len(e.nestedMath) != 1 || e.nestedMath[0] != "o2" {
+		t.Errorf("nested math %v, want the tag row consumed", e.nestedMath)
+	}
+
+	numberOnly := strings.Replace(holderTagOnlyMathML, "((by Hölder’s ineq (55.4)))", "(5)", 1)
+	mathTagOnly := strings.Replace(holderTagOnlyMathML, "<mtext>((by Hölder’s ineq (55.4)))</mtext>",
+		`<mtext>(by </mtext><mrow class="tag-formula"><mi>x</mi></mrow><mtext>)</mtext>`, 1)
+	for name, blocks := range map[string][]*Block{
+		"bare number only":      {display("r1", int64(9), 1, "o1"), display("r2", int64(9), 2, "o2")},
+		"another entity":        {display("r1", int64(9), 1, "o1"), display("r2", int64(10), 2, "o2")},
+		"no row above":          {display("r2", int64(9), 2, "o2")},
+		"row above is no align": {display("r1", int64(9), 1, "o1"), display("r2", int64(9), 2, "o2")},
+		"tag typesets math":     {display("r1", int64(9), 1, "o1"), display("r2", int64(9), 2, "o2")},
+	} {
+		mathml := holderTagOnlyMathML
+		recs := records(mathml)
+		if name == "bare number only" {
+			recs = records(numberOnly)
+		} else if name == "tag typesets math" {
+			recs = records(mathTagOnly)
+		} else if name == "row above is no align" {
+			recs[0] = map[string]any{"kind": "math", "formula": int64(1), "mathml": `<math display="block"><mi>x</mi></math>`}
+		}
+		e := testEvidence(recs, blocks)
+		e.attachFlushLeftNumbers()
+		if len(e.blocks) != len(blocks) {
+			t.Errorf("%s: blocks %v, want %d", name, blockIDs(e.blocks), len(blocks))
+		}
+	}
+}
+
+// TestTagOnlyAlignRowPreservesTagReferences: a cross-reference inside a folded tag-only align row
+// (books/0004 equation:holder:var inside (by Holder's ineq (55.4))) stays a linked reference span
+// with the tag's style on the host display block, instead of disappearing with the consumed row.
+func TestTagOnlyAlignRowPreservesTagReferences(t *testing.T) {
+	records := []map[string]any{
+		{"kind": "math", "formula": int64(1), "mathml": alignRowMathML},
+		{"kind": "math", "formula": int64(2), "mathml": holderTagOnlyMathML},
+	}
+	display := func(id string, formula int64, occurrence string) *Block {
+		return &Block{ID: id, Type: "display_math", Entity: int64(9), Pages: []any{int64(1)},
+			Content: []*Span{{Type: "math", Formula: formula, Occurrence: occurrence}}}
+	}
+	tagStyle := &StyleValue{key: "tag-35"}
+	ref := &Span{Type: "reference", ID: "r1", Reference: int64(708), Text: "(55.4)", HasText: true, Target: "equation:holder:var"}
+	e := testEvidence(records, []*Block{display("r1", 1, "o1"), display("r2", 2, "o2")})
+	e.tagStyles = map[string]*StyleValue{"2": tagStyle}
+	e.mathReferences = []*MathReferenceEntry{{Occurrence: "o2", Content: []*Span{ref}}}
+	e.attachFlushLeftNumbers()
+	if ids := blockIDs(e.blocks); len(ids) != 1 || ids[0] != "r1" {
+		t.Fatalf("blocks %v, want r1 only", ids)
+	}
+	if len(e.mathReferences) != 0 {
+		t.Fatalf("mathReferences %v, want empty after promotion", e.mathReferences)
+	}
+	got := e.blocks[0].Content
+	if len(got) != 4 || got[1].Type != "text" || got[1].Text != " ((by Hölder’s ineq " ||
+		got[2].Type != "reference" || got[2].Text != "(55.4)" || got[2].Style != tagStyle ||
+		got[3].Type != "text" || got[3].Text != "))" {
+		t.Fatalf("unexpected folded content: %+v", got)
+	}
+
+	// Unmatched reference text refuses to fold without mutating earlier refs.
+	first := &Span{Type: "reference", ID: "r1b", Reference: int64(708), Text: "(55.4)", HasText: true, Target: "equation:holder:var"}
+	mismatch := &Span{Type: "reference", ID: "r2", Reference: int64(709), Text: "(99.9)", HasText: true, Target: "eq:missing"}
+	e2 := testEvidence(records, []*Block{display("r1", 1, "o1"), display("r2", 2, "o2")})
+	e2.tagStyles = map[string]*StyleValue{"2": tagStyle}
+	e2.mathReferences = []*MathReferenceEntry{{Occurrence: "o2", Content: []*Span{first, mismatch}}}
+	e2.attachFlushLeftNumbers()
+	if len(e2.blocks) != 2 || len(e2.mathReferences) != 1 || first.Style != nil {
+		t.Fatalf("unmatched reference folded or mutated: blocks=%d mathRefs=%d style=%v", len(e2.blocks), len(e2.mathReferences), first.Style)
+	}
+
+	// Ambiguous short reference text or an enclosing link also refuses to fold.
+	ambig := &Span{Type: "reference", ID: "r3", Reference: int64(710), Text: "5", HasText: true, Target: "eq:a"}
+	e3 := testEvidence(records, []*Block{display("r1", 1, "o1"), display("r2", 2, "o2")})
+	e3.mathReferences = []*MathReferenceEntry{{Occurrence: "o2", Content: []*Span{ambig}}}
+	e3.attachFlushLeftNumbers()
+	if len(e3.blocks) != 2 {
+		t.Fatalf("ambiguous reference folded: blocks=%d", len(e3.blocks))
+	}
+
+	e4 := testEvidence(records, []*Block{display("r1", 1, "o1"), display("r2", 2, "o2")})
+	e4.enclosingLinks = map[any]enclosingLink{"o2": {reference: int64(708)}}
+	e4.attachFlushLeftNumbers()
+	if len(e4.blocks) != 2 {
+		t.Fatalf("enclosing link row folded: blocks=%d", len(e4.blocks))
 	}
 }

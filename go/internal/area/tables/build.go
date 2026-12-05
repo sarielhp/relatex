@@ -271,7 +271,17 @@ func noalignInsertIndex(ordered []any, rows []*NativeRow, ranks map[string]int, 
 	insertAt := -1
 	for i := secStart; i < secEnd; i++ {
 		cand := nativeRowOnPage(rows, ordered[i], target.Page)
-		if cand == nil || !rowsOverlapX(cand, target) {
+		if cand == nil {
+			// Every regular row of this section may be on a later page (a \noalign row
+			// before a page break): match the floats check's body_row_order, which inserts
+			// the \noalign row before the first row on a later page.
+			cand = firstNativeRow(rows, ordered[i])
+			if cand != nil && number(cand.Page) > number(target.Page) && rowsOverlapX(cand, target) {
+				return i
+			}
+			continue
+		}
+		if !rowsOverlapX(cand, target) {
 			continue
 		}
 		if rowTop(cand) > targetY {
@@ -319,9 +329,15 @@ func nativeRowOnPage(rows []*NativeRow, num, page any) *NativeRow {
 }
 
 func rowsOverlapX(a, b *NativeRow) bool {
-	ax0 := number(fetchIndex(a.OriginSP, 0))
-	bx0 := number(fetchIndex(b.OriginSP, 0))
-	return ax0 < bx0+number(b.Width) && bx0 < ax0+number(a.Width)
+	ax0, aw := number(fetchIndex(a.OriginSP, 0)), number(a.Width)
+	bx0, bw := number(fetchIndex(b.OriginSP, 0)), number(b.Width)
+	if aw == 0 {
+		return bx0 <= ax0 && ax0 <= bx0+bw
+	}
+	if bw == 0 {
+		return ax0 <= bx0 && bx0 <= ax0+aw
+	}
+	return ax0 < bx0+bw && bx0 < ax0+aw
 }
 
 // firstCell is the cell id of the first entry of the first native row of a logical row.

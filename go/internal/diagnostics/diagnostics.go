@@ -177,7 +177,7 @@ func (d *Diagnostics) Lines(minimum string) []string {
 	tallies := []*tally{}
 	seen := map[string]*tally{}
 	for position, entry := range d.entries {
-		levelText, _ := entry["level"].(string)
+		levelText := requireString(entry, "level")
 		level := slices.Index(Levels, levelText)
 		if level > slices.Index(Levels, minimum) {
 			continue

@@ -8,7 +8,9 @@ local M = {}
 local formula_attr = luatexbase.new_attribute('relatex.math.formula')
 local fragment_attr = luatexbase.new_attribute('relatex.math.fragment')
 local position_attr = luatexbase.new_attribute('relatex.math.position')
-local glyph, rule, hlist, vlist = node.id('glyph'), node.id('rule'), node.id('hlist'), node.id('vlist')
+local glyph, rule, hlist, vlist, disc = node.id('glyph'), node.id('rule'), node.id('hlist'), node.id('vlist'), node.id('disc')
+local second_disc
+for code, name in pairs(node.subtypes('disc')) do if name == 'second' then second_disc = code end end
 local emit, active, stack, fragment = nil, false, {}, 0
 local current_context, formula_contexts = nil, {}
 local page_attributes = {}
@@ -199,6 +201,26 @@ local function mark(head, id, positions, only_attributed)
       -- A picture's glyphs (xy-pic arrows) are its drawing, not the formula's text; a symbol
       -- box's rules (\qedhere's square in a display) read as that symbol.
       mark(n.head, id, positions, only_attributed)
+    elseif n.id == disc and not (second_disc and n.subtype == second_disc) then
+      -- A discretionary inside a formula's \text{} (\text{-a.e. in }, books/0002) ships n.replace
+      -- when unbroken. For a literal hyphen whose pre-break is the same '-' glyph (and post is nil),
+      -- mirror replacement's exact identity on n.pre so breaking at the hyphen ships that same slot
+      -- without inflating positions.count or colliding with the following glyph's position.
+      if n.replace then
+        mark(n.replace, id, positions, only_attributed)
+        local before, replacement = n.pre, n.replace
+        if before and not n.post and before.id == glyph and replacement.id == glyph
+            and not before.next and not replacement.next and before.char == 45
+            and replacement.char == 45 and before.font == replacement.font
+            and node.has_attribute(replacement, fragment_attr) == fragment then
+          node.set_attribute(before, formula_attr, id)
+          node.set_attribute(before, fragment_attr, fragment)
+          node.set_attribute(before, position_attr, node.has_attribute(replacement, position_attr))
+          local tree = package.loaded['relatex-tree']
+          local entity = tree and formula_contexts[id] and formula_contexts[id].tree
+          if tree and positions.line then tree.mark_line(before, positions.line) elseif entity then tree.adopt(before, entity) end
+        end
+      end
     end
   end
 end

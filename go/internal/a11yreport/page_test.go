@@ -60,6 +60,50 @@ func TestClaimsSayWhyNot(t *testing.T) {
 	}
 }
 
+// The claims name the delivered files (<stem>.epub, <stem>-tagged.pdf), not internal paths.
+func TestClaimsNameTheDeliveredFiles(t *testing.T) {
+	in := Inputs{Main: "sums.tex", Document: reportDocument(), Web: openWeb(), EPUB: true,
+		Tagged: taggedReport("tagged", "withdrawn")}
+	claims := Claims(in)
+	if claims[1].File != "sums.epub" {
+		t.Errorf("EPUB file = %q, want sums.epub", claims[1].File)
+	}
+	if claims[2].File != "sums-tagged.pdf" {
+		t.Errorf("tagged PDF file = %q, want sums-tagged.pdf", claims[2].File)
+	}
+	page := Page(in)
+	for _, want := range []string{"sums.epub", "sums-tagged.pdf"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	for _, unwanted := range []string{"the .epub beside the PDF", "pdf-ua/sums.pdf"} {
+		if strings.Contains(page, unwanted) {
+			t.Errorf("page names the internal file %q", unwanted)
+		}
+	}
+	// Without a main file or a tagged report's file the stem is "paper".
+	if claims := Claims(Inputs{EPUB: true}); claims[1].File != "paper.epub" || claims[2].File != "" {
+		t.Errorf("unnamed paper's claims: %+v", claims)
+	}
+	if claims := Claims(Inputs{Main: "chapters/book.tex", Tagged: taggedReport("tagged", "withdrawn")}); claims[2].File != "sums-tagged.pdf" {
+		t.Errorf("tagged file comes from its report: %+v", claims[2])
+	}
+}
+
+// A caption lint item is headed as a reader reads it, not by its raw kind.
+func TestCaptionKindTitleInPage(t *testing.T) {
+	if got := kindTitle("caption"); got != "Captions without text" {
+		t.Errorf("kindTitle(caption) = %q", got)
+	}
+	lint := []a11ylint.Item{{Kind: "caption", File: "sums.tex", Line: 4, Message: "the caption has no text",
+		Fix: "caption text", NoteLine: 4}}
+	page := Page(Inputs{Main: "sums.tex", Document: reportDocument(), Lint: lint})
+	if !strings.Contains(page, "<h3>Captions without text (1)</h3>") || strings.Contains(page, "<h3>caption (1)</h3>") {
+		t.Errorf("page's caption heading:\n%s", page)
+	}
+}
+
 func TestProvenanceCountsTheOrigins(t *testing.T) {
 	rows := ProvenanceRows(Inputs{Document: reportDocument(), Web: openWeb()})
 	if rows[1].Counts["none"] != 1 {

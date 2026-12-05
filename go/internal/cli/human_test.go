@@ -120,6 +120,9 @@ func TestHumanFailureNamesReportAndEvidenceSeparately(t *testing.T) {
 		t.Errorf("report jammed inline: %q", text)
 	}
 	lines := strings.Split(text, "\n")
+	if lines[0] != "Conversion failed in layout: the page is too tall" {
+		t.Errorf("first line = %q, want %q", lines[0], "Conversion failed in layout: the page is too tall")
+	}
 	report, evidence := "", ""
 	for _, line := range lines {
 		if after, ok := strings.CutPrefix(line, "  Report:   "); ok {
@@ -142,6 +145,29 @@ func TestHumanFailureNamesReportAndEvidenceSeparately(t *testing.T) {
 		if visibleWidth(line) > 60 {
 			t.Errorf("line %q is %d wide", line, visibleWidth(line))
 		}
+	}
+}
+
+func TestHumanFailurePreservesSpaceWhenWrapping(t *testing.T) {
+	previous := conversionHuman
+	defer func() { conversionHuman = previous }()
+	conversionHuman = nil
+
+	wrapped := humanFailure("Conversion failed in layout: the page is too tall to fit on a single terminal line", false, 45)
+	lines := strings.Split(wrapped, "\n")
+	if len(lines) < 2 {
+		t.Fatalf("expected wrapped output, got %q", wrapped)
+	}
+	if !strings.HasPrefix(lines[0], "Conversion failed in layout:") {
+		t.Errorf("first wrapped line = %q, want prefix %q", lines[0], "Conversion failed in layout:")
+	}
+	if strings.Contains(lines[0], "Conversion failedin") {
+		t.Errorf("space dropped after label: %q", lines[0])
+	}
+
+	colon := humanFailure("Conversion failed: invalid input", false, 60)
+	if colon != "Conversion failed: invalid input" {
+		t.Errorf("colon failure = %q, want %q", colon, "Conversion failed: invalid input")
 	}
 }
 

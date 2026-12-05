@@ -6,13 +6,14 @@ import (
 	"github.com/sarielhp/relatex/internal/area/formulas"
 	"github.com/sarielhp/relatex/internal/areas"
 	"github.com/sarielhp/relatex/internal/printtree"
+	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
 // A gather row is read row by row when the print tree sets its formula as a row of a gather display (a line under
 // it), labelled or not; a gather formula the tree does not place, or a build without the tree, keeps no rows.
 func testMathRows(t *testing.T, records []MathRecord, occurrences []RetentionOccurrence, tree areas.Formulas) *mathRows {
 	t.Helper()
-	rows, err := newMathRows(records, occurrences, tree)
+	rows, err := newMathRows(records, occurrences, tree, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +114,69 @@ func TestRowTagTypesetAsMathIsNamedByItsLabel(t *testing.T) {
 	label.Number = "{$B'$}"
 	if _, ok, err := rows.target(label, block); err != nil || ok {
 		t.Fatal("label B' names a row printing A'")
+	}
+}
+
+// A display formula whose mixed tag carries no tag mark (books/0004 page 541 in a proof
+// display: \tag{for $r = ...$} unmarked, where plain text marks it) is a merged tag row: TeX
+// set the tag's math as part of the row. A tag-marked row, a tag of math alone, and a formula
+// that is no display are not. A merged row's label text reads as its mtext alone (the
+// finished MathML splices the tag math bare into the cell; labelCellText).
+func TestMergedTagRowCarriesNoTagMark(t *testing.T) {
+	mixed := `<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mtable class="align"><mtr>` +
+		`<mtd intent=":equation-label"><mtext>(for </mtext><mrow class="tag-formula"><mi>r</mi><mo>=</mo></mrow><mtext>)</mtext></mtd>` +
+		`<mtd><mi>x</mi></mtd></mtr></mtable></math>`
+	pure := `<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mtable class="align"><mtr>` +
+		`<mtd intent=":equation-label"><mtext>(</mtext><mrow class="tag-formula"><mi>r</mi></mrow><mtext>)</mtext></mtd>` +
+		`<mtd><mi>x</mi></mtd></mtr></mtable></math>`
+	cases := map[string]struct {
+		mathml  string
+		tagged  bool
+		display bool
+		merged  bool
+	}{
+		"unmarked mixed tag":   {mixed, false, true, true},
+		"marked mixed tag":     {mixed, true, true, false},
+		"unmarked pure tag":    {pure, false, true, false},
+		"unmarked inline math": {mixed, false, false, false},
+	}
+	for name, test := range cases {
+		records := []map[string]any{{"kind": "math", "formula": int64(7), "mathml": test.mathml}}
+		e := testEvidence(records, nil)
+		if test.tagged {
+			e.taggedFormulas = map[string]int64{"7": 7}
+		}
+		blockType := "display_math"
+		if !test.display {
+			blockType = "paragraph"
+		}
+		e.noteMergedTagRow(&pendingMath{block: &Block{Type: blockType}, formula: int64(7)})
+		_, merged := e.mergedTagRows["7"]
+		if merged != test.merged {
+			t.Errorf("%s: merged %v, want %v", name, merged, test.merged)
+		}
+	}
+
+	root, err := xmltree.Parse(`<math><mtable><mtr><mtd intent=":equation-label"><mtext>(for </mtext>` +
+		`<mrow class="tag-formula"><mi>r</mi><mo>=</mo></mrow><mtext>)</mtext></mtd></mtr></mtable></math>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cell := root.Elements()[0].Elements()[0].Elements()[0]
+	if got := labelCellText(cell, true); got != "(for )" {
+		t.Errorf("merged label text %q, want (for )", got)
+	}
+	if got := labelCellText(cell, false); got != "(for r=)" {
+		t.Errorf("label text %q, want (for r=)", got)
+	}
+	pureRoot, err := xmltree.Parse(`<math><mtable><mtr><mtd intent=":equation-label"><mtext>(</mtext>` +
+		`<mrow class="tag-formula"><mi>r</mi></mrow><mtext>)</mtext></mtd></mtr></mtable></math>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pureCell := pureRoot.Elements()[0].Elements()[0].Elements()[0]
+	if got := labelCellText(pureCell, true); got != "(r)" {
+		t.Errorf("merged pure-math label text %q, want (r)", got)
 	}
 }
 

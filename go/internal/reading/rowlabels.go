@@ -62,7 +62,7 @@ func labelCellTexts(source string) []string {
 	walk = func(node *xmltree.Node) {
 		for _, child := range node.Elements() {
 			if child.Name == "mtd" && child.Attrs["intent"] == ":equation-label" {
-				texts = append(texts, labelCellText(child))
+				texts = append(texts, labelCellText(child, false))
 				continue
 			}
 			walk(child)

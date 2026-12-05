@@ -444,7 +444,7 @@ func TestExportSummaryClaimedWithSourceItems(t *testing.T) {
 		t.Errorf("uncaptioned unplaced summary: %q", got)
 	}
 	unplacedItem := unplaced(Item{Message: "missing header"}, ExportGap{Check: "table_headers"}, nil)
-	if strings.Contains(unplacedItem.Message, `caption ""`) || !strings.Contains(unplacedItem.Message, "(the float, not found in the source)") {
+	if strings.Contains(unplacedItem.Message, `caption ""`) || !strings.Contains(unplacedItem.Message, "(a table outside a float, not found in the source)") {
 		t.Errorf("uncaptioned unplaced item: %q", unplacedItem.Message)
 	}
 }

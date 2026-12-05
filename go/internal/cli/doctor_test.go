@@ -204,6 +204,30 @@ func TestDoctorTextColoursAndWrapsOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+// Doctor reports the temporary directory relatex uses: RELATEX_TMP_ROOT, else a chosen TMPDIR,
+// else its own root rather than the system /tmp it replaces at start-up.
+func TestDoctorTemporaryRootFollowsTheEnvironment(t *testing.T) {
+	tmpRoot := filepath.Join(t.TempDir(), "relatex-tmp-root")
+	tmpdir := filepath.Join(t.TempDir(), "chosen-tmp")
+	t.Setenv("RELATEX_TMP_ROOT", tmpRoot)
+	t.Setenv("TMPDIR", tmpdir)
+	if got := doctorDirectories()["temporary"]; got != tmpRoot {
+		t.Errorf("with RELATEX_TMP_ROOT: temporary = %q, want %q", got, tmpRoot)
+	}
+	t.Setenv("RELATEX_TMP_ROOT", "")
+	if got := doctorDirectories()["temporary"]; got != tmpdir {
+		t.Errorf("with TMPDIR: temporary = %q, want %q", got, tmpdir)
+	}
+	t.Setenv("TMPDIR", "/tmp")
+	if got := doctorTemporaryRoot(); got == "/tmp" || got == "" {
+		t.Errorf("with the system TMPDIR: temporary = %q, want relatex's own root", got)
+	}
+	t.Setenv("TMPDIR", "")
+	if got := doctorTemporaryRoot(); got == "" {
+		t.Error("with no temporary variable: temporary is empty")
+	}
+}
+
 // The final line still says Ready. even though the Accessibility section names missing optional
 // programs, as docs/compliant/walkthrough.md tells instructors to confirm.
 func TestDoctorAccessibilitySectionPrecedesReady(t *testing.T) {

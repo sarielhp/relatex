@@ -79,3 +79,33 @@ func TestInlineItemLabelNamesTheParagraphPrintingItsMarkerBox(t *testing.T) {
 		}
 	}
 }
+
+// TestInlineItemLabelWithMathAndStaleListTarget: books/0003 item:obvious_affine_a/b sits at the
+// end of an enumerate* item after inline math candidates, with a stale TargetEntity from an
+// earlier closed enumerate list. listItemEntity clears the stale target when it is not an ancestor
+// of Entity (keeping real item and nested-block targets), and unobservedItemBlocks skips math
+// candidates between the marker hbox and the label.
+func TestInlineItemLabelWithMathAndStaleListTarget(t *testing.T) {
+	e := testEvidence([]map[string]any{
+		{"kind": "flow_candidate", "group": "hbox", "entity": int64(2769), "owner": int64(66013), "seq": int64(10),
+			"items": []any{map[string]any{"type": "text", "text": "(A)", "space": ""}}},
+		{"kind": "flow_candidate", "group": "math", "entity": int64(2769), "owner": int64(66014), "seq": int64(11)},
+		{"kind": "flow_candidate", "group": "paragraph", "entity": int64(2769), "owner": int64(66031), "seq": int64(20)},
+	}, []*Block{
+		{ID: "b1", Owner: int64(66031), Entity: int64(2769),
+			Content: []*Span{{Type: "text", Text: "Observation 24.3.6. (A) Let v be a vertex.", HasText: true}}},
+	})
+	e.parents = map[any]any{int64(2769): int64(2756), int64(2717): int64(2716)}
+	stale := &LabelRecord{Name: "item:obvious_affine_a", Counter: "enumi", Number: "{{(A)}}",
+		Anchor: "Item.267", Entity: int64(2769), TargetEntity: int64(2716), Seq: int64(15)}
+	if got := e.listItemEntity(stale, stale.TargetEntity); !equalValues(got, int64(0)) {
+		t.Fatalf("stale listItemEntity = %v, want 0", got)
+	}
+	nested := &LabelRecord{Counter: "enumi", Entity: int64(2717), TargetEntity: int64(2716)}
+	if got := e.listItemEntity(nested, nested.TargetEntity); !equalValues(got, int64(2716)) {
+		t.Fatalf("ancestor listItemEntity = %v, want 2716", got)
+	}
+	if blocks := e.unobservedItemBlocks(stale); len(blocks) != 1 || blocks[0].ID != "b1" {
+		t.Fatalf("unobservedItemBlocks after math = %v, want [b1]", blocks)
+	}
+}

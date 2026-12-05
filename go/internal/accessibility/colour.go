@@ -11,6 +11,10 @@ import (
 	"github.com/sarielhp/relatex/internal/wcag"
 )
 
+// colourCaptionLimit bounds the caption text an item carries; it is generous enough that the
+// author reads every colour phrase before attesting (the review page shows this text).
+const colourCaptionLimit = 2000
+
 // colourItems (WCAG 1.4.1, use of colour): a float caption that names colours ("the red line",
 // "shown in blue") points the reader to a legend colour alone may carry. Whether a word, marker or
 // pattern also carries it is not mechanically decidable (plan accessibility §7.2.4): each such
@@ -41,7 +45,7 @@ func colourItems(document *paperdoc.Document, w *walk) (gaps, attested []Item) {
 			Kind:    ItemColour,
 			Block:   id,
 			Colours: names,
-			Text:    clip(text, 160),
+			Text:    clip(text, colourCaptionLimit),
 			SHA256:  CaptionSHA(texts[float]),
 			Place:   w.places.Caption(id),
 		}

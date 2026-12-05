@@ -405,19 +405,15 @@ func (o *ownerIndex) mathLeaf(leaf int) bool {
 	return leaf > 0 && leaf <= len(o.owners.Leaves) && o.math[o.owners.Leaves[leaf-1]]
 }
 
-// flowNode is the node of the reading block of the flow item beside a glyph (before it, then after it), "" for none.
+// flowNode is the node of the reading block of the pre-break flow item before a line-end hyphen, "" for none.
 func (o *ownerIndex) flowNode(number, at int, glyphs glyphMapPage) string {
 	g := glyphs.Glyphs
-	for _, near := range []int{at - 1, at + 1} {
-		if near < 0 || near >= len(g.Owner) || g.Owner[near] <= 0 {
-			continue
-		}
-		block := o.blocks[reading.SlotKey{Owner: g.Owner[near], Slot: g.Slot[near], Page: int64(number)}]
-		if node := o.nodes[block]; node != "" {
-			return node
-		}
+	near := at - 1
+	if near < 0 || near >= len(g.Owner) || g.Owner[near] <= 0 {
+		return ""
 	}
-	return ""
+	block := o.blocks[reading.SlotKey{Owner: g.Owner[near], Slot: g.Slot[near], Page: int64(number)}]
+	return o.nodes[block]
 }
 
 // inheritLineEndHyphens gives a hyphen TeX made at a line break without a flow item (a discretionary's pre-break

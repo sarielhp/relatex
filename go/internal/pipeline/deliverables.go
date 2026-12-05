@@ -59,9 +59,9 @@ func (c *conversion) deliveries(product string) []delivery {
 }
 
 // stageRecord is whether a name in a format's product directory is the stage's own record (the
-// receipts and the build logs), not part of the deliverable.
+// receipts and the build logs, or the browser check's dom.json kept only in the product).
 func stageRecord(name string) bool {
-	return name == "export.json" || name == "stage.json" || strings.HasSuffix(name, "-stage.json") || strings.HasSuffix(name, ".log")
+	return name == "export.json" || name == "stage.json" || name == "dom.json" || strings.HasSuffix(name, "-stage.json") || strings.HasSuffix(name, ".log")
 }
 
 // copyDeliverable copies a format's product to the staging area without the receipts at its top

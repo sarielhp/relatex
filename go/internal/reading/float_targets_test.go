@@ -182,3 +182,64 @@ func TestLongtableLabelWithoutTableAnchorNamesItsCaptionRow(t *testing.T) {
 		t.Errorf("blocks %v, want the caption row's block", got)
 	}
 }
+
+// Uncounted labels without an anchor (nil/empty) or with non-table anchor prefixes such as
+// "theorem.1" or "section.2" outside any table context must not bind to a rich_table caption.
+func TestRichCaptionBlocksRejectsNilAnchorAndNonTablePrefixes(t *testing.T) {
+	cell := &Span{Type: "text", Text: "Table 4: Results", HasText: true}
+	emptyAnchorCell := &Span{Type: "text", Text: "Table 1: Unanchored", HasText: true}
+	grid := &Block{ID: "grid", Type: "paragraph", Entity: int64(5), Content: []*Span{cell}}
+	emptyGrid := &Block{ID: "emptyGrid", Type: "paragraph", Entity: int64(6), Content: []*Span{emptyAnchorCell}}
+	e := testEvidence([]map[string]any{
+		{"kind": "rich_table", "type": "caption", "source": "native-array-cells", "anchor": "table.4",
+			"cell": int64(9), "seq": int64(30)},
+		{"kind": "rich_table", "type": "caption", "source": "native-array-cells", "anchor": nil,
+			"cell": int64(10), "seq": int64(32)},
+		{"kind": "rich_table", "type": "caption", "source": "native-array-cells", "anchor": "",
+			"cell": int64(11), "seq": int64(34)},
+		{"kind": "label", "name": "nilanchor", "number": "4", "counter": "", "anchor": nil,
+			"entity": int64(5), "target_entity": int64(0), "seq": int64(29)},
+	}, []*Block{grid, emptyGrid})
+	e.origins[cell] = &SpanOrigin{Cell: int64(9), HasCell: true}
+	e.origins[emptyAnchorCell] = &SpanOrigin{Cell: int64(10), HasCell: true}
+
+	// Decoded nil-anchor label must not match either nil/empty caption rows or numbered fallback.
+	if got := blockIDs(e.richCaptionBlocks(e.input.Labels[0])); len(got) != 0 {
+		t.Errorf("nil anchor matched %v, want none", got)
+	}
+	for name, anchor := range map[string]string{
+		"empty anchor":   "",
+		"theorem prefix": "theorem.1",
+		"section prefix": "section.2",
+	} {
+		label := &LabelRecord{Name: "lbl:" + name, Number: "4", Counter: "", Anchor: anchor,
+			Entity: int64(5), TargetEntity: int64(0), Seq: int64(29)}
+		if got := blockIDs(e.richCaptionBlocks(label)); len(got) != 0 {
+			t.Errorf("%s matched %v, want none", name, got)
+		}
+	}
+}
+
+// When an uncounted label sits in a positive table context (e.g. a table float) before a
+// following rich_table caption row, it prefers the following caption row rather than an earlier
+// table with the same number after a counter reset.
+func TestRichCaptionBlocksPrefersFollowingRowInTableContext(t *testing.T) {
+	earlierCell := &Span{Type: "text", Text: "Table 4: Earlier", HasText: true}
+	laterCell := &Span{Type: "text", Text: "Table 4: Appendix", HasText: true}
+	earlierGrid := &Block{ID: "earlier", Type: "paragraph", Entity: int64(2), Content: []*Span{earlierCell}}
+	laterGrid := &Block{ID: "later", Type: "paragraph", Entity: int64(5), Content: []*Span{laterCell}}
+	e := testEvidence([]map[string]any{
+		{"kind": "float", "type": "context", "entity": int64(5), "category": "table", "seq": int64(28)},
+		{"kind": "rich_table", "type": "caption", "source": "native-array-cells", "anchor": "table.4",
+			"cell": int64(8), "seq": int64(10)},
+		{"kind": "rich_table", "type": "caption", "source": "native-array-cells", "anchor": "table.4",
+			"cell": int64(9), "seq": int64(30)},
+	}, []*Block{earlierGrid, laterGrid})
+	e.origins[earlierCell] = &SpanOrigin{Cell: int64(8), HasCell: true}
+	e.origins[laterCell] = &SpanOrigin{Cell: int64(9), HasCell: true}
+	label := &LabelRecord{Name: "tab:app", Number: "4", Counter: "", Anchor: "appendix.A",
+		Entity: int64(5), TargetEntity: int64(0), Seq: int64(29)}
+	if got := blockIDs(e.richCaptionBlocks(label)); !slices.Equal(got, []string{"later"}) {
+		t.Errorf("blocks %v, want [later]", got)
+	}
+}

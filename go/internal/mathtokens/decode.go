@@ -12,15 +12,23 @@ import (
 // so the code decides. The Euler fonts (eurm, eurb) carry the Greek letters at the OML codes.
 var (
 	mathFont = regexp.MustCompile(`^(?:cm|lm)(mi|sy|ex)\d*|^eu(rm|bm)\d*`)
-	oml      = buildOML()
-	oms      = buildOMS()
-	omx      = buildOMX()
+	// newtxmath's and newpxmath's OML math italic fonts keep the kernel's \star slot (0x3F) but
+	// paint glyph uni2605 there, the black star: ntxmi/ntxbmi and zplmi/zplbmi/zplbbmi. Their
+	// alphabet fonts (ntxmia, zplmia) paint other glyphs in that slot and are not matched.
+	blackStarFont = regexp.MustCompile(`^(?:ntx(?:b?mi)|zpl(?:b?b?mi))\d*$`)
+	oml           = buildOML()
+	oms           = buildOMS()
+	omx           = buildOMX()
 )
 
 // Decode is the text of a math glyph: from the font's encoding table when the font is one of
 // the classic math fonts and the table knows the code, else the text the collector gave.
 func Decode(fontName string, code int, text string) string {
-	match := mathFont.FindStringSubmatch(strings.ToLower(fontName))
+	name := strings.ToLower(fontName)
+	if code == 0x3F && blackStarFont.MatchString(name) {
+		return "★"
+	}
+	match := mathFont.FindStringSubmatch(name)
 	if match == nil {
 		return text
 	}

@@ -9,7 +9,9 @@ package a11yreport
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/htmlkit"
@@ -61,7 +63,48 @@ type Claim struct {
 // Claims are the three outputs' verdicts, in the order the page lists them.
 func Claims(in Inputs) []Claim {
 	web := resolveWeb(in)
-	return []Claim{webClaim(web), epubClaim(in.EPUB, web), taggedClaim(in.Tagged)}
+	return []Claim{webClaim(web), epubClaim(in.EPUB, web, epubStem(in)), taggedClaim(in.Tagged, taggedStem(in))}
+}
+
+// epubStem is the stem of the delivered EPUB's file name (<stem>.epub): the main file's, else the
+// tagged PDF's file name, else "paper".
+func epubStem(in Inputs) string {
+	if stem := fileStem(in.Main); stem != "" {
+		return stem
+	}
+	if stem := fileStem(taggedField(in.Tagged, "file")); stem != "" {
+		return stem
+	}
+	return "paper"
+}
+
+// taggedStem is the stem of the delivered tagged PDF's file name (<stem>-tagged.pdf): its report's
+// file name first, else the main file's, else "paper".
+func taggedStem(in Inputs) string {
+	if stem := fileStem(taggedField(in.Tagged, "file")); stem != "" {
+		return stem
+	}
+	return epubStem(in)
+}
+
+// fileStem is a file name's base without its extension; "" for no name.
+func fileStem(name string) string {
+	stem := filepath.Base(name)
+	for _, extension := range []string{".tex", ".pdf"} {
+		if len(stem) > len(extension) && strings.EqualFold(stem[len(stem)-len(extension):], extension) {
+			return stem[:len(stem)-len(extension)]
+		}
+	}
+	if strings.EqualFold(stem, ".tex") || strings.EqualFold(stem, ".pdf") {
+		return ""
+	}
+	if extension := filepath.Ext(stem); extension != "" {
+		return strings.TrimSuffix(stem, extension)
+	}
+	if name == "" || stem == "." || stem == "/" {
+		return ""
+	}
+	return stem
 }
 
 // webClaim is the HTML page's: accessibility.json's claim, or what keeps it from one.
@@ -107,8 +150,8 @@ func itemName(item OpenItem) string {
 
 // epubClaim is the package's: it states EPUB Accessibility 1.1 exactly when the page reaches WCAG
 // 2.2 AA (decision 094).
-func epubClaim(hasEPUB bool, web *WebReport) Claim {
-	claim := Claim{Output: "EPUB package", Target: EPUBClaim, File: "the .epub beside the PDF"}
+func epubClaim(hasEPUB bool, web *WebReport, stem string) Claim {
+	claim := Claim{Output: "EPUB package", Target: EPUBClaim, File: stem + ".epub"}
 	switch {
 	case !hasEPUB:
 		claim.Reasons = []string{"no EPUB was written"}
@@ -122,8 +165,8 @@ func epubClaim(hasEPUB bool, web *WebReport) Claim {
 
 // taggedClaim is the tagged PDF's: PDF/UA-2 when its report calls it conforming and kept its
 // identification, which it does only beside the web page's claim (decision 112).
-func taggedClaim(tagged ojson.Object) Claim {
-	claim := Claim{Output: "Tagged PDF", Target: "PDF/UA-2", File: "pdf-ua/" + taggedField(tagged, "file")}
+func taggedClaim(tagged ojson.Object, stem string) Claim {
+	claim := Claim{Output: "Tagged PDF", Target: "PDF/UA-2", File: stem + "-tagged.pdf"}
 	if tagged == nil {
 		claim.File = ""
 		claim.Reasons = []string{"no tagged PDF was built: convert with --accessible (or --pdf-ua)"}

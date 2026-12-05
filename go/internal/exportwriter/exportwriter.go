@@ -223,7 +223,7 @@ func (w *Writer) semantic(format string, document map[string]any, directory stri
 	report := ojson.Object{{"status", status(losses)}, {"file", name}, {"losses", orderedLosses(losses)},
 		{"math_representations", representations}}
 	if format == "typst" && w.CompileTypst {
-		report = append(report, ojson.Pair{"compilation", compileTypst(directory, "", name, "document.pdf")})
+		report = append(report, ojson.Pair{"compilation", compileTypst(directory, name, "document.pdf")})
 	}
 	return report
 }

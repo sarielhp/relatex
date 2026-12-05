@@ -162,7 +162,7 @@ relatex alt draft .
 relatex alt draft . --allow-upload
 ```
 
-**Review the draft.** Start the local review page and open the address it prints. Leave the caption unanswered until you have revised its wording in step 5. If you wrote the description yourself, there is no draft to review. The page shows only items with AI verdicts or model drafts; with a hand-written description and no AI verdicts it says **Nothing to review.**. For the colour caption use the noninteractive lint/hash route below.
+**Review the draft.** Start the local review page and open the address it prints. Leave the caption unanswered until you have revised its wording in step 5. If you wrote the description yourself, there is no draft to review. The page shows model drafts and the captions that name colours (the export's `use_of_color` items): accepting a colour caption writes its attestation to `relatex/hints.json`, as the table below says. It says **Nothing to review.** only when there are no model drafts, no AI-judged items and no colour captions left to answer. You can also use the noninteractive lint/hash route below.
 
 ```sh
 relatex review .
@@ -199,7 +199,7 @@ Accept the caption only after checking both line styles. The attestation uses th
 
 For the original example, the hashed text is exactly `Figure 1: The blue route is direct. The red route takes a detour.`, including the printed prefix. reLaTeX joins the text and references of each exported caption block, trims its ends, and joins nonempty blocks in reading order with one newline between blocks and none added at the end.
 
-For a noninteractive review, rerun lint after conversion. It prints the exact `colour_captions` entry, both for `relatex/hints.json` and as a source comment such as `%% relatex colour_captions: fig:routes = "<sha>"` that you can put at the top of the main file, before `\documentclass`. Either form closes the export finding for that caption on reconversion. Source lint can still call attention to its colour words. Read the export’s `use_of_color` row to confirm the attestation. Editing the caption voids the old attestation. If you change the drawing, check the cue yourself even when the wording stays the same.
+For a noninteractive review, rerun lint after conversion. It prints the exact `colour_captions` entry, both for `relatex/hints.json` and as a source comment such as `%% relatex colour_captions: fig:routes = "<sha>"` that you can put at the top of the main file, before `\documentclass`. Either form closes the export finding for that caption on reconversion. Once a caption is attested and reconverted, source lint no longer lists it as an open item: it marks it `[attested]` and excludes it from the author-action count. Read the export’s `use_of_color` row to confirm the attestation. Editing the caption voids the old attestation. If you change the drawing, check the cue yourself even when the wording stays the same.
 
 In the table, “Route” and “Minutes” label columns. relatex already infers this header for the web page, because a row of words sits above numbers. The tagged PDF uses the model's header scopes too.
 The passing table needs no repair. To mark its header explicitly, you can put `\midrule` directly below `Route & Minutes \\` or declare the headers in a source comment:
@@ -210,7 +210,7 @@ The passing table needs no repair. To mark its header explicitly, you can put `\
 
 Here the first row names the columns and the first column names each route. Omit a field to leave that direction to the usual inference. A zero explicitly declares no headers in that direction. For a table inside a figure, append its position to the float label, for example `fig:routes#1` for the first table. Use that form only for a float that contains a table.
 
-`\midrule` needs `booktabs`; `\hline` is built in. Lint flags three cases: rows ruled alike, no rule under the first row, and header rows above the first rule. Add `\midrule` or `\hline` under the header row, or a second `\hline` so an existing rule sets the header apart. A rule or the comment above closes the web check; for the tagged PDF, `\tagpdfsetup{table/header-rows={1}}` before the table declares the header to the tagger when no rule or bold row marks it, and needs `\DocumentMetadata{tagging=on}` for the PDF/UA-2 claim in step 6.
+`\midrule` needs `booktabs`; `\hline` is built in. Lint flags three cases: rows ruled alike, no rule under the first row, and header rows above the first rule. Add `\midrule` or `\hline` under the header row, or a second `\hline` so an existing rule sets the header apart. The rule (or the comment above) applies to HTML, EPUB and the tagged PDF automatically: you do not need `\tagpdfsetup{table/header-rows={1}}` or `\DocumentMetadata{tagging=on}` for relatex to read the header row in any of them.
 
 For a header spanning several rows, `header_rows=N` counts all leading header rows. For example, a column-density table with group headings, quantity names and units has three. If molecule names label the rows in column one, declare both directions. A visible rule separating header and data belongs below the units.
 

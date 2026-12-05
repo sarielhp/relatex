@@ -330,3 +330,66 @@ func TestPlacedFigureTextClipsAreTheGraphicsPaint(t *testing.T) {
 	}()
 	inspectTrace(trace, true, FigureBoxes{1: {{2, 5, 6, 9}}})
 }
+
+// A translucent group is figure paint only at or inside the placed figure's group: an outer
+// translucent non-figure group wrapping that group composites the text as page paint and stays
+// rejected, even though a placed figure group lies within it.
+func TestOuterTranslucentGroupWrappingPlacedFigureIsRejected(t *testing.T) {
+	page := `<group bbox="0 0 10 10" isolated="1" knockout="0" blendmode="Normal" alpha="1">`
+	figure := `<group bbox="1 1 5 5" isolated="0" knockout="0" blendmode="Normal" alpha="1">`
+	text := `<fill_text colorspace="DeviceGray" color="0"><span trm="1 0 0 1"><g unicode="a" x="1" y="1" adv="1"/></span></fill_text>`
+	boxes := FigureBoxes{1: {{1, 5, 5, 9}}}
+	trace := func(groups, closes string) []byte {
+		return []byte(`<document><page number="1" mediabox="0 0 10 10">` + page + groups + text + closes + `</group></page></document>`)
+	}
+	translucent := func(bbox, alpha string) string {
+		return `<group bbox="` + bbox + `" isolated="1" knockout="0" blendmode="Normal" alpha="` + alpha + `">`
+	}
+	for _, alpha := range []string{".7", ".85"} {
+		inside := trace(figure+translucent("2 2 4 4", alpha), `</group></group>`)
+		if pages, glyphs, _, _, _ := inspectTrace(inside, true, boxes); pages != 1 || glyphs != 1 {
+			t.Errorf("alpha %s inside a placed figure: pages %d glyphs %d", alpha, pages, glyphs)
+		}
+		itself := trace(translucent("1 1 5 5", alpha), `</group>`)
+		if pages, glyphs, _, _, _ := inspectTrace(itself, true, boxes); pages != 1 || glyphs != 1 {
+			t.Errorf("alpha %s on the placed figure group itself: pages %d glyphs %d", alpha, pages, glyphs)
+		}
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("alpha %s outer translucent group wrapping a placed figure was accepted", alpha)
+				}
+			}()
+			outer := trace(translucent("2 2 4 4", alpha)+figure, `</group></group>`)
+			inspectTrace(outer, true, boxes)
+		}()
+	}
+}
+
+func TestDecodeFigureBoxesTruncatedOrMalformedReturnsNil(t *testing.T) {
+	directory := t.TempDir()
+	write := func(name, text string) string {
+		path := filepath.Join(directory, name)
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	valid := `{"page":1,"height":52099113.92,"images":[[5920358.4,11840716.8,18418892.8,24997068.8]],"rasters":[]}` + "\n"
+	if boxes := decodeFigureBoxes(write("valid.jsonl", valid)); boxes == nil || len(boxes[1]) != 1 {
+		t.Errorf("a valid glyph map: boxes = %v, want one placed graphic", boxes)
+	}
+	if boxes := decodeFigureBoxes(write("empty.jsonl", "")); boxes == nil || len(boxes) != 0 {
+		t.Errorf("an empty glyph map: boxes = %v, want no boxes", boxes)
+	}
+	for _, entry := range []struct{ name, text string }{
+		{"truncated-after-valid.jsonl", valid + `{"page":2,"height":52099`},
+		{"truncated-before-any-page.jsonl", `{"page":1,"hei`},
+		{"malformed.jsonl", "{not json}\n"},
+		{"malformed-after-valid.jsonl", valid + "not json\n"},
+	} {
+		if boxes := decodeFigureBoxes(write(entry.name, entry.text)); boxes != nil {
+			t.Errorf("%s: boxes = %v, want nil", entry.name, boxes)
+		}
+	}
+}

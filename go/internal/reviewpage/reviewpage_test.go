@@ -184,6 +184,25 @@ func TestCaptionAnswersWriteHints(t *testing.T) {
 	}
 }
 
+// A colour caption card shows the whole caption text the report carries (never cut at 160
+// characters), preferring the longer caption field when the text field is the shorter one.
+func TestCaptionCardShowsWholeCaption(t *testing.T) {
+	long := "Figure 1: " + strings.Repeat("the measured trace on the panel ", 12) + "the blue numbers are dashed."
+	paper := Paper{Report: map[string]any{"structural": []any{map[string]any{"check": "use_of_color", "items": []any{
+		map[string]any{"label": "fig:long", "sha256": captionSHA, "text": long},
+		map[string]any{"label": "fig:short", "sha256": captionSHA, "text": long[:160], "caption": long},
+	}}}}}
+	cards := captionCards(0, paper, &judgefile.File{})
+	if len(cards) != 2 {
+		t.Fatalf("cards = %+v", cards)
+	}
+	for _, card := range cards {
+		if card.Caption != long {
+			t.Errorf("%s: caption of %d chars, want the whole %d", card.Key, len(card.Caption), len(long))
+		}
+	}
+}
+
 func answerSample(t *testing.T, session *Session, kind, action string) { //nolint:unparam // the accepted answer is the sample; stale_test.go also answers ActionAccept
 	t.Helper()
 	cards, _ := session.sample(poolOf(session, kind))

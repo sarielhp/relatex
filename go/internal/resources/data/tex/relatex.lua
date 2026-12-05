@@ -44,6 +44,7 @@ local theorem_counters = {}
 local glyph_mappings = {}
 local character
 local glyph, glue, hlist, vlist, disc = node.id('glyph'), node.id('glue'), node.id('hlist'), node.id('vlist'), node.id('disc')
+local penalty = node.id('penalty')
 
 local function layout_discretionary(n)
   return node.has_attribute(n, discretionary_attr) ~= nil
@@ -392,8 +393,21 @@ function M.chapter_levels() level_offset = 1 end
 -- heading_pdf_string {entity, text}, the PDF string decoded (octal escapes; UTF-16BE after its byte-order mark), so
 -- an outline entry \texorpdfstring sets apart from the printed title binds to its heading (papers2/1182).
 local function pdf_string_text(raw)
-  local bytes = raw:gsub('\\(%d%d?%d?)', function(octal) return string.char(tonumber(octal, 8) % 256) end)
-                   :gsub('\\(.)', '%1')
+  -- Decode the escapes in one pass: an octal escape may spell a backslash byte, and a second pass would strip that byte
+  -- as if it were an escape itself. In the UTF-16BE strings hyperref writes, that byte is text (U+005C), not an escape.
+  local decoded, at = {}, 1
+  while at <= #raw do
+    local start, finish, octal = raw:find('^\\(%d%d?%d?)', at)
+    if start then
+      decoded[#decoded + 1] = string.char(tonumber(octal, 8) % 256)
+      at = finish + 1
+    else
+      local character = raw:sub(at, at)
+      decoded[#decoded + 1] = character == '\\' and raw:sub(at + 1, at + 1) or character
+      at = at + (character == '\\' and 2 or 1)
+    end
+  end
+  local bytes = table.concat(decoded)
   if bytes:sub(1, 2) ~= '\254\255' then
     return (bytes:gsub('[\128-\255]', function(byte) return utf8.char(byte:byte()) end))
   end
@@ -860,7 +874,27 @@ local function literal_hyphen(n)
   end
 end
 
-local function collect(head, pieces, positions, id, nested, style_font)
+local function word_space_userskip(n, font_id)
+  if not font_id or n.width <= 0 then return false end
+  local f = font.getfont(font_id)
+  local params = (font.getparameters and font.getparameters(font_id)) or (f and f.parameters)
+  local space = params and params.space or 0
+  return space > 0 and n.width >= space - (params.space_shrink or 0)
+end
+
+local function has_following_glyph(head, nested)
+  for n in node.traverse(head) do
+    if n.id == glyph then return true end
+    if n.id == disc and n.replace and has_following_glyph(n.replace, nested) then return true end
+    if nested and (n.id == hlist or n.id == vlist or n.id == node.id('math') or n.id == node.id('mlist'))
+        and has_following_glyph(n.head, nested) then
+      return true
+    end
+  end
+  return false
+end
+
+local function collect(head, pieces, positions, id, nested, style_font, last_font)
   if nested and not style_font and M.text_styles then
     for n in node.traverse(head) do
       if n.id == glyph then
@@ -871,6 +905,7 @@ local function collect(head, pieces, positions, id, nested, style_font)
   end
   for n in node.traverse(head) do
     if n.id == glyph then
+      if n.font then last_font = n.font end
       local own_style = nested and M.text_styles and M.text_styles.identity(n)
       if not layout_discretionary(n) and not node.has_attribute(n, candidate_attr)
           and not (M.math_bridge and M.math_bridge.is_math(n) and not node.has_attribute(n, decoration_attr))
@@ -899,8 +934,19 @@ local function collect(head, pieces, positions, id, nested, style_font)
       end
     elseif n.id == glue and n.subtype == 13 and n.width > 0 then
       pieces[#pieces + 1] = ' '
-    -- Infinitely stretchable glue (\hfil between a footer's text and its page number) parts words.
-    elseif n.id == glue and n.subtype == 0 and n.stretch_order >= 1 and n.stretch > 0 and #pieces > 0 and pieces[#pieces] ~= ' ' then
+    -- Plain userskip glue at least as wide as the preceding font's narrowest interword space
+    -- (\maybe@ic@ re-inserting an interword space before \textsf in a running header:
+    -- "OPTIONS FOR THE AMSMATH PACKAGE", books/0001) parts words when another glyph follows.
+    elseif n.id == glue and n.subtype == 0 and word_space_userskip(n, last_font)
+        and #pieces > 0 and pieces[#pieces] ~= ' '
+        and not (n.next and n.next.id == penalty and n.next.penalty <= -10000)
+        and has_following_glyph(n.next, nested) then
+      pieces[#pieces + 1] = ' '
+    -- Infinitely stretchable glue (\hfil between a footer's text and its page number) parts words,
+    -- unless it is the \hfil of a \\ line break (\hfil\break): that glue prints nothing, and inside
+    -- a box (a class's running-head \hbox) it breaks no line either (papers4/1090).
+    elseif n.id == glue and n.subtype == 0 and n.stretch_order >= 1 and n.stretch > 0 and #pieces > 0 and pieces[#pieces] ~= ' '
+        and not (n.next and n.next.id == penalty and n.next.penalty <= -10000) then
       pieces[#pieces + 1] = ' '
     elseif n.id == disc then
       mark_discretionary(n.pre, 2)
@@ -910,11 +956,11 @@ local function collect(head, pieces, positions, id, nested, style_font)
       if second_disc and n.subtype == second_disc then
         mark_discretionary(n.replace, 2)
       else
-        collect(n.replace, pieces, positions, id, nested, style_font)
+        collect(n.replace, pieces, positions, id, nested, style_font, last_font)
         literal_hyphen(n)
       end
     elseif nested and (n.id == hlist or n.id == vlist or n.id == node.id('math') or n.id == node.id('mlist')) then
-      collect(n.head, pieces, positions, id, nested, style_font)
+      collect(n.head, pieces, positions, id, nested, style_font, last_font)
     end
   end
 end

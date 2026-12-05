@@ -199,11 +199,8 @@ func (b *Binding) resolveTeX(name, output string) map[string]any {
 	tfm := b.lookup(name+".tfm", false)
 	dependencies := []string{b.mapPath, tfm}
 	bases, scales := b.virtualBases(name, output, &dependencies)
-	if len(bases) > 1 {
+	if len(bases) > 1 || len(scales) > 0 {
 		return b.virtualBinding(name, tfm, bases, scales, dependencies)
-	}
-	if len(scales) > 0 {
-		stagefail.Fail("Unsupported multiple or scaled virtual font bases")
 	}
 	return b.parseEntry(b.entryFor(bases[0]), name, tfm, dependencies)
 }

@@ -139,6 +139,16 @@ end
 function M.drawing_font(name)
   return type(name) == 'string' and drawing(name:match('^%S*')) or false
 end
+-- True for a picture-mode line or circle font (not xy-pic's tip, dash and squiggle fonts): its glyph is a
+-- stroke of a \line or \circle (the cancel package's slash), a drawing with no character and no text.
+function M.picture_font(name)
+  return type(name) == 'string' and DRAWING[name:match('^%S*')] or false
+end
+
+-- True when glyph evidence from M.character(n) names a picture-mode stroke glyph (line10/lcircle10).
+function M.is_picture_glyph(evidence)
+  return type(evidence) == 'table' and evidence.source == 'drawing-font' and M.picture_font(evidence.tfm)
+end
 
 local function declared_layout(name, slot)
   if drawing(name) then return false, 'drawing-font' end

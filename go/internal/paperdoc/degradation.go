@@ -32,6 +32,7 @@ var fixedMessages = map[string]string{
 	"footnote_body_without_call":        "a footnote has no call in the text; its body is kept",
 	"footnote_title_note":               "an author note's mark is printed by the class in the author line, unlinked; its body is kept",
 	"unresolved_footnote_call":          "a footnote call has no footnote text; its mark prints unlinked",
+	"footnote_body_unshipped":           "a footnote's body never reached the page; its printed call links an empty note",
 	"footnote_body_untreed":             "a footnote body the print tree does not place reads as main text; its call prints unlinked",
 	"float_membership_untreed":          "the lists, theorems, displays and body paragraphs of a float the print tree does not place read in the main flow",
 	"table_membership_untreed":          "the text a column template sets beside a table cell (an @{...} insertion) the print tree does not place stays outside the cells",

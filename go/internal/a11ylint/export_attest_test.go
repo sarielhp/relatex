@@ -112,10 +112,12 @@ func TestColourAtGraphicMergesOnlyWithItsOwnCaption(t *testing.T) {
 }
 
 func TestSameLineColourCaptionsKeepTheirExportBlocks(t *testing.T) {
+	// A macro caption's text cannot be compared word for word, but the gap's own sha and label
+	// still name its attestation, so each block keeps its own sha.
 	for _, tc := range []struct {
-		source   string
-		verified bool
-	}{{`\caption{Blue dots}\caption{Red lines}`, true}, {`\caption{\first}\caption{\second}`, false}} {
+		source            string
+		offersAttestation bool
+	}{{`\caption{Blue dots}\caption{Red lines}`, true}, {`\caption{\first}\caption{\second}`, true}} {
 		report := &ExportReport{Structural: []ExportStructuralRow{{Check: "use_of_color", Status: "gap", Count: 2, Items: []ExportStructuralItem{
 			{Block: "two", File: "main.tex", Line: 1, Text: "Red lines", Colours: []string{"red"}, Label: "fig:b", SHA: "second-sha"},
 			{Block: "one", File: "main.tex", Line: 1, Text: "Blue dots", Colours: []string{"blue"}, Label: "fig:a", SHA: "first-sha"},
@@ -130,7 +132,7 @@ func TestSameLineColourCaptionsKeepTheirExportBlocks(t *testing.T) {
 			if item.ExportBlock == "two" {
 				colour, sha = "(red)", "second-sha"
 			}
-			if seen[item.ExportBlock] || !strings.Contains(item.Message, colour) || strings.Contains(item.Fix, sha) != tc.verified {
+			if seen[item.ExportBlock] || !strings.Contains(item.Message, colour) || strings.Contains(item.Fix, sha) != tc.offersAttestation {
 				t.Errorf("crossed caption findings: %+v", item)
 			}
 			seen[item.ExportBlock] = true

@@ -26,3 +26,29 @@ func TestContractCopiesTheCache(t *testing.T) {
 		t.Errorf("nested list entry = %v, want preamble", got)
 	}
 }
+
+func TestCloneContractPreservesNilContainers(t *testing.T) {
+	if got := cloneContract(nil); got != nil {
+		t.Errorf("cloneContract(nil) = %#v, want nil", got)
+	}
+	empty := cloneContract(map[string]any{})
+	if empty == nil || len(empty) != 0 {
+		t.Errorf("cloneContract(empty) = %#v, want non-nil empty map", empty)
+	}
+
+	input := map[string]any{
+		"nil_map":     map[string]any(nil),
+		"nil_slice":   []any(nil),
+		"empty_slice": []any{},
+	}
+	cloned := cloneContract(input)
+	if nilMap, ok := cloned["nil_map"].(map[string]any); !ok || nilMap != nil {
+		t.Errorf("nil_map = %#v (ok=%v), want typed nil map[string]any", cloned["nil_map"], ok)
+	}
+	if nilSlice, ok := cloned["nil_slice"].([]any); !ok || nilSlice != nil {
+		t.Errorf("nil_slice = %#v (ok=%v), want typed nil []any", cloned["nil_slice"], ok)
+	}
+	if emptySlice, ok := cloned["empty_slice"].([]any); !ok || emptySlice == nil || len(emptySlice) != 0 {
+		t.Errorf("empty_slice = %#v (ok=%v), want non-nil empty []any", cloned["empty_slice"], ok)
+	}
+}

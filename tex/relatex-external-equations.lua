@@ -10,7 +10,7 @@ local core
 local arrays = require('relatex-external-arrays')
 local decoder = require('relatex-glyphs')
 local hlist, vlist, glyph = node.id('hlist'), node.id('vlist'), node.id('glyph')
-local disc = node.id('disc')
+local disc, math_id = node.id('disc'), node.id('math')
 local glue_id, penalty_id = node.id('glue'), node.id('penalty')
 local alignment, cell
 for key, name in pairs(node.subtypes(hlist)) do
@@ -198,9 +198,15 @@ local function family_of(context)
   return (aligned(context.environment):gsub('%*$', ''))
 end
 -- The printed number of a multline sits after the math of its last line, in the same cell.
+-- Skip math lists (beginmath..endmath) so discretionary hyphens inside \mbox{b-b} within the
+-- formula never leak as a stray equation label on any row.
 local function loose_text(head, result)
-  for n in node.traverse(head) do
-    if n.id == glyph and not core.math_bridge.identity(n) then
+  local n = head
+  while n do
+    if n.id == math_id and n.subtype == 0 then
+      n = node.end_of_math(n)
+      if not n then break end
+    elseif n.id == glyph and not core.math_bridge.identity(n) then
       local value = decoder.character(n)
       if not value then return false end
       result[#result + 1] = value
@@ -209,6 +215,7 @@ local function loose_text(head, result)
     elseif n.id == disc and n.replace and not loose_text(n.replace, result) then
       return false
     end
+    n = n.next
   end
   return true
 end

@@ -179,7 +179,7 @@ func (p *Paper) richTableCell(placed *tablemodel.Cell, typed *paperdoc.Cell, rec
 	var rules strings.Builder
 	for _, rule := range layout.RulesFor(placed) {
 		record := rule.BrowserRecord()
-		rules.WriteString(richTableRule(record, p.ruleInk(record)))
+		rules.WriteString(richTableRule(record, p.ruleInk(record), rule.AreaFill))
 	}
 	tag, scope, named := "td", "", ""
 	if header := layout.CellScope(placed); header != "" {
@@ -297,7 +297,7 @@ func (p *Paper) ruleInk(rule map[string]any) string {
 	return p.inkColor(ink)
 }
 
-func richTableRule(rule map[string]any, ink string) string {
+func richTableRule(rule map[string]any, ink string, areaFill bool) string {
 	start := rubynum.Mul(fetch(rule, "start"), int64(100))
 	length := rubynum.Mul(rubynum.Sub(fetch(rule, "end"), fetch(rule, "start")), int64(100))
 	thickness := rubynum.Float(fetch(rule, "thickness_sp")) * 96.0 / (65_536 * texPoints())
@@ -319,7 +319,11 @@ func richTableRule(rule map[string]any, ink string) string {
 	if ink != "" {
 		paint += ";color:" + ink
 	}
-	style := "position:absolute;z-index:-1;display:block;" + paint + ";pointer-events:none;" + size + ";" + side + ":" + toS(offset) + "px"
+	zIndex := ""
+	if areaFill {
+		zIndex = "z-index:-1;"
+	}
+	style := "position:absolute;" + zIndex + "display:block;" + paint + ";pointer-events:none;" + size + ";" + side + ":" + toS(offset) + "px"
 	encoded, err := canonjson.Marshal(rule)
 	if err != nil {
 		fail("%v", err)

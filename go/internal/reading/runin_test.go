@@ -66,6 +66,83 @@ func TestRuninTitleMathNamesItsHeading(t *testing.T) {
 	}
 }
 
+// A mixed text+math run-in title (e.g. \paragraph{Case $x=1$.}) propagates TitleEntity across
+// observeTitled whether the math item is observed directly or sits earlier in the title span.
+func TestRuninObserveTitledMixedTextAndMath(t *testing.T) {
+	records := []map[string]any{
+		{"kind": "heading", "type": "context", "entity": int64(7), "counter": "paragraph", "runin": true},
+		{"kind": "math_candidate", "seq": int64(5), "formula": int64(44), "display": false},
+		{"kind": "math_fragment", "fragment": int64(10), "nodes": int64(1)},
+		{"kind": "math", "entity": int64(7), "formula": int64(44)},
+	}
+	e := testEvidence(records, nil)
+	e.retention = &MathRetention{
+		Status:      "verified",
+		Occurrences: []RetentionOccurrence{{ID: int64(1), Formula: int64(44), Fragments: []any{int64(10)}}},
+	}
+	e.mathNodes = []nodeKey{{int64(44), int64(10), int64(1)}}
+	owner := &FlowCandidate{Owner: int64(1), Group: "paragraph", Role: "paragraph", Entity: int64(20), Seq: int64(10)}
+	e.owners.Set(owner.Owner, owner)
+
+	items := []*FlowItem{
+		{Type: "text", Text: "Case", HasText: true, Space: "", HasSpace: true, RunInTitle: true},
+		{Type: "math", Formula: int64(44), Fragment: int64(10), Position: int64(1), Space: " ", HasSpace: true, RunInTitle: true},
+		{Type: "text", Text: ".", HasText: true, Space: "", HasSpace: true, RunInTitle: true},
+		{Type: "text", Text: " Body.", HasText: true, Space: " ", HasSpace: true},
+	}
+	for _, item := range items {
+		requireReadingSuccess(t, e.observeTitled(item, owner, int64(1)))
+	}
+	if len(e.blocks) != 1 {
+		t.Fatalf("blocks %d, want 1", len(e.blocks))
+	}
+	block := e.blocks[0]
+	if !block.HasTitleSpans || block.TitleSpans != 4 {
+		t.Errorf("title spans = %d (%v), want 4", block.TitleSpans, block.HasTitleSpans)
+	}
+	if !block.HasTitleEntity || block.TitleEntity != int64(7) {
+		t.Errorf("title entity = %v (%v), want 7", block.TitleEntity, block.HasTitleEntity)
+	}
+
+	// Even when a trailing text item extends a title span that already contains a math span without
+	// TitleEntity yet, observeTitled inspects all spans in the title and propagates TitleEntity.
+	e2 := testEvidence(records, nil)
+	owner2 := &FlowCandidate{Owner: int64(2), Group: "paragraph", Role: "paragraph", Entity: int64(20), Seq: int64(10)}
+	e2.owners.Set(owner2.Owner, owner2)
+	pre := &Block{
+		ID: "b1", Type: "paragraph", Owner: int64(2), Entity: int64(20),
+		Content: []*Span{
+			{Type: "text", Text: "Case ", HasText: true},
+			{Type: "math", Formula: int64(44)},
+		},
+		TitleSpans: 2, HasTitleSpans: true,
+	}
+	e2.blocks = []*Block{pre}
+	e2.lastBlocks[partition{}] = pre
+	e2.lastKeys[partition{}] = blockKey{owner: int64(2), uses: 0}
+	requireReadingSuccess(t, e2.observeTitled(&FlowItem{Type: "text", Text: ".", HasText: true, Space: "", HasSpace: true, RunInTitle: true}, owner2, int64(1)))
+	if !pre.HasTitleEntity || pre.TitleEntity != int64(7) {
+		t.Errorf("trailing title item title entity = %v (%v), want 7", pre.TitleEntity, pre.HasTitleEntity)
+	}
+	if !pre.HasTitleSpans || pre.TitleSpans != 3 {
+		t.Errorf("trailing title item title spans = %d (%v), want 3", pre.TitleSpans, pre.HasTitleSpans)
+	}
+}
+
+// titleHeading ignores nil entities in heading and math records and handles nil items safely.
+func TestRuninTitleHeadingSkipsNilEntities(t *testing.T) {
+	e := testEvidence([]map[string]any{
+		{"kind": "heading", "type": "context", "entity": nil, "counter": "paragraph", "runin": true},
+		{"kind": "math", "entity": nil, "formula": int64(44)},
+	}, nil)
+	if heading, ok := e.titleHeading(&FlowItem{Type: "math", Formula: int64(44), RunInTitle: true}); ok || heading != nil {
+		t.Errorf("nil entity heading returned %v (%v), want none", heading, ok)
+	}
+	if heading, ok := e.titleHeading(nil); ok || heading != nil {
+		t.Errorf("nil item returned %v (%v), want none", heading, ok)
+	}
+}
+
 func overlayRule() *Span {
 	const width int64 = 500
 	return &Span{
@@ -163,6 +240,34 @@ func TestRuninTitleBeforeAMarkIsNoNoteCall(t *testing.T) {
 		t.Errorf("call %+v, mark inside the title %+v", call, inside)
 	}
 	_ = map[string]any{}
+}
+
+// TestRuninTitleBeforeAReferenceIsNoReference: a \hyperref/\ref right after \paragraph{Slow algorithm.}
+// starts the paragraph, whose run-in title glyphs carry the reference too (books/0003); they read as
+// the title, while the reference's own glyphs keep the reference. A reference printed only inside the
+// title (\paragraph{Proof of \ref{...}}) stays on the title.
+func TestRuninTitleBeforeAReferenceIsNoReference(t *testing.T) {
+	title := &FlowItem{Type: "text", Text: "S", HasText: true, RunInTitle: true, Reference: int64(15)}
+	body := &FlowItem{Type: "text", Text: "L", HasText: true, Reference: int64(15)}
+	mathTitle := &FlowItem{Type: "math", RunInTitle: true, Reference: int64(16)}
+	mathBody := &FlowItem{Type: "math", Reference: int64(16)}
+	inside := &FlowItem{Type: "text", Text: "1", HasText: true, RunInTitle: true, Reference: int64(22)}
+	sameIDMark := &FlowItem{Type: "text", Text: "2", HasText: true, NoteMark: int64(22)}
+	e := &Evidence{input: &StreamInput{FlowCandidates: []*FlowCandidate{
+		{Items: []*FlowItem{title, body, mathTitle, mathBody}},
+		{Items: []*FlowItem{inside, sameIDMark}},
+	}}}
+	e.dropRunInReference(title)
+	e.dropRunInReference(body)
+	e.dropRunInReference(mathTitle)
+	e.dropRunInReference(mathBody)
+	e.dropRunInReference(inside)
+	if title.Reference != nil || mathTitle.Reference != nil || !title.RunInTitle {
+		t.Errorf("title %+v, mathTitle %+v, want nil Reference", title, mathTitle)
+	}
+	if body.Reference != int64(15) || mathBody.Reference != int64(16) || inside.Reference != int64(22) {
+		t.Errorf("body %+v, mathBody %+v, reference inside title %+v", body, mathBody, inside)
+	}
 }
 
 // A block of fill rules alone, read just before a heading (the first frame's title box), joins the

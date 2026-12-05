@@ -190,12 +190,11 @@ func (l *Layout) nativeRules(fragment *NativeFragment) error {
 		return err
 	}
 	for _, painted := range rules {
-		x, y, width, height := painted.rect[0], painted.rect[1], painted.rect[2], painted.rect[3]
 		var err error
 		if !painted.vertical {
-			err = l.horizontal(fragment, x, y, width, height, painted.look)
+			err = l.horizontal(fragment, painted)
 		} else {
-			err = l.vertical(fragment, x, y, width, height, painted.look)
+			err = l.vertical(fragment, painted)
 		}
 		if err != nil {
 			return err
@@ -253,7 +252,8 @@ func (l *Layout) nearestHorizontalEdge(rows []*NativeRow, center any) *edgeChoic
 	return chosen
 }
 
-func (l *Layout) horizontal(fragment *NativeFragment, ruleX, ruleY, width, height any, look RuleLook) error {
+func (l *Layout) horizontal(fragment *NativeFragment, painted paintedRule) error {
+	ruleX, ruleY, width, height, look := painted.rect[0], painted.rect[1], painted.rect[2], painted.rect[3], painted.look
 	center := rubynum.Add(ruleY, rubynum.Fdiv(height, 2.0))
 	chosen := l.nearestHorizontalEdge(fragment.Rows, center)
 	if chosen == nil {
@@ -277,8 +277,16 @@ func (l *Layout) horizontal(fragment *NativeFragment, ruleX, ruleY, width, heigh
 		}
 		covered = rubynum.Add(covered, rubynum.Sub(last, first))
 		extent := rubynum.Sub(rect.Right, rect.Left)
-		l.appendRule(cell, "horizontal", chosen.side, rubynum.Fdiv(rubynum.Sub(first, rect.Left), extent), rubynum.Fdiv(rubynum.Sub(last, rect.Left), extent),
-			height, rubynum.Sub(center, chosen.edge), look)
+		l.appendRule(cell, RuleSegment{
+			Axis:        "horizontal",
+			Side:        chosen.side,
+			Start:       rubynum.Fdiv(rubynum.Sub(first, rect.Left), extent),
+			End:         rubynum.Fdiv(rubynum.Sub(last, rect.Left), extent),
+			ThicknessSP: height,
+			OffsetSP:    rubynum.Sub(center, chosen.edge),
+			Look:        look,
+			AreaFill:    painted.areaFill,
+		})
 	}
 	total := rubynum.Sum(l.ColumnWidths)
 	joints, err := JointCover(fragment.Rules, rubynum.Float(left), max(rubynum.Float(from), 0), min(rubynum.Float(to), rubynum.Float(total)), rubynum.Float(center), extents)
@@ -399,7 +407,8 @@ func (l *Layout) ownersAtHorizontal(boundary int) []ownerSide {
 	return result
 }
 
-func (l *Layout) vertical(fragment *NativeFragment, ruleX, ruleY, width, height any, look RuleLook) error {
+func (l *Layout) vertical(fragment *NativeFragment, painted paintedRule) error {
+	ruleY, height := painted.rect[1], painted.rect[3]
 	for _, native := range fragment.Rows {
 		rowTop := native.OriginSP[len(native.OriginSP)-1]
 		rowBottom := rubynum.Add(rubynum.Add(rowTop, native.Height), native.Depth)
@@ -408,14 +417,15 @@ func (l *Layout) vertical(fragment *NativeFragment, ruleX, ruleY, width, height 
 		if !rubynum.Less(rubynum.Minimum(int64(65_536), rubynum.Div(height, int64(2))), rubynum.Sub(to, from)) {
 			continue
 		}
-		if err := l.verticalSegment(fragment, native, ruleX, width, rowTop, from, to, look); err != nil {
+		if err := l.verticalSegment(fragment, native, painted, rowTop, from, to); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (l *Layout) verticalSegment(fragment *NativeFragment, native *NativeRow, ruleX, width, rowTop, from, to any, look RuleLook) error {
+func (l *Layout) verticalSegment(fragment *NativeFragment, native *NativeRow, painted paintedRule, rowTop, from, to any) error {
+	ruleX, width, look := painted.rect[0], painted.rect[2], painted.look
 	left := l.rowLeft(fragment, native)
 	positions := make([]any, 0, len(l.ColumnWidths)+1)
 	positions = append(positions, int64(0))
@@ -452,24 +462,25 @@ func (l *Layout) verticalSegment(fragment *NativeFragment, native *NativeRow, ru
 	start := rubynum.Fdiv(rubynum.Sub(rubynum.Sub(rubynum.Add(logicalTop, from), rowTop), rect.Top), extent)
 	finish := rubynum.Fdiv(rubynum.Sub(rubynum.Sub(rubynum.Add(logicalTop, to), rowTop), rect.Top), extent)
 	offset := rubynum.Sub(rubynum.Sub(rubynum.Add(ruleX, rubynum.Fdiv(width, 2.0)), left), positions[boundary])
-	l.appendRule(cell, "vertical", side, start, finish, width, offset, look)
+	l.appendRule(cell, RuleSegment{
+		Axis:        "vertical",
+		Side:        side,
+		Start:       start,
+		End:         finish,
+		ThicknessSP: width,
+		OffsetSP:    offset,
+		Look:        look,
+		AreaFill:    painted.areaFill,
+	})
 	return nil
 }
 
-func (l *Layout) appendRule(cell *Cell, axis, side string, start, finish, thickness, offset any, look RuleLook) {
-	first, last := rubynum.RoundDigits(start, 9), rubynum.RoundDigits(finish, 9)
-	if !rubynum.Less(first, last) || l.hairline(cell, axis, first, last) {
+func (l *Layout) appendRule(cell *Cell, segment RuleSegment) {
+	first, last := rubynum.RoundDigits(segment.Start, 9), rubynum.RoundDigits(segment.End, 9)
+	if !rubynum.Less(first, last) || l.hairline(cell, segment.Axis, first, last) {
 		return
 	}
-	segment := RuleSegment{
-		Axis:        axis,
-		Side:        side,
-		Start:       first,
-		End:         last,
-		ThicknessSP: thickness,
-		OffsetSP:    offset,
-		Look:        look,
-	}
+	segment.Start, segment.End = first, last
 	l.segments[cell.ID] = append(l.segments[cell.ID], segment)
 }
 
@@ -500,7 +511,7 @@ func (l *Layout) classicRules() error {
 				} else {
 					offset = rubynum.Sub(offset, int64(0))
 				}
-				l.appendRule(cell, "vertical", side, 0.0, 1.0, rule.Width, offset, RuleLook{})
+				l.appendRule(cell, RuleSegment{Axis: "vertical", Side: side, Start: 0.0, End: 1.0, ThicknessSP: rule.Width, OffsetSP: offset})
 			}
 		}
 	}
@@ -510,7 +521,7 @@ func (l *Layout) classicRules() error {
 			return stagefail.Failure{Message: Inspect(rule.AfterRow) + " can't be coerced into Integer"}
 		}
 		for _, owner := range l.ownersAtHorizontal(int(afterRow)) {
-			l.appendRule(owner.cell, "horizontal", owner.side, 0.0, 1.0, rule.Height, int64(0), RuleLook{})
+			l.appendRule(owner.cell, RuleSegment{Axis: "horizontal", Side: owner.side, Start: 0.0, End: 1.0, ThicknessSP: rule.Height, OffsetSP: int64(0)})
 		}
 	}
 	return nil

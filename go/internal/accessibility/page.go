@@ -4,7 +4,9 @@ import (
 	"errors"
 	"regexp"
 	"strconv"
+	"strings"
 
+	"github.com/sarielhp/relatex/internal/gaplocate"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
@@ -59,6 +61,74 @@ func headingItems(page []byte) []Item {
 	return items
 }
 
+// tablePlace is the table's place in the source. A floated table is placed by its float; a bare
+// tabular outside a float has no float to place it, so its place comes from the span's own source
+// provenance or, failing that, from looking its first cells' words up in the source map.
+func tablePlace(span *paperdoc.Span, w *walk) gaplocate.Place {
+	place := w.places.Table(*span.ID)
+	if place.File != "" {
+		return place
+	}
+	if file, line := spanSourcePlace(span); file != "" {
+		place.File, place.Line = file, line
+		return place
+	}
+	if file, line := w.places.Lookup(tableWords(span)); file != "" {
+		place.File, place.Line = file, line
+	}
+	return place
+}
+
+// spanSourcePlace is the first source file and line recorded on span or in its cells.
+func spanSourcePlace(span *paperdoc.Span) (string, int) {
+	if span == nil {
+		return "", 0
+	}
+	if span.SourceFile != nil && span.SourceLine != nil && *span.SourceFile != "" && *span.SourceLine > 0 {
+		return *span.SourceFile, int(*span.SourceLine)
+	}
+	if file, line := spanSourcePlace(span.Image); file != "" {
+		return file, line
+	}
+	if span.Grid != nil {
+		for _, cell := range span.Grid.Cells {
+			if cell == nil {
+				continue
+			}
+			for _, content := range cell.Content {
+				if file, line := spanSourcePlace(content); file != "" {
+					return file, line
+				}
+			}
+		}
+	}
+	return "", 0
+}
+
+// tableWords are a grid's first cells' texts, in reading order.
+func tableWords(span *paperdoc.Span) string {
+	words := []string{}
+	if span.Grid != nil {
+		for _, cell := range span.Grid.Cells {
+			if cell == nil {
+				continue
+			}
+			for _, content := range cell.Content {
+				if content == nil {
+					continue
+				}
+				if text := strings.TrimSpace(spanText(content.Text)); text != "" {
+					words = append(words, text)
+				}
+			}
+			if len(words) >= 8 {
+				break
+			}
+		}
+	}
+	return strings.Join(words[:min(len(words), 8)], " ")
+}
+
 // tableItems: data tables without header cells (column or row headers, decision 131); a layout
 // table needs none. A table of one row or one column has no header to relate its data to and is
 // presumed a layout (decision 111, as the lint judges it). headers counts the tables with header
@@ -92,7 +162,7 @@ func tableItems(tables []*paperdoc.Span, w *walk) (items []Item, headers map[str
 			Kind:  ItemTable,
 			ID:    copyID(span.ID),
 			Cells: int64(len(span.Grid.Cells)),
-			Place: w.places.Table(*span.ID),
+			Place: tablePlace(span, w),
 		})
 	}
 	return items, headers, nil

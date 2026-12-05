@@ -13,6 +13,7 @@ func (e *Evidence) observeItem(item *FlowItem, owner *FlowCandidate, page any) e
 		return err
 	}
 	e.dropRunInMark(item)
+	e.dropRunInReference(item)
 	itemType := item.Type
 	if (truthy(item.NoteMark) || truthy(item.NoteNumber)) && itemType != "text" && itemType != "math" {
 		return failure("Non-text footnote marker is unsupported")
@@ -81,6 +82,9 @@ func (e *Evidence) observeUnsupported(block *Block, itemType string, owner *Flow
 	e.diagnostics = append(e.diagnostics, d)
 }
 
+// outsideTitleRef namespaces reference IDs inside e.marksOutsideTitles so they cannot collide with NoteMark IDs.
+type outsideTitleRef struct{ ref any }
+
 // dropRunInMark: a \footnote right after a run-in heading (\paragraph{Chinese:}\footnote{...}) starts the
 // paragraph from its mark, so \everypar sets the heading's title inside the mark's scope and its glyphs
 // carry the mark too (papers6:1491). When the mark also prints outside the title, the title is not the
@@ -98,7 +102,24 @@ func (e *Evidence) dropRunInMark(item *FlowItem) {
 	}
 }
 
-// marksOutsideTitles: the note marks some flow item outside a run-in title carries.
+// dropRunInReference: a \ref/\hyperref right after a run-in heading (\paragraph{Slow algorithm.}
+// \hyperref[...]{Lemma 1}) starts the paragraph from the reference, so \everypar sets the heading's
+// title inside the reference's scope and its glyphs carry the reference too (books/0003). When the
+// reference also prints outside the title, the title is not the reference: it reads as the heading
+// it is. A reference printed only in the title (\paragraph{Proof of \ref{...}}) stays.
+func (e *Evidence) dropRunInReference(item *FlowItem) {
+	if !item.RunInTitle || !truthy(item.Reference) {
+		return
+	}
+	if e.marksOutsideTitles == nil {
+		e.marksOutsideTitles = marksOutsideTitles(e.input)
+	}
+	if e.marksOutsideTitles[outsideTitleRef{item.Reference}] {
+		item.Reference = nil
+	}
+}
+
+// marksOutsideTitles: the note marks and references some flow item outside a run-in title carries.
 func marksOutsideTitles(input *StreamInput) map[any]bool {
 	marks := map[any]bool{}
 	if input == nil {
@@ -106,8 +127,14 @@ func marksOutsideTitles(input *StreamInput) map[any]bool {
 	}
 	for _, record := range input.FlowCandidates {
 		for _, item := range record.Items {
-			if truthy(item.NoteMark) && !item.RunInTitle {
+			if item.RunInTitle {
+				continue
+			}
+			if truthy(item.NoteMark) {
 				marks[item.NoteMark] = true
+			}
+			if truthy(item.Reference) {
+				marks[outsideTitleRef{item.Reference}] = true
 			}
 		}
 	}

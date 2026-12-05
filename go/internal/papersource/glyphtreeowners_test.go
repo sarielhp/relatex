@@ -180,6 +180,38 @@ func TestFormulaLineEndHyphenTakesTheParagraph(t *testing.T) {
 	}
 }
 
+// When the pre-break glyph (at-1) has no mapped SlotKey while the next line's glyph (at+1) belongs
+// to another block (e.g. a footnote or float), flowNode must not cross the line break.
+func TestFormulaLineEndHyphenDoesNotCrossLineBreak(t *testing.T) {
+	glyphs := glyphMapPage{Page: 2}
+	glyphs.Glyphs.Owner = []int64{226, 0, 300}
+	glyphs.Glyphs.Slot = []int64{38, 0, 1}
+	glyphs.Glyphs.Formula = []int64{23, 0, 0}
+	page := glyphowner.Page{
+		Number: 2,
+		Text:   []string{"a", "-", "F"},
+		Y:      []float64{10, 10, 700},
+		Leaf:   []int{1, 0, 2},
+	}
+	index := &ownerIndex{
+		owners: &glyphowner.Owners{Leaves: []string{"n-math", "n-foot"}, Pages: []glyphowner.Page{page}},
+		leaves: map[string]int{"n-math": 1, "n-foot": 2},
+		math:   map[string]bool{"n-math": true},
+		blocks: map[reading.SlotKey]string{
+			{Owner: 300, Slot: 1, Page: 2}: "b-foot",
+		},
+		nodes: map[string]string{"b-foot": "n-foot"},
+	}
+	index.inheritFormulaLineEndHyphens(&page, glyphs)
+	if page.Leaf[1] != 0 {
+		t.Fatalf("hyphen crossed line break to leaf %d, want 0 (%v)", page.Leaf[1], page.Leaf)
+	}
+	inheritLineEndHyphens(&page, glyphs.Glyphs.Owner, glyphs.Glyphs.Formula, make([]bool, 3))
+	if page.Leaf[1] == 2 {
+		t.Fatalf("hyphen crossed line break to footnote leaf 2 (%v)", page.Leaf)
+	}
+}
+
 // A line-end hyphen after a page decoration's glyph has no node to take: it is declared unplaced, while a hyphen
 // after an unowned glyph that is no decoration stays unexplained, and a hyphen inside a decoration line is no break.
 func TestDecorationLineEndHyphenIsDeclaredUnplaced(t *testing.T) {
@@ -293,5 +325,39 @@ func TestReownCrossesAnXyPictureAndStopsAtTikzInAFormula(t *testing.T) {
 		if got != want[i] {
 			t.Fatalf("glyph %d: leaf %d, want %d (all %v)", i, got, want[i], owners.Pages[0].Leaf)
 		}
+	}
+}
+
+// A placed glyph inside an xy picture held in a display (books/0007's equation* diagrams) must not
+// cross its picture boundary via displayOf into an enclosing container or display tag.
+func TestTreeFillPlacedPictureGlyphStaysUnowned(t *testing.T) {
+	entities := []printtree.Entity{
+		{ID: 1, Type: "heading_title"},
+		{ID: 2, Type: "display", Parent: 1},
+		{ID: 3, Type: "formula", Parent: 2, Info: map[string]any{"display": true}},
+		{ID: 4, Type: "picture", Parent: 3, Info: map[string]any{"picture": float64(1), "picture_kind": "xy"}},
+		{ID: 5, Type: "formula", Parent: 4, Info: map[string]any{"formula": float64(11)}},
+	}
+	document := &paperdoc.Document{Nodes: map[string]*paperdoc.Node{
+		"n-par": {Type: "paragraph"},
+	}}
+	owners := &glyphowner.Owners{Leaves: []string{"n-par"}, Pages: []glyphowner.Page{{
+		Number: 1,
+		Text:   []string{"H", "a", "p"},
+		X:      []float64{10, 100, 120},
+		Y:      []float64{20, 50, 50},
+		Leaf:   []int{1, 0, 0},
+	}}}
+	index := &ownerIndex{owners: owners, leaves: map[string]int{"n-par": 1}}
+	fill := newTreeFill(ownerTreeNodes(document), entities)
+	fill.boxes = [][]int64{{1, 5, 5}}
+	fill.decorated = [][]bool{make([]bool, 3)}
+	fill.count(index)
+	fill.fill(index)
+	if got := owners.Pages[0].Leaf; got[0] != 1 || got[1] != 0 || got[2] != 0 {
+		t.Fatalf("placed picture glyphs stolen: leaves %v, want [1 0 0]", got)
+	}
+	if display := fill.displayOf(5); display != 0 {
+		t.Fatalf("displayOf crossed picture entity: got %d, want 0", display)
 	}
 }

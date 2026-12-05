@@ -4,11 +4,8 @@
 package papersource
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/sarielhp/relatex/internal/assets"
 	"github.com/sarielhp/relatex/internal/authorhints"
@@ -77,67 +74,6 @@ type Options struct {
 	Hints authorhints.Reader
 	// Areas are the construct areas plugged into the reading and the document (go/internal/pipeline/areas.go).
 	Areas reading.Areas
-}
-
-// packageSubstitutes are the compatibility shims that stand in for a package TeX Live lacks, with what the
-// warning says (decision 194).
-var packageSubstitutes = map[string]string{
-	"psfig":    "psfig.sty is not in TeX Live: \\psfig is epsfig's \\includegraphics substitute",
-	"ltexpprt": "ltexpprt.sty (the LaTeX 2.09 SIAM proceedings style) is not in TeX Live: taken as loaded, the class's page layout stands",
-}
-
-// recordIpeGraphics reports each .ipe graphic the engine did not leave to LaTeX as it is (decision 194): converted
-// from the PostScript or PDF it holds (warning), or a placeholder box when it holds neither (alert).
-func (s *Source) recordIpeGraphics() {
-	for _, entry := range s.report.IpeGraphics {
-		if entry.How == "placeholder" {
-			s.diagnostics.Add("figure.ipe_placeholder", entry.Path+" is an Ipe drawing in a format relatex cannot read (neither PDF nor EPS): a placeholder box stands in", nil)
-			continue
-		}
-		s.diagnostics.Add("figure.ipe_converted", fmt.Sprintf("%s is an Ipe graphic, read as the %s it holds", entry.Path, entry.How), nil)
-	}
-}
-
-// recordCompatibility: the compatibility layer's shims and a settled first pass's errors, as
-// informational diagnostics (decision 082).
-func (s *Source) recordCompatibility() {
-	for _, request := range s.report.Compatibility {
-		if substitute, ok := packageSubstitutes[request.Shim]; ok {
-			s.diagnostics.Add("source.package_substituted", fmt.Sprintf("%s (%s)", substitute, request.Cause), nil)
-			continue
-		}
-		s.diagnostics.Add("source.engine_compatibility", fmt.Sprintf("built under LuaLaTeX with the %s compatibility shim (%s)",
-			request.Shim, request.Cause), nil)
-	}
-	s.recordIpeGraphics()
-	// The crash fallback (architecture plan step B3): a hook class switched off, and the records it would have written.
-	for _, entry := range s.report.HookFallbacks {
-		s.diagnostics.Add("collector.hook_disabled", fmt.Sprintf("the collector's %s hooks stopped the build (%s); built again without them, losing %s",
-			entry.Class, entry.Cause, strings.Join(entry.Lost, ", ")), nil)
-	}
-	for _, entry := range s.report.ReencodedInputs {
-		s.diagnostics.Add("source.engine_compatibility", fmt.Sprintf("%s was re-encoded from %s to UTF-8 before the build (decision 143)",
-			entry.Path, entry.Encoding), nil)
-	}
-	if len(s.report.GeneratedFonts) > 0 {
-		names := make([]string, 0, len(s.report.GeneratedFonts))
-		for _, name := range s.report.GeneratedFonts {
-			if name != "" {
-				names = append(names, name)
-			}
-		}
-		if len(names) > 0 {
-			s.diagnostics.Add("fonts.generated_metrics", fmt.Sprintf("generated missing TeX font metrics with mktextfm: %s (decision 158)",
-				strings.Join(names, ", ")), nil)
-		}
-	}
-	for _, strategy := range []string{"control", "external"} {
-		build := s.report.Results[strategy]
-		if len(build.SettlingErrors) > 0 {
-			s.diagnostics.Add("source.settling_errors", fmt.Sprintf("the %s build's first pass, before the aux files existed, reported %d error kinds "+
-				"that later passes did not (first: %s)", strategy, len(build.SettlingErrors), build.SettlingErrors[0]), nil)
-		}
-	}
 }
 
 func (s *Source) pdf() (string, error) {
@@ -274,59 +210,6 @@ func (s *Source) assembleDocument(inspect *StreamInspection, tree []printtree.En
 	return document, nil
 }
 
-// printTree is the final pass's print-tree entities (decision 200: pass-N.jsonl.tree.jsonl beside the stream), nil
-// when the build wrote no tree file (a collector before step E1); what reads it then declares what it cannot place.
-func (s *Source) printTree() ([]printtree.Entity, error) {
-	name := s.streamPath + ".tree.jsonl"
-	if _, inventoried := s.manifest[name]; !inventoried {
-		return nil, nil
-	}
-	file, err := s.openArtifact(name)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-	entities, err := printtree.ReadEntities(file)
-	if err != nil {
-		return nil, failuref("Invalid print tree: %v", err)
-	}
-	return entities, nil
-}
-
-func (s *Source) openArtifact(name string) (*os.File, error) {
-	path, err := s.artifactPath(name)
-	if err != nil {
-		return nil, err
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, systemError{err}
-	}
-	return file, nil
-}
-
-// glyphMap reads the final pass's glyph map with its print-tree columns when an area asks for it; nil when the build
-// wrote none.
-func (s *Source) glyphMap() printtree.Glyphs {
-	name := s.streamPath + ".glyphs.jsonl"
-	if _, inventoried := s.manifest[name]; !inventoried {
-		return nil
-	}
-	return func() ([]printtree.Leaf, error) {
-		path, err := s.artifactPath(name)
-		if err != nil {
-			return nil, printtree.GlyphArtifactError{Err: err}
-		}
-		file, err := os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = file.Close() }()
-		leaves, _, err := printtree.ReadGlyphMap(file)
-		return leaves, err
-	}
-}
-
 // DefaultEngine is Relatex.default_engine: RELATEX_ENGINE, else the lualatex the configuration's
 // "tools" section names, else the TeX Live tree's lualatex.
 func DefaultEngine() string {
@@ -341,61 +224,6 @@ func DefaultEngine() string {
 		return engine
 	}
 	return "lualatex"
-}
-
-// authorHints reads the author's hints (decision 122) from the paper's sources and relatex/hints.json;
-// nil when the caller gives no reader, and a file that cannot be read is reported, never dropped
-// silently. The speech and alt sections share the one read, so its precedence holds for both.
-func (s *Source) authorHints() (*authorhints.Hints, error) {
-	if s.hints == nil {
-		return nil, nil
-	}
-	hints, err := s.readHints()
-	if err != nil {
-		if invalidContract, ok := errors.AsType[hintsContractError](err); ok {
-			return nil, invalidContract.error
-		}
-		s.diagnostics.Add("source.author_hints_unread",
-			"the author's hints were not read, so no speech or alt hint applies: "+err.Error(), nil)
-		return nil, nil
-	}
-	return hints, nil
-}
-
-// addSpeechHints keeps the author's speech hints (decision 122) in the document, where
-// mathintent.MacrosOf gives them to the formulas' intent. A paper without hints keeps no field.
-func (s *Source) addSpeechHints(document *paperdoc.Document, hints *authorhints.Hints) {
-	if hints == nil {
-		return
-	}
-	speech := make(map[string]string, len(hints.Sections["speech"]))
-	for key, hint := range hints.Sections["speech"] {
-		speech[key] = hint.Value
-	}
-	if len(speech) > 0 {
-		setDocumentStringMap(document, "math_speech", speech)
-	}
-}
-
-// addColourAttestations keeps the author's colour-caption attestations (decision 188) in the
-// document, where the accessibility report's use_of_color check reads them; a paper without any
-// keeps no field.
-func (s *Source) addColourAttestations(document *paperdoc.Document, hints *authorhints.Hints) {
-	if hints == nil {
-		return
-	}
-	attested := make(map[string]string, len(hints.Sections[authorhints.ColourCaptionsSection]))
-	for key, hint := range hints.Sections[authorhints.ColourCaptionsSection] {
-		attested[key] = strings.TrimSpace(hint.Value)
-	}
-	if len(attested) > 0 {
-		setDocumentStringMap(document, "colour_captions", attested)
-	}
-}
-
-// readHints reads the paper's hint comments and relatex/hints.json against the hints schema.
-func (s *Source) readHints() (*authorhints.Hints, error) {
-	return readAuthorHints(s.Root, filepath.Join(s.directory, "input", "files"), s.main, s.hints)
 }
 
 // fontsUnavailable: the document links no source font; the browser's fonts substitute.

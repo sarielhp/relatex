@@ -40,36 +40,6 @@ func TestJoinMultlineIsTheWholeMultline(t *testing.T) {
 	}
 }
 
-// A lone hyphen in an earlier multline row's label is a discretionary break the collector read as
-// the line's tag (papers6/0689: \mbox{\small b-b} in a superscript): it is blanked, while the last
-// row keeps the number it printed.
-func TestClearStrayMultlineLabels(t *testing.T) {
-	hyphen := `<mtr><mtd intent=":equation-label"><mtext>-</mtext></mtd><mtd columnalign="left"><mrow><mi>a</mi></mrow></mtd></mtr>`
-	number := `<mtr><mtd intent=":equation-label"><mtext>(8)</mtext></mtd><mtd columnalign="right"><mrow><mi>b</mi></mrow></mtd></mtr>`
-	if got, want := ClearStrayMultlineLabels(multline(hyphen, number)), multline(firstLine, number); got != want {
-		t.Fatalf("cleared %s\nwant %s", got, want)
-	}
-}
-
-// The last row's label is never blanked, so a printed tag stays; a label that is not one hyphen, and
-// anything but a multline table, is left alone.
-func TestClearStrayMultlineLabelsKeepsTheRest(t *testing.T) {
-	hyphen := `<mtr><mtd intent=":equation-label"><mtext>-</mtext></mtd><mtd columnalign="right"><mrow><mi>b</mi></mrow></mtd></mtr>`
-	tagged := `<mtr><mtd intent=":equation-label"><mtext>(7)</mtext></mtd><mtd columnalign="left"><mrow><mi>a</mi></mrow></mtd></mtr>`
-	words := `<mtr><mtd intent=":equation-label"><mtext>b-b</mtext></mtd><mtd columnalign="left"><mrow><mi>a</mi></mrow></mtd></mtr>`
-	for _, source := range []string{
-		multline(firstLine, hyphen),
-		multline(tagged, firstLine),
-		multline(words, firstLine),
-		`<math display="block"><mtable class="align">` + firstLine + `</mtable></math>`,
-		`<math><mi>x</mi></math>`,
-	} {
-		if got := ClearStrayMultlineLabels(source); got != source {
-			t.Errorf("changed %s into %s", source, got)
-		}
-	}
-}
-
 // Only multline tables join: an align row, a bare formula or a table with text between rows does not.
 func TestJoinMultlineRefusesOtherFormulas(t *testing.T) {
 	align := `<math display="block"><mtable class="align">` + firstLine + `</mtable></math>`

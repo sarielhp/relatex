@@ -16,6 +16,9 @@ func Contract(root, name string) map[string]any { return cloneContract(loadContr
 
 // cloneContract deep-copies a contract's JSON objects and lists.
 func cloneContract(object map[string]any) map[string]any {
+	if object == nil {
+		return nil
+	}
 	out := make(map[string]any, len(object))
 	for key, value := range object {
 		out[key] = cloneContractValue(value)
@@ -28,6 +31,9 @@ func cloneContractValue(value any) any {
 	case map[string]any:
 		return cloneContract(item)
 	case []any:
+		if item == nil {
+			return item
+		}
 		out := make([]any, len(item))
 		for index, entry := range item {
 			out[index] = cloneContractValue(entry)

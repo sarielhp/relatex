@@ -33,7 +33,7 @@ var hskipMark = regexp.MustCompile(`^\\hskip\s*[-+]?[0-9.]+\s*[a-z]{2}(?:$|[^a-z
 
 // degradable: the note is complete and linked; only its printed mark or its call is unverified.
 var degradable = []string{"footnote_call_number_mismatch", "footnote_body_number_mismatch", "footnote_body_without_call", "footnote_body_untreed",
-	"footnote_title_note", "unresolved_footnote_call"}
+	"footnote_title_note", "unresolved_footnote_call", "footnote_body_unshipped"}
 
 // LookupError signals a missing key in a note/owner/context table.
 type LookupError struct {
@@ -300,7 +300,9 @@ func (n *Notes) ProjectTyped(input []*Block) (Report, error) {
 func (n *Notes) finalizeReport() (Report, error) {
 	retained := []*view{}
 	n.views.Each(func(_ int64, v *view) {
-		if len(v.blocks) > 0 {
+		// A body whose insert never reaches the page has no blocks, but a call that printed still targets it: keep the
+		// empty note so the call is not lost (an unshipped body's note, notes_checks.go).
+		if len(v.blocks) > 0 || len(v.callsites) > 0 {
 			retained = append(retained, v)
 		}
 	})

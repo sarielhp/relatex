@@ -47,12 +47,18 @@ func (n *Notes) splitPrintedLabel(v *view) {
 		return
 	}
 	end := lead + len(mark)
-	if end < len(runes) && unicode.IsDigit(mark[len(mark)-1]) && unicode.IsDigit(runes[end]) {
-		return
+	// A number or a word that only starts with the mark keeps its text ("10", mark "1"; "and", mark
+	// "a"); a letter mark set in a span of its own (superscript "a" before "See") is still the label.
+	if end < len(runes) {
+		sameSpan := spanAt(texts, end-1) == spanAt(texts, end)
+		if continuesWord(mark[len(mark)-1], runes[end], sameSpan) {
+			return
+		}
 	}
+	styleSpan := spans[spanAt(texts, lead)]
 	v.labels = append(v.labels, Label{
 		Block: block.ID, Text: string(runes[lead:end]),
-		Style: spans[0].Style, HasStyle: spans[0].HasStyle,
+		Style: styleSpan.Style, HasStyle: styleSpan.HasStyle,
 	})
 	remaining := []*Span{}
 	position := 0
@@ -83,4 +89,25 @@ func (n *Notes) splitMathLabel(v *view, block *Block, content []*Span, mark stri
 		Occurrence: span.Occurrence, HasOccurrence: span.HasOccurrence,
 	})
 	block.Content = content[1:]
+}
+
+// continuesWord reports whether the mark's last rune and the next one belong to one number or word:
+// two digits, or two letters in the same span.
+func continuesWord(last, next rune, sameSpan bool) bool {
+	if unicode.IsDigit(last) && unicode.IsDigit(next) {
+		return true
+	}
+	return sameSpan && unicode.IsLetter(last) && unicode.IsLetter(next)
+}
+
+// spanAt is the index of the text holding rune offset (the last text when offset is past the end).
+func spanAt(texts []string, offset int) int {
+	position := 0
+	for index, text := range texts {
+		position += len([]rune(text))
+		if position > offset {
+			return index
+		}
+	}
+	return len(texts) - 1
 }

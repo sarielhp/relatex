@@ -1,6 +1,7 @@
 package frontmatter
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -90,5 +91,24 @@ func TestAHandSetAbstractNamesItsFullText(t *testing.T) {
 		if got := PrintedAbstract([]string{text}); got != "" {
 			t.Errorf("%.40q names %.60q", text, got)
 		}
+	}
+}
+
+func TestRoleFrontPointerMutatorsUpdateAuthors(t *testing.T) {
+	front := RoleFront{
+		Authors: []RoleAuthor{
+			{Name: "Ann Lee", Affiliations: []string{"https://example.org", "Dept of Math"}},
+			{Name: "Bob Ray"},
+		},
+		printed: map[string][]string{"authors": {"deptofmath"}},
+		upper:   map[string]bool{},
+	}
+	front.dropStrayWebAddresses()
+	if !slices.Equal(front.Authors[0].Affiliations, []string{"Dept of Math"}) {
+		t.Errorf("affiliations after dropStrayWebAddresses = %v", front.Authors[0].Affiliations)
+	}
+	front.bindContactEmails("Ann Lee, Univ, alice@x.org; Bob Ray, bob@x.org")
+	if !slices.Equal(front.Authors[0].Emails, []string{"alice@x.org"}) || !slices.Equal(front.Authors[1].Emails, []string{"bob@x.org"}) {
+		t.Errorf("emails after bindContactEmails = %v, %v", front.Authors[0].Emails, front.Authors[1].Emails)
 	}
 }

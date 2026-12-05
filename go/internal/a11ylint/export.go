@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -43,6 +44,9 @@ type ExportStructuralRow struct {
 	Status string
 	Count  int64
 	Items  []ExportStructuralItem
+	// Attested are the row's attested items (a use_of_color row whose captions the author
+	// attested, decision 188): closed, never gaps.
+	Attested []ExportStructuralItem
 }
 
 // ExportStructuralItem is one table_headers or use_of_color finding in a structural row.
@@ -86,6 +90,8 @@ type ExportGap struct {
 // Export is what the lint takes from an export's accessibility.json.
 type Export struct {
 	Gaps []ExportGap
+	// Attested are the use_of_color captions the export holds as attested (closed), placed like gaps.
+	Attested []ExportGap
 	// Claimed: the export holds the claim already.
 	Claimed bool
 	// Unlisted counts open table_headers and use_of_color items the report holds beyond the ones it lists.
@@ -231,6 +237,11 @@ func (paper Paper) withExport(report *ExportReport, document *paperdoc.Document,
 		if row.Check == "table_headers" {
 			export.tables = measuredTableFloats(row, document, places)
 		}
+		if row.Check == "use_of_color" {
+			for _, entry := range row.Attested {
+				export.Attested = append(export.Attested, exportGap(row.Check, entry, places))
+			}
+		}
 		if row.Check != "table_headers" && row.Check != "use_of_color" || row.Status != "gap" {
 			continue
 		}
@@ -311,37 +322,166 @@ func mergeExport(items []Item, paper Paper, hints *authorhints.Hints) []Item {
 	}
 	sourceItems := items
 	mergedCaptions := map[int]bool{}
-	for _, gap := range paper.Export.Gaps {
+	mergedTables := map[int]bool{}
+	for gapAt, gap := range paper.Export.Gaps {
 		item := gapItem(gap, paper.Files, hints)
-		found := -1
-		for index, other := range sourceItems {
-			if item.Kind == "colour" && (item.Offset < 0 || item.Offset != other.Offset || mergedCaptions[index]) {
-				continue
-			}
-			if other.Kind == item.Kind && other.File == item.File && other.Line == item.Line {
-				found = index
-				break
+		found := findExportMatch(sourceItems, item, mergedCaptions)
+		if found < 0 && gap.Check == "table_headers" && gap.File == "" && gap.Float == "" {
+			// A bare tabular outside a float: the export could not place it, so match the
+			// source's unfloated tables in order, merging instead of duplicating them.
+			found = unfloatedTableItem(sourceItems, paper.Files, mergedTables)
+			if found >= 0 {
+				paper.Export.Gaps[gapAt].File, paper.Export.Gaps[gapAt].Line = items[found].File, items[found].Line
 			}
 		}
 		if found < 0 {
 			items = append(items, item)
 			continue
 		}
-		mark := fmt.Sprintf(exportMark, gap.Check)
-		if !strings.Contains(items[found].Message, mark) {
-			items[found].Message += mark
+		mergedTables[found] = true
+		applyExportMerge(&items[found], gap, item, mergedCaptions, found)
+	}
+	return markAttestedColour(items, paper, hints)
+}
+
+func findExportMatch(sourceItems []Item, item Item, mergedCaptions map[int]bool) int {
+	for index, other := range sourceItems {
+		if item.Kind == "colour" && (item.Offset < 0 || item.Offset != other.Offset || mergedCaptions[index]) {
+			continue
 		}
-		switch gap.Check {
-		case "use_of_color":
-			mergedCaptions[found] = true
-			items[found].ExportBlock = gap.Block
-			items[found].Fix = item.Fix
-		case "table_headers":
-			items[found].CropLine = max(items[found].CropLine, item.CropLine)
-			items[found].Fix += fmt.Sprintf(" (for the export, %s: %s)", tablePosition(gap), item.Fix)
+		if other.Kind == item.Kind && other.File == item.File && other.Line == item.Line {
+			return index
 		}
 	}
+	return -1
+}
+
+func applyExportMerge(target *Item, gap ExportGap, item Item, mergedCaptions map[int]bool, found int) {
+	mark := fmt.Sprintf(exportMark, gap.Check)
+	if !strings.Contains(target.Message, mark) {
+		target.Message += mark
+	}
+	switch gap.Check {
+	case "use_of_color":
+		mergedCaptions[found] = true
+		target.ExportBlock = gap.Block
+		target.Fix = item.Fix
+	case "table_headers":
+		target.CropLine = max(target.CropLine, item.CropLine)
+		target.Fix += fmt.Sprintf(" (for the export, %s: %s)", tablePosition(gap), item.Fix)
+	}
+}
+
+// unfloatedTableItem is the first source table item (not yet merged) whose tabular stands outside
+// any float environment.
+func unfloatedTableItem(sourceItems []Item, files []*File, merged map[int]bool) int {
+	for index, other := range sourceItems {
+		if merged[index] || other.Kind != "table" {
+			continue
+		}
+		file := fileNamed(files, other.File)
+		if file == nil || other.Line < 1 || other.Line > len(file.lines) {
+			continue
+		}
+		if enclosingFloat(file.Text, file.lines[other.Line-1]) == nil {
+			return index
+		}
+	}
+	return -1
+}
+
+// markAttestedColour marks a colour item whose caption the author already attested (closed in
+// the export's attested list, or present in the hints with the export's sha) as [attested] and
+// advisory: it is not an open author-required item again.
+func markAttestedColour(items []Item, paper Paper, hints *authorhints.Hints) []Item {
+	for index := range items {
+		if items[index].Kind != "colour" || items[index].Advisory {
+			continue
+		}
+		key, sha, ok := attestedColour(items[index], paper, hints)
+		if !ok {
+			continue
+		}
+		items[index].Message += " [attested]"
+		items[index].Advisory = true
+		items[index].Fix = fmt.Sprintf("attested (%s = %q in relatex/hints.json, or the %%%% relatex colour_captions: comment): "+
+			"the caption names colours but already says it with more than colour, so the export's use_of_color check is closed for it; "+
+			"convert again after editing the source to recheck", key, sha)
+	}
 	return items
+}
+
+// attestedColour is the attestation key and sha closing item's caption, when there is one.
+func attestedColour(item Item, paper Paper, hints *authorhints.Hints) (string, string, bool) {
+	file := fileNamed(paper.Files, item.File)
+	if file == nil {
+		return "", "", false
+	}
+	label := floatLabelAt(file, item)
+	hintSHA := ""
+	if hints != nil && label != "" {
+		if hint, ok := hints.Get(authorhints.ColourCaptionsSection, label); ok {
+			hintSHA, _ = authorhints.ColourAttestation(hint.Value)
+		}
+	}
+	for _, attested := range paper.Export.Attested {
+		if attested.SHA == "" {
+			continue
+		}
+		attestedFile := cmp.Or(fileNamed(paper.Files, attested.File), file)
+		resolved := colourGapItem(attested, attestedFile, paper.Files)
+		if !attestedMatches(attested, resolved, item, label) {
+			continue
+		}
+		if hintSHA != "" && !strings.EqualFold(hintSHA, attested.SHA) {
+			continue
+		}
+		if !strings.Contains(resolved.Fix, attested.SHA) {
+			continue
+		}
+		return cmp.Or(gapKey(attested), label), attested.SHA, true
+	}
+	if hintSHA == "" || label == "" {
+		return "", "", false
+	}
+	for _, gap := range paper.Export.Gaps {
+		if gap.Check == "use_of_color" && !gap.Voided && gap.Label == label && strings.EqualFold(gap.SHA, hintSHA) {
+			return label, hintSHA, true
+		}
+	}
+	return "", "", false
+}
+
+func attestedMatches(attested ExportGap, resolved, item Item, label string) bool {
+	if item.ExportBlock != "" && attested.Block == item.ExportBlock {
+		return true
+	}
+	if label != "" {
+		return attested.Label == label
+	}
+	return attested.Label == "" && resolved.File == item.File &&
+		(resolved.Line == item.Line || resolved.Offset >= 0 && resolved.Offset == item.Offset)
+}
+
+// floatLabelAt is the first \label of the float holding item ("" when there is none).
+func floatLabelAt(file *File, item Item) string {
+	offset := item.Offset
+	if offset < 0 {
+		if item.Line < 1 || item.Line > len(file.lines) {
+			return ""
+		}
+		offset = file.lines[item.Line-1]
+	}
+	float := enclosingFloat(file.Text, offset)
+	if float == nil {
+		return ""
+	}
+	for _, match := range captionLabel.FindAllStringSubmatch(file.Text[float.start:float.end], -1) {
+		if label := strings.TrimSpace(match[1]); label != "" {
+			return label
+		}
+	}
+	return ""
 }
 
 // gapItem is the lint item of a gap: where it is in the source and how to close it.
@@ -362,12 +502,23 @@ func fileNamed(files []*File, name string) *File {
 	return nil
 }
 
+// gapKey is the attestation key of a gap: its float's \label, else its caption number.
+func gapKey(gap ExportGap) string {
+	if gap.Label != "" {
+		return gap.Label
+	}
+	return gap.Number
+}
+
 // colourGapItem: the \caption command whose argument holds the caption's first words.
 func colourGapItem(gap ExportGap, file *File, files []*File) Item {
 	item := Item{Kind: "colour", ExportBlock: gap.Block, Offset: -1, Fix: colourRewordText,
 		Message: fmt.Sprintf("the caption names colours (%s); colour may be the only thing that tells them apart"+exportMark,
 			strings.Join(gap.Colours, ", "), gap.Check)}
 	if file == nil {
+		if gap.SHA != "" && gapKey(gap) != "" {
+			item.Fix = colourReword(gap)
+		}
 		return unplaced(item, gap, files)
 	}
 	item.File, item.Line = file.Path, gap.Line
@@ -376,10 +527,37 @@ func colourGapItem(gap ExportGap, file *File, files []*File) Item {
 	if item.Offset >= 0 {
 		item.Line = file.Line(item.Offset)
 	}
-	if verified {
+	if verified || gap.Voided && gap.SHA != "" && gapKey(gap) != "" ||
+		gap.SHA != "" && gapKey(gap) != "" && captionUnverifiable(file, gap) {
 		item.Fix = colourReword(gap)
 	}
 	return item
+}
+
+// captionUnverifiable: the caption the gap points at cannot be compared word for word with the
+// exported text because a command or macro stands in it (or no \caption there could be found to
+// compare, but the float's \label is in the source). The attestation line is the gap's own, so it
+// names this caption; a plainly edited caption (no command, a \caption found) is not unverifiable.
+func captionUnverifiable(file *File, gap ExportGap) bool {
+	candidates := captionCandidates(file, gap)
+	for _, candidate := range candidates {
+		if strings.Contains(candidate.raw, `\`) {
+			return true
+		}
+	}
+	if len(candidates) > 0 {
+		return false
+	}
+	key := gapKey(gap)
+	if key == "" || gap.Label == "" {
+		return false
+	}
+	for _, match := range captionLabel.FindAllStringSubmatch(file.Text, -1) {
+		if strings.TrimSpace(match[1]) == key {
+			return true
+		}
+	}
+	return false
 }
 
 // unplaced is an item whose float the source map did not find: it names the float in the first file.
@@ -387,52 +565,67 @@ func unplaced(item Item, gap ExportGap, files []*File) Item {
 	if len(files) > 0 {
 		item.File = files[0].Path
 	}
+	name := floatName(gap)
+	if gap.Check == "table_headers" && gap.Float == "" {
+		name = "a table outside a float"
+	}
 	if caption := strings.TrimSpace(clip(gap.Caption, 60)); caption != "" {
-		item.Message += fmt.Sprintf(" (%s, not found in the source: search for its caption %q)", floatName(gap), caption)
+		item.Message += fmt.Sprintf(" (%s, not found in the source: search for its caption %q)", name, caption)
 	} else {
-		item.Message += fmt.Sprintf(" (%s, not found in the source)", floatName(gap))
+		item.Message += fmt.Sprintf(" (%s, not found in the source)", name)
 	}
 	return item
+}
+
+// captionCandidate is one \caption the gap may point at: where it starts and its argument's text.
+type captionCandidate struct {
+	at  int
+	raw string
+}
+
+// captionCandidates prefers captions on the reported line, then captions in the enclosing float.
+func captionCandidates(file *File, gap ExportGap) []captionCandidate {
+	if gap.Line < 1 || gap.Line > len(file.lines) {
+		return nil
+	}
+	float := enclosingFloat(file.Text, file.lines[gap.Line-1])
+	var onLine, inFloat []captionCandidate
+	for _, match := range caption.FindAllStringIndex(file.Text, -1) {
+		raw, end, ok := argument(file.Text, match[1], '{', '}')
+		if !ok {
+			continue
+		}
+		candidate := captionCandidate{at: match[0], raw: raw}
+		if file.Line(match[0]) <= gap.Line && gap.Line <= file.Line(end-1) {
+			onLine = append(onLine, candidate)
+		} else if float != nil && float.start <= match[0] && match[0] < float.end {
+			inFloat = append(inFloat, candidate)
+		}
+	}
+	if len(onLine) == 0 {
+		return inFloat
+	}
+	return onLine
 }
 
 // Prefer captions on the reported line, then captions in the enclosing float.
 // A unique location can place the finding. Only matching text can verify its attestation.
 func captionOffset(file *File, gap ExportGap) (int, bool) {
-	if gap.Line < 1 || gap.Line > len(file.lines) {
-		return -1, false
-	}
-	float := enclosingFloat(file.Text, file.lines[gap.Line-1])
-	var onLine, inFloat []int
-	for _, match := range caption.FindAllStringIndex(file.Text, -1) {
-		_, end, ok := argument(file.Text, match[1], '{', '}')
-		if !ok {
-			continue
-		}
-		if file.Line(match[0]) <= gap.Line && gap.Line <= file.Line(end-1) {
-			onLine = append(onLine, match[0])
-		} else if float != nil && float.start <= match[0] && match[0] < float.end {
-			inFloat = append(inFloat, match[0])
-		}
-	}
-	if len(onLine) == 0 {
-		onLine = inFloat
-	}
+	candidates := captionCandidates(file, gap)
+	printed := captionCompareTokens(gap.Caption, true)
+	truncated := strings.HasSuffix(strings.TrimSpace(gap.Caption), "…") || strings.HasSuffix(strings.TrimSpace(gap.Caption), "...")
 	found := -1
-	printed := strings.Join(strings.Fields(gap.Caption), " ")
-	for _, at := range onLine {
-		match := caption.FindStringIndex(file.Text[at:])
-		raw, _, _ := argument(file.Text, at+match[1], '{', '}')
-		body := strings.Join(strings.Fields(captionText(raw)), " ")
-		if body == "" || printed != body && printed != floatName(gap)+": "+body && printed != floatName(gap)+". "+body {
+	for _, candidate := range candidates {
+		if !captionTokensMatch(printed, captionCompareTokens(candidate.raw, false), truncated) {
 			continue
 		}
 		if found >= 0 {
 			return -1, false
 		}
-		found = at
+		found = candidate.at
 	}
-	if found < 0 && len(onLine) == 1 {
-		return onLine[0], false
+	if found < 0 && len(candidates) == 1 {
+		return candidates[0].at, false
 	}
 	return found, found >= 0
 }
@@ -473,6 +666,9 @@ func tableGapItem(gap ExportGap, file *File, files []*File, hints *authorhints.H
 
 // tablePosition says which table of which float it is.
 func tablePosition(gap ExportGap) string {
+	if gap.Float == "" {
+		return "in the source (not in a float)"
+	}
 	position := floatName(gap)
 	if gap.Of > 1 {
 		position = fmt.Sprintf("table %d of %d in %s", gap.Table, gap.Of, position)
@@ -496,6 +692,9 @@ func tableGapFix(gap ExportGap) string {
 			hint = `a tables hint (relatex/hints.json), which needs the table's \label or caption number`
 		}
 		return rule + "; or " + hint
+	}
+	if gap.Float == "" {
+		return rule
 	}
 	fix := rule + figureTableHint(gap)
 	if gap.Panel != "" {
@@ -526,7 +725,8 @@ var floatEnvironment = regexp.MustCompile(`\\begin\s*\{(figure\*?|table\*?|sidew
 
 // tableLine is the line of the \begin of the gap's table: the tabulars of the smallest float environment
 // holding the gap's line, the one at the table's position when their number is the float's, else the
-// first; the gap's own line when there is none.
+// first; for a table outside any float, the tabular holding the gap's line; the gap's own line when
+// there is none.
 func tableLine(file *File, gap ExportGap) int {
 	if gap.Line < 1 || gap.Line > len(file.lines) {
 		return gap.Line
@@ -534,6 +734,15 @@ func tableLine(file *File, gap ExportGap) int {
 	at := file.lines[gap.Line-1]
 	float := enclosingFloat(file.Text, at)
 	if float == nil {
+		for _, match := range tabular.FindAllStringSubmatchIndex(file.Text, -1) {
+			if match[0] > at {
+				break
+			}
+			end := matchingEnd(file.Text[match[1]:], file.Text[match[2]:match[3]])
+			if end >= 0 && at < match[1]+end && !insideDefinition(file.Text, match[0]) {
+				return file.Line(match[0])
+			}
+		}
 		return gap.Line
 	}
 	starts := float.tableOffsets(file.Text)
@@ -635,11 +844,23 @@ func (im exportImage) coveredBy(items []Item) bool {
 			continue
 		}
 		if im.source == "" && item.Target == "" || sameFile(item.Target, im.source) ||
-			item.convertedEPS && convertedEPS(item.Target, im.source) {
+			sameFile(cleanName(item.Target), im.source) || item.convertedEPS && convertedEPS(item.Target, im.source) {
+			return true
+		}
+		// A macro-wrapped name (\File{figs/plot}) that names only the file's stem still
+		// reconciles by basename stem: the macro, not the source, supplied the directory.
+		if strings.Contains(item.Target, `\`) && im.source != "" &&
+			pathBaseStem(cleanName(item.Target)) == pathBaseStem(im.source) {
 			return true
 		}
 	}
 	return false
+}
+
+// pathBaseStem is a path's base name without its extension.
+func pathBaseStem(name string) string {
+	base := path.Base(name)
+	return strings.TrimSuffix(base, path.Ext(base))
 }
 
 // Each reported image span counts once, even if several source findings share its key.

@@ -12,6 +12,16 @@
 \patchcmd\endbeamer@frameslide{\usebeamertemplate***{frametitle}}
   {\ltd@beamer@titlebegin\usebeamertemplate***{frametitle}\ltd@beamer@titleend}
   {}{\PackageWarning{relatex-beamer}{Frame titles are not observed}}
+% A frame shrunk with shrink=N draws its text through one pgfpicture that scales it. The picture is no
+% figure: the frame's text stays text, and the scale is read (relatex-glyph-map.lua) from markers around
+% the box inside pgftext, where the transform applies. The markers go inside \pgftext, not before it: pgf
+% moves the baseline down by \ht\beamer@framebox there.
+\patchcmd{\beamer@shrinkframebox}{\begin{pgfpicture}}
+  {\directlua{ltd.graphics.limits.shrink_picture()}\begin{pgfpicture}}
+  {}{\PackageWarning{relatex-beamer}{Shrunk frames are not observed}}
+\patchcmd{\beamer@shrinkframebox}{\box\beamer@framebox}
+  {\directlua{require('relatex-glyph-map').scale_begin(\beamer@factortemp)}\box\beamer@framebox\directlua{require('relatex-glyph-map').scale_end()}}
+  {}{\PackageWarning{relatex-beamer}{Shrunk frames are not scaled}}
 % A theme may draw the frame title inside a picture (a TikZ node: slides/0022); the title is then no
 % heading but text where it is drawn, and says so (decision 128, d). The title tells the collector
 % when it is set, and the pictures tell it whether one is open around it.

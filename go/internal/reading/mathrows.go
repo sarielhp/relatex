@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/sarielhp/relatex/internal/areas"
 	"github.com/sarielhp/relatex/internal/fold"
@@ -20,10 +21,14 @@ type mathRows struct {
 	// formulas: the print tree's formula places; a gather is read row by row where the tree sets its formula as a
 	// row of a gather display (without the tree it is not).
 	formulas areas.Formulas
+	// mergedTagRows: the formulas whose mixed tag TeX set as part of the row (noteMergedTagRow):
+	// their finished MathML splices the tag's math into the label cell, so their row tags read
+	// as the cell's mtext alone there (labelCellText).
+	mergedTagRows map[string]int64
 }
 
-func newMathRows(records []MathRecord, occurrences []RetentionOccurrence, formulas areas.Formulas) (*mathRows, error) {
-	m := &mathRows{math: map[any]MathRecord{}, classes: map[any]string{}, formulas: formulas}
+func newMathRows(records []MathRecord, occurrences []RetentionOccurrence, formulas areas.Formulas, mergedTagRows map[string]int64) (*mathRows, error) {
+	m := &mathRows{math: map[any]MathRecord{}, classes: map[any]string{}, formulas: formulas, mergedTagRows: mergedTagRows}
 	for _, record := range records {
 		m.math[record.Formula] = record
 	}
@@ -117,7 +122,8 @@ func (m *mathRows) rowsFor(occurrence RetentionOccurrence) ([]*MathRow, error) {
 		// matches it without hyphens or minus signs (plainTag).
 		var text any
 		if tag.Attrs["intent"] == ":equation-label" {
-			text = labelCellText(tag)
+			_, merged := m.mergedTagRows[toS(formula)]
+			text = labelCellText(tag, merged)
 		}
 		id := occurrence.ID
 		result = append(result, &MathRow{
@@ -131,10 +137,30 @@ func (m *mathRows) rowsFor(occurrence RetentionOccurrence) ([]*MathRow, error) {
 // labelCellText is the text of a row's label cell: its mtext children and the glyphs of the
 // formulas its tag typesets (mrow class="tag-formula", tex/relatex-external-equations.lua), joined
 // and stripped; a no-break space at a run's edge (MathML trims token edges) reads as a space.
-func labelCellText(cell *xmltree.Node) string {
+// For a merged tag row (merged: no glyph of the row is tag-marked, noteMergedTagRow) whose
+// tag mixes words with math, the finished MathML splices that math into the cell without its
+// tag formula, and the label text reads as the cell's mtext alone: that is the label text the
+// document validation reads there (lib/relatex/document.rb label_text: mtext children and
+// tag-formula glyphs; spliced math is direct cell math, not read, like luamml's own tags).
+// The math stays in the cell's MathML as printed; only this redundant row-tag text, which no
+// label names for a word tag, reads mtext-only.
+func labelCellText(cell *xmltree.Node, merged bool) string {
+	// A merged row's tag formula is spliced into the cell only when the tag mixes words with
+	// math (MergeMixedTagFormulas, the same direct-mtext-letters reading); a tag of math alone
+	// keeps it, and its glyphs stay here.
+	words := false
+	for _, child := range cell.Elements() {
+		if child.Name == "mtext" {
+			for _, r := range child.Content() {
+				if unicode.IsLetter(r) {
+					words = true
+				}
+			}
+		}
+	}
 	var builder strings.Builder
 	for _, child := range cell.Elements() {
-		if child.Name == "mtext" || (child.Name == "mrow" && child.Attrs["class"] == mathml.TagFormulaClass) {
+		if child.Name == "mtext" || (!(merged && words) && child.Name == "mrow" && child.Attrs["class"] == mathml.TagFormulaClass) {
 			builder.WriteString(child.Content())
 		}
 	}

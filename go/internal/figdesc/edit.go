@@ -14,7 +14,7 @@ const fileHeader = `# Figure descriptions (text alternatives) for relatex: one [
 # being its file in figs/ without the extension. See "Figure descriptions" in the relatex guide.
 # provenance: "author" (your own text; the default when absent), "model" (a draft nobody has
 # reviewed yet), "reviewed" (a draft a person accepted), "sampled" (a draft AI judges accepted,
-# closed after a clean sample the author checked; decision 202). relatex never changes an author,
+# closed after a clean sample the author checked). relatex never changes an author,
 # reviewed or sampled entry; edit the alt text freely, then accept it with: relatex alt accept NAME`
 
 // PutDraft writes a model draft for entry.Key: a new entry, or the replacement of an earlier

@@ -402,7 +402,7 @@ end
 -- A \noalign box captured at shipout or in a longtable section box (relatex-rich-tables.lua):
 -- opens a row and cell under its table entity, stamps its own glyphs, and reparents any inner
 -- entity (such as an inline formula) that opened directly under the table entity.
-local non_noalign_kinds = {note = true, note_mark = true, float = true, furniture = true, cell = true, row = true}
+local non_noalign_kinds = {table = true, note = true, note_mark = true, float = true, furniture = true, cell = true, row = true}
 function M.is_table_noalign(n)
   local b = node.has_attribute(n, box_attr)
   local steps = 0
@@ -447,7 +447,7 @@ function M.noalign_cell(n, table_id, row, info)
       if depth > total then return end
     end
     if not cur or cur <= 0 or cur == cell_id or cur == row_id or parent_of[cur] ~= table_entity then return end
-    if kind_of[cur] ~= 'table' and kind_of[cur] ~= 'note' and not reparented[cur] then
+    if not non_noalign_kinds[kind_of[cur]] and not reparented[cur] then
       reparented[cur] = true
       parent_of[cur] = cell_id
       local rec = by_id[cur]
@@ -464,7 +464,7 @@ function M.noalign_cell(n, table_id, row, info)
       end
       if kind == HLIST or kind == VLIST then
         local inner = d.getlist(item)
-        if inner and (not b or b <= 0 or kind_of[b] ~= 'table') then stamp_box(inner) end
+        if inner and (not b or b <= 0 or b == table_entity or not non_noalign_kinds[kind_of[b]]) then stamp_box(inner) end
       elseif kind == DISC then
         local pre, post, replace = d.getdisc(item)
         if pre then stamp_box(pre) end

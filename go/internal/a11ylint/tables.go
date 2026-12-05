@@ -15,9 +15,10 @@ import (
 // Tables: relatex reads a table's header rows from its source as the conversion does (decision
 // 088, go/internal/tablemodel/layout_headers.go): longtable's \endhead, or the rows above a full-width
 // rule under row 1 or 2 (or row 3 for a head bounded by rules, one double) that sets them apart from the body (fewer than half of the body's row
-// boundaries are ruled, or the head's rule is stronger: double or thicker). The LaTeX tagging
-// project's \tagpdfsetup{table/header-rows={…}} (latex-lab-testphase-table, TeX Live 2026) declares
-// them for the tagged PDF; the lint takes it as the author's declaration.
+// boundaries are ruled, or the head's rule is stronger: double or thicker). A rule under the header
+// row (or a bold first row) is read for HTML, EPUB and the tagged PDF alike; no
+// \tagpdfsetup{table/header-rows={…}} or \DocumentMetadata{tagging=on} is needed for it. A
+// \tagpdfsetup already in the source is still taken as the author's declaration.
 
 var (
 	tabular       = regexp.MustCompile(`\\begin\s*\{(tabular\*?|tabularx|tabulary|longtable|tblr|longtblr)\}`)
@@ -55,11 +56,11 @@ type tableRow struct {
 
 // tableContext is what the notes need from the whole paper.
 type tableContext struct {
-	hints                        *authorhints.Hints
-	measured                     map[int]*exportTableFloat // source float offset to its unique measurement
-	current                      bool                      // the source files match the measured export
-	booktabs, metadata, declared bool                      // booktabs loaded; \DocumentMetadata; a global header-rows setting
-	macros                       map[string]macro          // the commands the files define (layout.go)
+	hints              *authorhints.Hints
+	measured           map[int]*exportTableFloat // source float offset to its unique measurement
+	current            bool                      // the source files match the measured export
+	booktabs, declared bool                      // booktabs loaded; a global header-rows setting already in the source
+	macros             map[string]macro          // the commands the files define (layout.go)
 }
 
 func newTableContext(files []*File) tableContext {
@@ -69,7 +70,6 @@ func newTableContext(files []*File) tableContext {
 		if match := beginDocument.FindStringIndex(preamble); match != nil {
 			preamble = preamble[:match[0]]
 		}
-		context.metadata = context.metadata || index == 0 && documentMetadata.MatchString(file.Text)
 		context.declared = context.declared || index == 0 && headerSetting.MatchString(preamble)
 		for _, match := range packageUse.FindAllStringSubmatch(file.Text, -1) {
 			context.booktabs = context.booktabs || strings.Contains(","+strings.ReplaceAll(match[1], " ", "")+",", ",booktabs,")
@@ -147,8 +147,8 @@ func tableItem(file *File, name string, match []int, body string, context tableC
 	}
 	item := Item{Kind: "table", File: file.Path, Line: file.Line(match[0]),
 		Message: "a " + name + " has no rule under its first row, so no header row is known",
-		Fix: `\midrule (booktabs) or \hline under the header row; a table used only for layout needs none; ` +
-			`for the tagged PDF also \tagpdfsetup{table/header-rows={1}}`}
+		Fix: `\midrule (booktabs) or \hline under the header row (read for HTML, EPUB and the tagged PDF alike); ` +
+			`a table used only for layout needs none`}
 	if head > 0 {
 		item.Message = fmt.Sprintf("a %s rules every row alike, so the rule under row %d does not set a header row apart", name, head)
 	}
@@ -184,7 +184,9 @@ func groupedHead(rows []tableRow, head int) bool {
 }
 
 // tableNote names the row that looks like the header (the first bold one of the first two, else
-// the first) and the rule to add under it, at the line where that row ends.
+// the first) and the rule to add under it, at the line where that row ends. A first row that
+// holds math looks like data, not a header (a notation table's first entry): no rule is suggested
+// after it, so --patch never inserts one blindly there.
 func tableNote(item Item, file *File, bodyStart int, rows []tableRow, head int, context tableContext) Item {
 	candidate, reason := 1, "the first row"
 	if !bold(rows[0].text) && bold(rows[1].text) && len(rows) > 2 {
@@ -207,19 +209,31 @@ func tableNote(item Item, file *File, bodyStart int, rows []tableRow, head int, 
 		shown = append(shown, clip(oneLine(row.text), 60))
 	}
 	end := bodyStart + rows[candidate-1].end
-	item.Suggestion = rule
 	item.NoteLine = file.Line(end - 1)
+	if head == 0 && candidate == 1 && !bold(rows[0].text) && rowHasMath(rows[0].text) {
+		item.Note = fmt.Sprintf("“%s” looks like data (it contains math), so no rule is suggested after it: "+
+			"add a header row and a rule under it if this table has column headers, or declare the headers explicitly", strings.Join(shown, ` \\ `))
+		return item
+	}
+	item.Suggestion = rule
 	rest, _, _ := strings.Cut(file.Text[end:], "\n")
 	if strings.TrimSpace(tableRule.ReplaceAllString(rest, "")) == "" && !strings.Contains(rest, "&") {
 		item.Place = PlaceAfter
 	}
-	setting := fmt.Sprintf(`\tagpdfsetup{table/header-rows={%s}}`, rowList(candidate))
-	tagging := "; for the tagged PDF also " + setting + " before \\begin on line " + strconv.Itoa(item.Line)
-	if !context.metadata {
-		tagging += " (it needs \\DocumentMetadata{tagging=on})"
-	}
-	item.Note = fmt.Sprintf("“%s” looks like the header (%s): %s, at the end of this line%s", strings.Join(shown, ` \\ `), reason, action, tagging)
+	item.Note = fmt.Sprintf("“%s” looks like the header (%s): %s, at the end of this line", strings.Join(shown, ` \\ `), reason, action)
 	return item
+}
+
+// rowHasMath: a cell of the row opens with inline math ($…$, \(…\), \[…\]), as in a notation
+// table ($p(u)$ & meaning) rather than a prose header mentioning a unit ("Time ($s$)").
+func rowHasMath(row string) bool {
+	for _, cell := range splitTop(row) {
+		trimmed := strings.TrimSpace(cell)
+		if strings.HasPrefix(trimmed, "$") || strings.HasPrefix(trimmed, `\(`) || strings.HasPrefix(trimmed, `\[`) {
+			return true
+		}
+	}
+	return false
 }
 
 // tableSpecification returns the column preamble and the offset of the table body.
@@ -241,14 +255,6 @@ func anyColumns(rows []tableRow) bool {
 		}
 	}
 	return false
-}
-
-func rowList(rows int) string {
-	numbers := []string{}
-	for row := 1; row <= rows; row++ {
-		numbers = append(numbers, strconv.Itoa(row))
-	}
-	return strings.Join(numbers, ",")
 }
 
 func clip(text string, limit int) string {

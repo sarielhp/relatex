@@ -34,7 +34,7 @@ func TitleEmailsTyped(data StreamData) []string {
 // author's case, as a whole word, and no other author's. An e-mail that no name or several names precede, one another
 // role already gave an author, or one for an author who has an e-mail already is not bound: the record declares it
 // (frontmatter.email_unbound), never guesses.
-func (s RoleFront) bindContactEmails(note string) {
+func (s *RoleFront) bindContactEmails(note string) { //nolint:recvcheck // Mutates s.Authors emails.
 	if strings.TrimSpace(note) == "" {
 		return
 	}

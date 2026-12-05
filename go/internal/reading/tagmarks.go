@@ -44,19 +44,27 @@ func (e *Evidence) taggedFormulaSet() map[string]int64 {
 	return e.taggedFormulas
 }
 
-// taggedFormulaList is taggedFormulaSet in formula-id order, for the reading's result.
-func (e *Evidence) taggedFormulaList() []any {
-	set := e.taggedFormulaSet()
-	keys := make([]string, 0, len(set))
-	for key := range set {
+// mergedTagRowList is mergedTagRows in formula-id order, for the reading's result.
+func (e *Evidence) mergedTagRowList() []any {
+	return sortedFormulaIDs(e.mergedTagRows)
+}
+
+func sortedFormulaIDs(formulas map[string]int64) []any {
+	keys := make([]string, 0, len(formulas))
+	for key := range formulas {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	list := make([]any, 0, len(keys))
 	for _, key := range keys {
-		list = append(list, set[key])
+		list = append(list, formulas[key])
 	}
 	return list
+}
+
+// taggedFormulaList is taggedFormulaSet in formula-id order, for the reading's result.
+func (e *Evidence) taggedFormulaList() []any {
+	return sortedFormulaIDs(e.taggedFormulaSet())
 }
 
 // markTagFormula records a formula read from marked items (the math of \tag{$A$}).

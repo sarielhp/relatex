@@ -3,6 +3,9 @@ package reading
 import (
 	"regexp"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/mathml"
+	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
 // tagFormula is the MathML of a display that holds only an equation's printed number.
@@ -49,7 +52,216 @@ func (e *Evidence) attachFlushLeftNumbers() {
 		result = append(result, block)
 	}
 	e.blocks = result
+	e.attachTagOnlyRows()
 	e.promoteUnnumberedDisplays()
+}
+
+// attachTagOnlyRows joins an alignment row that prints only its tag to the row before it. An empty
+// align row carrying a word tag (\tag{\text{(by \Holder's ineq (55.4))}} on a row of its own,
+// books/0004 page 541) sets no formula: TeX typesets only the tag, at the right in a line of its
+// own. As a display of its own its MathML holds no formula but the tag's words, which no TeX
+// formula holds; joined to the row above as text spans (and any reference spans printed inside
+// the tag, books/0004 equation:holder:var), the tag prints with its row and the empty row's
+// formula is consumed with it. An empty row printing only a bare number ((5)) keeps its display:
+// the checker reads it as the row's number alone.
+func (e *Evidence) attachTagOnlyRows() {
+	result := make([]*Block, 0, len(e.blocks))
+	for _, block := range e.blocks {
+		if last := len(result) - 1; last >= 0 && e.attachTagOnlyRow(result[last], block) {
+			continue
+		}
+		result = append(result, block)
+	}
+	e.blocks = result
+}
+
+func (e *Evidence) attachTagOnlyRow(prev, block *Block) bool {
+	span, tag, class, ok := e.tagOnlyRow(block)
+	if !ok || !equalValues(prev.Entity, block.Entity) || !e.sameAlignRow(prev, class) {
+		return false
+	}
+	if e.hasEnclosingLink(span.Occurrence) {
+		return false
+	}
+	tagSpans, ok := e.tagRowSpans(tag, span)
+	if !ok {
+		return false
+	}
+	prev.Content = append(prev.Content, tagSpans...)
+	for _, page := range block.Pages {
+		prev.Pages = union(prev.Pages, page)
+	}
+	e.consumeTagRow(span.Occurrence)
+	return true
+}
+
+// tagRowSpans splits a folded row's tag text around any reference spans recorded inside its
+// formula so cross-references inside a word tag stay linked spans on the host display block.
+// Refuses to fold on missing or ambiguous substring matches, and never mutates input refs.
+func (e *Evidence) tagRowSpans(tag string, span *Span) ([]*Span, bool) {
+	refs := e.mathReferencesFor(span.Occurrence)
+	if len(refs) == 0 {
+		return []*Span{e.tagSpan(tag, span.Formula)}, true
+	}
+	style := e.tagStyle(span.Formula)
+	rest := tag
+	spans := make([]*Span, 0, 2*len(refs)+2)
+	for i, ref := range refs {
+		if ref.Text == "" || strings.Count(rest, ref.Text) != countRemainingRefText(refs[i:], ref.Text) {
+			return nil, false
+		}
+		idx := strings.Index(rest, ref.Text)
+		if idx > 0 {
+			spans = append(spans, &Span{Type: "text", Text: rest[:idx], HasText: true, Style: style})
+		}
+		cp := *ref
+		if cp.Style == nil {
+			cp.Style = style
+		}
+		spans = append(spans, &cp)
+		rest = rest[idx+len(ref.Text):]
+	}
+	if rest != "" {
+		spans = append(spans, &Span{Type: "text", Text: rest, HasText: true, Style: style})
+	}
+	if len(spans) > 0 && spans[0].Type == "text" {
+		spans[0].Text = " " + spans[0].Text
+	} else {
+		spans = append([]*Span{{Type: "text", Text: " ", HasText: true, Style: style}}, spans...)
+	}
+	return spans, true
+}
+
+func countRemainingRefText(refs []*Span, text string) int {
+	count := 0
+	for _, ref := range refs {
+		if ref.Text == text {
+			count++
+		}
+	}
+	return count
+}
+
+func (e *Evidence) hasEnclosingLink(occurrence any) bool {
+	for key := range e.enclosingLinks {
+		if equalValues(key, occurrence) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Evidence) mathReferencesFor(occurrence any) []*Span {
+	var refs []*Span
+	for _, entry := range e.mathReferences {
+		if equalValues(entry.Occurrence, occurrence) {
+			refs = append(refs, entry.Content...)
+		}
+	}
+	return refs
+}
+
+func (e *Evidence) consumeTagRow(occurrence any) {
+	e.nestedMath = append(e.nestedMath, occurrence)
+	kept := e.mathReferences[:0]
+	for _, entry := range e.mathReferences {
+		if !equalValues(entry.Occurrence, occurrence) {
+			kept = append(kept, entry)
+		}
+	}
+	e.mathReferences = kept
+}
+
+// tagOnlyRow is an alignment row that prints only its tag: a display block whose one formula is a
+// single alignment row with a word tag in its label cell and nothing in its other cells. It
+// returns the formula's span, the tag as printed and the alignment's class (align, gather,
+// eqnarray, without a star).
+func (e *Evidence) tagOnlyRow(block *Block) (*Span, string, string, bool) {
+	if block.Type != "display_math" {
+		return nil, "", "", false
+	}
+	spans := withoutSpaces(block)
+	if len(spans) != 1 || spans[0].Type != "math" {
+		return nil, "", "", false
+	}
+	class, tag, ok := tagOnlyRowMathML(e.mathMLOf(spans[0].Formula))
+	if !ok {
+		return nil, "", "", false
+	}
+	return spans[0], tag, class, true
+}
+
+// tagOnlyRowMathML reads tagOnlyRow's shape from a formula's MathML.
+func tagOnlyRowMathML(source string) (string, string, bool) {
+	if !strings.Contains(source, `intent=":equation-label"`) {
+		return "", "", false
+	}
+	table, class := alignTable(source)
+	if table == nil {
+		return "", "", false
+	}
+	rows := table.Named("mtr")
+	if len(rows) != 1 {
+		return "", "", false
+	}
+	cells := rows[0].Elements()
+	if len(cells) < 2 || cells[0].Attrs["intent"] != ":equation-label" {
+		return "", "", false
+	}
+	tag := labelCellText(cells[0], false)
+	if tag == "" || equationTag.MatchString(tag) || hasTagFormula(cells[0]) {
+		return "", "", false
+	}
+	for _, cell := range cells[1:] {
+		if strings.TrimSpace(cell.Content()) != "" {
+			return "", "", false
+		}
+	}
+	return class, tag, true
+}
+
+// hasTagFormula: the label cell typesets math (not a word tag to flatten into a text span).
+func hasTagFormula(cell *xmltree.Node) bool {
+	for _, child := range cell.Elements() {
+		if child.Name == "mrow" && child.Attrs["class"] == mathml.TagFormulaClass {
+			return true
+		}
+	}
+	return false
+}
+
+// sameAlignRow: the block is one row of an alignment of the given class.
+func (e *Evidence) sameAlignRow(block *Block, class string) bool {
+	if block.Type != "display_math" {
+		return false
+	}
+	spans := mathSpans(block)
+	if len(spans) != 1 {
+		return false
+	}
+	_, found := alignTable(e.mathMLOf(spans[0].Formula))
+	return found == class
+}
+
+// alignTable is the single alignment table (<mtable class="align|gather|eqnarray[*]">) and its
+// unstarred class, or (nil, "") when the formula is no alignment row.
+func alignTable(source string) (*xmltree.Node, string) {
+	if !strings.Contains(source, "<mtable") {
+		return nil, ""
+	}
+	root, err := xmltree.Parse(source)
+	if err != nil {
+		return nil, ""
+	}
+	elements := root.Elements()
+	if len(elements) != 1 || elements[0].Name != "mtable" {
+		return nil, ""
+	}
+	class := strings.TrimSuffix(elements[0].Attrs["class"], "*")
+	if class != "align" && class != "gather" && class != "eqnarray" {
+		return nil, ""
+	}
+	return elements[0], class
 }
 
 // equationEntities are the entities of the displays the source sets (equation, align, gather, ...):
@@ -184,8 +396,12 @@ func withoutSpaces(block *Block) []*Span {
 // are set in (the collector's tag_style, \normalfont at the size around: a \small display's number
 // is small); without that evidence, the document's body style (the most common style of its text).
 func (e *Evidence) tagSpan(tag string, formula any) *Span {
+	return &Span{Type: "text", Text: " " + tag, HasText: true, Style: e.tagStyle(formula)}
+}
+
+func (e *Evidence) tagStyle(formula any) *StyleValue {
 	if style, known := e.tagStyles[toS(formula)]; known {
-		return &Span{Type: "text", Text: " " + tag, HasText: true, Style: style}
+		return style
 	}
 	counts := map[string]int{}
 	styles := map[string]*StyleValue{}
@@ -205,5 +421,5 @@ func (e *Evidence) tagSpan(tag string, formula any) *Span {
 			best = key
 		}
 	}
-	return &Span{Type: "text", Text: " " + tag, HasText: true, Style: styles[best]}
+	return styles[best]
 }

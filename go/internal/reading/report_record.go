@@ -252,7 +252,8 @@ func (r *Report) Record() ReportRecord {
 	}
 	result := map[string]any{
 		"status": r.Status, "blocks": anyMaps(blocks), "targets": anyMaps(targets),
-		"math_rows": rows, "tagged_formulas": r.TaggedFormulas, "structure": structure.ResultToMap(structural),
+		"math_rows": rows, "tagged_formulas": r.TaggedFormulas, "merged_tag_formulas": r.MergedTagFormulas,
+		"structure":            structure.ResultToMap(structural),
 		"discarded_references": r.DiscardedReferences, "discarded_symbols": r.DiscardedSymbols, "diagnostics": anyMaps(diags),
 	}
 	if r.HasNotes {

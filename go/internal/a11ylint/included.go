@@ -205,7 +205,7 @@ func sameFile(name, source string) bool {
 // recordedSource resolves a literal filename through TeX's inclusion at this call. Two
 // search directories can contain the same filename, even under the same sidecar key.
 func (p Paper) recordedSource(item Item, endLine int) string {
-	name := "/" + path.Clean(item.Target)
+	name := "/" + path.Clean(cleanName(item.Target))
 	var found string
 	for _, figure := range p.Included {
 		if figure.Key != item.Key || !strings.HasSuffix("/"+figure.Source, name) &&

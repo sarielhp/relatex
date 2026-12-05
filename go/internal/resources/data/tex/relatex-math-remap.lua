@@ -444,7 +444,8 @@ end
 
 -- Glyphs a font paints at a slot whatever command names it: newtxmath keeps the kernel's \star
 -- (letters "3F, unicode-math's star operator), but its math italic fonts (ntxmi, ntxbmi) paint a
--- black star there, glyph "uni2605". Its \checkmark, \circledR and \maltese are \mathhexbox slots of
+-- black star there, glyph "uni2605"; newpxmath's math italic fonts (zplmi, zplbmi, zplbbmi) paint
+-- the same black star. Its \checkmark, \circledR and \maltese are \mathhexbox slots of
 -- the AMSm font (ntxsym "D8, "F2, "FA: glyphs "check", "registered", "maltese"), no named symbol.
 local NEWTX_MARKS = {[0xD8] = 0x2713, [0xF2] = 0xAE, [0xFA] = 0x2720}
 local NEWTX_STAR = {[0x3F] = 0x2605}
@@ -456,7 +457,8 @@ local LASY = {[0x01] = 0x22B2, [0x02] = 0x22B4, [0x03] = 0x22B3, [0x04] = 0x22B5
 -- and \montraitd) and the heads \fldr chooses from ("11 to "18). Read by their ASCII codes the arrow was "#" and a caron.
 local ESVECT = {[0x20] = 0x2212, [0x23] = 0x2212}
 for slot = 0x11, 0x18 do ESVECT[slot] = 0x2192 end
-local FONT_SLOTS = {ntxmi = NEWTX_STAR, ntxbmi = NEWTX_STAR, ntxsym = NEWTX_MARKS, ntxbsym = NEWTX_MARKS, lasy = LASY,
+local FONT_SLOTS = {ntxmi = NEWTX_STAR, ntxbmi = NEWTX_STAR, zplmi = NEWTX_STAR, zplbmi = NEWTX_STAR,
+  zplbbmi = NEWTX_STAR, ntxsym = NEWTX_MARKS, ntxbsym = NEWTX_MARKS, lasy = LASY,
   lasyb = LASY, vect = ESVECT}
 
 -- The fixed layout of a font by its TFM name (design sizes alike: ntxmi7 is ntxmi), or nil.

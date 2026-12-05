@@ -138,8 +138,9 @@ func TestDrawingNoteIsAtTheTikzpicture(t *testing.T) {
 }
 
 // TestTableNoteNamesTheHeaderRow: tables are judged as the conversion reads header rows (a full
-// rule under row 1 or 2 that sets them apart, or a bold first row over a body that is not), or by the tagging project's header-rows setting;
-// the note names the row that looks like the header, the rule to add after it and the setting.
+// rule under row 1 or 2 that sets them apart, or a bold first row over a body that is not), or by a
+// header-rows setting already in the source; the note names the row that looks like the header and
+// the rule to add after it, with no \tagpdfsetup or \DocumentMetadata advice.
 func TestTableNoteNamesTheHeaderRow(t *testing.T) {
 	preamble := "\\documentclass[english]{article}\n\\usepackage{booktabs}\n\\begin{document}\n"
 	cases := []struct {
@@ -167,7 +168,8 @@ func TestTableNoteNamesTheHeaderRow(t *testing.T) {
 		}
 		item := only(t, items, "table")
 		if item.Line != 4 || item.NoteLine != test.line || item.Suggestion != test.suggestion || !strings.Contains(item.Note, test.note) ||
-			!strings.Contains(item.Note, `\tagpdfsetup{table/header-rows={1}} before \begin on line 4 (it needs \DocumentMetadata{tagging=on})`) {
+			strings.Contains(item.Note, `\tagpdfsetup`) || strings.Contains(item.Note, `\DocumentMetadata`) ||
+			strings.Contains(item.Fix, `\tagpdfsetup`) {
 			t.Errorf("%s: %+v", test.name, item)
 		}
 	}

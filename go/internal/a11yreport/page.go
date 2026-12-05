@@ -205,7 +205,8 @@ func writeLintItem(out *strings.Builder, item a11ylint.Item) {
 
 var kindTitles = map[string]string{"figure": "Figures without a description", "draft": "Unreviewed model drafts",
 	"drawing": "Drawings without a description", "language": "Language", "table": "Tables without a marked header row",
-	"link": "Link texts", "colour": "Colour as the only signal", "math": "Ambiguous notation", "long": "Complex figures (advice)"}
+	"link": "Link texts", "colour": "Colour as the only signal", "math": "Ambiguous notation", "long": "Complex figures (advice)",
+	"caption": "Captions without text"}
 
 func kindTitle(kind string) string {
 	if title, ok := kindTitles[kind]; ok {

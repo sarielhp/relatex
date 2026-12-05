@@ -247,12 +247,21 @@ local function formula_run(n, seen)
   return row
 end
 local function line_runs(head, out, seen)
+  local glyphs = require('relatex-glyphs')
   local n = head
   while n do
     local props = properties[n]
     if n.id == node.id('glyph') then
       local run = formula_run(n, seen)
-      if run == nil then run = require('relatex-glyphs').character(n) or '\u{FFFD}' end
+      if run == nil then
+        local text, _, evidence = glyphs.character(n)
+        if text then
+          run = text
+        elseif not glyphs.is_picture_glyph(evidence) then
+          -- A picture-mode line or circle font's glyph strokes a drawing (a cancel slash): no text, not U+FFFD.
+          run = '\u{FFFD}'
+        end
+      end
       if run then out[#out + 1] = run end
     elseif n.id == node.id('math') and n.subtype == 0 then
       local mml = props and (props.saved_mathml_table or props.saved_mathml_core)
@@ -301,6 +310,87 @@ local function expand_vertical_boxes(tree)
     return tree[1]
   end
   return tree
+end
+
+-- A mathematical italic scalar prints italic by its own character: MathML's default variant is normal,
+-- so `mathvariant="normal"` on it would cancel the style. LuaMML joins the characters of one family
+-- into one token and keeps the first character's variant, so \ell (U+2113) beside an italic letter
+-- became <mi mathvariant="normal">ℓ𝐷</mi>, mixing a normal variant with an italic scalar.
+local function italic_scalar(codepoint)
+  return (codepoint >= 0x1D434 and codepoint <= 0x1D467)
+    or (codepoint >= 0x1D6E2 and codepoint <= 0x1D71B)
+    or codepoint == 0x1D6A4 or codepoint == 0x1D6A5 or codepoint == 0x210E
+end
+
+-- One token per run of a token that mixes a normal variant with italic scalars: the normal run keeps
+-- the variant, an italic run carries no variant (its characters already are italic).
+local function split_token(tree)
+  if tree[0] ~= 'mi' or tree.mathvariant ~= 'normal' then return tree end
+  local characters, italic = {}, false
+  for _, child in ipairs(tree) do
+    if type(child) ~= 'string' then return tree end
+    for _, code in utf8.codes(child) do
+      local found = italic_scalar(code)
+      characters[#characters + 1] = {code = code, italic = found}
+      italic = italic or found
+    end
+  end
+  if not italic then return tree end
+  local nodes, run, run_italic, chars = {}, nil, nil, nil
+  local function flush_run()
+    if run then run[1] = table.concat(chars) end
+  end
+  for _, character in ipairs(characters) do
+    if not run or character.italic ~= run_italic then
+      flush_run()
+      run, chars = {[0] = 'mi'}, {}
+      for key, value in pairs(tree) do
+        if type(key) == 'string' and key ~= ':nodes' and key ~= 'mathvariant' then run[key] = value end
+      end
+      if not character.italic then run.mathvariant = 'normal' end
+      nodes[#nodes + 1] = run
+      run_italic = character.italic
+    end
+    chars[#chars + 1] = utf8.char(character.code)
+  end
+  flush_run()
+  return nodes
+end
+
+-- MathML containers with an inferred mrow can receive spliced sibling tokens directly;
+-- fixed-arity elements (<msup>, <mfrac>, <msub>, <msubsup>, <munder>, <mover>, <munderover>,
+-- <mroot>, <mmultiscripts>) must wrap a multi-node replacement in an explicit <mrow>.
+local INFERRED_MROW = {
+  math = true, mrow = true, mtd = true, mstyle = true,
+  mpadded = true, mphantom = true, menclose = true, msqrt = true,
+}
+
+local function split_variant_tokens(tree)
+  if type(tree) ~= 'table' then return tree end
+  local index = 1
+  while tree[index] do
+    local child = tree[index]
+    if type(child) == 'table' then
+      local replacement = split_variant_tokens(child)
+      if replacement ~= child then
+        if INFERRED_MROW[tree[0]] then
+          table.remove(tree, index)
+          for offset, item in ipairs(replacement) do table.insert(tree, index + offset - 1, item) end
+          index = index + #replacement
+        else
+          local row = {[0] = 'mrow'}
+          for offset, item in ipairs(replacement) do row[offset] = item end
+          tree[index] = row
+          index = index + 1
+        end
+      else
+        index = index + 1
+      end
+    else
+      index = index + 1
+    end
+  end
+  return split_token(tree)
 end
 
 local function split_text(tree)
@@ -521,6 +611,7 @@ function M.install(collector)
     -- Canonicalize the JSON-side tree only. Separate combining-overlay and
     -- relation nodes otherwise put a combining character before its base.
     unicode_negations(xml)
+    xml = split_variant_tokens(xml)
     xml = split_text(xml)
     if text_underline(xml) then
       mark_decoration(head, 1, {[node.id('glyph')] = true})

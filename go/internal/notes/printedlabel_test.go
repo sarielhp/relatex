@@ -88,6 +88,84 @@ func TestProjectKeepsABodyThatDoesNotOpenWithItsMark(t *testing.T) {
 	}
 }
 
+// printedMarkStream is noteStream with the note's printed mark set to text.
+func printedMarkStream(text string) []map[string]any {
+	records := noteStream()
+	records[3]["printed"] = map[string]any{"text": text, "scripts": "^"}
+	records[4]["printed"] = map[string]any{"text": text, "scripts": "-"}
+	return records
+}
+
+func projectPrintedNote(t *testing.T, mark string, blocks []map[string]any) map[string]any {
+	t.Helper()
+	area := newFixtureNotes(t, printedMarkStream(mark), noteTree())
+	report := projectFixture(t, area, blocks)
+	notes := report["notes"].([]any)
+	if len(notes) != 1 {
+		t.Fatalf("notes = %d, want 1", len(notes))
+	}
+	return notes[0].(map[string]any)
+}
+
+// A letter mark does not split a word that only starts with it: mark "a" with body "and ...", mark
+// "I" with body "In ...".
+func TestProjectKeepsAWordThatStartsWithALetterMark(t *testing.T) {
+	for _, test := range []struct{ mark, text string }{{"a", "and then"}, {"I", "In the beginning"}} {
+		blocks := bodyBlock(test.text, " the rest.")
+		note := projectPrintedNote(t, test.mark, blocks)
+		if labels := note["labels"].([]any); len(labels) != 0 {
+			t.Errorf("mark %q: labels = %v, want none", test.mark, labels)
+		}
+		if got := blocks[0]["content"].([]any)[0].(map[string]any)["text"].(string); got != test.text {
+			t.Errorf("mark %q: body text = %q, want it unchanged", test.mark, got)
+		}
+	}
+}
+
+// A letter mark followed by a space still becomes the label.
+func TestProjectSplitsALetterMarkBeforeASpace(t *testing.T) {
+	blocks := bodyBlock("a note", " follows.")
+	note := projectPrintedNote(t, "a", blocks)
+	labels := note["labels"].([]any)
+	if len(labels) != 1 || labels[0].(map[string]any)["text"].(string) != "a" {
+		t.Fatalf("labels = %v, want the mark a", labels)
+	}
+	if got := blocks[0]["content"].([]any)[0].(map[string]any)["text"].(string); got != " note" {
+		t.Errorf("body text = %q, want the text after the mark", got)
+	}
+}
+
+// A letter mark set in a span of its own (a superscript "a" before "See") is still the label.
+func TestProjectSplitsALetterMarkInItsOwnSpan(t *testing.T) {
+	blocks := bodyBlock("a", "See the rest.")
+	note := projectPrintedNote(t, "a", blocks)
+	labels := note["labels"].([]any)
+	if len(labels) != 1 || labels[0].(map[string]any)["text"].(string) != "a" {
+		t.Fatalf("labels = %v, want the mark a", labels)
+	}
+	if got := blocks[0]["content"].([]any)[0].(map[string]any)["text"].(string); got != "See the rest." {
+		t.Errorf("body text = %q, want the text after the mark", got)
+	}
+}
+
+// The mark may start after a whitespace-only span: the label keeps the style of the span the mark
+// starts in, not the unstyled whitespace span's.
+func TestProjectLabelKeepsTheStyleOfTheSpanStartingTheMark(t *testing.T) {
+	blocks := []map[string]any{{"id": "b1", "type": "paragraph", "owner": int64(7), "entity": int64(9),
+		"pages": []any{int64(1)}, "content": []any{
+			map[string]any{"type": "text", "text": " "},
+			map[string]any{"type": "text", "text": "1. rest", "style": map[string]any{"font_name": "ptmr8t"}},
+		}}}
+	note := projectNote(t, blocks)
+	labels := note["labels"].([]any)
+	if len(labels) != 1 {
+		t.Fatalf("labels = %v, want one", labels)
+	}
+	if style, ok := labels[0].(map[string]any)["style"].(map[string]any); !ok || style["font_name"] != "ptmr8t" {
+		t.Errorf("the label keeps the mark's span style: %v", labels[0].(map[string]any)["style"])
+	}
+}
+
 // mathBody is a body block opening with a formula occurrence m1 (formula 5) whose MathML is mathml.
 func mathBody(mathml string) ([]map[string]any, []map[string]any) {
 	records := append(noteStream(), map[string]any{"kind": "math", "formula": int64(5), "mathml": mathml})

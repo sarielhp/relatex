@@ -53,3 +53,14 @@ func joinedMultline(definitions map[int64][]string, formulas map[string]int64, l
 	}
 	return joined
 }
+
+// formulaMathML is a formula's MathML with its equation tag split off; for a merged tag row
+// (its mixed tag's glyphs carry no tag mark, books/0004 page 541) the tag's math stays in its
+// label cell as merged tag math, as TeX set it as part of the row.
+func formulaMathML(payload string, tagged, merged bool) string {
+	formula, _ := mathml.SplitEquationTag(payload, tagged)
+	if merged {
+		formula = mathml.MergeMixedTagFormulas(formula)
+	}
+	return formula
+}

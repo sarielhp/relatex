@@ -473,15 +473,19 @@ func (e *Evidence) richCaptionBlocks(label *LabelRecord) []*Block {
 	if label.Counter != "" && label.Counter != "table" {
 		return []*Block{}
 	}
-	caption := e.richCaptionRow(label, func(row *RichTableCaptionRecord) bool {
-		return equalValues(row.Anchor, label.Anchor)
-	})
-	if caption == nil && label.Counter == "" && !nonTableAnchor(label.Anchor) {
+	var caption *RichTableCaptionRecord
+	if label.Anchor != "" {
+		caption = e.richCaptionRow(label, false, func(row *RichTableCaptionRecord) bool {
+			return row.Anchor != nil && row.Anchor != "" && equalValues(row.Anchor, label.Anchor)
+		})
+	}
+	if caption == nil && label.Counter == "" && e.isTableCaptionLabel(label) {
 		// A class that records no counter leaves the enclosing section's anchor on a caption
-		// label (aastex63's \tablecaption before the longtable records its own anchor): the row
-		// whose anchor prints the label's own table number ("table.4" for Table 4) is its caption.
+		// label (aastex63's \tablecaption before the longtable records its own anchor): when
+		// positively in a table context or table anchor, the following row whose anchor prints
+		// the label's own table number ("table.4" for Table 4) is its caption.
 		if number := evidence.LiteralNumber(label.Number); number != nil && *number != "" {
-			caption = e.richCaptionRow(label, func(row *RichTableCaptionRecord) bool {
+			caption = e.richCaptionRow(label, true, func(row *RichTableCaptionRecord) bool {
 				return tableAnchorNumber(row.Anchor) == *number
 			})
 		}
@@ -501,9 +505,13 @@ func (e *Evidence) richCaptionBlocks(label *LabelRecord) []*Block {
 	return []*Block{}
 }
 
-// richCaptionRow is the caption row after the label, else the last one before it, among those
-// match names.
-func (e *Evidence) richCaptionRow(label *LabelRecord, match func(*RichTableCaptionRecord) bool) *RichTableCaptionRecord {
+// richCaptionRow is the last matching caption row before the label (else the first one at or
+// after it), or when preferFollowing is true, the first matching row at or after the label (else
+// the last one before it).
+func (e *Evidence) richCaptionRow(label *LabelRecord, preferFollowing bool, match func(*RichTableCaptionRecord) bool) *RichTableCaptionRecord {
+	if e.input == nil {
+		return nil
+	}
 	var caption, following *RichTableCaptionRecord
 	for i := range e.input.RichTableCaptions {
 		row := &e.input.RichTableCaptions[i]
@@ -521,8 +529,14 @@ func (e *Evidence) richCaptionRow(label *LabelRecord, match func(*RichTableCapti
 			caption = row
 		}
 	}
+	if preferFollowing {
+		if following != nil {
+			return following
+		}
+		return caption
+	}
 	if caption == nil {
-		caption = following
+		return following
 	}
 	return caption
 }
@@ -535,6 +549,27 @@ func tableAnchorNumber(anchor any) string {
 		return ""
 	}
 	return number
+}
+
+// printedTheoremBlocks: a theorem prints its number in its head, which a class may set in a
+// child context of the theorem's own (amsthm's exercises set the head before the body's
+// paragraph: books/0005's "Exercise 1.2.15:" opens a context of its own under the theorem).
+// When the label's direct blocks print no such head, the descendant block that opens with the
+// number names the theorem.
+func (e *Evidence) printedTheoremBlocks(label *LabelRecord, blocks []*Block) ([]*Block, error) {
+	number := printedLabelNumber(label)
+	if number == "" || printsNumber(blocks, number) {
+		return nil, nil
+	}
+	descendants, err := e.theoremTargetBlocks(label)
+	if err != nil {
+		return nil, err
+	}
+	opening := captionOpening(number)
+	return one(blocksWhere(descendants, func(block *Block) bool {
+		text := leadingText(block)
+		return printedNumber(text, number) || opening.MatchString(text)
+	})), nil
 }
 
 func (e *Evidence) theoremTargetBlocks(label *LabelRecord) ([]*Block, error) {
@@ -593,13 +628,41 @@ func (e *Evidence) unnumberedBoxBlocks(label *LabelRecord) []*Block {
 	}))
 }
 
-// nonTableAnchor reports whether anchor names a non-table target that must not match a table caption.
-func nonTableAnchor(anchor any) bool {
-	text, _ := anchor.(string)
-	for _, prefix := range []string{"equation.", "figure.", "item.", "Hfootnote."} {
-		if strings.HasPrefix(text, prefix) {
+// isTableCaptionLabel reports whether an uncounted label's anchor or enclosing context
+// positively identifies a table target rather than another construct.
+func (e *Evidence) isTableCaptionLabel(label *LabelRecord) bool {
+	if label.Anchor == "" {
+		return false
+	}
+	if tableAnchorNumber(label.Anchor) != "" {
+		return true
+	}
+	return e.hasTableContext(label)
+}
+
+func (e *Evidence) hasTableContext(label *LabelRecord) bool {
+	if e.input == nil {
+		return false
+	}
+	for _, row := range e.input.Diagnostics {
+		if (row.Code != "float_context" && row.Code != "caption_context") || row.Category != "table" {
+			continue
+		}
+		if matchesTableEntity(row, label.Entity) || matchesTableEntity(row, label.TargetEntity) {
 			return true
 		}
 	}
 	return false
+}
+
+func matchesTableEntity(row *DiagnosticRecord, entity any) bool {
+	if !positiveNumber(entity) {
+		return false
+	}
+	return equalValues(row.Entity, entity) || (row.HasFloat && equalValues(row.Float, entity))
+}
+
+func positiveNumber(value any) bool {
+	n, ok := numberOf(value)
+	return ok && n > 0
 }

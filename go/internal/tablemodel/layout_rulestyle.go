@@ -30,6 +30,7 @@ type paintedRule struct {
 	rect     [4]any
 	vertical bool
 	look     RuleLook
+	areaFill bool
 }
 
 // ruleSpan is a rule of the fragment that may be one line of a double rule.
@@ -59,19 +60,25 @@ func paintedRules(fragment *NativeFragment) ([]paintedRule, error) {
 		if !drawn || merged[index] {
 			continue
 		}
-		rect := rule.RectSP
-		painted := paintedRule{
-			rect:     [4]any{rect[0], rect[1], rect[2], rect[3]},
-			vertical: rubynum.Less(rect[2], rect[3]),
-			look:     withInk(dashLook(rule), rule),
-		}
 		if second, ok := pairs[index]; ok {
-			painted = mergedRule(rect, list[second].RectSP)
+			painted := mergedRule(rule.RectSP, list[second].RectSP)
 			if ink := sharedInk(rule, list[second]); ink != "" {
 				painted.look.Color = ink
 			}
+			result = append(result, painted)
+			continue
 		}
-		result = append(result, painted)
+		areaFill, err := AreaFillRule(rule)
+		if err != nil {
+			return nil, err
+		}
+		rect := rule.RectSP
+		result = append(result, paintedRule{
+			rect:     [4]any{rect[0], rect[1], rect[2], rect[3]},
+			vertical: rubynum.Less(rect[2], rect[3]),
+			look:     withInk(dashLook(rule), rule),
+			areaFill: areaFill,
+		})
 	}
 	return result, nil
 }

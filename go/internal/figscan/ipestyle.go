@@ -124,7 +124,7 @@ func numericColorName(values []float64) string {
 		}
 		return fmt.Sprintf("gray %.0f%%", values[0]*100)
 	}
-	if len(values) >= 3 {
+	if len(values) == 3 {
 		return fmt.Sprintf("#%02x%02x%02x", channel(values[0]), channel(values[1]), channel(values[2]))
 	}
 	return "unknown"

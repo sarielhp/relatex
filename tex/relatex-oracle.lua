@@ -761,9 +761,12 @@ function M.enable(path)
       if id == node.id("margin_kern") and item.glyph then scan(item.glyph, inside, quiet) end
       -- A formula that is only a box (an aligned block) ships through it.
       -- Inside a picture (a \vdots in a TikZ matrix node) such a formula is drawn like its glyphs.
+      -- A box a cover hides is drawn only when it holds ink: beamer's cover arguments, an \uncover
+      -- branch or \pause's \relax, make empty boxes that inherit the visible formula's number, and
+      -- marking that number drawn would drop the whole formula (slides/0014, 0022).
       if number and (id == node.id("hlist") or id == node.id("vlist")) then
         shipped[number] = true
-        if inside or hidden > 0 then drawn[number] = true end
+        if inside or (hidden > 0 and has_ink(item.list, 0)) then drawn[number] = true end
       end
       if id == node.id("hlist") then note_row(item) end
       if id == node.id("hlist") or id == node.id("vlist") then

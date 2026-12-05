@@ -252,9 +252,10 @@ func (f *treeFill) owner(o *ownerIndex, p, at int, placed bool) string {
 		if entity == nil {
 			return ""
 		}
-		// A glyph inside a picture is the picture's own text, never its display's tag (decision 162: an exported
-		// TikZ picture is a figure only).
-		if !placed && f.inPicture(id) {
+		// A glyph inside a picture is the picture's own text, never its display's tag or an outer
+		// container's text (decision 162: an exported picture is a figure only; held xy-pic displays
+		// are owned by reown before fill runs).
+		if f.inPicture(id) {
 			return ""
 		}
 		// A glyph inside a display formula's box that TeX did not set as formula material (the glyph map's formula
@@ -356,11 +357,11 @@ func boxColumn(page glyphMapPage) []int64 {
 	return make([]int64, len(page.Glyphs.Text))
 }
 
-// displayOf is the display entity holding box entity id, or 0.
+// displayOf is the display entity holding box entity id, or 0; it does not cross a picture.
 func (f *treeFill) displayOf(id int64) int64 {
 	for steps := 0; id > 0 && steps < 64; steps++ {
 		entity := f.entities[id]
-		if entity == nil {
+		if entity == nil || entity.Type == "picture" {
 			return 0
 		}
 		if entity.Type == "display" {

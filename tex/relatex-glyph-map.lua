@@ -19,7 +19,8 @@
 --   metrics["font:char"] = {width, height, depth} before expansion;
 --   matrices[i] = {a, b, c, d} for glyph i drawn under a graphicx transform;
 --   images, the boxes of included graphics and pictures; pictures, those TeX typeset itself; rasters,
---   those of included PNG or JPEG images (decision 162).
+--   those of included PNG or JPEG images (decision 162); leaders, the boxes of repeated box leaders'
+--   copies, which TeX paints without shipping their glyphs (amsmath's arrow shafts, \hdotsfor).
 -- flags: 1 a word boundary follows, 2 hyphen added by a discretionary break, 4 last glyph of
 -- a typeset line, 8 inside a literal-drawn box (pgf/TikZ) or covered Beamer material: position not
 -- known from TeX. 16, 32 and 64 mark the last glyph of a broken line of a paragraph by its skips (below): both
@@ -68,7 +69,7 @@ local box_attr, scope_attr, serial_attr
 local serial_seen, unstamped = {}, 0
 -- Covered Beamer material's depth at the walk's place, in shipping order over the whole page (see literal_box).
 local covered = 0
-local columns, fonts, metrics, matrices, pending, font_seen, images, pictures, rasters
+local columns, fonts, metrics, matrices, pending, font_seen, images, pictures, rasters, leader_regions
 -- The glyphs whose node the engine made a ligature of (it says so by their components).
 local ligature = {}
 -- Unicode text per font and character slot; ligatures are decoded each time.
@@ -85,7 +86,7 @@ local function reset()
   columns = {text = {}, font = {}, char = {}, x = {}, y = {}, ex = {}, tag = {}, before = {}, after = {}, atag = {},
              formula = {}, owner = {}, slot = {}, picture = {}, flags = {}, box_entity = {}, scope_entity = {}, copy = {}}
   unstamped = 0
-  fonts, metrics, matrices, pending, font_seen, images, pictures, rasters = {}, {}, {}, {}, {}, {}, {}, {}
+  fonts, metrics, matrices, pending, font_seen, images, pictures, rasters, leader_regions = {}, {}, {}, {}, {}, {}, {}, {}, {}
   ligature = {}
   matrix, stack, plain = {1, 0, 0, 1, 0, 0}, {}, true
   covered = 0
@@ -188,7 +189,8 @@ end
 -- token-backed literal's data back as its field name, so a literal's operators cannot be read; the
 -- mark is set where TeX knows the literal's role (a11y-827, decision 171): 1 on the literals of pgf's
 -- colour macros (colour operators only), 4 on the two 2000 bp translations that bracket Beamer's
--- covered material (\pause, \uncover). Without them one colour change in a frame's list left every
+-- covered material (\pause, \uncover), 5 on the placement literals of Beamer's shrunk frame (only the
+-- text's scale, read from the scale markers). Without them one colour change in a frame's list left every
 -- glyph of the frame unknown (slides 0027: 10250 of 16646). The glyphs between the translations
 -- stay unknown: the cover markers beside them (relatex.lua cover_mark) are counted over the page in
 -- shipping order, as relatex.lua counts them, since \pause opens a cover in one line and the frame's
@@ -196,7 +198,7 @@ end
 -- frame's (linkcolour) is never trusted.
 local function trusted_literal(n)
   local state = state_attr and d.has_attribute(n, state_attr)
-  return (state == 1 or state == 4) and not (graphic_attr and d.has_attribute(n, graphic_attr))
+  return (state == 1 or state == 4 or state == 5) and not (graphic_attr and d.has_attribute(n, graphic_attr))
     and not (link_attr and d.has_attribute(n, link_attr))
 end
 
@@ -218,6 +220,26 @@ local function covers(n, sub)
   if shift ~= 0 then covered = math.max(covered + shift, 0) end
 end
 
+-- Scale markers for Beamer shrunk frames (factor in millionths, applied around the current point).
+local function alloc_whatsit(name) return luatexbase.new_whatsit and luatexbase.new_whatsit(name) or nil end
+local scale_begin_id = alloc_whatsit('relatex.glyph_map.scale_begin')
+local scale_end_id = alloc_whatsit('relatex.glyph_map.scale_end')
+local NUMBER_TYPE = 100
+
+function M.scale_begin(factor)
+  if not scale_begin_id then return end
+  local mark = node.new(WHATSIT, 'user_defined')
+  mark.user_id, mark.type, mark.value = scale_begin_id, NUMBER_TYPE, math.floor(factor * 1000000 + 0.5)
+  node.write(mark)
+end
+
+function M.scale_end()
+  if not scale_end_id then return end
+  local mark = node.new(WHATSIT, 'user_defined')
+  mark.user_id, mark.type, mark.value = scale_end_id, NUMBER_TYPE, 0
+  node.write(mark)
+end
+
 local function whatsit(n, sub, h, v)
   local name = names[sub]
   if name == 'pdf_save' then stack[#stack + 1] = matrix
@@ -231,6 +253,17 @@ local function whatsit(n, sub, h, v)
       -- graphicx applies the matrix around the current point.
       local x, y = h, page_height - v
       matrix = compose(matrix, {a, b, c, e, x - a*x - c*y, y - b*x - e*y})
+      plain = identity() and matrix[5] == 0 and matrix[6] == 0
+    end
+  elseif name == 'user_defined' then
+    local marker = d.getfield(n, 'user_id')
+    if scale_begin_id and marker == scale_begin_id then
+      local f, x, y = (d.getfield(n, 'value') or 0) / 1000000, h, page_height - v
+      stack[#stack + 1] = matrix
+      matrix = compose(matrix, {f, 0, 0, f, x - f*x, y - f*y})
+      plain = identity() and matrix[5] == 0 and matrix[6] == 0
+    elseif scale_end_id and marker == scale_end_id then
+      matrix = table.remove(stack) or {1, 0, 0, 1, 0, 0}
       plain = identity() and matrix[5] == 0 and matrix[6] == 0
     end
   end
@@ -296,7 +329,78 @@ end
 local last_em = 0
 local MIN_SPACE_EM = 0.1
 
-local function walk_list(list, h, v, unknown, box)
+-- The painted extent of one copy of an hlist leader, from the copy's left edge and baseline (y down
+-- the page): left, top, right, bottom, and its text. TeX paints repeated box leaders without shipping
+-- their glyphs, and a box leader's own dimensions may not cover them: amsmath's arrow shaft is a
+-- smashed box (\smash, height and depth 0) whose negative kerns reach the minus past its edges
+-- (\rightarrowfill@). So the glyphs, kerns and rules inside it are measured as the walk below
+local RUNNING_DIMEN = -1073741824
+local function rule_dim(value, fallback)
+  return value == RUNNING_DIMEN and fallback or value
+end
+
+-- measures them.
+local function leader_extent(leader)
+  local left, top, right, bottom, text, formula = nil, nil, nil, nil, {}, 0
+  local function note(x0, y0, x1, y1)
+    left = math.min(left or x0, x0); right = math.max(right or x1, x1)
+    top = math.min(top or y0, y0); bottom = math.max(bottom or y1, y1)
+  end
+  local measure_hlist, measure_vlist
+  function measure_hlist(list, h, v, box)
+    for n, id in d.traverse(list) do
+      if id == GLYPH then
+        local width, height, depth = d.getwidth(n), d.getheight(n), d.getdepth(n)
+        note(h, v - height, h + width, v + depth)
+        text[#text + 1] = glyphs.character(d.tonode(n)) or ''
+        formula = math.max(formula, formula_attr and d.has_attribute(n, formula_attr) or 0)
+        h = h + expanded(n, width)
+      elseif id == HLIST then
+        measure_hlist(d.getlist(n), h, v + d.getshift(n), n)
+        h = h + d.getwidth(n)
+      elseif id == VLIST then
+        measure_vlist(n, h, v + d.getshift(n) - d.getheight(n))
+        h = h + d.getwidth(n)
+      elseif id == GLUE then h = h + d.effective_glue(n, box)
+      elseif id == KERN then h = h + expanded(n, d.getkern(n))
+      elseif id == MARGIN_KERN then h = h + d.getwidth(n)
+      elseif id == RULE then
+        local width = rule_dim(d.getwidth(n), d.getwidth(box))
+        local height = rule_dim(d.getheight(n), d.getheight(box))
+        local depth = rule_dim(d.getdepth(n), d.getdepth(box))
+        if width > 0 and height + depth > 0 then note(h, v - height, h + width, v + depth) end
+        h = h + width
+      elseif id == MATH then h = h + (d.getkern(n) or 0)
+      elseif id == DISC then h = measure_hlist(d.getfield(n, 'replace'), h, v, box)
+      end
+    end
+    return h
+  end
+  function measure_vlist(box, h, top_v)
+    local v = top_v
+    for n, id in d.traverse(d.getlist(box)) do
+      if id == HLIST or id == VLIST then
+        v = v + d.getheight(n)
+        if id == HLIST then measure_hlist(d.getlist(n), h + d.getshift(n), v, n)
+        else measure_vlist(n, h + d.getshift(n), v - d.getheight(n)) end
+        v = v + d.getdepth(n)
+      elseif id == GLUE then v = v + d.effective_glue(n, box)
+      elseif id == KERN then v = v + d.getkern(n)
+      elseif id == RULE then
+        local width = rule_dim(d.getwidth(n), d.getwidth(box))
+        local height = rule_dim(d.getheight(n), d.getheight(box))
+        local depth = rule_dim(d.getdepth(n), d.getdepth(box))
+        if width > 0 and height + depth > 0 then note(h, v, h + width, v + height + depth) end
+        v = v + height + depth
+      end
+    end
+  end
+  measure_hlist(d.getlist(leader), 0, 0, leader)
+  if not left then return nil end
+  return left, top, right, bottom, table.concat(text), formula
+end
+
+local function walk_list(list, h, v, unknown, box, origin)
   for n, id, sub in d.traverse(list) do
     if id == GLYPH then
       emit(n, h, v, (unknown or covered > 0) and UNKNOWN or 0)
@@ -324,6 +428,24 @@ local function walk_list(list, h, v, unknown, box)
         local shifted = v + d.getshift(leader)
         if d.getid(leader) == HLIST then hlist(leader, h + at, shifted, unknown)
         else vlist(leader, h + at, shifted - d.getheight(leader), unknown) end
+      elseif leader and d.getid(leader) == HLIST then
+        -- A repeated hlist leader paints copies TeX ships no glyphs for. Always record each copy's
+        -- painted box as a leader region so any unowned leader copy (arrow shafts, TOC dots) is
+        -- declared; when the leader carries a formula attribute other than a collapsed arrow shaft
+        -- (\hdotsfor), also emit its glyphs so a document formula owns every printed period.
+        local left, top, right, bottom, text, formula = leader_extent(leader)
+        if left then
+          local baseline, relative = v + d.getshift(leader), h - origin
+          local copies = leaders.positions(d.tonode(n), relative, effective)
+          for _, copy in ipairs(copies) do
+            leader_regions[#leader_regions + 1] = string.format('[%d,%d,%d,%d]',
+              math.floor(origin + copy + left + 0.5), math.floor(baseline + top + 0.5),
+              math.floor(origin + copy + right + 0.5), math.floor(baseline + bottom + 0.5))
+          end
+          if formula > 0 and text ~= '−' and text ~= '=' then
+            for _, copy in ipairs(copies) do hlist(leader, origin + copy, baseline, unknown) end
+          end
+        end
       end
       h = h + effective
     elseif id == KERN then h = h + expanded(n, d.getkern(n))
@@ -340,7 +462,7 @@ local function walk_list(list, h, v, unknown, box)
     elseif id == DISC then
       -- An unbroken discretionary shows its replacement; at a break LuaTeX has already
       -- moved the pre- and post-break material into the lines.
-      h = walk_list(d.getfield(n, 'replace'), h, v, unknown, box)
+      h = walk_list(d.getfield(n, 'replace'), h, v, unknown, box, origin)
     end
   end
   return h
@@ -369,7 +491,7 @@ function hlist(box, h, v, unknown, line_box)
   graphic_box(box, h, v)
   unknown = unknown or literal_box(d.getlist(box))
   local before = #columns.text
-  walk_list(d.getlist(box), h, v, unknown, box)
+  walk_list(d.getlist(box), h, v, unknown, box, h)
   if #columns.text > before then
     -- Glyphs after the last source glue of the box take the box's line, made when the box was
     -- finished, as their after line; glyphs that never saw one before them (the page's first)
@@ -425,17 +547,16 @@ end
 local function ligature_owner(count)
   for index = 1, count do
     if ligature[index] and columns.owner[index] == 0 and columns.formula[index] == 0 then
-      -- Right first (the word continues), then left (it began before a break). Only a glyph of
-      -- the text answers: a neighbouring formula's glyph says nothing about this word.
       local donor
       for other = index + 1, count do
         if columns.flags[other - 1] & BOUNDARY ~= 0 then break end
-        if columns.owner[other] > 0 and columns.formula[other] == 0 then donor = other; break end
+        -- A formula on the way is another reading: never look past it for a text owner.
+        if columns.formula[other] ~= 0 then break elseif columns.owner[other] > 0 then donor = other; break end
       end
       if not donor then
         for other = index - 1, 1, -1 do
           if columns.flags[other] & BOUNDARY ~= 0 then break end
-          if columns.owner[other] > 0 and columns.formula[other] == 0 then donor = other; break end
+          if columns.formula[other] ~= 0 then break elseif columns.owner[other] > 0 then donor = other; break end
         end
       end
       -- A donor is text (formula 0), so the ligature's formula stays 0.
@@ -443,15 +564,23 @@ local function ligature_owner(count)
     end
   end
   -- The other copy: inside \text the ligature is set in a box the formula capture read as its
-  -- unligatured characters, so it kept neither formula nor its neighbours'. It lies between two
-  -- glyphs of one formula in its word: it is that formula's.
+  -- unligatured characters. A \text{fifi} box sets two in a row: cross the run to the formula on
+  -- each side, read from the pass's start so one copy's new formula does not hide the next's.
+  local formula_before = {}
+  for index = 1, count do formula_before[index] = columns.formula[index] end
   for index = 1, count do
-    if ligature[index] and columns.formula[index] == 0 then
-      local left = index > 1 and columns.flags[index - 1] & BOUNDARY == 0 and index - 1 or nil
-      local right = index < count and columns.flags[index] & BOUNDARY == 0 and index + 1 or nil
-      if left and right and columns.formula[left] > 0 and columns.formula[left] == columns.formula[right]
+    if ligature[index] and formula_before[index] == 0 then
+      local function side(step)
+        local other = index + step
+        while other >= 1 and other <= count and columns.flags[step > 0 and other - 1 or other] & BOUNDARY == 0 do
+          if not (ligature[other] and formula_before[other] == 0 and columns.owner[other] == 0) then return other end
+          other = other + step
+        end
+      end
+      local left, right = side(-1), side(1)
+      if left and right and formula_before[left] > 0 and formula_before[left] == formula_before[right]
           and columns.owner[left] == columns.owner[right] then
-        columns.formula[index] = columns.formula[left]
+        columns.formula[index] = formula_before[left]
       end
     end
   end
@@ -502,6 +631,7 @@ local function record()
   parts[#parts + 1] = '"images":[' .. table.concat(images, ',') .. ']'
   parts[#parts + 1] = '"pictures":[' .. table.concat(pictures, ',') .. ']'
   parts[#parts + 1] = '"rasters":[' .. table.concat(rasters, ',') .. ']'
+  parts[#parts + 1] = '"leaders":[' .. table.concat(leader_regions, ',') .. ']'
   if box_attr then parts[#parts + 1] = '"unstamped":' .. unstamped end
   return table.concat(parts, ',')
 end

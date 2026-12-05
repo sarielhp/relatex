@@ -2,7 +2,9 @@ package pdfpaint
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -61,9 +63,11 @@ func captureText(pdf string, mediaGroups bool, figures ...FigureBoxes) (proof Te
 	if err != nil {
 		fail("%v", err)
 	}
-	figureBoxes := readFigureBoxes(pdf)
+	var figureBoxes FigureBoxes
 	if len(figures) > 0 {
 		figureBoxes = figures[0]
+	} else {
+		figureBoxes = readFigureBoxes(pdf)
 	}
 	pages, glyphs, inks, canvas, backdrops := inspectTrace(data, mediaGroups, figureBoxes)
 	if command.FileDigest(pdf) != original || command.FileDigest(tool()) != helper {
@@ -373,8 +377,11 @@ func decodeFigureBoxes(path string) FigureBoxes {
 			Images  [][]float64 `json:"images"`
 			Rasters [][]float64 `json:"rasters"`
 		}
-		if decoder.Decode(&page) != nil {
-			break
+		if err := decoder.Decode(&page); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil
 		}
 		height := page.Height / 65781.76
 		for _, image := range page.Images {
@@ -393,23 +400,36 @@ func decodeFigureBoxes(path string) FigureBoxes {
 // papers4/0958. The text is excluded from the page reading as graphic paint; document text
 // through a translucent or out-of-profile group remains unsupported.
 func unsupportedGroupText(open []*node, figureBoxes FigureBoxes) bool {
-	translucent := false
-	for _, row := range open {
+	var figureIndexes []int
+	computed := false
+	for index, row := range open {
 		if row.Name != "group" {
 			continue
 		}
 		if alphaValue(row.Attrs) < 1 || !mediaProfile(row.Attrs) {
-			translucent = true
 			if !figureTranslucentProfile(row.Attrs) {
+				return true
+			}
+			if !computed {
+				figureIndexes = placedFigureGroupIndexes(open, figureBoxes)
+				computed = true
+			}
+			inside := slices.ContainsFunc(figureIndexes, func(figureIndex int) bool { return figureIndex <= index })
+			if !inside {
 				return true
 			}
 		}
 	}
-	return translucent && !placedFigureRun(open, figureBoxes)
+	return false
 }
 
 // placedFigureRun is PDFTextPaint.placed_figure_run?: a group whose box is a graphic TeX placed.
 func placedFigureRun(open []*node, figureBoxes FigureBoxes) bool {
+	return len(placedFigureGroupIndexes(open, figureBoxes)) > 0
+}
+
+// placedFigureGroupIndexes are the indexes in open of groups whose box is a graphic TeX placed.
+func placedFigureGroupIndexes(open []*node, figureBoxes FigureBoxes) []int {
 	var page map[string]string
 	for _, item := range slices.Backward(open) {
 		if item.Name == "page" {
@@ -418,9 +438,10 @@ func placedFigureRun(open []*node, figureBoxes FigureBoxes) bool {
 		}
 	}
 	if page == nil {
-		return false
+		return nil
 	}
-	for _, row := range open {
+	var indexes []int
+	for index, row := range open {
 		if row.Name != "group" {
 			continue
 		}
@@ -430,11 +451,12 @@ func placedFigureRun(open []*node, figureBoxes FigureBoxes) bool {
 		}
 		for _, placed := range figureBoxes[toInt(page["number"])] {
 			if samePlacedBox(box, placed, page["mediabox"]) {
-				return true
+				indexes = append(indexes, index)
+				break
 			}
 		}
 	}
-	return false
+	return indexes
 }
 
 // samePlacedBox compares a group's trace box with a placed graphic's box (page-bottom coordinates),

@@ -124,8 +124,6 @@ type FlowCandidate struct {
 	Role         string
 	ItemLabel    bool
 	leadingLabel *FlowCandidate // foreign label box opening a paragraph with two labels
-	candidate    string         // the collector's candidate text for the same box, when it read the whole box
-	hasCandidate bool
 	HasSeq       bool
 	BoxEntity    int64
 	HasBox       bool
@@ -619,6 +617,7 @@ type Report struct {
 	Targets             []*Target
 	MathRows            []*MathRow
 	TaggedFormulas      []any
+	MergedTagFormulas   []any
 	Structure           *structure.Result
 	DiscardedReferences []any
 	DiscardedSymbols    []any

@@ -96,6 +96,36 @@ func TestUndeclaredFrontMatterKeepsPageDecorations(t *testing.T) {
 	}
 }
 
+// Role marks that type no title or no author and name nothing unobserved pass an empty reason: the untyped front
+// matter is still declared, with a reason of its own (never an empty "()").
+func TestUntypedFrontMatterWithEmptyReasonIsDeclared(t *testing.T) {
+	document := &paperdoc.Document{Identity: paperdoc.Identity{InputSHA256: "abc"}, Nodes: map[string]*paperdoc.Node{}}
+	collected := diagnostics.New(map[string]any{"codes": map[string]any{"frontmatter.unsupported": map[string]any{"level": "alert"}}}, nil, false)
+	s := &Source{diagnostics: collected}
+	s.untypedFrontmatter(noticeStream(), document, "")
+	entries := collected.Entries()
+	if len(entries) != 1 {
+		t.Fatalf("diagnostics %v, want the untyped front matter's one", entries)
+	}
+	message, _ := entries[0].(map[string]any)["message"].(string)
+	if want := "title, authors and abstract stay untyped body text (the role marks typed no title or no author)"; message != want {
+		t.Errorf("diagnostic message %q, want %q", message, want)
+	}
+	if rows, ok := document.Map()["page_decorations"].([]any); !ok || len(rows) != 1 {
+		t.Errorf("page_decorations %v", document.Map()["page_decorations"])
+	}
+}
+
+// An untyped front matter with no diagnostics collector keeps its decorations and adds no diagnostic (no panic).
+func TestUntypedFrontMatterWithoutDiagnostics(t *testing.T) {
+	document := &paperdoc.Document{Identity: paperdoc.Identity{InputSHA256: "abc"}, Nodes: map[string]*paperdoc.Node{}}
+	s := &Source{}
+	s.untypedFrontmatter(noticeStream(), document, "no role marks")
+	if rows, ok := document.Map()["page_decorations"].([]any); !ok || len(rows) != 1 {
+		t.Errorf("page_decorations %v", document.Map()["page_decorations"])
+	}
+}
+
 func TestBackgroundDecorationsAreKeptAsPageDecorations(t *testing.T) {
 	records := []map[string]any{
 		{"kind": "candidate", "candidate": int64(2), "text": "Notice", "glyphs": int64(6)},

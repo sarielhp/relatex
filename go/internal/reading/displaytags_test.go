@@ -65,3 +65,74 @@ func TestRowLabelKeepsItsFormulaDisplay(t *testing.T) {
 		t.Fatalf("row label targets %v, want d2", got)
 	}
 }
+
+// books/0004 equation:m:k: a \label in a second align* row (no \tag) records the proof
+// counter (39, anchor proof.39, target entity the proof's), formula and row of its own.
+// The enclosing fallback must not send it to the enclosing element's first block (the
+// proof's opening paragraph): it names its row's display, whose row prints no tag.
+func TestStarredRowLabelWithoutTagNamesItsDisplay(t *testing.T) {
+	emptyRow := `<math display="block"><mtable class="align"><mtr><mtd intent=":equation-label"><mtext> </mtext></mtd><mtd><mi>x</mi></mtd></mtr></mtable></math>`
+	taggedRow := `<math display="block"><mtable class="align"><mtr><mtd intent=":equation-label"><mtext>(41)</mtext></mtd><mtd><mi>x</mi></mtd></mtr></mtable></math>`
+	evidence := func(mathml string) *Evidence {
+		proof := textBlock("proof", "paragraph", int64(637), "Proof: Observe that")
+		row := func(id string, formula int64, occurrence string) *Block {
+			return &Block{ID: id, Type: "display_math", Entity: int64(638), Pages: []any{int64(1)},
+				Content: []*Span{{Type: "math", Formula: formula, Occurrence: occurrence}}}
+		}
+		e := testEvidence(nil, []*Block{proof, row("d1", int64(3971), "m1"), row("d2", int64(3972), "m2")})
+		e.mathRows = testMathRows(t, []MathRecord{{Formula: int64(3972), MathML: mathml}},
+			[]RetentionOccurrence{{Formula: int64(3972), ID: "m2"}}, nil)
+		return e
+	}
+	label := &LabelRecord{Name: "equation:m:k", Counter: "proof", Number: "39", Anchor: "proof.39",
+		Entity: int64(638), TargetEntity: int64(637), Formula: int64(3972), MathEnvironment: "align*",
+		MathRow: int64(1), Seq: int64(53162)}
+	if got := resolvedBlock(t, evidence(emptyRow), label); got != "d2" {
+		t.Fatalf("starred row label targets %q, want its display d2", got)
+	}
+	// A starred row printing another tag still matches no row.
+	if got := resolvedBlock(t, evidence(taggedRow), label); got != "" {
+		t.Fatalf("label of a row printing (41) targets %q, want no target", got)
+	}
+}
+
+// A label in a starred display without a row of its own still names the enclosing
+// numbered element (its section heading), as before.
+func TestStarredDisplayLabelWithoutRowKeepsEnclosingHeading(t *testing.T) {
+	heading := textBlock("heading", "heading", int64(26), "4.2 Induction step")
+	display := &Block{ID: "display", Type: "display_math", Entity: int64(28), Pages: []any{int64(1)},
+		Content: []*Span{{Type: "math", Formula: int64(9), Occurrence: "m9"}}}
+	e := testEvidence(nil, []*Block{heading, display})
+	e.mathRows = testMathRows(t, nil, nil, nil)
+	label := &LabelRecord{Name: "eq:plain", Counter: "subsection", Number: "4.2",
+		Entity: int64(28), TargetEntity: int64(26), Formula: int64(9), MathEnvironment: "gather*", Seq: int64(12)}
+	if got := resolvedBlock(t, e, label); got != "heading" {
+		t.Fatalf("rowless starred label targets %q, want the enclosing heading", got)
+	}
+}
+
+// A label in an align* row inside a section records the section's counter and number: the
+// heading prints that number, so the label names the heading, not its row's display (whose
+// row prints no tag). The same row printing the number as its tag names its display.
+func TestSectionedStarredRowLabelKeepsHeading(t *testing.T) {
+	emptyRow := `<math display="block"><mtable class="align"><mtr><mtd intent=":equation-label"><mtext> </mtext></mtd><mtd><mi>x</mi></mtd></mtr></mtable></math>`
+	taggedRow := `<math display="block"><mtable class="align"><mtr><mtd intent=":equation-label"><mtext>(4.2)</mtext></mtd><mtd><mi>x</mi></mtd></mtr></mtable></math>`
+	evidence := func(mathml string) *Evidence {
+		heading := textBlock("heading", "heading", int64(26), "4.2 Induction step")
+		display := &Block{ID: "display", Type: "display_math", Entity: int64(28), Pages: []any{int64(1)},
+			Content: []*Span{{Type: "math", Formula: int64(9), Occurrence: "m9"}}}
+		e := testEvidence(nil, []*Block{heading, display})
+		e.mathRows = testMathRows(t, []MathRecord{{Formula: int64(9), MathML: mathml}},
+			[]RetentionOccurrence{{Formula: int64(9), ID: "m9"}}, nil)
+		return e
+	}
+	label := &LabelRecord{Name: "eq:sectioned", Counter: "subsection", Number: "4.2",
+		Entity: int64(28), TargetEntity: int64(26), Formula: int64(9), MathEnvironment: "align*",
+		MathRow: int64(1), Seq: int64(12)}
+	if got := resolvedBlock(t, evidence(emptyRow), label); got != "heading" {
+		t.Fatalf("sectioned starred row label targets %q, want the heading", got)
+	}
+	if got := resolvedBlock(t, evidence(taggedRow), label); got != "display" {
+		t.Fatalf("starred row label printing (4.2) targets %q, want its display", got)
+	}
+}

@@ -187,10 +187,25 @@ func (p *tableProjection) readingBlocks(blocks []*tables.Block) []*Block {
 			p.spanSource[sp] = span
 			content[j] = span
 		}
-		block.Content = content
+		block.Content = separateTables(content)
 		out[i] = block
 	}
 	return out
+}
+
+// separateTables keeps two tables set one beside the other in one block apart: each grid is a
+// block-level structure of its own, and the text of the one must not join the text of the other
+// into a word (books/0004's two algorithm boxes under one \hfill: "end" ends the first, "FastCut"
+// opens the second). A line break between them says what the PDF shows, a boundary.
+func separateTables(content []*Span) []*Span {
+	separated := make([]*Span, 0, len(content)+1)
+	for index, span := range content {
+		if index > 0 && span.Type == "table_grid" && content[index-1].Type == "table_grid" {
+			separated = append(separated, lineBreak())
+		}
+		separated = append(separated, span)
+	}
+	return separated
 }
 
 func (p *tableProjection) adoptOrigins(blocks []*tables.Block, origins map[*tables.Span]*tables.SpanOrigin, out map[*Span]*SpanOrigin) {

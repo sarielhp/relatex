@@ -21,7 +21,7 @@ func (e *Evidence) promoteHeadingCopies() {
 		}
 	}
 	e.owners.Each(func(owner any, flow *FlowCandidate) {
-		if flow.Role == "section" || !shipped[owner] {
+		if flow.Role != "paragraph" || !shipped[owner] {
 			return
 		}
 		text := headingCopyText(flow)
@@ -34,6 +34,7 @@ func (e *Evidence) promoteHeadingCopies() {
 				continue
 			}
 			flow.Role, flow.Entity = "section", title.entity
+			present[title.entity] = true
 			measured = append(measured[:index], measured[index+1:]...)
 			return
 		}

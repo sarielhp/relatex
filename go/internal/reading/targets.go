@@ -21,10 +21,17 @@ func formulaLabel(label *LabelRecord) bool {
 	return truthy(label.Formula) && !label.Enclosing
 }
 
-// enclosingLabel: a label in an unnumbered display (gather*) without a row of its own names,
-// like LaTeX, the enclosing numbered element (its section) when its counter says so.
-func enclosingLabel(label *LabelRecord) *LabelRecord {
+// enclosingLabel: a label in an unnumbered display (gather*) names, like LaTeX, the enclosing
+// numbered element (its section) when its counter says so. A label with a row of its own (an
+// align* row carrying \label but no \tag) does too only when that element prints the label's
+// number (a section heading: "4.2 Induction step" for number 4.2); when it prints none (the
+// nonumberplain proof of books/0004 equation:m:k, counter proof 39), the label names its
+// row's display instead, not the element's opening paragraph.
+func (e *Evidence) enclosingLabel(label *LabelRecord) *LabelRecord {
 	if !truthy(label.Formula) || !strings.HasSuffix(label.MathEnvironment, "*") || label.Counter == "" || label.Counter == "equation" {
+		return nil
+	}
+	if truthy(label.MathRow) && !e.enclosingPrintsNumber(label) {
 		return nil
 	}
 	cp := *label
@@ -101,7 +108,7 @@ func (e *Evidence) resolveLabel(name any, label *LabelRecord) error {
 		}
 		unmatched = !ok
 	}
-	if enclosing := enclosingLabel(label); unmatched && enclosing != nil {
+	if enclosing := e.enclosingLabel(label); unmatched && enclosing != nil {
 		label = enclosing
 		blocks, err = e.targetBlocks(label)
 		if err != nil {
@@ -125,7 +132,7 @@ func (e *Evidence) resolveTarget(label *LabelRecord, block *Block) error {
 		if err != nil {
 			return err
 		}
-		if !ok {
+		if !ok && !e.starredRowWithoutTag(label, block) {
 			e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "unresolved_math_row_target", Label: label.Name})
 			return nil
 		}
@@ -177,7 +184,7 @@ func (e *Evidence) targetBlocks(label *LabelRecord) ([]*Block, error) {
 			return hasSpan(block, func(span *Span) bool { return equalValues(span.Formula, formula) })
 		})), nil
 	}
-	entity := e.floatCaptionEntity(label, e.footnoteEntity(label, label.TargetEntity))
+	entity := e.floatCaptionEntity(label, e.footnoteEntity(label, e.listItemEntity(label, label.TargetEntity)))
 	if !positive(entity) {
 		return e.unownedLabelBlocks(label), nil
 	}
@@ -185,18 +192,25 @@ func (e *Evidence) targetBlocks(label *LabelRecord) ([]*Block, error) {
 	if len(blocks) == 0 {
 		return e.emptyEntityTargetBlocks(label, entity)
 	}
-	if label.Counter != "equation" {
-		if !hasText(blocks) {
-			if boxed := e.boxedCaptionBlocks(label); len(boxed) > 0 {
-				return boxed, nil
-			}
-		}
-		if printed := e.printedFloatBlocks(label, blocks); len(printed) == 1 {
-			return printed, nil
-		}
-		return blocks, nil
+	if label.Counter == "equation" {
+		return e.equationBlocks(label, blocks), nil
 	}
-	return e.equationBlocks(label, blocks), nil
+	if !hasText(blocks) {
+		if boxed := e.boxedCaptionBlocks(label); len(boxed) > 0 {
+			return boxed, nil
+		}
+	}
+	if printed := e.printedFloatBlocks(label, blocks); len(printed) == 1 {
+		return printed, nil
+	}
+	printed, err := e.printedTheoremBlocks(label, blocks)
+	if err != nil {
+		return nil, err
+	}
+	if len(printed) == 1 {
+		return printed, nil
+	}
+	return blocks, nil
 }
 
 func (e *Evidence) emptyEntityTargetBlocks(label *LabelRecord, entity any) ([]*Block, error) {

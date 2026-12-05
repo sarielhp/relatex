@@ -93,6 +93,25 @@ func TestSmallCapsVirtualFontNamesItsScales(t *testing.T) {
 	}
 }
 
+// A single scaled virtual base (newpxmath's zplsym maps ntxsym at 1.053, books/0005 QED box)
+// names its PDF face and scale via virtualBinding, while ResolveSlots still refuses scaled bases.
+func TestSingleScaledVirtualBaseNamesFaceAndScale(t *testing.T) {
+	skipWithoutTeX(t)
+	if New(nil).lookup("zplsym.vf", true) == "" || command.Executable("vftovp") == "" {
+		t.Skip("newpxmath or vftovp is not installed")
+	}
+	dir := t.TempDir()
+	got := New(nil).Resolve("zplsym", dir)
+	scales, _ := got["scales"].([]any)
+	faces, _ := got["postscript_names"].([]any)
+	if got["format"] != "virtual" || len(scales) != 1 || scales[0] != "1.053" || len(faces) != 1 || faces[0] != "txsym" {
+		t.Fatalf("binding %v", got)
+	}
+	if msg := failure(func() { New(nil).ResolveSlots("zplsym", []int64{3}, dir) }); msg != "Unsupported multiple or scaled virtual font bases" {
+		t.Errorf("slot binding: %q", msg)
+	}
+}
+
 // Times slanted roman (ptmro8t) is the roman face under a SlantFont transform in the PDF font
 // map: the binding names the roman PDF face, not nothing.
 func TestSlantedFontMapEntryNamesItsFace(t *testing.T) {
