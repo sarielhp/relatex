@@ -47,3 +47,32 @@ func TestCleverefLinkTextIsTheNumberAfterItsTypeName(t *testing.T) {
 		}
 	}
 }
+
+// TestThinSpaceInReferenceNumberMatchesKernlessLabel: REVTeX subsection counters (V\,C, II\,B) keep
+// U+2009 in text runs while label.printed.text drops kerns ("VC", "IIB"); ordinary ASCII spaces
+// and mismatched letters still fail.
+func TestThinSpaceInReferenceNumberMatchesKernlessLabel(t *testing.T) {
+	for _, tc := range []struct {
+		selector, raw, expected string
+		foldMinus, want         bool
+	}{
+		{`\@firstoffive`, " V\u2009C", "VC", false, true},
+		{`\@firstoffive`, " II\u2009B", "IIB", false, true},
+		{`\@firstoffive`, " V\u2009C’", "VC'", false, true},
+		{`\cref`, "Sec. V\u2009C", "VC", false, true},
+		{`\cref`, "Sec.\u00A0V\u2009C", "VC", false, true},
+		{`\hyperref`, "Theorem\u00A0V\u2009C", "VC", false, true},
+		{`\hyperref`, "Theorem\u20093", "3", false, true},
+		{`\@firstoffive`, " V C", "VC", false, false},
+		{`\@firstoffive`, " V\u2009D", "VC", false, false},
+		{`\@firstoffive`, "2\u2009–5", "2", false, false},
+		{`\@firstoffive`, "A\u2009−1", "A-1", true, true},
+		{`\@firstoffive`, "A\u2009−1", "A-1", false, false},
+	} {
+		printed := normalizePrinted(tc.raw, tc.foldMinus)
+		if got := matchesPrintedUse(tc.selector, tc.raw, printed, tc.expected, tc.foldMinus); got != tc.want {
+			t.Errorf("matchesPrintedUse(%q, %q, %q, foldMinus=%v) = %v, want %v",
+				tc.selector, tc.raw, tc.expected, tc.foldMinus, got, tc.want)
+		}
+	}
+}

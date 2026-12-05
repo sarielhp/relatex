@@ -136,3 +136,40 @@ func TestSectionedStarredRowLabelKeepsHeading(t *testing.T) {
 		t.Fatalf("starred row label printing (4.2) targets %q, want its display", got)
 	}
 }
+
+// A starred-display row label inside a numbered theorem (papers4/1042 Lemma 26) or a starred
+// heading (papers/0060 \section*{S3. ...}) resolves to that enclosing element rather than the
+// untagged display.
+func TestStarredRowLabelInTheoremOrStarredHeadingKeepsEnclosure(t *testing.T) {
+	emptyRow := `<math display="block"><mtable class="gather"><mtr><mtd intent=":equation-label"><mtext></mtext></mtd><mtd><mi>x</mi></mtd></mtr></mtable></math>`
+	lemmaHead := textBlock("lemma", "paragraph", int64(1791), "Lemma 26. Let x be given.")
+	display := &Block{ID: "display", Type: "display_math", Entity: int64(161), Pages: []any{int64(1)},
+		Content: []*Span{{Type: "math", Formula: int64(1596), Occurrence: "m1"}}}
+	e := testEvidence([]map[string]any{
+		{"kind": "context", "entity": int64(160)},
+		{"kind": "context", "entity": int64(161), "parent": int64(160)},
+		{"kind": "context", "entity": int64(1791), "parent": int64(160)},
+		{"kind": "theorem", "type": "context", "source": "amsthm-arguments", "entity": int64(160), "seq": int64(1)},
+	}, []*Block{lemmaHead, display})
+	e.mathRows = testMathRows(t, []MathRecord{{Formula: int64(1596), MathML: emptyRow}},
+		[]RetentionOccurrence{{Formula: int64(1596), ID: "m1"}}, nil)
+	lemmaLabel := &LabelRecord{Name: "eq:nearness1", Counter: "lemma", Number: "26", Anchor: "lemma.26",
+		Entity: int64(161), TargetEntity: int64(160), Formula: int64(1596), MathEnvironment: "gather*",
+		MathRow: int64(1), Seq: int64(10)}
+	if got := resolvedBlock(t, e, lemmaLabel); got != "lemma" {
+		t.Fatalf("lemma gather* label targets %q, want lemma", got)
+	}
+
+	starredHead := textBlock("head", "section", int64(88), "S3. EIF for incremental difference MSE")
+	display2 := &Block{ID: "display2", Type: "display_math", Entity: int64(90), Pages: []any{int64(1)},
+		Content: []*Span{{Type: "math", Formula: int64(1358), Occurrence: "m2"}}}
+	e2 := testEvidence(nil, []*Block{starredHead, display2})
+	e2.mathRows = testMathRows(t, []MathRecord{{Formula: int64(1358), MathML: emptyRow}},
+		[]RetentionOccurrence{{Formula: int64(1358), ID: "m2"}}, nil)
+	headingLabel := &LabelRecord{Name: "inc_loss_main", Counter: "section", Number: "8", Anchor: "section*.15",
+		Entity: int64(90), TargetEntity: int64(88), TreeHeading: int64(88), Formula: int64(1358),
+		MathEnvironment: "gather*", MathRow: int64(1), Seq: int64(20)}
+	if got := resolvedBlock(t, e2, headingLabel); got != "head" {
+		t.Fatalf("starred-heading gather* label targets %q, want head", got)
+	}
+}

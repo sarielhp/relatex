@@ -38,7 +38,7 @@ func CapturePageCount(pdf, output string) map[string]any {
 		fail("PDF helper identity changed")
 	}
 	log := filepath.Join(output, "pdfinfo.log")
-	engine := command.TeXLiveBin("lualatex")
+	engine := command.TeXLiveProgram("lualatex")
 	environment := map[string]string{"PATH": command.ToolPath(engine), "TEXMFVAR": filepath.Join(output, "var"),
 		"TEXMFCACHE": filepath.Join(output, "cache")}
 	wrapped := texsandbox.Current(engine).WrapHelper([]string{helper.path, input}, output, output, environment)

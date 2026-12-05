@@ -21,22 +21,32 @@ func formulaLabel(label *LabelRecord) bool {
 	return truthy(label.Formula) && !label.Enclosing
 }
 
-// enclosingLabel: a label in an unnumbered display (gather*) names, like LaTeX, the enclosing
-// numbered element (its section) when its counter says so. A label with a row of its own (an
-// align* row carrying \label but no \tag) does too only when that element prints the label's
-// number (a section heading: "4.2 Induction step" for number 4.2); when it prints none (the
-// nonumberplain proof of books/0004 equation:m:k, counter proof 39), the label names its
-// row's display instead, not the element's opening paragraph.
-func (e *Evidence) enclosingLabel(label *LabelRecord) *LabelRecord {
+// enclosingLabel: a label in an unnumbered display (gather*, align*) names, like LaTeX, the
+// enclosing element (its section or theorem) when its counter says so. A label with a row of its
+// own is gated in resolveEnclosing via enclosingMatchesStarredRow so an unnumbered proof
+// (books/0004 equation:m:k, counter proof 39) keeps targeting its row's display.
+func enclosingLabel(label *LabelRecord) *LabelRecord {
 	if !truthy(label.Formula) || !strings.HasSuffix(label.MathEnvironment, "*") || label.Counter == "" || label.Counter == "equation" {
-		return nil
-	}
-	if truthy(label.MathRow) && !e.enclosingPrintsNumber(label) {
 		return nil
 	}
 	cp := *label
 	cp.Enclosing = true
 	return &cp
+}
+
+func (e *Evidence) resolveEnclosing(label *LabelRecord) (*LabelRecord, []*Block, error) {
+	enclosing := enclosingLabel(label)
+	if enclosing == nil {
+		return nil, nil, nil
+	}
+	blocks, err := e.targetBlocks(enclosing)
+	if err != nil {
+		return nil, nil, err
+	}
+	if truthy(label.MathRow) && !enclosingMatchesStarredRow(label, blocks) {
+		return nil, nil, nil
+	}
+	return enclosing, blocks, nil
 }
 
 func (e *Evidence) resolveTargets() error {
@@ -108,11 +118,13 @@ func (e *Evidence) resolveLabel(name any, label *LabelRecord) error {
 		}
 		unmatched = !ok
 	}
-	if enclosing := e.enclosingLabel(label); unmatched && enclosing != nil {
-		label = enclosing
-		blocks, err = e.targetBlocks(label)
+	if unmatched {
+		enclosing, enclosingBlocks, err := e.resolveEnclosing(label)
 		if err != nil {
 			return err
+		}
+		if enclosing != nil {
+			label, blocks = enclosing, enclosingBlocks
 		}
 	}
 	if len(blocks) == 0 || (formulaLabel(label) && len(blocks) != 1) {
@@ -471,10 +483,7 @@ func (e *Evidence) resolveReference(targets map[any]*Target, span *Span, inMath 
 		selector = definition.Selector
 	}
 	// A text-mode apostrophe (\tag{D'}) prints as the typographic one, a math prime (\tag{$A'$}) as ′.
-	printed := apostrophes.Replace(stripSpace(fold.SqueezeSpace(span.Text, " ")))
-	if inMath {
-		printed = fold.Minus(printed)
-	}
+	printed := normalizePrinted(span.Text, inMath)
 	var printedNumber *string
 	if target == nil && selector == pageSelector {
 		// subfig's \subref* reads the second field of sub@X: a number, not a page.
@@ -508,7 +517,7 @@ func (e *Evidence) resolveReference(targets map[any]*Target, span *Span, inMath 
 	if !named && target == nil && e.marks[span.Target] {
 		return
 	}
-	if !named && (target == nil || expected == nil || !printedUse(selector, printed, *expected)) {
+	if !named && (target == nil || expected == nil || !matchesPrintedUse(selector, span.Text, printed, *expected, inMath)) {
 		e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "unresolved_reference_use", Reference: span.ID, Target: span.Target})
 		return
 	}
@@ -666,6 +675,30 @@ func hasText(blocks []*Block) bool {
 // or to a label without hyperref's anchor is left to printedUse.
 func linkedHyperrefText(selector string, target *Target, printed string) bool {
 	return target != nil && selector == `\hyperref` && printed != "" && toS(target.Anchor) != ""
+}
+
+// normalizePrinted folds spaces, typographic apostrophes/primes, and (when foldMinus is set) math
+// minus signs into the canonical reference spelling.
+func normalizePrinted(raw string, foldMinus bool) string {
+	text := apostrophes.Replace(stripSpace(fold.SqueezeSpace(raw, " ")))
+	if foldMinus {
+		text = fold.Minus(text)
+	}
+	return text
+}
+
+// matchesPrintedUse: whether a reference span's text uses the expected label number.
+// A TeX thin-space kern (\, in REVTeX subsection numbers such as V\,C or II\,B) is kept as U+2009
+// in text runs while label.printed.text drops kerns ("VC", "IIB"), so also accept a match when U+2009
+// is removed before space folding.
+func matchesPrintedUse(selector, rawText, printed, expected string, foldMinus bool) bool {
+	if printedUse(selector, printed, expected) {
+		return true
+	}
+	if !strings.ContainsRune(rawText, '\u2009') {
+		return false
+	}
+	return printedUse(selector, normalizePrinted(strings.ReplaceAll(rawText, "\u2009", ""), foldMinus), expected)
 }
 
 // printedUse: whether the printed text is the use of the target number. \ref prints the number

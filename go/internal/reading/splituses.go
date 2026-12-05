@@ -1,9 +1,6 @@
 package reading
 
-import (
-	"github.com/sarielhp/relatex/internal/evidence"
-	"github.com/sarielhp/relatex/internal/fold"
-)
+import "github.com/sarielhp/relatex/internal/evidence"
 
 // splitUse is one printed use of a label whose number is partly text and partly math: its
 // reference spans in print order (the block's text pieces and the pieces inside its formulas)
@@ -90,12 +87,13 @@ func (e *Evidence) resolveSplitUse(targets map[any]*Target, use *splitUse) bool 
 	}
 	expected := e.labelPrints(target)
 	definition, _ := e.references.Get(use.pieces[0].Reference)
-	printed := stripSpace(fold.SqueezeSpace(fold.Minus(joinedText(use.pieces)), " "))
+	raw := joinedText(use.pieces)
+	printed := normalizePrinted(raw, true)
 	selector := ""
 	if definition != nil {
 		selector = definition.Selector
 	}
-	if !linkedHyperrefText(selector, target, printed) && (expected == nil || !printedUse(selector, printed, *expected)) {
+	if !linkedHyperrefText(selector, target, printed) && (expected == nil || !matchesPrintedUse(selector, raw, printed, *expected, true)) {
 		return false
 	}
 	for _, piece := range use.pieces {

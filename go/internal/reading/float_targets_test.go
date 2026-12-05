@@ -166,25 +166,34 @@ func TestLongtableLabelInsideItsCaptionNamesTheCaptionRowAfterIt(t *testing.T) {
 }
 
 // A class that records no counter and leaves the enclosing section's anchor on the label
-// (aastex63's \tablecaption before the longtable sets its own anchor) still names the caption
-// row whose anchor prints its own table number (papers2/0372 tab:nightlog).
+// (aastex63's \startlongtable\begin{deluxetable*} before the longtable sets its own anchor)
+// still names the immediately following caption row in the same entity whose anchor prints
+// its own table number (papers2/0372 tab:nightlog).
 func TestLongtableLabelWithoutTableAnchorNamesItsCaptionRow(t *testing.T) {
-	cell := &Span{Type: "text", Text: "Table 4: Journal of observations", HasText: true}
+	cell := &Span{Type: "text", Text: "Table 4. Journal of observations", HasText: true}
 	grid := &Block{ID: "grid", Type: "paragraph", Entity: int64(5), Content: []*Span{cell}}
+	cont := textBlock("cont", "paragraph", int64(5), "Table 4 (continued)")
 	e := testEvidence([]map[string]any{
 		{"kind": "rich_table", "type": "caption", "source": "native-array-cells", "anchor": "table.4",
 			"cell": int64(9), "seq": int64(30)},
-	}, []*Block{grid})
+	}, []*Block{grid, cont})
 	e.origins[cell] = &SpanOrigin{Cell: int64(9), HasCell: true}
-	label := &LabelRecord{Name: "tab:nightlog", Number: "4", Counter: "", Anchor: "appendix.A",
-		Entity: int64(5), TargetEntity: int64(0), Seq: int64(29)}
-	if got := blockIDs(testTargetBlocks(t, e, label)); !slices.Equal(got, []string{"grid"}) {
-		t.Errorf("blocks %v, want the caption row's block", got)
+	for _, anchor := range []string{"appendix.A", "section.2"} {
+		label := &LabelRecord{Name: "tab:nightlog", Number: "4", Counter: "", Anchor: anchor,
+			Entity: int64(5), TargetEntity: int64(0), Seq: int64(29)}
+		if got := blockIDs(e.richCaptionBlocks(label)); !slices.Equal(got, []string{"grid"}) {
+			t.Errorf("%s richCaptionBlocks = %v, want [grid]", anchor, got)
+		}
+		if got := blockIDs(testTargetBlocks(t, e, label)); !slices.Equal(got, []string{"grid"}) {
+			t.Errorf("%s targetBlocks = %v, want [grid]", anchor, got)
+		}
 	}
 }
 
-// Uncounted labels without an anchor (nil/empty) or with non-table anchor prefixes such as
-// "theorem.1" or "section.2" outside any table context must not bind to a rich_table caption.
+// Uncounted labels without an anchor (nil/empty), with non-sectioning/non-table prefixes
+// (theorem.1, figure.1), or with sectioning anchors that belong to headings, match the section's
+// own number, have a positive TargetEntity/Formula, follow rather than precede the caption, sit
+// in another entity, or have an intervening table caption must not bind to a rich_table caption.
 func TestRichCaptionBlocksRejectsNilAnchorAndNonTablePrefixes(t *testing.T) {
 	cell := &Span{Type: "text", Text: "Table 4: Results", HasText: true}
 	emptyAnchorCell := &Span{Type: "text", Text: "Table 1: Unanchored", HasText: true}
@@ -207,16 +216,40 @@ func TestRichCaptionBlocksRejectsNilAnchorAndNonTablePrefixes(t *testing.T) {
 	if got := blockIDs(e.richCaptionBlocks(e.input.Labels[0])); len(got) != 0 {
 		t.Errorf("nil anchor matched %v, want none", got)
 	}
-	for name, anchor := range map[string]string{
-		"empty anchor":   "",
-		"theorem prefix": "theorem.1",
-		"section prefix": "section.2",
-	} {
-		label := &LabelRecord{Name: "lbl:" + name, Number: "4", Counter: "", Anchor: anchor,
-			Entity: int64(5), TargetEntity: int64(0), Seq: int64(29)}
-		if got := blockIDs(e.richCaptionBlocks(label)); len(got) != 0 {
-			t.Errorf("%s matched %v, want none", name, got)
+	cases := []struct {
+		name  string
+		label *LabelRecord
+	}{
+		{"empty anchor", &LabelRecord{Name: "lbl:empty", Number: "4", Anchor: "", Entity: int64(5), TargetEntity: int64(0), Seq: int64(29)}},
+		{"theorem prefix", &LabelRecord{Name: "lbl:thm", Number: "4", Anchor: "theorem.1", Entity: int64(5), TargetEntity: int64(0), Seq: int64(29)}},
+		{"figure prefix", &LabelRecord{Name: "lbl:fig", Number: "4", Anchor: "figure.1", Entity: int64(5), TargetEntity: int64(0), Seq: int64(29)}},
+		{"tree heading", &LabelRecord{Name: "lbl:sec", Number: "4", Anchor: "section.2", Entity: int64(5), TargetEntity: int64(0), Seq: int64(29), HasTreeHeading: true}},
+		{"matching section number", &LabelRecord{Name: "lbl:sec4", Number: "4", Anchor: "section.4", Entity: int64(5), TargetEntity: int64(0), Seq: int64(29)}},
+		{"positive target entity", &LabelRecord{Name: "lbl:owned", Number: "4", Anchor: "section.2", Entity: int64(5), TargetEntity: int64(1), Seq: int64(29)}},
+		{"formula label", &LabelRecord{Name: "lbl:eq", Number: "4", Anchor: "section.2", Entity: int64(5), TargetEntity: int64(0), Formula: int64(1), Seq: int64(29)}},
+		{"preceding caption only", &LabelRecord{Name: "lbl:after", Number: "4", Anchor: "section.2", Entity: int64(5), TargetEntity: int64(0), Seq: int64(35)}},
+		{"different entity", &LabelRecord{Name: "lbl:other", Number: "4", Anchor: "section.2", Entity: int64(99), TargetEntity: int64(0), Seq: int64(29)}},
+	}
+	for _, tc := range cases {
+		if got := blockIDs(e.richCaptionBlocks(tc.label)); len(got) != 0 {
+			t.Errorf("%s matched %v, want none", tc.name, got)
 		}
+	}
+
+	// An intervening table caption in the same entity prevents binding across unrelated tables.
+	otherCell := &Span{Type: "text", Text: "Table 3: Other", HasText: true}
+	otherGrid := &Block{ID: "otherGrid", Type: "paragraph", Entity: int64(5), Content: []*Span{otherCell}}
+	e2 := testEvidence([]map[string]any{
+		{"kind": "rich_table", "type": "caption", "source": "native-array-cells", "anchor": "table.3",
+			"cell": int64(8), "seq": int64(30)},
+		{"kind": "rich_table", "type": "caption", "source": "native-array-cells", "anchor": "table.4",
+			"cell": int64(9), "seq": int64(40)},
+	}, []*Block{otherGrid, grid})
+	e2.origins[otherCell] = &SpanOrigin{Cell: int64(8), HasCell: true}
+	e2.origins[cell] = &SpanOrigin{Cell: int64(9), HasCell: true}
+	label := &LabelRecord{Name: "lbl:skip", Number: "4", Anchor: "section.2", Entity: int64(5), TargetEntity: int64(0), Seq: int64(29)}
+	if got := blockIDs(e2.richCaptionBlocks(label)); len(got) != 0 {
+		t.Errorf("intervening table matched %v, want none", got)
 	}
 }
 

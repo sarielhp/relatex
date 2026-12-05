@@ -168,7 +168,7 @@ func programPaths(program standardProgram) []string {
 }
 
 func kpseFind(name string) string {
-	output, err := exec.Command(command.TeXLiveBin("kpsewhich"), name).Output()
+	output, err := exec.Command(command.TeXLiveProgram("kpsewhich"), name).Output()
 	if err != nil {
 		return ""
 	}

@@ -64,16 +64,89 @@ func Locate(name string) (path, source string) {
 	return "", ""
 }
 
-// configuredTree is the TeX Live tree of the configured lualatex (TREE/bin/PLATFORM/lualatex), or
-// "" when none is configured or it lies outside a bin directory.
+// configuredTree is the TeX Live tree of RELATEX_ENGINE or the configured lualatex
+// (TREE/bin/PLATFORM/lualatex), or "" when none is set or it lies outside a bin directory.
 func configuredTree() string {
-	engine := configuredTools["lualatex"]
+	if engine := os.Getenv("RELATEX_ENGINE"); engine != "" {
+		if resolved := Executable(engine); resolved != "" {
+			if tree := treeOfEngine(resolved); tree != "" {
+				return tree
+			}
+		}
+		return treeOfEngine(engine)
+	}
+	return treeOfEngine(configuredTools["lualatex"])
+}
+
+// treeOfEngine is TREE for TREE/bin/PLATFORM/lualatex (following symlinks such as tlmgr path add),
+// or "" outside a bin directory.
+func treeOfEngine(engine string) string {
 	if engine == "" {
 		return ""
 	}
+	if tree := directEngineTree(engine); tree != "" {
+		return tree
+	}
+	if target, err := filepath.EvalSymlinks(engine); err == nil && target != engine {
+		return directEngineTree(target)
+	}
+	return ""
+}
+
+func directEngineTree(engine string) string {
 	bin := filepath.Dir(filepath.Dir(engine))
 	if !strings.EqualFold(filepath.Base(bin), "bin") {
 		return ""
 	}
 	return filepath.Dir(bin)
+}
+
+func siblingProgram(engine, name string) string {
+	if sibling := Sibling(engine, name); IsExecutable(sibling) {
+		return sibling
+	}
+	if target, err := filepath.EvalSymlinks(engine); err == nil && target != engine {
+		if sibling := Sibling(target, name); IsExecutable(sibling) {
+			return sibling
+		}
+	}
+	return ""
+}
+
+func explicitTeXLiveProgram(name string) string {
+	engine := os.Getenv("RELATEX_ENGINE")
+	if engine == "" {
+		engine = configuredTools["lualatex"]
+	}
+	if engine == "" {
+		return ""
+	}
+	resolved := Executable(engine)
+	if name == "lualatex" {
+		if resolved != "" {
+			return resolved
+		}
+		return engine
+	}
+	if resolved == "" {
+		return ""
+	}
+	return siblingProgram(resolved, name)
+}
+
+// TeXLiveProgram resolves a TeX Live executable (lualatex, kpsewhich, vftovp): explicit engine
+// (RELATEX_ENGINE or configured tools.lualatex) or its sibling (following symlinks), else
+// TeXLiveBin, else PATH.
+func TeXLiveProgram(name string) string {
+	if path := explicitTeXLiveProgram(name); path != "" {
+		return path
+	}
+	bin := TeXLiveBin(name)
+	if IsExecutable(bin) {
+		return bin
+	}
+	if path := Executable(name); path != "" {
+		return path
+	}
+	return bin
 }

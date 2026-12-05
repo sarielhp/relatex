@@ -3,6 +3,7 @@ package typstsource
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
@@ -65,7 +66,7 @@ func derivedCaptionHead(textNode *paperdoc.Node, text string) []int {
 func printedCaptionMatch(text string, start, end int) []int {
 	head := text[start:end]
 	supplementEnd, numberStart := splitPrintedHead(head, start)
-	if numberStart < 0 || supplementEnd == start {
+	if numberStart < 0 || numberStart >= end || supplementEnd == start {
 		return nil
 	}
 	after := end + len(text[end:]) - len(strings.TrimLeft(text[end:], spaces))
@@ -81,7 +82,8 @@ func printedCaptionMatch(text string, start, end int) []int {
 // begins: at the head's last space, or at the first digit of a head set without one ("Fig.1"); -1 for none.
 func splitPrintedHead(head string, start int) (int, int) {
 	if cut := strings.LastIndexFunc(head, unicode.IsSpace); cut >= 0 {
-		return start + len(strings.TrimRightFunc(head[:cut], unicode.IsSpace)), start + cut + 1
+		_, width := utf8.DecodeRuneInString(head[cut:])
+		return start + len(strings.TrimRightFunc(head[:cut], unicode.IsSpace)), start + cut + width
 	}
 	digit := strings.IndexFunc(head, unicode.IsDigit)
 	if digit <= 0 {

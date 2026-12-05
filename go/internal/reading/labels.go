@@ -479,21 +479,27 @@ func (e *Evidence) richCaptionBlocks(label *LabelRecord) []*Block {
 			return row.Anchor != nil && row.Anchor != "" && equalValues(row.Anchor, label.Anchor)
 		})
 	}
-	if caption == nil && label.Counter == "" && e.isTableCaptionLabel(label) {
-		// A class that records no counter leaves the enclosing section's anchor on a caption
-		// label (aastex63's \tablecaption before the longtable records its own anchor): when
-		// positively in a table context or table anchor, the following row whose anchor prints
-		// the label's own table number ("table.4" for Table 4) is its caption.
+	if caption == nil && label.Counter == "" {
 		if number := evidence.LiteralNumber(label.Number); number != nil && *number != "" {
-			caption = e.richCaptionRow(label, true, func(row *RichTableCaptionRecord) bool {
-				return tableAnchorNumber(row.Anchor) == *number
-			})
+			if e.isTableCaptionLabel(label) {
+				// A class that records no counter leaves the enclosing section's anchor on a caption
+				// label: when positively in a table context or table anchor, the following row whose
+				// anchor prints the label's own table number ("table.4" for Table 4) is its caption.
+				caption = e.richCaptionRow(label, true, func(row *RichTableCaptionRecord) bool {
+					return tableAnchorNumber(row.Anchor) == *number
+				})
+			} else if isInheritedSectionAnchor(label, *number) {
+				return e.followingEntityRichCaptionBlocks(label, *number)
+			}
 		}
 	}
 	if caption == nil {
 		return []*Block{}
 	}
-	cell := caption.Cell
+	return e.richCaptionCellBlock(caption.Cell)
+}
+
+func (e *Evidence) richCaptionCellBlock(cell any) []*Block {
 	for _, block := range e.blocks {
 		if hasSpan(block, func(span *Span) bool {
 			origin := e.origins[span]
@@ -660,6 +666,47 @@ func matchesTableEntity(row *DiagnosticRecord, entity any) bool {
 		return false
 	}
 	return equalValues(row.Entity, entity) || (row.HasFloat && equalValues(row.Float, entity))
+}
+
+var sectionAnchorPrefixes = []string{"appendix", "chapter", "part", "section", "subsection", "subsubsection"}
+
+// isInheritedSectionAnchor reports whether an uncounted, unowned label outside math carries
+// an enclosing sectioning anchor whose own number differs from the label's (aastex63's
+// \startlongtable\begin{deluxetable*} writes \label before the longtable sets table.N).
+func isInheritedSectionAnchor(label *LabelRecord, number string) bool {
+	if label.HasTreeHeading || positiveNumber(label.TargetEntity) || truthy(label.Formula) {
+		return false
+	}
+	prefix, suffix, found := strings.Cut(label.Anchor, ".")
+	return found && suffix != "" && suffix != number && slices.Contains(sectionAnchorPrefixes, prefix)
+}
+
+// followingEntityRichCaptionBlocks returns the block of the immediately following rich_table
+// caption in label.Entity when that caption's table anchor prints number.
+func (e *Evidence) followingEntityRichCaptionBlocks(label *LabelRecord, number string) []*Block {
+	if e.input == nil || !positiveNumber(label.Entity) {
+		return []*Block{}
+	}
+	var next *RichTableCaptionRecord
+	var nextBlock *Block
+	for i := range e.input.RichTableCaptions {
+		row := &e.input.RichTableCaptions[i]
+		if row.Source != tablemodel.RichSource || !less(label.Seq, row.Seq) || tableAnchorNumber(row.Anchor) == "" {
+			continue
+		}
+		blocks := e.richCaptionCellBlock(row.Cell)
+		if len(blocks) != 1 || !equalValues(blocks[0].Entity, label.Entity) {
+			continue
+		}
+		if next == nil || less(row.Seq, next.Seq) {
+			next = row
+			nextBlock = blocks[0]
+		}
+	}
+	if next == nil || tableAnchorNumber(next.Anchor) != number {
+		return []*Block{}
+	}
+	return []*Block{nextBlock}
 }
 
 func positiveNumber(value any) bool {

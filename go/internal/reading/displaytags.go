@@ -35,16 +35,20 @@ func (e *Evidence) printingDisplays(displays []*Block, number string) []*Block {
 	return printing
 }
 
-// enclosingPrintsNumber: some block of the label's target entity opens with the label's
-// number, as a section heading opens with its number ("4.2 Induction step"). The
-// nonumberplain proof enclosing books/0004 equation:m:k opens "Proof: ..." with no 39.
-func (e *Evidence) enclosingPrintsNumber(label *LabelRecord) bool {
-	if label.Number == "" {
+// enclosingMatchesStarredRow: whether the enclosing target blocks resolved for a starred-alignment
+// row label accept it: a heading (numbered or starred, papers/0060), or a numbered element opening
+// with the label's number ("4.2 Induction step", "Lemma 26.", papers4/1042). An unnumbered proof
+// (books/0004 equation:m:k, "Proof: ...") returns false so the label keeps targeting its display.
+func enclosingMatchesStarredRow(label *LabelRecord, blocks []*Block) bool {
+	if len(blocks) == 0 {
 		return false
 	}
-	return len(e.blocksWhere(func(block *Block) bool {
-		return equalValues(block.Entity, label.TargetEntity) && printedNumber(leadingText(block), label.Number)
-	})) > 0
+	for _, block := range blocks {
+		if block.Type == "heading" || block.Type == "section" || titleSpans(block) > 0 {
+			return true
+		}
+	}
+	return label.Number != "" && printsNumber(blocks, label.Number)
 }
 
 // starredRowWithoutTag: a label in a starred alignment's own row that prints no tag

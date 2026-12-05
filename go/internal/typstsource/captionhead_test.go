@@ -3,6 +3,7 @@ package typstsource
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
@@ -25,6 +26,10 @@ func TestFloatCaptionHead(t *testing.T) {
 		{"printed is shorter", "Fig. 2", "Fig. 2.Results.", []string{"Fig.", "2", ".", "Results."}},
 		{"no space in the head", "Fig.1", "Fig.1. Results.", []string{"Fig.", "1", ".", "Results."}},
 		{"no space, colon", "Fig.4", "Fig.4: Results", []string{"Fig.", "4", ":", "Results"}},
+		{"thin space in head", "Fig.1", "Fig.\u20091: Results", []string{"Fig.", "1", ":", "Results"}},
+		{"nbsp in head", "Fig.2", "Fig.\u00A02. Results.", []string{"Fig.", "2", ".", "Results."}},
+		{"mixed unicode spaces in head", "Fig.3", "Fig. \u20093: Results", []string{"Fig.", "3", ":", "Results"}},
+		{"trailing space only", "Fig.\u2009", "Fig.\u2009 Results", nil},
 		{"observed empty", "", "Figure 3: Results", nil},
 		{"text opens otherwise", "Figure 4", "Figure 3: Results", []string{"Figure", "3", ":", "Results"}},
 		{"sub-label", "(a)", "(a) Left", nil},
@@ -48,6 +53,11 @@ func TestFloatCaptionHead(t *testing.T) {
 			if match != nil {
 				got = []string{test.text[match[2]:match[3]], test.text[match[4]:match[5]], test.text[match[6]:match[7]],
 					test.text[match[1]:]}
+				for _, part := range got {
+					if !utf8.ValidString(part) {
+						t.Errorf("invalid UTF-8 in caption head part %q", part)
+					}
+				}
 			}
 			if len(got) != len(test.want) || (got != nil && (got[0] != test.want[0] || got[1] != test.want[1] ||
 				got[2] != test.want[2] || got[3] != test.want[3])) {

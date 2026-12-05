@@ -24,6 +24,8 @@ func TestCollapseOpenQuotes(t *testing.T) {
 		{grave("mi", ` mathvariant="monospace"`) + grave("mi", ` mathvariant="monospace"`),
 			grave("mi", ` mathvariant="monospace"`) + grave("mi", ` mathvariant="monospace"`)},
 		{grave("mo", ` accent="true"`), grave("mo", ` accent="true"`)},
+		{grave("mo", ` stretchy="true"`), grave("mo", ` stretchy="true"`)},
+		{`<mover><mi>G</mi>` + grave("mo", "") + `</mover>`, `<mover><mi>G</mi>` + grave("mo", "") + `</mover>`},
 		// A non-adjacent token is its own quote, and a token cut off from its closing tag is none.
 		{grave("mi", "") + `<mi>𝑥</mi>` + grave("mi", ""), `<mi>‘</mi><mi>𝑥</mi><mi>‘</mi>`},
 		{`<mi>a<mi>b</mi>`, `<mi>a<mi>b</mi>`},

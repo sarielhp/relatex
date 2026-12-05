@@ -60,9 +60,9 @@ type Binding struct {
 	found       map[string]string // a path, or "" for a batch miss (Ruby's :unknown)
 }
 
-// New is SourceFontBinding.new(font_sources:), with kpsewhich from the TeX Live tree.
+// New is SourceFontBinding.new(font_sources:), with kpsewhich from the resolved TeX Live program.
 func New(fontSources []map[string]any) *Binding {
-	return NewWith(command.TeXLiveBin("kpsewhich"), fontSources)
+	return NewWith(command.TeXLiveProgram("kpsewhich"), fontSources)
 }
 
 // NewWith is SourceFontBinding.new(kpse, font_sources:).

@@ -19,7 +19,8 @@ type graveToken struct {
 
 // graveTokens returns the backtick token elements of source in order. An opening tag without its
 // exact closing tag, a monospace/verbatim token (TeX disables quote ligatures in typewriter fonts),
-// or an accent operator token (accent="true") is not collapsed.
+// or a math accent operator token (accent="true", stretchy="true", or an <mo> closing </mover>
+// such as \Grave{\Grave{G}} in books/0002) is not collapsed.
 func graveTokens(source string) []graveToken {
 	matches := graveElement.FindAllStringSubmatchIndex(source, -1)
 	tokens := make([]graveToken, 0, len(matches))
@@ -27,14 +28,20 @@ func graveTokens(source string) []graveToken {
 		name := source[match[2]:match[3]]
 		content := match[1] - 1 // the backtick ends the match
 		openTag := source[match[0]:content]
-		if strings.Contains(openTag, `mathvariant="monospace"`) || strings.Contains(openTag, `accent="true"`) {
+		if strings.Contains(openTag, `mathvariant="monospace"`) ||
+			strings.Contains(openTag, `accent="true"`) ||
+			strings.Contains(openTag, `stretchy="true"`) {
 			continue
 		}
 		closing := "</" + name + ">"
 		if !strings.HasPrefix(source[content+1:], closing) {
 			continue
 		}
-		tokens = append(tokens, graveToken{start: match[0], content: content, end: content + 1 + len(closing)})
+		end := content + 1 + len(closing)
+		if name == "mo" && strings.HasPrefix(strings.TrimLeft(source[end:], " \t\n\r"), "</mover>") {
+			continue
+		}
+		tokens = append(tokens, graveToken{start: match[0], content: content, end: end})
 	}
 	return tokens
 }

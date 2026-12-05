@@ -894,7 +894,7 @@ local function has_following_glyph(head, nested)
   return false
 end
 
-local function collect(head, pieces, positions, id, nested, style_font, last_font)
+local function collect(head, pieces, positions, id, nested, style_font, last_font, in_paragraph)
   if nested and not style_font and M.text_styles then
     for n in node.traverse(head) do
       if n.id == glyph then
@@ -934,19 +934,22 @@ local function collect(head, pieces, positions, id, nested, style_font, last_fon
       end
     elseif n.id == glue and n.subtype == 13 and n.width > 0 then
       pieces[#pieces + 1] = ' '
+    -- A forced line break (\newline or \\: glue followed by \penalty -10000) ends the line at
+    -- paragraph level, separating words on either side (papers4/0958, papers4/1001, papers5/1289);
+    -- inside a box (a running-head \hbox, papers4/1090) it breaks no line and prints no gap.
+    elseif n.id == glue and n.next and n.next.id == penalty and n.next.penalty <= -10000 then
+      if in_paragraph and #pieces > 0 and pieces[#pieces] ~= ' ' and has_following_glyph(n.next, nested) then
+        pieces[#pieces + 1] = ' '
+      end
     -- Plain userskip glue at least as wide as the preceding font's narrowest interword space
     -- (\maybe@ic@ re-inserting an interword space before \textsf in a running header:
     -- "OPTIONS FOR THE AMSMATH PACKAGE", books/0001) parts words when another glyph follows.
     elseif n.id == glue and n.subtype == 0 and word_space_userskip(n, last_font)
         and #pieces > 0 and pieces[#pieces] ~= ' '
-        and not (n.next and n.next.id == penalty and n.next.penalty <= -10000)
         and has_following_glyph(n.next, nested) then
       pieces[#pieces + 1] = ' '
-    -- Infinitely stretchable glue (\hfil between a footer's text and its page number) parts words,
-    -- unless it is the \hfil of a \\ line break (\hfil\break): that glue prints nothing, and inside
-    -- a box (a class's running-head \hbox) it breaks no line either (papers4/1090).
-    elseif n.id == glue and n.subtype == 0 and n.stretch_order >= 1 and n.stretch > 0 and #pieces > 0 and pieces[#pieces] ~= ' '
-        and not (n.next and n.next.id == penalty and n.next.penalty <= -10000) then
+    -- Infinitely stretchable glue (\hfil between a footer's text and its page number) parts words.
+    elseif n.id == glue and n.subtype == 0 and n.stretch_order >= 1 and n.stretch > 0 and #pieces > 0 and pieces[#pieces] ~= ' ' then
       pieces[#pieces + 1] = ' '
     elseif n.id == disc then
       mark_discretionary(n.pre, 2)
@@ -956,11 +959,11 @@ local function collect(head, pieces, positions, id, nested, style_font, last_fon
       if second_disc and n.subtype == second_disc then
         mark_discretionary(n.replace, 2)
       else
-        collect(n.replace, pieces, positions, id, nested, style_font, last_font)
+        collect(n.replace, pieces, positions, id, nested, style_font, last_font, in_paragraph)
         literal_hyphen(n)
       end
     elseif nested and (n.id == hlist or n.id == vlist or n.id == node.id('math') or n.id == node.id('mlist')) then
-      collect(n.head, pieces, positions, id, nested, style_font, last_font)
+      collect(n.head, pieces, positions, id, nested, style_font, last_font, false)
     end
   end
 end
@@ -1035,7 +1038,7 @@ local function capture(head, group)
     entity = first_glyph_context(head)
   end
   entity = entity or context_id
-  collect(head, pieces, positions, candidate, decoration and decoration > 0)
+  collect(head, pieces, positions, candidate, decoration and decoration > 0, nil, nil, group == 'paragraph')
   if M.flow then M.flow.capture(head, group, entity, contexts[entity]) end
   if #positions > 0 then
     if contexts[entity] == 'proof' then proof_content[entity] = true end

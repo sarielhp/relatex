@@ -41,7 +41,7 @@ func TestSplitUseOfALiteralNumberInSeveralFaces(t *testing.T) {
 	for _, test := range []struct {
 		pieces []string
 		linked bool
-	}{{[]string{"(", "a", ")"}, true}, {[]string{"(", "b", ")"}, false}} {
+	}{{[]string{"(", "a", ")"}, true}, {[]string{"(", "\u2009a", ")"}, true}, {[]string{"(", "b", ")"}, false}} {
 		references := omap.New[any, *ReferenceRecord]()
 		references.Set(int64(3), &ReferenceRecord{Target: "en", Selector: `\@firstoffive`})
 		spans := []*Span{}
