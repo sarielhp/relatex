@@ -168,7 +168,8 @@ func (p *Paper) richTableCell(placed *tablemodel.Cell, typed *paperdoc.Cell, rec
 	// of a pixel to distribute a spanning cell's own padding.
 	style := "position:relative;isolation:isolate;box-sizing:border-box;border:0;min-width:0;width:0;padding:0;" +
 		"vertical-align:" + vertical + ";text-align:" + horizontal + ";white-space:" + wrapping + ";line-height:normal;"
-	content, fillBox := p.cellContent(typed)
+	tag, scope, named, inlineFormulaNames := p.headerCellInfo(placed, recordCell, typed, layout)
+	content, fillBox := p.richCellContent(typed, inlineFormulaNames)
 	rect := layout.CellRect(placed)
 	available := tableCoordinate(rect.Right) - tableCoordinate(rect.Left) - 2*parseFloat(padding)
 	contentStyle := "width:" + fixed(max(available, 0)) + "px;min-width:0;margin:0 " + padding + "px" + decimalPad(layout, placed) + targetHeight(content)
@@ -181,16 +182,29 @@ func (p *Paper) richTableCell(placed *tablemodel.Cell, typed *paperdoc.Cell, rec
 		record := rule.BrowserRecord()
 		rules.WriteString(richTableRule(record, p.ruleInk(record), rule.AreaFill))
 	}
-	tag, scope, named := "td", "", ""
-	if header := layout.CellScope(placed); header != "" {
-		tag, scope = "th", headerScope(header)+" "
-		if name := p.formulaCellName(recordCell, typed); name != "" {
-			named = formulaNameSpan(name)
-		}
-	}
 	return "<" + tag + " " + p.cellAnchor(placed.ID) + scope + fillBox + "data-rich-cell=\"" + htmlkit.Escape(fetchString(cell, "id")) + "\" rowspan=\"" + toS(fetch(cell, "rowspan")) + "\" " +
 		"colspan=\"" + toS(fetch(cell, "colspan")) + "\" data-cell-meta=\"" + htmlkit.Escape(string(metadata)) + "\" " +
 		"style=\"" + style + "\"><div data-cell-content style=\"" + contentStyle + "\">" + content + "</div>" + rules.String() + named + "</" + tag + ">"
+}
+
+// headerCellInfo resolves the tag, scope, formula-only clipped name, and whether inline math spans
+// inside this cell should carry clipped header names in reading order.
+func (p *Paper) headerCellInfo(placed *tablemodel.Cell, recordCell *tablemodel.Cell, typed *paperdoc.Cell, layout *tablemodel.Layout) (tag, scope, named string, inlineFormulaNames bool) {
+	header := layout.CellScope(placed)
+	if header == "" {
+		return "td", "", "", p.headerFormulaNames
+	}
+	if name := p.formulaCellName(recordCell, typed); name != "" {
+		return "th", headerScope(header) + " ", formulaNameSpan(name), false
+	}
+	return "th", headerScope(header) + " ", "", true
+}
+
+func (p *Paper) richCellContent(cell *paperdoc.Cell, inlineFormulaNames bool) (string, string) {
+	outer := p.headerFormulaNames
+	p.headerFormulaNames = inlineFormulaNames
+	defer func() { p.headerFormulaNames = outer }()
+	return p.cellContent(cell)
 }
 
 // decimalPad is the right padding that sets a decimal-aligned cell's marker on its column's (siunitx S columns).
@@ -220,17 +234,22 @@ func (p *Paper) formulaCellName(modelCell *tablemodel.Cell, cell *paperdoc.Cell)
 	}
 	names := []string{}
 	for _, span := range formulas {
-		mathID := mustString(span.Node, "node")
-		node := p.node(mathID)
-		name := mathexport.AltText(mathexport.ParsePaper(mustString(node.MathML, "mathml")))
-		if name == "" {
-			name = visibleText(p.renderMath(mathID))
-		}
-		if name != "" {
+		if name := p.formulaSpanName(span); name != "" {
 			names = append(names, name)
 		}
 	}
 	return strings.Join(names, " ")
+}
+
+// formulaSpanName returns the accessible text name of a math span: its alttext, else its visible MathML text.
+func (p *Paper) formulaSpanName(span *paperdoc.Span) string {
+	mathID := mustString(span.Node, "node")
+	node := p.node(mathID)
+	name := mathexport.AltText(mathexport.ParsePaper(mustString(node.MathML, "mathml")))
+	if name == "" {
+		name = visibleText(p.renderMath(mathID))
+	}
+	return name
 }
 
 // stackedFormulas are the math spans of spans in order, descending into nested grids' cells; written

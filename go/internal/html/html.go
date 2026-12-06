@@ -127,6 +127,9 @@ type Paper struct {
 	// a display row's occurrence past the first) is written: its formulas carry no ids, so each
 	// anchor is on the page once, at the row's first print.
 	repeatCopy bool
+	// headerFormulaNames is set while a mixed (non-formula-only) table header cell is written so each
+	// unlinked formula carries a clipped text name in reading order for table-header announcements.
+	headerFormulaNames bool
 	// backdrops are the fills the PDF paints behind faint text (contrast.Backdrops, decision 113),
 	// read once.
 	backdrops *contrast.Backdrops

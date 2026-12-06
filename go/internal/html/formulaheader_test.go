@@ -26,6 +26,60 @@ func TestFormulaHeaderCellIsNamed(t *testing.T) {
 	if strings.Count(page, "<th ") != 2 {
 		t.Errorf("th cells = %d, want 2", strings.Count(page, "<th "))
 	}
+	if strings.Count(page, "data-header-name") != 1 {
+		t.Errorf("pure formula header data-header-name count = %d, want 1", strings.Count(page, "data-header-name"))
+	}
+}
+
+// A mixed header cell holding formulas beside text (e.g. "$b_a$ [m/s2]") emits each unlinked
+// formula's clipped name inline inside its math span so Chromium keeps the formula in reading order
+// when computing the <th> accessible name, while data cells and linked formulas stay untouched.
+func TestMixedMathAndTextHeaderCellNamesFormulasInOrder(t *testing.T) {
+	grid := testGrid(2, 2, []any{int64(0)}, nil)
+	for _, value := range fetchList(grid, "cells") {
+		cell := asMap(value)
+		switch {
+		case fetchInt(cell, "row") == 0 && fetchInt(cell, "column") == 0:
+			cell["content"] = []any{
+				map[string]any{"type": "math", "node": "m1"},
+				map[string]any{"type": "text", "text": " [m/s2]"},
+			}
+		case fetchInt(cell, "row") == 0 && fetchInt(cell, "column") == 1:
+			cell["content"] = []any{
+				map[string]any{"type": "text", "text": "See "},
+				map[string]any{"type": "math", "node": "m2", "link_label": "eq:1", "link_target": "sec1"},
+			}
+		case fetchInt(cell, "row") == 1 && fetchInt(cell, "column") == 0:
+			cell["content"] = []any{
+				map[string]any{"type": "math", "node": "m3"},
+				map[string]any{"type": "text", "text": " data"},
+			}
+		}
+	}
+	nodes := map[string]any{
+		"m1": map[string]any{"id": "m1", "type": "math",
+			"mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>b</mi><mi>a</mi></msub></math>`, "children": []any{}},
+		"m2": map[string]any{"id": "m2", "type": "math",
+			"mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>y</mi></math>`, "children": []any{}},
+		"m3": map[string]any{"id": "m3", "type": "math",
+			"mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>z</mi></math>`, "children": []any{}},
+	}
+	page := testPaper(nil, nodes).richTableSpan(testSpan(tableSpan("t", grid)))
+	if strings.Count(page, "data-header-name") != 1 {
+		t.Fatalf("data-header-name count = %d, want 1 (only unlinked math in mixed th); page=%s",
+			strings.Count(page, "data-header-name"), page)
+	}
+	if strings.Contains(page, `</div><span data-header-name`) {
+		t.Errorf("mixed header cell should name formula inline, not after cell content")
+	}
+	nameAt := strings.Index(page, `<span data-header-name`)
+	unitAt := strings.Index(page, ` [m/s2]`)
+	if nameAt < 0 || unitAt < 0 || nameAt >= unitAt {
+		t.Errorf("inline header name should precede trailing unit text (nameAt=%d, unitAt=%d)", nameAt, unitAt)
+	}
+	if !strings.Contains(page, `>b_a</span></span><span data-kind="text"> [m/s2]</span>`) {
+		t.Errorf("expected clipped b_a inside math span before [m/s2]; got %s", page)
+	}
 }
 
 // A header cell of formulas stacked in nested grids (\diagbox{$r$}{$s$}) names them as a formula alone does; text

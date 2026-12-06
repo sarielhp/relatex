@@ -76,6 +76,9 @@ func TestTableInventoryMeasuresFarDownALongPage(t *testing.T) {
 
 func localPageDirectory(t *testing.T) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("starts local Chromium; runs in full gate")
+	}
 	chromium := os.Getenv("RELATEX_CHROMIUM")
 	if chromium == "" {
 		chromium = DefaultBrowser()

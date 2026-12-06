@@ -87,7 +87,25 @@ func (p *Paper) renderSpan(span *paperdoc.Span) string {
 	if span.Extra["math"] == true {
 		html = strings.Replace(html, "data-kind=", "data-math=\"true\" data-kind=", 1)
 	}
-	return p.applySpanStyle(html, span, color, colored, decoration)
+	html = p.applySpanStyle(html, span, color, colored, decoration)
+	return p.inlineHeaderFormulaName(html, span)
+}
+
+// inlineHeaderFormulaName appends a clipped text name inside an unlinked math span of a mixed
+// table header cell so browsers include the formula in the header's accessible name in reading order.
+func (p *Paper) inlineHeaderFormulaName(html string, span *paperdoc.Span) string {
+	if !p.headerFormulaNames || span.Type != "math" || span.Node == nil {
+		return html
+	}
+	if !strings.HasPrefix(html, "<span") || !strings.HasSuffix(html, "</span>") ||
+		strings.Contains(html, "<a ") || strings.Contains(html, `aria-hidden="true"`) {
+		return html
+	}
+	name := p.formulaSpanName(span)
+	if name == "" {
+		return html
+	}
+	return strings.TrimSuffix(html, "</span>") + formulaNameSpan(name) + "</span>"
 }
 
 func (p *Paper) applySpanStyle(html string, span *paperdoc.Span, color string, colored bool, decoration string) string {
