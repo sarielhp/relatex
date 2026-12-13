@@ -47,8 +47,18 @@ func (c *conversion) readPageList() []epub.PageMark {
 	marks := []epub.PageMark{}
 	for _, value := range fetchList(recorded, "pages") {
 		entry := asMap(value)
-		marks = append(marks, epub.PageMark{Page: fetchInt(entry, "page"), Label: fetchString(entry, "label"),
-			Node: fetchString(entry, "node")})
+		mark := epub.PageMark{Page: fetchInt(entry, "page"), Label: fetchString(entry, "label"),
+			Node: fetchString(entry, "node")}
+		// An entry from before the word offset (or with none) carries no text_offset: its
+		// page keeps the block marker.
+		if offset, ok := entry["text_offset"].(int64); ok {
+			mark.TextOffset, mark.Word = offset, fetchString(entry, "word")
+		}
+		// A page beginning at a descendant element (a formula) marks that element instead.
+		if before, ok := entry["before"].(string); ok {
+			mark.Before = before
+		}
+		marks = append(marks, mark)
 	}
 	return marks
 }

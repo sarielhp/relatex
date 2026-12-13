@@ -19200,39 +19200,6 @@
       "source_commit": "c3befb6d1",
       "anchors_from": "support/export.json"
     },
-    "papers6/0874": {
-      "status": "passed",
-      "failed": [
-
-      ],
-      "compile_seconds": 0.02,
-      "seconds": 0.3,
-      "pages": {
-        "latex": 31,
-        "typst": 1
-      },
-      "coverage": 1.0,
-      "labels": [
-        0,
-        0
-      ],
-      "unresolved_references": 0,
-      "numbers": [
-        0,
-        0
-      ],
-      "citations": [
-        0,
-        0
-      ],
-      "counts_differ": [
-
-      ],
-      "bibliography": "none",
-      "run": "20261127T105734-675208-8c18cd",
-      "source_commit": "d9e2998bb",
-      "anchors_from": "support/export.json"
-    },
     "papers6/0885": {
       "status": "passed",
       "failed": [

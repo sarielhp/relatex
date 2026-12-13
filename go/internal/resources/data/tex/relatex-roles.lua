@@ -41,7 +41,8 @@ local tap_boxes = {}
 
 function M.enter(name)
   local tap = taps[name]
-  if not tap then return end
+  if not tap or tap.active then return end
+  tap.active = true
   saved[#saved + 1] = tex.getattribute(attribute) or UNSET
   tap.ran = tap.ran + 1
   tex.setattribute(attribute, tap.index)
@@ -55,7 +56,11 @@ function M.scratch(on)
   if t then t.mark_only(on == 1) end
 end
 
-function M.leave()
+function M.leave(name)
+  if name and taps[name] then
+    if not taps[name].active then return end
+    taps[name].active = false
+  end
   if #saved > 0 then tex.setattribute(attribute, table.remove(saved)) end
   local t = tree()
   if table.remove(tap_boxes) and t then t.close_box('front_matter') end
@@ -122,6 +127,10 @@ local profile            -- the chosen profile: {name, detect, entries, lists, n
 local entry_stack = {}
 local group = 1
 local atletter
+
+-- The chosen profile's entries, for the periphery module relatex-role-paircmd (which sets M.paircmd).
+function M.entries() return profile and profile.entries end
+function M.emit_record(kind, record) if emit then emit(kind, record) end end
 
 local function tex_run(text)
   atletter = atletter or luatexbase.registernumber('catcodetable@atletter')
@@ -204,10 +213,7 @@ end
 -- author 1: the macro is the separator printed between two names (beamer's \beamer@andtitle, which \and is there).
 local function install_entry(entry)
   local macro = entry.macro or entry.call
-  if entry.env then
-    tex_run(string.format('\\AddToHook{env/%s/begin}{\\ltd@role@enter{%d}}\\AddToHook{env/%s/after}{\\ltd@role@leave}',
-      entry.env, entry.index, entry.env))
-  end
+  if entry.env and M.paircmd then M.paircmd.install_entry(entry) end
   if entry.how == 'slot' and entry.macros then
     -- A slot of several value macros (aa's five abstract parts) is read at \maketitle: the author may set them after
     -- \begin{document}.
@@ -304,7 +310,7 @@ function M.profile()
   profile = data and choose(data)
   if not profile then return end
   for index, entry in ipairs(profile.entries) do
-    entry.index, entry.ran, entry.items, entry.spans = index, 0, 0, {}
+    entry.index, entry.ran, entry.items, entry.spans, entry.envcmd = index, 0, 0, {}, false
     entry.case, entry.open = entry_case(entry), stays_open(entry)
     install_entry(entry)
   end
@@ -371,6 +377,7 @@ end
 -- \maketitle ends: nothing a bracket left open marks the body, and a slot the class kept holds its own value again.
 function M.title_end()
   if not profile then return end
+  if taps.abstract and taps.abstract.active then M.leave('abstract') end
   entry_stack = {}
   local t = tree()
   if t then repeat until not t.close_scope('role') end
@@ -379,6 +386,7 @@ function M.title_end()
   tex.setattribute('global', call_attribute, UNSET)
   local restore = {'\\ltd@role@andrestore'}
   for _, entry in ipairs(profile.entries) do
+    entry.envcmd, entry.via_env = false, false
     if entry.slots then
       for _, unwrap in ipairs(entry.wrapped or {}) do restore[#restore + 1] = unwrap end
     elseif entry.how == 'slot' and not entry.undefined and not entry.during then

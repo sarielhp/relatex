@@ -60,35 +60,19 @@ up to date: sums.pdf, sums.synctex.gz
   nothing.
 - It copies `sums.bbl` when there is a bibliography.
 - It reads `TEXINPUTS` as `lualatex` does, so a shared styles directory is found the same way;
-  `--hermetic` builds with the paper's own files only ([details](converting.md#your-tex-search-path-texinputs)).
+  `--hermetic` builds with the paper's own files only ([details](texinputs.md)).
 - `--synctex-native` writes TeX's own file instead, `--no-synctex` none, `--report` prints the JSON
   run report, `--no-publish` skips copying the build products beside the main file.
-- Naming a format (`rlx --html`) runs a full conversion too, into `html/` and the other format entries.
+- Deleting a product or editing a source rebuilds. Exit status 0 when the products were written, even with warnings.
+- Naming a format (`rlx --html`) runs a full conversion too, into `html/` and the other format entries, and still publishes the PDF beside the main file.
+- `relatex` itself writes a SyncTeX file only when asked: `--synctex`, `--synctex-native` or `--no-synctex` ([SyncTeX files](outputs.md#synctex-files)).
 
 ## `relatex synctex`: a PDF another tool built
 
-If your tool builds the PDF (latexmk, a plain `lualatex`), `relatex synctex` gives that PDF the
-word-level file. Start it beside your build, in the background:
-
-```text
-$ relatex synctex . --main sums.tex --for sums.pdf &
-$ lualatex -interaction=nonstopmode -synctex=1 sums.tex      # your build, as usual
-relatex synctex: installed sums.synctex.gz (9s)
-```
-
-It builds only what the SyncTeX needs, waits (`--wait SECONDS`, default 600) until your PDF is
-written, and installs `sums.synctex.gz` only if your PDF is byte for byte the PDF reLaTeX built
-(the trailer `/ID` aside), so the positions are right. The write is atomic: a viewer never
-reads half a file. Otherwise it leaves your file alone and says why on one line.
-
-Both builds must typeset the same: give them the same `SOURCE_DATE_EPOCH` with
-`FORCE_SOURCE_DATE=1`, the same `TZ` and the same `TEXINPUTS`. The bibliography is the `.bbl` beside
-the main file. `--replace-pdf` is for a preview built by another engine: reLaTeX then replaces
-the pair only if the PDF still has the SHA-256 reLaTeX recorded and the sources still match
-what it built. It renames the SyncTeX file first and the PDF second.
-
-Exit status: 0 installed, 2 refused (a source changed or the PDFs differ), 3 no new PDF within `--wait`, 4 superseded
-(`--replace-pdf` only), 1 failed. On Unix it runs at nice 19. On Windows it uses the idle priority class.
+If your tool builds the PDF (latexmk, a plain `lualatex`), run `relatex synctex . --main sums.tex --for sums.pdf &`
+beside your build: it installs `sums.synctex.gz` only when your PDF is byte for byte the PDF reLaTeX built.
+The options, the exit statuses and what to keep equal in both builds are in
+[reLaTeX's SyncTeX with another build tool](synctex-other-build.md).
 
 ## `relatex sync`
 

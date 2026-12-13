@@ -153,9 +153,20 @@ func decodeFontItems(rawItems []any) []FontItem {
 		font := toMap(value)
 		item := FontItem{FontName: reqString(font, "font_name")}
 		item.CSSFamily, _ = font["css_family"].(string)
+		item.Generic, _ = font["generic"].(string)
+		if rawFamilies, ok := font["families"].([]any); ok {
+			item.Families = make([]string, 0, len(rawFamilies))
+			for _, name := range rawFamilies {
+				if text, ok := name.(string); ok {
+					item.Families = append(item.Families, text)
+				}
+			}
+		}
 		if file, linked := font["file"].(map[string]any); linked {
+			source, _ := file["source"].(string)
 			item.File = &LinkedFont{
 				Name:   reqString(file, "name"),
+				Source: source,
 				SHA256: reqString(file, "sha256"),
 			}
 		}

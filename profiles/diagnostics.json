@@ -96,6 +96,10 @@
       "level": "warning",
       "summary": "A file in the source directory has a name that cannot be stored portably in the snapshot (a backslash or control character) and was left out; if TeX reads it, the build fails with TeX's own error."
     },
+    "input.included_pdf_only": {
+      "level": "fatal",
+      "summary": "Not a LaTeX paper: every page is an included PDF (e.g. the whole body is \\includepdf); nothing was typeset from the source, so there is nothing to convert (decision 203). A paper that includes some PDF pages beside its own text is not refused."
+    },
     "input.special_skipped": {
       "level": "warning",
       "summary": "A socket, FIFO or device in the source directory was left out of the snapshot."
@@ -447,6 +451,10 @@
     "link.unsupported": {
       "level": "warning",
       "summary": "A link whose target no reader can follow, or that wraps a graphic or another link, prints as its plain text."
+    },
+    "figure.citation_link_lost": {
+      "level": "warning",
+      "summary": "A citation TeX set inside a picture could not be carried into its drawing's SVG; the citation prints as plain text in the drawing."
     },
     "citation.unlinked_in_math": {
       "level": "alert",

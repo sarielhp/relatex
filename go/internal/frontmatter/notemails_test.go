@@ -294,9 +294,42 @@ func TestNoteAddressText(t *testing.T) {
 		// papers2/0425: the bracket opening the e-mail is no address, nor the label left before it.
 		"Corresponding author(bob1@example.org).":            "",
 		"Institute of Software, Beijing (bob1@example.org).": "Institute of Software, Beijing",
+		// A \thanks sentence that opens "Correspondence to ..." or names the corresponding author in its middle
+		// is typed whole as printed: neither its opening words nor "corresponding author" are a label to strip
+		// (20261210-thanks-correspondence-label).
+		"Correspondence to the first author, who can be reached at the address hu-ming@example.org for all questions.": "Correspondence to the first author, who can be reached at the address",
+		"Please write to the corresponding author of this short note at ann.lee@example.org for all questions.":        "Please write to the corresponding author of this short note at",
 	} {
 		if got := noteAddressText(text); got != want {
 			t.Errorf("%q: %q, want %q", text, got, want)
 		}
+	}
+}
+
+// A contact label is dropped only where the text opens with it as a label: separated by its punctuation, standing
+// alone, or introducing an address with "at" (kept for the caller). Mid-sentence words are never cut, and a note
+// symbol printed before the label stays (papers/0060).
+func TestWithoutLeadingContactLabel(t *testing.T) {
+	for text, want := range map[string]string{
+		"Corresponding author. Division of X, Japan":                                    "Division of X, Japan",
+		"Corresponding author, Department of X":                                         "Department of X",
+		"Corresponding author: ann@x.org":                                               "ann@x.org",
+		"Corresponding author at Department of X":                                       "at Department of X",
+		"Author to whom correspondence should be addressed. Electronic mail: ann@x.org": "Electronic mail: ann@x.org",
+		"*Correspondence address: judy4@x.org":                                          "* judy4@x.org",
+		"Correspondence to the first author, who can be reached":                        "Correspondence to the first author, who can be reached",
+		"Please write to the corresponding author of this short note at":                "Please write to the corresponding author of this short note at",
+		"Department of Correspondence, University of X":                                 "Department of Correspondence, University of X",
+	} {
+		if got := squeeze(withoutLeadingContactLabel(text)); got != want {
+			t.Errorf("%q: %q, want %q", text, got, want)
+		}
+	}
+	// In extractEmails a leading label alone before the addresses leaves only the symbol that labelled the line.
+	if rest, emails := extractEmails("*Correspondence address: judy4@x.org"); rest != "*" || len(emails) != 1 {
+		t.Errorf("extractEmails: %q %q, want \"*\" and the one e-mail", rest, emails)
+	}
+	if rest, _ := extractEmails("Please write to the corresponding author at ann@x.org"); rest != "Please write to the corresponding author at" {
+		t.Errorf("extractEmails mid-sentence: %q", rest)
 	}
 }

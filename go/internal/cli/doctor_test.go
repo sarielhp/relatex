@@ -251,7 +251,7 @@ func TestGuideExplainsUnmeasuredChecksAndPlatformSpecificEPSDoctor(t *testing.T)
 	}{
 		{"accessible-document.md", []string{"For `accessibility.unmeasured`, follow the diagnostic reason", "structural checks may have failed"}},
 		{"doctor.md", []string{"Windows lists `epstopdf` on its own", "On Unix, also check the separate Ghostscript (`gs`) entry"}},
-		{"install.md", []string{"Windows lists `epstopdf` on its own", "On Unix, also check the separate Ghostscript (`gs`) entry"}},
+		{"install-manual.md", []string{"Windows lists `epstopdf` on its own", "On Unix, also check the separate Ghostscript (`gs`) entry"}},
 	} {
 		data, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "guide", guide.file))
 		if err != nil {

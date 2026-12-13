@@ -50,6 +50,23 @@ func TestInlineSVGWritesAttributeValuesAsXMLReadsThem(t *testing.T) {
 	}
 }
 
+// A citation carried in a drawing names the page (its bibliography entry), so inlining the
+// picture must not prefix its href as it prefixes the figure's own ids.
+func TestInlineSVGAHrefNamesThePage(t *testing.T) {
+	svg := strings.Replace(labelledPicture, "<text ", "<a href='#n-bib'><text ", 1)
+	svg = strings.Replace(svg, "</text>", "</text></a>", 1)
+	picture, err := inlineSVG([]byte(svg), "n-1-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(picture.Content, `<a href="#n-bib">`) {
+		t.Errorf("the drawing's link was rewritten:\n%s", picture.Content)
+	}
+	if !strings.Contains(picture.Content, `xlink:href="#n-1-font_1_1"`) {
+		t.Errorf("the figure's own ids lost their prefix:\n%s", picture.Content)
+	}
+}
+
 func TestInlineSVGNeedsTextAndNoForbiddenElement(t *testing.T) {
 	for name, svg := range map[string]string{
 		"no text":        strings.NewReplacer("<text", "<desc", "</text>", "</desc>").Replace(labelledPicture),

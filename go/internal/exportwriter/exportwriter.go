@@ -54,6 +54,9 @@ type Writer struct {
 	// Bibliography is the typst-source writer's bibliography inputs (decision 172); nil writes literal
 	// entries (a bundle read back).
 	Bibliography *typstsource.Bibliography
+	// Accessible is an accessibility conversion (decision 112): its pages, the web page and the EPUB's, open
+	// with the skip link and the status notice; a standard conversion's carry neither (html.RenderAccessible).
+	Accessible bool
 }
 
 func fail(format string, args ...any) { panic(fmt.Errorf(format, args...)) }
@@ -121,7 +124,7 @@ func (w *Writer) render(format, directory string) ojson.Object {
 	document := asMap(w.Part("document"))
 	switch format {
 	case "html":
-		writeText(filepath.Join(directory, "index.html"), epub.MarkWebPages(html.Render(document, w.Root), w.Pages))
+		writeText(filepath.Join(directory, "index.html"), epub.MarkWebPages(html.RenderAccessible(document, w.Root, w.Accessible), w.Pages))
 		html.WriteImageFiles(w.Root, document, directory)
 		check(fontmodel.WriteFiles(document, directory))
 		mathexport.WriteAccentFont(document, directory, w.Root)
@@ -145,7 +148,8 @@ func (w *Writer) render(format, directory string) ojson.Object {
 		}
 		return w.Tagged(directory)
 	case "typst-source":
-		writer, losses := typstsource.WriteWith(document, directory, w.Root, w.Bibliography)
+		layout, _ := w.Part("layout").(map[string]any)
+		writer, losses := typstsource.WriteWithLayout(document, layout, directory, w.Root, w.Bibliography)
 		bibliography, styled := writer["bibliography"]
 		delete(writer, "bibliography")
 		result := ojson.Object{{"status", status(losses)}, {"file", "main.typ"}, {"losses", orderedLosses(losses)},
@@ -269,5 +273,5 @@ func (w *Writer) readingPage(document map[string]any, directory string) string {
 	html.WriteImageFiles(w.Root, document, directory)
 	check(fontmodel.WriteFiles(document, directory))
 	mathexport.WriteAccentFont(document, directory, w.Root)
-	return html.Render(document, w.Root)
+	return html.RenderAccessible(document, w.Root, w.Accessible)
 }

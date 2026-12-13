@@ -129,11 +129,13 @@ type ReadingView struct {
 
 // OwnerFlowItem is one flow item inside an OwnerStreamRecord.
 type OwnerFlowItem struct {
-	Type      string
-	Text      string
-	Symbol    int64
-	HasSymbol bool
-	Tag       bool
+	Type        string
+	Text        string
+	Symbol      int64
+	HasSymbol   bool
+	Tag         bool
+	NoteMark    int64
+	HasNoteMark bool
 }
 
 // OwnerStreamRecord holds the typed stream fields read by glyph owner hints.
@@ -203,11 +205,19 @@ type ChapterPages struct {
 	Headings      []ChapterHeading
 }
 
-// PageEntry records the reading node where one PDF page begins.
+// PageEntry records the reading node where one PDF page begins. TextOffset and Word say where
+// in that node's text the page begins (rune offset and the word there), 0 and "" for a page that
+// begins at the node's start or whose start no glyph alignment proves (pageoffsets.go). Before
+// names a descendant element of the node (a formula) the page begins at instead: its marker
+// stands immediately before that element, while TextOffset and Word still say where the node's
+// own text resumes after it.
 type PageEntry struct {
-	Page  int64
-	Label string
-	Node  string
+	Page       int64
+	Label      string
+	Node       string
+	TextOffset int64
+	Word       string
+	Before     string
 }
 
 // PageList is the typed representation of page-list.json.

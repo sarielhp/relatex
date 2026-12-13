@@ -197,8 +197,8 @@ func (s *Source) assembleDocument(inspect *StreamInspection, tree []printtree.En
 		}
 	}
 	command.Trace("reconcile: fonts")
-	// Pictures drawn by TeX show their labels as text in the document's fonts (decision 137).
-	if err := assets.AddPictureText(s.Root, document.Map(), s.crops, s.diagnostics); err != nil {
+	// Pictures drawn by TeX show their labels as text in the document's fonts (decision 137), and a citation inside one keeps its link in its SVG.
+	if err := assets.AddPictureText(s.Root, document.Map(), s.crops, s.pictures, s.ordinaryPDF(), s.diagnostics); err != nil {
 		return nil, err
 	}
 	command.Trace("reconcile: picture text")

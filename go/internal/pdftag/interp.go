@@ -59,6 +59,7 @@ type item struct {
 	box    bounds    // paints and objects: the device box they paint in (pictures.go)
 	boxed  bool      // box is known
 	clip   bool      // show operators: the text rendering mode adds to the clipping path (Tr 4 to 7)
+	stroke float64   // paints: the line width in device units, as a stroke would paint it
 }
 
 // matrix is a PDF transformation [a b c d e f].
@@ -79,6 +80,7 @@ type graphicsState struct {
 	scale                float64
 	charSpace, wordSpace float64 // Tc and Tw
 	render               int     // the text rendering mode (Tr)
+	lineWidth            float64 // the stroke's line width (w), in user space
 	clip                 bounds  // the clipping paths' device box, when clipped
 	clipped              bool
 }
@@ -104,7 +106,7 @@ type interpreter struct {
 	buffered  int                      // the rendering mode of the text not flushed yet
 	path      bounds                   // the device box of the path being built
 	clipping  bool                     // the path being built is a clip (W, W*)
-	forms     map[formKey]*interpreter // the form XObjects interpreted, by reference, CTM and rendering mode (formGlyphs)
+	forms     map[formKey]*interpreter // the form XObjects interpreted, by reference, CTM, rendering mode and clip (formGlyphs)
 }
 
 // glyphCode is one simple font's code; font "" for none.
@@ -114,7 +116,7 @@ type glyphCode struct {
 }
 
 func newInterpreter(file *pdfFile, resources pdfDict) *interpreter {
-	return &interpreter{file: file, resources: resources, state: graphicsState{ctm: identity, scale: 1},
+	return &interpreter{file: file, resources: resources, state: graphicsState{ctm: identity, scale: 1, lineWidth: 1},
 		codes: map[string]map[int]bool{}, advanced: map[string]map[int]bool{}, path: emptyBounds,
 		forms: map[formKey]*interpreter{}}
 }
@@ -176,6 +178,7 @@ func (in *interpreter) step(entry *item) error {
 	case pathPaints[op.operator]:
 		entry.kind = kindPaint
 		entry.box, entry.boxed = in.endPath()
+		entry.stroke = in.state.lineWidth * math.Sqrt(math.Abs(in.state.ctm[0]*in.state.ctm[3]-in.state.ctm[1]*in.state.ctm[2]))
 	case op.operator == "BT":
 		entry.kind, in.tm, in.tlm, in.tmKnown = kindTextBegin, identity, identity, true
 		in.pending = glyphCode{}
@@ -226,6 +229,12 @@ func (in *interpreter) state1(op operation) error {
 			return err
 		}
 		in.state.ctm = matrix(values).times(in.state.ctm)
+	case "w":
+		values, err := numbers(op, 1)
+		if err != nil {
+			return err
+		}
+		in.state.lineWidth = values[0]
 	case "Tf":
 		values, err := numbers(op, 1)
 		if err != nil || len(op.operands) < 2 {
@@ -411,14 +420,17 @@ func (in *interpreter) xobject(entry *item) error {
 // formKey identifies a form XObject's interpretation: its reference, the CTM and the text
 // rendering mode it is painted with (which decides its trace's paints, paints.go).
 type formKey struct {
-	ref    string
-	ctm    matrix
-	render int
+	ref     string
+	ctm     matrix
+	render  int
+	clip    bounds
+	clipped bool
 }
 
 // formGlyphs interprets a form XObject: the glyphs it paints and their paints.
 func (in *interpreter) formGlyphs(ref string, dict pdfDict) (*interpreter, error) {
-	key := formKey{ref: ref, ctm: in.state.ctm, render: in.state.render}
+	at := in.formCTM(dict)
+	key := formKey{ref: ref, ctm: at, render: in.state.render, clip: in.state.clip, clipped: in.state.clipped}
 	if inner, ok := in.forms[key]; ok {
 		return inner, nil
 	}
@@ -437,12 +449,25 @@ func (in *interpreter) formGlyphs(ref string, dict pdfDict) (*interpreter, error
 	inner := newInterpreter(in.file, resources)
 	inner.depth = in.depth + 1
 	inner.codes, inner.advanced = in.codes, in.advanced
-	inner.state.ctm, inner.state.render, inner.buffered = in.state.ctm, in.state.render, in.state.render
+	inner.state.ctm, inner.state.render, inner.buffered = at, in.state.render, in.state.render
+	inner.state.clip, inner.state.clipped = in.state.clip, in.state.clipped
 	if _, err := inner.run(operations); err != nil {
 		return nil, err
 	}
 	in.forms[key] = inner
 	return inner, nil
+}
+
+func (in *interpreter) formCTM(dict pdfDict) matrix {
+	at := in.state.ctm
+	if form := in.file.array(dict["/Matrix"]); len(form) == 6 {
+		var m matrix
+		for i := range m {
+			m[i] = numberOf(form[i])
+		}
+		at = m.times(at)
+	}
+	return at
 }
 
 // mark follows the marked-content operators, so a tagged page's items know their MCID.

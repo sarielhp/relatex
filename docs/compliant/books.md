@@ -1,10 +1,8 @@
-[Walkthrough](walkthrough.md) · [Overview](README.md) · [Beamer Slides](slides.md) · [Notes & Homeworks](notes-and-homeworks.md) · **Books** · [Reference Manual](../guide/index.md)
+[Walkthrough](walkthrough.md) · [Start](README.md) · [Beamer Slides](slides.md) · [Notes & Homeworks](notes-and-homeworks.md) · **Books** · [Reference Manual](../guide/index.md)
 
 # Quickstart: Multi-Chapter Course Notes & Textbooks
 
-For documents with `\chapter` (`book`, `report`, or `memoir`, e.g. `notes.tex`).
-
-> **Official UIUC guidance:** [Documents Guide](https://digitalaccessibility.illinois.edu/guides/documents) · [CITL Math Accessibility Guide](https://citl.illinois.edu/math-accessibility-guide).
+For documents with `\chapter` (`book`, `report` or `memoir`). Official guidance: [Documents Guide](https://digitalaccessibility.illinois.edu/guides/documents).
 
 ## Run it
 
@@ -14,24 +12,21 @@ From the folder holding `notes.tex`:
 relatex notes.tex --accessible
 ```
 
-`relatex` automatically splits the HTML into a navigable site (`html/index.html`, `front.html`, `chapter-01.html`, `chapter-02.html`, linked index, cross-chapter `\ref`/`\cite` links, plus `notes.epub` and `notes-tagged.pdf`).
+reLaTeX splits the HTML into one linked page per chapter, with a contents page, index and cross-chapter links. File names and checks: [books reference](../guide/books.md).
 
-## Reviewing many figures and tables at scale
+## What to check
 
-For a long book with dozens of open items, generate a visual review page:
+- Open `html/index.html` and follow the links through a chapter or two.
+- Open `html/accessibility.html`. With dozens of open items, build a visual review page:
 
 ```sh
 relatex lint --accessibility . --main notes.tex --review-page review/
 ```
-Open `review/index.html` in your browser to see every open item with surrounding source, its rendered figure, and a PDF page crop.
 
-For figure alt text across many figures, see [Figure alt text](alt-text.md) (or the [Figure descriptions reference](../guide/figure-descriptions.md) for optional vision-model drafting).
+Open `review/index.html` to see each item with its source, rendered figure and PDF page crop. Many figures: [figure alt text](alt-text.md).
 
-## Finish up
+## What to fix
 
-1. Close the open items using [The 4 Author Tasks](author-tasks.md).
-2. Re-run `relatex notes.tex --accessible` (unchanged TeX stages are cached, so rebuilds after editing `relatex/alt.toml` are fast).
-3. Follow [Publishing](publishing.md) and keep the entire `html/` directory together.
+Close the open items with the [four author tasks](scope.md#the-four-things-only-you-can-supply), then convert again (unchanged stages are cached, so reruns are quick).
 
----
-**Back:** [Step-by-Step Walkthrough](walkthrough.md) · **Full technical details:** [Books reference](../guide/books.md) · [EPUB reference](../guide/epub.md)
+**Done when** the report lists no open items; then [publish](publishing.md) and keep the whole `html/` directory together.

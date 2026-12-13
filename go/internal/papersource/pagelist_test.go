@@ -28,7 +28,7 @@ func TestPageListMarksTheBlockEachPageBeginsIn(t *testing.T) {
 		records = append(records, map[string]any{"kind": "page", "type": "number", "page": int64(page + 1), "printed": printed})
 	}
 	source := &Source{pageSets: blockPageSets(readingView), pageLabels: printedLabels(testReadingStream(t, records).PrintedPages())}
-	got := encodePageList(source.PageList(paperdoc.FromMap(document.Map())))
+	got := encodePageList(source.PageList(paperdoc.FromMap(document.Map()), nil))
 	// Page 5 holds no block: its mark goes to the block after it. The float set on page 2 but
 	// read after page 4 does not move page 2 back.
 	want := map[string]any{"schema_version": PageListVersion, "labels": "printed", "pages": []any{
@@ -41,7 +41,7 @@ func TestPageListMarksTheBlockEachPageBeginsIn(t *testing.T) {
 	// Pages after the last block (a page of floats at the end) begin at the end of the text: every
 	// page of the PDF is listed (decision 130).
 	source.pageCountProof = &PageCountProof{Pages: 8, Raw: map[string]any{"pages": int64(8)}}
-	got = encodePageList(source.PageList(paperdoc.FromMap(document.Map())))
+	got = encodePageList(source.PageList(paperdoc.FromMap(document.Map()), nil))
 	pages := got["pages"].([]any)
 	if len(pages) != 8 || !canonjson.Equal(pages[6], map[string]any{"page": int64(7), "label": "7", "node": ""}) ||
 		!canonjson.Equal(pages[5], map[string]any{"page": int64(6), "label": "5", "node": "n-b4"}) {
@@ -51,7 +51,7 @@ func TestPageListMarksTheBlockEachPageBeginsIn(t *testing.T) {
 	// A page recorded twice proves no printed number: the physical ones label the pages.
 	records = append(records, map[string]any{"kind": "page", "type": "number", "page": int64(1), "printed": "x"})
 	source.pageLabels = printedLabels(testReadingStream(t, records).PrintedPages())
-	got = encodePageList(source.PageList(paperdoc.FromMap(document.Map())))
+	got = encodePageList(source.PageList(paperdoc.FromMap(document.Map()), nil))
 	if got["labels"] != "physical" || got["pages"].([]any)[0].(map[string]any)["label"] != "1" {
 		t.Errorf("physical labels %v", got)
 	}

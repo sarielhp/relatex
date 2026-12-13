@@ -328,7 +328,7 @@ func TestCompatibilityTreeHonorsSearchDepth(t *testing.T) {
 	t.Setenv("FIXTURE_SEARCH", dir)
 	identity := func() string { return checkedTree(t, root, doctor, host, SearchScope{Work: work}).Key }
 	before := identity()
-	next := filepath.Join(work, "conversion-20261202-123-def")
+	next := filepath.Join(work, "c-abc123")
 	writeSeedFixture(t, filepath.Join(next, "build.log"), "another build")
 	writeSeedFixture(t, next+".lock", "")
 	if before == "" || identity() != before {

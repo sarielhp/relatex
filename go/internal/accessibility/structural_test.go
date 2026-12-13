@@ -62,7 +62,7 @@ func rowsByCheck(t *testing.T, html string) map[string]map[string]any {
 	if err := os.WriteFile(filepath.Join(directory, "index.html"), []byte(html), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := Structural("../../..", fixtureDocument(), nil, directory)
+	rows, err := Structural("../../..", fixtureDocument(), nil, directory, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +130,29 @@ func TestLandmarkGroupAndVisualRows(t *testing.T) {
 	}
 }
 
+// A standard conversion's page has no skip link and no status notice (decision 196, item 12, amendment of
+// 2026-12-12): its banner is the contents link alone, required only when the page has contents; such a page is
+// no accessibility conversion's page.
+func TestStandardPageBannerIsTheContentsLink(t *testing.T) {
+	linked := `<body><header><p class="page-links"><a href="#contents">Contents</a></p></header><main id="main"></main><nav id="contents"></nav>`
+	if items := bannerItems(linked, false); len(items) != 0 {
+		t.Errorf("standard banner: %v", items)
+	}
+	if items := bannerItems(linked, true); len(items) != 1 || items[0].Missing != "" {
+		t.Errorf("a page without the skip link passed as accessible: %v", items)
+	}
+	if items := bannerItems(`<body><main id="main"></main>`, false); len(items) != 0 {
+		t.Errorf("a page without contents needs no banner: %v", items)
+	}
+	if items := bannerItems(`<body><main id="main"></main><nav id="contents"></nav>`, false); len(items) != 1 {
+		t.Errorf("contents without a banner passed: %v", items)
+	}
+	unlinked := `<body><header><p>N</p></header><main id="main"></main><nav id="contents"></nav>`
+	if items := bannerItems(unlinked, false); len(items) != 1 || items[0].Missing != "contents" {
+		t.Errorf("banner without the contents link: %v", items)
+	}
+}
+
 // A page without a title starts at h2: its first heading is no skip, a later jump is.
 func TestHeadingLevelsStartAnywhere(t *testing.T) {
 	items := headingItems([]byte(`<h2 id="a">A</h2><h3 id="b">B</h3><h2>C</h2><h4 id="d">D</h4>`))
@@ -162,7 +185,7 @@ func TestUndeclaredLanguageIsAGap(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(directory, "index.html"), []byte(`<html lang="en">`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := Structural("../../..", document, nil, directory)
+	rows, err := Structural("../../..", document, nil, directory, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package typstsource
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"regexp"
 	"slices"
@@ -194,7 +195,7 @@ func (s *series) next(printed string) seriesDirective {
 	s.printed = append(s.printed, stripRuby(printed))
 	inner, ok := s.unwrap(printed)
 	var found *mode
-	if ok {
+	if ok && !s.exactTag(printed) {
 		found = s.modeFor(inner)
 	}
 	s.value = s.value.plus(1)
@@ -216,6 +217,31 @@ func (s *series) next(printed string) seriesDirective {
 		s.value = expected
 	}
 	return result
+}
+
+// exactTag: a wrapped series' tag whose whole text no plain pattern produces either
+// ("(P)", "(4NLS)", "(†)"): it is set on its element as recorded, parentheses included,
+// never through the counter pattern (which would print a different letter or number).
+func (s *series) exactTag(printed string) bool {
+	if s.wrap != "(%s)" {
+		return false
+	}
+	inner, ok := s.unwrap(printed)
+	if !ok || len(inner) != 1 {
+		return false
+	}
+	pattern := numberPattern(inner)
+	if !(pattern == "1" || pattern == "A" || pattern == "a") {
+		return false
+	}
+	if s.mode == nil {
+		// No pattern is established yet: a letter tag is exact (it would otherwise
+		// become the series pattern), a number counts on.
+		return pattern != "1"
+	}
+	// A tag continuing the established pattern ("(2)" in a "(1)" series) stays on the
+	// counter; only a different numeral kind is exact.
+	return pattern != string(s.mode.pattern[len(s.mode.pattern)-1])
 }
 
 // numbering is Series#numbering: a pattern string, or a function of the section counter.
@@ -306,6 +332,8 @@ type headingEntry struct {
 	level   int
 	printed *string
 	prefix  string
+	// runin: set in its paragraph's line, no heading element steps the counter.
+	runin bool
 }
 
 // headingDirective is a heading's plan: unnumbered, or a numbering at a segment's start and
@@ -326,6 +354,7 @@ type parsedHeading struct {
 	components []component
 	dot        string
 	prefix     string
+	runin      bool
 }
 
 var trailingDot = regexp.MustCompile(`[.:]\z`)
@@ -351,7 +380,7 @@ func planHeadings(headings []headingEntry) []headingDirective {
 			first := components[0]
 			top = &first
 		}
-		entry := parsedHeading{heading.level, components, trailingDot.FindString(*heading.printed), heading.prefix}
+		entry := parsedHeading{heading.level, components, trailingDot.FindString(*heading.printed), heading.prefix, heading.runin}
 		parsed[index] = &entry
 		entries = append(entries, entry)
 	}
@@ -359,34 +388,138 @@ func planHeadings(headings []headingEntry) []headingDirective {
 	segments := segmentFormats(entries)
 	state := []value{}
 	segment := numeralKind("")
+	// currentKinds: the numeral kinds the current segment's format recorded per level,
+	// set when a segment switches (segmentDirective) and read by startsSegment's
+	// short-form rule; nil until the first switch records them.
+	var currentKinds map[int][]numeralKind
 	result := make([]headingDirective, len(parsed))
 	for index, entry := range parsed {
 		if entry == nil {
 			result[index] = headingDirective{unnumbered: true}
 			continue
 		}
-		directive := headingDirective{}
-		if startsSegment(*entry, segment, topLevel) {
-			if key := entry.components[0].kind; key != segment {
-				segment = key
-				directive.numbering = segments[segment].numbering()
-				directive.segment, directive.hasSegment = string(segment), true
-			}
+		var directive headingDirective
+		directive, segment, currentKinds = segmentDirective(*entry, segment, topLevel, segments, currentKinds)
+		// A level first seen in this segment records its kinds for the short-form rule.
+		if segment != "" {
+			currentKinds = recordLevelKinds(currentKinds, *entry)
 		}
-		state = stepState(state, entry.level)
-		expected := expectedState(state, entry)
-		if !sameValues(expected, state) {
-			update := append(slices.Clone(expected[:len(expected)-1]), expected[len(expected)-1].plus(-1))
-			if expected[len(expected)-1].number != nil && expected[len(expected)-1].number.Sign() == 0 {
-				directive.shifted = expected
-			} else {
-				directive.update = update
-			}
-			state = expected
+		if entry.runin {
+			directive.update, state = entry.runinUpdate(state)
+			result[index] = directive
+			continue
 		}
+		var stepped headingDirective
+		stepped, state = entry.steppedDirective(state)
+		directive.update, directive.shifted = stepped.update, stepped.shifted
 		result[index] = directive
 	}
 	return result
+}
+
+// recordLevelKinds records a level's numeral kinds in the current segment's kind map (the
+// first component only for a short form) unless the level is already recorded there.
+func recordLevelKinds(recorded map[int][]numeralKind, entry parsedHeading) map[int][]numeralKind {
+	if recorded == nil {
+		recorded = map[int][]numeralKind{}
+	}
+	if _, known := recorded[entry.level]; known {
+		return recorded
+	}
+	kinds := make([]numeralKind, len(entry.components))
+	for index, part := range entry.components {
+		kinds[index] = part.kind
+	}
+	recorded[entry.level] = kinds
+	return recorded
+}
+
+// segmentDirective: the numbering a segment-starting heading switches to, and the segment.
+// A short-form heading (its own numeral only) that starts a segment — startsSegment's
+// kind-change rule — switches to a numbering built for its own entry: the segment under
+// its first component's kind already holds this level's old kind (the main matter's
+// subsection), so its numbering would print the old kind again. The new segment is that
+// format with this level's kinds replaced by the entry's, recorded for what follows.
+func segmentDirective(entry parsedHeading, segment numeralKind, topLevel int, segments map[numeralKind]*segmentFormat, recorded map[int][]numeralKind) (headingDirective, numeralKind, map[int][]numeralKind) {
+	directive := headingDirective{}
+	if startsSegment(entry, segment, topLevel, recorded) {
+		key := entry.components[0].kind
+		short := len(entry.components) < entry.level-topLevel+1
+		if key != segment || short {
+			segment = key
+			format := segments[segment]
+			if short {
+				format = format.withLevel(entry)
+				segments[segment] = format
+			}
+			directive.numbering = format.numbering()
+			directive.segment, directive.hasSegment = string(segment), true
+			recorded = format.levels
+		}
+	}
+	return directive, segment, recorded
+}
+
+// levelsOrNil is the format's recorded kinds, nil for a segment not yet seen (the first
+// pass of segmentFormats, where no recorded kinds exist to leave).
+func (f *segmentFormat) levelsOrNil() map[int][]numeralKind {
+	if f == nil {
+		return nil
+	}
+	return f.levels
+}
+
+// withLevel is the format with one level's shown kinds replaced by the entry's: the
+// short-form segment switch above, where the recorded format under this first
+// component's kind still holds the old level's kinds.
+func (f *segmentFormat) withLevel(entry parsedHeading) *segmentFormat {
+	kinds := make([]numeralKind, len(entry.components))
+	for index, part := range entry.components {
+		kinds[index] = part.kind
+	}
+	levels := make(map[int][]numeralKind, len(f.levels)+1)
+	maps.Copy(levels, f.levels)
+	levels[entry.level] = kinds
+	order := slices.Clone(f.order)
+	if _, known := f.levels[entry.level]; !known {
+		order = append(order, entry.level)
+	}
+	prefixes := make(map[int]string, len(f.prefixes)+1)
+	maps.Copy(prefixes, f.prefixes)
+	if _, known := prefixes[entry.level]; !known {
+		prefixes[entry.level] = entry.prefix
+	}
+	return &segmentFormat{levels: levels, order: order, dot: f.dot, prefixes: prefixes}
+}
+
+// runinUpdate: no heading element steps the counter for a run-in heading
+// (papers5/1213, papers2/0476): set it to the printed number itself, ahead of
+// the title's line; the new counter state is that number.
+func (entry *parsedHeading) runinUpdate(state []value) ([]value, []value) {
+	expected := expectedState(state, entry)
+	if sameValues(expected, state) {
+		return nil, expected
+	}
+	return expected, expected
+}
+
+// steppedDirective: an element heading steps the counter, then an update puts
+// it right where the printed number differs from the count (or carries a
+// shifted number ending in 0, which no counter holds).
+func (entry *parsedHeading) steppedDirective(state []value) (headingDirective, []value) {
+	directive := headingDirective{}
+	state = stepState(state, entry.level)
+	expected := expectedState(state, entry)
+	if !sameValues(expected, state) {
+		update := append(slices.Clone(expected[:len(expected)-1]), expected[len(expected)-1].plus(-1))
+		if expected[len(expected)-1].number != nil && expected[len(expected)-1].number.Sign() == 0 {
+			directive.shifted = expected
+		} else {
+			directive.update = update
+		}
+		state = expected
+	}
+	return directive, state
 }
 
 // shallowest is the top level of the numbered headings: 1, or 2 where the class sets its sections
@@ -402,14 +535,24 @@ func shallowest(entries []parsedHeading) int {
 }
 
 // startsSegment: a heading may start a segment (the main matter, an appendix in letters): a
-// top-level one, the first, or one deeper that prints its whole chain (counting from the top
-// level) in another kind. A book's appendix chapter set as a paragraph ("Appendix A") above an
-// unnumbered title leaves its sections (A.1) to start the segment.
-func startsSegment(entry parsedHeading, segment numeralKind, topLevel int) bool {
+// top-level one, the first, one deeper that prints its whole chain (counting from the top
+// level) in another kind, or one whose own numeral kind leaves the kind its level recorded
+// in the current segment (recorded, nil in the first pass's opening). The last is an
+// appendix whose top heading is unnumbered ("Appendix D:" set without its letter,
+// papers4/1126): its subsections print "1.", "2." where the main matter's lettered ones
+// printed "A.", "B.", and their subsubsections "a.", "b." — short forms the whole-chain
+// rule cannot see, so without it the segment never switches and Typst prints the main
+// matter's kinds. A book's appendix chapter set as a paragraph ("Appendix A") above an
+// unnumbered title leaves its sections (A.1) to start the segment (the whole-chain rule).
+func startsSegment(entry parsedHeading, segment numeralKind, topLevel int, recorded map[int][]numeralKind) bool {
 	if entry.level == topLevel || segment == "" {
 		return true
 	}
-	return len(entry.components) == entry.level-topLevel+1 && entry.components[0].kind != segment
+	if len(entry.components) == entry.level-topLevel+1 && entry.components[0].kind != segment {
+		return true
+	}
+	kinds, known := recorded[entry.level]
+	return known && len(kinds) == len(entry.components) && kinds[len(kinds)-1] != entry.components[len(entry.components)-1].kind
 }
 
 // stepState: Typst steps a level: deeper levels go, missing ones are 0, this one counts up.
@@ -433,7 +576,18 @@ func expectedState(state []value, entry *parsedHeading) []value {
 	if len(shown) >= entry.level {
 		return shown[len(shown)-entry.level:]
 	}
-	return append(slices.Clone(state[:entry.level-len(shown)]), shown...)
+	// A heading deeper than any before it (a level-4 run-in under a section the counter
+	// has only reached level 2 of, papers4/0877): the missing ancestors are 0, as
+	// stepState pads them; slicing the short state itself panics.
+	head := make([]value, 0, entry.level-len(shown))
+	for index := 0; index < entry.level-len(shown); index++ {
+		if index < len(state) {
+			head = append(head, state[index])
+		} else {
+			head = append(head, intValue(0))
+		}
+	}
+	return append(head, shown...)
 }
 
 func sameValues(left, right []value) bool {
@@ -481,7 +635,7 @@ func segmentFormats(entries []parsedHeading) map[numeralKind]*segmentFormat {
 	topLevel := shallowest(entries)
 	segment := numeralKind("")
 	for _, entry := range entries {
-		if startsSegment(entry, segment, topLevel) {
+		if startsSegment(entry, segment, topLevel, formats[segment].levelsOrNil()) {
 			segment = entry.components[0].kind
 		}
 		format, ok := formats[segment]

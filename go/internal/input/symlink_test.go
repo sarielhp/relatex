@@ -179,3 +179,76 @@ func TestBackslashNameIsSkipped(t *testing.T) {
 	})
 	onlySkip(t, archive, `ignoring the wor\ETC.`, "input.name_skipped")
 }
+
+// Exclusions named through a symlinked parent directory still match entries under the real input root.
+func TestExclusionsThroughSymlinkedParentAreExcluded(t *testing.T) {
+	root := t.TempDir()
+	realParent := filepath.Join(root, "real", "book")
+	source := filepath.Join(realParent, "ch")
+	stage := filepath.Join(root, "stage")
+	for _, dir := range []string{filepath.Join(source, "html"), stage} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		filepath.Join(source, "main.tex"):         "\\documentclass{article}\n\\begin{document}x\\end{document}\n",
+		filepath.Join(source, "html", "idx.html"): "<html/>\n",
+		filepath.Join(source, "main.epub"):        "zip\n",
+		filepath.Join(source, "main-tagged.pdf"):  "pdf\n",
+	}
+	for path, text := range files {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkedParent := filepath.Join(root, "book")
+	if err := os.Symlink(realParent, linkedParent); err != nil {
+		t.Fatal(err)
+	}
+	linkedSourceDir := filepath.Join(linkedParent, "ch")
+	exclusions := []string{
+		filepath.Join(linkedSourceDir, "html"),
+		filepath.Join(linkedSourceDir, "main.epub"),
+		filepath.Join(linkedSourceDir, "main-tagged.pdf"),
+		filepath.Join(linkedSourceDir, "missing", "future.txt"),
+	}
+	archive := Capture(source, stage, "main.tex", exclusions, Companions)
+	got := paths(archive)
+	if !got["main.tex"] || got["html/idx.html"] || got["main.epub"] || got["main-tagged.pdf"] {
+		t.Fatalf("captured paths = %v, want only main.tex", got)
+	}
+}
+
+// Excluding a symlinked leaf inside the source omits the symlink itself without excluding its target.
+func TestExcludedSymlinkLeafKeepsItsTarget(t *testing.T) {
+	root := t.TempDir()
+	realParent := filepath.Join(root, "real", "book")
+	source := filepath.Join(realParent, "ch")
+	stage := filepath.Join(root, "stage")
+	for _, dir := range []string{filepath.Join(source, "figs"), stage} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, text := range map[string]string{
+		filepath.Join(source, "main.tex"):      "\\documentclass{article}\n\\begin{document}x\\end{document}\n",
+		filepath.Join(source, "figs", "a.pdf"): "pdf\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("figs", filepath.Join(source, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	linkedParent := filepath.Join(root, "book")
+	if err := os.Symlink(realParent, linkedParent); err != nil {
+		t.Fatal(err)
+	}
+	archive := Capture(source, stage, "main.tex", []string{filepath.Join(linkedParent, "ch", "alias")}, Companions)
+	got := paths(archive)
+	if !got["main.tex"] || !got["figs/a.pdf"] || got["alias/a.pdf"] {
+		t.Fatalf("captured paths = %v, want main.tex and figs/a.pdf only", got)
+	}
+}

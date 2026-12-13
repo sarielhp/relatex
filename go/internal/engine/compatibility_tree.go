@@ -279,9 +279,9 @@ func (inv *treeInventory) record(path string, depth inventoryDepth) bool {
 	return inv.directory(path, depth)
 }
 
-// command.MakeTemp names conversion attempts with the date, PID and a base-36
-// nonce. Each attempt has a sibling lock in the same work directory.
-var attemptName = regexp.MustCompile(`^conversion-[0-9]{8}-[0-9]+-[0-9a-z]+$`)
+// command.MakeShortTemp names conversion attempts c-<6 base-36 chars> (legacy: conversion-YYYYMMDD-PID-nonce).
+// Each attempt has a sibling lock in the same work directory.
+var attemptName = regexp.MustCompile(`^(?:c-[0-9a-z]{6}|conversion-[0-9]{8}-[0-9]+-[0-9a-z]+)$`)
 
 func attemptEntry(work string, entry os.DirEntry) bool {
 	name, lock := strings.CutSuffix(entry.Name(), ".lock")

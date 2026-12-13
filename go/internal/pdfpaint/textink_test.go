@@ -118,6 +118,51 @@ func TestTranslucentTextInAFigureGroupIsFigurePaint(t *testing.T) {
 	inspectTrace([]byte(strings.Replace(string(fillTrace(`colorspace="DeviceGray" color="0"`)), "</group>", text+"</group>", 1)), false)
 }
 
+// papers6/1467: PGF opacity paints TikZ node text through a bare ExtGState (alpha on the run
+// itself, no transparency group open). Such a run is that figure's paint only when every glyph
+// it paints lies in a placed figure box; outside a box, with no box, mixed, glyphless or in an
+// unsupported ink it stays refused, and the same run opaque is document ink as before. Without
+// this admission the product's own capture degrades (text.paint_unverified), the page loses
+// its text paint CSS, and the browser paints link text in the link colour.
+func TestTranslucentPGFTextInAPlacedFigureBoxIsThatFiguresPaint(t *testing.T) {
+	boxes := FigureBoxes{1: {{90, 412, 280, 612}}}
+	run := `<fill_text colorspace="DeviceRGB" color="1 0 0" alpha=".75" transform="1 0 0 -1 0 792">` +
+		`<span trm="1 0 0 1"><g unicode="B" x="100" y="500"/><g unicode="C" x="110" y="500"/></span></fill_text>`
+	trace := func(body string) []byte {
+		return []byte(`<document><page number="1" mediabox="0 0 612 792">` +
+			`<fill_text colorspace="DeviceGray" color="0"><span trm="1 0 0 1"><g unicode="A"/></span></fill_text>` + body + `</page></document>`)
+	}
+	if pages, glyphs, inks, _, _ := inspectTrace(trace(run), false, boxes); pages != 1 || glyphs != 3 || len(inks) != 0 {
+		t.Errorf("pages %d glyphs %d inks %v, want the run counted with no ink", pages, glyphs, inks)
+	}
+	if _, glyphs, inks, _, _ := inspectTrace(trace(strings.Replace(run, `alpha=".75"`, `alpha="1"`, 1)), false, boxes); glyphs != 3 || len(inks) != 1 || inks[0] != "#ff0000" {
+		t.Errorf("glyphs %d inks %v, want the opaque run as document ink", glyphs, inks)
+	}
+	refusals := []struct {
+		name  string
+		trace []byte
+		boxes FigureBoxes
+	}{
+		{"outside the box", trace(strings.Replace(run, `x="100"`, `x="10"`, 1)), boxes},
+		{"one glyph outside", trace(strings.Replace(run, `x="110"`, `x="400"`, 1)), boxes},
+		{"no figure evidence", trace(run), nil},
+		{"empty figure boxes", trace(run), FigureBoxes{}},
+		{"a box the glyphs miss", trace(run), FigureBoxes{1: {{200, 412, 280, 612}}}},
+		{"glyphless", trace(strings.Replace(run, `<g unicode="B" x="100" y="500"/><g unicode="C" x="110" y="500"/>`, ``, 1)), boxes},
+		{"unsupported ink", trace(strings.Replace(run, `DeviceRGB" color="1 0 0"`, `Separation(DeviceCMYK,Pantone)" color="1"`, 1)), boxes},
+	}
+	for _, refusal := range refusals {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s was accepted", refusal.name)
+				}
+			}()
+			inspectTrace(refusal.trace, false, refusal.boxes)
+		}()
+	}
+}
+
 func coloredDocument(color string, inks any) map[string]any {
 	proof := map[string]any{"status": "native_text_paint_verified", "pages": int64(1), "glyphs": int64(1), "color": paintmodel.Color,
 		"pdf_sha256": sha64("a"), "helper_sha256": sha64("b"), "trace_sha256": sha64("c")}

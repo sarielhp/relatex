@@ -139,7 +139,7 @@ func (r *jsonReader) linkedChain(ids []any, words []map[string]any, positions ma
 			return chain, false
 		}
 	}
-	return chain, len(chain) >= 2
+	return chain, len(chain) >= 2 && len(chain) <= maxFragments
 }
 
 func (r *jsonReader) matchesGroup(group map[string]any, chain []map[string]any, origins any, invalid string) bool {

@@ -1,0 +1,1512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>relatex Guided Workspace</title>
+<style>
+:root{
+  --bg:#f7f9fc; --fg:#141a20; --muted:#485562; --card:#ffffff; --card-2:#eef2f7;
+  --border:#c2cdda; --accent:#0b5cad; --accent-2:#084b8f; --accent-fg:#ffffff;
+  --ok:#0c6b34; --ok-bg:#e3f5ea; --warn:#7a4300; --warn-bg:#fdf0d8; --bad:#961616; --bad-bg:#fbe5e5;
+  --focus:#a85a00; --code-bg:#e8eef5; --shadow:0 1px 2px rgba(15,23,42,.08),0 6px 18px rgba(15,23,42,.06);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0e1116; --fg:#e9eef4; --muted:#aab6c4; --card:#161b22; --card-2:#1d242d;
+    --border:#394554; --accent:#82b9ff; --accent-2:#5a9df0; --accent-fg:#06121f;
+    --ok:#7ee2a6; --ok-bg:#10301f; --warn:#ffc46b; --warn-bg:#33260c; --bad:#ff9a9a; --bad-bg:#3a1414;
+    --focus:#ffd166; --code-bg:#0a0e13; --shadow:0 1px 2px rgba(0,0,0,.5),0 4px 14px rgba(0,0,0,.4);
+  }
+}
+*{ box-sizing:border-box; }
+html{ color-scheme:light dark; }
+body{
+  margin:0; padding-bottom:4rem; background:var(--bg); color:var(--fg); line-height:1.5;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+}
+body.console-open{ padding-bottom:15rem; }
+h1,h2,h3,h4{ line-height:1.25; }
+a{ color:var(--accent); }
+code,pre{ font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+:focus-visible{ outline:3px solid var(--focus); outline-offset:2px; }
+.visually-hidden{ position:absolute!important; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+.skip-link{ position:absolute; left:-9999px; top:0; z-index:300; background:var(--accent); color:var(--accent-fg); padding:.6rem 1rem; border-radius:0 0 .5rem 0; font-weight:700; }
+.skip-link:focus{ left:0; }
+
+.button{
+  display:inline-flex; align-items:center; gap:.35rem; font:inherit; font-weight:600;
+  padding:.5rem .85rem; border-radius:.5rem; border:1px solid var(--border);
+  background:var(--card); color:var(--fg); cursor:pointer; text-decoration:none;
+}
+.button:hover{ border-color:var(--accent); }
+.button.primary{ background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
+.button.primary:hover{ background:var(--accent-2); }
+.button.secondary{ background:var(--card-2); }
+.button.danger{ border-color:var(--bad); color:var(--bad); }
+.button.danger:hover{ background:var(--bad-bg); }
+.button.small{ padding:.35rem .65rem; font-size:.85rem; }
+button[disabled], input[disabled], select[disabled], textarea[disabled],
+.button.is-disabled, a.is-disabled{
+  opacity:.42; filter:grayscale(1); cursor:not-allowed;
+}
+a.is-disabled{ pointer-events:none; }
+
+.badge{ display:inline-block; padding:.1rem .5rem; border-radius:999px; font-size:.74rem; font-weight:700; border:1px solid var(--border); white-space:nowrap; }
+.badge-ok{ background:var(--ok-bg); color:var(--ok); border-color:var(--ok); }
+.badge-idle{ background:var(--card-2); color:var(--muted); border-color:var(--border); }
+.badge-review{ background:var(--warn-bg); color:var(--warn); border-color:var(--warn); }
+.badge-action{ background:var(--bad-bg); color:var(--bad); border-color:var(--bad); }
+
+.topbar{
+  display:flex; flex-wrap:wrap; gap:.65rem 1.25rem; align-items:center; justify-content:space-between;
+  padding:.65rem 1.1rem; background:var(--card); border-bottom:1px solid var(--border); box-shadow:var(--shadow);
+}
+.brand{ display:flex; flex-wrap:wrap; align-items:center; gap:.45rem .75rem; min-width:0; }
+.app-title{ font-weight:800; font-size:1.15rem; letter-spacing:.02em; }
+#paper-name{ max-width:38ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.top-actions,.stepnav{ display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; }
+
+.busy-banner{
+  position:sticky; top:0; z-index:90; display:flex; flex-wrap:wrap; gap:.55rem .9rem; align-items:center;
+  padding:.55rem 1.1rem; background:var(--warn-bg); color:var(--warn); border-bottom:1px solid var(--warn);
+}
+.busy-banner[hidden]{ display:none; }
+.busy-banner code{ background:rgba(0,0,0,.08); padding:.1rem .4rem; border-radius:.3rem; word-break:break-all; }
+.spinner{ width:1rem; height:1rem; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .8s linear infinite; }
+@keyframes spin{ to{ transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce){ .spinner{ animation:none; border-right-color:currentColor; opacity:.6; } }
+
+.workspace{ display:grid; grid-template-columns:280px minmax(0,1fr); gap:1rem; padding:1rem; align-items:start; }
+@media (max-width:840px){ .workspace{ grid-template-columns:1fr; } }
+.sidebar{
+  background:var(--card); border:1px solid var(--border); border-radius:.75rem;
+  padding:.75rem; box-shadow:var(--shadow); position:sticky; top:.75rem;
+}
+@media (max-width:840px){ .sidebar{ position:static; } }
+.recommend{
+  display:flex; flex-direction:column; gap:.25rem; margin-bottom:.8rem; padding:.6rem .7rem;
+  border-radius:.6rem; background:var(--accent); color:var(--accent-fg);
+}
+.recommend .label{ font-size:.68rem; text-transform:uppercase; letter-spacing:.08em; font-weight:700; opacity:.9; }
+.recommend button{
+  font:inherit; font-weight:700; text-align:left; padding:0; border:0; background:transparent;
+  color:inherit; text-decoration:underline; cursor:pointer;
+}
+.recommend .reason{ font-size:.78rem; opacity:.92; }
+.sidebar details{ border-top:1px solid var(--border); }
+.sidebar details:first-of-type{ border-top:0; }
+.sidebar summary{ cursor:pointer; padding:.55rem .35rem; font-weight:700; font-size:.9rem; border-radius:.4rem; }
+.sidebar summary:hover{ background:var(--card-2); }
+.tree-item{
+  display:block; width:100%; text-align:left; font:inherit; font-size:.88rem;
+  padding:.42rem .6rem .42rem 1.15rem; margin:.1rem 0; background:transparent;
+  border:0; border-left:3px solid transparent; border-radius:.35rem; color:var(--fg); cursor:pointer;
+}
+.tree-item:hover{ background:var(--card-2); }
+.tree-item[aria-current="page"]{ background:var(--code-bg); border-left-color:var(--accent); color:var(--accent); font-weight:700; }
+
+.detail-pane{
+  min-width:0; background:var(--card); border:1px solid var(--border); border-radius:.75rem;
+  padding:1rem 1.15rem 1.2rem; box-shadow:var(--shadow);
+}
+.detail-pane:focus{ outline:none; }
+.view-head{ display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .7rem; margin-bottom:.3rem; }
+.view-head h2{ margin:0; font-size:1.25rem; }
+.view-head .guide-link{ margin-left:auto; font-weight:600; }
+.view p{ margin:.45rem 0; }
+.view h3{ font-size:1rem; margin:1.1rem 0 .35rem; }
+.cmd-label{ font-size:.7rem; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); font-weight:700; margin:.9rem 0 .2rem; }
+.script-box{
+  background:var(--code-bg); border:1px solid var(--border); border-radius:.5rem;
+  padding:.55rem .7rem; overflow-x:auto; margin:.25rem 0 .85rem;
+}
+.script-box code{ font-size:.88rem; }
+.actions{ display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.6rem 0; }
+.muted{ color:var(--muted); }
+.small{ font-size:.82rem; }
+.status-line{ margin:.5rem 0; color:var(--muted); font-size:.85rem; }
+
+.filters{ display:flex; flex-wrap:wrap; gap:.35rem; margin:.7rem 0 .5rem; }
+.filter{
+  font:inherit; font-size:.85rem; padding:.32rem .8rem; border-radius:999px;
+  border:1px solid var(--border); background:var(--card); color:var(--fg); cursor:pointer;
+}
+.filter.active{ background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
+.figure-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:.9rem; margin-top:.6rem; }
+.figure-card{
+  display:flex; flex-direction:column; gap:.45rem; padding:.75rem;
+  background:var(--card-2); border:1px solid var(--border); border-radius:.6rem;
+}
+.figure-head{ display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; justify-content:space-between; }
+.figure-head h4{ margin:0; font-size:.92rem; word-break:break-word; }
+.prov{ font-size:.66rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); border:1px solid var(--border); border-radius:999px; padding:.03rem .4rem; }
+.ai-info{ margin:.65rem 0; padding:.65rem .85rem; background:var(--card-2); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:.5rem; font-size:.86rem; display:flex; flex-direction:column; gap:.25rem; }
+.ai-info-head{ font-weight:700; color:var(--fg); }
+.ai-info-meta{ color:var(--muted); word-break:break-word; }
+.figure-meta{ font-size:.76rem; color:var(--muted); margin:0; }
+.figure-long{ font-size:.8rem; color:var(--muted); margin:0; padding:.4rem .5rem; background:var(--card); border:1px solid var(--border); border-radius:.35rem; }
+.figure-image{
+  display:flex; align-items:center; justify-content:center; min-height:110px; overflow:hidden;
+  background:var(--bg); border:1px solid var(--border); border-radius:.4rem;
+}
+.figure-image img{ max-width:100%; max-height:190px; height:auto; display:block; }
+.figure-image.placeholder{ color:var(--muted); font-size:.82rem; }
+.caption{ margin:0; font-size:.84rem; }
+.alt-label{ display:flex; flex-direction:column; gap:.25rem; font-size:.8rem; font-weight:700; color:var(--muted); }
+textarea.alt-input{
+  width:100%; font:inherit; font-size:.84rem; padding:.4rem; border-radius:.4rem;
+  border:1px solid var(--border); background:var(--bg); color:var(--fg); resize:vertical;
+}
+.figure-actions{ display:flex; flex-wrap:wrap; gap:.4rem; }
+.alt-command{ font-size:.74rem; color:var(--muted); word-break:break-all; }
+.empty-note{ margin-top:.7rem; color:var(--muted); font-size:.88rem; }
+
+.convert-form{ display:flex; flex-direction:column; gap:.9rem; max-width:760px; }
+fieldset{ border:1px solid var(--border); border-radius:.6rem; padding:.7rem .9rem; margin:0; }
+legend{ font-weight:700; padding:0 .35rem; }
+.check-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(135px,1fr)); gap:.35rem .9rem; }
+.check{ display:inline-flex; align-items:center; gap:.4rem; font-size:.88rem; }
+.check input{ width:1.05rem; height:1.05rem; }
+.convert-row{ display:flex; flex-wrap:wrap; gap:.9rem; }
+.field{ display:flex; flex-direction:column; gap:.3rem; font-weight:600; font-size:.85rem; }
+select,input[type="text"]{
+  font:inherit; padding:.42rem .55rem; border-radius:.4rem;
+  border:1px solid var(--border); background:var(--bg); color:var(--fg);
+}
+.config-text{
+  width:100%; min-height:16rem; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:.84rem; padding:.6rem; border-radius:.5rem; border:1px solid var(--border);
+  background:var(--bg); color:var(--fg); resize:vertical;
+}
+.deliverables{ display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:.8rem; margin:.7rem 0; }
+.deliverable{ display:flex; flex-direction:column; gap:.35rem; padding:.8rem; border:1px solid var(--border); border-radius:.6rem; background:var(--card-2); }
+.deliverable .note{ font-size:.78rem; color:var(--muted); }
+dl.meta{ display:grid; grid-template-columns:max-content 1fr; gap:.3rem .9rem; margin:.6rem 0; }
+dl.meta dt{ font-weight:700; color:var(--muted); font-size:.85rem; }
+dl.meta dd{ margin:0; word-break:break-all; font-size:.85rem; }
+table{ width:100%; border-collapse:collapse; margin:.5rem 0 1rem; }
+th,td{ text-align:left; padding:.45rem .55rem; border-bottom:1px solid var(--border); vertical-align:top; }
+th{ font-size:.74rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+td code{ background:var(--code-bg); padding:.05rem .3rem; border-radius:.3rem; display:inline-block; }
+
+.console-panel{
+  position:fixed; left:0; right:0; bottom:0; z-index:100; background:var(--card);
+  border-top:2px solid var(--border); box-shadow:0 -4px 18px rgba(0,0,0,.15);
+}
+.console-bar{ display:flex; flex-wrap:wrap; gap:.45rem .9rem; align-items:center; padding:.42rem 1rem; }
+.console-status{ display:flex; align-items:center; gap:.4rem; font-weight:700; font-size:.85rem; }
+.dot{ width:.65rem; height:.65rem; border-radius:50%; background:var(--muted); display:inline-block; }
+.dot-running{ background:var(--warn); }
+.dot-ok{ background:var(--ok); }
+.dot-failed{ background:var(--bad); }
+.console-command{
+  background:var(--code-bg); padding:.12rem .45rem; border-radius:.3rem; font-size:.8rem;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:44vw;
+}
+.console-exit{ font-size:.8rem; color:var(--muted); }
+.console-actions{ display:flex; flex-wrap:wrap; gap:.35rem; margin-left:auto; }
+#console-output{
+  margin:0; padding:.6rem 1rem; max-height:10.5rem; overflow:auto;
+  background:var(--code-bg); border-top:1px solid var(--border);
+  font-size:.8rem; white-space:pre-wrap;
+}
+#console-output[hidden]{ display:none; }
+@media (max-width:600px){ .console-command{ max-width:60vw; } }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="app-title">relatex</span>
+    <strong id="paper-name">No paper selected</strong>
+    <span id="badge-build" class="badge badge-idle">Build: not run</span>
+    <span id="badge-figures" class="badge badge-idle">Figures: 0/0</span>
+    <span id="badge-cert" class="badge badge-idle">Cert: pending</span>
+  </div>
+  <nav class="stepnav" aria-label="Step navigation">
+    <button id="prev-btn" class="button small" type="button" disabled>&#8592; <span id="prev-label">Previous</span></button>
+    <button id="next-btn" class="button small" type="button"><span id="next-label">Next</span> &#8594;</button>
+  </nav>
+  <div class="top-actions">
+    <a class="button small" href="/guide">Guide</a>
+    <button id="refresh-btn" class="button small" type="button">Refresh</button>
+    <button id="quit-btn" class="button small danger" type="button">Quit</button>
+  </div>
+</header>
+
+<div id="busy-banner" class="busy-banner" role="status" aria-live="polite" hidden>
+  <span class="spinner" aria-hidden="true"></span>
+  <span>Running:</span>
+  <code id="busy-command">$ relatex</code>
+  <button id="busy-cancel" class="button small danger" type="button">Cancel Command</button>
+</div>
+
+<div class="workspace">
+  <nav class="sidebar" aria-label="relatex navigation">
+    <div class="recommend">
+      <span class="label">Recommended next</span>
+      <button id="recommended-btn" type="button" data-view="step-1">Go to step 1</button>
+      <span id="recommended-reason" class="reason"></span>
+    </div>
+
+    <details>
+      <summary>Accessibility Workflow</summary>
+      <button class="tree-item" type="button" data-view="step-1">1. Build Outputs (Fast)</button>
+      <button class="tree-item" type="button" data-view="step-2">2. Source Lint</button>
+      <button class="tree-item" type="button" data-view="step-3">3. Figure Alt Text</button>
+      <button class="tree-item" type="button" data-view="step-4">4. Final Certification</button>
+      <button class="tree-item" type="button" data-view="step-5">5. Inspect Deliverables</button>
+    </details>
+
+    <details>
+      <summary>Convert &amp; Export</summary>
+      <button class="tree-item" type="button" data-view="convert">Custom Conversion</button>
+    </details>
+
+    <details>
+      <summary>Configuration</summary>
+      <button class="tree-item" type="button" data-view="config-effective">Effective Config</button>
+      <button class="tree-item" type="button" data-view="config-project">Paper Config (relatex/config.jsonc)</button>
+      <button class="tree-item" type="button" data-view="config-global">Global Config (~/.config/relatex/config.jsonc)</button>
+    </details>
+
+    <details>
+      <summary>Diagnostics &amp; Tools</summary>
+      <button class="tree-item" type="button" data-view="tool-doctor">System Doctor</button>
+      <button class="tree-item" type="button" data-view="tool-doctor-paper">Paper Doctor</button>
+      <button class="tree-item" type="button" data-view="tool-capabilities">Capabilities</button>
+      <button class="tree-item" type="button" data-view="tool-inspect">Inspect Paper</button>
+      <button class="tree-item" type="button" data-view="tool-bib">Clean Bibliography</button>
+    </details>
+
+    <details>
+      <summary>Documentation</summary>
+      <button class="tree-item" type="button" data-view="guide-overview">Workflow Guide &amp; CLI Reference</button>
+    </details>
+  </nav>
+
+  <main id="main" class="detail-pane" tabindex="-1">
+    <section class="view" id="view-step-1" role="region" aria-labelledby="h-step-1" hidden>
+      <div class="view-head">
+        <h2 id="h-step-1">1. Build Outputs (Fast)</h2>
+        <span id="status-step-1" class="badge badge-idle">Not built</span>
+        <a class="guide-link" href="/guide#build-fast">Why? Read guide</a>
+      </div>
+      <p>Builds HTML with MathML, an EPUB 3 package and PDF/UA-2 output from this paper. The fast path skips the slow Chromium accessibility check, so use it while iterating and run Final Certification before delivery.</p>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-step-1">$ relatex build --fast [paper]</code></pre>
+      <div class="actions">
+        <button class="button primary" type="button" data-action="build_fast">Run Fast Build</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-step-2" role="region" aria-labelledby="h-step-2" hidden>
+      <div class="view-head">
+        <h2 id="h-step-2">2. Source Lint</h2>
+        <span class="badge badge-idle">On demand</span>
+        <a class="guide-link" href="/guide#source-lint">Why? Read guide</a>
+      </div>
+      <p>Checks source-level accessibility patterns before any output is produced: document language, table headers, descriptive link text and missing figure alt text.</p>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-step-2">$ relatex lint [paper]</code></pre>
+      <div class="actions">
+        <button class="button primary" type="button" data-action="lint">Run Source Lint</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-step-3" role="region" aria-labelledby="h-step-3" hidden>
+      <div class="view-head">
+        <h2 id="h-step-3">3. Figure Alt Text</h2>
+        <span id="status-step-3" class="badge badge-idle">No figures</span>
+        <a class="guide-link" href="/guide#figure-alt">Why? Read guide</a>
+      </div>
+      <p>Drafts alt text for figures that lack it, then lets you edit and accept each description while tracking provenance, missing entries and review state.</p>
+      <div id="describer-info" class="ai-info" aria-live="polite"></div>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-step-3-draft">$ relatex alt draft [paper]</code></pre>
+      <div class="actions">
+        <label class="check"><input id="alt-allow-upload" type="checkbox"> Allow upload of figure images when drafting</label>
+        <button class="button primary" type="button" data-action="alt_draft">Draft Missing Alt Text</button>
+        <button class="button secondary" type="button" data-action="alt_redraft">Redraft All Drafts</button>
+        <button class="button primary js-accept-all" type="button" data-action="alt_accept_all">Accept Descriptions</button>
+      </div>
+      <p class="cmd-label">Redraft existing model drafts (never overwrites author or accepted entries)</p>
+      <pre class="script-box"><code id="cmd-step-3-redraft">$ relatex alt draft [paper] --redraft</code></pre>
+      <p class="cmd-label">Accept every drafted description</p>
+      <pre class="script-box"><code id="cmd-step-3-accept">$ relatex alt accept --all [paper]</code></pre>
+      <p id="figure-count" class="status-line">No figures loaded.</p>
+      <div class="filters" role="group" aria-label="Figure filters">
+        <button class="filter active" type="button" data-filter="all" aria-pressed="true">All</button>
+        <button class="filter" type="button" data-filter="missing" aria-pressed="false">Missing</button>
+        <button class="filter" type="button" data-filter="review" aria-pressed="false">Needs Review</button>
+        <button class="filter" type="button" data-filter="described" aria-pressed="false">Described</button>
+      </div>
+      <div id="figure-grid" class="figure-grid"></div>
+      <p id="figure-empty" class="empty-note" hidden>No figures match this filter.</p>
+      <div id="figure-review-footer" class="actions" style="margin-top:1rem" hidden>
+        <button class="button primary js-accept-all" type="button" data-action="alt_accept_all">Accept Descriptions</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-step-4" role="region" aria-labelledby="h-step-4" hidden>
+      <div class="view-head">
+        <h2 id="h-step-4">4. Final Certification</h2>
+        <span id="status-step-4" class="badge badge-idle">Cert: pending</span>
+        <a class="guide-link" href="/guide#certify">Why? Read guide</a>
+      </div>
+      <p>Runs Chromium with axe-core in light and dark themes, plus veraPDF, to make conformance claims for the accessibility report and the PDF/UA output.</p>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-step-4">$ relatex certify [paper]</code></pre>
+      <div class="actions">
+        <button class="button primary" type="button" data-action="certify">Run Final Certification</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-step-5" role="region" aria-labelledby="h-step-5" hidden>
+      <div class="view-head">
+        <h2 id="h-step-5">5. Inspect Deliverables</h2>
+        <span id="status-step-5" class="badge badge-idle">Nothing built yet</span>
+        <a class="guide-link" href="/guide#deliverables">Why? Read guide</a>
+      </div>
+      <p>Open the generated accessibility report and HTML preview, or read the guide before delivering the package.</p>
+      <div class="deliverables">
+        <div class="deliverable">
+          <a id="link-accessibility" class="button" data-href="/preview/accessibility.html" href="/preview/accessibility.html" target="_blank" rel="noopener">Accessibility Report</a>
+          <span class="note">Chromium and axe-core results in light and dark themes.</span>
+        </div>
+        <div class="deliverable">
+          <a id="link-index" class="button" data-href="/preview/index.html" href="/preview/index.html" target="_blank" rel="noopener">HTML Preview</a>
+          <span class="note">The converted page with MathML and figures.</span>
+        </div>
+        <div class="deliverable">
+          <a class="button" href="/guide">Open Guide</a>
+          <span class="note">Full workflow and CLI reference.</span>
+        </div>
+      </div>
+      <h3>Output locations</h3>
+      <dl class="meta">
+        <dt>Output</dt><dd id="deliverable-output">Not reported</dd>
+        <dt>Product</dt><dd id="deliverable-product">Not reported</dd>
+        <dt>Target</dt><dd id="deliverable-target">Not reported</dd>
+        <dt>Binary</dt><dd id="deliverable-binary">relatex</dd>
+      </dl>
+    </section>
+
+    <section class="view" id="view-convert" role="region" aria-labelledby="h-convert" hidden>
+      <div class="view-head">
+        <h2 id="h-convert">Custom Conversion</h2>
+        <span class="badge badge-idle">Custom</span>
+        <a class="guide-link" href="/guide#deliverables">Why? Read guide</a>
+      </div>
+      <p>Convert this paper with explicit formats and options. The command below updates live as you change the controls.</p>
+      <div class="convert-form">
+        <fieldset>
+          <legend>Formats</legend>
+          <div class="check-grid">
+            <label class="check"><input type="checkbox" data-format="html" checked> <code>--html</code></label>
+            <label class="check"><input type="checkbox" data-format="markdown"> <code>--markdown</code></label>
+            <label class="check"><input type="checkbox" data-format="typst"> <code>--typst</code></label>
+            <label class="check"><input type="checkbox" data-format="typst-layout"> <code>--typst-layout</code></label>
+            <label class="check"><input type="checkbox" data-format="epub" checked> <code>--epub</code></label>
+            <label class="check"><input type="checkbox" data-format="pdf-ua"> <code>--pdf-ua</code></label>
+            <label class="check"><input type="checkbox" data-format="json"> <code>--json</code></label>
+            <label class="check"><input type="checkbox" data-format="json-gz"> <code>--json-gz</code></label>
+            <label class="check"><input type="checkbox" data-format="all"> <code>--all</code></label>
+          </div>
+        </fieldset>
+        <div class="convert-row">
+          <label class="field">Split
+            <select id="convert-split">
+              <option value="">Default</option>
+              <option value="chapter">By chapter</option>
+              <option value="section">By section</option>
+            </select>
+          </label>
+          <label class="field">SyncTeX
+            <select id="convert-synctex">
+              <option value="">Default</option>
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+          <label class="field">Output directory
+            <input id="convert-output" type="text" placeholder="build/convert" autocomplete="off">
+          </label>
+        </div>
+        <div class="check-grid">
+          <label class="check"><input id="convert-no-source-fonts" type="checkbox"> <code>--no-source-fonts</code></label>
+          <label class="check"><input id="convert-no-cache" type="checkbox"> <code>--no-cache</code></label>
+          <label class="check"><input id="convert-hermetic" type="checkbox"> <code>--hermetic</code></label>
+        </div>
+        <p class="cmd-label">Command / Script</p>
+        <pre class="script-box"><code id="cmd-convert">$ relatex convert --html --epub [paper]</code></pre>
+        <div class="actions">
+          <button class="button primary" type="button" data-action="convert">Run Conversion</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-config-effective" role="region" aria-labelledby="h-config-effective" hidden>
+      <div class="view-head">
+        <h2 id="h-config-effective">Effective Config</h2>
+        <span class="badge badge-idle">JSONC</span>
+        <a class="guide-link" href="/guide">Why? Read guide</a>
+      </div>
+      <p>Prints the effective configuration after the global and paper config files are merged, so you can confirm exactly what a run will use.</p>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-config-effective">$ relatex config --effective [paper]</code></pre>
+      <div class="actions">
+        <button class="button primary" type="button" data-action="config">Show Effective Config</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-config-project" role="region" aria-labelledby="h-config-project" hidden>
+      <div class="view-head">
+        <h2 id="h-config-project">Paper Config</h2>
+        <span class="badge badge-idle">JSONC</span>
+        <a class="guide-link" href="/guide">Why? Read guide</a>
+      </div>
+      <p>Edit this paper's configuration. Comments are allowed in JSONC; saving writes the file shown below.</p>
+      <p class="small">Path: <code id="config-project-path">relatex/config.jsonc</code></p>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-config-init-project">$ relatex config init --project [paper]</code></pre>
+      <div class="actions">
+        <button class="button secondary" type="button" data-action="config_init_project">Initialize Paper Config</button>
+        <button class="button secondary" type="button" data-config-reload="project">Reload</button>
+        <button class="button primary" type="button" data-config-save="project">Save Paper Config</button>
+      </div>
+      <p id="config-project-status" class="status-line"></p>
+      <textarea id="config-project-text" class="config-text" spellcheck="false" aria-label="Paper configuration JSONC"></textarea>
+    </section>
+
+    <section class="view" id="view-config-global" role="region" aria-labelledby="h-config-global" hidden>
+      <div class="view-head">
+        <h2 id="h-config-global">Global Config</h2>
+        <span class="badge badge-idle">JSONC</span>
+        <a class="guide-link" href="/guide">Why? Read guide</a>
+      </div>
+      <p>Edit the per-user configuration. Saving writes the file shown below and affects every paper that does not override it.</p>
+      <p class="small">Path: <code id="config-global-path">~/.config/relatex/config.jsonc</code></p>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-config-init-global">$ relatex config init --global</code></pre>
+      <div class="actions">
+        <button class="button secondary" type="button" data-action="config_init">Initialize Global Config</button>
+        <button class="button secondary" type="button" data-config-reload="global">Reload</button>
+        <button class="button primary" type="button" data-config-save="global">Save Global Config</button>
+      </div>
+      <p id="config-global-status" class="status-line"></p>
+      <textarea id="config-global-text" class="config-text" spellcheck="false" aria-label="Global configuration JSONC"></textarea>
+    </section>
+
+    <section class="view" id="view-tool-doctor" role="region" aria-labelledby="h-tool-doctor" hidden>
+      <div class="view-head">
+        <h2 id="h-tool-doctor">System Doctor</h2>
+        <span class="badge badge-idle">Ready</span>
+        <a class="guide-link" href="/guide">Why? Read guide</a>
+      </div>
+      <p>Checks the local toolchain and external programs that relatex relies on, and reports anything missing or misconfigured.</p>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-tool-doctor">$ relatex doctor</code></pre>
+      <div class="actions">
+        <button class="button primary" type="button" data-action="doctor">Run System Doctor</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-tool-doctor-paper" role="region" aria-labelledby="h-tool-doctor-paper" hidden>
+      <div class="view-head">
+        <h2 id="h-tool-doctor-paper">Paper Doctor</h2>
+        <span class="badge badge-idle">Ready</span>
+        <a class="guide-link" href="/guide">Why? Read guide</a>
+      </div>
+      <p>Checks this paper's structure and prerequisites against the selected target and reports actionable problems.</p>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-tool-doctor-paper">$ relatex doctor --paper [paper]</code></pre>
+      <div class="actions">
+        <button class="button primary" type="button" data-action="doctor">Run Paper Doctor</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-tool-capabilities" role="region" aria-labelledby="h-tool-capabilities" hidden>
+      <div class="view-head">
+        <h2 id="h-tool-capabilities">Capabilities</h2>
+        <span class="badge badge-idle">Ready</span>
+        <a class="guide-link" href="/guide">Why? Read guide</a>
+      </div>
+      <p>Lists the optional backends and features available on this machine, so you know which formats can be produced here.</p>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-tool-capabilities">$ relatex capabilities</code></pre>
+      <div class="actions">
+        <button class="button primary" type="button" data-action="capabilities">Run Capabilities</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-tool-inspect" role="region" aria-labelledby="h-tool-inspect" hidden>
+      <div class="view-head">
+        <h2 id="h-tool-inspect">Inspect Paper</h2>
+        <span class="badge badge-idle">Ready</span>
+        <a class="guide-link" href="/guide">Why? Read guide</a>
+      </div>
+      <p>Prints a structured report of the paper's detected figures, sections and build products for review.</p>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-tool-inspect">$ relatex inspect [paper]</code></pre>
+      <div class="actions">
+        <button class="button primary" type="button" data-action="inspect">Run Inspect Paper</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-tool-bib" role="region" aria-labelledby="h-tool-bib" hidden>
+      <div class="view-head">
+        <h2 id="h-tool-bib">Clean Bibliography</h2>
+        <span class="badge badge-idle">Ready</span>
+        <a class="guide-link" href="/guide">Why? Read guide</a>
+      </div>
+      <p>Normalizes and cleans the bibliography database associated with this paper.</p>
+      <p class="cmd-label">Command / Script</p>
+      <pre class="script-box"><code id="cmd-tool-bib">$ relatex bib clean [paper]</code></pre>
+      <div class="actions">
+        <button class="button primary" type="button" data-action="bib_clean">Run Clean Bibliography</button>
+      </div>
+    </section>
+
+    <section class="view" id="view-guide-overview" role="region" aria-labelledby="h-guide-overview" hidden>
+      <div class="view-head">
+        <h2 id="h-guide-overview">Workflow Guide &amp; CLI Reference</h2>
+        <span class="badge badge-idle">Docs</span>
+        <a class="guide-link" href="/guide">Why? Read guide</a>
+      </div>
+      <p>The guided workflow builds outputs, lints the source, drafts and accepts figure alt text, certifies accessibility, and inspects the deliverables.</p>
+      <div class="actions">
+        <a class="button primary" href="/guide">Open Full Documentation Guide</a>
+      </div>
+      <h3>CLI reference</h3>
+      <table>
+        <thead>
+          <tr><th scope="col">Command</th><th scope="col">Purpose</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>relatex build --fast</code></td><td>Build HTML, EPUB 3 and PDF/UA without the Chromium check.</td></tr>
+          <tr><td><code>relatex lint</code></td><td>Check source accessibility patterns.</td></tr>
+          <tr><td><code>relatex alt draft</code></td><td>Draft missing figure alt text.</td></tr>
+          <tr><td><code>relatex alt accept --all</code></td><td>Accept all drafted alt text.</td></tr>
+          <tr><td><code>relatex certify</code></td><td>Run Chromium, axe-core and veraPDF checks.</td></tr>
+          <tr><td><code>relatex convert</code></td><td>Convert with explicit formats and options.</td></tr>
+          <tr><td><code>relatex config</code></td><td>Show or initialize JSONC configuration.</td></tr>
+          <tr><td><code>relatex doctor</code></td><td>Check the toolchain and paper prerequisites.</td></tr>
+          <tr><td><code>relatex capabilities</code></td><td>List available optional backends.</td></tr>
+          <tr><td><code>relatex inspect</code></td><td>Report detected structure and products.</td></tr>
+          <tr><td><code>relatex bib clean</code></td><td>Clean the bibliography database.</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</div>
+
+<footer class="console-panel" aria-label="Command console">
+  <div class="console-bar">
+    <span class="console-status"><span id="console-dot" class="dot" aria-hidden="true"></span><span id="console-status">Idle</span></span>
+    <code id="console-command" class="console-command">$ relatex</code>
+    <span id="console-exit" class="console-exit"></span>
+    <div class="console-actions">
+      <button id="console-cancel" class="button small danger" type="button">Cancel</button>
+      <button id="console-clear" class="button small" type="button">Clear</button>
+      <button id="console-toggle" class="button small" type="button" aria-expanded="false" aria-controls="console-output">Show Output</button>
+    </div>
+  </div>
+  <pre id="console-output" aria-live="polite" hidden></pre>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  var state = null;
+  var current = 'step-1';
+  var busy = false;
+  var figureFilter = 'all';
+  var configLoaded = { project: false, global: false };
+  var bootedView = false;
+
+  var navOrder = [
+    'step-1', 'step-2', 'step-3', 'step-4', 'step-5',
+    'convert',
+    'config-effective', 'config-project', 'config-global',
+    'tool-doctor', 'tool-doctor-paper', 'tool-capabilities', 'tool-inspect', 'tool-bib',
+    'guide-overview'
+  ];
+
+  var titles = {
+    'step-1': '1. Build Outputs (Fast)',
+    'step-2': '2. Source Lint',
+    'step-3': '3. Figure Alt Text',
+    'step-4': '4. Final Certification',
+    'step-5': '5. Inspect Deliverables',
+    'convert': 'Custom Conversion',
+    'config-effective': 'Effective Config',
+    'config-project': 'Paper Config',
+    'config-global': 'Global Config',
+    'tool-doctor': 'System Doctor',
+    'tool-doctor-paper': 'Paper Doctor',
+    'tool-capabilities': 'Capabilities',
+    'tool-inspect': 'Inspect Paper',
+    'tool-bib': 'Clean Bibliography',
+    'guide-overview': 'Workflow Guide'
+  };
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function setText(id, text) {
+    var node = $(id);
+    if (node) {
+      node.textContent = text === undefined || text === null ? '' : String(text);
+    }
+  }
+
+  function make(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) {
+      node.className = className;
+    }
+    if (text !== undefined && text !== null) {
+      node.textContent = String(text);
+    }
+    return node;
+  }
+
+  function on(id, eventName, handler) {
+    var node = $(id);
+    if (node) {
+      node.addEventListener(eventName, handler);
+    }
+  }
+
+  function shortTitle(id) {
+    return (titles[id] || id).replace(/^[0-9]+\.\s*/, '');
+  }
+
+  function quote(value) {
+    if (/[\s"]/.test(value)) {
+      return '"' + value.replace(/"/g, '\\"') + '"';
+    }
+    return value;
+  }
+
+  function paperArg() {
+    if (state && state.paper_dir) {
+      return quote(state.paper_dir);
+    }
+    return '[paper]';
+  }
+
+  function setBadge(id, text, ok) {
+    var node = $(id);
+    if (!node) {
+      return;
+    }
+    node.textContent = text;
+    node.className = 'badge ' + (ok ? 'badge-ok' : 'badge-idle');
+  }
+
+  function certLabel(s) {
+    if (s.has_browser_cert && s.has_pdfua) {
+      return 'Cert: passed';
+    }
+    if (s.pdfua_status) {
+      return 'Cert: ' + s.pdfua_status;
+    }
+    return 'Cert: pending';
+  }
+
+  function deliverableSummary(s) {
+    var items = [];
+    if (s.has_html) { items.push('HTML'); }
+    if (s.has_epub) { items.push('EPUB'); }
+    if (s.has_pdfua) { items.push('PDF/UA'); }
+    if (items.length === 0) {
+      return 'Nothing built yet';
+    }
+    return items.join(', ') + ' ready';
+  }
+
+  function updateCommands() {
+    var paper = paperArg();
+    setText('cmd-step-1', '$ relatex build --fast ' + paper);
+    setText('cmd-step-2', '$ relatex lint ' + paper);
+    updateDraftCommand();
+    setText('cmd-step-3-accept', '$ relatex alt accept --all ' + paper);
+    setText('cmd-step-4', '$ relatex certify ' + paper);
+    setText('cmd-config-effective', '$ relatex config --effective ' + paper);
+    setText('cmd-config-init-project', '$ relatex config init --project ' + paper);
+    setText('cmd-config-init-global', '$ relatex config init --global');
+    setText('cmd-tool-doctor', '$ relatex doctor');
+    setText('cmd-tool-doctor-paper', '$ relatex doctor --paper ' + paper);
+    setText('cmd-tool-capabilities', '$ relatex capabilities');
+    setText('cmd-tool-inspect', '$ relatex inspect ' + paper);
+    setText('cmd-tool-bib', '$ relatex bib clean ' + paper);
+    updateConvertCommand();
+  }
+
+  function updateDraftCommand() {
+    var box = $('alt-allow-upload');
+    var extra = box && box.checked ? ' --allow-upload' : '';
+    setText('cmd-step-3-draft', '$ relatex alt draft' + extra + ' ' + paperArg());
+    setText('cmd-step-3-redraft', '$ relatex alt draft' + extra + ' --redraft ' + paperArg());
+  }
+
+  function convertFormats() {
+    var chosen = [];
+    var boxes = document.querySelectorAll('input[data-format]');
+    Array.prototype.forEach.call(boxes, function (box) {
+      if (box.checked) {
+        chosen.push(box.getAttribute('data-format'));
+      }
+    });
+    if (chosen.indexOf('all') >= 0) {
+      return ['all'];
+    }
+    return chosen;
+  }
+
+  function updateConvertCommand() {
+    var flags = [];
+    var formats = convertFormats();
+    Array.prototype.forEach.call(formats, function (format) {
+      flags.push('--' + format);
+    });
+    var split = $('convert-split');
+    if (split && split.value) {
+      flags.push('--split ' + split.value);
+    }
+    var synctex = $('convert-synctex');
+    if (synctex && synctex.value) {
+      flags.push('--synctex ' + synctex.value);
+    }
+    var noFonts = $('convert-no-source-fonts');
+    if (noFonts && noFonts.checked) {
+      flags.push('--no-source-fonts');
+    }
+    var noCache = $('convert-no-cache');
+    if (noCache && noCache.checked) {
+      flags.push('--no-cache');
+    }
+    var hermetic = $('convert-hermetic');
+    if (hermetic && hermetic.checked) {
+      flags.push('--hermetic');
+    }
+    var output = $('convert-output');
+    if (output && output.value.trim()) {
+      flags.push('--output ' + quote(output.value.trim()));
+    }
+    setText('cmd-convert', '$ relatex convert ' + flags.join(' ') + ' ' + paperArg());
+  }
+
+  function selectView(id, focusMain) {
+    if (navOrder.indexOf(id) < 0) {
+      id = 'step-1';
+    }
+    current = id;
+    Array.prototype.forEach.call(document.querySelectorAll('.view'), function (view) {
+      view.hidden = view.id !== 'view-' + id;
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.tree-item'), function (item) {
+      if (item.getAttribute('data-view') === id) {
+        item.setAttribute('aria-current', 'page');
+      } else {
+        item.removeAttribute('aria-current');
+      }
+    });
+    updateStepButtons();
+    if (id === 'config-project') {
+      ensureConfig('project');
+    }
+    if (id === 'config-global') {
+      ensureConfig('global');
+    }
+    applyBusyState();
+    if (focusMain) {
+      var main = $('main');
+      if (main) {
+        main.focus();
+      }
+    }
+  }
+
+  function updateStepButtons() {
+    var index = navOrder.indexOf(current);
+    var prev = $('prev-btn');
+    var next = $('next-btn');
+    if (prev) {
+      prev.disabled = index <= 0;
+    }
+    if (next) {
+      next.disabled = index >= navOrder.length - 1;
+    }
+    setText('prev-label', index > 0 ? shortTitle(navOrder[index - 1]) : 'Previous');
+    setText('next-label', index < navOrder.length - 1 ? shortTitle(navOrder[index + 1]) : 'Next');
+  }
+
+  function moveStep(delta) {
+    var index = navOrder.indexOf(current);
+    var target = index + delta;
+    if (target < 0 || target >= navOrder.length) {
+      return;
+    }
+    selectView(navOrder[target], true);
+  }
+
+  function applyBusyState() {
+    var main = $('main');
+    if (!main) {
+      return;
+    }
+    var items = main.querySelectorAll('button, input, select, textarea, a[href], a.is-disabled');
+    Array.prototype.forEach.call(items, function (node) {
+      if (node.hasAttribute('data-static-disabled') || node.hasAttribute('data-allow-busy')) {
+        return;
+      }
+      if (node.tagName === 'A') {
+        if (busy) {
+          node.classList.add('is-disabled');
+          node.setAttribute('aria-disabled', 'true');
+          node.setAttribute('tabindex', '-1');
+          node.setAttribute('data-busy-disabled', '');
+        } else if (node.hasAttribute('data-busy-disabled')) {
+          node.classList.remove('is-disabled');
+          node.removeAttribute('aria-disabled');
+          node.removeAttribute('tabindex');
+          node.removeAttribute('data-busy-disabled');
+        }
+        return;
+      }
+      node.disabled = busy;
+      if (busy) {
+        node.classList.add('is-disabled');
+      } else {
+        node.classList.remove('is-disabled');
+      }
+    });
+    var refresh = $('refresh-btn');
+    if (refresh) {
+      refresh.disabled = busy;
+    }
+  }
+
+  function setBusy(nextBusy, command) {
+    busy = !!nextBusy;
+    var banner = $('busy-banner');
+    if (banner) {
+      banner.hidden = !busy;
+    }
+    if (busy && command) {
+      setText('busy-command', command);
+    }
+    if (busy) {
+      document.body.classList.add('is-busy');
+    } else {
+      document.body.classList.remove('is-busy');
+    }
+    applyBusyState();
+  }
+
+  function consoleStatus(kind, label) {
+    var dot = $('console-dot');
+    if (dot) {
+      dot.className = 'dot dot-' + kind;
+    }
+    setText('console-status', label);
+  }
+
+  function setConsoleCommand(text) {
+    setText('console-command', text || '$ relatex');
+  }
+
+  function appendOutput(text) {
+    var out = $('console-output');
+    if (!out) {
+      return;
+    }
+    var lines = out.textContent ? out.textContent.split('\n') : [];
+    lines.push(text);
+    if (lines.length > 2000) {
+      lines = lines.slice(lines.length - 2000);
+    }
+    out.textContent = lines.join('\n');
+    out.scrollTop = out.scrollHeight;
+  }
+
+  function toggleConsole() {
+    var out = $('console-output');
+    var button = $('console-toggle');
+    if (!out || !button) {
+      return;
+    }
+    var open = out.hidden;
+    out.hidden = !open;
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    button.textContent = open ? 'Hide Output' : 'Show Output';
+    if (open) {
+      document.body.classList.add('console-open');
+    } else {
+      document.body.classList.remove('console-open');
+    }
+  }
+
+  function startAction(payload) {
+    if (busy) {
+      return;
+    }
+    consoleStatus('running', 'Starting...');
+    fetch('/api/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (text) {
+          throw new Error(text || 'HTTP ' + response.status);
+        });
+      }
+      return null;
+    }).catch(function (error) {
+      consoleStatus('failed', 'Failed to start');
+      appendOutput('Could not start command: ' + error.message);
+      setBusy(false);
+    });
+  }
+
+  function cancelCommand() {
+    fetch('/api/cancel', { method: 'POST' }).then(function () {
+      appendOutput('Cancellation requested.');
+    }).catch(function (error) {
+      appendOutput('Cancel failed: ' + error.message);
+    });
+  }
+
+  function quitServer() {
+    fetch('/api/quit', { method: 'POST' }).then(function () {
+      consoleStatus('failed', 'Server stopped');
+    }).catch(function (error) {
+      appendOutput('Quit failed: ' + error.message);
+    });
+  }
+
+  function findFigure(key) {
+    var figures = (state && state.figures) || [];
+    for (var i = 0; i < figures.length; i++) {
+      if (figures[i].key === key) {
+        return figures[i];
+      }
+    }
+    return null;
+  }
+
+  function handleAction(action, button) {
+    var payload = { action: action };
+    if (action === 'alt_set' || action === 'alt_accept') {
+      var card = button.closest('.figure-card');
+      if (card) {
+        payload.key = card.getAttribute('data-key');
+        if (action === 'alt_set') {
+          var area = card.querySelector('textarea');
+          payload.alt = area ? area.value : '';
+          var figure = findFigure(payload.key);
+          if (figure) {
+            if (figure.long) { payload.long = figure.long; }
+            if (figure.details) { payload.details = figure.details; }
+          }
+        }
+      }
+    } else if (action === 'alt_draft' || action === 'alt_redraft') {
+      payload.action = 'alt_draft';
+      var upload = $('alt-allow-upload');
+      payload.allow_upload = !!(upload && upload.checked);
+      if (action === 'alt_redraft') {
+        payload.redraft = true;
+      }
+    } else if (action === 'convert') {
+      payload.formats = convertFormats();
+      var split = $('convert-split');
+      if (split && split.value) { payload.split = split.value; }
+      var synctex = $('convert-synctex');
+      if (synctex && synctex.value) { payload.synctex = synctex.value; }
+      payload.no_source_fonts = !!($('convert-no-source-fonts') && $('convert-no-source-fonts').checked);
+      payload.no_cache = !!($('convert-no-cache') && $('convert-no-cache').checked);
+      payload.hermetic = !!($('convert-hermetic') && $('convert-hermetic').checked);
+      var output = $('convert-output');
+      if (output && output.value.trim()) { payload.output = output.value.trim(); }
+    }
+    startAction(payload);
+  }
+
+  function setFilter(next) {
+    figureFilter = next;
+    Array.prototype.forEach.call(document.querySelectorAll('.filter'), function (button) {
+      var active = button.getAttribute('data-filter') === next;
+      if (active) {
+        button.classList.add('active');
+      } else {
+        button.classList.remove('active');
+      }
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    renderFigures();
+  }
+
+  function matchesFilter(figure) {
+    if (figureFilter === 'missing') { return !!figure.missing; }
+    if (figureFilter === 'review') { return !!figure.needs_review; }
+    if (figureFilter === 'described') { return !figure.missing && !figure.needs_review; }
+    return true;
+  }
+
+  function figureCard(figure) {
+    var card = make('article', 'figure-card');
+    card.setAttribute('data-key', figure.key || '');
+
+    var head = make('div', 'figure-head');
+    head.appendChild(make('h4', null, figure.key || 'figure'));
+    if (figure.provenance) {
+      head.appendChild(make('span', 'prov', figure.provenance));
+    }
+    if (figure.missing) {
+      head.appendChild(make('span', 'badge badge-action', 'Missing'));
+    } else if (figure.needs_review) {
+      head.appendChild(make('span', 'badge badge-review', 'Needs review'));
+    } else {
+      head.appendChild(make('span', 'badge badge-ok', 'Described'));
+    }
+    card.appendChild(head);
+
+    var imageBox = make('div', 'figure-image');
+    if (figure.image_url) {
+      var img = document.createElement('img');
+      img.src = figure.image_url;
+      img.alt = '';
+      img.loading = 'lazy';
+      imageBox.appendChild(img);
+    } else {
+      imageBox.className = 'figure-image placeholder';
+      imageBox.textContent = 'Preview unavailable';
+    }
+    card.appendChild(imageBox);
+
+    if (figure.caption) {
+      card.appendChild(make('p', 'caption', figure.caption));
+    }
+    if (figure.file) {
+      card.appendChild(make('p', 'muted small', figure.file));
+    }
+    var metaParts = [];
+    if (figure.model) { metaParts.push('AI: ' + figure.model); }
+    if (figure.drafted) { metaParts.push(figure.drafted); }
+    if (figure.rested_on) { metaParts.push('from ' + figure.rested_on); }
+    if (metaParts.length > 0) {
+      card.appendChild(make('p', 'figure-meta', metaParts.join(' · ')));
+    }
+    if (figure.long) {
+      card.appendChild(make('p', 'figure-long', 'Long: ' + figure.long));
+    }
+
+    var label = make('label', 'alt-label');
+    label.appendChild(make('span', null, 'Alt text'));
+    var area = document.createElement('textarea');
+    area.className = 'alt-input';
+    area.rows = 3;
+    area.value = figure.alt || '';
+    area.setAttribute('aria-label', 'Alt text for ' + (figure.key || 'figure'));
+    label.appendChild(area);
+    card.appendChild(label);
+
+    var actions = make('div', 'figure-actions');
+    var save = make('button', 'button secondary small', 'Save Alt');
+    save.type = 'button';
+    save.setAttribute('data-action', 'alt_set');
+    actions.appendChild(save);
+    if (figure.needs_review) {
+      var accept = make('button', 'button primary small', 'Accept Description');
+      accept.type = 'button';
+      accept.setAttribute('data-action', 'alt_accept');
+      actions.appendChild(accept);
+    }
+    card.appendChild(actions);
+    card.appendChild(make('code', 'alt-command', '$ relatex alt set ' + (figure.key || '')));
+
+    return card;
+  }
+
+  function renderDescriber() {
+    var box = $('describer-info');
+    if (!box) { return; }
+    while (box.firstChild) { box.removeChild(box.firstChild); }
+    var d = (state && state.describer) || {};
+    if (!d.configured) {
+      box.appendChild(make('div', 'ai-info-head', 'Drafting AI: not configured'));
+      box.appendChild(make('div', 'ai-info-meta', 'Configure alt_text.command (and optional models/endpoint) in Global Config or Paper Config to enable AI drafting.'));
+      return;
+    }
+    var models = (d.models && d.models.length > 0) ? d.models.join(', ') : (d.model || '(default)');
+    box.appendChild(make('div', 'ai-info-head', 'Drafting AI: ' + models));
+    var bits = [];
+    if (d.command && d.command.length > 0) {
+      bits.push('Command: ' + d.command.join(' '));
+    } else {
+      bits.push('Command: relatex alt describe (built-in)');
+    }
+    if (d.endpoint) { bits.push('Endpoint: ' + d.endpoint); }
+    bits.push(d.uploads ? 'Uploads: enabled (requires paper approval)' : 'Uploads: local only');
+    box.appendChild(make('div', 'ai-info-meta', bits.join(' · ')));
+  }
+
+  function renderFigures() {
+    var grid = $('figure-grid');
+    var empty = $('figure-empty');
+    if (!grid || !empty) {
+      return;
+    }
+    while (grid.firstChild) {
+      grid.removeChild(grid.firstChild);
+    }
+    var figures = (state && state.figures) || [];
+    var shown = [];
+    Array.prototype.forEach.call(figures, function (figure) {
+      if (matchesFilter(figure)) {
+        shown.push(figure);
+      }
+    });
+    setText('figure-count', shown.length + ' of ' + figures.length + ' figures shown');
+    empty.hidden = shown.length !== 0;
+    Array.prototype.forEach.call(shown, function (figure) {
+      grid.appendChild(figureCard(figure));
+    });
+    var unreviewed = (state && state.counts && state.counts.unreviewed) || 0;
+    var footer = $('figure-review-footer');
+    if (footer) { footer.hidden = figures.length === 0; }
+    Array.prototype.forEach.call(document.querySelectorAll('.js-accept-all'), function (btn) {
+      btn.textContent = unreviewed > 0 ? ('Accept Descriptions (' + unreviewed + ')') : 'Accept Descriptions';
+      btn.setAttribute('data-orig-disabled', unreviewed === 0 ? 'true' : 'false');
+      btn.disabled = busy || unreviewed === 0;
+    });
+    applyBusyState();
+  }
+
+  function setLink(id, enabled) {
+    var node = $(id);
+    if (!node) {
+      return;
+    }
+    if (enabled) {
+      node.classList.remove('is-disabled');
+      node.removeAttribute('aria-disabled');
+      node.removeAttribute('tabindex');
+      node.removeAttribute('data-static-disabled');
+      if (node.getAttribute('data-href')) {
+        node.setAttribute('href', node.getAttribute('data-href'));
+      }
+    } else {
+      node.classList.add('is-disabled');
+      node.setAttribute('aria-disabled', 'true');
+      node.setAttribute('tabindex', '-1');
+      node.setAttribute('data-static-disabled', '');
+      node.removeAttribute('href');
+    }
+  }
+
+  function renderDeliverables() {
+    var s = state || {};
+    setLink('link-accessibility', !!s.has_a11y_page);
+    setLink('link-index', !!s.has_html);
+    setText('deliverable-output', s.output_dir || 'Not reported');
+    setText('deliverable-product', s.product_dir || 'Not reported');
+    setText('deliverable-target', s.target || 'Not reported');
+    setText('deliverable-binary', s.relatex_bin || 'relatex');
+  }
+
+  function renderState(next) {
+    state = next;
+    var name = next.display_name;
+    if (!name && next.paper_dir) {
+      var parts = next.paper_dir.replace(/\/+$/, '').split('/');
+      name = parts[parts.length - 1];
+    }
+    setText('paper-name', name || 'No paper selected');
+    var nameNode = $('paper-name');
+    if (nameNode && next.paper_dir) {
+      nameNode.title = next.paper_dir;
+    }
+
+    var counts = next.counts || { total: 0, described: 0, missing: 0, unreviewed: 0, source: 0 };
+    setBadge('badge-build', next.has_build ? 'Build: ready' : 'Build: not run', !!next.has_build);
+    setBadge('badge-figures', 'Figures: ' + counts.described + '/' + counts.total, counts.total > 0 && counts.missing === 0);
+    setBadge('badge-cert', certLabel(next), !!(next.has_pdfua && next.has_browser_cert && next.has_a11y_page));
+
+    setBadge('status-step-1', next.has_build ? 'Built' : 'Not built', !!next.has_build);
+    setBadge('status-step-3', counts.total > 0 ? counts.missing + ' missing / ' + counts.unreviewed + ' review' : 'No figures',
+      counts.total > 0 && counts.missing === 0 && counts.unreviewed === 0);
+    setBadge('status-step-4', certLabel(next), !!(next.has_pdfua && next.has_browser_cert));
+    setBadge('status-step-5', deliverableSummary(next), !!next.has_html);
+
+    var step = next.recommended_step || 1;
+    if (step < 1) { step = 1; }
+    if (step > 5) { step = 5; }
+    var recommended = 'step-' + step;
+    var pill = $('recommended-btn');
+    if (pill) {
+      pill.textContent = 'Go to recommended: ' + titles[recommended];
+      pill.setAttribute('data-view', recommended);
+    }
+    setText('recommended-reason', next.recommended_reason || '');
+
+    if (next.running) {
+      setBusy(true, next.active_command || '');
+    } else {
+      setBusy(false);
+    }
+
+    updateCommands();
+    renderDescriber();
+    renderFigures();
+    renderDeliverables();
+    setText('config-project-path', configPath('project'));
+    setText('config-global-path', configPath('global'));
+
+    if (!bootedView) {
+      bootedView = true;
+      selectView(recommended, false);
+    }
+  }
+
+  function loadState() {
+    fetch('/api/state', { headers: { Accept: 'application/json' } })
+      .then(function (response) {
+        if (!response.ok) {
+          throw new Error('HTTP ' + response.status);
+        }
+        return response.json();
+      })
+      .then(renderState)
+      .catch(function (error) {
+        setText('paper-name', 'State unavailable');
+        appendOutput('Could not load state: ' + error.message);
+      });
+  }
+
+  function configPath(scope) {
+    if (scope === 'global') {
+      return '~/.config/relatex/config.jsonc';
+    }
+    var dir = state && state.paper_dir ? state.paper_dir.replace(/\/+$/, '') : '[paper]';
+    return dir + '/relatex/config.jsonc';
+  }
+
+  function configIds(scope) {
+    if (scope === 'global') {
+      return { text: 'config-global-text', status: 'config-global-status', path: 'config-global-path' };
+    }
+    return { text: 'config-project-text', status: 'config-project-status', path: 'config-project-path' };
+  }
+
+  function ensureConfig(scope, force) {
+    if (configLoaded[scope] && !force) {
+      return;
+    }
+    var ids = configIds(scope);
+    setText(ids.path, configPath(scope));
+    var status = $(ids.status);
+    if (status) {
+      status.textContent = 'Loading...';
+    }
+    fetch('/api/config?scope=' + encodeURIComponent(scope))
+      .then(function (response) {
+        if (!response.ok) {
+          throw new Error('HTTP ' + response.status);
+        }
+        return response.json();
+      })
+      .then(function (data) {
+        var area = $(ids.text);
+        if (area) {
+          area.value = data.content || '';
+        }
+        if (status) {
+          status.textContent = data.exists ? 'Loaded from ' + data.path : 'No file yet at ' + data.path;
+        }
+        configLoaded[scope] = true;
+        applyBusyState();
+      })
+      .catch(function (error) {
+        if (status) {
+          status.textContent = 'Load failed: ' + error.message;
+        }
+      });
+  }
+
+  function saveConfig(scope) {
+    var ids = configIds(scope);
+    var area = $(ids.text);
+    if (!area) {
+      return;
+    }
+    var status = $(ids.status);
+    fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: scope, content: area.value })
+    }).then(function (response) {
+      if (!response.ok) {
+        throw new Error('HTTP ' + response.status);
+      }
+      return response.json();
+    }).then(function (data) {
+      if (status) {
+        status.textContent = 'Saved to ' + data.path;
+      }
+      configLoaded[scope] = true;
+    }).catch(function (error) {
+      if (status) {
+        status.textContent = 'Save failed: ' + error.message;
+      }
+    });
+  }
+
+  function refreshAll() {
+    loadState();
+    if (configLoaded.project) {
+      ensureConfig('project', true);
+    }
+    if (configLoaded.global) {
+      ensureConfig('global', true);
+    }
+  }
+
+  function parseEvent(event) {
+    try {
+      return JSON.parse(event.data);
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function connectEvents() {
+    if (!window.EventSource) {
+      appendOutput('Live event stream is unavailable in this browser.');
+      return;
+    }
+    var source = new EventSource('/api/events');
+    source.addEventListener('start', function (event) {
+      var data = parseEvent(event);
+      var command = data.command || '$ relatex';
+      setBusy(true, command);
+      setConsoleCommand(command);
+      consoleStatus('running', 'Running');
+      appendOutput('$ ' + command);
+    });
+    source.addEventListener('line', function (event) {
+      var data = parseEvent(event);
+      var text = data.text;
+      if (text === undefined || text === null) {
+        text = event.data;
+      }
+      appendOutput(String(text));
+    });
+    source.addEventListener('done', function (event) {
+      var data = parseEvent(event);
+      var code = data.exit_code;
+      var ok = !!data.ok;
+      setBusy(false);
+      consoleStatus(ok ? 'ok' : 'failed', ok ? 'Succeeded' : 'Failed');
+      setText('console-exit', code === undefined || code === null ? '' : 'exit ' + code);
+      appendOutput('Process finished with exit code ' + (code === undefined || code === null ? '?' : code) + '.');
+      loadState();
+    });
+  }
+
+  function bind() {
+    Array.prototype.forEach.call(document.querySelectorAll('.tree-item'), function (item) {
+      item.addEventListener('click', function () {
+        selectView(item.getAttribute('data-view'), true);
+      });
+    });
+
+    var main = $('main');
+    if (main) {
+      main.addEventListener('click', function (event) {
+        if (!event.target || !event.target.closest) {
+          return;
+        }
+        var action = event.target.closest('[data-action]');
+        if (action) {
+          if (action.disabled || action.getAttribute('aria-disabled') === 'true') {
+            return;
+          }
+          event.preventDefault();
+          handleAction(action.getAttribute('data-action'), action);
+          return;
+        }
+        var save = event.target.closest('[data-config-save]');
+        if (save) {
+          saveConfig(save.getAttribute('data-config-save'));
+          return;
+        }
+        var reload = event.target.closest('[data-config-reload]');
+        if (reload) {
+          ensureConfig(reload.getAttribute('data-config-reload'), true);
+          return;
+        }
+        var filter = event.target.closest('[data-filter]');
+        if (filter) {
+          setFilter(filter.getAttribute('data-filter'));
+        }
+      });
+    }
+
+    on('prev-btn', 'click', function () { moveStep(-1); });
+    on('next-btn', 'click', function () { moveStep(1); });
+    on('refresh-btn', 'click', refreshAll);
+    on('quit-btn', 'click', quitServer);
+    on('busy-cancel', 'click', cancelCommand);
+    on('console-cancel', 'click', cancelCommand);
+    on('console-clear', 'click', function () { setText('console-output', ''); });
+    on('console-toggle', 'click', toggleConsole);
+
+    var recommended = $('recommended-btn');
+    if (recommended) {
+      recommended.addEventListener('click', function () {
+        var view = recommended.getAttribute('data-view');
+        if (view) {
+          selectView(view, true);
+        }
+      });
+    }
+
+    var upload = $('alt-allow-upload');
+    if (upload) {
+      upload.addEventListener('change', updateDraftCommand);
+    }
+
+    Array.prototype.forEach.call(document.querySelectorAll('#view-convert input, #view-convert select'), function (node) {
+      node.addEventListener('change', updateConvertCommand);
+      node.addEventListener('input', updateConvertCommand);
+    });
+  }
+
+  function init() {
+    bind();
+    selectView('step-1', false);
+    updateCommands();
+    connectEvents();
+    loadState();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+}());
+</script>
+</body>
+</html>

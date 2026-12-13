@@ -63,7 +63,7 @@ type Claim struct {
 // Claims are the three outputs' verdicts, in the order the page lists them.
 func Claims(in Inputs) []Claim {
 	web := resolveWeb(in)
-	return []Claim{webClaim(web), epubClaim(in.EPUB, web, epubStem(in)), taggedClaim(in.Tagged, taggedStem(in))}
+	return []Claim{webClaim(web, in.Accessible), epubClaim(in.EPUB, web, epubStem(in)), taggedClaim(in.Tagged, taggedStem(in))}
 }
 
 // epubStem is the stem of the delivered EPUB's file name (<stem>.epub): the main file's, else the
@@ -108,7 +108,7 @@ func fileStem(name string) string {
 }
 
 // webClaim is the HTML page's: accessibility.json's claim, or what keeps it from one.
-func webClaim(web *WebReport) Claim {
+func webClaim(web *WebReport, accessible bool) Claim {
 	claim := Claim{Output: "Web page (HTML)", Target: "WCAG 2.2 Level AA", File: "index.html"}
 	if web == nil {
 		claim.Reasons = []string{"the page was not measured: convert with --accessible (or --verify-browser)"}
@@ -118,18 +118,23 @@ func webClaim(web *WebReport) Claim {
 		claim.Reached = web.Claim
 		return claim
 	}
-	claim.Reasons = webReasons(web)
+	claim.Reasons = webReasons(web, accessible)
 	return claim
 }
 
 // webReasons say why accessibility.json makes no claim.
-func webReasons(web *WebReport) []string {
+func webReasons(web *WebReport, accessible bool) []string {
 	if web.Status != "measured" {
 		return []string{fmt.Sprintf("axe-core could not measure the page (%s): %s", web.Status, web.Reason)}
 	}
 	reasons := make([]string, 0, len(web.OpenItems))
 	for _, item := range web.OpenItems {
 		reasons = append(reasons, fmt.Sprintf("%s: %d", itemName(item), item.Count))
+	}
+	if len(reasons) == 0 && !accessible {
+		// A standard conversion withholds the claim its measurement earned (author decision, 2026-12-12):
+		// no conformance is claimed because the conversion was not run with --accessible.
+		reasons = append(reasons, "no conformance is claimed because the conversion was not run with --accessible")
 	}
 	if len(reasons) == 0 {
 		reasons = append(reasons, "not every check ran (both themes and the structural checks are needed)")

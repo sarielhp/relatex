@@ -17,7 +17,6 @@ import (
 	"github.com/sarielhp/relatex/internal/bookindex"
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/diagnostics"
-	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/roles"
 	"github.com/sarielhp/relatex/internal/sourcealt"
 )
@@ -323,52 +322,6 @@ func (b *builder) buildStructure(structure *structureIn, scope any, root *int64)
 	b.buildGroup(selected, start, scope, root, 0)
 }
 
-// openSectionsWithHeadings makes a section open with its displayed heading: material read before
-// the heading on the section's first page (beamer's headline navigation dots, a measured title
-// fill) stays in reading order but belongs before the section, never between the section node and
-// the heading that opens it (HeadingsObserved: a heading opens its section).
-func (b *builder) openSectionsWithHeadings() {
-	for _, id := range b.order {
-		section := b.nodes[id]
-		if section == nil || section.Type != "section" {
-			continue
-		}
-		first := -1
-		for index, child := range section.Children {
-			if b.nodes[child] != nil && b.nodes[child].Type == "heading" {
-				first = index
-				break
-			}
-		}
-		if first <= 0 {
-			continue
-		}
-		parent := b.parentOf(id)
-		if parent == nil {
-			continue
-		}
-		at := slices.Index(parent.Children, id)
-		if at < 0 {
-			continue
-		}
-		before := slices.Clone(section.Children[:first])
-		section.Children = slices.Clone(section.Children[first:])
-		base := slices.Clone(parent.Children[:at])
-		rest := slices.Clone(parent.Children[at+1:])
-		parent.Children = append(append(base, before...), append([]string{id}, rest...)...)
-	}
-}
-
-// parentOf is the node whose children hold id (nil for the root).
-func (b *builder) parentOf(id string) *Node {
-	for _, node := range b.nodes {
-		if slices.Contains(node.Children, id) {
-			return node
-		}
-	}
-	return nil
-}
-
 func (b *builder) buildGroup(groups map[int64]*structureNodeIn, identifier int64, scope any, noteRoot *int64, depth int) string {
 	key := toS(scope) + "\x00" + strconv.FormatInt(identifier, 10)
 	if b.groupSeen[key] || depth > 64 {
@@ -462,51 +415,4 @@ func (b *builder) mappedMathML(mathml string) string {
 		}
 		return character
 	}, mathml)
-}
-
-func (b *builder) buildMathTyped(definitions map[int64][]string, occurrences []MathOccurrenceIn) {
-	rows := map[string][]*mathRowIn{}
-	for _, row := range b.reading.mathRows {
-		rows[row.occurrence] = append(rows[row.occurrence], row)
-	}
-	references := map[string][]*spanIn{}
-	for _, entry := range b.reading.mathReferences {
-		references[entry.occurrence] = entry.content
-	}
-	seenReferences := map[any]bool{}
-	formulas := map[string]int64{}
-	for _, occurrence := range occurrences {
-		formulas[occurrence.ID] = occurrence.Formula
-	}
-	for _, occurrence := range occurrences {
-		id, formulaID := occurrence.ID, occurrence.Formula
-		if b.reading.nestedMath[id] || b.continued[id] {
-			continue
-		}
-		payload := onePayload(definitions, formulaID)
-		if continuation := b.continuations[id]; len(continuation) > 0 {
-			payload = joinedMultline(definitions, formulas, payload, continuation)
-			for _, row := range continuation {
-				references[id] = append(references[id], references[row]...)
-			}
-		}
-		children := []string{}
-		for _, row := range rows[id] {
-			rowID := b.uid("row", row.id)
-			node := b.store(rowID, "math_row", []string{}, row.id)
-			node.Index, node.Tag, node.HasTag, node.MathMLPath = new(row.index), clonePtr(row.tag), true, new(row.mathmlPath)
-			children = append(children, rowID)
-		}
-		formula := formulaMathML(payload, b.reading.taggedFormulas[strconv.FormatInt(formulaID, 10)], b.reading.mergedTags[strconv.FormatInt(formulaID, 10)])
-		if b.displayed[id] && !strings.Contains(formula, "display=") {
-			formula = strings.Replace(formula, "<math", "<math display=\"block\"", 1)
-		}
-		mapped := b.mappedMathML(mathml.CollapseOpenQuotes(mathml.UnescapeTextQuotes(mathml.LetterIdentifiers(mathml.CollapseHbar(formula)))))
-		content := b.buildMathReferences(references[id], seenReferences)
-		node := b.store(b.uid("math", id), "math", children, id)
-		node.MathML, node.Tex = &mapped, map[string]any{"status": "unavailable"}
-		if len(content) > 0 {
-			node.Content = content
-		}
-	}
 }

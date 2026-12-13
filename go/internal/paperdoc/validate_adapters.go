@@ -148,6 +148,9 @@ func applySourceAltHintsTyped(doc *Document, hints *authorhints.Hints) {
 	}
 	for _, a := range sourcealt.ResolveHints(doc.Root, nodes, labels, hints) {
 		node := doc.Nodes[a.Ref.NodeID]
+		if node == nil {
+			continue
+		}
 		seen := 0
 		for _, span := range node.Content {
 			if span.Type != "image" {

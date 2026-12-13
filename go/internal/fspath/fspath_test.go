@@ -163,3 +163,43 @@ func TestLostRaceAndReplace(t *testing.T) {
 		t.Errorf("Replace of a missing file: %v", err)
 	}
 }
+
+func TestRealAbsPreservesSymlinkDotDot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink traversal semantics")
+	}
+	base := t.TempDir()
+	realSub := filepath.Join(base, "a", "b")
+	sibling := filepath.Join(base, "a", "sibling.tex")
+	if err := os.MkdirAll(realSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sibling, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(realSub, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	want, err := Real(sibling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Absolute path with ".." after a symlink must resolve via symlink target, not lexically.
+	got, err := RealAbs(link + "/../sibling.tex")
+	if err != nil || got != want {
+		t.Fatalf("RealAbs(%q) = %q, %v; want %q", link+"/../sibling.tex", got, err, want)
+	}
+	// Relative "." and "../sibling.tex" inside a symlinked working directory must resolve symlinks too.
+	t.Chdir(link)
+	t.Setenv("PWD", link)
+	gotDot, err := RealAbs(".")
+	wantSub, _ := Real(realSub)
+	if err != nil || gotDot != wantSub {
+		t.Fatalf("RealAbs(\".\") = %q, %v; want %q", gotDot, err, wantSub)
+	}
+	gotRel, err := RealAbs("../sibling.tex")
+	if err != nil || gotRel != want {
+		t.Fatalf("RealAbs(\"../sibling.tex\") = %q, %v; want %q", gotRel, err, want)
+	}
+}

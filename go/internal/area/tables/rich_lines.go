@@ -39,7 +39,7 @@ func (e *rich) rowLines(cell any, content []*Span) []*Span {
 			continue
 		}
 		if broken {
-			result = indented(result, sp, indent, size)
+			result = e.indented(result, sp, indent, size)
 		} else {
 			result = append(result, sp)
 		}
@@ -53,11 +53,23 @@ func (e *rich) rowBreak(sp *Span) bool {
 	return e.origin(sp).HasLineIndent && sp.LineBreak
 }
 
+// cloneWithOrigin clones sp and keeps its table origin on the clone: origins are keyed by span
+// pointer, so a clone that loses its entry reads as no paragraph/caption start at all (a
+// caption set after a row break inside a cell, papers3/0776).
+func (e *rich) cloneWithOrigin(sp *Span) *Span {
+	clone := sp.Clone()
+	if orig, ok := e.origins[sp]; ok && orig != nil {
+		copied := *orig
+		e.origins[clone] = &copied
+	}
+	return clone
+}
+
 // indented appends span after the em spaces that make up its row's indent.
-func indented(result []*Span, sp *Span, indent int64, size float64) []*Span {
+func (e *rich) indented(result []*Span, sp *Span, indent int64, size float64) []*Span {
 	count := int(math.Round(float64(indent) / size))
 	if sp.Type == "text" {
-		sp = sp.Clone()
+		sp = e.cloneWithOrigin(sp)
 		sp.Text = strings.TrimLeft(sp.Text, " ")
 		sp.HasText = true
 	}
@@ -88,7 +100,7 @@ func (e *rich) unbroken(content []*Span) []*Span {
 			continue
 		}
 		if last := len(result) - 1; split && last >= 0 && joinable(result[last], sp) {
-			joined := result[last].Clone()
+			joined := e.cloneWithOrigin(result[last])
 			joined.Text += sp.Text
 			joined.HasText = true
 			result[last] = joined

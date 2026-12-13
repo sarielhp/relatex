@@ -37,7 +37,8 @@ func onePayload(definitions map[int64][]string, formula int64) string {
 }
 
 // joinedMultline is the display's MathML: its first line's table with each continuing occurrence's
-// rows appended (mathml.JoinMultline).
+// rows appended (mathml.JoinMultline), or one eqnarray row of an IEEEeqnarray's cells
+// (mathml.JoinEqnarrayCells, its continuations read in reading/cellrows.go).
 func joinedMultline(definitions map[int64][]string, formulas map[string]int64, lead string, rows []string) string {
 	parts := []string{lead}
 	for _, row := range rows {
@@ -48,6 +49,9 @@ func joinedMultline(definitions map[int64][]string, formulas map[string]int64, l
 		parts = append(parts, onePayload(definitions, formula))
 	}
 	joined, ok := mathml.JoinMultline(parts)
+	if !ok {
+		joined, ok = mathml.JoinEqnarrayCells(parts)
+	}
 	if !ok {
 		fail("Multline lines do not join into one table")
 	}

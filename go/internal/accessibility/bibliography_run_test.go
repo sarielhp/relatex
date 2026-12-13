@@ -39,15 +39,15 @@ func hasLandmark(items []Item, name string) bool {
 func TestBibliographyRunLandmarkItem(t *testing.T) {
 	document := paperdoc.FromMap(runLandmarkDocument("en"))
 	bare := []byte(`<html lang="en"><body><main id="main"><section id="s1"><p id="e1"></p></section></main></body></html>`)
-	if !hasLandmark(landmarkItems(document, bare), "doc-bibliography") {
+	if !hasLandmark(landmarkItems(document, bare, true), "doc-bibliography") {
 		t.Error("a run without its wrapper passed")
 	}
 	wrapped := []byte(`<html lang="en"><body><main id="main"><section id="s1">` +
 		`<div id="bibliography" role="doc-bibliography" aria-label="References"><p id="e1"></p></div></section></main></body></html>`)
-	if hasLandmark(landmarkItems(document, wrapped), "doc-bibliography") {
+	if hasLandmark(landmarkItems(document, wrapped, true), "doc-bibliography") {
 		t.Error("the wrapped run is reported")
 	}
-	if hasLandmark(landmarkItems(paperdoc.FromMap(runLandmarkDocument("de")), bare), "doc-bibliography") {
+	if hasLandmark(landmarkItems(paperdoc.FromMap(runLandmarkDocument("de")), bare, true), "doc-bibliography") {
 		t.Error("a German page is asked for the English wrapper")
 	}
 }

@@ -95,7 +95,7 @@ func (r *pictureReader) start(start xml.StartElement) error {
 			}
 			continue
 		}
-		value = withPrefix(name, value, r.prefix)
+		value = withPrefix(start.Name.Local, name, value, r.prefix)
 		if name == "id" {
 			r.result.ids = append(r.result.ids, value)
 		}
@@ -142,11 +142,12 @@ func spelled(name xml.Name) string {
 }
 
 // withPrefix is an attribute's value with the figure's ids prefixed: an id, a local href, url(#…).
-func withPrefix(name, value, prefix string) string {
+// An <a> element's href names the page (a citation inside the drawing), not a figure id.
+func withPrefix(element, name, value, prefix string) string {
 	switch {
 	case name == "id":
 		return prefix + value
-	case (name == "href" || strings.HasSuffix(name, ":href")) && strings.HasPrefix(value, "#"):
+	case element != "a" && (name == "href" || strings.HasSuffix(name, ":href")) && strings.HasPrefix(value, "#"):
 		return "#" + prefix + value[1:]
 	}
 	return urlReference.ReplaceAllString(value, "url(${1}#"+prefix)

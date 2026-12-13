@@ -63,7 +63,7 @@ func TestExportersReadFrontmatterDirectlyFromSourceDocument(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertExportContains(t, string(main), "#align(center, text(size: 17pt, strong[A Printed Title]))",
-			"#align(center, grid(", "Ada Lovelace")
+			"#align(center)[Ada Lovelace]", "Ada Lovelace")
 	})
 }
 

@@ -30,7 +30,7 @@ func (e *Evidence) declareDrawnLists() {
 	}
 	lists := 0
 	for _, record := range e.input.Contexts {
-		if record.Role != "ordered_list" && record.Role != "unordered_list" {
+		if record.Role != "ordered_list" && record.Role != "unordered_list" && record.Role != "description_list" {
 			continue
 		}
 		lists++

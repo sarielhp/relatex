@@ -109,7 +109,8 @@ type Evidence struct {
 	textPaint map[ruleKey]string
 	// textLanguage is the BCP 47 tag of a glyph set in a language other than the document's.
 	textLanguage map[ruleKey]string
-	// mathSpace is the word space ahead of a formula an enclosing box reads again (code math_space).
+	// mathSpace is the word space ahead of a captured item an enclosing box reads again (code math_space):
+	// a formula, or the text of a box such as a superscript mark in a table cell.
 	mathSpace map[ruleKey]string
 	// paragraphStarts are the flow items a paragraph starts at inside one owner (slot_fact records of type paragraph_boundary), by owner and slot;
 	// paragraphStart is set while such an item is read, and the first span it makes records it in its table origin.
@@ -141,6 +142,8 @@ type Evidence struct {
 	nestedMath  []any
 	// multline: the lines of a multline recorded as several formulas, read into one display (multline.go).
 	multline multlineJoins
+	// cellRows: the row being read of each cell alignment (an IEEEeqnarray), by display entity (cellrows.go).
+	cellRows map[int64]*cellRow
 	// callHosts: the block of the formula that holds each footnote call (by note id); the call box's
 	// occurrence (tex/relatex-flow.lua note_owner) is read into that block, not a block of its own.
 	callHosts map[any]*Block
@@ -154,6 +157,13 @@ type Evidence struct {
 	taggedFormulas map[string]int64
 	// mergedTagRows: the display formulas whose mixed tag TeX set as part of the row (noteMergedTagRow, math.go).
 	mergedTagRows map[string]int64
+	// tagOccurrences: synthetic occurrences for the inner formulas of dismantled mixed
+	// tag rows (dismantleMixedTagRow, tagdismantle.go), merged into the document's math
+	// occurrences at the paperdoc boundary.
+	tagOccurrences []RetentionOccurrence
+	// tagInnerUsed: inner formula records already taken by a dismantled tag row
+	// (innerTagFormulas, tagdismantle.go).
+	tagInnerUsed  map[string]bool
 	ownerProgress *omap.Map[any, int64]
 	ownerUses     map[any]int64
 	referenceCnt  int
@@ -388,6 +398,7 @@ func (e *Evidence) result(status string) *Report {
 		MathRows:            rows,
 		TaggedFormulas:      e.taggedFormulaList(),
 		MergedTagFormulas:   e.mergedTagRowList(),
+		TagOccurrences:      e.tagOccurrences,
 		Structure:           e.structure,
 		DiscardedReferences: discardedReferences,
 		DiscardedSymbols:    discardedSymbols,

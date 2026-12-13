@@ -40,10 +40,202 @@ for key, name in pairs(node.subtypes(hlist)) do
 end
 function M.configure(attribute, catalog) table_attr, contexts = attribute, catalog end
 function M.start(writer) emit = writer end
+-- The array package numbers the cells its tbl/cell/begin hook reports with two
+-- global counters saved for an enclosing table in a single local slot when a table
+-- begins and restored when it ends. A tabular nested in a cell overwrites that slot
+-- (and its endarray's trailing \cr rows run it again, deferred to the enclosing
+-- cell's packing), so the enclosing table's following cells arrive at corrupted
+-- coordinates: papers6/1470's cell after the first nested tabular reads row 8,
+-- column 1 where row 2, column 2 was set, and its body rows are then refused as
+-- unmatched. From the first nested table on, this collector numbers that table's
+-- cells itself, from the cells it declared before the nesting (M.begin_cell): the
+-- expected next coordinates advance by each declared cell's span and wrap at the
+-- preamble's column count when it is known exactly (see preamble_columns).
+-- A following cell whose arguments agree with the expectation is adopted as
+-- given. A new row (the array package's tbl/row/init event, M.row_init, at the
+-- row's \cr) starts at column 1 of the row after the last declared cell
+-- whenever it arrives after the counters were corrupted: a row ends where TeX
+-- says it does, even a short row ending in a nested cell in any column (the
+-- row's last expected column in papers6/1470's five-of-six body rows is not
+-- the only short-row end there is). A nested table's own deferred row events
+-- run under its own context, never here, and mid-row a beginning row is not
+-- consulted.
+-- Counting a preamble exactly: only the array package's own column letters and
+-- forms are counted here; anything else (a \newcolumntype letter, a macro, an
+-- optional argument) bails to nil rather than guessing, and the caller falls
+-- back to array's own column count or to the widest span declared so far.
+local function braced_at(s, i)
+  if s:sub(i, i) ~= '{' then return nil end
+  local depth, j = 0, i
+  while j <= #s do
+    local ch = s:sub(j, j)
+    if ch == '\\' then j = j + 2
+    elseif ch == '{' then depth, j = depth + 1, j + 1
+    elseif ch == '}' then
+      depth = depth - 1
+      if depth == 0 then return s:sub(i + 1, j - 1), j + 1 end
+      j = j + 1
+    else j = j + 1 end
+  end
+  return nil
+end
+local function skip_spaces(s, i)
+  while i <= #s and s:sub(i, i):match('%s') do i = i + 1 end
+  return i
+end
+local column_braced_args = {p = 1, m = 1, b = 1, w = 2, W = 2}
+local plain_columns = {l = true, c = true, r = true, X = true}
+local parse_sequence
+local function parse_one_column(s, i)
+  while true do
+    i = skip_spaces(s, i)
+    local ch = s:sub(i, i)
+    if ch == '@' or ch == '!' or ch == '>' or ch == '<' then
+      local _, next_i = braced_at(s, skip_spaces(s, i + 1))
+      if not next_i then return nil end
+      i = next_i
+    else break end
+  end
+  local ch = s:sub(i, i)
+  if plain_columns[ch] then return 1, i + 1 end
+  local arguments = column_braced_args[ch]
+  if not arguments then return nil end
+  for _ = 1, arguments do
+    local _, next_i = braced_at(s, skip_spaces(s, i + 1))
+    if not next_i then return nil end
+    i = next_i
+  end
+  return 1, i
+end
+local function parse_repetition(s, i)
+  i = skip_spaces(s, i + 1)
+  local ch, count = s:sub(i, i), nil
+  if ch == '{' then
+    local number, next_i = braced_at(s, i)
+    count = number and tonumber(number:match('^%s*(%d+)%s*$'))
+    if not count then return nil end
+    i = next_i
+  elseif ch:match('%d') then
+    local digits = s:sub(i):match('^%d+')
+    count, i = tonumber(digits), i + #digits
+  else return nil end
+  i = skip_spaces(s, i)
+  if i > #s then return nil end
+  local columns, next_i
+  if s:sub(i, i) == '{' then
+    local spec
+    spec, next_i = braced_at(s, i)
+    if not spec then return nil end
+    columns = parse_sequence(spec)
+  else columns, next_i = parse_one_column(s, i) end
+  if not columns then return nil end
+  return count * columns, next_i
+end
+local function parse_element(s, i)
+  local ch = s:sub(i, i)
+  if ch == '|' or ch == ':' or ch == ';' then return 0, i + 1 end
+  if ch == '*' then return parse_repetition(s, i) end
+  return parse_one_column(s, i)
+end
+parse_sequence = function(s)
+  local total, i = 0, 1
+  while i <= #s do
+    i = skip_spaces(s, i)
+    if i <= #s then
+      local columns, next_i = parse_element(s, i)
+      if not columns then return nil end
+      total, i = total + columns, next_i
+    end
+  end
+  return total > 0 and total or nil
+end
+local function preamble_columns(preamble)
+  if type(preamble) ~= 'string' or preamble == '' then return nil end
+  return parse_sequence(preamble)
+end
+local function mark_enclosing_cells_nested(table_id)
+  local function mark(serial_id)
+    local declaration = cells[serial_id]
+    if declaration and declaration.table ~= table_id then
+      local enclosing = contexts[declaration.table]
+      if enclosing then enclosing.own_dirty = true end
+    end
+  end
+  mark(tex.getattribute(cell_attr))
+  for _, serial_id in ipairs(stack) do mark(serial_id) end
+end
+function M.row_init()
+  if not (table_attr and contexts) then return end
+  if M.in_cell() then return end
+  local context = contexts[tex.getattribute(table_attr)]
+  if context then context.own_row_events = true end
+  if not (context and context.own_seeded and context.last_row) then return end
+  if context.own_fresh_row then
+    context.own_fresh_row = context.own_fresh_row + 1
+  else
+    context.own_fresh_row = context.last_row + 1
+  end
+end
+-- tbl/row/init is registered in relatex-rich-tables.sty, like every other hook.
+-- Array's own column count for the table now being seeded: the global its
+-- \@array sets from its built preamble before the first cell. It is trusted
+-- only on the modern (tbl/cell/begin) path, never for a core-counted table
+-- (M.core_begin sets own_core), where that global is another table's stale
+-- count or an outer table's.
+local function array_columns()
+  if not (token and token.get_macro) then return nil end
+  local value = token.get_macro('g__tbl_table_cols_tl')
+  local n = value and tonumber(value:match('%d+'))
+  return n and n > 0 and n or nil
+end
+local function seed_own_columns(context)
+  local columns = preamble_columns(context.preamble)
+  if not columns and not context.own_core then columns = array_columns() end
+  if not columns then
+    columns = (context.core_columns or 0) > 0 and context.core_columns or nil
+    context.own_fallback = true
+  end
+  context.own_columns = columns
+end
+-- The coordinates this collector declares for its next cell, and the expected
+-- coordinates after it. A corrupted table (own_dirty) takes a fresh row
+-- whenever tbl/row/init sent one, and otherwise its expected coordinates; a
+-- clean table's arguments stand. The column count wraps a row only when it is
+-- known, or in fallback (widest span declared) on the core path, which has no
+-- tbl/row/init: a modern fallback table's rows end by that event instead.
+local function own_coordinates(context, row, column, colspan)
+  if not context.own_seeded then
+    context.own_seeded = true
+    seed_own_columns(context)
+  end
+  local fresh_row = context.own_fresh_row
+  context.own_fresh_row = nil
+  if fresh_row and context.own_dirty then
+    row, column = fresh_row, 1
+  elseif context.own_dirty and context.own_row
+      and not ((row == context.own_row and column == context.own_column)
+        or (not context.own_row_events and row == context.own_row + 1 and column == 1)) then
+    row, column = context.own_row, context.own_column
+  end
+  local extent = column + colspan - 1
+  if extent > (context.own_columns or 0) and (not context.own_dirty or context.own_fallback) then
+    context.own_columns = extent
+  end
+  context.last_row = row
+  local next_row, next_column = row, column + colspan
+  if context.own_columns and next_column > context.own_columns
+      and (context.own_core or not context.own_fallback) then
+    next_row, next_column = row + 1, 1
+  end
+  context.own_row, context.own_column = next_row, next_column
+  return row, column
+end
 function M.begin_cell(row, column, kind, colspan, padding)
   local id = tex.getattribute(table_attr)
   local context = contexts[id]
   if not context or not context.modern then return end
+  mark_enclosing_cells_nested(id)
+  if not context.tblr then row, column = own_coordinates(context, row, column, colspan) end
   if context.raw_row ~= row then
     context.raw_row = row
     local assigned = math.max(row, (context.max_row or 0) + 1)
@@ -163,6 +355,9 @@ function M.core_begin(kind, padding)
   local active = context and not M.in_cell() and (context.core_columns or 0) > 0
   core_stack[#core_stack + 1] = active or false
   if not active then return end
+  -- A core-counted table (kernel, revtex, mdwtab): array's column-count
+  -- global is not this table's, so its own numbering falls back further.
+  context.own_core = true
   local row, column = context.core_row or 1, context.core_column or 1
   local span = context.core_span_witnessed and context.core_span or 1
   context.core_span, context.core_span_witnessed = nil, false

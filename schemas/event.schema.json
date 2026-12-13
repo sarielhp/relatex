@@ -109,6 +109,7 @@
             "footnote",
             "unordered_list",
             "ordered_list",
+            "description_list",
             "list_item",
             "code",
             "framed"
@@ -170,6 +171,7 @@
             "footnote",
             "unordered_list",
             "ordered_list",
+            "description_list",
             "list_item",
             "code",
             "framed"
@@ -584,6 +586,7 @@
             "footnote",
             "unordered_list",
             "ordered_list",
+            "description_list",
             "list_item",
             "code",
             "framed"

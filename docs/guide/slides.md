@@ -31,10 +31,7 @@ A deck whose class options already choose a static mode (`handout` or `trans`) i
 A deck that puts several frames on one sheet with `pgfpages` (`\pgfpagesuselayout{2 on 1}`) is
 built without that imposition. The layout commands are disabled for the build.
 
-**Non-cumulative overlays differ from the last slide.** In handout mode Beamer shows whatever is
-visible on *some* slide: `\only<1>{A}\only<2>{B}` shows both A and B, and `\alt<1>{A}{B}` shows A.
-reLaTeX does not warn about this yet. If it matters, add `handout:` specifications to choose what
-the reader sees.
+**Non-cumulative overlays differ from the last slide.** `\only` and `\alt` can show the wrong text; the [instructor quickstart](../compliant/slides.md#what-to-fix-only-and-alt) has the fix.
 
 ## Frames as sections
 

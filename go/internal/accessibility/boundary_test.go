@@ -145,7 +145,7 @@ func TestRefusalsRetainOrderAndClassification(t *testing.T) {
 		{map[string]any{"nodes": map[string]any{}, "block_order": nil}, "expected an array, got <nil>"},
 		{map[string]any{"nodes": map[string]any{"p": map[string]any{"content": []any{map[string]any{"type": "table_grid"}, map[string]any{"type": "table_grid", "grid": map[string]any{}}}}}, "block_order": []any{"p"}}, `key not found: "grid"`},
 	} {
-		rows, err := accessibility.StructuralFromRecord("../../..", tc.doc, nil, t.TempDir())
+		rows, err := accessibility.StructuralFromRecord("../../..", tc.doc, nil, t.TempDir(), false)
 		var fatal stagefail.Failure
 		if rows != nil || err == nil || err.Error() != tc.want || errors.As(err, &fatal) {
 			t.Fatalf("got %v, %#v; want recoverable %q", rows, err, tc.want)

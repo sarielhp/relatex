@@ -1,4 +1,4 @@
-[Overview](README.md) · [Outside Scope](outside-relatex.md) · **1. Videos & LMS** · [2. Office & PDFs](office-and-pdfs.md) · [3. Tools & Classroom](tools-and-classroom.md)
+[Start](README.md) · [Scope](scope.md) · **1. Videos & LMS** · [2. Office & PDFs](office-and-pdfs.md) · [3. Tools & Classroom](tools-and-classroom.md)
 
 # Outside `relatex`: Videos, Audio & LMS / Course Pages
 
@@ -22,4 +22,4 @@
 - **Keyboard access on custom sites:** Confirm menus and links work with `Tab` and `Enter` alone, with a visible focus outline.
 
 ---
-**Back:** [Outside Scope](outside-relatex.md) · **Next:** [Office Docs & Third-Party PDFs](office-and-pdfs.md)
+**Back:** [What is covered](scope.md) · **Next:** [Office Docs & Third-Party PDFs](office-and-pdfs.md)

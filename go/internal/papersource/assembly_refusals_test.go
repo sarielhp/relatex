@@ -33,8 +33,35 @@ func TestDocumentAssemblyRefusesMissingReadingAndInvalidDocument(t *testing.T) {
 func TestCropsAndPictureTextReturnMalformedEvidence(t *testing.T) {
 	_, err := assets.ReadCrops(nil, "", nil)
 	exactRefusal(t, err, `key not found: "blocks"`, true)
-	err = assets.AddPictureText("", nil, nil, nil)
+	err = assets.AddPictureText("", nil, nil, nil, "", nil)
 	exactRefusal(t, err, `key not found: "assets"`, true)
+}
+
+// The ordinary PDF a picture citation's links are read from: an unresolvable artifact is
+// declared (only when cropped pictures exist), not swallowed, and yields no path.
+func TestOrdinaryPDFDeclaresAnUnresolvableArtifact(t *testing.T) {
+	codes := map[string]any{"figure.citation_link_lost": map[string]any{"level": "warning"}}
+	source := &Source{adapter: "external", job: "paper", crops: map[string][]byte{"rendered/x.pdf": {}},
+		diagnostics: diagnostics.New(map[string]any{"codes": codes}, nil, false)}
+	if got := source.ordinaryPDF(); got != "" {
+		t.Fatalf("ordinaryPDF = %q, want empty", got)
+	}
+	entries := source.diagnostics.Entries()
+	if len(entries) != 1 || entries[0].(map[string]any)["code"] != "figure.citation_link_lost" {
+		t.Fatalf("want one link.unsupported diagnostic, got %v", entries)
+	}
+	if message := entries[0].(map[string]any)["message"].(string); !strings.Contains(message, "ordinary PDF could not be read") {
+		t.Fatalf("diagnostic does not name the refusal: %s", message)
+	}
+	source.crops = nil
+	if got := source.ordinaryPDF(); got != "" || len(source.diagnostics.Entries()) != 1 {
+		t.Fatalf("without pictures the loss is not declared: %q %v", got, source.diagnostics.Entries())
+	}
+	resolved := sourceWithPDF(t)
+	resolved.diagnostics = diagnostics.New(map[string]any{"codes": codes}, nil, false)
+	if got := resolved.ordinaryPDF(); !strings.HasSuffix(got, "external/output/paper.pdf") || len(resolved.diagnostics.Entries()) != 0 {
+		t.Fatalf("resolved ordinary PDF = %q, diagnostics %v", got, resolved.diagnostics.Entries())
+	}
 }
 
 func TestMediaInventoryReturnsArtifactRefusal(t *testing.T) {

@@ -3,7 +3,6 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -15,12 +14,12 @@ func TestProjectScratchFollowsProjectsDirectory(t *testing.T) {
 	}
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("RELATEX_PROJECTS_DIR", "")
-	if got := projectScratch(input); !strings.HasPrefix(got, filepath.Join(os.Getenv("XDG_CACHE_HOME"), "relatex", "projects", "paper.zip-")) {
+	if got := projectScratch(input); filepath.Dir(got) != filepath.Join(os.Getenv("XDG_CACHE_HOME"), "relatex", "p") || len(filepath.Base(got)) != 8 {
 		t.Fatalf("default project scratch %s", got)
 	}
 	runs := t.TempDir()
 	t.Setenv("RELATEX_PROJECTS_DIR", runs)
-	if got := projectScratch(input); !strings.HasPrefix(got, filepath.Join(runs, "paper.zip-")) {
-		t.Fatalf("project scratch %s is not under %s", got, runs)
+	if got := projectScratch(input); filepath.Dir(got) != runs || len(filepath.Base(got)) != 8 {
+		t.Fatalf("project scratch %s is not an 8-char hash under %s", got, runs)
 	}
 }

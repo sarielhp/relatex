@@ -97,6 +97,10 @@ type FormulaPlace struct {
 	Formula, Entity, Display, DisplayContext int64
 	Environment                              string
 	Lines                                    []FormulaLine
+	// Cells: the formula is one cell of a display TeX set as several inline formulas (an
+	// IEEEeqnarray's cells, each $\displaystyle...$ in its \halign): its entity is a direct
+	// child of the display's math entity, beside sibling formulas.
+	Cells bool
 }
 
 // LastRow is the last display row the formula prints (0 without lines).

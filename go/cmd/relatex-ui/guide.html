@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>relatex Accessibility &amp; Workflow Guide</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f6f7f9;
+    --surface-alt: #eceef2;
+    --text: #1b1f24;
+    --muted: #4d5560;
+    --border: #c9ced6;
+    --accent: #0b5394;
+    --accent-text: #ffffff;
+    --link: #0a4b8a;
+    --focus: #d9480f;
+    --code-bg: #f2f3f5;
+    --code-text: #1b1f24;
+    --ok-bg: #e7f4ea;
+    --ok-border: #2f7d43;
+    --note-bg: #eaf2fb;
+    --note-border: #1c64a8;
+    --warn-bg: #fdf3e3;
+    --warn-border: #a8630a;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c;
+      --surface: #1c2027;
+      --surface-alt: #232830;
+      --text: #e7eaee;
+      --muted: #b3bac4;
+      --border: #3a414c;
+      --accent: #6cb6ff;
+      --accent-text: #0b1016;
+      --link: #8fc7ff;
+      --focus: #ffb454;
+      --code-bg: #0f1216;
+      --code-text: #e7eaee;
+      --ok-bg: #16301f;
+      --ok-border: #4fae67;
+      --note-bg: #142536;
+      --note-border: #4d9be0;
+      --warn-bg: #33260f;
+      --warn-border: #d99a3c;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+    }
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 1rem;
+    line-height: 1.6;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  a { color: var(--link); text-decoration: underline; text-underline-offset: 0.15em; }
+  a:hover { text-decoration-thickness: 0.15em; }
+
+  :focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  .skip-link {
+    position: absolute;
+    left: 0.75rem;
+    top: -4rem;
+    z-index: 100;
+    padding: 0.6rem 1rem;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-weight: 700;
+    border-radius: 6px;
+    text-decoration: none;
+    transition: top 120ms ease-in;
+  }
+
+  .skip-link:focus { top: 0.75rem; }
+
+  .site-header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.5rem;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.9rem 1.25rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .site-header h1 {
+    margin: 0;
+    font-size: 1.15rem;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+  }
+
+  .back-link {
+    display: inline-block;
+    padding: 0.4rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .back-link:hover { background: var(--surface-alt); }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 17rem) minmax(0, 1fr);
+    gap: 2rem;
+    max-width: 76rem;
+    margin: 0 auto;
+    padding: 2rem 1.25rem 4rem;
+    align-items: start;
+  }
+
+  .toc {
+    position: sticky;
+    top: 1rem;
+    padding: 1rem 1.1rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+  }
+
+  .toc h2 {
+    margin: 0 0 0.6rem;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+
+  .toc ol { margin: 0; padding-left: 1.2rem; }
+  .toc li { margin: 0.3rem 0; }
+  .toc a { text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+
+  main { min-width: 0; }
+
+  section {
+    margin: 0 0 2.5rem;
+    scroll-margin-top: 1rem;
+  }
+
+  section h2 {
+    margin: 0 0 0.6rem;
+    font-size: 1.5rem;
+    line-height: 1.25;
+    padding-bottom: 0.4rem;
+    border-bottom: 2px solid var(--border);
+  }
+
+  section h3 {
+    margin: 1.4rem 0 0.5rem;
+    font-size: 1.12rem;
+  }
+
+  p, ul, ol { max-width: 68ch; }
+  li { margin: 0.3rem 0; }
+
+  code, kbd, samp {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    font-size: 0.92em;
+  }
+
+  :not(pre) > code {
+    background: var(--code-bg);
+    color: var(--code-text);
+    padding: 0.12em 0.35em;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    word-break: break-word;
+  }
+
+  pre {
+    margin: 0.75rem 0;
+    padding: 0.9rem 1rem;
+    overflow-x: auto;
+    background: var(--code-bg);
+    color: var(--code-text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    line-height: 1.45;
+  }
+
+  pre code { background: none; border: 0; padding: 0; }
+
+  .callout {
+    margin: 1rem 0;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-left-width: 6px;
+    border-radius: 8px;
+    background: var(--surface);
+  }
+
+  .callout > :first-child { margin-top: 0; }
+  .callout > :last-child { margin-bottom: 0; }
+  .callout .callout-title { font-weight: 700; display: block; margin-bottom: 0.3rem; }
+  .callout.note { background: var(--note-bg); border-color: var(--note-border); }
+  .callout.warn { background: var(--warn-bg); border-color: var(--warn-border); }
+  .callout.ok { background: var(--ok-bg); border-color: var(--ok-border); }
+
+  .table-wrap {
+    margin: 1rem 0;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.95rem;
+    min-width: 34rem;
+  }
+
+  caption {
+    text-align: left;
+    padding: 0.55rem 0.75rem;
+    font-weight: 700;
+    background: var(--surface-alt);
+    border-bottom: 1px solid var(--border);
+  }
+
+  th, td {
+    padding: 0.55rem 0.75rem;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--border);
+  }
+
+  thead th {
+    background: var(--surface-alt);
+    font-size: 0.82rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  tbody tr:last-child th,
+  tbody tr:last-child td { border-bottom: 0; }
+
+  tbody th { font-weight: 700; white-space: nowrap; }
+
+  dl.terms { max-width: 68ch; }
+  dl.terms dt { font-weight: 700; margin-top: 0.7rem; }
+  dl.terms dd { margin: 0.15rem 0 0 0; color: var(--muted); }
+
+  .step-badge {
+    display: inline-block;
+    margin-right: 0.5rem;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-size: 0.75rem;
+    font-weight: 700;
+    vertical-align: middle;
+    letter-spacing: 0.04em;
+  }
+
+  .provenance {
+    display: inline-block;
+    padding: 0.05rem 0.45rem;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.85em;
+  }
+
+  .site-footer {
+    max-width: 76rem;
+    margin: 0 auto;
+    padding: 1.5rem 1.25rem 3rem;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+
+  @media (max-width: 52rem) {
+    .layout { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+    .toc { position: static; }
+    section h2 { font-size: 1.3rem; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .skip-link { transition: none; }
+  }
+
+  @media print {
+    .toc, .skip-link { display: none; }
+    .layout { display: block; }
+    body { color: #000; background: #fff; }
+  }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+
+<header class="site-header">
+  <h1>relatex Accessibility &amp; Workflow Guide</h1>
+  <a class="back-link" href="/">&#8592; Back to Workspace</a>
+</header>
+
+<div class="layout">
+  <nav class="toc" aria-label="Table of contents">
+    <h2>Contents</h2>
+    <ol>
+      <li><a href="#overview">Overview</a></li>
+      <li><a href="#build-fast">Step 1: Build Accessible Outputs (Fast)</a></li>
+      <li><a href="#source-lint">Step 2: Source Accessibility Lint</a></li>
+      <li><a href="#figure-alt">Step 3: Figure Alt Text &amp; Provenance</a></li>
+      <li><a href="#certify">Step 4: Final Certification (--accessible)</a></li>
+      <li><a href="#deliverables">Step 5: Inspecting Deliverables</a></li>
+      <li><a href="#cli-reference">Complete CLI Quick Reference</a></li>
+    </ol>
+  </nav>
+
+  <main id="main">
+    <section id="overview" aria-labelledby="overview-h">
+      <h2 id="overview-h">Overview</h2>
+      <p>
+        relatex converts a single LaTeX source file into accessible output in several target
+        formats at once. From the same <code>.tex</code> input it produces stdlib
+        <strong>HTML5 with native MathML</strong> (no MathJax, no image math), an
+        <strong>EPUB 3</strong> package whose content document carries the same MathML and
+        images, and a <strong>tagged PDF/UA-2</strong> file whose structure tree is derived
+        from the same conversion model.
+      </p>
+      <p>
+        Math is emitted as MathML elements so that screen readers and reading systems can
+        traverse it as structure rather than as a picture. Figures are emitted as real image
+        files beside the text, each with alternative text resolved from the source, an
+        author-side sidecar, or an explicit review step. Headings, lists, tables and note
+        structures are tagged rather than merely styled.
+      </p>
+      <p>
+        The workflow deliberately separates <strong>fast iteration</strong> from
+        <strong>final certification</strong>. During editing you build the outputs you can
+        inspect in seconds, and fix what is cheap to fix. Certification is a separate,
+        slower pass that launches a real headless browser, runs the axe-core rule engine
+        against light and dark themes, and only then lets the tooling make a conformance
+        claim. Splitting the two keeps the edit loop short while keeping every published
+        claim mechanically verified rather than assumed.
+      </p>
+      <div class="callout note">
+        <span class="callout-title">Why two speeds?</span>
+        The fast build takes roughly a second of relatex work plus LuaLaTeX and the PDF
+        route. The certification build adds a headless Chromium launch and a full axe-core
+        scan, which costs on the order of half a minute. You do not need that cost on every
+        keystroke, and you do not want to ship without it.
+      </div>
+    </section>
+
+    <section id="build-fast" aria-labelledby="build-fast-h">
+      <h2 id="build-fast-h"><span class="step-badge">Step 1</span>Build Accessible Outputs (Fast)</h2>
+      <p>Build all three primary outputs with one command:</p>
+      <pre><code>relatex PAPER.tex --html --epub --pdf-ua</code></pre>
+      <p>Each flag adds one deliverable, all cut from the same conversion model:</p>
+      <div class="table-wrap">
+        <table>
+          <caption>Outputs of the fast build</caption>
+          <thead>
+            <tr>
+              <th scope="col">Flag</th>
+              <th scope="col">Output</th>
+              <th scope="col">What it is</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><code>--html</code></th>
+              <td><code>html/index.html</code> and its assets</td>
+              <td>
+                HTML5 document with native MathML for mathematics, SVG or raster images for
+                figures, semantic headings and lists, and linked rather than embedded fonts.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row"><code>--epub</code></th>
+              <td><code>NAME.epub</code></td>
+              <td>
+                An EPUB 3 package: the content document plus a manifest, metadata, navigation
+                document and the image files it references, zipped into a single container.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row"><code>--pdf-ua</code></th>
+              <td><code>NAME-tagged.pdf</code></td>
+              <td>
+                A tagged PDF/UA-2 file produced through PDF route 2, with the structure tree
+                derived from the conversion model and validated by veraPDF.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        The HTML and EPUB outputs share one document model, so a fix to a heading level or a
+        figure description lands in both. The tagged PDF is generated through the second PDF
+        route, which preserves tagging and alternate text, and the result is checked with
+        veraPDF before it is reported as a PDF/UA-2 candidate.
+      </p>
+      <h3>Why this pass is fast</h3>
+      <p>
+        The fast build does <em>not</em> start a browser and does <em>not</em> run axe-core.
+        Those two steps are the expensive part of accessibility checking: launching headless
+        Chromium, loading the document twice, and executing the full rule set costs roughly
+        thirty seconds. Leaving them out keeps the iteration loop tight, so you can rebuild
+        after every content edit and still inspect real HTML, EPUB and PDF output.
+      </p>
+      <div class="callout warn">
+        <span class="callout-title">Not a certification</span>
+        A successful fast build means the files were produced and are internally consistent.
+        It does not mean WCAG, EPUB accessibility or PDF/UA-2 conformance has been verified.
+        Only <a href="#certify">Step 4</a> makes that claim.
+      </div>
+    </section>
+
+    <section id="source-lint" aria-labelledby="source-lint-h">
+      <h2 id="source-lint-h"><span class="step-badge">Step 2</span>Source Accessibility Lint</h2>
+      <p>Lint the source for accessibility problems that no converter can infer:</p>
+      <pre><code>relatex lint --accessibility PAPER.tex</code></pre>
+      <p>
+        This pass reasons about the LaTeX source itself, before conversion. It reports the
+        things that only the author can supply, because the information is genuinely absent
+        from the markup:
+      </p>
+      <ul>
+        <li>
+          <strong>Document language.</strong> Which natural language the text is in. This
+          cannot be guessed reliably and must be declared, so screen readers select the right
+          pronunciation rules and reading system.
+        </li>
+        <li>
+          <strong>Table header rules.</strong> Which row or column is the header, and whether
+          header cells span groups. A visual table does not tell a converter which cells are
+          headers; that has to be stated.
+        </li>
+        <li>
+          <strong>Meaningful link text.</strong> Link text such as "here" or "this link"
+          carries no information out of context. The lint flags it and asks for text that
+          describes the destination.
+        </li>
+        <li>
+          <strong>Figure descriptions.</strong> Whether a figure needs alternative text and
+          what it should say. A decorative rule needs none; a data plot needs a real
+          description. That judgement is the author's.
+        </li>
+      </ul>
+      <div class="callout note">
+        <span class="callout-title">Fix these first</span>
+        Source lint findings are the cheapest to fix and the most consequential: they change
+        the structure of every downstream output at once. Resolve them before spending time
+        on rendering details.
+      </div>
+    </section>
+
+    <section id="figure-alt" aria-labelledby="figure-alt-h">
+      <h2 id="figure-alt-h"><span class="step-badge">Step 3</span>Figure Alt Text &amp; Provenance</h2>
+      <p>
+        Alternative text for figures is resolved in a fixed order. relatex uses the first
+        source that yields a value, and records which source it used as the figure's
+        provenance.
+      </p>
+      <h3>Resolution order</h3>
+      <ol>
+        <li>
+          <strong>LaTeX source.</strong> An explicit optional argument such as
+          <code>\includegraphics[alt={...}]{...}</code>, or the dedicated
+          <code>\relatexalt</code> command, or an inferred mark from a conversion rule. This
+          is the strongest source: it lives beside the figure and travels with it.
+        </li>
+        <li>
+          <strong>Sidecar file.</strong> An entry in <code>relatex/alt.toml</code>, keyed by
+          the figure, when the source carries no usable text. This is where an author writes
+          descriptions without touching the manuscript markup.
+        </li>
+        <li>
+          <strong>Caption or fallback.</strong> If neither of the above supplies text, the
+          figure caption is used, and if there is no caption a conservative fallback
+          description is emitted. These are weakest and are marked as such.
+        </li>
+      </ol>
+      <h3>Working with the alt-text commands</h3>
+      <p>
+        For one window that builds the paper, drafts descriptions where needed, lets you
+        review every figure in place and then builds the tagged PDF, start
+        <code>relatex-ui --accessibility paper.tex [--allow-upload]</code>; it opens the
+        accessibility review page, and its Save button imports the texts you approve.
+      </p>
+      <dl class="terms">
+        <dt><code>relatex alt draft</code></dt>
+        <dd>
+          Propose alternative text for figures that have none, using the caption, nearby
+          prose or a model as a starting point, and write the proposals to the sidecar for
+          review. Nothing is presented as final.
+        </dd>
+        <dt><code>relatex alt set</code></dt>
+        <dd>
+          Write an explicit description for a named figure into <code>relatex/alt.toml</code>,
+          recording the author as the source of truth.
+        </dd>
+        <dt><code>relatex alt accept</code></dt>
+        <dd>
+          Promote a drafted or sampled description to an accepted one, moving its provenance
+          up to indicate it has been looked at and approved.
+        </dd>
+        <dt><code>relatex alt review</code></dt>
+        <dd>
+          List every figure whose description is still provisional, sampled or missing, so
+          you can see what remains before certification.
+        </dd>
+        <dt><code>relatex review</code></dt>
+        <dd>
+          The broader review pass over the document, which includes alt-text state alongside
+          other outstanding author decisions.
+        </dd>
+      </dl>
+      <div class="table-wrap">
+        <table>
+          <caption>Figure alt-text provenance values</caption>
+          <thead>
+            <tr>
+              <th scope="col">Provenance</th>
+              <th scope="col">Meaning</th>
+              <th scope="col">Strength</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><span class="provenance">source</span></th>
+              <td>Alternative text came directly from the LaTeX markup, such as an explicit alt argument or a relatex command.</td>
+              <td>Strongest</td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="provenance">author</span></th>
+              <td>An author wrote the description explicitly in the alt sidecar.</td>
+              <td>Strong</td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="provenance">reviewed</span></th>
+              <td>A drafted description was examined and accepted by a person.</td>
+              <td>Strong</td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="provenance">sampled</span></th>
+              <td>A description was taken from surrounding text or a caption sample and not individually confirmed.</td>
+              <td>Weak</td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="provenance">model</span></th>
+              <td>A description was generated by a model and has not been accepted by a person.</td>
+              <td>Weak</td>
+            </tr>
+            <tr>
+              <th scope="row"><span class="provenance">missing</span></th>
+              <td>No description exists; only a generic fallback is available, or the figure is unlabelled.</td>
+              <td>Incomplete</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout ok">
+        <span class="callout-title">Sidecar edits are cheap</span>
+        Editing <code>relatex/alt.toml</code> only reruns the export step. It does not rerun
+        LuaLaTeX, because the alt text does not change the typeset document. You can revise
+        descriptions and rebuild HTML, EPUB and the tagged PDF in a fraction of a full build.
+      </div>
+    </section>
+
+    <section id="certify" aria-labelledby="certify-h">
+      <h2 id="certify-h"><span class="step-badge">Step 4</span>Final Certification (--accessible)</h2>
+      <p>Run the full accessibility certification pass with:</p>
+      <pre><code>relatex PAPER.tex --accessible</code></pre>
+      <p>
+        This is the slow pass. It launches headless Chromium, loads the produced HTML in
+        <strong>both the light and the dark theme</strong>, and runs the axe-core rules
+        against each. Checking both themes matters because contrast failures and some
+        visibility problems only appear under one colour scheme; a document that passes in
+        light mode can still fail in dark mode.
+      </p>
+      <p>
+        The result gates the conformance claims. Per decision 080, relatex stamps a WCAG,
+        EPUB accessibility or PDF/UA-2 claim only when the corresponding check has been
+        mechanically verified. A claim is never emitted on the strength of intent, a manual
+        inspection, or a previous run against different content. When a rule fails, the claim
+        is withheld and the failure is reported.
+      </p>
+      <p>
+        The pass writes its findings to <code>accessibility.html</code>, a human-readable
+        report listing each check, its theme, its outcome and the locations involved. That
+        report is the artefact you read before publishing; it is the evidence behind any
+        conformance statement the tooling makes.
+      </p>
+      <div class="callout note">
+        <span class="callout-title">When to run it</span>
+        Run certification when the content is settled and the figure descriptions are
+        accepted. Running it on every edit wastes the browser launch; running it once before
+        publication is the intended cadence.
+      </div>
+    </section>
+
+    <section id="deliverables" aria-labelledby="deliverables-h">
+      <h2 id="deliverables-h"><span class="step-badge">Step 5</span>Inspecting Deliverables</h2>
+      <p>Before you publish, read each output with the question it is meant to answer:</p>
+      <div class="table-wrap">
+        <table>
+          <caption>What to check in each deliverable</caption>
+          <thead>
+            <tr>
+              <th scope="col">File</th>
+              <th scope="col">What to check</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><code>accessibility.html</code></th>
+              <td>
+                Every check passes in both themes, no rule is reported as failed or skipped,
+                and each conformance claim shown is one you can stand behind. This is the
+                certification evidence.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row"><code>html/index.html</code></th>
+              <td>
+                Open it in a browser and in a screen reader. Confirm math reads as structure,
+                headings form a sensible outline, images have the intended descriptions, links
+                make sense out of context, and tables expose their headers.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row"><code>NAME.epub</code></th>
+              <td>
+                Open it in an EPUB reading system. Confirm the navigation document lists the
+                chapters, images display with their descriptions available, math is not a
+                bitmap, and the package validates and opens without warnings.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row"><code>NAME-tagged.pdf</code></th>
+              <td>
+                Open it in a PDF reader with a structure or tags panel. Confirm the structure
+                tree reflects headings, lists and tables, figures carry alternate text, and
+                the document is tagged rather than a flat page image. veraPDF should report
+                no PDF/UA-2 violations.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        The four deliverables answer different questions: the report says the checks passed,
+        the HTML shows the reading experience, the EPUB shows the packaged reading system
+        experience, and the tagged PDF shows the structure tree. Inspect each one rather than
+        inferring one from another.
+      </p>
+    </section>
+
+    <section id="cli-reference" aria-labelledby="cli-reference-h">
+      <h2 id="cli-reference-h">Complete CLI Quick Reference</h2>
+      <p>The commands you will use most, grouped by purpose:</p>
+      <div class="table-wrap">
+        <table>
+          <caption>CLI commands</caption>
+          <thead>
+            <tr>
+              <th scope="col">Command</th>
+              <th scope="col">Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><code>convert</code></th>
+              <td>Convert a LaTeX source to the requested outputs, such as HTML, EPUB or a tagged PDF. The general entry point behind the format flags.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>lint</code></th>
+              <td>Check the source for problems. With <code>--accessibility</code> it reports the author-only decisions: language, table headers, link text and figure descriptions.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>alt draft</code></th>
+              <td>Propose alternative text for figures that lack it and record the proposals for review.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>alt review</code></th>
+              <td>List figures whose descriptions are provisional, sampled or missing.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>alt accept</code></th>
+              <td>Promote a proposed description to an accepted, reviewed one.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>alt set</code></th>
+              <td>Write an explicit description for a named figure and record the author as its source.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>alt import</code></th>
+              <td>Bring in existing descriptions from another source and merge them into the alt sidecar.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>review</code></th>
+              <td>Run the broader document review pass, including alt-text state and other outstanding author decisions.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>doctor</code></th>
+              <td>Check the local environment: which external tools are present, which routes are available, and what is missing.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>inspect</code></th>
+              <td>Examine a produced artifact, such as the conversion model or a package, without rebuilding it.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>capabilities</code></th>
+              <td>Report what this build can do: formats, routes and feature support.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>config</code></th>
+              <td>Show or adjust configuration that affects conversion and checking.</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>bib-clean</code></th>
+              <td>Clean and normalise bibliography data used during conversion.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout note">
+        <span class="callout-title">Typical sequence</span>
+        <code>relatex PAPER.tex --html --epub --pdf-ua</code>, then
+        <code>relatex lint --accessibility PAPER.tex</code>, then the
+        <code>alt</code> and <code>review</code> commands until nothing is provisional, then
+        <code>relatex PAPER.tex --accessible</code>, then inspect the four deliverables.
+      </div>
+    </section>
+  </main>
+</div>
+
+<footer class="site-footer">
+  <p>
+    relatex Accessibility &amp; Workflow Guide. Conformance claims are made only when
+    mechanically verified. Use the table of contents to move between steps, or return to the
+    workspace to begin a build.
+  </p>
+</footer>
+</body>
+</html>

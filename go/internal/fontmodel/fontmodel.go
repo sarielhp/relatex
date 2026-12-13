@@ -18,10 +18,12 @@ type FontFamily struct {
 	Generic string
 }
 
-// FontItem is the typed validation view of one entry in document.json's fonts.items.
+// FontItem is the typed view of one entry in document.json's fonts.items.
 type FontItem struct {
 	FontName  string
 	CSSFamily string
+	Families  []string
+	Generic   string
 	File      *LinkedFont
 }
 

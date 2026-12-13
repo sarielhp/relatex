@@ -57,6 +57,40 @@ func TestRowsOfAWrappingCellJoinAgain(t *testing.T) {
 	}
 }
 
+// A caption set after a row break in an unwrapped cell (a figure* tabularx whose minipage
+// caption opens a row, papers3/0776): rowLines clones the caption's first text span to trim
+// its indent, and the clone must keep the caption-start origin or the cell's caption block
+// starts at the span after the caption instead of at the caption itself.
+func TestRowCloneKeepsCaptionStartOrigin(t *testing.T) {
+	e := &rich{origins: map[*Span]*SpanOrigin{}, cells: map[string]*CellDecl{key(int64(1)): {Kind: "l", HasKind: true}}}
+	image := plainSpan(e, "")
+	image.Type = "image"
+	brk := &Span{Type: "text", Text: " ", HasText: true, LineBreak: true, HasLineBreak: true}
+	e.origins[brk] = &SpanOrigin{Table: int64(1), HasTable: true, Cell: int64(1), HasCell: true, HasLineIndent: true}
+	caption := startedSpan(e, "Figure 2: The")
+	e.origins[caption].CaptionStart, e.origins[caption].HasCaptionStart = int64(9), true
+	lines := e.rowLines(int64(1), []*Span{image, brk, caption, plainSpan(e, " structure")})
+	if orig := e.origin(lines[2]); !orig.HasCaptionStart || orig.CaptionStart != int64(9) || !orig.ParagraphStart {
+		t.Fatalf("cloned caption span origin = %+v, want the caption start kept", orig)
+	}
+	blocks := e.cellBlocks(lines, nil)
+	if len(blocks) != 2 || blocks[1].Start != 2 || !blocks[1].HasCaption || blocks[1].Caption != int64(9) {
+		t.Fatalf("cell blocks = %+v, want the caption block at the caption span", blocks)
+	}
+}
+
+// The wrapping cell joins a row's text into a clone of the span before the break; the joined
+// span likewise keeps that span's origin.
+func TestJoinedWrappingCloneKeepsOrigin(t *testing.T) {
+	e, spans := rowCell("p", 0)
+	e.origins[spans[0]] = &SpanOrigin{Table: int64(1), HasTable: true, Cell: int64(1), HasCell: true,
+		ParagraphStart: true, CaptionStart: int64(9), HasCaptionStart: true}
+	got := e.rowLines(int64(1), spans)
+	if len(got) != 1 || !e.origin(got[0]).HasCaptionStart {
+		t.Fatalf("joined span origin = %+v, want the caption start kept", e.origin(got[0]))
+	}
+}
+
 // A cell with no break is left alone.
 func TestCellWithoutBreaksIsUnchanged(t *testing.T) {
 	e, spans := rowCell("l", 0)

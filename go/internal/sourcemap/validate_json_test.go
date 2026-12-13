@@ -322,3 +322,25 @@ func TestLegacyGroupAndIndexRefusals(t *testing.T) {
 	_, err = Membership(map[string]any{"words": []any{map[string]any{}}})
 	assertFailure(t, err, `key not found: "id"`, true)
 }
+
+func TestLinkedChainEnforcesMaxFragments(t *testing.T) {
+	words := make([]map[string]any, maxFragments+1)
+	ids := make([]any, maxFragments+1)
+	positions := make(map[any]int, maxFragments+1)
+	for i := range words {
+		id := "w" + string(rune('a'+(i%26))) + string(rune('0'+(i/26)))
+		ids[i] = id
+		positions[id] = i
+		words[i] = map[string]any{"id": id}
+	}
+	for i := 0; i < maxFragments; i++ {
+		words[i]["continues"] = ids[i+1]
+	}
+	reader := &jsonReader{}
+	if _, ok := reader.linkedChain(ids, words, positions); ok {
+		t.Fatalf("linkedChain accepted %d fragments (max %d)", len(ids), maxFragments)
+	}
+	if _, ok := reader.linkedChain(ids[:maxFragments], words[:maxFragments], positions); !ok {
+		t.Fatalf("linkedChain rejected %d fragments (max %d)", maxFragments, maxFragments)
+	}
+}

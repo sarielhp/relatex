@@ -1,0 +1,428 @@
+package main
+
+import (
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/figdesc"
+	"github.com/sarielhp/relatex/internal/fspath"
+	"github.com/sarielhp/relatex/internal/ojson"
+)
+
+// DescriberInfo summarizes the configured AI alt-text describer from global and paper config.
+type DescriberInfo struct {
+	Configured bool     `json:"configured"`
+	Command    []string `json:"command"`
+	Endpoint   string   `json:"endpoint"`
+	Model      string   `json:"model"`
+	Models     []string `json:"models"`
+	Uploads    bool     `json:"uploads"`
+}
+
+// PaperState is the JSON snapshot served to the UI at GET /api/state.
+type PaperState struct {
+	PaperDir          string        `json:"paper_dir"`
+	Target            string        `json:"target"`
+	DisplayName       string        `json:"display_name"`
+	OutputDir         string        `json:"output_dir"`
+	ProductDir        string        `json:"product_dir"`
+	RelatexBin        string        `json:"relatex_bin"`
+	Running           bool          `json:"running"`
+	ActiveCommand     string        `json:"active_command"`
+	HasBuild          bool          `json:"has_build"`
+	HasHTML           bool          `json:"has_html"`
+	HasEPUB           bool          `json:"has_epub"`
+	HasPDFUA          bool          `json:"has_pdfua"`
+	HasBrowserCert    bool          `json:"has_browser_cert"`
+	HasA11yPage       bool          `json:"has_a11y_page"`
+	WebClaim          string        `json:"web_claim"`
+	PDFUAStatus       string        `json:"pdfua_status"`
+	AxeViolations     int           `json:"axe_violations"`
+	Figures           []FigureState `json:"figures"`
+	Counts            FigureCounts  `json:"counts"`
+	Describer         DescriberInfo `json:"describer"`
+	RecommendedStep   int           `json:"recommended_step"`
+	RecommendedReason string        `json:"recommended_reason"`
+}
+
+// FigureState describes one figure's alt-text status and image preview path.
+type FigureState struct {
+	Key         string `json:"key"`
+	File        string `json:"file"`
+	Caption     string `json:"caption"`
+	Alt         string `json:"alt"`
+	Long        string `json:"long"`
+	Details     string `json:"details"`
+	Decorative  bool   `json:"decorative"`
+	Provenance  string `json:"provenance"`
+	Model       string `json:"model"`
+	Drafted     string `json:"drafted"`
+	RestedOn    string `json:"rested_on"`
+	ImageURL    string `json:"image_url"`
+	NeedsReview bool   `json:"needs_review"`
+	Missing     bool   `json:"missing"`
+}
+
+// FigureCounts summarizes figure description coverage.
+type FigureCounts struct {
+	Total      int `json:"total"`
+	Described  int `json:"described"`
+	Missing    int `json:"missing"`
+	Unreviewed int `json:"unreviewed"`
+	Source     int `json:"source"`
+}
+
+func (a *app) productDir() string {
+	if a.outputDir != "" && fileExists(filepath.Join(a.outputDir, "document.json.gz")) {
+		return a.outputDir
+	}
+	realDir := a.paperDir
+	if r, err := fspath.RealAbs(a.paperDir); err == nil {
+		realDir = r
+	}
+	sum := sha256.Sum256([]byte(realDir))
+	root := os.Getenv("RELATEX_PROJECTS_DIR")
+	if root == "" {
+		root = filepath.Join(command.CacheRoot(), "p")
+	}
+	return filepath.Join(root, hex.EncodeToString(sum[:])[:8], "product")
+}
+
+func (a *app) effectiveOutDir() string {
+	if a.outputDir != "" {
+		return a.outputDir
+	}
+	return a.paperDir
+}
+
+func (a *app) inspectState() PaperState {
+	prod := a.productDir()
+	out := a.effectiveOutDir()
+	running, activeCmd := a.runner.status()
+	st := PaperState{
+		PaperDir:      a.paperDir,
+		Target:        a.target,
+		DisplayName:   filepath.Base(a.target),
+		OutputDir:     out,
+		ProductDir:    prod,
+		RelatexBin:    a.relatexBin,
+		Running:       running,
+		ActiveCommand: activeCmd,
+		HasBuild:      fileExists(filepath.Join(prod, "document.json.gz")),
+		HasHTML:       a.findHTMLDir(out, prod) != "",
+		HasEPUB:       hasMatchingFile(out, ".epub") || hasMatchingFile(prod, ".epub"),
+		HasPDFUA:      fileExists(filepath.Join(prod, "pdf-ua", "export.json")) || hasMatchingFile(out, "-tagged.pdf"),
+		HasA11yPage:   a.findA11yPage(out, prod) != "",
+		Figures:       []FigureState{},
+	}
+	readA11yJSON(filepath.Join(prod, "accessibility.json"), &st)
+	readPDFUAJSON(filepath.Join(prod, "pdf-ua", "export.json"), &st)
+	st.Figures, st.Counts = a.collectFigures(prod, out)
+	st.Describer = readDescriberInfo(a.paperDir)
+	st.RecommendedStep, st.RecommendedReason = recommendStep(st)
+	return st
+}
+
+func (a *app) findHTMLDir(out, prod string) string {
+	for _, dir := range []string{filepath.Join(prod, "html"), filepath.Join(out, "html")} {
+		if fileExists(filepath.Join(dir, "index.html")) {
+			return dir
+		}
+	}
+	return ""
+}
+
+func (a *app) findA11yPage(out, prod string) string {
+	candidates := []string{
+		filepath.Join(out, "html", "accessibility.html"),
+		filepath.Join(out, "accessibility.html"),
+		filepath.Join(prod, "accessibility.html"),
+		filepath.Join(prod, "html", "accessibility.html"),
+	}
+	for _, p := range candidates {
+		if fileExists(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+func readA11yJSON(path string, st *PaperState) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var report map[string]any
+	if json.Unmarshal(data, &report) != nil {
+		return
+	}
+	st.HasBrowserCert = report["status"] == "measured"
+	if claim, ok := report["claim"].(string); ok {
+		st.WebClaim = claim
+	}
+	if axe, ok := report["axe"].(map[string]any); ok {
+		if v, ok := axe["violations"].([]any); ok {
+			st.AxeViolations = len(v)
+		}
+	}
+}
+
+func readPDFUAJSON(path string, st *PaperState) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var report map[string]any
+	if json.Unmarshal(data, &report) != nil {
+		return
+	}
+	if status, ok := report["status"].(string); ok {
+		st.PDFUAStatus = status
+	}
+}
+
+func (a *app) collectFigures(prod, out string) ([]FigureState, FigureCounts) {
+	sidecar, _ := figdesc.Read(filepath.Join(a.paperDir, figdesc.FileName))
+	doc := readDocumentBundle(filepath.Join(prod, "document.json.gz"))
+	figs := safeFigures(doc)
+	htmlDir := a.findHTMLDir(out, prod)
+
+	result := make([]FigureState, 0, len(figs))
+	seen := make(map[string]bool, len(figs))
+	var counts FigureCounts
+	for _, f := range figs {
+		fs := buildFigureState(f, sidecar, htmlDir)
+		result = append(result, fs)
+		seen[f.Key] = true
+		tallyFigure(&counts, fs)
+	}
+	if sidecar != nil {
+		for _, key := range sidecar.Keys() {
+			if seen[key] {
+				continue
+			}
+			fs := sidecarOnlyFigureState(sidecar.Entries[key], htmlDir)
+			result = append(result, fs)
+			tallyFigure(&counts, fs)
+		}
+	}
+	return result, counts
+}
+
+func tallyFigure(counts *FigureCounts, fs FigureState) {
+	counts.Total++
+	switch {
+	case fs.Provenance == "source":
+		counts.Source++
+		counts.Described++
+	case fs.NeedsReview:
+		counts.Unreviewed++
+	case fs.Missing:
+		counts.Missing++
+	default:
+		counts.Described++
+	}
+}
+
+func sidecarOnlyFigureState(entry *figdesc.Entry, htmlDir string) FigureState {
+	fs := FigureState{
+		Key:        entry.Key,
+		Alt:        entry.Alt,
+		Long:       entry.Long,
+		Details:    entry.Details,
+		Decorative: entry.Decorative,
+		Provenance: entry.Provenance,
+		Model:      entry.Model,
+		Drafted:    entry.Drafted,
+		RestedOn:   entry.RestedOn,
+	}
+	if fs.Provenance == "" {
+		fs.Provenance = figdesc.Author
+	}
+	fs.NeedsReview = fs.Provenance == figdesc.Model
+	fs.Missing = strings.TrimSpace(fs.Alt) == "" && !fs.Decorative
+	if htmlDir != "" {
+		for _, ext := range []string{".svg", ".png", ".jpg", ".jpeg", ".webp"} {
+			name := entry.Key + ext
+			if fileExists(filepath.Join(htmlDir, "figs", name)) {
+				fs.File = "figs/" + name
+				fs.ImageURL = "/figs/" + name
+				break
+			}
+		}
+	}
+	return fs
+}
+
+func buildFigureState(f *figdesc.Figure, sidecar *figdesc.Sidecar, htmlDir string) FigureState {
+	fs := FigureState{
+		Key:     f.Key,
+		File:    f.File,
+		Caption: f.Caption,
+	}
+	if htmlDir != "" && f.File != "" && fileExists(filepath.Join(htmlDir, filepath.FromSlash(f.File))) {
+		fs.ImageURL = "/figs/" + strings.TrimPrefix(f.File, "figs/")
+	}
+	var entry *figdesc.Entry
+	if sidecar != nil {
+		entry = sidecar.Entries[f.Key]
+	}
+	if f.FromSource() || (f.FromMacro() && (entry == nil || entry.Provenance == figdesc.Model || entry.Provenance == figdesc.Sampled)) {
+		fs.Provenance = "source"
+		fs.Alt = f.Alt()
+		fs.Long = f.Long()
+		fs.Details = f.Details()
+		return fs
+	}
+	if entry != nil && (strings.TrimSpace(entry.Alt) != "" || entry.Decorative) {
+		fs.Alt = entry.Alt
+		fs.Long = entry.Long
+		fs.Details = entry.Details
+		fs.Decorative = entry.Decorative
+		fs.Provenance = entry.Provenance
+		fs.Model = entry.Model
+		fs.Drafted = entry.Drafted
+		fs.RestedOn = entry.RestedOn
+		if fs.Provenance == "" {
+			fs.Provenance = figdesc.Author
+		}
+		fs.NeedsReview = fs.Provenance == figdesc.Model
+		return fs
+	}
+	fs.Provenance = "missing"
+	fs.Missing = true
+	return fs
+}
+
+func readDocumentBundle(bundlePath string) map[string]any {
+	f, err := os.Open(bundlePath)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = gz.Close() }()
+	decoded, err := ojson.Decode(gz)
+	if err != nil {
+		return nil
+	}
+	root, _ := ojson.Plain(decoded).(map[string]any)
+	payload, _ := root["payload"].(map[string]any)
+	doc, _ := payload["document"].(map[string]any)
+	return doc
+}
+
+func safeFigures(doc map[string]any) (figs []*figdesc.Figure) {
+	if doc == nil {
+		return nil
+	}
+	defer func() {
+		if recover() != nil {
+			figs = nil
+		}
+	}()
+	return figdesc.Figures("", doc)
+}
+
+func recommendStep(st PaperState) (int, string) {
+	if !st.HasBuild {
+		return 1, "Build the HTML, EPUB, and tagged PDF outputs first (fast pass, skipping browser verification)."
+	}
+	if st.Counts.Missing > 0 {
+		return 3, "Some figures have no description yet. Draft or enter alt text in Step 3 before certifying."
+	}
+	if st.Counts.Unreviewed > 0 {
+		return 3, "Model-drafted figure descriptions are waiting for your review and acceptance in Step 3."
+	}
+	if !st.HasBrowserCert {
+		return 4, "Outputs and descriptions are ready. Run Step 4 (--accessible) to certify in Chromium and stamp conformance claims."
+	}
+	return 5, "Conversion is certified. Open accessibility.html or html/index.html in Step 5 to inspect the deliverables."
+}
+
+func (a *app) handleFig(w http.ResponseWriter, r *http.Request) {
+	rel := cleanSubpath(strings.TrimPrefix(r.URL.Path, "/figs/"))
+	if rel == "" {
+		http.Error(w, "Invalid figure path", http.StatusBadRequest)
+		return
+	}
+	htmlDir := a.findHTMLDir(a.effectiveOutDir(), a.productDir())
+	if htmlDir == "" {
+		http.NotFound(w, r)
+		return
+	}
+	full := filepath.Join(htmlDir, "figs", filepath.FromSlash(rel))
+	if !fileExists(full) {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeFile(w, r, full)
+}
+
+func (a *app) handlePreview(w http.ResponseWriter, r *http.Request) {
+	rel := cleanSubpath(strings.TrimPrefix(r.URL.Path, "/preview/"))
+	if rel == "" {
+		rel = "index.html"
+	}
+	out, prod := a.effectiveOutDir(), a.productDir()
+	if rel == "accessibility.html" {
+		if p := a.findA11yPage(out, prod); p != "" {
+			http.ServeFile(w, r, p)
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
+	htmlDir := a.findHTMLDir(out, prod)
+	if htmlDir == "" {
+		http.NotFound(w, r)
+		return
+	}
+	full := filepath.Join(htmlDir, filepath.FromSlash(rel))
+	if !fileExists(full) {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeFile(w, r, full)
+}
+
+func cleanSubpath(raw string) string {
+	if raw == "" || strings.HasPrefix(raw, "/") || strings.Contains(raw, "\\") {
+		return ""
+	}
+	cleaned := path.Clean("/" + raw)
+	cleaned = strings.TrimPrefix(cleaned, "/")
+	if cleaned == "" || cleaned == "." || strings.HasPrefix(cleaned, "..") {
+		return ""
+	}
+	return cleaned
+}
+
+func fileExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir()
+}
+
+func hasMatchingFile(dir, suffix string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), suffix) {
+			return true
+		}
+	}
+	return false
+}

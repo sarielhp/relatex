@@ -246,16 +246,6 @@ func (e *Evidence) emptyEntityTargetBlocks(label *LabelRecord, entity any) ([]*B
 }
 
 func (e *Evidence) equationBlocks(label *LabelRecord, blocks []*Block) []*Block {
-	equations := 0
-	for _, record := range e.input.Diagnostics {
-		if record.Code == "equation_context" && record.Source == "latex-equation-hooks" &&
-			equalValues(record.Entity, label.TargetEntity) && less(record.Seq, label.Seq) {
-			equations++
-		}
-	}
-	if equations != 1 {
-		return []*Block{}
-	}
 	displays := []*Block{}
 	pictures := []*Block{}
 	for _, block := range blocks {
@@ -265,6 +255,23 @@ func (e *Evidence) equationBlocks(label *LabelRecord, blocks []*Block) []*Block 
 		if hasSpan(block, func(span *Span) bool { return span.Type == "rendered_graphic" }) {
 			pictures = append(pictures, block)
 		}
+	}
+	equations := 0
+	for _, record := range e.input.Diagnostics {
+		if record.Code == "equation_context" && record.Source == "latex-equation-hooks" &&
+			equalValues(record.Entity, label.TargetEntity) && less(record.Seq, label.Seq) {
+			equations++
+		}
+	}
+	if equations != 1 {
+		// An IEEEeqnarray's rows open no equation context (cellrows.go): a label recorded in a
+		// float cell (papers6/0519 eq0rr1+, number 45) names the one cell-row display printing
+		// its number, not its float's caption. Any other label keeps the context rule: a number
+		// printed by several displays, or by a non-cell display, binds nothing here.
+		if cell := e.cellRowPrintingDisplays(displays, printedLabelNumber(label)); len(cell) == 1 {
+			return cell
+		}
+		return []*Block{}
 	}
 	// An eqnarray whose rows were set as several displays: the label names the display that prints its
 	// number, as trailing text or in its formula's row label cell (a \label at a row's end, fourth cohort 1038).
@@ -316,24 +323,37 @@ func tagBlocks(blocks []*Block, label *LabelRecord) []*Block {
 	return tags
 }
 
-// taggedDisplays are the displays whose last span is the text "(number)": the ones printing that
-// equation number beside their formula.
+// taggedDisplays are the displays whose last text is "(number)": the ones printing that
+// equation number beside their formula. A space span may follow the tag (an IEEEeqnarray
+// row's number block, papers6/0519: the "(45)" span, then a space); the tag itself stays
+// whole in one span, as before.
 func taggedDisplays(displays []*Block, number string) []*Block {
 	if number == "" {
 		return nil
 	}
 	tagged := []*Block{}
 	for _, display := range displays {
-		spans := display.Content
-		if len(spans) == 0 {
-			continue
-		}
-		last := spans[len(spans)-1]
-		if last.Type == "text" && strings.TrimSpace(last.Text) == "("+number+")" {
+		if printsTrailingTag(display.Content, number) {
 			tagged = append(tagged, display)
 		}
 	}
 	return tagged
+}
+
+// printsTrailingTag: the block's last non-space text span is "(number)".
+func printsTrailingTag(spans []*Span, number string) bool {
+	tag := "(" + number + ")"
+	for end := len(spans); end > 0; end-- {
+		span := spans[end-1]
+		if span.Type != "text" {
+			return false
+		}
+		if stripSpace(span.Text) == "" {
+			continue
+		}
+		return stripSpace(span.Text) == tag
+	}
+	return false
 }
 
 // subreference: \subref names subcaption's sub@X, which holds only the subfigure's letter:

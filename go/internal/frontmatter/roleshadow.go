@@ -302,6 +302,21 @@ func byInstance(spans []roleSpan) map[int64][]string {
 	return groups
 }
 
+// allInstances merges every instance's texts in ascending instance order.
+func allInstances(spans []roleSpan) []string {
+	groups := byInstance(spans)
+	keys := make([]int64, 0, len(groups))
+	for key := range groups {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	var all []string
+	for _, key := range keys {
+		all = append(all, groups[key]...)
+	}
+	return all
+}
+
 func instanceGroups(spans []roleSpan) [][]roleSpan {
 	index := map[int64]int{}
 	var groups [][]roleSpan
@@ -378,7 +393,7 @@ func RoleShadowTyped(data StreamData) (RoleFront, bool) {
 	if profile == "IEEEtran" && sizes.italicRunIn(facts["authors"], owners) && len(shadow.Authors) > 0 {
 		shadow.Authors, shadow.NamesRunIn = nil, roleText(facts["authors"], spans["authors"]).Text
 	}
-	bindNoteEmails(shadow.Authors, byInstance(spans["thanks"])[1], noteAddresses[profile])
+	bindNoteEmails(shadow.Authors, allInstances(spans["thanks"]), noteAddresses[profile])
 	shadow.dropStrayWebAddresses()
 	shadow.NamesStyle = roleText(facts["authors"], spans["authors"]).Style
 	shadow.TitleTyped, shadow.NamesTyped = typedText(facts["title"]), typedText(facts["authors"])

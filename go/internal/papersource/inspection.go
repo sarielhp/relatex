@@ -28,6 +28,9 @@ func (s *Source) loadAndInspectStream(stage PassStage, pass int, tree []printtre
 		return nil, systemError{err}
 	}
 	command.Trace("reconcile: stream loaded")
+	if err = s.refuseIncludedPDFOnly(loaded.Records); err != nil {
+		return nil, err
+	}
 	header := loaded.Header()
 	if header["adapter"] != s.adapter || header["input"] != s.inputSHA || !canonjson.Equal(header["pass"], int64(pass)) {
 		return nil, failuref("Paper stream identity mismatch")
@@ -421,7 +424,9 @@ func decodeOneOwnerRecord(record map[string]any, code, kind string) (OwnerStream
 		it, _ := im["type"].(string)
 		txt, _ := im["text"].(string)
 		sym, hasSym := im["symbol"].(int64)
-		items[i] = OwnerFlowItem{Type: it, Text: txt, Symbol: sym, HasSymbol: hasSym, Tag: im["tag"] == true}
+		mark, hasMark := im["note_mark"].(int64)
+		items[i] = OwnerFlowItem{Type: it, Text: txt, Symbol: sym, HasSymbol: hasSym, Tag: im["tag"] == true,
+			NoteMark: mark, HasNoteMark: hasMark}
 	}
 	return OwnerStreamRecord{
 		Code: code, Kind: kind, Type: recType, Name: name, Group: group,

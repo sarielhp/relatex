@@ -40,6 +40,33 @@ func TestJoinMultlineIsTheWholeMultline(t *testing.T) {
 	}
 }
 
+// An IEEEeqnarray's cells (each its own inline formula, papers6/0519) join into one eqnarray
+// row: an empty label cell and each cell's math in its own cell.
+func TestJoinEqnarrayCellsIsOneRow(t *testing.T) {
+	cell := func(text string) string {
+		return `<math xmlns="http://www.w3.org/1998/Math/MathML"><mstyle displaystyle="true"><mi>` + text + `</mi></mstyle></math>`
+	}
+	want := `<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mtable class="eqnarray"><mtr>` +
+		`<mtd intent=":equation-label"><mtext></mtext></mtd>` +
+		`<mtd><mrow><mstyle displaystyle="true"><mi>a</mi></mstyle></mrow></mtd>` +
+		`<mtd><mrow><mstyle displaystyle="true"><mi>=</mi></mstyle></mrow></mtd>` +
+		`<mtd><mrow><mstyle displaystyle="true"><mi>b</mi></mstyle></mrow></mtd></mtr></mtable></math>`
+	joined, ok := JoinEqnarrayCells([]string{cell("a"), cell("="), cell("b")})
+	if !ok || joined != want {
+		t.Fatalf("joined %v %s\nwant %s", ok, joined, want)
+	}
+	for _, parts := range [][]string{
+		{},
+		{`<math></math>`},
+		{multline(firstLine)},
+		{cell("a"), "bare"},
+	} {
+		if joined, ok := JoinEqnarrayCells(parts); ok {
+			t.Errorf("%v joined into %s", parts, joined)
+		}
+	}
+}
+
 // Only multline tables join: an align row, a bare formula or a table with text between rows does not.
 func TestJoinMultlineRefusesOtherFormulas(t *testing.T) {
 	align := `<math display="block"><mtable class="align">` + firstLine + `</mtable></math>`

@@ -129,7 +129,7 @@ func (t *tagger) pageSpans(page *prepared, leafOf func(int) string) []span {
 	return spans
 }
 
-// placeImages gives each image of the model the first unclaimed image or form placement whose
+// placeImages gives each image of the model the closest unclaimed image or form placement whose
 // size agrees within 1 bp, on the page its block was bound on first, then on the nearest page. A
 // drawn picture has no such placement: its box places it (pictures.go).
 func placeImages(pages []*prepared, images []imagePiece, drawn map[string]bool) {
@@ -149,9 +149,12 @@ func placeImages(pages []*prepared, images []imagePiece, drawn map[string]bool) 
 // pagesByDistance orders the pages by their distance from a page.
 func pagesByDistance(pages []*prepared, number int) []*prepared {
 	ordered := make([]*prepared, 0, len(pages))
-	for distance := 0; len(ordered) < len(pages) && distance <= len(pages); distance++ {
+	if number >= 1 && number <= len(pages) {
+		ordered = append(ordered, pages[number-1])
+	}
+	for distance := 1; len(ordered) < len(pages) && distance <= len(pages); distance++ {
 		for _, candidate := range []int{number - distance, number + distance} {
-			if candidate >= 1 && candidate <= len(pages) && (distance > 0 || candidate == number) {
+			if candidate >= 1 && candidate <= len(pages) {
 				ordered = append(ordered, pages[candidate-1])
 			}
 		}
@@ -159,11 +162,12 @@ func pagesByDistance(pages []*prepared, number int) []*prepared {
 	return ordered
 }
 
-// claim finds an unclaimed image or form placement of the size.
+// claim finds the closest unclaimed image or form placement whose size agrees within 1 bp.
 func (page *prepared) claim(size [2]float64) (int, bool) {
 	if page.failure != "" {
 		return 0, false
 	}
+	best, bestDiff := -1, math.Inf(1)
 	for index, entry := range page.items {
 		if _, taken := page.objects[index]; taken || entry.kind != kindObject {
 			continue
@@ -171,11 +175,26 @@ func (page *prepared) claim(size [2]float64) (int, bool) {
 		if entry.xobject != "Image" && entry.xobject != "Form" {
 			continue
 		}
-		if math.Abs(size[0]-entry.size[0]) <= 1 && math.Abs(size[1]-entry.size[1]) <= 1 {
-			return index, true
+		if diff, ok := sizeMatch(size, entry); ok && diff < bestDiff {
+			best, bestDiff = index, diff
 		}
 	}
-	return 0, false
+	return best, best >= 0
+}
+
+func sizeMatch(want [2]float64, entry item) (float64, bool) {
+	best, matched := math.Inf(1), false
+	check := func(have [2]float64) {
+		dx, dy := math.Abs(want[0]-have[0]), math.Abs(want[1]-have[1])
+		if dx <= 1 && dy <= 1 && dx+dy < best {
+			best, matched = dx+dy, true
+		}
+	}
+	check(entry.size)
+	if entry.xobject == "Form" && entry.boxed && !entry.box.empty() {
+		check([2]float64{entry.box[2] - entry.box[0], entry.box[3] - entry.box[1]})
+	}
+	return best, matched
 }
 
 // formObjects gives a form XObject that paints glyphs, and is no image, to the leaf most of its
@@ -220,6 +239,7 @@ func (t *tagger) tagPage(page *prepared) pageResult {
 			return t.leafOf(page, ordinal)
 		}
 		tags.spans = t.pageSpans(page, tags.leafOf)
+		tags.rules = t.pageRules(page)
 		t.formObjects(page, tags.leafOf)
 	}
 	result.content, result.marks = rewrite(page.items, tags)

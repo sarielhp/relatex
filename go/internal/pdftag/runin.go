@@ -41,6 +41,28 @@ func (b *builder) titleLeaf(owner string) string {
 	return base
 }
 
+// bareTitleBlock is the id of a paragraph whose run-in title's glyphs the owners give the bare
+// paragraph, with no #title suffix (papers6 0485, 0584: their exports name no #title leaf at all,
+// so every title glyph took the body's leaf and the P read back with its title in front of it).
+// "" when owner is no such paragraph: a title alone is one H and keeps titleLeaf's bare name, and
+// a #title owner is already the title's.
+func (b *builder) bareTitleBlock(owner string) string {
+	if _, title := strings.CutSuffix(owner, titleSuffix); title {
+		return ""
+	}
+	if b.doc == nil {
+		return ""
+	}
+	n, ok := b.doc.Nodes[owner]
+	if !ok || n.Type != "paragraph" || !n.Semantics.Runin {
+		return ""
+	}
+	if runs := b.split(n); len(runs) < 2 || !runs[0].title {
+		return ""
+	}
+	return owner
+}
+
 // runRole is a run's structure role: a run-in title is a heading one level below the last heading
 // built (so the levels never skip), else the block's role.
 func (b *builder) runRole(role string, r run) string {

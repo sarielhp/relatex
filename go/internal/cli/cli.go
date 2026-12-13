@@ -108,6 +108,7 @@ func (s *session) report(stdout io.Writer, stderr io.Writer, colour bool) int {
 		report := reportFile(toString(result.Get("directory")))
 		write(stderr, humanErrors(result, report, colour, terminalWidth(stderr)))
 		write(stdout, humanSummary(result, colour, terminalWidth(stdout))+"\n")
+		write(stdout, nextStepHint(result, colour))
 	default:
 		if lines := diagnosticLines(result); len(lines) > 0 {
 			write(stderr, diagnosticsText(lines, colour, terminalWidth(stderr))+"\n")
@@ -234,15 +235,11 @@ func fail(message string) { panic(usageFailure{message}) }
 
 // realpath is File.realpath, failing as Ruby does.
 func realpath(path string) string {
-	resolved, err := fspath.Real(path)
+	resolved, err := fspath.RealAbs(path)
 	if err != nil {
 		panic(systemFailureAt(err, "rb_check_realpath_internal"))
 	}
-	absolute, err := filepath.Abs(resolved)
-	if err != nil {
-		panic(systemCall(err))
-	}
-	return absolute
+	return resolved
 }
 
 // readFile is File.read.

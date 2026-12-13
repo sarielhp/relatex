@@ -10,7 +10,7 @@ relatex validate json-gz/document.json.gz
 ```
 
 `document.json.gz` is the same bundle compressed, and is what the later commands read. The full
-product in the project cache keeps it too ([Converting a paper](converting.md#what-relatex-writes)).
+product in the project cache keeps it too ([Converting a paper](outputs.md#what-relatex-writes)).
 
 ## What it holds
 

@@ -647,14 +647,14 @@ end
 -- installs from tex/relatex-modules.json (slot lua) through the kernel API (M.kernel_api); it gives back M.current_float and M.caption_float.
 
 -- Print tree prototype: the structural contexts that are tree containers (relatex-tree.lua).
-local tree_kinds = {ordered_list = {'list', 'scope'}, unordered_list = {'list', 'scope'},
+local tree_kinds = {ordered_list = {'list', 'scope'}, unordered_list = {'list', 'scope'}, description_list = {'list', 'scope'},
   list_item = {'item', 'scope'}, theorem = {'theorem', 'scope'}, proof = {'proof', 'scope'},
   footnote = {'note', 'box'}, code = {'listing', 'box'}, framed = {'framed', 'box'}}
 
 function M.enter(name, environment, package)
   -- List begin hooks precede the list's implicit paragraph break. Finish the
   -- run-in scope now so its deferred packing cannot overwrite the list context.
-  if pending_runin and context_id == pending_runin and (name == 'ordered_list' or name == 'unordered_list') then
+  if pending_runin and context_id == pending_runin and (name == 'ordered_list' or name == 'unordered_list' or name == 'description_list') then
     pending_runin = nil
     M.context('paragraph', section_id)
   end

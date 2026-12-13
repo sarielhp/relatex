@@ -178,7 +178,14 @@ func encodeChapterPages(cp ChapterPages) map[string]any {
 func encodePageList(pl PageList) map[string]any {
 	pages := make([]any, len(pl.Pages))
 	for i, p := range pl.Pages {
-		pages[i] = map[string]any{"page": p.Page, "label": p.Label, "node": p.Node}
+		entry := map[string]any{"page": p.Page, "label": p.Label, "node": p.Node}
+		if p.TextOffset > 0 {
+			entry["text_offset"], entry["word"] = p.TextOffset, p.Word
+		}
+		if p.Before != "" {
+			entry["before"] = p.Before
+		}
+		pages[i] = entry
 	}
 	return map[string]any{"schema_version": pl.SchemaVersion, "labels": pl.Labels, "pages": pages}
 }

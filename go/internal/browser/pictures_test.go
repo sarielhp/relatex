@@ -80,6 +80,20 @@ func TestInlinePictureReadsBackAsItsFile(t *testing.T) {
 	}
 }
 
+// A citation carried in the drawing (<a> around its label) names the page: the browser reads
+// its href back unprefixed, while the figure's own references take the prefix.
+func TestInlinePictureLinkReadsBackAsItsFile(t *testing.T) {
+	linked := strings.Replace(labelledPicture, "<text ", "<a href='#n-bib'><text ", 1)
+	linked = strings.Replace(linked, "</text>", "</text></a>", 1)
+	document := pictureDocument(linked)
+	inventory := pictureInventory(t, document, func(page string) string { return page })
+	ids, shown := validateImages(readDOM(inventory), readPaper("../../..", document))
+	want := []string{"n-0-image-font_1_1", "n-0-image-clip_1", "n-0-image"}
+	if strings.Join(ids, " ") != strings.Join(want, " ") || shown != 0 {
+		t.Errorf("ids %v, shown as img %d", ids, shown)
+	}
+}
+
 // TestInlinePictureCatchesChangedMarkup: a label, a reference or the size the page changed fails.
 func TestInlinePictureCatchesChangedMarkup(t *testing.T) {
 	document := pictureDocument(labelledPicture)

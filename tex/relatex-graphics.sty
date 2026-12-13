@@ -17,13 +17,17 @@
   ltd.graphics.picture_figure(\ltd@graphics@figure)}}%
   \AddToHook{cmd/endpgfpicture/after}[relatex-graphic-limits]{\directlua{ltd.graphics.limits.finish_picture()}}%
   % The image \pgfdeclareimage saved (a beamer \logo): a raster when its file is a PNG or JPEG
-  % (decision 162). The image index its rules carry is not the resource number \useimageresource
-  % names, so it is read from a rule set in a box that is discarded at once: no page holds it, and
-  % the PDF writes the image only where a page does. Not a hook on \pgfuseimage: beamer redefines
-  % it with an overlay argument, and a hook there broke slides/0013.
+  % (decision 162), and a graphic source whose placements bind a graphic use, captured here at the
+  % PGF driver call (\pgfsys@defineimage saved the resource) so every front end that places it --
+  % \pgfimage, \pgfuseimage, the tikz external library's \pgfincludeexternalgraphics -- is seen.
+  % The image index its rules carry is not the resource number \useimageresource names, so it is
+  % read from a rule set in a box that is discarded at once: no page holds it, and the PDF writes
+  % the image only where a page does. Not a hook on \pgfuseimage: beamer redefines it with an
+  % overlay argument, and a hook there broke slides/0013; the collector instead wraps \pgf@image.
   \AddToHook{cmd/pgfsys@defineimage/after}[relatex-graphic-limits]{\ifx\pgf@image\@undefined\else
     \setbox\ltd@graphics@imagebox\hbox{\pgf@image}%
-    \directlua{ltd.graphics.pgf_image('\luaescapestring{\pgf@filename}', \number\ltd@graphics@imagebox)}%
+    \directlua{ltd.graphics.pgf_image('\luaescapestring{\pgf@filename}', \number\ltd@graphics@imagebox,
+      '\luaescapestring{\pgf@imagepage}')}%
     \setbox\ltd@graphics@imagebox\box\voidb@x\fi}%
   \AddToHook{cmd/pgfsys@clipnext/before}[relatex-graphic-limits]{\directlua{ltd.graphics.limits.clip()}}%
   % What the picture paints: a stroke, a fill, or an object (a shading, an image).

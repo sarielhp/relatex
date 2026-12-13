@@ -1,22 +1,17 @@
 package pipeline
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
-	"github.com/sarielhp/relatex/internal/accessibility"
-	"github.com/sarielhp/relatex/internal/browser"
 	"github.com/sarielhp/relatex/internal/bundle"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/epub"
 	"github.com/sarielhp/relatex/internal/exportwriter"
 	"github.com/sarielhp/relatex/internal/fspath"
-	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/ojson"
 )
 
@@ -67,7 +62,7 @@ func (c *conversion) exportStage() {
 		}()
 		writer := &exportwriter.Writer{Part: func(key string) any { return payload[key] }, AllowFallback: c.options.AllowFallback,
 			CompileTypst: c.options.CompileTypst, Root: c.options.Root, EPUB: c.epubOptions(), Pages: c.pageList, Chapters: c.chapterPages,
-			Bibliography: c.typstBibliography()}
+			Bibliography: c.typstBibliography(), Accessible: c.options.Accessible}
 		results := c.exportFormats(writer, payload, root)
 		command.Trace("export: formats written")
 		c.bibliographyDiagnostic(results)
@@ -198,101 +193,6 @@ func (c *conversion) inputDirectory() string {
 	return absolute
 }
 
-func (c *conversion) verifyBrowser(root string, results ojson.Object) {
-	if !results.Has("html") {
-		fail("Browser verification requires HTML among selected formats")
-	}
-	htmlRoot := filepath.Join(root, "html")
-	var verification browser.Verification
-	var measured browser.Measurement
-	var err error
-	if book := c.browserBook(root); book != nil {
-		verification, measured, err = browser.CheckBook(c.options.Root, htmlRoot, c.document, *book)
-	} else {
-		verification, measured, err = browser.CheckPaper(c.options.Root, htmlRoot, c.document)
-	}
-	if fatal, ok := errors.AsType[*browser.Fatal](err); ok {
-		raiseReconcileError(fatal.Cause)
-	}
-	var report map[string]any
-	if err != nil {
-		// A browser that timed out or could not be reached on every attempt leaves the export
-		// unverified, not failed: a diagnostic says so. A page too large for the browser is never sent
-		// to it, and says so too.
-		code, level := "browser.unverified", "alert"
-		if _, ok := errors.AsType[*browser.PageTooLarge](err); ok {
-			code, level = "browser.page_too_large", "error"
-		}
-		c.degradations = append(c.degradations, ojson.Object{{"layer", "browser"}, {"level", level}, {"reason", err.Error()},
-			{"effect", "browser verification left out"}})
-		c.diagnostics.Add(code, err.Error(), nil)
-		fmt.Fprintf(os.Stderr, "Browser verification left out: %v\n", err)
-		report = map[string]any{"status": "unverified", "reason": err.Error()}
-	} else {
-		report = verification.Record()
-	}
-	writeOrdered(filepath.Join(root, "browser-verification.json"), report)
-	c.writeAccessibility(root, measured, err)
-	c.followClaim(root)
-}
-
-// followClaim ties the page's status notice to accessibility.json's claim (decision 196, item 12): a page
-// that makes the claim no longer calls itself a diagnostic copy, and one that does not keeps saying so.
-func (c *conversion) followClaim(root string) {
-	report, ok := readJSONMap(filepath.Join(root, "accessibility.json"))
-	if !ok || report["claim"] != htmlkit.WCAGClaim {
-		return
-	}
-	path := filepath.Join(root, "html", "index.html")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		fail("%v", err)
-	}
-	if err := os.WriteFile(path, []byte(htmlkit.ApplyClaimNotice(string(data), true)), 0o644); err != nil {
-		fail("%v", err)
-	}
-}
-
-// writeAccessibility writes accessibility.json beside browser-verification.json (decision 080):
-// axe-core's verdict from the browser check and the structural rows. Phase 0 measures, so the
-// diagnostics are at level whatever and change no grade.
-func (c *conversion) writeAccessibility(root string, measured browser.Measurement, unavailable error) {
-	structural, failure := accessibility.StructuralFromRecord(c.options.Root, c.document, c.sourceMap, filepath.Join(root, "html"))
-	if failure != nil {
-		structural = []accessibility.StructuralRow{}
-		c.diagnostics.Add("accessibility.unmeasured", "structural checks: "+failure.Error(), nil)
-	}
-	status, reason := "measured", ""
-	var axe *accessibility.AxeResult
-	switch {
-	case unavailable != nil:
-		status, reason = "unverified", unavailable.Error()
-	case measured.Reason != nil:
-		status, reason = "unmeasured", *measured.Reason
-		c.diagnostics.Add("accessibility.unmeasured", reason, nil)
-	default:
-		axe, failure = accessibility.AxeFromRecord(measured.Record())
-		if failure != nil {
-			panic(failure)
-		}
-	}
-	report, err := accessibility.ReportTyped(status, reason, axe, structural)
-	if err != nil {
-		panic(err)
-	}
-	if status == "measured" {
-		nodes, rules, gaps, err := report.Violations()
-		if err != nil {
-			panic(err)
-		}
-		if nodes > 0 || gaps > 0 {
-			c.diagnostics.Add("accessibility.violations", fmt.Sprintf("axe-core %s: %d violating elements of %d rules over the light and dark themes; %d structural gaps",
-				browser.AxeVersion, nodes, rules, gaps), nodes)
-		}
-	}
-	writeOrdered(filepath.Join(root, "accessibility.json"), report.Record())
-}
-
 // exportFormats writes the selected formats, each distinct one once, side by side: each has its own
 // directory and its own stage cache entry, and reads the payload only. The results keep the order of
 // the formats, and the first failing format in that order is the one raised.
@@ -327,40 +227,6 @@ func (c *conversion) exportFormats(writer *exportwriter.Writer, payload map[stri
 	return results
 }
 
-// exportPackage writes the EPUB package when it is selected, after the other formats and the
-// browser verification, so it carries the conformance claim of the accessibility report when the
-// report makes one (decision 080: a claim only when mechanically true). The results keep the
-// order of the selected formats.
-func (c *conversion) exportPackage(writer *exportwriter.Writer, payload map[string]any, root string, results ojson.Object) ojson.Object {
-	if !slices.Contains(c.options.Formats, "epub") {
-		return results
-	}
-	writer.EPUB.Claim = epub.ReadClaim(filepath.Join(root, "accessibility.json"))
-	packaged := c.exportFormat(writer, payload, "epub", root)
-	ordered := ojson.Object{}
-	for _, format := range c.options.Formats {
-		switch {
-		case ordered.Has(format):
-		case format == "epub":
-			ordered = append(ordered, ojson.Pair{format, packaged})
-		default:
-			ordered = append(ordered, ojson.Pair{format, results.Get(format)})
-		}
-	}
-	return ordered
-}
-
-// epubOptions name the EPUB package after the main file, as the PDF is, pin its identifier
-// and date to the sources and the build, and give it the PDF's pages (decision 094).
-func (c *conversion) epubOptions() epub.Options {
-	if !slices.Contains(c.options.Formats, "epub") {
-		return epub.Options{}
-	}
-	source, _ := c.archive.Manifest["zip_sha256"].(string)
-	return epub.Options{Name: strings.TrimSuffix(filepath.Base(c.pdf), ".pdf"), Source: source, Modified: epub.ModifiedDate(c.pdf),
-		Split: c.options.Split, Pages: c.pageList, PrintSource: epub.PrintSource(c.pdf)}
-}
-
 // exportFormat is GeneralConversion#export_format: one format written, or restored from the
 // stage cache when its inputs, configuration and writer are those of a cached entry.
 func (c *conversion) exportFormat(writer *exportwriter.Writer, payload map[string]any, format, root string) ojson.Object {
@@ -391,6 +257,11 @@ func (c *conversion) exportFormat(writer *exportwriter.Writer, payload map[strin
 		configuration = append(configuration, ojson.Pair{"epub", ojson.Object{{"name", writer.EPUB.Name},
 			{"source", writer.EPUB.Source}, {"modified", writer.EPUB.Modified}, {"claim", writer.EPUB.Claim}, {"split", writer.EPUB.Split},
 			{"pages", digest(epub.PageMarksValue(writer.EPUB.Pages))}, {"print_source", writer.EPUB.PrintSource}}})
+	}
+	if (format == "html" || format == "epub") && writer.Accessible {
+		// The skip link and the status notice (decision 196, item 12): listed only when asked for, so a
+		// standard conversion keeps its stage keys.
+		configuration = append(configuration, ojson.Pair{"accessible", true})
 	}
 	if format == "html" && len(writer.Pages) > 0 {
 		// the page-break markers (plan accessibility A8)

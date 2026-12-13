@@ -54,6 +54,11 @@ func bindTablePaint(root, pdf string, report reading.ReportRecord, document *pap
 
 // captureTablePaint degrades refused paint evidence to the document's grid.
 func (s *Source) captureTablePaint(report reading.ReportRecord, document *paperdoc.Document) error {
+	// Small-caps math text is marked here, before the document is checked, so the marking
+	// (the smallcaps class on the mtext) is validated and exported with the MathML.
+	if err := s.markSmallCapsMath(document); err != nil {
+		return err
+	}
 	pdf, err := s.pdf()
 	if err != nil {
 		return s.degradeTablePaint(document, err)

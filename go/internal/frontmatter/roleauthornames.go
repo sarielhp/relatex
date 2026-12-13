@@ -13,7 +13,7 @@ func extractEmails(line string) (string, []string) {
 	rest := printedEmailLabel.ReplaceAllString(printedEmail.ReplaceAllString(line, " "), " ")
 	// The braces of a printed list of whole addresses ("{ann@x.org, bob@y.org}") stay behind empty.
 	if len(emails) > 0 {
-		rest = printedEmptyList.ReplaceAllString(printedContactLabel.ReplaceAllString(rest, " "), " ")
+		rest = printedEmptyList.ReplaceAllString(withoutLeadingContactLabel(rest), " ")
 		// The period that closed a parenthesized address ("…, Germany (ann@x.org).", ifacconf) stays alone.
 		rest = strings.TrimSuffix(squeeze(rest), " .")
 		// The "and" between two addresses ("e-mails: ann@x.org and bob@y.org") is left alone: it belongs to no address.

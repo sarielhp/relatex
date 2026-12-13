@@ -14,6 +14,7 @@
   \fi
 }
 \AddToHook{tbl/cell/end}[relatex-rich-table]{\ifmmode\else\directlua{ltd.tables.modern.end_cell()}\fi}
+\AddToHook{tbl/row/init}[relatex-rich-table]{\directlua{ltd.tables.modern.row_init()}}
 \ExplSyntaxOff
 \AddToHook{cmd/LT@get@widths/before}[relatex-rich-table]{%
   \directlua{ltd.tables.modern.sections({first_head=tex.box['LT@firsthead'],repeat_head=tex.box['LT@head'],

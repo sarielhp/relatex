@@ -6,6 +6,7 @@ package typstsource
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -81,20 +82,97 @@ func insertBefore(runes []rune, test func([]rune, int) bool) []rune {
 }
 
 // protectStart is TypstSource.protect_start: a paragraph's first characters must not start
-// a heading, list, enum or term.
+// a heading, list, enum or term. Typst also reads a run of '=' as a heading ("== X"), a
+// lone marker at the end as its (empty) heading or list item, and a tab or newline as the
+// space after the marker: all are escaped here (slides/0018: a cell "= RHS" became a
+// heading). A marker glued to its text ("=X", "-x", "1.x") is plain text and stays bare,
+// so ordinary text keeps its readable form.
 func protectStart(text string) string {
+	return protectLineStart(text, 0)
+}
+
+// protectLineStart escapes the marker at runes[start] (after any spaces) when it opens a
+// heading, list item, enum item or term there: '=' runs, '-', '+', '/', and digits + '.'.
+func protectLineStart(text string, start int) string {
 	runes := []rune(text)
-	lead := leadingSpace(runes)
-	if lead < len(runes) && strings.ContainsRune("=+-/", runes[lead]) && lead+1 < len(runes) && isSpace(runes[lead+1]) {
-		runes = append(append(append([]rune{}, runes[:lead]...), '\\'), runes[lead:]...)
+	if start < 0 || start > len(runes) {
+		return text
 	}
-	lead = leadingSpace(runes)
-	digits := lead
+	at := start
+	for at < len(runes) && (runes[at] == ' ' || runes[at] == '\t') {
+		at++
+	}
+	if at >= len(runes) {
+		return text
+	}
+	// heading: '=' (a run of them) followed by space, tab, newline or the end.
+	if runes[at] == '=' {
+		end := at
+		for end < len(runes) && runes[end] == '=' {
+			end++
+		}
+		if end >= len(runes) || isSpace(runes[end]) {
+			return string(append(append(append([]rune{}, runes[:at]...), '\\'), runes[at:]...))
+		}
+		return text
+	}
+	if strings.ContainsRune("-+/", runes[at]) && (at+1 >= len(runes) || isSpace(runes[at+1])) {
+		// "--" is a dash ligature (escapeBrackets already writes "\--"), never a list: the
+		// escaped form's first '-' is preceded by '\', so it is not at the line start.
+		return string(append(append(append([]rune{}, runes[:at]...), '\\'), runes[at:]...))
+	}
+	digits := at
 	for digits < len(runes) && isDigit(runes[digits]) {
 		digits++
 	}
-	if digits > lead && digits+1 < len(runes) && runes[digits] == '.' && isSpace(runes[digits+1]) {
-		runes = append(append(append([]rune{}, runes[:digits]...), '\\'), runes[digits:]...)
+	if digits > at && digits < len(runes) && runes[digits] == '.' &&
+		(digits+1 >= len(runes) || isSpace(runes[digits+1])) {
+		return string(append(append(append([]rune{}, runes[:digits]...), '\\'), runes[digits:]...))
+	}
+	return text
+}
+
+// protectMarkup escapes a line-start marker wherever the assembled markup starts a new
+// line: after a hard break (" \" produced by a line-break span), after a real newline a
+// block join left in the text, and at the very start. escape() already handles '#', '<',
+// '@', '*', '_', '`', '$', '~', '\', '"' and the comment openers "//" and "/*" everywhere,
+// so only the block markers handled by protectStart remain, and only where Typst parses
+// them: mid-line they are ordinary text and stay bare. A marker after a hard break that
+// still has text of its line before it on the same source line ("x \ - dash") is not at a
+// line start in Typst's parse either, so only a marker that opens the line is escaped.
+// Markup inside a string literal or a math span is not text and is left alone.
+func protectMarkup(text string) string {
+	runes := []rune(protectLineStart(text, 0))
+	// Scan for hard breaks and newlines outside strings and math, remembering the output
+	// positions to protect (escapes are inserted after the scan, so indices stay valid).
+	var starts []int
+	inString, inMath := false, false
+	for i := 0; i < len(runes); i++ {
+		char := runes[i]
+		if char == '\\' && i+1 < len(runes) {
+			// A backslash pairs with the next character: "\\", "\"", "\$" are escaped text
+			// (or string/math content), never a string or math delimiter or a break; only
+			// a backslash and a space or newline outside strings and math is a hard break.
+			if next := runes[i+1]; !inString && !inMath && (next == ' ' || next == '\n') {
+				starts = append(starts, i+2)
+			}
+			i++
+			continue
+		}
+		switch {
+		case inString:
+			inString = char != '"'
+		case char == '"' && !inMath:
+			inString = true
+		case char == '$':
+			inMath = !inMath
+		case char == '\n' && !inMath:
+			starts = append(starts, i+1)
+		}
+	}
+	// Back to front, so an inserted escape cannot stale a later start's index.
+	for _, start := range slices.Backward(starts) {
+		runes = []rune(protectLineStart(string(runes), start))
 	}
 	return string(runes)
 }

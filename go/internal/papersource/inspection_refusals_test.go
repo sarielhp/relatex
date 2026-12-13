@@ -22,7 +22,7 @@ func TestDocumentKeepsVerifiedPagesAfterRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pages := source.PageList(document)
+	pages := source.PageList(document, nil)
 	if len(pages.Pages) != 3 || pages.Pages[1].Node == "" || pages.Pages[2].Node != "" {
 		t.Fatalf("want the last reading block on page 2 and an empty page 3, got %+v", pages)
 	}
@@ -38,7 +38,7 @@ func TestDocumentKeepsVerifiedPagesAfterRefusal(t *testing.T) {
 	t.Setenv("RELATEX_PDFINFO", writeTestExecutable(t, helper+"-other", pdfinfoFixture))
 	_, err = source.Document()
 	exactRefusal(t, err, "Independent producer/consumer PDF page counts differ", false)
-	if got := source.PageList(document); !reflect.DeepEqual(got, pages) {
+	if got := source.PageList(document, nil); !reflect.DeepEqual(got, pages) {
 		t.Errorf("page list changed after refusal: %+v", got)
 	}
 	after, err := source.Provenance()

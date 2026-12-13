@@ -13,7 +13,7 @@
 \ifcsname ltd@norole\endcsname\else
 \directlua{ltd.roles = require('relatex-roles');ltd.roles.install(ltd)}
 \AddToHook{env/abstract/begin}{\directlua{ltd.roles.enter('abstract')}}
-\AddToHook{env/abstract/after}{\directlua{ltd.roles.leave()}}
+\AddToHook{env/abstract/after}{\directlua{ltd.roles.leave('abstract')}}
 \AddToHook{begindocument/end}[relatex-role-abstract]
   {\ifcsname abstract\endcsname\directlua{ltd.roles.installed('abstract')}\else\directlua{ltd.roles.undefined('abstract','(no-environment)')}\fi}
 % The role table (tex/relatex-roles.json, step 5): the profile whose macros the paper defines is installed at
@@ -23,6 +23,9 @@
 \AddToHook{begindocument/end}[relatex-role-profile]{\directlua{ltd.roles.profile()}}
 \protected\def\ltd@role@enter#1{\directlua{ltd.roles.enter_entry(#1)}}
 \protected\def\ltd@role@leave{\directlua{ltd.roles.leave_entry()}}
+% An environment entry's paired commands (\abstract ... \endabstract, in and out of the environment) once: the
+% periphery module relatex-role-paircmd (its macros and Lua), loaded here so its hooks keep their order.
+\RequirePackage{relatex-role-paircmd}
 \protected\def\ltd@role@step{\directlua{ltd.roles.step()}}
 % \ltd@role@typed{entry}{\macro}: a class that changes the case of a value as it prints it (amsart's \uppercasenonmath
 % \@title, \MakeUppercase{\authors}) prints no letter of the author's own case, so the value is typed once more as the

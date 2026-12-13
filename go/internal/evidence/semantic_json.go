@@ -16,7 +16,80 @@ func SemanticReport(records []map[string]any) (SemanticReportResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	return BuildSemanticReport(printedEnabled, contexts, facts), nil
+	report := BuildSemanticReport(printedEnabled, contexts, facts)
+	dropUntitledRuninHeadings(report, records)
+	return report, nil
+}
+
+// dropUntitledRuninHeadings removes the heading semantics of a run-in heading whose title
+// printed nothing (an empty \paragraph{}: TeX sets only its after-skip, and the text that
+// follows is ordinary paragraph text), so its paragraph carries no heading semantics and no
+// title (papers6/0793, case 20261211-empty-paragraph-parbox-heading). A run-in heading keeps
+// its semantics when a flow candidate of its own entity sets runin_title items, or when a
+// formula stamped with its entity sits in a run-in title set under another context. Only a
+// heading whose own candidate shipped with items is dropped: a heading with no candidate of
+// its entity, or no items to read, keeps today's semantics.
+func dropUntitledRuninHeadings(report SemanticReportResult, records []map[string]any) {
+	shipped, titled := runinTitleEntities(records, formulaHeadings(records))
+	for key, entry := range report {
+		if entry.Kind != "heading" || entry.Fields.Runin == nil || !*entry.Fields.Runin {
+			continue
+		}
+		if shipped[entry.Entity] && !titled[entry.Entity] {
+			delete(report, key)
+		}
+	}
+}
+
+// formulaHeadings maps each formula a math record stamps with an entity to that entity.
+func formulaHeadings(records []map[string]any) map[int64]int64 {
+	headings := map[int64]int64{}
+	for _, record := range records {
+		if record["kind"] != "math" {
+			continue
+		}
+		entity, isEntity := record["entity"].(int64)
+		formula, isFormula := record["formula"].(int64)
+		if isEntity && isFormula {
+			headings[formula] = entity
+		}
+	}
+	return headings
+}
+
+// runinTitleEntities are the entities whose flow candidate shipped items, and those that set a
+// run-in title: through a runin_title item of their own candidate or a formula stamped with them.
+func runinTitleEntities(records []map[string]any, formulaHeading map[int64]int64) (map[int64]bool, map[int64]bool) {
+	shipped, titled := map[int64]bool{}, map[int64]bool{}
+	for _, record := range records {
+		if record["kind"] != "flow_candidate" {
+			continue
+		}
+		entity, ok := record["entity"].(int64)
+		items, hasItems := record["items"].([]any)
+		if !ok || !hasItems {
+			continue
+		}
+		shipped[entity] = true
+		markRuninTitles(items, entity, formulaHeading, titled)
+	}
+	return shipped, titled
+}
+
+// markRuninTitles marks entity, and the heading of any formula set in a runin_title item, as titled.
+func markRuninTitles(items []any, entity int64, formulaHeading map[int64]int64, titled map[int64]bool) {
+	for _, raw := range items {
+		item, ok := raw.(map[string]any)
+		if !ok || item["runin_title"] != true {
+			continue
+		}
+		titled[entity] = true
+		if formula, ok := item["formula"].(int64); ok {
+			if heading, found := formulaHeading[formula]; found {
+				titled[heading] = true
+			}
+		}
+	}
 }
 
 func decodeSemanticRecords(records []map[string]any) []SemanticRecord {

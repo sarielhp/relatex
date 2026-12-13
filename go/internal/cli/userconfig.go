@@ -36,7 +36,7 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
     "ignore": ["prefix.tex", "prelim.tex"]
   },
   // Formats written by default: markdown, html, typst-source, typst, json, json.gz, pdf, epub, pdf-ua.
-  // Flags such as --html add to them; --format replaces them.
+  // Explicit format flags such as --html or --format replace them.
   "formats": ["markdown", "html"],
   // The author's TeX in Markdown math (decision 064): true, false, or null for "with Markdown, HTML or EPUB".
   "author_math": null,
@@ -44,8 +44,9 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
   // NAME.epub right there, and nothing else (relatex keeps its records in the project cache).
   "output": ".",
   // Build layers and the stage cache (for --resume and fast reruns): "cache" keeps them under
-  // ~/.cache/relatex/projects/, so the output holds only results; "output" keeps them in _product/ of
-  // an output directory given with -o (never in the paper's own directory, which uses the cache).
+  // ~/.cache/relatex/p/, so the output holds only results; "output" keeps attempts in _work/,
+  // the stage cache in _cache/stages/, and the full product in _product/ of an output directory
+  // given with -o (never in the paper's own directory, which uses the cache).
   "work": "cache",
   // Parallel LaTeX builds.
   "jobs": 2,
@@ -80,7 +81,8 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
   // TeX sandbox, which then shows their install directory (/opt/x for /opt/x/bin/qpdf), read-only.
   // RELATEX_ENGINE, RELATEX_CHROMIUM and RELATEX_<NAME> (RELATEX_MUTOOL, RELATEX_VERAPDF,
   // RELATEX_RSVG_CONVERT, ...) override these; relatex doctor shows
-  // where each program came from. Global file only: a paper's file may not set it.
+  // where each program came from, and relatex doctor --fix-tools sets a path that names no program to the
+  // installed one. Global file only: a paper's file may not set it.
   "tools": {"lualatex": null, "mutool": null, "qpdf": null, "pdfinfo": null, "pdftocairo": null, "pdftotext": null, "pdftoppm": null, "tesseract": null, "typst": null, "browser": null, "verapdf": null, "ghostscript": null, "rsvg-convert": null, "zstd": null, "fc-list": null, "bwrap": null},
   // The directory relatex keeps its caches in (the stage cache, the font-name database, the unpacked
   // resources). null is ~/.cache/relatex (%LOCALAPPDATA%\\relatex on Windows). RELATEX_CACHE_ROOT, then

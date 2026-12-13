@@ -1,4 +1,4 @@
-[Overview](README.md) · [Outside Scope](outside-relatex.md) · [1. Videos & LMS](videos-and-lms.md) · [2. Office & PDFs](office-and-pdfs.md) · **3. Tools & Classroom**
+[Start](README.md) · [Scope](scope.md) · [1. Videos & LMS](videos-and-lms.md) · [2. Office & PDFs](office-and-pdfs.md) · **3. Tools & Classroom**
 
 # Outside `relatex`: Interactive Tools, Notebooks & Live Class
 
@@ -21,4 +21,4 @@
 - **Coordinate early with Disability Services** (at UIUC, DRES) for individualized accommodations such as extended exam time, CART live captioning, ASL interpreters, tactile graphics, or Braille math.
 
 ---
-**Previous:** [Office Docs & Third-Party PDFs](office-and-pdfs.md) · **Back to start:** [Course Compliance Overview](README.md)
+**Previous:** [Office Docs & Third-Party PDFs](office-and-pdfs.md) · **Back to start:** [Start](README.md)

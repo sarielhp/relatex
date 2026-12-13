@@ -357,17 +357,31 @@ func WriteReceipt(path string, stage map[string]any) {
 // MakeTemp is Dir.mktmpdir(prefix, parent): a new directory named prefix, the date, the
 // process id and a random base-36 number (Ruby's Dir::Tmpname), mode 0700.
 func MakeTemp(parent, prefix string) string {
+	return makeUniqueDir(parent, func(nonce uint64) string {
+		return fmt.Sprintf("%s%s-%d-%s", prefix, time.Now().Format("20060102"), os.Getpid(),
+			strconv.FormatUint(uint64(uint32(nonce)), 36))
+	})
+}
+
+// MakeShortTemp creates a private 0700 directory under parent named prefix plus 6 lowercase
+// base-36 characters (for compact conversion attempt paths).
+func MakeShortTemp(parent, prefix string) string {
+	const base36Six = 36 * 36 * 36 * 36 * 36 * 36
+	return makeUniqueDir(parent, func(nonce uint64) string {
+		return fmt.Sprintf("%s%06s", prefix, strconv.FormatUint(nonce%base36Six, 36))
+	})
+}
+
+func makeUniqueDir(parent string, format func(uint64) string) string {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		stagefail.Fail("%v", err)
 	}
 	for {
-		buffer := make([]byte, 4)
+		buffer := make([]byte, 8)
 		if _, err := cryptorand.Read(buffer); err != nil {
 			stagefail.Fail("%v", err)
 		}
-		name := fmt.Sprintf("%s%s-%d-%s", prefix, time.Now().Format("20060102"), os.Getpid(),
-			strconv.FormatUint(uint64(binary.LittleEndian.Uint32(buffer)), 36))
-		path := filepath.Join(parent, name)
+		path := filepath.Join(parent, format(binary.LittleEndian.Uint64(buffer)))
 		err := os.Mkdir(path, 0o700)
 		if err == nil {
 			return path

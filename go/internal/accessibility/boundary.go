@@ -14,10 +14,11 @@ import (
 
 // Structural is the report's structural list: one row {"criterion", "check", "status", "count",
 // "items"} per check axe cannot make. htmlRoot is the HTML export, read for its <html lang> and
-// its figure originals. A document the checks cannot read is returned as the error: phase 0 never
-// fails a conversion over a measurement.
-func Structural(root string, document, sourceMap map[string]any, htmlRoot string) ([]any, error) {
-	rowsTyped, failure := StructuralFromRecord(root, document, sourceMap, htmlRoot)
+// its figure originals. accessible is an accessibility conversion (decision 112), whose page alone opens with
+// the skip link and the banner's status notice (landmarkItems). A document the checks cannot read is returned
+// as the error: phase 0 never fails a conversion over a measurement.
+func Structural(root string, document, sourceMap map[string]any, htmlRoot string, accessible bool) ([]any, error) {
+	rowsTyped, failure := StructuralFromRecord(root, document, sourceMap, htmlRoot, accessible)
 	if failure != nil {
 		return nil, failure
 	}
@@ -25,13 +26,14 @@ func Structural(root string, document, sourceMap map[string]any, htmlRoot string
 }
 
 // StructuralFromRecord measures a decoded document and returns typed findings in check order.
-func StructuralFromRecord(root string, document, sourceMap map[string]any, htmlRoot string) (_ []StructuralRow, err error) {
+func StructuralFromRecord(root string, document, sourceMap map[string]any, htmlRoot string, accessible bool) (_ []StructuralRow, err error) {
 	defer recoverMeasurement(&err)
 	w, failure := newWalkFromMap(document, sourceMap)
 	if failure != nil {
 		return nil, failure
 	}
 	w.root = root
+	w.accessible = accessible
 	return structuralRows(w, htmlRoot)
 }
 

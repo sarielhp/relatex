@@ -7,7 +7,7 @@
 local M = {}
 local core, emit
 local frames = {}
-local roles = {itemize='unordered_list', enumerate='ordered_list', description='unordered_list'}
+local roles = {itemize='unordered_list', enumerate='ordered_list', description='description_list'}
 local romans = {'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'}
 
 -- A list environment under another name (decision 046, amendment 1): enumitem's

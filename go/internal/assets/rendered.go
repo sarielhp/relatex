@@ -79,8 +79,9 @@ func CropRendered(reading map[string]any, pdf string, diags *diagnostics.Diagnos
 		region, depth := span.requireRegionAndDepth()
 		// The baseline keeps its distance from the box bottom; rounding outward lowers the crop.
 		lowered := region[1] - int64(math.Round((height-float64(box[1])-float64(box[3]))*spPerBP))
-		drawn := DrawnPicture{Page: int(page), Box: pictureBox(span.requireRegionFloat(), height)}
 		placement := renderedPlacement(box[2], box[3], depth+lowered)
+		placementID, _ := placement["id"].(string)
+		drawn := DrawnPicture{Page: int(page), Box: pictureBox(span.requireRegionFloat(), height), PlacementID: placementID}
 		name := span.replaceWithRendered(data, placement)
 		files[name], pictures[name] = data, append(pictures[name], drawn)
 	}
@@ -98,10 +99,13 @@ func pictureBox(region [4]float64, pageHeight float64) [4]float64 {
 }
 
 // DrawnPicture is a rendered graphic's page and box (left, top, right, bottom in bp from the
-// top-left corner).
+// top-left corner). PlacementID is the id of the media placement this placement of the
+// picture displays under (its display SVG's placement), so a display can be matched to the
+// placement whose annotations it carries.
 type DrawnPicture struct {
-	Page int
-	Box  [4]float64
+	Page        int
+	Box         [4]float64
+	PlacementID string
 }
 
 // pageBox is a page's size in bp, as pdfinfo prints it.

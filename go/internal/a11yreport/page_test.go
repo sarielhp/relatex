@@ -60,6 +60,30 @@ func TestClaimsSayWhyNot(t *testing.T) {
 	}
 }
 
+// A standard conversion (--accessible not given) withholds its claim in accessibility.json (author
+// decision, 2026-12-12): the page says no conformance is claimed because the conversion was not run
+// with --accessible, while an accessible conversion whose checks did not all run says that instead.
+func TestClaimsSayNotRunWithAccessible(t *testing.T) {
+	clean := map[string]any{"status": "measured", "claim": nil, "open_items": []any{}}
+	standard := Claims(Inputs{Document: reportDocument(), Web: clean, EPUB: true})
+	if standard[0].Reached != "" || len(standard[0].Reasons) != 1 ||
+		!strings.Contains(standard[0].Reasons[0], "not run with --accessible") {
+		t.Errorf("standard conversion's web claim: %+v", standard[0])
+	}
+	if standard[1].Reached != "" {
+		t.Errorf("standard conversion's EPUB claim reached %q", standard[1].Reached)
+	}
+	accessible := Claims(Inputs{Document: reportDocument(), Web: clean, EPUB: true, Accessible: true})
+	if len(accessible[0].Reasons) != 1 || !strings.Contains(accessible[0].Reasons[0], "not every check ran") {
+		t.Errorf("accessible conversion's web claim: %+v", accessible[0])
+	}
+	// Open items still name what is open on either conversion.
+	withGaps := Claims(Inputs{Document: reportDocument(), Web: openWeb(), EPUB: true})
+	if len(withGaps[0].Reasons) == 0 || strings.Contains(strings.Join(withGaps[0].Reasons, "\n"), "not run with --accessible") {
+		t.Errorf("standard conversion with open items: %+v", withGaps[0])
+	}
+}
+
 // The claims name the delivered files (<stem>.epub, <stem>-tagged.pdf), not internal paths.
 func TestClaimsNameTheDeliveredFiles(t *testing.T) {
 	in := Inputs{Main: "sums.tex", Document: reportDocument(), Web: openWeb(), EPUB: true,

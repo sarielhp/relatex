@@ -871,6 +871,23 @@ local function space_before_captured_math(n, state)
   state.space, state.space_glue, state.gaps, state.gap_width = '', nil, 0, 0
 end
 
+-- A text box an enclosing box reads again (\textsuperscript in a table cell: CH$_3$OH \tablenotemark{b})
+-- loses the space ahead of its glyph the same way: this walk clears it below, so record it under
+-- math_space, keyed by the glyph's own owner and slot, for the reading to put before that item. A
+-- cell's own glyphs are not recorded: the glue ahead of them in an outer walk is the gap between cells.
+local function space_before_owned_text(n, state)
+  if state.space == '' then return end
+  local owner_id, slot = node.has_attribute(n, owner_attr), node.has_attribute(n, slot_attr)
+  local context = owner_contexts[owner_id]
+  local item = context and context.items and slot and context.items[slot]
+  if not (item and item.type == 'text') then return end
+  if context.group == 'align_set' or context.group == 'paragraph' then return end
+  local key = owner_id .. ':' .. slot
+  if recorded_math_space[key] then return end
+  recorded_math_space[key] = true
+  emit('slot_fact', {type = 'math_space', owner = owner_id, slot = slot, space = state.space})
+end
+
 -- The role mark (relatex-roles) of the front matter the glyph was typeset in: the flow item it makes carries it
 -- in the run only; the stream's flow records stay as they are.
 local function note_role(state, n)
@@ -1014,6 +1031,7 @@ local function collect(head, state, overwrite, box)
       elseif not layout_discretionary(n) and node.has_attribute(n, owner_attr) then
         -- An already-owned text glyph in a non-overwrite box (\eqref inside an align_set cell)
         -- ends any pending gap before it, so leading glue never leaks across it onto following text.
+        space_before_owned_text(n, state)
         state.space, state.space_glue, state.gaps, state.gap_width = '', nil, 0, 0
       end
     -- A box leader set once (acmart's affiliation comma, \cleaders\copy\@ACM@commabox) is that box's

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -51,6 +52,7 @@ type doctorReport struct {
 	Sandbox     string            `json:"sandbox"`
 	Directories map[string]string `json:"directories"`
 	Notes       []string          `json:"platform_notes,omitempty"`
+	Fixed       []string          `json:"fixed_tools,omitempty"`
 }
 
 const (
@@ -131,11 +133,13 @@ func extraTools(d linuxDistro) []toolSpec {
 // one; then the TeX files, the sandbox and the directories relatex uses. It exits 1 when a
 // required program is missing. With a paper it checks that paper's TeX files instead.
 func doctorSpec(root string) commandSpec {
-	asJSON, withTlmgr, main := false, false, ""
+	asJSON, withTlmgr, fix, main := false, false, false, ""
 	options := []clihelp.Option{
 		switchFlag("--json", "Print the JSON form instead of the text form", func() { asJSON = true }),
 		switchFlag("--tlmgr", "With a paper: ask tlmgr (slow, needs the network) which TeX Live package has each missing file",
 			func() { withTlmgr = true }),
+		switchFlag(fixToolsFlag, "Set each configured tool path that names no program to the installed one (the old file is kept beside it)",
+			func() { fix = true }),
 		textFlag("--main <file>", "With a paper: the main .tex file, a path inside the paper", &main),
 	}
 	return commandSpec{name: "doctor", description: "List the programs relatex starts and how to install a missing one; check a paper's TeX files",
@@ -145,21 +149,31 @@ func doctorSpec(root string) commandSpec {
 			"(unless the paper has them itself) with kpsewhich, lists the missing ones with how to install them, and says\n" +
 			"whether the bibliography needs biber or BibTeX and whether it is installed. It is not complete by design:\n" +
 			"packages that other packages load are not followed, so a TeX Live without them can still fail later.\n" +
+			"--fix-tools rewrites the global configuration's \"tools\" paths that name no program to the program found\n" +
+			"without them (on PATH), keeping the old file as config.jsonc.bak-DATE.\n" +
 			"Exits 1 when something is missing.",
-		usage: Name + " doctor [PAPER] [--json] [--tlmgr] [--main FILE]", options: options, args: clihelp.MaximumNArgs(1),
+		usage: Name + " doctor [PAPER] [--json] [--fix-tools] [--tlmgr] [--main FILE]", options: options, args: clihelp.MaximumNArgs(1),
 		run: func(words []string) ojson.Object {
+			if len(words) == 1 && fix {
+				fail("--fix-tools takes no paper: relatex doctor --fix-tools")
+			}
 			if len(words) == 1 {
 				doctorPaper(words[0], main, withTlmgr, asJSON)
 			}
 			if withTlmgr || main != "" {
 				fail("--tlmgr and --main need a paper: relatex doctor PAPER")
 			}
-			return doctor(root, asJSON)
+			return doctor(root, asJSON, fix)
 		}}
 }
 
-func doctor(root string, asJSON bool) ojson.Object {
+func doctor(root string, asJSON, fix bool) ojson.Object {
+	fixed := []string(nil)
+	if fix {
+		fixed = fixTools()
+	}
 	report := diagnose(root, hostDistro())
+	report.Fixed = fixed
 	status := 0
 	if !report.Ready {
 		status = 1
@@ -204,6 +218,9 @@ func (spec toolSpec) check(engine string) toolCheck {
 	if check.Path == "" {
 		if check.Source != "" {
 			check.Note = check.Source + " names no program here"
+			if check.Source == "config" {
+				check.Note = brokenToolNote(spec.name)
+			}
 		}
 		return check
 	}
@@ -377,6 +394,13 @@ func (r doctorReport) text() string { return r.render(doctorStyle{}) }
 func (r doctorReport) render(style doctorStyle) string {
 	var out strings.Builder
 	out.WriteString(style.paint("relatex "+r.Version+" ("+r.Platform+")", "1") + "\n\n")
+	if len(r.Fixed) > 0 {
+		out.WriteString(style.paint("Fixed tools", "1") + "\n")
+		for _, line := range r.Fixed {
+			out.WriteString(wrapParagraph(line, style.width) + "\n")
+		}
+		out.WriteString("\n")
+	}
 	out.WriteString(style.paint("Programs", "1") + "\n")
 	for _, check := range r.Tools {
 		out.WriteString(check.render(style))
@@ -397,12 +421,20 @@ func (r doctorReport) render(style doctorStyle) string {
 		out.WriteString(wrapParagraph(note, style.width) + "\n")
 	}
 	out.WriteString(r.accessibility(style))
+	if r.fixable() {
+		out.WriteString("\n" + style.paint("Configured tool paths name no program: run relatex doctor "+fixToolsFlag+" to use the installed ones.", "33") + "\n")
+	}
 	if r.Ready {
 		out.WriteString("\n" + style.paint("Ready.", "1;32") + "\n")
 	} else {
 		out.WriteString("\n" + style.paint("Not ready: install the missing required programs above.", "1;31") + "\n")
 	}
 	return out.String()
+}
+
+// fixable is whether a configured tool path names no program and another is installed.
+func (r doctorReport) fixable() bool {
+	return slices.ContainsFunc(r.Tools, func(check toolCheck) bool { return strings.Contains(check.Note, fixToolsFlag) })
 }
 
 // writeKeyRow is a labelled value under the key column.

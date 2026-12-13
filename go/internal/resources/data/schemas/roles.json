@@ -50,6 +50,10 @@
       "outputs": { "html": "special", "markdown": "ol", "typst": "special", "typst_source": "special" }
     },
     {
+      "name": "description_list", "context": true, "structure_node": true, "document": "container",
+      "outputs": { "html": "special", "markdown": "dl", "typst": "special", "typst_source": "special" }
+    },
+    {
       "name": "list_item", "context": true, "structure_node": true, "document": "container",
       "outputs": { "html": "special", "markdown": "li" }
     },

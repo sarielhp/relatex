@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -242,8 +243,16 @@ func (t *tagger) mcidTexts(file *pdfFile) (map[int]map[int]readText, error) {
 // tagged PDF writes one (readGlyphs, decision 148), else as the layout spells them.
 func pageTexts(items []item, glyphs []paintedGlyph, mapping []int) map[int]readText {
 	glyphs = readGlyphs(items, glyphs, mapping)
-	indices := map[int][]int{}
+	indices, cloned := map[int][]int{}, false
 	for _, entry := range items {
+		if text, ok := readRule(entry); ok {
+			if !cloned {
+				glyphs, cloned = slices.Clone(glyphs), true
+			}
+			glyphs = append(glyphs, paintedGlyph{text: text})
+			indices[entry.mcid] = append(indices[entry.mcid], len(glyphs)-1)
+			continue
+		}
 		if entry.mcid < 0 || (entry.kind != kindShow && entry.kind != kindObject) {
 			continue
 		}

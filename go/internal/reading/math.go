@@ -356,6 +356,15 @@ func (e *Evidence) skipUnreadMathNodes(actual nodeKey) (int, error) {
 	return skipped, nil
 }
 
+// recordedSpaceBefore fills an item's space from the one an enclosing box recorded ahead of it
+// (math_space) when its own flow knows none: a formula's first glyph (spaceBeforeMath) or the glyph
+// of a text box read again (\textsuperscript in a cell), whose space the reading puts before its text.
+func (e *Evidence) recordedSpaceBefore(item *FlowItem, owner *FlowCandidate) {
+	if item.Space == "" {
+		item.Space = e.mathSpace[ruleKey{owner.Owner, e.activeSlot}]
+	}
+}
+
 // spaceBeforeMath is the word space ahead of the formula at the active slot: its own item's, else the
 // one the box that reads the formula again recorded (math_space), as in a one-line caption.
 func (e *Evidence) spaceBeforeMath(item *FlowItem, owner *FlowCandidate) string {
@@ -379,6 +388,9 @@ func (e *Evidence) startMath(item *FlowItem, owner *FlowCandidate, page any) err
 	}
 	display := definition.Display
 	var block *Block
+	// An IEEEeqnarray cell is an inline formula TeX set in a display (cellrows.go): its row is
+	// a display block, and its span is displayed though its own MathML is inline.
+	cell := false
 	if display {
 		block, err = e.multlineContinuation(item, owner, page, occurrence.ID)
 		if err != nil {
@@ -387,6 +399,8 @@ func (e *Evidence) startMath(item *FlowItem, owner *FlowCandidate, page any) err
 		if block == nil {
 			block = e.newBlock("display_math", owner, page)
 		}
+	} else if cellBlock := e.cellRowBlock(item, owner, page, occurrence.ID); cellBlock != nil {
+		block, cell = cellBlock, true
 	} else {
 		block = e.inlineMathBlock(owner, page)
 	}
@@ -395,7 +409,7 @@ func (e *Evidence) startMath(item *FlowItem, owner *FlowCandidate, page any) err
 			return err
 		}
 	}
-	span := &Span{Type: "math", Occurrence: occurrence.ID, Formula: item.Formula, Citation: item.Citation}
+	span := &Span{Type: "math", Occurrence: occurrence.ID, Formula: item.Formula, Citation: item.Citation, Display: cell}
 	if item.HasExternalLink {
 		span.ExternalLink, span.HasExternalLink = item.ExternalLinkRaw, true
 	}

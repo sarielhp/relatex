@@ -50,7 +50,7 @@ func noteAddressText(text string) string {
 	if at := printedNoteContact.FindStringIndex(text); at != nil {
 		text = text[:at[0]]
 	}
-	text = strings.Trim(printedContactLabel.ReplaceAllString(beforeFunding(text), " "), " ,;.:")
+	text = strings.Trim(withoutLeadingContactLabel(beforeFunding(text)), " ,;.:")
 	// The bracket that opens the e-mail ("Corresponding author(bob1@example.org).", papers2/0425) is no part of the
 	// address; what holds no letter is no address.
 	text = strings.Trim(printedNoteAddressLead.ReplaceAllString(squeeze(text), ""), " ,;.:([{<")
@@ -123,7 +123,7 @@ func (t *emailTyping) noteAddressBeside(note titleNote) {
 		return
 	}
 	carriers, ok := t.binder.carriers(note.label)
-	lead := strings.Trim(squeeze(printedContactLabel.ReplaceAllString(note.text, " ")), " ,;.:")
+	lead := strings.Trim(squeeze(withoutLeadingContactLabel(note.text)), " ,;.:")
 	rest := noteAddressText(note.text)
 	if !ok || len(carriers) == 0 || !printedNoteAddressLead.MatchString(lead) || !plainValue(rest) || printedNoteSentence.MatchString(rest) {
 		return

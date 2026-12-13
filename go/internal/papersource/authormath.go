@@ -109,7 +109,7 @@ func (s *Source) formulaTeX(document *paperdoc.Document) error {
 	if err != nil {
 		return err
 	}
-	summary, err := checkFormulaTeX(s.Root, document, work, s.engine)
+	summary, err := checkFormulaTeX(s.Root, document, work, s.engine, FormulaTeXProjectDir)
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,16 @@ func (s *Source) formulaTeX(document *paperdoc.Document) error {
 	return nil
 }
 
-func checkFormulaTeX(root string, document *paperdoc.Document, work, engine string) (formulatex.Summary, error) {
+// FormulaTeXProjectDir is the conversion project directory the formula-TeX verdicts are cached
+// in (<dir>/_cache/formula-tex.jsonl, deleted with the project directory). It travels
+// package-level because the options and Source that Reconcile builds carry no project
+// directory — they are built from the probe alone, and the input's project scratch is known
+// only to the CLI that starts the conversion. The CLI sets it for the duration of a
+// conversion and restores the previous value after (pinned by
+// TestRunConversionSetsTheFormulaTeXProjectDir in internal/cli); "" means no cache.
+var FormulaTeXProjectDir string
+
+func checkFormulaTeX(root string, document *paperdoc.Document, work, engine, project string) (formulatex.Summary, error) {
 	var nodes []*paperdoc.Node
 	var formulas []formulatex.FormulaCheck
 	for _, id := range slices.Sorted(maps.Keys(document.Nodes)) {
@@ -130,7 +139,7 @@ func checkFormulaTeX(root string, document *paperdoc.Document, work, engine stri
 			formulas = append(formulas, formulatex.FormulaCheck{MathML: *node.MathML})
 		}
 	}
-	summary, err := formulatex.CheckFormulas(formulas, root, work, engine)
+	summary, err := formulatex.CheckFormulas(formulas, root, work, engine, project)
 	if err != nil {
 		return summary, err
 	}

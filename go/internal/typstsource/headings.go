@@ -153,7 +153,7 @@ func (e *exporter) planHeadings() map[string]headingDirective {
 	entries := make([]headingEntry, len(order))
 	for index, id := range order {
 		info := e.headingInfo[id]
-		entries[index] = headingEntry{level: info.level, printed: info.printed, prefix: info.prefix}
+		entries[index] = headingEntry{level: info.level, printed: info.printed, prefix: info.prefix, runin: info.runin}
 	}
 	plan := planHeadings(entries)
 	result := map[string]headingDirective{}
@@ -172,8 +172,16 @@ func (e *exporter) walk(id string, visit func(*paperdoc.Node)) {
 }
 
 func (e *exporter) headingOf(node *paperdoc.Node) *headingInfo {
-	runin := (node.Semantics != nil && node.Semantics.Runin != nil && *node.Semantics.Runin) || e.strayHeading(node)
+	semanticRunin := node.Semantics != nil && node.Semantics.Runin != nil && *node.Semantics.Runin
+	runin := semanticRunin || e.strayHeading(node)
 	if !e.headingBlock(node, runin) {
+		return nil
+	}
+	// A semantics-carrying paragraph the collector gave no title spans is no heading at all: it is a
+	// later paragraph of a run-in heading (the entity stays on every paragraph of its section, e.g.
+	// papers3/0829's prose after a display). Only a paragraph carrying its title starts one; a stray
+	// heading (amsart's, inside a theorem) carries none and is found by its own shape instead.
+	if node.Type == "paragraph" && semanticRunin && !e.strayHeading(node) && runinTitleSpans(node) == 0 {
 		return nil
 	}
 	text := marked(node)
@@ -350,9 +358,45 @@ func (e *exporter) headingLevel(node *paperdoc.Node, number *string) int {
 	return 1
 }
 
-// runinTitleEnd: a run-in heading's title ends where its bold run ends, or at its first full
-// stop.
+// runinTitleSpans: how many of a paragraph's first spans the collector saw set as a run-in title
+// (title_spans, semantics), 0 when it recorded none.
+func runinTitleSpans(node *paperdoc.Node) int {
+	if node.Semantics == nil {
+		return 0
+	}
+	if node.Semantics.TitleSpans != nil {
+		return int(*node.Semantics.TitleSpans)
+	}
+	if value, ok := node.Semantics.Extra["title_spans"].(float64); ok {
+		return int(value)
+	}
+	if value, ok := node.Semantics.Extra["title_spans"].(int64); ok {
+		return int(value)
+	}
+	if value, ok := node.Semantics.Extra["title_spans"].(int); ok {
+		return value
+	}
+	return 0
+}
+
+// runinTitleEnd: a run-in heading's title ends where the collector marked it (its first
+// title_spans spans), else where its bold run ends, or at its first full stop. The title spans
+// are what the book's \subsubsection{...} set: an IEEE number ("1)") and a bold name may both
+// precede them, and the body that follows is the paragraph's, not the heading's.
 func (e *exporter) runinTitleEnd(node *paperdoc.Node, text string, skip int) int {
+	if count := runinTitleSpans(node); count > 0 && count <= len(node.Content) {
+		end := 0
+		for _, span := range node.Content[:count] {
+			if span.Type == "text" {
+				end += size(ptrText(span.Text))
+			} else {
+				end++
+			}
+		}
+		if end > skip {
+			return end
+		}
+	}
 	bold := 0
 	for _, span := range node.Content {
 		if span.Type != "text" || span.Style == nil || !strings.HasPrefix(ptrText(span.Style.Series), "b") {
@@ -383,17 +427,80 @@ func (e *exporter) heading(node *paperdoc.Node) string {
 	if label != "" && info.number != nil {
 		e.recordHeadingReference(info, label)
 	}
-	lines = append(lines, e.headingLine(info, directive, e.headingTitle(node, info), label))
+	// A run-in heading is set in its paragraph's line (IEEEtran's \subsubsection): the title is
+	// styled as printed, the body stays in the same paragraph, and no heading element is written
+	// for it -- a Typst heading is a block of its own and would put the paragraph's text in the
+	// heading and on the next line. Its number, when the class prints one the heading counter
+	// does not say ("1)"), is text of the title; a numbered label's references keep LaTeX's number
+	// through a link target placed after the title. The directives above still stand: they set up
+	// what follows.
+	if info.runin {
+		lines = append(lines, runinReset(info)...)
+		body := strip(e.inline(node.Content, node.ID, info.titleEnd))
+		title := e.runinTitle(node, info, label)
+		if suffix := e.runinLabelSuffix(node, info, label); suffix != "" {
+			title = strip(title + suffix)
+		}
+		joined := joinPresent(" ", title, protectStart(body))
+		if joined != "" {
+			lines = append(lines, joined)
+		}
+	} else {
+		// A slide deck's frame title (slides.go): a new page, the title at its
+		// recorded size at the page's top, the body below it.
+		title := e.slideFrameTitle(node, info, e.headingTitle(node, info))
+		if e.slideFrameBreak(info) {
+			lines = append(lines, "#pagebreak()")
+		}
+		lines = append(lines, e.headingLine(info, directive, title, label))
+	}
 	// The heading's other labels (\label{sec:a}\label{sec:b}) follow it as link targets.
 	if anchors := e.anchors(node); anchors != "" {
 		lines = append(lines, anchors)
 	}
-	if info.runin {
-		if rest := strip(e.inline(node.Content, node.ID, info.titleEnd)); rest != "" {
-			lines = append(lines, protectStart(rest))
+	return strings.Join(lines, "\n")
+}
+
+// runinTitle: a run-in heading's title as the paragraph sets it: the title spans' own styling
+// (bold or italic as printed), its printed number (the heading counter prints nothing here: a
+// run-in title is paragraph text, so a number the head pattern reads ("1.", "3.1.1") must stay
+// in the spans it opens, as an IEEE "1)" already did), and a trailing stop the class adds dropped.
+func (e *exporter) runinTitle(node *paperdoc.Node, info *headingInfo, _ string) string {
+	skip := info.skip
+	if info.number != nil {
+		if start := leadingSpace([]rune(marked(node))); start < info.titleEnd {
+			skip = start
 		}
 	}
-	return strings.Join(lines, "\n")
+	spans := takeText(dropText(node.Content, skip), info.titleEnd-skip)
+	printed := ""
+	if info.number == nil {
+		// The printed number the counter will not say ("1)", "2)"): it opens the title's spans.
+		if text := marked(node); info.skip > 0 && info.skip <= size(text) {
+			printed = strip(string([]rune(text)[:info.skip]))
+		}
+	}
+	title := strip(e.inline(spans, node.ID, 0))
+	title = strip(trailingStop.ReplaceAllString(title, ""))
+	if printed != "" && !strings.HasPrefix(title, printed) {
+		title = printed + " " + title
+	}
+	return strip(title)
+}
+
+// runinLabelSuffix: a run-in heading's label as a link target right after its title, with
+// LaTeX's printed number recorded for its references (the title carries it as text, so a
+// reference by number would print the wrong thing through the counter).
+func (e *exporter) runinLabelSuffix(node *paperdoc.Node, info *headingInfo, label string) string {
+	if label == "" {
+		return ""
+	}
+	if info.number == nil && node.Semantics != nil {
+		if number := ptrText(node.Semantics.PrintedNumber); number != "" {
+			e.labelNumbers[label] = number
+		}
+	}
+	return e.labelSuffix(label, false, nil)
 }
 
 func (e *exporter) headingDirectives(directive headingDirective) []string {
@@ -671,4 +778,13 @@ func referencePieces(format headingFormat, level int) []string {
 		pieces = append(pieces, numeral)
 	}
 	return pieces
+}
+
+// runinReset is the restart of a sectioned series at a run-in level-1 heading, as the heading
+// element's show rule does for an element heading: no element fires it for a run-in heading.
+func runinReset(info *headingInfo) []string {
+	if info.level != 1 {
+		return nil
+	}
+	return []string{"#context { for c in ltd-reset.get() { c.update(0) } }"}
 }

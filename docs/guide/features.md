@@ -1,7 +1,7 @@
-# reLaTeX features
+# What you get
 
-Everything reLaTeX does, grouped. The [README](../../README.md) names the highlights; each line here
-links to where it is described.
+The formats and features of reLaTeX, grouped, with a link to the page that describes each.
+For how it works inside, see [How it works](how-it-works.md).
 
 ## Outputs
 
@@ -13,7 +13,22 @@ links to where it is described.
   ([document model](document-model.md)).
 - **Books** split into chapters, and **Beamer decks** as one section per frame ([books](books.md), [slides](slides.md)).
 - Only the formats you ask for are written, beside the paper or under `-o DIR`; nothing else lands in your
-  directory ([converting](converting.md)).
+  directory ([what reLaTeX writes](outputs.md)).
+
+### Files per output
+
+| Output | File | Use it for |
+|---|---|---|
+| Reading page | `html/index.html` | Reading on a screen. Reflows to any width, formulas in MathML, links to resolved references, citations and footnotes, hover previews of the targets, a dark and a light theme. |
+| EPUB 3 | `NAME.epub` (with `--epub`) | E-readers and library systems. The same content as the page, without scripts, in the light palette, with EPUB accessibility metadata. |
+| Markdown | `markdown/document.md` | Pasting into notes, wikis, or tools that read Markdown. Formulas are your own TeX where reLaTeX could verify it. Tables and some structure stay as embedded HTML, so it reads best in a viewer that renders HTML inside Markdown. |
+| Typst | `typst/main.typ` (with `--typst`) | Continuing to edit the paper in Typst. It carries editable labels and cross-references where possible. Other references and citations can keep their printed text. |
+| JSON | `json/document.json` (with `--json`) | Programs. `document.json.gz` is the bundle the other formats are made from; `relatex export` turns it into any format later. |
+| PDF | `NAME.pdf` in the product (the project cache) | The ordinary PDF LuaLaTeX built from your source. `--pdf-ua` writes a separate tagged copy as `NAME-tagged.pdf` in the output directory. |
+
+`--pdf` and `relatex reconstruct` make a separate PDF from the recorded page graphics. This
+reconstruction is a development aid and loses text search.
+
 
 ## Accessibility
 
@@ -33,8 +48,8 @@ links to where it is described.
 - `relatex demo-sync` writes a page with the paper beside its LaTeX source, a click on a word finding the other ([the demo](https://sarielhp.github.io/relatex/demo/sync/)).
 - Sources written for pdfLaTeX or XeLaTeX build under LuaLaTeX, with fallbacks for what does not
   ([pdfLaTeX and XeLaTeX sources](engines.md)).
-- On Linux, TeX runs in a bubblewrap sandbox without network ([troubleshooting](troubleshooting.md)).
-- A second conversion reuses the stages whose inputs did not change, so an unchanged paper can skip those stages ([converting](converting.md)); `relatex replay` continues an earlier attempt.
+- On Linux, TeX runs in a bubblewrap sandbox without network ([doctor](doctor.md)).
+- A second conversion reuses the stages whose inputs did not change, so an unchanged paper can skip those stages ([reruns](reruns.md)); `relatex replay` continues an earlier attempt.
 
 ## Diagnosing
 
@@ -42,13 +57,26 @@ links to where it is described.
   dropped silently ([diagnostics](diagnostics.md)).
 - **`relatex doctor`** lists the programs reLaTeX starts, what a missing one costs and how to install it;
   `relatex doctor PAPER` lists the classes and packages a paper needs that TeX Live lacks ([doctor](doctor.md)).
-- `relatex layers` lists an attempt's stages and files; `relatex capabilities` prints what this build implements.
+- `relatex capabilities` prints what this build implements.
 
 ## Setup and tools
 
 - Settings in a global and a per-paper configuration file, shown by `relatex config` ([configuration](configuration.md)).
 - `relatex bibclean` cleans `.bib` files for Typst's bibliography engine ([Markdown and Typst](markdown-typst.md)).
 - Shell completion (`relatex completion`) and a manual page (`relatex manpage`).
-- `try_arxiv` downloads arXiv papers and converts them, to try reLaTeX on real sources ([README](../../README.md#try-it-on-arxiv-papers)).
+- `try_arxiv` downloads arXiv papers and converts them, to try reLaTeX on real sources. The papers it was tested on are in [the list of tested papers](../../tested-papers.txt).
 - Conversion runs on Linux and [Windows](windows.md). On macOS, use a Linux virtual machine
-  ([installation](install.md#macos)).
+  ([installation](install-manual.md#macos)).
+
+## What reLaTeX does not do
+
+- It does not build with pdfLaTeX or XeLaTeX. Everything is built with LuaLaTeX; sources written
+  for the other engines get a small compatibility layer when they need one
+  ([details](engines.md)).
+- It does not run shell escape: `minted`, `pythontex` and similar packages do not work.
+- On Linux the TeX sandbox blocks network access. A local build can read configured TeX and
+  bibliography search paths. See [TeX search paths](texinputs.md)
+  and [Windows](windows.md#known-limits).
+- It does not certify accessibility. It measures it and reports the open items
+  ([details](accessibility.md)).
+- It does not edit your source.

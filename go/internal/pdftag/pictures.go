@@ -95,6 +95,9 @@ func (in *interpreter) endPath() (bounds, bool) {
 		}
 	}
 	in.clipping = false
+	if in.state.clipped && !box.empty() {
+		box = box.intersect(in.state.clip)
+	}
 	return box, !box.empty()
 }
 
@@ -119,6 +122,10 @@ func (in *interpreter) objectBox(entry *item, dict pdfDict) {
 		}
 	default:
 		entry.box, entry.boxed = in.state.ctm.rectangle(0, 0, 1, 1), true
+	}
+	if entry.boxed && in.state.clipped {
+		entry.box = entry.box.intersect(in.state.clip)
+		entry.boxed = !entry.box.empty()
 	}
 }
 

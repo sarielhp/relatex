@@ -175,3 +175,30 @@ func TestBrokenBeamerFrameContinuationKeepsNestedListOpen(t *testing.T) {
 		t.Errorf("other frame heading did not open its own section: %s", otherBytes)
 	}
 }
+
+// A section heading block whose section was already closed joins the open container as displaced
+// rather than reopening the closed section and interleaving blocks.
+func TestClosedSectionHeadingIsDisplaced(t *testing.T) {
+	records := []map[string]any{
+		{"kind": "header", "protocol": "0.6"},
+		context(2, 1, 0, "section"),
+		context(3, 2, 0, "section"),
+		context(4, 3, 1, "paragraph"),
+		context(5, 4, 2, "paragraph"),
+	}
+	heading := func(id string, entity int64) map[string]any {
+		return map[string]any{"id": id, "entity": entity, "type": "section"}
+	}
+	got, err := report(records, []map[string]any{
+		heading("h1", 1), block("b1", 3),
+		heading("h2", 2), block("b2", 4),
+		heading("h1_late", 1),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bytes, _ := canonjson.Marshal(got)
+	if got["status"] != "verified" || !strings.Contains(string(bytes), `"displaced":["h1_late"]`) {
+		t.Errorf("report = %s", bytes)
+	}
+}

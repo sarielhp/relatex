@@ -73,6 +73,14 @@ func writeDocument(doc *paperdoc.Document, raw map[string]any, directory string,
 	} else {
 		source = options.Page(raw, staging)
 	}
+	// The page is rendered fresh here; an accessibility conversion's page carries the diagnostic notice, which
+	// follows the claim (decision 196, item 12) as followClaim made it follow for html/index.html, so a verified
+	// package's content documents carry the claimed notice, never both. A standard conversion's page carries no
+	// notice (amendment of 2026-12-12), so whether the package is diagnostic is the report's claim, as data:
+	// without the claim, or beside a diagnostic notice that stayed, it claims no conformance.
+	claimed := options.Claim == htmlkit.WCAGClaim
+	source = htmlkit.ApplyClaimNotice(source, claimed)
+	diagnostic := !claimed || strings.Contains(source, htmlkit.DiagnosticNotice)
 	p := preparePage(source)
 	documents, whole, chapters := splitBookPage(p, doc, options.Split)
 	name := options.Name
@@ -80,7 +88,12 @@ func writeDocument(doc *paperdoc.Document, raw map[string]any, directory string,
 		name = "document"
 	}
 	file := name + ".epub"
-	metadata := assemble(p, documents, staging, unshownFiles(options.Root, raw, p), publicationMetadata(doc, p, options), options,
+	metadata := publicationMetadata(doc, p, options)
+	if diagnostic {
+		metadata.Access.Diagnostic = true
+		metadata.Access.Claim = ""
+	}
+	metadata = assemble(p, documents, staging, unshownFiles(options.Root, raw, p), metadata, options,
 		filepath.Join(directory, file))
 	split := "sections"
 	if chapters {
@@ -145,6 +158,7 @@ func packageFiles(p *page, documents []contentDocument, pages []pageEntry, stagi
 		items = append(items, item{itemID(document.name, taken), document.name, mediaType(document.name), properties(document)})
 		spine = append(spine, document.name)
 	}
+	owners := idOwners(documents)
 	for _, relative := range resourceFiles(staging) {
 		if left[relative] {
 			continue
@@ -152,6 +166,9 @@ func packageFiles(p *page, documents []contentDocument, pages []pageEntry, stagi
 		data, err := os.ReadFile(filepath.Join(staging, filepath.FromSlash(relative)))
 		if err != nil {
 			stagefail.Fail("%v", err)
+		}
+		if strings.HasSuffix(relative, ".svg") {
+			data = rewriteSVGLinks(data, relative, documents, owners)
 		}
 		files[relative] = data
 		items = append(items, item{itemID(relative, taken), relative, mediaType(relative), nil})

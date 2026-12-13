@@ -96,6 +96,38 @@ func TestForeignFlows(t *testing.T) {
 	}
 }
 
+// An IEEEeqnarray's cells are direct children of its display's math entity, beside sibling
+// formulas (papers6/0519); a single display formula and a boxed align row are not cells.
+func TestCellFormulasOfADisplay(t *testing.T) {
+	info := func(pairs ...any) map[string]any {
+		m := map[string]any{}
+		for i := 0; i < len(pairs); i += 2 {
+			m[pairs[i].(string)] = pairs[i+1]
+		}
+		return m
+	}
+	entities := []printtree.Entity{
+		{ID: 1, Type: "display", Parent: 0, Info: info("source", "math_shift")},
+		{ID: 2, Type: "math", Parent: 1, Info: info("display", true, "unread", true)},
+		{ID: 3, Type: "formula", Parent: 2, Info: info("formula", float64(1))},
+		{ID: 4, Type: "formula", Parent: 2, Info: info("formula", float64(2))},
+		{ID: 5, Type: "formula", Parent: 2, Info: info("formula", float64(3))},
+		{ID: 6, Type: "display", Parent: 0, Info: info("source", "math_shift")},
+		{ID: 7, Type: "math", Parent: 6, Info: info("display", true, "unread", true)},
+		{ID: 8, Type: "formula", Parent: 7, Info: info("formula", float64(4))},
+	}
+	f := New(entities, nil)
+	for formula := int64(1); formula <= 3; formula++ {
+		place, ok := f.Place(formula)
+		if !ok || !place.Cells || place.Display != 1 {
+			t.Fatalf("cell formula %d place %+v, want a cell of display 1", formula, place)
+		}
+	}
+	if place, ok := f.Place(4); !ok || place.Cells {
+		t.Fatalf("a display's only formula %+v is no cell", place)
+	}
+}
+
 func TestNoTreeIsNoFormulas(t *testing.T) {
 	f := New(nil, nil)
 	var none areas.Formulas = areas.NoFormulas{}

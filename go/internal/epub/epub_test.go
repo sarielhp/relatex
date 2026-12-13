@@ -241,8 +241,9 @@ func TestAccessibilityMetadataFollowsTheEvidence(t *testing.T) {
 			t.Errorf("claimed metadata lacks %q:\n%s", want, builder.String())
 		}
 	}
-	// No claim without the page list, nor while a description is an unreviewed draft.
-	for _, access := range []Accessibility{{Claim: htmlkit.WCAGClaim}, {Claim: htmlkit.WCAGClaim, Pages: 3, Images: 1, Described: 1, Drafts: 1}} {
+	// No claim without the page list, nor while a description is an unreviewed draft, nor with no claim at
+	// all (a standard conversion, whose report withholds it: no WCAG claim without --accessible).
+	for _, access := range []Accessibility{{Claim: htmlkit.WCAGClaim}, {Claim: htmlkit.WCAGClaim, Pages: 3, Images: 1, Described: 1, Drafts: 1}, {Pages: 3}} {
 		listed := text(access)
 		if strings.Contains(listed, "conformsTo") || strings.Contains(listed, "certifiedBy") || !strings.Contains(listed, "not claimed") {
 			t.Errorf("unearned claim for %+v:\n%s", access, listed)
@@ -254,6 +255,109 @@ func TestAccessibilityMetadataFollowsTheEvidence(t *testing.T) {
 	}
 }
 
+// A page that carries the diagnostic notice claims no conformance anywhere in the package
+// (decision 196, item 12): no dcterms:conformsTo, no certifier, and the summary says the
+// verification is incomplete, however the report's claim reads.
+func TestDiagnosticPageClaimsNoConformance(t *testing.T) {
+	text := func(access Accessibility) string {
+		var builder strings.Builder
+		for _, pair := range accessibilityMetadata(access) {
+			builder.WriteString(pair[0] + "=" + pair[1] + "\n")
+		}
+		return builder.String()
+	}
+	diagnostic := Accessibility{Claim: htmlkit.WCAGClaim, Pages: 3, Diagnostic: true}
+	listed := text(diagnostic)
+	for _, unwanted := range []string{"conformsTo", "certifiedBy", "conforms to "} {
+		if strings.Contains(listed, unwanted) {
+			t.Errorf("diagnostic metadata states %q:\n%s", unwanted, listed)
+		}
+	}
+	if !strings.Contains(listed, "Conformance to EPUB Accessibility 1.1 and WCAG is not claimed: "+
+		"full conversion verification is incomplete.") {
+		t.Errorf("diagnostic summary does not say verification is incomplete:\n%s", listed)
+	}
+	if got := accessibilityReport(diagnostic).Get("conforms_to"); got != nil {
+		t.Errorf("diagnostic report conforms_to = %v, want nil", got)
+	}
+	// A verified conversion keeps its claim exactly as before.
+	verified := Accessibility{Claim: htmlkit.WCAGClaim, Pages: 3}
+	listed = text(verified)
+	for _, want := range []string{
+		"dcterms:conformsTo=EPUB Accessibility 1.1 - WCAG 2.2 Level AA",
+		"a11y:certifiedBy=relatex accessibility checks (axe-core and structural checks of the export)",
+		"The publication conforms to EPUB Accessibility 1.1 - WCAG 2.2 Level AA, as established by the export's accessibility checks.",
+	} {
+		if !strings.Contains(listed, want) {
+			t.Errorf("verified metadata lacks %q:\n%s", want, listed)
+		}
+	}
+	if got := accessibilityReport(verified).Get("conforms_to"); got != "EPUB Accessibility 1.1 - WCAG 2.2 Level AA" {
+		t.Errorf("verified report conforms_to = %v", got)
+	}
+}
+
+// noticePackage is the package Write makes of page with the report's claim: its package document and its
+// content document.
+func noticePackage(t *testing.T, page, claim string) (opf, index string) {
+	t.Helper()
+	directory := t.TempDir()
+	Write(raceDocument(), directory, Options{Name: "notice", Claim: claim,
+		Pages: []PageMark{{Page: 1, Label: "1"}},
+		Page:  func(_ map[string]any, _ string) string { return page }})
+	reader, err := zip.OpenReader(filepath.Join(directory, "notice.epub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+	for _, entry := range []string{"EPUB/package.opf", "EPUB/index.xhtml"} {
+		data, err := readZipEntry(reader, entry)
+		if err != nil {
+			t.Fatalf("read %s: %v", entry, err)
+		}
+		switch entry {
+		case "EPUB/package.opf":
+			opf = string(data)
+		case "EPUB/index.xhtml":
+			index = string(data)
+		}
+	}
+	return opf, index
+}
+
+// The package's content documents follow the claim like html/index.html does: Write renders the
+// page fresh, so the diagnostic notice becomes the claimed one when the report claims, and a
+// page that still carries the diagnostic notice afterwards (here, a second one the replacement
+// does not reach) makes the package claim nothing beside it.
+func TestPackageNoticeFollowsTheClaim(t *testing.T) {
+	build := func(t *testing.T, page string) (opf, index string) {
+		t.Helper()
+		return noticePackage(t, page, htmlkit.WCAGClaim)
+	}
+	verifiedPage := strings.Replace(samplePage, `<p role="status">Notice</p>`, htmlkit.DiagnosticNotice, 1)
+	opf, index := build(t, verifiedPage)
+	if strings.Contains(index, "Diagnostic reading copy") || !strings.Contains(index, "Reading copy. Measured against WCAG 2.2 Level AA") {
+		t.Errorf("verified package content does not carry the claimed notice:\n%.400s", index)
+	}
+	if !strings.Contains(opf, `<meta property="dcterms:conformsTo">EPUB Accessibility 1.1 - WCAG 2.2 Level AA</meta>`) ||
+		!strings.Contains(opf, "as established by the export's accessibility checks") {
+		t.Errorf("verified package lost its claim:\n%s", opf)
+	}
+	diagnosticPage := strings.Replace(samplePage, `<p role="status">Notice</p>`, htmlkit.DiagnosticNotice+htmlkit.DiagnosticNotice, 1)
+	opf, index = build(t, diagnosticPage)
+	if !strings.Contains(index, "Diagnostic reading copy") {
+		t.Errorf("diagnostic package content lost its notice:\n%.400s", index)
+	}
+	for _, unwanted := range []string{"dcterms:conformsTo", "a11y:certifiedBy", "The publication conforms to"} {
+		if strings.Contains(opf, unwanted) {
+			t.Errorf("diagnostic package states %q:\n%s", unwanted, opf)
+		}
+	}
+	if !strings.Contains(opf, "full conversion verification is incomplete") {
+		t.Errorf("diagnostic package summary does not say verification is incomplete:\n%s", opf)
+	}
+}
+
 // TestRelatexAltIsNoDraft: a description the source gives with \relatexalt (decision 125,
 // amendment 2) is the author's, so it never holds back the EPUB's claim as a model draft does.
 func TestRelatexAltIsNoDraft(t *testing.T) {
@@ -261,6 +365,31 @@ func TestRelatexAltIsNoDraft(t *testing.T) {
 		map[string]any{"type": "image", "alt_provenance": "source"}}
 	if got := imagesWithProvenance(paperdoc.FromMap(map[string]any{"nodes": map[string]any{"n": map[string]any{"content": images}}}), "model"); got != 1 {
 		t.Errorf("drafts %d, want 1", got)
+	}
+}
+
+// A standard conversion's page carries no notice (decision 196, item 12, amendment of 2026-12-12): the
+// package claims exactly what the report claims, as data, and its content documents carry no notice either way.
+func TestStandardPageClaimFollowsTheReport(t *testing.T) {
+	page := strings.Replace(samplePage, `<p role="status">Notice</p>`, "", 1)
+	opf, index := noticePackage(t, page, htmlkit.WCAGClaim)
+	if strings.Contains(index, `role="status"`) || strings.Contains(index, "eading copy") {
+		t.Errorf("standard package content carries a notice:\n%.400s", index)
+	}
+	if !strings.Contains(opf, `<meta property="dcterms:conformsTo">EPUB Accessibility 1.1 - WCAG 2.2 Level AA</meta>`) {
+		t.Errorf("claimed standard package lost its claim:\n%s", opf)
+	}
+	opf, index = noticePackage(t, page, "")
+	if strings.Contains(index, `role="status"`) {
+		t.Errorf("standard package content carries a notice:\n%.400s", index)
+	}
+	for _, unwanted := range []string{"dcterms:conformsTo", "a11y:certifiedBy", "The publication conforms to"} {
+		if strings.Contains(opf, unwanted) {
+			t.Errorf("unclaimed standard package states %q:\n%s", unwanted, opf)
+		}
+	}
+	if !strings.Contains(opf, "full conversion verification is incomplete") {
+		t.Errorf("unclaimed standard package summary changed:\n%s", opf)
 	}
 }
 

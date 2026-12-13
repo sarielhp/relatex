@@ -2,9 +2,9 @@ package reading
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
@@ -66,8 +66,24 @@ func (e *Evidence) attachFlushLeftNumbers() {
 // the checker reads it as the row's number alone.
 func (e *Evidence) attachTagOnlyRows() {
 	result := make([]*Block, 0, len(e.blocks))
-	for _, block := range e.blocks {
-		if last := len(result) - 1; last >= 0 && e.attachTagOnlyRow(result[last], block) {
+	for index, block := range e.blocks {
+		var prev, next *Block
+		if last := len(result) - 1; last >= 0 {
+			prev = result[last]
+		}
+		if index+1 < len(e.blocks) {
+			next = e.blocks[index+1]
+		}
+		// A tag mixing words with math sets no formula of its own either: it is
+		// dismantled into its neighbouring row (dismantleMixedTagRow).
+		if e.dismantleMixedTagRow(block, prev, next) {
+			continue
+		}
+		if prev != nil && e.attachTagOnlyRow(prev, block) {
+			continue
+		}
+		// A leading word tag row has no row above it in its alignment: it joins the row below.
+		if next != nil && e.attachMixedTagRow(next, block, true) {
 			continue
 		}
 		result = append(result, block)
@@ -76,31 +92,17 @@ func (e *Evidence) attachTagOnlyRows() {
 }
 
 func (e *Evidence) attachTagOnlyRow(prev, block *Block) bool {
-	span, tag, class, ok := e.tagOnlyRow(block)
-	if !ok || !equalValues(prev.Entity, block.Entity) || !e.sameAlignRow(prev, class) {
-		return false
-	}
-	if e.hasEnclosingLink(span.Occurrence) {
-		return false
-	}
-	tagSpans, ok := e.tagRowSpans(tag, span)
-	if !ok {
-		return false
-	}
-	prev.Content = append(prev.Content, tagSpans...)
-	for _, page := range block.Pages {
-		prev.Pages = union(prev.Pages, page)
-	}
-	e.consumeTagRow(span.Occurrence)
-	return true
+	return e.attachMixedTagRow(prev, block, false)
 }
 
-// tagRowSpans splits a folded row's tag text around any reference spans recorded inside its
 // formula so cross-references inside a word tag stay linked spans on the host display block.
 // Refuses to fold on missing or ambiguous substring matches, and never mutates input refs.
 func (e *Evidence) tagRowSpans(tag string, span *Span) ([]*Span, bool) {
 	refs := e.mathReferencesFor(span.Occurrence)
 	if len(refs) == 0 {
+		if spans, ok := e.tagGlyphSpans(tag, span.Formula); ok {
+			return spans, true
+		}
 		return []*Span{e.tagSpan(tag, span.Formula)}, true
 	}
 	style := e.tagStyle(span.Formula)
@@ -130,6 +132,93 @@ func (e *Evidence) tagRowSpans(tag string, span *Span) ([]*Span, bool) {
 		spans = append([]*Span{{Type: "text", Text: " ", HasText: true, Style: style}}, spans...)
 	}
 	return spans, true
+}
+
+// tagGlyphSpans splits a folded tag's text at the style changes its glyphs
+// carry (the collector's per-glyph tag_style on the tag formula's math
+// items): a word tag set partly in italic (\tag*{(tesla \it Basic order
+// trichotomy rule (17))} style mixed faces, papers6/0519) prints in those
+// faces, never in the single style of its first glyph. Spaces carry no
+// glyph item and take the style of the glyph before them. Refuses (so the
+// caller keeps the one-span tag) unless every non-space character of the
+// tag has exactly its glyph item.
+func (e *Evidence) tagGlyphSpans(tag string, formula any) ([]*Span, bool) {
+	styles := e.tagGlyphStyles(formula)
+	glyphs := 0
+	for _, r := range tag {
+		if r != ' ' {
+			glyphs++
+		}
+	}
+	if styles == nil || len(styles) != glyphs {
+		return nil, false
+	}
+	var spans []*Span
+	at := -1
+	for _, r := range tag {
+		var style *StyleValue
+		if r != ' ' {
+			at++
+			style = styles[at]
+		} else if at >= 0 {
+			style = styles[at]
+		}
+		if style == nil {
+			return nil, false
+		}
+		if len(spans) == 0 || spans[len(spans)-1].Style != style {
+			spans = append(spans, &Span{Type: "text", HasText: true, Style: style})
+		}
+		spans[len(spans)-1].Text += string(r)
+	}
+	if len(spans) == 0 {
+		return nil, false
+	}
+	spans[0].Text = " " + spans[0].Text
+	return spans, true
+}
+
+// tagGlyphStyles are the text styles of a formula's tag glyphs in position
+// order (the collector's tag_style per math item), or nil when the formula
+// has none.
+func (e *Evidence) tagGlyphStyles(formula any) []*StyleValue {
+	if e.textStyles == nil {
+		return nil
+	}
+	type placed struct {
+		position int64
+		style    *StyleValue
+	}
+	var found []placed
+	for _, record := range e.input.FlowCandidates {
+		for _, item := range record.Items {
+			if item.Type != "math" || !item.Tag || !item.HasTagStyle || !equalValues(item.Formula, formula) {
+				continue
+			}
+			style := e.textStyles.values[item.TagStyle]
+			if style == nil {
+				return nil
+			}
+			found = append(found, placed{asInt(item.Position), style})
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	slices.SortFunc(found, func(a, b placed) int {
+		switch {
+		case a.position < b.position:
+			return -1
+		case a.position > b.position:
+			return 1
+		}
+		return 0
+	})
+	styles := make([]*StyleValue, len(found))
+	for i, entry := range found {
+		styles[i] = entry.style
+	}
+	return styles
 }
 
 func countRemainingRefText(refs []*Span, text string) int {
@@ -172,62 +261,62 @@ func (e *Evidence) consumeTagRow(occurrence any) {
 	e.mathReferences = kept
 }
 
+// tagPart is one piece of a tag-only row's label cell, in print order: a word run (text)
+// or an inner formula's printed text (math), the $\forall$ of \ctag{... $\forall$-...}.
+type tagPart struct {
+	text string
+	math string
+}
+
 // tagOnlyRow is an alignment row that prints only its tag: a display block whose one formula is a
 // single alignment row with a word tag in its label cell and nothing in its other cells. It
-// returns the formula's span, the tag as printed and the alignment's class (align, gather,
-// eqnarray, without a star).
-func (e *Evidence) tagOnlyRow(block *Block) (*Span, string, string, bool) {
+// returns the formula's span, the tag as printed, the alignment's class (align, gather,
+// eqnarray, without a star) and, for a tag mixing words with math, its pieces in order.
+func (e *Evidence) tagOnlyRow(block *Block) (*Span, string, string, []tagPart, bool) {
 	if block.Type != "display_math" {
-		return nil, "", "", false
+		return nil, "", "", nil, false
 	}
 	spans := withoutSpaces(block)
 	if len(spans) != 1 || spans[0].Type != "math" {
-		return nil, "", "", false
+		return nil, "", "", nil, false
 	}
-	class, tag, ok := tagOnlyRowMathML(e.mathMLOf(spans[0].Formula))
+	class, tag, parts, ok := tagOnlyRowMathML(e.mathMLOf(spans[0].Formula))
 	if !ok {
-		return nil, "", "", false
+		return nil, "", "", nil, false
 	}
-	return spans[0], tag, class, true
+	return spans[0], tag, class, parts, true
 }
 
-// tagOnlyRowMathML reads tagOnlyRow's shape from a formula's MathML.
-func tagOnlyRowMathML(source string) (string, string, bool) {
+// tagOnlyRowMathML reads tagOnlyRow's shape from a formula's MathML. parts is nil for a
+// word tag; a tag mixing words with an inner formula returns its label cell's pieces
+// (tagParts); a tag of math alone is no tag-only row.
+func tagOnlyRowMathML(source string) (string, string, []tagPart, bool) {
 	if !strings.Contains(source, `intent=":equation-label"`) {
-		return "", "", false
+		return "", "", nil, false
 	}
 	table, class := alignTable(source)
 	if table == nil {
-		return "", "", false
+		return "", "", nil, false
 	}
 	rows := table.Named("mtr")
 	if len(rows) != 1 {
-		return "", "", false
+		return "", "", nil, false
 	}
 	cells := rows[0].Elements()
 	if len(cells) < 2 || cells[0].Attrs["intent"] != ":equation-label" {
-		return "", "", false
+		return "", "", nil, false
 	}
 	tag := labelCellText(cells[0], false)
-	if tag == "" || equationTag.MatchString(tag) || hasTagFormula(cells[0]) {
-		return "", "", false
+	if tag == "" || equationTag.MatchString(tag) {
+		return "", "", nil, false
 	}
 	for _, cell := range cells[1:] {
 		if strings.TrimSpace(cell.Content()) != "" {
-			return "", "", false
+			return "", "", nil, false
 		}
 	}
-	return class, tag, true
-}
-
-// hasTagFormula: the label cell typesets math (not a word tag to flatten into a text span).
-func hasTagFormula(cell *xmltree.Node) bool {
-	for _, child := range cell.Elements() {
-		if child.Name == "mrow" && child.Attrs["class"] == mathml.TagFormulaClass {
-			return true
-		}
-	}
-	return false
+	parts, ok := tagParts(cells[0])
+	return class, tag, parts, ok
 }
 
 // sameAlignRow: the block is one row of an alignment of the given class.

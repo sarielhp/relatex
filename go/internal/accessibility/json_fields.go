@@ -49,6 +49,9 @@ func extensionJSON(value any) any {
 // A typed container of structs must be normalized as a whole so its elements can
 // become JSON objects. Named container types can be recursive.
 func structExtension(t reflect.Type) bool {
+	if t == nil {
+		return false
+	}
 	seen := map[reflect.Type]bool{}
 	for !seen[t] {
 		switch t.Kind() {

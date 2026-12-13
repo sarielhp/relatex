@@ -139,7 +139,7 @@ func (d *Drafter) Run(document map[string]any, sidecar *figdesc.Sidecar) (Outcom
 	sent := 0
 	figures := figdesc.Figures(d.Root, document)
 	ambiguous := sidecar.LegacyCropDrafts(figures)
-	for _, figure := range figures {
+	for index, figure := range figures {
 		entry := sidecar.Entries[figure.Key]
 		identity := figure.Identity()
 		if d.preexisting(figure, entry, &outcome) {
@@ -152,6 +152,7 @@ func (d *Drafter) Run(document map[string]any, sidecar *figdesc.Sidecar) (Outcom
 				return outcome, err
 			}
 			outcome.Reused = append(outcome.Reused, figure.Key)
+			d.notify(figure.Key, "reused: "+draft.Alt)
 			continue
 		}
 		if d.Limit > 0 && sent >= d.Limit {
@@ -159,6 +160,7 @@ func (d *Drafter) Run(document map[string]any, sidecar *figdesc.Sidecar) (Outcom
 			continue
 		}
 		sent++
+		d.notify(figure.Key, fmt.Sprintf("drafting (%d/%d)...", index+1, len(figures)))
 		description, answered, err := d.describeShort(document, figure, language)
 		if err != nil {
 			outcome.Failed = append(outcome.Failed, map[string]any{"figure": figure.Key, "reason": err.Error()})
@@ -174,9 +176,16 @@ func (d *Drafter) Run(document map[string]any, sidecar *figdesc.Sidecar) (Outcom
 			return outcome, err
 		}
 		outcome.Drafted = append(outcome.Drafted, figure.Key)
-		d.notify(figure.Key, "drafted")
+		d.notify(figure.Key, draftedNotice(draft))
 	}
 	return outcome, nil
+}
+
+func draftedNotice(draft figdesc.Entry) string {
+	if draft.Model != "" {
+		return fmt.Sprintf("drafted (%s): %s", draft.Model, draft.Alt)
+	}
+	return "drafted: " + draft.Alt
 }
 
 // answer is one run of the describing command: what it printed, what the draft rests on, and the

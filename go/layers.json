@@ -29,6 +29,6 @@
       "a11ylint", "accessibility", "alttext", "browser", "epub", "figscan", "glyphnames", "html", "htmlkit", "mathexport", "pagetree", "pdffonts", "reviewpage",
       "pdftag", "pdfua", "semantic", "split", "syncdemo", "synctexout", "typstsource"
     ],
-    "orchestration": ["a11yreport", "cli", "cmd/printtree-dump", "cmd/relatex", "cmd/stageresources", "cmd/try_arxiv", "exportwriter", "pipeline", "resources"]
+    "orchestration": ["a11yreport", "cli", "cmd/printtree-dump", "cmd/relatex", "cmd/relatex-ui", "cmd/stageresources", "cmd/try_arxiv", "exportwriter", "pipeline", "resources"]
   }
 }

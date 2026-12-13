@@ -98,13 +98,24 @@ func runText(arguments []string, directory, name, workdir string, timeout time.D
 }
 
 type traceState struct {
-	pages    []int64
-	texts    int64
-	glyphs   int64
-	clipText bool
-	inks     map[string]bool
-	canvas   canvasReader
-	backdrop backdropReader
+	pages       []int64
+	texts       int64
+	glyphs      int64
+	clipText    bool
+	inks        map[string]bool
+	canvas      canvasReader
+	backdrop    backdropReader
+	opacityRuns []*opacityRun
+}
+
+// opacityRun is a translucent run judged at its close: every glyph must lie in a placed box.
+type opacityRun struct {
+	depth  int
+	boxes  [][4]float64
+	height float64
+	matrix []float64
+	glyphs int
+	inside bool
 }
 
 // addInk records a non-black fill the trace painted text in.
@@ -220,6 +231,7 @@ func inspectPieces(data []byte, mediaGroups bool, figureBoxes FigureBoxes) *trac
 				state.backdrop.visit(name, attrs, open)
 				inspectElement(name, attrs, open, state, mediaGroups, figureBoxes)
 			})
+			closeOpacityRuns(state, 0)
 			state.canvas.finish()
 			state.backdrop.closePath()
 			states[index] = state
@@ -255,6 +267,7 @@ func inspectPieces(data []byte, mediaGroups bool, figureBoxes FigureBoxes) *trac
 }
 
 func inspectElement(name string, attrs map[string]string, open []*node, state *traceState, mediaGroups bool, figureBoxes FigureBoxes) {
+	closeOpacityRuns(state, len(open))
 	if slices.Contains(unsupportedElements, name) {
 		fail("Unsupported text paint operation")
 	}
@@ -270,6 +283,7 @@ func inspectElement(name string, attrs map[string]string, open []*node, state *t
 		if glyphRun(open) && !transparentRun(open[len(open)-2].Attrs) {
 			state.glyphs++
 		}
+		opacityGlyph(attrs, open, state)
 	case "group":
 		inspectGroup(attrs, open, mediaGroups)
 	}
@@ -316,8 +330,134 @@ func inspectTextRun(attrs map[string]string, open []*node, state *traceState, fi
 	if transparentRun(attrs) {
 		return // a run at alpha 0 lays no ink: neither ink nor counted text
 	}
+	if run := opacityFigureRun(attrs, open, figureBoxes); run != nil {
+		state.opacityRuns = append(state.opacityRuns, run)
+		state.texts++
+		return
+	}
 	state.addInk(verifyInk(attrs, figureRun(open)))
 	state.texts++
+}
+
+// opacityFigureTolerance is NativeFigures::TOLERANCE_BP.
+const opacityFigureTolerance = 0.001
+
+// opacityFigureRun is PDFTextPaint.opacity_figure_run?: the pending run to admit if every
+// glyph lies in a placed figure box, else nil. papers6/1467: TikZ node text at opacity .75
+// is painted through a bare ExtGState, no group open, so figureRun never admits it; the
+// verdict is deferred to the run's close (closeOpacityRuns).
+func opacityFigureRun(attrs map[string]string, open []*node, figureBoxes FigureBoxes) *opacityRun {
+	if figureRun(open) {
+		return nil
+	}
+	alpha, err := strconv.ParseFloat(attrs["alpha"], 64)
+	if err != nil || !(alpha > 0) || alpha >= 1 {
+		return nil
+	}
+	if _, supported := InkHex(attrs["colorspace"], strings.Fields(attrs["color"])); !supported {
+		return nil
+	}
+	boxes, height, ok := placedFigureBoxes(open, figureBoxes)
+	if !ok || len(boxes) == 0 {
+		return nil
+	}
+	return &opacityRun{depth: len(open) + 1, boxes: boxes, height: height, matrix: transformMatrix(attrs["transform"]), inside: true}
+}
+
+// placedFigureBoxes are a page's placed figure boxes (page-bottom coordinates, well
+// formed only) and its height.
+func placedFigureBoxes(open []*node, figureBoxes FigureBoxes) ([][4]float64, float64, bool) {
+	page := openPage(open)
+	if page == nil {
+		return nil, 0, false
+	}
+	boxes := make([][4]float64, 0, len(figureBoxes[toInt(page["number"])]))
+	for _, box := range figureBoxes[toInt(page["number"])] {
+		valid := box[0] <= box[2] && box[1] <= box[3]
+		for _, value := range box {
+			valid = valid && !math.IsNaN(value) && !math.IsInf(value, 0)
+		}
+		if valid {
+			boxes = append(boxes, box)
+		}
+	}
+	bounds := floats(page["mediabox"])
+	if len(bounds) != 4 {
+		return nil, 0, false
+	}
+	return boxes, math.Abs(bounds[3] - bounds[1]), true
+}
+
+// transformMatrix is PDFTextPaint.transform_matrix: six finite numbers, or nil.
+func transformMatrix(text string) []float64 {
+	fields := strings.Fields(text)
+	if len(fields) != 6 {
+		return nil
+	}
+	matrix := make([]float64, 6)
+	for index, field := range fields {
+		value, err := strconv.ParseFloat(field, 64)
+		if err != nil || strings.ContainsAny(field, "xXpP") || math.IsNaN(value) || math.IsInf(value, 0) {
+			return nil
+		}
+		matrix[index] = value
+	}
+	return matrix
+}
+
+// closeOpacityRuns judges every pending run above depth: it is that figure's paint only
+// if it painted glyphs and every one lay in a placed box.
+func closeOpacityRuns(state *traceState, depth int) {
+	for len(state.opacityRuns) > 0 && state.opacityRuns[len(state.opacityRuns)-1].depth > depth {
+		run := state.opacityRuns[len(state.opacityRuns)-1]
+		state.opacityRuns = state.opacityRuns[:len(state.opacityRuns)-1]
+		if run.glyphs == 0 || !run.inside {
+			fail("Text paint profile requires native opaque ink")
+		}
+	}
+}
+
+// opacityGlyph is PDFTextPaint.opacity_glyph!: a glyph of the innermost pending run is
+// that run's, and must lie in a placed figure box.
+func opacityGlyph(attrs map[string]string, open []*node, state *traceState) {
+	if len(state.opacityRuns) == 0 {
+		return
+	}
+	run := state.opacityRuns[len(state.opacityRuns)-1]
+	if run.depth != len(open)-1 {
+		return
+	}
+	run.glyphs++
+	point, ok := runGlyphPoint(run, attrs)
+	if !ok || !pointInFigureBoxes(point, run.boxes) {
+		run.inside = false
+	}
+}
+
+// runGlyphPoint is a glyph's origin in placed-box coordinates (page-bottom y): the run's
+// transform applied to its traced origin, turned against the page height.
+func runGlyphPoint(run *opacityRun, attrs map[string]string) ([2]float64, bool) {
+	var point [2]float64
+	if run.matrix == nil {
+		return point, false
+	}
+	x, xErr := strconv.ParseFloat(attrs["x"], 64)
+	y, yErr := strconv.ParseFloat(attrs["y"], 64)
+	if xErr != nil || yErr != nil || math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(y) || math.IsInf(y, 0) {
+		return point, false
+	}
+	placedX, placedY := geometry.Point(run.matrix, x, y)
+	return [2]float64{placedX, run.height - placedY}, true
+}
+
+func pointInFigureBoxes(point [2]float64, boxes [][4]float64) bool {
+	for _, box := range boxes {
+		if point[0] >= box[0]-opacityFigureTolerance && point[0] <= box[2]+opacityFigureTolerance &&
+			point[1] >= box[1]-opacityFigureTolerance && point[1] <= box[3]+opacityFigureTolerance {
+			return true
+		}
+	}
+	return false
 }
 
 // alphaValue is a group's alpha; an unreadable one counts as transparent.

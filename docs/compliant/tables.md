@@ -1,4 +1,4 @@
-[Walkthrough](walkthrough.md) · [Author Tasks](author-tasks.md) · [1. Language](language.md) · [2. Alt Text](alt-text.md) · **3. Tables** · [4. Colour](colour.md)
+[Walkthrough](walkthrough.md) · [1. Language](language.md) · [2. Alt Text](alt-text.md) · **3. Tables** · [4. Colour](colour.md)
 
 # 3. Mark Table Headers
 

@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/roles"
 )
@@ -497,33 +496,6 @@ func (v *validation) validateMath(node *Node) {
 	validMath.Store(key, true)
 }
 
-func (v *validation) checkMath(node *Node) {
-	math := mathml.ParsePaper(textOf(node.MathML))
-	for index, id := range node.Children {
-		row := v.node(id)
-		path := fmt.Sprintf("/math/mtable/mtr[%d]", index+1)
-		if row.Type != "math_row" || row.Index == nil || *row.Index != int64(index+1) || textOf(row.MathMLPath) != path {
-			fail("Invalid mathematical row")
-		}
-		element := math.Row(index + 1)
-		if element == nil {
-			fail("Missing mathematical row")
-		}
-		cells := element.Elements()
-		if len(cells) == 0 {
-			fail("undefined method 'attributes' for nil")
-		}
-		var tag *string
-		if cells[0].Attr("intent") == ":equation-label" {
-			t := mathml.LabelText(cells[0])
-			tag = &t
-		}
-		if (row.Tag == nil) != (tag == nil) || (row.Tag != nil && *row.Tag != *tag) {
-			fail("Mathematical tag mismatch")
-		}
-	}
-}
-
 func (v *validation) validatePageTotal(node *Node) {
 	if len(node.Children) > 0 || textOf(node.SourceLabel) != "TotPages" || node.Count == nil ||
 		*node.Count < 1 || *node.Count > 100_000 || node.Anchor == nil || node.PDFSHA256 == nil ||
@@ -675,7 +647,7 @@ func (v *validation) validateImages() {
 func (v *validation) validateLists() {
 	for _, id := range v.sortedIDs() {
 		node := v.nodes[id]
-		list := node.Type == "unordered_list" || node.Type == "ordered_list"
+		list := node.Type == "unordered_list" || node.Type == "ordered_list" || node.Type == "description_list"
 		for _, child := range node.Children {
 			childType := v.node(child).Type
 			if list && childType != "list_item" {

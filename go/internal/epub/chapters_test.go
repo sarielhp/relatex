@@ -35,7 +35,7 @@ func TestSplitBookByChapters(t *testing.T) {
 	}
 	// Each chapter file holds its own pages' markers; the page list links across the files, and the
 	// page after the text ends the last chapter (decision 130).
-	pages := markPages(documents, []PageMark{{1, "i", "front"}, {2, "1", "p1"}, {3, "2", "p2"}, {4, "3", ""}})
+	pages := markPages(documents, []PageMark{{Page: 1, Label: "i", Node: "front"}, {Page: 2, Label: "1", Node: "p1"}, {Page: 3, Label: "2", Node: "p2"}, {Page: 4, Label: "3"}})
 	hrefs := []string{}
 	for _, entry := range pages {
 		hrefs = append(hrefs, entry.href)

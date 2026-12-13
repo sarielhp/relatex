@@ -22,7 +22,7 @@ func (c *conversion) writeAccessibilityPage(root string, results ojson.Object) {
 	}
 	main := toS(c.archive.Manifest["main"])
 	inputs := a11yreport.Inputs{Root: c.options.Root, Title: c.documentTitle(main), Main: main, Version: c.version(), Date: time.Now().Format("2006-01-02"),
-		Document: c.document, EPUB: results.Has("epub")}
+		Document: c.document, EPUB: results.Has("epub"), Accessible: c.options.Accessible}
 	if web, ok := readJSONMap(filepath.Join(root, "accessibility.json")); ok {
 		inputs.Web = web
 	}

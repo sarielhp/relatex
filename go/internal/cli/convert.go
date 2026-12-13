@@ -52,7 +52,7 @@ func (f *convertFlags) addFormats(formats ...string) {
 // spec is the convert command; the root program has the same options and work.
 func (f *convertFlags) spec(replay bool) commandSpec {
 	return commandSpec{name: "convert", description: convertDescription, long: convertLong,
-		usage: Name + " convert [ZIP_OR_DIRECTORY] [options]", options: f.options(replay),
+		usage: Name + " convert [TEX_FILE_OR_ZIP_OR_DIRECTORY] [options]", options: f.options(replay),
 		args: clihelp.MaximumNArgs(1), run: f.run}
 }
 
@@ -149,6 +149,8 @@ func (f *convertFlags) outputOptions() []clihelp.Option {
 			"the tagged PDF's PDF/UA-2 identification is judged against when this conversion builds no html", f.set("web_report")),
 		switchFlag("--all", "Generate every format but the separate builds: "+strings.Join(everyFormatName(), ", "),
 			func() { f.given["formats"] = everyFormat() }),
+		switchFlag("-u, --ui", "Open the local guided web workspace (relatex-ui) for this paper instead of converting directly",
+			func() { f.given["ui"] = true }),
 		switchFlag("--layout-viewer", "Also write layout.html, the page graphics with a button per word (for development)",
 			func() { f.given["layout_viewer"] = true }),
 		choiceFlag("--split <mode>", "A book (a document with \\chapter) as a contents page and one file per chapter (chapters, the default) "+

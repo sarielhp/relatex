@@ -43,6 +43,12 @@ local GLYPH, HLIST, VLIST, RULE, GLUE, KERN, WHATSIT, DISC, MATH =
   node.id('glyph'), node.id('hlist'), node.id('vlist'), node.id('rule'), node.id('glue'),
   node.id('kern'), node.id('whatsit'), node.id('disc'), node.id('math')
 local MARGIN_KERN = node.id('margin_kern')
+-- LuaTeX's select discretionary: the second disc of the pair a ligature over two hyphenation
+-- points makes (relatex-flow.lua). Unbroken, it ships nothing: the first disc's replacement
+-- carries the whole ligature and this disc's replacement is the pre-break material of a break
+-- at it (papers6/1404: "ffi" then an ff and hyphen it never printed).
+local select_disc
+for id, name in pairs(node.subtypes('disc')) do if name == 'second' then select_disc = id end end
 local names = node.whatsits()
 -- userskip, spaceskip, xspaceskip: glue made from the author's input
 local SOURCE_GLUE = {[0] = true, [13] = true, [14] = true}
@@ -301,10 +307,10 @@ end
 
 -- Whether a list, or a box in it, holds a glyph: a box without one sets no text.
 local function holds_glyph(list)
-  for n, id in d.traverse(list) do
+  for n, id, sub in d.traverse(list) do
     if id == GLYPH then return true end
     if (id == HLIST or id == VLIST) and holds_glyph(d.getlist(n)) then return true end
-    if id == DISC and holds_glyph(d.getfield(n, 'replace')) then return true end
+    if id == DISC and sub ~= select_disc and holds_glyph(d.getfield(n, 'replace')) then return true end
   end
   return false
 end
@@ -348,7 +354,7 @@ local function leader_extent(leader)
   end
   local measure_hlist, measure_vlist
   function measure_hlist(list, h, v, box)
-    for n, id in d.traverse(list) do
+    for n, id, sub in d.traverse(list) do
       if id == GLYPH then
         local width, height, depth = d.getwidth(n), d.getheight(n), d.getdepth(n)
         note(h, v - height, h + width, v + depth)
@@ -371,7 +377,7 @@ local function leader_extent(leader)
         if width > 0 and height + depth > 0 then note(h, v - height, h + width, v + depth) end
         h = h + width
       elseif id == MATH then h = h + (d.getkern(n) or 0)
-      elseif id == DISC then h = measure_hlist(d.getfield(n, 'replace'), h, v, box)
+      elseif id == DISC and sub ~= select_disc then h = measure_hlist(d.getfield(n, 'replace'), h, v, box)
       end
     end
     return h
@@ -459,9 +465,11 @@ local function walk_list(list, h, v, unknown, box, origin)
     elseif id == WHATSIT then
       covers(n, sub)
       whatsit(n, sub, h, v)
-    elseif id == DISC then
+    elseif id == DISC and sub ~= select_disc then
       -- An unbroken discretionary shows its replacement; at a break LuaTeX has already
-      -- moved the pre- and post-break material into the lines.
+      -- moved the pre- and post-break material into the lines. The select disc of a
+      -- ligature's pair shows nothing unbroken (above): the first disc's replacement,
+      -- walked just before it, already printed the whole ligature.
       h = walk_list(d.getfield(n, 'replace'), h, v, unknown, box, origin)
     end
   end

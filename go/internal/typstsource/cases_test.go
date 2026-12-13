@@ -110,7 +110,7 @@ func compareHelpers(t *testing.T, path string) {
 }
 
 func roundText(sp int64) string {
-	bytes, _ := canonjson.Marshal(rubyRound(geometry.SPToBP(float64(sp)), 2))
+	bytes, _ := canonjson.Marshal(rubyRound(geometry.SPToBP(float64(sp))))
 	return string(bytes)
 }
 

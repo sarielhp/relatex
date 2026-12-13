@@ -32,6 +32,7 @@ func (e *rich) buildGrid(table any, rows []*NativeRow, content map[string][]*Spa
 		e.cutMultirows = append(e.cutMultirows, e.ruleCutDiagnostic(table, cut, logical))
 	}
 	cells = collapseCoveredCells(cells)
+	recognizeSpannedCellFills(cells, fragments)
 	// A cell followed by stretched column glue spans that glue as part of its column;
 	// a \noalign row spans the full table width regardless of its box's natural width.
 	for _, cell := range cells {
@@ -222,7 +223,9 @@ func hasContent(cell *GridCell) bool {
 }
 
 // logicalRows is the table's logical row numbers, in section order then by number, with any
-// \noalign spanning rows placed in exact vertical order between their surrounding rows.
+// \noalign spanning rows placed in exact vertical order between their surrounding rows. A
+// caption or a repeated head or foot row is then placed where it printed (see
+// placePrintedSections): the section order alone would print those copies out of sequence.
 func (e *rich) logicalRows(rows []*NativeRow) []any {
 	regular := []any{}
 	noalign := []any{}
@@ -260,7 +263,116 @@ func (e *rich) logicalRows(rows []*NativeRow) []any {
 		at := noalignInsertIndex(regular, rows, ranks, num)
 		regular = slices.Insert(regular, at, num)
 	}
-	return regular
+	return e.placePrintedSections(rows, regular)
+}
+
+// placePrintedSections puts each caption row and repeated head or foot row at the place it
+// printed, in the shipout sequence of the native rows (page, then top down: rowOrder, the
+// order the fragments keep). Section order puts a longtable's repeated head right after its
+// first head and a caption written after the rows before them, but both print interleaved
+// with (or after) the body rows, and the document's spans follow the grid's row order, so
+// glyph_partition would refuse them (papers5/1210, papers2/1182). A move that would split
+// a cell's rowspan across sections is not made: the logical order stands for that row. A
+// table whose header rows an author setting numbers is not moved either, as those numbers
+// count the rows as authored.
+func (e *rich) placePrintedSections(rows []*NativeRow, ordered []any) []any {
+	if len(rows) == 0 {
+		return ordered
+	}
+	if _, declared := e.declared[key(rows[0].Table)]; declared {
+		return ordered
+	}
+	shipout, placed := shipoutRows(rows)
+	roleOf := func(num any) string { return e.role(e.firstCell(rows, num)) }
+	for _, num := range shipout {
+		switch roleOf(num) {
+		case "caption", "repeat_head", "repeat_foot":
+		default:
+			continue
+		}
+		candidate := movedToPrinted(ordered, shipout[:placed[key(num)]], num)
+		if candidate != nil && e.spansStayWhole(rows[0].Table, candidate, roleOf) {
+			ordered = candidate
+		}
+	}
+	return ordered
+}
+
+// shipoutRows lists the table's logical rows in the order their native rows shipped out
+// (rowOrder), each once, with each row's position in that list.
+func shipoutRows(rows []*NativeRow) ([]any, map[string]int) {
+	sorted := slices.Clone(rows)
+	slices.SortStableFunc(sorted, func(a, b *NativeRow) int { return compareLists(rowOrder(a), rowOrder(b)) })
+	shipout := []any{}
+	placed := map[string]int{}
+	for _, row := range sorted {
+		if _, seen := placed[key(row.LogicalRow)]; !seen {
+			placed[key(row.LogicalRow)] = len(shipout)
+			shipout = append(shipout, row.LogicalRow)
+		}
+	}
+	return shipout, placed
+}
+
+// movedToPrinted returns ordered with num moved right after the last row printed before it
+// (printedBefore) that ordered holds, or to the front when none is; nil when num is absent or
+// already there.
+func movedToPrinted(ordered, printedBefore []any, num any) []any {
+	indexOf := func(list []any, value any) int {
+		return slices.IndexFunc(list, func(item any) bool { return equalValues(item, value) })
+	}
+	at := indexOf(ordered, num)
+	if at < 0 {
+		return nil
+	}
+	anchor, anchorAt := any(nil), -1
+	for _, cand := range printedBefore {
+		if idx := indexOf(ordered, cand); idx >= 0 && cand != num {
+			anchor, anchorAt = cand, idx
+		}
+	}
+	if anchor == nil && at == 0 || anchor != nil && at == anchorAt+1 {
+		return nil // already where it printed
+	}
+	candidate := slices.Delete(slices.Clone(ordered), at, at+1)
+	insertAt := 0
+	if anchor != nil {
+		insertAt = indexOf(candidate, anchor) + 1
+	}
+	return slices.Insert(candidate, insertAt, num)
+}
+
+// spansStayWhole reports whether every spanning cell of the table still spans rows of its
+// own section in the candidate order: a rowspan may not be split by a row of another section
+// inserted between the rows it covers, nor end in one.
+func (e *rich) spansStayWhole(table any, ordered []any, roleOf func(any) string) bool {
+	index := map[string]int{}
+	for at, num := range ordered {
+		index[key(num)] = at
+	}
+	for _, decl := range e.cells {
+		if !equalValues(decl.Table, table) {
+			continue
+		}
+		span := int64(math.Round(math.Abs(number(decl.Rowspan))))
+		if span <= 1 {
+			continue
+		}
+		at, ok := index[key(decl.Row)]
+		if !ok {
+			continue
+		}
+		if at+int(span) > len(ordered) {
+			return false
+		}
+		role := roleOf(ordered[at])
+		for step := int64(1); step < span; step++ {
+			if roleOf(ordered[at+int(step)]) != role {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func noalignInsertIndex(ordered []any, rows []*NativeRow, ranks map[string]int, num any) int {

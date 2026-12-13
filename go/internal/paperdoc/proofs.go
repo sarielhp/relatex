@@ -19,7 +19,7 @@ var (
 		`beweis|preuve|démonstration|demonstration|dimostrazione|demostración|demostracion)` +
 		`(\s+(of|of the|for|des|de la|du|von|di|del)\s+[^.:]{1,80}|\s*\([^)]{1,80}\))?\s*[.:]\s*\z`)
 	qedMarks      = "∎□■◻◼▢☐"
-	proofSiblings = map[string]bool{"paragraph": true, "display_math": true, "unordered_list": true, "ordered_list": true,
+	proofSiblings = map[string]bool{"paragraph": true, "display_math": true, "unordered_list": true, "ordered_list": true, "description_list": true,
 		"figure_float": true}
 	// maxProofParagraphs bounds how far a heading looks for its end mark.
 	maxProofParagraphs = 40

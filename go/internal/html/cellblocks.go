@@ -13,11 +13,11 @@ import (
 // keeps the geometry the table layout measured. The spans between two blocks (the spaces TeX set between them) are
 // written as they are, so every span of the cell stays in the page, in order.
 func (p *Paper) cellBlocks(cell *paperdoc.Cell) string {
-	return p.blocksIn(cell.Children, 0, len(cell.Content), cell.Content)
+	return p.blocksIn(cell.Children, 0, len(cell.Content), cell.Content, false)
 }
 
 // blocksIn writes the blocks of the span range [low, high) with the spans between them.
-func (p *Paper) blocksIn(children []string, low, high int, content []*paperdoc.Span) string {
+func (p *Paper) blocksIn(children []string, low, high int, content []*paperdoc.Span, inDescription bool) string {
 	html, position := "", low
 	var htmlSb20 strings.Builder
 	for _, id := range children {
@@ -26,7 +26,7 @@ func (p *Paper) blocksIn(children []string, low, high int, content []*paperdoc.S
 		if start > position {
 			htmlSb20.WriteString(p.spans(content[position:start]))
 		}
-		htmlSb20.WriteString(p.cellBlock(node, content))
+		htmlSb20.WriteString(p.cellBlock(node, content, inDescription))
 		position = end
 	}
 	html += htmlSb20.String()
@@ -43,20 +43,26 @@ func cellRange(node *paperdoc.Node) (start, end int) {
 	return int(node.Range[0]), int(node.Range[1])
 }
 
-func (p *Paper) cellBlock(node *paperdoc.Node, content []*paperdoc.Span) string {
+func (p *Paper) cellBlock(node *paperdoc.Node, content []*paperdoc.Span, inDescription bool) string {
 	start, end := cellRange(node)
 	kind := node.Type
 	attributes := " data-cell-block=\"" + kind[len("cell_"):] + "\" id=\"" + htmlkit.Escape(node.ID) + "\""
 	switch kind {
 	case "cell_list":
-		tag := "ul"
+		tag, desc := "ul", false
 		if node.List != nil && *node.List == "ordered_list" {
 			tag = "ol"
+		} else if node.List != nil && *node.List == "description_list" {
+			tag, desc = "dl", true
 		}
-		return "<" + tag + attributes + " style=\"list-style:none;margin:0;padding:0\">" + p.blocksIn(node.Children, start, end, content) +
+		return "<" + tag + attributes + " style=\"list-style:none;margin:0;padding:0\">" + p.blocksIn(node.Children, start, end, content, desc) +
 			"</" + tag + ">"
 	case "cell_item":
-		return "<li" + attributes + " style=\"margin:0;padding:0\">" + p.blocksIn(node.Children, start, end, content) + "</li>"
+		body := p.blocksIn(node.Children, start, end, content, false)
+		if inDescription {
+			return "<div" + attributes + " style=\"margin:0;padding:0\"><dt class=\"description-term\" aria-hidden=\"true\" data-cell-block=\"term\"></dt><dd class=\"description-body\" data-cell-block=\"body\">" + body + "</dd></div>"
+		}
+		return "<li" + attributes + " style=\"margin:0;padding:0\">" + body + "</li>"
 	case "cell_table":
 		return "<div" + attributes + ">" + p.spans(content[start:end]) + "</div>"
 	}

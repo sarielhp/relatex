@@ -273,7 +273,9 @@ func (d *Derivatives) renderPage(page any, pagebox, format string, options []str
 		lookupFail("key not found: %q", pagebox)
 	}
 	drawArgs := append([]string{"-F", format}, options...)
-	drawArgs = append(drawArgs, "-b", box, "-o", "page."+format, "source.pdf", pageString(page))
+	// "page%d": every MuPDF series names the file by the page drawn (page3.svg); a plain name is
+	// kept by 1.28 but numbered by 1.25 and earlier (Debian 13, Ubuntu 25.10's MuPDF).
+	drawArgs = append(drawArgs, "-b", box, "-o", "page%d."+format, "source.pdf", pageString(page))
 	args := command.MutoolDrawCommand(helper, drawArgs...)
 	stage := decodeStage(command.Run(args, directory, filepath.Join(directory, "media.log"), 120*time.Second, nil))
 	stage.setHelperSHA(fingerprint)
@@ -282,7 +284,7 @@ func (d *Derivatives) renderPage(page any, pagebox, format string, options []str
 	if !exited || stage.timeout || command.FileDigest(helper) != fingerprint {
 		fail("Selected PDF media page extraction failed")
 	}
-	path := filepath.Join(directory, "page."+format)
+	path := filepath.Join(directory, "page"+pageString(page)+"."+format)
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		fail("Selected PDF media page is missing")

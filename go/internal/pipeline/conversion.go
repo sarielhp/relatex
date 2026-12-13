@@ -193,7 +193,7 @@ func newConversion(options Options) *conversion {
 	}
 	work := absolutePath(options.Work)
 	mkdirAll(work)
-	c.directory = command.MakeTemp(work, "conversion-")
+	c.directory = command.MakeShortTemp(work, "c-")
 	holdAttempt(c.directory)
 	c.workspace = newWorkspace(c.directory)
 	if options.Resume != "" {
@@ -217,11 +217,11 @@ func newConversion(options Options) *conversion {
 }
 
 func realPath(path string) string {
-	resolved, err := fspath.Real(path)
+	resolved, err := fspath.RealAbs(path)
 	if err != nil {
 		fail("%v", err)
 	}
-	return absolutePath(resolved)
+	return resolved
 }
 
 func (c *conversion) validate() {

@@ -61,6 +61,14 @@
   show ref: it => if it.element != none and it.element.func() == footnote {
     link(it.element.location(), context numbering(it.element.numbering, ..counter(footnote).at(it.element.location())))
   } else { it }
+  // The equation numbering carries its own parentheses, so a reference to one prints "(1.3)": LaTeX's \ref prints
+  // "1.3" and \eqref "(1.3)", the writer sets the source's own parentheses around the reference, and the
+  // reference itself leaves its outer pair off (Eq. ((1.3)) otherwise). Only a reference without a supplement:
+  // with one, the regex would take the closing parenthesis of "Equation (1)".
+  show ref: it => if it.element != none and it.element.func() == math.equation and it.element.numbering != none and it.supplement == none {
+    show regex("^\\(|\\)$"): ""
+    it
+  } else { it }
   // Theorem kinds are ltd-thm-<counter>: environments sharing a LaTeX counter share a kind. A theorem breaks
   // across pages as LaTeX's does: a figure does not, and a body longer than a page was clipped (papers6/1383).
   show figure: it => if type(it.kind) == str and it.kind.starts-with("ltd-thm") { set block(breakable: true); it.body } else { it }

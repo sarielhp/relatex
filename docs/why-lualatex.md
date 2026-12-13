@@ -1,9 +1,10 @@
 # Why reLaTeX needs a paper that builds on LuaLaTeX
 
-reLaTeX converts a LaTeX paper to HTML, EPUB, Markdown and Typst. It works only on a paper
-that **compiles correctly on LuaLaTeX, with no errors**. A paper that builds only with
-xelatex, pdflatex or latex is not supported, and neither is one whose build reports an
-error. This page explains why.
+reLaTeX converts a LaTeX paper to HTML, EPUB, Markdown and Typst. It builds everything with
+LuaLaTeX and needs a paper that **compiles on LuaLaTeX with no errors**. Most papers written for
+pdfLaTeX or XeLaTeX build there unchanged, or with a small compatibility layer
+([details](guide/engines.md)). A paper whose build reports an error is not supported. This page
+explains why.
 
 ## LaTeX has no syntax tree
 
@@ -47,11 +48,13 @@ TeX did with it.
 The callbacks that expose nodes, fonts and math lists to a running program exist in LuaTeX.
 pdfTeX, XeTeX and classic TeX offer no equivalent, so reLaTeX has nothing to observe there.
 
-A paper that builds on another engine may not build on LuaLaTeX. The usual causes are
-input encodings (a Latin-1 source read by pdflatex's `inputenc`, where LuaLaTeX expects
-UTF-8), pdfTeX-only primitives and packages, and font setups that differ between engines.
-The paper that compiles for you on pdflatex can therefore fail here, and reLaTeX does not
-try to emulate the other engines.
+Most papers written for another engine still build on LuaLaTeX, some of them through a small
+compatibility layer that reLaTeX adds when the log calls for it ([pdfLaTeX and XeLaTeX
+sources](guide/engines.md)). Some do not. The usual causes are input encodings other than
+UTF-8 (the shim converts a single recognised legacy encoding, such as Latin-1), XeTeX-only
+packages such as `xeCJK`, pdfTeX-only primitives the layer does not cover, and font setups that
+differ between engines. For those the fix is in the paper. reLaTeX does not emulate the other
+engines.
 
 ## Why an error is fatal
 
@@ -74,7 +77,8 @@ pass), since the numbers in the PDF are not final.
 2. Run it enough times that no reference or citation is undefined.
 3. Run `relatex`.
 
-If the paper only builds with another engine, the fix is in the paper: make it build on
-LuaLaTeX first (convert the input encoding to UTF-8, replace pdfTeX-only commands).
+If the paper only builds with another engine and the compatibility layer is not enough, make it
+build on LuaLaTeX first (see the list of what still fails in
+[pdfLaTeX and XeLaTeX sources](guide/engines.md#what-still-does-not-work)).
 `relatex doctor` shows which programs reLaTeX found, and [troubleshooting](guide/troubleshooting.md)
 lists the messages you may see.

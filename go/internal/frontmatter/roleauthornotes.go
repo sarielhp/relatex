@@ -78,14 +78,22 @@ func contactNoteAddress(count int, body, address, label string, emails []string,
 	return address, contact
 }
 
+// hasMark reports whether marks contains label up to ASCII/Unicode asterisk folding.
+func hasMark(marks []string, label string) bool {
+	want := strings.ReplaceAll(label, "*", "∗")
+	return slices.ContainsFunc(marks, func(mark string) bool {
+		return strings.ReplaceAll(mark, "*", "∗") == want
+	})
+}
+
 // noteEmailsAuthor is whether a note labelled by a mark gives its e-mails to the author carrying it, or to the only one.
 func noteEmailsAuthor(label string, marks []string, single bool) bool {
-	return label != "" && slices.Contains(marks, label) || label == "" && single
+	return label != "" && hasMark(marks, label) || label == "" && single
 }
 
 // noteAddressAuthor is whether an address note gives its address to the author carrying its number, or to all of them.
 func noteAddressAuthor(numbered bool, label string, marks []string, contact bool) bool {
-	return numbered && slices.Contains(marks, label) || contact
+	return numbered && hasMark(marks, label) || contact
 }
 
 // namedEmails are, by author, the e-mails a note names the authors of; false unless the note has e-mails and every one

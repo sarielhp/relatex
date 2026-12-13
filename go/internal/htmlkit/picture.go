@@ -122,7 +122,7 @@ func (w *svgWriter) start(start xml.StartElement) error {
 	closeTag(&w.content, &w.open)
 	w.content.WriteString("<" + name)
 	for _, attribute := range start.Attr {
-		w.content.WriteString(" " + qualified(attribute.Name) + `="` + attributeEscaper.Replace(prefixed(attribute, w.prefix)) + `"`)
+		w.content.WriteString(" " + qualified(attribute.Name) + `="` + attributeEscaper.Replace(prefixed(name, attribute, w.prefix)) + `"`)
 	}
 	w.open = true
 	w.depth++
@@ -177,12 +177,13 @@ func rootAttributes(attributes []xml.Attr) []xml.Attr {
 }
 
 // prefixed is an attribute's value with the figure's ids prefixed: an id, a local href, a url(#…)
-// reference.
-func prefixed(attribute xml.Attr, prefix string) string {
+// reference. An <a> element's href names the page (a citation inside the drawing links to its
+// bibliography entry), not an id of the figure's own, so it is not prefixed.
+func prefixed(element string, attribute xml.Attr, prefix string) string {
 	switch {
 	case attribute.Name.Space == "" && attribute.Name.Local == "id":
 		return prefix + attribute.Value
-	case attribute.Name.Local == "href" && strings.HasPrefix(attribute.Value, "#"):
+	case element != "a" && attribute.Name.Local == "href" && strings.HasPrefix(attribute.Value, "#"):
 		return "#" + prefix + attribute.Value[1:]
 	}
 	return pictureReference.ReplaceAllString(attribute.Value, "url(${1}#"+prefix)

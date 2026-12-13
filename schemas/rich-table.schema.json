@@ -107,7 +107,7 @@
               "type": "object",
               "required": ["type", "entity", "items"],
               "properties": {
-                "type": { "enum": ["ordered_list", "unordered_list"] },
+                "type": { "enum": ["ordered_list", "unordered_list", "description_list"] },
                 "entity": { "type": "integer", "minimum": 1 },
                 "item": { "type": "integer", "minimum": 1 },
                 "items": {

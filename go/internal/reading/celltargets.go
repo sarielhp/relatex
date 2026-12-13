@@ -21,9 +21,17 @@ func (e *Evidence) targetCellPlaces() map[any]cellPlace {
 	for _, block := range e.blocks {
 		blocks[block.ID] = block
 	}
+	captionInCell := e.captionsInCells()
 	for _, target := range e.targets {
 		label := target.record
 		if label == nil || target.HasRow {
+			continue
+		}
+		if captionInCell[label.TargetEntity] {
+			// A caption a float sets inside a table cell (a figure* holding a tabularx of
+			// captioned minipages, papers3/0776): the label names the caption's cell block,
+			// whose host block is the target — not the cell itself. Leaving the place unset
+			// keeps the resolved block target, as it stands for every other cell block.
 			continue
 		}
 		context, _ := label.TargetEntity.(int64)
@@ -40,6 +48,30 @@ func (e *Evidence) targetCellPlaces() map[any]cellPlace {
 		}
 	}
 	return places
+}
+
+// captionsInCells are the caption entities a float owns whose caption the collector recorded
+// starting inside a table cell: a CaptionStart span origin in a cell of a caption_context with
+// a float. Labels naming such a caption keep their block target (see targetCellPlaces).
+func (e *Evidence) captionsInCells() map[any]bool {
+	captions := map[any]bool{}
+	if e.input == nil {
+		return captions
+	}
+	for _, row := range e.input.Diagnostics {
+		if row.Code == "caption_context" && positive(row.Float) {
+			captions[row.Entity] = true
+		}
+	}
+	inCell := map[any]bool{}
+	for _, block := range e.blocks {
+		for _, span := range block.Content {
+			if orig := e.origins[span]; orig != nil && orig.HasCaptionStart && orig.HasCell && captions[orig.CaptionStart] {
+				inCell[orig.CaptionStart] = true
+			}
+		}
+	}
+	return inCell
 }
 
 func cellAround(tree *printtree.Tree, box int64) cellPlace {

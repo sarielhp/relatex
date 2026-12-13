@@ -17,6 +17,15 @@ import (
 // Namespace is MathML::NAMESPACE.
 const Namespace = "http://www.w3.org/1998/Math/MathML"
 
+// SmallCapsClass marks an mtext whose glyphs TeX set in a small-caps font (the document
+// builder reads it from the glyph map's font column): the browser projection renders it in
+// small caps.
+const SmallCapsClass = "smallcaps"
+
+// SmallCapsCSS renders a SmallCapsClass mtext in small caps through the page stylesheet, so the
+// MathML a browser reads keeps exactly the document's attributes (browser_rendering compares them).
+const SmallCapsCSS = "mtext.smallcaps{font-variant:small-caps}"
+
 // MaxDepth is MathML::MAX_DEPTH: the deepest element a formula may nest. The limit guards against
 // runaway recursion, not fidelity; the HoTT book's type-theory inference trees reach 79 levels, so
 // it is 128 (it was 64). The independent checker (lib/relatex/mathml.rb) uses the same value.

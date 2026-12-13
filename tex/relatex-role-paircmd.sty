@@ -1,0 +1,82 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-role-paircmd}[2026/12/10 collector module: paired front-matter commands (area: front-matter role marks)]
+% Loaded by relatex-area-roles.sty (area: front-matter role marks). Its hooks keep the label they had in the
+% kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+\directlua{ltd.role_paircmd = require('relatex-role-paircmd');ltd.role_paircmd.install(ltd)}
+% An environment entry's paired commands once (relatex-role-paircmd.lua enter_once/leave_once/cmd_before/cmd_after):
+% the environment hook and cmd/<env>/before + after and cmd/end<env>/after are one invocation. After the command, a
+% braced group delimits it when no \end<env> follows (\abstract{...}): \ltd@role@cmdgroup takes that group as a long
+% argument and typesets it inside one group under the marks, proving nothing printed changes.
+\protected\def\ltd@role@enteronce#1{\directlua{ltd.role_paircmd.enter_once(#1)}}
+\protected\def\ltd@role@leaveonce#1{\directlua{ltd.role_paircmd.leave_once(#1)}}
+\protected\def\ltd@role@enterenv#1{\directlua{ltd.role_paircmd.enter_env(#1)}}
+\protected\def\ltd@role@leaveenv#1{\directlua{ltd.role_paircmd.leave_env(#1)}}
+\protected\long\def\ltd@role@cmdgroup#1#2{\begingroup\ltd@role@enteronce{#1}#2\endgroup\ltd@role@leaveonce{#1}}
+\protected\def\ltd@role@noop#1{}
+\let\ltd@role@cmdbranch\ltd@role@noop
+\protected\def\ltd@role@cmdafter#1{\directlua{ltd.role_paircmd.cmd_after(#1)}\ltd@role@cmdbranch{#1}}
+% Teardown token: after a cmd/<env>/after hook's toplevel chunk the kernel leaves exactly one token before
+% the author's next token -- the \__hook_next~cmd/<env>/after control sequence that lthooks'
+% \__hook_initialize_single:n appends after the toplevel chunk (in ltcmdhooks.dtx's command-hook patching,
+% \__hook_redefine_with_hooks:Nnnn's after part is \UseHookWithArguments{cmd/.../after} followed by
+% \__hook_braced_parameter:n{...}, whose expansion feeds the hook macro's arguments and leaves that next
+% token standing). \ltd@role@cmdtake's second argument takes it, and only then is the author's token peeked
+% (kernel \@ifnextchar shape: \ifx against \ltd@role@openbrace, a \let of \bgroup, separating a begin-group
+% character from a control sequence). Were that token absent, #2 would swallow the author's '{' as the
+% group, and the peek would miss it (test/role_marks_probe_test.rb guards this).
+\let\ltd@role@openbrace\bgroup
+\long\def\ltd@role@cmdtake#1#2{%
+  \def\reserved@a{\ltd@role@cmdgroup{#1}}%
+  \def\reserved@b{}%
+  \futurelet\@let@token\ltd@role@peekcheck}
+\def\ltd@role@peekcheck{%
+  \ifx\@let@token\ltd@role@openbrace
+    \expandafter\reserved@a
+  \else
+    \expandafter\reserved@b
+  \fi}
+% A command-entered entry no \end<env> or group closed is left at the end of the document at the latest
+% (relatex-role-paircmd.lua close_unclosed; the next sectioning command closes it sooner, in Lua).
+\AddToHook{enddocument}[relatex-role-paircmd]{\directlua{ltd.role_paircmd.close_unclosed(true)}}
+% Microtype's \leftprotrusion, which its item patch appends to \@item, scans past font switches and
+% \ignorespaces to the first letter; any other token stops it (relatex-area-printed.sty:91-93). The
+% cmd/<env>/after wrapper this module installs for an env entry (abstract: papers6/0741's quote inside
+% it, papers6/1455's amsart abstract) stands between that scan and the item's first letter, so the
+% collected first line loses the protrusion kern the ordinary build prints. When microtype is loaded,
+% its \leftprotrusion therefore goes through a wrapper: a following hook call for a no-argument command
+% (an environment's begin command takes none), and the tokens microtype's own scan discards (\relax,
+% \ignorespaces, \@empty, a space), are taken and the scan then runs on what follows, exactly as it
+% does without the collector; a hook call with arguments, and every other token, are put back for the
+% ordinary scan, which stops at them as it does in the ordinary build. The discarded tokens are gobbled
+% by position, not matched: \futurelet copies a meaning, not a token.
+\ExplSyntaxOn
+\cs_new:Npn \ltd@role@protlook #1 #2 #3
+  {
+    \str_if_eq:nnTF {#3} {0}
+      { \UseHookWithArguments {#2} {#3} \ltd@role@protwrap }
+      { \ltd@role@protorig #1{#2}{#3} }
+  }
+\ExplSyntaxOff
+\def\ltd@role@protgobble#1{\ltd@role@protwrap}%
+\def\ltd@role@protgobblespace* {\ltd@role@protwrap}%
+\def\ltd@role@protwrap{\futurelet\ltd@role@protnext\ltd@role@protcheck}%
+\def\ltd@role@protcheck{%
+  \def\ltd@role@prottemp{\ltd@role@protorig}%
+  \ifx\ltd@role@protnext\UseHookWithArguments\def\ltd@role@prottemp{\ltd@role@protlook}\fi
+  \ifx\ltd@role@protnext\relax\def\ltd@role@prottemp{\ltd@role@protgobble}\fi
+  \ifx\ltd@role@protnext\ignorespaces\def\ltd@role@prottemp{\ltd@role@protgobble}\fi
+  \ifx\ltd@role@protnext\@empty\def\ltd@role@prottemp{\ltd@role@protgobble}\fi
+  \ifx\ltd@role@protnext\@sptoken\def\ltd@role@prottemp{\ltd@role@protgobblespace*}\fi
+  \ltd@role@prottemp}%
+\AddToHook{begindocument/end}[relatex-microtype-protrusion]{%
+  \ifcsname leftprotrusion \endcsname
+    \expandafter\let\expandafter\ltd@role@protorig\csname leftprotrusion \endcsname
+    \DeclareRobustCommand\leftprotrusion{\ltd@role@protwrap}%
+  \fi}
+\PopDefaultHookLabel
+\endinput

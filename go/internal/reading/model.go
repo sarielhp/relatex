@@ -288,6 +288,7 @@ type PageNumberRecord struct {
 
 // HeadingContextRecord is one heading record of type context.
 type HeadingContextRecord struct {
+	Seq     any
 	Entity  any
 	Counter string
 	RunIn   bool
@@ -618,6 +619,7 @@ type Report struct {
 	MathRows            []*MathRow
 	TaggedFormulas      []any
 	MergedTagFormulas   []any
+	TagOccurrences      []RetentionOccurrence
 	Structure           *structure.Result
 	DiscardedReferences []any
 	DiscardedSymbols    []any

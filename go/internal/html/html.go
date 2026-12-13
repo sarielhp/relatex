@@ -14,6 +14,7 @@ import (
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/mathexport"
 	"github.com/sarielhp/relatex/internal/mathintent"
+	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/paintmodel"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/roles"
@@ -34,6 +35,9 @@ nav h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
 nav ol { list-style: none; margin: 0; padding: 0; }
 ` + "nav ol ol { padding-left: 1.5rem; }\n" + //nolint:dupword // CSS descendant selector for nested ordered lists in nav.
 	`nav li { margin: .25rem 0; }
+dl.description_list, dl.description_list > .list_item { list-style: none; }
+dt.description-term { display: none; }
+dd.description-body { margin: 0; }
 a { color: var(--link); text-underline-offset: .2em; }
 h2, h3, h4, h5, h6 { font-size: 1.5em; line-height: 1.3; margin: 2rem 0 .83em; }
 h1.title { font-size: 1em; font-weight: normal; margin: 1rem 0; white-space: pre-wrap; }
@@ -163,6 +167,9 @@ type Paper struct {
 	previous string
 	// macros are the paper's kept math macros, read once for the formulas' intent (decision 109).
 	macros mathintent.Macros
+	// accessible is an accessibility conversion (decision 112): only its page opens with the skip link and
+	// the status notice (decision 196, item 12, amendment of 2026-12-12).
+	accessible bool
 }
 
 // New is PaperHTML.new(document): the document is validated.
@@ -185,6 +192,15 @@ func newPaper(root string, doc *paperdoc.Document, raw map[string]any) *Paper {
 // Render is PaperHTML.new(document).render. root is the repository root, where the accent font is read.
 func Render(document map[string]any, root string) string {
 	return New(root, document).Render()
+}
+
+// RenderAccessible is Render for an accessibility conversion (decision 112) when accessible is set: the page
+// opens with the skip link and the banner's status notice, which a standard conversion's page never carries
+// (decision 196, item 12, amendment of 2026-12-12).
+func RenderAccessible(document map[string]any, root string, accessible bool) string {
+	p := New(root, document)
+	p.accessible = accessible
+	return p.Render()
 }
 
 // RenderDocument is Render on a typed paper document.
@@ -252,7 +268,7 @@ func (p *Paper) Render() string {
 		"<meta http-equiv=\"Content-Security-Policy\" content=\"" + p.contentSecurityPolicy() + "\"/>\n" +
 		"<title>Reading copy</title><style>" + p.stylesheet() + "</style>" +
 		previewScriptTag + "</head>\n" +
-		"<body>" + SkipLink + p.pageHeader() + p.contentsAtTop() + "<main id=\"" + htmlkit.MainID + "\">" + p.RenderNode(p.doc.Root) +
+		"<body>" + p.skipLink() + p.pageHeader() + p.contentsAtTop() + "<main id=\"" + htmlkit.MainID + "\">" + p.RenderNode(p.doc.Root) +
 		p.afterMainContent() + "</main>" + p.contentsAtEnd() + "</body></html>\n"
 	front, ok := p.doc.FrontmatterRecord()
 	if !ok {
@@ -270,6 +286,14 @@ func (p *Paper) Render() string {
 }
 
 const statusNotice = htmlkit.DiagnosticNotice
+
+// skipLink is SkipLink on an accessibility conversion's page, nothing on a standard one.
+func (p *Paper) skipLink() string {
+	if !p.accessible {
+		return ""
+	}
+	return SkipLink
+}
 
 func (p *Paper) contentSecurityPolicy() string {
 	// Images are files beside the page (figs/): its origin when served, file: when opened locally.
@@ -289,7 +313,7 @@ func (p *Paper) contentSecurityPolicy() string {
 func truthy(value any) bool { return value != nil && value != false }
 
 func (p *Paper) stylesheet() string {
-	return pageStyle + p.blockCSS() + inksCSS(p.doc) + htmlkit.SourceFontsCSSOf(p.doc) + mathexport.AccentFontCSS(p.rawDoc(), p.root) + textPaintCSS(p.doc, p.rawDoc()) + itemMarkerCSS(p.doc) + htmlkit.LinkCSS
+	return pageStyle + p.blockCSS() + inksCSS(p.doc) + htmlkit.SourceFontsCSSOf(p.doc) + mathexport.AccentFontCSS(p.rawDoc(), p.root) + textPaintCSS(p.doc, p.rawDoc()) + itemMarkerCSS(p.doc) + htmlkit.LinkCSS + mathml.SmallCapsCSS
 }
 
 func textPaintCSS(doc *paperdoc.Document, raw map[string]any) string {
@@ -342,6 +366,10 @@ func (p *Paper) renderNode(identifier string) string {
 	if slices.Contains(floatTypes, kind) {
 		return p.floatNode(node)
 	}
+	if kind == "description_list" {
+		return "<dl id=\"" + identifier + "\" data-structure=\"description_list\" class=\"description_list\"" +
+			listStyle(node) + ">" + p.descriptionItems(node) + "</dl>"
+	}
 	if tag, ok := listTags[kind]; ok {
 		return "<" + tag + " id=\"" + identifier + "\" data-structure=\"" + kind + "\" class=\"" + kind +
 			"\"" + listStyle(node) + ">" + p.children(node) + "</" + tag + ">"
@@ -369,6 +397,21 @@ func (p *Paper) renderNode(identifier string) string {
 }
 
 var blockTags = map[string]string{"heading": "h2", "paragraph": "p", "display_math": "div"}
+
+func (p *Paper) descriptionItems(list *paperdoc.Node) string {
+	var builder strings.Builder
+	for _, child := range list.Children {
+		item := p.node(child)
+		if item.Type != "list_item" {
+			builder.WriteString(p.renderNode(child))
+			continue
+		}
+		builder.WriteString("<div id=\"" + child + "\" data-structure=\"list_item\" class=\"list_item\"" +
+			listStyle(item) + "><dt class=\"description-term\" aria-hidden=\"true\"></dt><dd class=\"description-body\">" +
+			p.children(item) + "</dd></div>")
+	}
+	return builder.String()
+}
 
 // plainNode is HTML#render_node.
 func (p *Paper) plainNode(identifier string, node *paperdoc.Node, kind string) string {

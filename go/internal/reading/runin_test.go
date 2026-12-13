@@ -129,6 +129,49 @@ func TestRuninObserveTitledMixedTextAndMath(t *testing.T) {
 	}
 }
 
+// Consecutive run-in headings with no body between them (papers3/0853: \subsection{The
+// crystal $\mathcal B_X$} then \subsubsection{Definition of crystal}): the first title's
+// math ships stamped with the second heading's context, but the title's block is the first
+// heading's own paragraph, so it keeps its entity and gains no TitleEntity.
+func TestRuninConsecutiveHeadingMathDoesNotRenameItsBlock(t *testing.T) {
+	records := []map[string]any{
+		{"kind": "heading", "type": "context", "entity": int64(7), "counter": "subsection", "runin": true},
+		{"kind": "heading", "type": "context", "entity": int64(8), "counter": "subsubsection", "runin": true},
+		{"kind": "math_candidate", "seq": int64(5), "formula": int64(44), "display": false},
+		{"kind": "math_fragment", "fragment": int64(10), "nodes": int64(1)},
+		{"kind": "math", "entity": int64(8), "formula": int64(44)},
+	}
+	e := testEvidence(records, nil)
+	e.retention = &MathRetention{
+		Status:      "verified",
+		Occurrences: []RetentionOccurrence{{ID: int64(1), Formula: int64(44), Fragments: []any{int64(10)}}},
+	}
+	e.mathNodes = []nodeKey{{int64(44), int64(10), int64(1)}}
+	owner := &FlowCandidate{Owner: int64(1), Group: "paragraph", Role: "paragraph", Entity: int64(7), Seq: int64(10)}
+	e.owners.Set(owner.Owner, owner)
+	items := []*FlowItem{
+		{Type: "text", Text: "7.1.", HasText: true, Space: "", HasSpace: true, RunInTitle: true},
+		{Type: "math", Formula: int64(44), Fragment: int64(10), Position: int64(1), Space: " ", HasSpace: true, RunInTitle: true},
+		{Type: "text", Text: ".", HasText: true, Space: "", HasSpace: true, RunInTitle: true},
+	}
+	for _, item := range items {
+		requireReadingSuccess(t, e.observeTitled(item, owner, int64(1)))
+	}
+	if len(e.blocks) != 1 {
+		t.Fatalf("blocks %d, want 1", len(e.blocks))
+	}
+	block := e.blocks[0]
+	if block.Entity != int64(7) {
+		t.Errorf("block entity = %v, want the subsection 7", block.Entity)
+	}
+	if block.HasTitleEntity {
+		t.Errorf("title entity = %v, want none (the block's own heading 7 stands)", block.TitleEntity)
+	}
+	if !block.HasTitleSpans || block.TitleSpans != 4 {
+		t.Errorf("title spans = %d (%v), want 4 (the math item reads as two spans)", block.TitleSpans, block.HasTitleSpans)
+	}
+}
+
 // titleHeading ignores nil entities in heading and math records and handles nil items safely.
 func TestRuninTitleHeadingSkipsNilEntities(t *testing.T) {
 	e := testEvidence([]map[string]any{

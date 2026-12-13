@@ -335,15 +335,19 @@ func TestConversionHelpers(t *testing.T) {
 		t.Error("resumedInput")
 	}
 	options := map[string]any{}
-	checkedStageCache(options, root, []string{root}, true)
+	checkedStageCache(options, root, []string{root}, true, true)
 	if options["cache"] != "off" {
 		t.Errorf("checkedStageCache = %#v", options)
 	}
-	checkedStageCache(options, root, []string{root}, false)
+	options = map[string]any{}
+	checkedStageCache(options, root, []string{root}, true, false)
+	if options["cache"] != filepath.Join(root, "c") {
+		t.Errorf("checkedStageCache cached = %#v", options)
+	}
 	options = map[string]any{"cache": filepath.Join(root, "_cache")}
-	checkedStageCache(options, root, []string{root}, false)
+	checkedStageCache(options, root, []string{root}, false, false)
 	if options["cache"] != filepath.Join(root, "_cache") || !panics(func() {
-		checkedStageCache(map[string]any{"cache": "/elsewhere"}, root, []string{root}, false)
+		checkedStageCache(map[string]any{"cache": "/elsewhere"}, root, []string{root}, false, false)
 	}) {
 		t.Errorf("checkedStageCache inside = %#v", options)
 	}
@@ -372,7 +376,7 @@ func TestUncompressed(t *testing.T) {
 		t.Error("uncompressed")
 	}
 	work := t.TempDir()
-	for _, name := range []string{"conversion-a", "conversion-b"} {
+	for _, name := range []string{"c-abc123", "conversion-b"} {
 		_ = os.Mkdir(filepath.Join(work, name), 0o755)
 	}
 	if kept := retireAttempts(work, 1); len(kept) != 1 {
@@ -740,5 +744,42 @@ func TestAltPlace(t *testing.T) {
 	}
 	if sidecar := place.sidecar(); sidecar == nil || len(sidecar.Entries) != 0 {
 		t.Error("altPlace sidecar of a missing file is not empty")
+	}
+}
+
+func TestSymlinkWorkingDirectoryDoesNotExcludeInput(t *testing.T) {
+	base := t.TempDir()
+	realPaper := filepath.Join(base, "real", "notes", "03_expectation")
+	if err := os.MkdirAll(realPaper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realPaper, "expectations.tex"), []byte("\\documentclass{article}\\begin{document}hi\\end{document}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linkRoot := filepath.Join(base, "rand_alg")
+	if err := os.Symlink(filepath.Join(base, "real"), linkRoot); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	linkPaper := filepath.Join(linkRoot, "notes", "03_expectation")
+	t.Chdir(linkPaper)
+	t.Setenv("PWD", linkPaper)
+	t.Setenv("RELATEX_PROJECTS_DIR", filepath.Join(base, "projects"))
+
+	wantReal, err := filepath.EvalSymlinks(realPaper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := realpath("."); got != wantReal {
+		t.Fatalf("realpath(\".\") = %q, want %q", got, wantReal)
+	}
+	output := expandPath(".")
+	if !outputHoldsInput(output, ".") {
+		t.Fatalf("outputHoldsInput(%q, \".\") = false, want true", output)
+	}
+	places := conversionPlaces(map[string]any{"output": output}, ".", false)
+	for _, root := range places.roots {
+		if root == wantReal || root == linkPaper {
+			t.Fatalf("conversionPlaces put paper directory %q in snapshot exclusions roots %v", root, places.roots)
+		}
 	}
 }

@@ -26,6 +26,22 @@ func TestInterpreterBoundsPathsAndClippedShadings(t *testing.T) {
 	}
 }
 
+func TestInterpreterClipsPaintedPathAndObjectBounds(t *testing.T) {
+	// A huge fill and inline image painted inside a 20x10 clip at (100,100) are bounded by the clip.
+	items := interpretTest(t, "q 1 0 0 1 100 100 cm 0 0 20 10 re W n -50 -50 500 500 re f "+
+		"q 500 0 0 500 -50 -50 cm BI /W 1 /H 1 /CS /G /BPC 8 ID x EI Q Q")
+	var boxes []bounds
+	for _, entry := range items {
+		if entry.kind == kindPaint || entry.kind == kindObject {
+			boxes = append(boxes, entry.box)
+		}
+	}
+	want := bounds{100, 100, 120, 110}
+	if len(boxes) != 3 || boxes[1] != want || boxes[2] != want {
+		t.Fatalf("clipped boxes = %v, want %v for path and inline image", boxes, want)
+	}
+}
+
 func TestDrawnPicturePaintingIsItsFigures(t *testing.T) {
 	items := interpretTest(t, "q 1 0 0 1 100 100 cm 0 0 m 50 0 l S -1 -1 m 51 31 l S Q "+
 		"300 300 m 310 300 l S 0 50 m 600 50 l S")

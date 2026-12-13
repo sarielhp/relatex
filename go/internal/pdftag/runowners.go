@@ -23,6 +23,10 @@ type runCursor struct {
 	texts [][]rune
 	run   int
 	at    int
+	// titleHandOn is a bare run-in block's (bareTitleBlock): only then does a title run read to
+	// its end hand on to the body's first glyph, at offset 0 of the body. An ordinary block cut
+	// at its tables has no hand-on beyond the first later run that begins with the glyph.
+	titleHandOn bool
 }
 
 // runTexts are the text runs' characters, as the text check normalizes them.
@@ -51,7 +55,8 @@ func (t *tagger) shareRuns(cursors map[string]*runCursor, painted []paintedGlyph
 		cursor := cursors[block]
 		if cursor == nil {
 			runs := t.builder.textRuns[block]
-			cursor = &runCursor{runs: runs, texts: t.runTexts(runs)}
+			cursor = &runCursor{runs: runs, texts: t.runTexts(runs),
+				titleHandOn: t.builder.bareTitleBlock(block) != ""}
 			cursors[block] = cursor
 		}
 		if leaf := cursor.take([]rune(withoutHyphens(string(normalized(painted[index].text))))); leaf != "" {
@@ -63,7 +68,10 @@ func (t *tagger) shareRuns(cursors map[string]*runCursor, painted []paintedGlyph
 // take moves the cursor past a glyph's characters and returns the run they continue, "" for none
 // (a hyphen, which the text check drops, continues the current run):
 // the current run where it goes on with them (within runSkip characters), else the first later run
-// that begins with them.
+// that begins with them. The one hand-on past a run read to its end is a bare run-in block's
+// title handing on to its body at offset 0 only (papers6 0584); it never skips characters of
+// the next run, so a stray glyph after a table-cut run stays open instead of binding into the
+// next run past its first character (a stray "b" before "(b) Pancreatic").
 func (c *runCursor) take(glyph []rune) string {
 	if len(glyph) == 0 {
 		return c.runs[c.run]
@@ -73,6 +81,13 @@ func (c *runCursor) take(glyph []rune) string {
 	for skip := 0; skip <= runSkip && c.at+skip+len(glyph) <= len(current); skip++ {
 		if slices.Equal(current[c.at+skip:c.at+skip+len(glyph)], glyph) {
 			c.at += skip + len(glyph)
+			return c.runs[c.run]
+		}
+	}
+	if c.titleHandOn && c.run == 0 && c.at >= len(current) && c.run+1 < len(texts) {
+		next := texts[c.run+1]
+		if len(next) >= len(glyph) && slices.Equal(next[:len(glyph)], glyph) {
+			c.run, c.at = c.run+1, len(glyph)
 			return c.runs[c.run]
 		}
 	}

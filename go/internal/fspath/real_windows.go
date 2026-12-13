@@ -27,6 +27,15 @@ func Real(path string) (string, error) {
 	return "", &os.PathError{Op: "realpath", Path: path, Err: err}
 }
 
+// RealAbs resolves path to an absolute path with every symbolic link resolved.
+func RealAbs(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return Real(abs)
+}
+
 // finalPath is GetFinalPathNameByHandle of path opened for no access (a directory too), without
 // the \\?\ prefix.
 func finalPath(path string) (string, error) {

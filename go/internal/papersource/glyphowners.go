@@ -37,9 +37,23 @@ type ownerIndex struct {
 	// qedAliases maps a QED mark's inner box owner (e.g. \qedsymbol set in math) to the symbol
 	// flow items that carry it into a reading block.
 	qedAliases map[int64][]slotRef
-	formulas   map[[2]int64]string // math occurrence by formula and page
-	nodes      map[string]string   // node id by inspection key
-	math       map[string]bool     // formula nodes
+	// noteCalls are (owner, slot) flow items carrying a note mark (a \footnote call TeX set
+	// inside a formula): their glyphs belong to the block that prints the note_reference (the
+	// formula's host block), not to the formula (decision 105's formula rule, for a call the
+	// MathML drops; papers6/1440).
+	noteCalls map[[2]int64]bool
+	formulas  map[[2]int64]string // math occurrence by formula and page
+	// formulaNodes is a formula's node from its first occurrence that has one, by formula: a
+	// later repeated copy (a longtable head re-set on each page) has no node of its own, and the
+	// tree fill declares its glyphs unplaced against that canonical copy (papers6/0622).
+	formulaNodes map[int64]string
+	nodes        map[string]string // node id by inspection key
+	math         map[string]bool   // formula nodes
+	// tagPlans: a block node's dismantled-tag print sequence by block id (tagplan.go).
+	tagPlans map[string]*tagPlan
+	// flowBlocks: the block holding a flow item's spans now, for items whose original
+	// block the reading joined into another (reading.FlowBlocks).
+	flowBlocks map[reading.SlotKey]string
 	leaves     map[string]int
 	owners     *glyphowner.Owners
 }
@@ -78,8 +92,10 @@ func (s *Source) GlyphOwners(document *paperdoc.Document) (*glyphowner.Owners, e
 		return nil, nil
 	}
 	index := newOwnerIndex(document, s.retention, s.slotBlocks, s.leads)
+	index.flowBlocks = s.flowBlocks
 	index.decorations = s.ownerHints.decorations
 	index.qedAliases = s.ownerHints.qedAliases
+	index.noteCalls = s.ownerHints.noteCalls
 	entities, err := s.printTree()
 	if err != nil {
 		return nil, err
@@ -137,6 +153,21 @@ func (s *Source) eachGlyphPage(visit func(glyphMapPage) (bool, error)) (bool, er
 	}
 }
 
+// ordinaryPDF is the probe's ordinary PDF, for reading the citation annotations inside cropped
+// pictures. When the artifact cannot be resolved the loss is declared (a citation TeX set inside
+// such a picture stays unlinked in its drawing), never swallowed; "" then keeps the picture
+// step from warning again.
+func (s *Source) ordinaryPDF() string {
+	pdf, err := s.pdf()
+	if err == nil {
+		return pdf
+	}
+	if len(s.crops) > 0 && s.diagnostics != nil {
+		s.diagnostics.Add("figure.citation_link_lost", "The ordinary PDF could not be read ("+err.Error()+"); a citation TeX set inside a cropped picture stays unlinked in its drawing", nil)
+	}
+	return ""
+}
+
 // drawnPictures are the document's images cropped from a drawn picture, with the picture's page
 // and box: an image node takes its file's next picture, in the order of the nodes' ids.
 func drawnPictures(document *paperdoc.Document, cropped map[string][]assets.DrawnPicture) []glyphowner.Picture {
@@ -186,9 +217,26 @@ func imageItems(content []*paperdoc.Span, into []*paperdoc.Span) []*paperdoc.Spa
 func newOwnerIndex(document *paperdoc.Document, occurrences []MathOccurrence,
 	blocks map[reading.SlotKey]string, leads map[string]string) *ownerIndex {
 	index := &ownerIndex{blocks: blocks, formulas: map[[2]int64]string{}, nodes: map[string]string{}, math: map[string]bool{},
-		leaves: map[string]int{}, owners: &glyphowner.Owners{SchemaVersion: glyphowner.Version, Leaves: []string{}}}
+		tagPlans: map[string]*tagPlan{},
+		leaves:   map[string]int{}, owners: &glyphowner.Owners{SchemaVersion: glyphowner.Version, Leaves: []string{}}}
 	index.addOccurrences(occurrences, leads)
 	index.rankNodes(document)
+	index.formulaNodes = map[int64]string{}
+	for _, occurrence := range occurrences {
+		if occurrence.Formula <= 0 {
+			continue
+		}
+		if _, seen := index.formulaNodes[occurrence.Formula]; seen {
+			continue
+		}
+		id := occurrence.ID
+		if lead, continued := leads[id]; continued {
+			id = lead
+		}
+		if node := index.nodes[id]; node != "" {
+			index.formulaNodes[occurrence.Formula] = node
+		}
+	}
 	return index
 }
 
@@ -233,6 +281,7 @@ func (o *ownerIndex) rankNodes(document *paperdoc.Document) {
 			o.nodes[key], rank[key] = id, preference
 		}
 	}
+	o.addTagPlans(document)
 }
 
 // continuationLeads are the reading's math_continuations by continuing occurrence: the first
@@ -247,12 +296,17 @@ func continuationLeads(rv ReadingView) map[string]string {
 	return leads
 }
 
-// owner is the node of a glyph: its formula's, else its flow item's block's.
-func (o *ownerIndex) owner(page int, formula, owner, slot int64) string {
+// owner is the node of a glyph: its formula's, else its flow item's block's. A note call TeX
+// set inside a formula (\footnote in a display) is no formula material (its MathML drops the
+// mark, tex/relatex-notes.lua drop_marks): its glyph takes its flow item's block, the host
+// block printing the note_reference. A glyph whose formula's occurrence the document
+// consumed (a dismantled mixed tag row's inner formula, whose glyphs shipped inside the
+// tag row's display conversion) takes the matching math child of its flow item's block.
+func (o *ownerIndex) owner(page int, formula, owner, slot int64, text string) string {
 	if o.decorations[reading.SlotKey{Owner: owner, Slot: slot, Page: int64(page)}] {
 		return ""
 	}
-	if formula > 0 {
+	if formula > 0 && !o.noteCalls[[2]int64{owner, slot}] {
 		if node := o.nodes[o.formulas[[2]int64{formula, int64(page)}]]; node != "" {
 			return node
 		}
@@ -261,6 +315,11 @@ func (o *ownerIndex) owner(page int, formula, owner, slot int64) string {
 		return ""
 	}
 	block := o.blocks[reading.SlotKey{Owner: owner, Slot: slot, Page: int64(page)}]
+	if o.nodes[block] == "" {
+		if holder := o.flowBlocks[reading.SlotKey{Owner: owner, Slot: slot, Page: int64(page)}]; holder != "" {
+			block = holder
+		}
+	}
 	if block == "" {
 		block = o.qedBlock(page, owner)
 	}
@@ -270,7 +329,13 @@ func (o *ownerIndex) owner(page int, formula, owner, slot int64) string {
 			return node + reading.TitleSuffix
 		}
 	}
-	return o.nodes[block]
+	node := o.nodes[block]
+	if node != "" && formula > 0 {
+		if child := o.tagPlans[node].claim(formula, descentText(text)); child != "" {
+			return child
+		}
+	}
+	return node
 }
 
 // qedBlock finds the reading block holding the symbol item of a QED mark's inner box owner.
@@ -305,7 +370,7 @@ func (o *ownerIndex) page(page glyphMapPage) error {
 		if pictures[at] > 0 {
 			continue
 		}
-		if node := o.owner(page.Page, g.Formula[at], g.Owner[at], g.Slot[at]); node != "" {
+		if node := o.owner(page.Page, g.Formula[at], g.Owner[at], g.Slot[at], g.Text[at]); node != "" {
 			result.Leaf[at] = o.leaf(node)
 		}
 	}
@@ -538,6 +603,9 @@ type ownerHints struct {
 	decorations map[reading.SlotKey]bool
 	tags        map[int64][]string
 	qedAliases  map[int64][]slotRef
+	// noteCalls are the (owner, slot) flow items carrying a note mark, read-owner hints by flow
+	// item (no page: a candidate ships on the pages its occurrences print).
+	noteCalls map[[2]int64]bool
 }
 
 func readOwnerHints(records []OwnerStreamRecord) ownerHints {
@@ -545,6 +613,7 @@ func readOwnerHints(records []OwnerStreamRecord) ownerHints {
 		decorations: map[reading.SlotKey]bool{},
 		tags:        map[int64][]string{},
 		qedAliases:  map[int64][]slotRef{},
+		noteCalls:   map[[2]int64]bool{},
 	}
 	qedSources := map[int64]qedBox{}
 	var lastBox qedBox
@@ -563,6 +632,7 @@ func readOwnerHints(records []OwnerStreamRecord) ownerHints {
 			if box, text := tagText(record); text != "" {
 				hints.tags[box] = append(hints.tags[box], text)
 			}
+			addNoteCalls(hints.noteCalls, record)
 			addQEDAliases(hints.qedAliases, qedSources, record)
 			lastBox = qedBoxCandidate(record)
 		}
@@ -635,4 +705,17 @@ func strPtr(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// addNoteCalls records the (owner, slot) flow items of record that carry a note mark: a \footnote call
+// TeX set inside a formula, whose glyph belongs to its block (papers6/1440).
+func addNoteCalls(calls map[[2]int64]bool, record OwnerStreamRecord) {
+	if record.Owner <= 0 {
+		return
+	}
+	for at, item := range record.Items {
+		if item.HasNoteMark && item.NoteMark > 0 {
+			calls[[2]int64{record.Owner, int64(at + 1)}] = true
+		}
+	}
 }

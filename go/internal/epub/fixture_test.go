@@ -75,7 +75,7 @@ func TestFixturePackage(t *testing.T) {
 
 // fixturePages are the fixture's three print pages (decision 130): a roman front page at the title,
 // a page that begins in a table cell, and a page of floats after the text, marked at its end.
-var fixturePages = []PageMark{{1, "i", "title"}, {2, "1", "cell-1"}, {3, "2", ""}}
+var fixturePages = []PageMark{{Page: 1, Label: "i", Node: "title"}, {Page: 2, Label: "1", Node: "cell-1"}, {Page: 3, Label: "2"}}
 
 // goldenParts are what the fixture's golden files hold: the package document, the navigation
 // document, and each content document's page-break markers with what follows them.

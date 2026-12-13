@@ -18,7 +18,7 @@ var floatTypes = []string{"figure_float", "table_float", "float_caption"}
 // floatBodyTypes are the blocks a float body holds: paragraphs, and displays (a TikZ picture
 // set in \[ \] inside a subfigure; third cohort 817), and the lists and theorems set in it (an
 // algorithm's steps; the Geometric Approximation Algorithms book).
-var floatBodyTypes = []string{"paragraph", "display_math", "ordered_list", "unordered_list", "theorem", "proof", "code"}
+var floatBodyTypes = []string{"paragraph", "display_math", "ordered_list", "unordered_list", "description_list", "theorem", "proof", "code"}
 
 var captionSources = []string{"caption-package-public-hooks", "latex-native-caption-hooks-1"}
 

@@ -1,4 +1,4 @@
-[Walkthrough](walkthrough.md) · [Overview](README.md) · [Author Tasks](author-tasks.md) · **Publishing** · [Outside Scope](outside-relatex.md) · [Reference Manual](../guide/index.md)
+[Walkthrough](walkthrough.md) · [Start](README.md) · **Publishing** · [What is covered](scope.md) · [Reference Manual](../guide/index.md)
 
 # Publishing Accessible Outputs to Students
 
@@ -28,4 +28,4 @@ Canvas's built-in file preview restricts JavaScript and multi-file relative link
 > **Official UIUC guidance:** [CITL Canvas Accessibility Guides](https://citl.illinois.edu/canvas-accessibility-guides) · [Websites Guide](https://digitalaccessibility.illinois.edu/guides/websites).
 
 ---
-**Previous:** [The 4 Author Tasks](author-tasks.md) · **Next:** [Outside reLaTeX's Scope](outside-relatex.md)
+**Previous:** the [four author tasks](scope.md#the-four-things-only-you-can-supply) · **Next:** [What is covered](scope.md)

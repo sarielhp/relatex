@@ -36,11 +36,11 @@ func Reconcile(root, probe, out string, options Options) (ReconcileResult, error
 	if err != nil {
 		return ReconcileResult{}, err
 	}
-	if err = writeStageOutputs(root, out, document, provenance, diags, source.ChapterPages(document), source.PageList(document)); err != nil {
-		return ReconcileResult{}, err
-	}
 	owners, err := source.GlyphOwners(document)
 	if err != nil {
+		return ReconcileResult{}, err
+	}
+	if err = writeStageOutputs(root, out, document, provenance, diags, source.ChapterPages(document), source.PageList(document, owners)); err != nil {
 		return ReconcileResult{}, err
 	}
 	if owners != nil {

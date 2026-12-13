@@ -214,7 +214,7 @@ func negated(value any) any {
 	return -number(value)
 }
 
-var listTags = map[string]string{"ordered_list": "ol", "unordered_list": "ul", "list_item": "li"}
+var listTags = map[string]string{"ordered_list": "ol", "unordered_list": "ul", "description_list": "dl", "list_item": "li"}
 
 // listStyleType: a list prints its markers as text (none); an item whose marker a beamer theme
 // draws shows its shape (decision 127).
@@ -225,10 +225,32 @@ func listStyleType(node map[string]any) string {
 	return "none"
 }
 
+func descriptionItemIDs(nodes map[string]any) map[string]bool {
+	items := map[string]bool{}
+	for _, value := range nodes {
+		node, ok := value.(map[string]any)
+		if !ok || node["type"] != "description_list" {
+			continue
+		}
+		children, _ := node["children"].([]any)
+		for _, child := range children {
+			if id, ok := child.(string); ok {
+				items[id] = true
+			}
+		}
+	}
+	return items
+}
+
 func validateLists(inventory *domSnapshot, structures []projectedNode, nodes map[string]any) {
+	descItems := descriptionItemIDs(nodes)
 	expected := []any{}
 	for _, node := range structures {
-		if tag, ok := listTags[node.kind.stringValue()]; ok {
+		kind := node.kind.stringValue()
+		if tag, ok := listTags[kind]; ok {
+			if kind == "list_item" && descItems[node.id.stringValue()] {
+				tag = "div"
+			}
 			expected = append(expected, mergeMaps(node.identity(), map[string]any{"tag": tag, "list_style": listStyleType(nodeByID(nodes, node.id.raw))}))
 		}
 	}

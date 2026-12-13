@@ -70,6 +70,7 @@ func (e *exporter) theoremCall(node, first *paperdoc.Node, rest []*paperdoc.Node
 	if label != "" && head.number != nil {
 		e.labelNumbers[label] = *head.number
 	}
+	e.theoremDepth++
 	body := e.uprightBody(helper.italic, func() string {
 		return e.nested(func() string {
 			parts := []string{}
@@ -84,6 +85,7 @@ func (e *exporter) theoremCall(node, first *paperdoc.Node, rest []*paperdoc.Node
 			return strings.Join(parts, "\n\n")
 		})
 	})
+	e.theoremDepth--
 	suffix := e.labelSuffix(label, head.number != nil, head.number)
 	args := theoremArguments(head, directive, isRestated)
 	// A restatement that carries a label is referred to: it needs a numbering to be referred to.
@@ -303,7 +305,7 @@ func numberFirstMatch(title, text string) ([]int, string) {
 // headParagraph is the paragraph a theorem's head opens in: the part itself, or the first paragraph of the first item
 // of a list (the head TeX prints with the list's first label).
 func (e *exporter) headParagraph(part *paperdoc.Node) *paperdoc.Node {
-	if part == nil || (part.Type != "ordered_list" && part.Type != "unordered_list") || len(part.Children) == 0 {
+	if part == nil || (part.Type != "ordered_list" && part.Type != "unordered_list" && part.Type != "description_list") || len(part.Children) == 0 {
 		return part
 	}
 	item := e.node(part.Children[0])

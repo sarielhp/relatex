@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -32,6 +31,14 @@ var resumedKeys = []string{"formats", "jobs", "layout", "synchronize", "source_f
 func (f *convertFlags) run(rest []string) ojson.Object {
 	if f.refused {
 		failRuntime("%s", acceptanceRefusal)
+	}
+	if f.given["ui"] == true {
+		target := "."
+		if len(rest) == 1 {
+			target = rest[0]
+		}
+		output, _ := f.given["output"].(string)
+		return launchUI(target, output, 0, false)
 	}
 	options := map[string]any{"engine": papersource.DefaultEngine()}
 	previous := ojson.Object{}
@@ -201,7 +208,11 @@ func runConversion(resourceRoot string, options map[string]any, input string) oj
 	cached, scratch, roots, output := places.cached, places.scratch, places.roots, places.output
 	work, chosen := options["work"].(string)
 	if !chosen {
-		work = workspacePath(scratch, "_work")
+		workDir := "_work"
+		if cached {
+			workDir = "w"
+		}
+		work = workspacePath(scratch, workDir)
 	}
 	settled := false
 	if cached && !chosen {
@@ -210,12 +221,15 @@ func runConversion(resourceRoot string, options map[string]any, input string) oj
 	if !within(work, roots) {
 		failRuntime("--work must be within the output root or the project cache")
 	}
-	checkedStageCache(options, scratch, roots, productsOnly)
+	checkedStageCache(options, scratch, roots, cached, productsOnly)
 	exclusions := slices.Clone(roots)
 	if executable, set := os.LookupEnv("RELATEX_EXECUTABLE"); set {
 		exclusions = append(exclusions, executable)
 	}
 	command.Trace("conversion begins")
+	previousProject := papersource.FormulaTeXProjectDir
+	papersource.FormulaTeXProjectDir = projectScratch(input)
+	defer func() { papersource.FormulaTeXProjectDir = previousProject }()
 	result, err := pipeline.Convert(conversionOptions(resourceRoot, options, input, output, work, exclusions))
 	command.Trace("conversion ends")
 	if err != nil {
@@ -295,9 +309,13 @@ func conversionPlaces(options map[string]any, input string, productsOnly bool) r
 
 // checkedStageCache sets the stage cache: the project's by default, off for a products-only build,
 // and a named one only inside the roots.
-func checkedStageCache(options map[string]any, scratch string, roots []string, productsOnly bool) {
+func checkedStageCache(options map[string]any, scratch string, roots []string, cached, productsOnly bool) {
 	if options["cache"] == nil {
-		options["cache"] = workspacePath(scratch, "_cache/stages")
+		cacheSubdir := "_cache/stages"
+		if cached {
+			cacheSubdir = "c"
+		}
+		options["cache"] = workspacePath(scratch, cacheSubdir)
 		// What rlx builds is its PDF and SyncTeX; the stage cache of a build costs more to write than it saves.
 		if productsOnly {
 			options["cache"] = "off"
@@ -452,7 +470,9 @@ func uncompressed() {
 // retireAttempts is ProductCLI#retire_attempts: the newest attempts stay, the rest go. An attempt
 // another process still works in is neither retired, compressed nor counted (pipeline.AttemptActive).
 func retireAttempts(work string, keep int) []string {
-	matches, _ := filepath.Glob(filepath.Join(work, "conversion-*"))
+	matches, _ := filepath.Glob(filepath.Join(work, "c-*"))
+	legacy, _ := filepath.Glob(filepath.Join(work, "conversion-*"))
+	matches = append(matches, legacy...)
 	type attempt struct {
 		path     string
 		modified time.Time
@@ -478,9 +498,6 @@ func retireAttempts(work string, keep int) []string {
 	}
 	return kept
 }
-
-// unsafeName are the characters a project scratch name replaces.
-var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
 // defaultProduct is the directory of the full product when none is named: beside the project's work in
 // the cache, or, when "work" is "output", in the output directory as relatex's own _product.
@@ -517,17 +534,16 @@ func outputHoldsInput(output, input string) bool {
 }
 
 // projectScratch is ProductCLI#project_scratch: one directory per input under the cache's
-// projects, named for it and keyed by its real path. RELATEX_PROJECTS_DIR moves the projects
-// root: the cohort harness puts it in a run's scratch, deleted with the run (decision 090).
+// p/ root, keyed by an 8-char SHA-256 prefix of its real path. RELATEX_PROJECTS_DIR moves the
+// projects root: the cohort harness puts it in a run's scratch, deleted with the run (decision 090).
 func projectScratch(input string) string {
 	resolved := realpath(input)
 	sum := sha256.Sum256([]byte(resolved))
-	name := unsafeName.ReplaceAllString(filepath.Base(resolved), "_")
 	root := os.Getenv("RELATEX_PROJECTS_DIR")
 	if root == "" {
-		root = filepath.Join(command.CacheRoot(), "projects")
+		root = filepath.Join(command.CacheRoot(), "p")
 	}
-	return filepath.Join(root, name+"-"+hex.EncodeToString(sum[:])[:8])
+	return filepath.Join(root, hex.EncodeToString(sum[:])[:8])
 }
 
 // workspacePath is RunWorkspace#path: a path within the root that passes no symlink.

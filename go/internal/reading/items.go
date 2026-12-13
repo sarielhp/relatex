@@ -14,6 +14,7 @@ func (e *Evidence) observeItem(item *FlowItem, owner *FlowCandidate, page any) e
 	}
 	e.dropRunInMark(item)
 	e.dropRunInReference(item)
+	e.recordedSpaceBefore(item, owner)
 	itemType := item.Type
 	if (truthy(item.NoteMark) || truthy(item.NoteNumber)) && itemType != "text" && itemType != "math" {
 		return failure("Non-text footnote marker is unsupported")
@@ -517,7 +518,7 @@ func overlayFill(span *Span) bool {
 }
 
 func (e *Evidence) newBlock(kind string, owner *FlowCandidate, page any) *Block {
-	if kind == "unordered_list" || kind == "ordered_list" || kind == "list_item" || kind == "code" {
+	if kind == "unordered_list" || kind == "ordered_list" || kind == "description_list" || kind == "list_item" || kind == "code" {
 		kind = "paragraph"
 	}
 	block := &Block{

@@ -3,6 +3,9 @@ package reading
 import (
 	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/canonjson"
+	"github.com/sarielhp/relatex/internal/textstyle"
 )
 
 func mathBlock(id, kind string, entity any, formula int64, occurrence string) *Block {
@@ -215,6 +218,111 @@ func TestTagOnlyAlignRowJoinsPreviousRow(t *testing.T) {
 		if len(e.blocks) != len(blocks) {
 			t.Errorf("%s: blocks %v, want %d", name, blockIDs(e.blocks), len(blocks))
 		}
+	}
+}
+
+// A folded tag-only row whose tag glyphs are set in mixed faces (papers6/0519:
+// \tag*{(Basic order trichotomy rule) (17)} with the words in italic, the
+// parentheses and number upright) joins the row above as one span per face
+// run, in the glyphs' own styles (the collector's per-glyph tag_style), never
+// in the single style of its first glyph.
+func TestTagOnlyAlignRowSplitsMixedFaceTag(t *testing.T) {
+	regular := map[string]any{"font_id": int64(1), "family": "ptm", "series": "m", "shape": "n", "size_sp": int64(524288)}
+	italic := map[string]any{"font_id": int64(2), "family": "ptm", "series": "m", "shape": "it", "size_sp": int64(524288)}
+	tag := strings.Replace(holderTagOnlyMathML, "((by Hölder’s ineq (55.4)))", "(Basic order rule) (17)", 1)
+	glyphStyles := []int64{1}
+	for range "Basicorderrule" {
+		glyphStyles = append(glyphStyles, 2)
+	}
+	glyphStyles = append(glyphStyles, 1, 1, 1, 1, 1)
+	items := make([]any, len(glyphStyles))
+	for i, style := range glyphStyles {
+		items[i] = map[string]any{"type": "math", "formula": int64(2), "position": int64(i + 1), "tag": true, "tag_style": style}
+	}
+	records := []map[string]any{
+		{"kind": "math", "formula": int64(1), "mathml": alignRowMathML},
+		{"kind": "math", "formula": int64(2), "mathml": tag},
+		{"kind": "flow_candidate", "owner": int64(99), "entity": int64(9), "group": "math", "items": items},
+	}
+	display := func(id string, formula int64, occurrence string) *Block {
+		return &Block{ID: id, Type: "display_math", Entity: int64(9), Pages: []any{int64(1)},
+			Content: []*Span{{Type: "math", Formula: formula, Occurrence: occurrence}}}
+	}
+	e := testEvidence(records, []*Block{display("r1", 1, "o1"), display("r2", 2, "o2")})
+	e.textStyles = testCatalog(textstyle.Catalog{1: regular, 2: italic})
+
+	e.attachFlushLeftNumbers()
+	if len(e.blocks) != 1 {
+		t.Fatalf("blocks %v, want the row above only", blockIDs(e.blocks))
+	}
+	content := e.blocks[0].Content
+	if len(content) != 4 {
+		t.Fatalf("content %+v, want math plus three tag spans", content)
+	}
+	want := []struct {
+		text  string
+		style map[string]any
+	}{
+		{" (", regular},
+		{"Basic order rule", italic},
+		{") (17)", regular},
+	}
+	for i, span := range content[1:] {
+		if span.Type != "text" || span.Text != want[i].text || span.Style == nil || !canonjson.Equal(span.Style.record(), want[i].style) {
+			t.Errorf("tag span %d %+v (style %v), want %q in %v", i, span, span.Style, want[i].text, want[i].style)
+		}
+	}
+}
+
+// A tag-only row whose tag mixes words with math (\ctag{... $\forall$-quantification
+// rule}, papers6/0519) sets no display formula: its spans (words as text spans, the
+// inner formula — the collector's inline record before the row's record — as a math
+// span of its own under a synthetic occurrence) join the neighbouring row of its
+// alignment, and the row's own formula is consumed. Without the inner record it
+// keeps its display.
+func TestTagOnlyAlignRowWithTagFormula(t *testing.T) {
+	mixed := strings.Replace(holderTagOnlyMathML, "<mtext>((by Hölder’s ineq (55.4)))</mtext>",
+		`<mtext>(by </mtext><mrow class="tag-formula"><mi>x</mi></mrow><mtext>)</mtext>`, 1)
+	records := []map[string]any{
+		{"kind": "math", "formula": int64(3), "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>`},
+		{"kind": "math", "formula": int64(1), "mathml": alignRowMathML},
+		{"kind": "math", "formula": int64(2), "mathml": mixed},
+		{"kind": "flow_candidate", "owner": int64(99), "entity": int64(9), "group": "math",
+			"items": []any{map[string]any{"type": "math", "formula": int64(3), "tag": true}}},
+	}
+	display := func(id string, formula int64, occurrence string) *Block {
+		return &Block{ID: id, Type: "display_math", Entity: int64(9), Pages: []any{int64(1)},
+			Content: []*Span{{Type: "math", Formula: formula, Occurrence: occurrence}}}
+	}
+	e := testEvidence(records, []*Block{display("r1", 1, "o1"), display("r2", 2, "o2")})
+	e.attachFlushLeftNumbers()
+	if len(e.blocks) != 1 || e.blocks[0].ID != "r1" {
+		t.Fatalf("blocks %v, want the host row only", blockIDs(e.blocks))
+	}
+	var got []string
+	for _, span := range e.blocks[0].Content {
+		if span.Type == "math" {
+			got = append(got, "math:"+toS(span.Formula)+":"+toS(span.Occurrence))
+		} else {
+			got = append(got, "text:"+span.Text)
+		}
+	}
+	want := []string{"math:1:o1", "text: (by ", "math:3:tagf-o2-3-2", "text:)"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("dismantled content %v, want %v", got, want)
+	}
+	if len(e.tagOccurrences) != 1 || e.tagOccurrences[0].ID != "tagf-o2-3-2" || e.tagOccurrences[0].Formula != int64(3) {
+		t.Errorf("tag occurrences %v, want the inner formula's synthetic occurrence", e.tagOccurrences)
+	}
+	if len(e.nestedMath) != 1 || e.nestedMath[0] != "o2" {
+		t.Errorf("nested math %v, want the tag row consumed", e.nestedMath)
+	}
+
+	// Without the inner formula's inline record the row keeps its display.
+	e2 := testEvidence(records[:2], []*Block{display("r1", 1, "o1"), display("r2", 2, "o2")})
+	e2.attachFlushLeftNumbers()
+	if len(e2.blocks) != 2 || e2.blocks[1].Type != "display_math" || len(e2.tagOccurrences) != 0 {
+		t.Errorf("no inner record: blocks %v occurrences %v, want the tag row's display kept", blockIDs(e2.blocks), e2.tagOccurrences)
 	}
 }
 

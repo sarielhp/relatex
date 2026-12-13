@@ -55,6 +55,34 @@ func JoinMultline(parts []string) (joined string, ok bool) {
 	return builder.String(), true
 }
 
+// cellMath is one formula the collector wrote as a plain math element (an IEEEeqnarray cell).
+var cellMath = regexp.MustCompile(`\A<math[^>]*>(.*)</math>\z`)
+
+// JoinEqnarrayCells is one row of an alignment TeX set as separate inline cell formulas (an
+// IEEEeqnarray's $\displaystyle...$ cells): one eqnarray table of one row, an empty label cell
+// (the row's number is a text span of its block, as a flush-left display's is) and each cell's
+// math in its own cell, as the kernel eqnarray writes its rows. ok is false unless every part
+// is one plain math element with content.
+func JoinEqnarrayCells(parts []string) (joined string, ok bool) {
+	if len(parts) == 0 {
+		return "", false
+	}
+	var builder strings.Builder
+	builder.WriteString(`<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mtable class="eqnarray"><mtr><mtd intent=":equation-label"><mtext></mtext></mtd>`)
+	for _, part := range parts {
+		match := cellMath.FindStringSubmatch(strings.TrimSpace(part))
+		// An alignment table is a display, not a cell (a matrix's plain table may stand in one).
+		if match == nil || strings.TrimSpace(match[1]) == "" || strings.Contains(match[1], `<mtable class="`) {
+			return "", false
+		}
+		builder.WriteString("<mtd><mrow>")
+		builder.WriteString(match[1])
+		builder.WriteString("</mrow></mtd>")
+	}
+	builder.WriteString("</mtr></mtable></math>")
+	return builder.String(), true
+}
+
 // lineAlign is multline_tree's alignment of line index (from 0) of count lines.
 func lineAlign(index, count int) string {
 	switch {

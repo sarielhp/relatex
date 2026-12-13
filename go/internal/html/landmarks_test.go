@@ -31,11 +31,16 @@ func landmarkPaper() *Paper {
 	return testPaper(document, nodes)
 }
 
-// The status notice and the contents link are the page's banner.
+// An accessibility conversion's banner is the status notice and the contents link; a standard page's is the
+// contents link alone, and a page with neither has no banner (decision 196, item 12, amendment of 2026-12-12).
 func TestHeaderHoldsTheNoticeAndTheContentsLink(t *testing.T) {
-	header := landmarkPaper().pageHeader()
-	if header != `<header>`+statusNotice+`<p class="page-links"><a href="#contents">Contents</a></p></header>` {
-		t.Errorf("header %s", header)
+	paper := landmarkPaper()
+	if header := paper.pageHeader(); header != `<header><p class="page-links"><a href="#contents">Contents</a></p></header>` {
+		t.Errorf("standard header %s", header)
+	}
+	paper.accessible = true
+	if header := paper.pageHeader(); header != `<header>`+statusNotice+`<p class="page-links"><a href="#contents">Contents</a></p></header>` {
+		t.Errorf("accessible header %s", header)
 	}
 }
 

@@ -1,4 +1,4 @@
-[Walkthrough](walkthrough.md) · [Author Tasks](author-tasks.md) · [1. Language](language.md) · **2. Alt Text** · [3. Tables](tables.md) · [4. Colour](colour.md)
+[Walkthrough](walkthrough.md) · [1. Language](language.md) · **2. Alt Text** · [3. Tables](tables.md) · [4. Colour](colour.md)
 
 # 2. Add Figure Descriptions (Alt Text)
 

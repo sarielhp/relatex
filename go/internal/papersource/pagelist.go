@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/glyphowner"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/reading"
 )
@@ -70,21 +71,14 @@ func printedLabels(labels map[int64]string) map[int64]string {
 // the first that begins after it (a page of floats or a page the previous block fills). A page
 // after the last block (floats, an empty page) begins at the end of the text: its node is "", so
 // every page of the PDF is listed (decision 130). labels is "printed" or "physical".
-func (s *Source) PageList(document *paperdoc.Document) PageList {
-	type block struct {
-		node  string
-		pages []int64
-	}
-	blocks := []block{}
-	last := int64(0)
-	if document != nil {
-		for _, id := range document.MainBlockOrder {
-			if pages := s.pageSets[nodeInspectionKey(document.Nodes[id])]; len(pages) > 0 {
-				blocks = append(blocks, block{id, pages})
-				last = max(last, slices.Max(pages))
-			}
-		}
-	}
+//
+// A page that begins inside its block also records where in the block's text it begins, from the
+// glyph owners' alignment (pageoffsets.go): the EPUB package marks that exact word inline
+// (decision 094 item 1, 2026-12-10), or immediately before the descendant element it begins at
+// when its first glyphs are that element's; the web page keeps the block marker. owners is nil on a
+// build without a glyph map, and then no page carries an offset.
+func (s *Source) PageList(document *paperdoc.Document, owners *glyphowner.Owners) PageList {
+	blocks, last := s.pageBlocks(document, owners)
 	labels, kind := s.pageLabels, "printed"
 	if labels == nil {
 		kind = "physical"
@@ -96,17 +90,58 @@ func (s *Source) PageList(document *paperdoc.Document) PageList {
 			entries = append(entries, PageEntry{Page: page, Label: pageLabel(labels, page), Node: ""})
 			continue
 		}
-		at := slices.IndexFunc(blocks[cursor:], func(b block) bool { return slices.Contains(b.pages, page) })
+		at := slices.IndexFunc(blocks[cursor:], func(b pageBlock) bool { return slices.Contains(b.pages, page) })
 		if at < 0 {
-			at = slices.IndexFunc(blocks[cursor:], func(b block) bool { return slices.Min(b.pages) > page })
+			at = slices.IndexFunc(blocks[cursor:], func(b pageBlock) bool { return slices.Min(b.pages) > page })
 		}
 		if at < 0 {
 			continue
 		}
 		cursor += at
-		entries = append(entries, PageEntry{Page: page, Label: pageLabel(labels, page), Node: blocks[cursor].node})
+		entry := PageEntry{Page: page, Label: pageLabel(labels, page), Node: blocks[cursor].node}
+		if start, ok := blocks[cursor].starts[page]; ok && (start.Offset > 0 || start.Before != "") && slices.Min(blocks[cursor].pages) < page {
+			entry.TextOffset, entry.Word, entry.Before = start.Offset, start.Word, start.Before
+		}
+		entries = append(entries, entry)
 	}
 	return PageList{SchemaVersion: PageListVersion, Labels: kind, Pages: entries}
+}
+
+// pageBlock is a main-text block with the pages it is set on and, for a paragraph spanning pages,
+// where in its text each later page begins.
+type pageBlock struct {
+	node   string
+	pages  []int64
+	starts map[int64]pageTextStart
+}
+
+// pageBlocks are the document's main-text blocks set on some page, in reading order, with the last
+// page any of them is set on.
+func (s *Source) pageBlocks(document *paperdoc.Document, owners *glyphowner.Owners) ([]pageBlock, int64) {
+	blocks := []pageBlock{}
+	last := int64(0)
+	if document == nil {
+		return blocks, last
+	}
+	wanted := map[string]bool{}
+	for _, id := range document.MainBlockOrder {
+		pages := s.pageSets[nodeInspectionKey(document.Nodes[id])]
+		if len(pages) == 0 {
+			continue
+		}
+		blocks = append(blocks, pageBlock{node: id, pages: pages})
+		if len(pages) > 1 && document.Nodes[id] != nil && document.Nodes[id].Type == "paragraph" {
+			wanted[id] = true
+		}
+		last = max(last, slices.Max(pages))
+	}
+	starts := pageTextStarts(document, wanted, owners)
+	for at := range blocks {
+		if found, ok := starts[blocks[at].node]; ok {
+			blocks[at].starts = found
+		}
+	}
+	return blocks, last
 }
 
 // pdfPages is the PDF's physical page count (its page-count proof), 0 when it was not counted.

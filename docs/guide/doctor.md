@@ -5,35 +5,48 @@ install one that is missing. `relatex doctor PAPER` checks a paper's classes, pa
 instead ([below](#packages-of-your-paper)). Run it after installing, and whenever a conversion fails for a reason
 that sounds like a missing tool.
 
-Example output from Ubuntu with missing helpers.
+Example output (abbreviated), with two programs missing.
 
 ```text
 $ relatex doctor
-relatex 0.2.1 (linux/amd64)
+relatex 0.3.11 (linux/amd64)
 
 Programs
-  ok       lualatex         /home/you/.texlive/bin/x86_64-linux/lualatex (TeX Live)
+  ok       lualatex         ~/.texlive/bin/x86_64-linux/lualatex (TeX Live)
                             This is LuaHBTeX, Version 1.24.0 (TeX Live 2026)
-  ok       kpsewhich        ... (beside lualatex)
+  ok       kpsewhich        ~/.texlive/bin/x86_64-linux/kpsewhich (beside lualatex)
+                            kpathsea version 6.4.2
   MISSING  qpdf             install: sudo apt install qpdf
-  optional typst            install: sudo install -m 755 typst /usr/local/bin/typst (from the unpacked release for your architecture at https://github.com/typst/typst/releases)
   optional zstd             install: sudo apt install zstd
                             without it: stage caches stay uncompressed (larger on disk)
   ...
 
-TeX Live  /home/you/.texlive
+TeX Live  ~/.texlive
 Sandbox   bubblewrap: TeX sees the source, its output and the TeX tree only
-Cache     /home/you/.cache/relatex
+Cache     ~/.cache/relatex
 Temporary /tmp/you/relatex
-Config    /home/you/.config/relatex/config.jsonc
+Config    ~/.config/relatex/config.jsonc
+
+Accessibility
+  ok       browser          HTML WCAG 2.2 AA and EPUB Accessibility 1.1 claims
+  missing  verapdf          PDF/UA-2 Tagged PDF claim
+                            install: ...
+  ok       tesseract        optional: OCR of text in rasterized figures or drawn as strokes
+  Accessibility claims unavailable: PDF/UA-2 (verapdf).
 
 Not ready: install the missing required programs above.
 ```
 
 Each line says `ok`, `MISSING` (required) or `optional`. The exit status is 1 when a required program
 or a TeX file reLaTeX needs is missing, else 0; `--json` prints the same as JSON for a script.
+The `Accessibility` block summarizes the programs behind `--accessible` claims (`browser` for HTML
+WCAG 2.2 AA and EPUB Accessibility 1.1, `verapdf` for PDF/UA-2, and optional `tesseract` for figure
+OCR) followed by a one-line readiness summary.
+`relatex doctor --fix-tools` (without a paper argument) repairs any configured path under `tools` in
+your global configuration that no longer points to an existing executable, keeping a dated `.bak`
+copy beside it and printing a `Fixed tools` block.
 The source shown is where reLaTeX found the program: a `RELATEX_*` variable, the configuration,
-TeX Live, beside the engine, or `PATH`.
+TeX Live, beside the engine, a platform default browser install (`default`), or `PATH`.
 On Linux, compare the reported engine path with `command -v lualatex` if a standalone build gives different results. Run the reported executable for the standalone build, or select the shell engine with `RELATEX_ENGINE`. For a remote browser, text and JSON show `remote browser` and its source.
 `RELATEX_BROWSER_ENDPOINT` takes precedence over the global `browser.endpoint` setting (shown as `config`).
 The endpoint address stays private.
@@ -59,7 +72,7 @@ Without one of these reLaTeX cannot convert:
 | `epstopdf` | papers with EPS figures need it to convert them |
 | `ghostscript` (`gs`, Unix only) | epstopdf runs it: without it EPS figures are not converted |
 | `typst` | `--compile-typst` cannot run; the Typst source is still written |
-| browser (Chromium or Edge, or `RELATEX_CHROMIUM`, or a remote one in the configuration) | no `--verify-browser`; the export is published with the diagnostic `browser.unverified` |
+| browser (Chromium or Edge, or `RELATEX_CHROMIUM`, or a remote one in the configuration) | no browser rendering of the HTML (screenshots, MathML checks); `--verify-browser` cannot verify and publishes with `browser.unverified` |
 | `verapdf` | the tagged PDF is not validated and is never called `conforming` ([Tagged PDF](tagged-pdf.md)) |
 | `zstd` | the cache is kept uncompressed |
 | `rsvg-convert` | the check that a redrawn SVG figure matches its source reports a render failure instead of a verdict |
@@ -71,14 +84,14 @@ On Linux, doctor reads `/etc/os-release` and falls back to `/usr/lib/os-release`
 It checks `ID` before the families in `ID_LIKE` and shows the install command for Debian, Ubuntu, Linux Mint,
 Fedora or Arch. Linux Mint installs Chromium with `sudo apt install chromium`. When the distribution cannot
 be identified, doctor labels the alternatives. The JSON field `install_linux` carries the same hint.
-For the upstream TeX Live installer and the required MuPDF series, see [Installing relatex](install.md).
+For the upstream TeX Live installer and the required MuPDF series, see [Installing relatex](install-manual.md).
 On Windows the hints use Scoop or the vendor's installer. [Windows installation](windows.md)
 
 ## TeX files
 
 After the programs, `doctor` asks `kpsewhich` for the TeX files reLaTeX's own support needs and
 lists any it cannot find (`missing TeX files: ...`). That means the TeX Live installation is
-incomplete or the wrong one is on the path; `RELATEX_TEXLIVE` or `RELATEX_ENGINE` points reLaTeX at
+incomplete or the wrong one is on the path; the global configuration's `texlive` setting (and `cache` for cache storage), `RELATEX_TEXLIVE`, or `RELATEX_ENGINE` points reLaTeX at
 another.
 
 ## Packages of your paper
@@ -91,7 +104,7 @@ itself), and says whether the bibliography needs biber or BibTeX and whether tha
 ```text
 $ relatex doctor paper.tex
 Paper     paper.tex (1 source files read)
-Checked   3 classes, packages and styles: 0 in the paper, 1 missing
+Checked   3 classes, packages and styles: 0 bundled in the paper, 1 missing
   MISSING  nosuchpkgxyz.sty         paper.tex:2 (\usepackage)
                                     install: tlmgr install nosuchpkgxyz (the TeX Live package may be named differently; --tlmgr looks it up)
 Bibliography  none needs a program

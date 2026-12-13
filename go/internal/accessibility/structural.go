@@ -23,13 +23,15 @@ const itemLimit = 50
 // walk is the document read once for the structural checks: its blocks in reading order with
 // their ancestors' types, and the spans of each, table cells included.
 type walk struct {
-	root     string
-	document *paperdoc.Document
-	nodes    map[string]*paperdoc.Node
-	parents  map[string]string
-	images   []placedSpan
-	tables   []*paperdoc.Span
-	parts    []*paperdoc.Span
+	root string
+	// accessible is an accessibility conversion: its page opens with the skip link and the status notice.
+	accessible bool
+	document   *paperdoc.Document
+	nodes      map[string]*paperdoc.Node
+	parents    map[string]string
+	images     []placedSpan
+	tables     []*paperdoc.Span
+	parts      []*paperdoc.Span
 	// places locates items in the author's source (decision 184).
 	places *gaplocate.Locator
 	input  documentRecord
@@ -146,7 +148,7 @@ func structuralRows(w *walk, htmlRoot string) ([]StructuralRow, error) {
 	return append(rows, tables,
 		makeRow("2.4.6", "heading_levels", headingItems(page)),
 		makeRow("1.4.5", "images_of_text", textImageItems(w, w.images, htmlRoot)),
-		makeRow("1.3.1", "landmarks", landmarkItems(w.landmarkDocument(), page)),
+		makeRow("1.3.1", "landmarks", landmarkItems(w.landmarkDocument(), page, w.accessible)),
 		makeRow("1.3.1", "named_groups", groupItems(page)),
 		makeRow("2.4.7", "focus_visible", styleItems("focus_visible", page)),
 		makeRow("2.3.3", "reduced_motion", styleItems("reduced_motion", page)),

@@ -19,6 +19,7 @@ func treeHeadingEvidence() *Evidence {
 	runIn := textBlock("runin", "paragraph", int64(7), "Setup.", " The body.")
 	runIn.TitleSpans, runIn.HasTitleSpans = 1, true
 	untitled := textBlock("untitled", "section", int64(9), "3 Lost")
+	appendix := textBlock("appendix", "section", int64(11), "Appendix C Equations")
 	entities := []printtree.Entity{
 		{ID: 10, Type: "section", Class: printtree.ClassScope, Info: map[string]any{"counter": "chapter", "context": int64(3)}},
 		{ID: 11, Type: "heading_title", Class: printtree.ClassBox, Info: map[string]any{"context": int64(3), "section": int64(10)}},
@@ -26,12 +27,15 @@ func treeHeadingEvidence() *Evidence {
 		{ID: 13, Type: "heading_title", Class: printtree.ClassBox, Info: map[string]any{"context": int64(5), "section": int64(12)}},
 		{ID: 14, Type: "section", Class: printtree.ClassScope, Info: map[string]any{"counter": "paragraph", "context": int64(7), "runin": true}},
 		{ID: 15, Type: "heading_title", Class: printtree.ClassBox, Info: map[string]any{"context": int64(7), "section": int64(14)}},
+		{ID: 16, Type: "section", Class: printtree.ClassScope, Info: map[string]any{"counter": "section", "context": int64(11)}},
+		{ID: 17, Type: "heading_title", Class: printtree.ClassBox, Info: map[string]any{"context": int64(11), "section": int64(16)}},
 	}
 	records := factStream("heading_number",
 		map[string]any{"entity": int64(5), "printed": printedField("2")},
 		map[string]any{"entity": int64(3), "printed": map[string]any{"unobserved": "unnumbered"}},
+		map[string]any{"entity": int64(11), "printed": printedField("Appendix C")},
 	)
-	e := testEvidence(records, []*Block{chapter, body, numbered, before, runIn, untitled})
+	e := testEvidence(records, []*Block{chapter, body, numbered, before, runIn, untitled, appendix})
 	e.headingTree = headings.New(entities)
 	return e
 }
@@ -47,6 +51,9 @@ func TestTreeHeadingBlocks(t *testing.T) {
 		{"numbered", &LabelRecord{Name: "a", Counter: "section", Number: "2", TreeHeading: 5, HasTreeHeading: true}, []string{"numbered"}},
 		{"starred", &LabelRecord{Name: "b", Counter: "chapter", Number: "", TreeHeading: 3, HasTreeHeading: true}, []string{"chapter"}},
 		{"run in", &LabelRecord{Name: "d", Counter: "section", Number: "2", TreeHeading: 7, HasTreeHeading: true}, []string{"runin"}},
+		{"numbered heading, starred anchor with no evidence against ownership", &LabelRecord{Name: "a2", Counter: "section", Number: "2", Anchor: "section*.9", TreeHeading: 5, HasTreeHeading: true}, []string{"numbered"}},
+		{"word-numbered appendix heading owns its starred anchor", &LabelRecord{Name: "app", Counter: "section", Number: "C", Anchor: "section*.7", TreeHeading: 11, HasTreeHeading: true}, []string{"appendix"}},
+		{"numbered heading, equation anchor", &LabelRecord{Name: "a3", Counter: "section", Number: "2", Anchor: "equation.24", TreeHeading: 5, HasTreeHeading: true}, nil},
 		{"no title", &LabelRecord{Name: "g", Counter: "section", Number: "3", TreeHeading: 9, HasTreeHeading: true}, nil},
 		{"no heading", &LabelRecord{Name: "e", Counter: "table", Number: "1"}, nil},
 		{"formula", &LabelRecord{Name: "f", Counter: "equation", Formula: int64(2), TreeHeading: 5, HasTreeHeading: true}, nil},
@@ -62,6 +69,85 @@ func TestTreeHeadingBlocks(t *testing.T) {
 	e.treeHeadingBlocks(&LabelRecord{Name: "a", Counter: "section", Number: "2", TreeHeading: 5, HasTreeHeading: true})
 	if !e.starredTitles["b"] || e.starredTitles["a"] {
 		t.Errorf("unnumbered headings' labels: %v, want only b", e.starredTitles)
+	}
+	// A plain-numbered heading with no earlier non-starred label of its own and no later
+	// enclosing heading (`Appendix C`'s `4.`, revtex's `B.`) owns its starred anchor.
+	e = treeHeadingEvidence()
+	if got := e.treeHeadingBlocks(&LabelRecord{Name: "sub", Counter: "section", Number: "2", Anchor: "section*.9", TreeHeading: 5, HasTreeHeading: true}); len(got) != 1 || blockIDs(got)[0] != "numbered" {
+		t.Errorf("appendix subsection: %v, want [numbered]", blockIDs(got))
+	}
+	// The same heading with an earlier label of its own on a non-starred anchor (`subsection.2`)
+	// does not own a later starred anchor (a `\phantomsection` in its paragraph).
+	e.input.Labels = append(e.input.Labels, &LabelRecord{Name: "a", Counter: "section", Number: "2", Anchor: "subsection.2", TreeHeading: 5, HasTreeHeading: true, Seq: int64(1)})
+	if got := e.treeHeadingBlocks(&LabelRecord{Name: "y", Counter: "section", Number: "2", Anchor: "section*.9", TargetEntity: int64(5), TreeHeading: 5, HasTreeHeading: true, Seq: int64(9)}); got != nil {
+		t.Errorf("phantomsection after own label: %v, want nil", blockIDs(got))
+	}
+	// Nor when the label runs under a later heading of its own counter (its target entity is
+	// one): a starred heading intervened since the tree heading set the counter.
+	e = treeHeadingEvidence()
+	e.input.HeadingContexts = append(e.input.HeadingContexts,
+		HeadingContextRecord{Seq: int64(10), Entity: int64(5), Counter: "section"},
+		HeadingContextRecord{Seq: int64(50), Entity: int64(7), Counter: "section"})
+	if got := e.treeHeadingBlocks(&LabelRecord{Name: "y", Counter: "section", Number: "2", Anchor: "section*.9", TargetEntity: int64(7), TreeHeading: 5, HasTreeHeading: true, Seq: int64(9)}); got != nil {
+		t.Errorf("label under intervening heading: %v, want nil", blockIDs(got))
+	}
+}
+
+// A label whose anchor was set after the numbered heading its counter and number carry (a bare
+// `\phantomsection`, section*.2; a float label on the last equation's anchor, equation.24 with a
+// stale subsection number) names the anchor's own block: the paragraph holding the phantomsection
+// point, the display tagged with the anchor's number. The printed number stays the heading's.
+func TestForeignAnchorBlocksOwnPlace(t *testing.T) {
+	e := treeHeadingEvidence()
+	e.blocks = append(e.blocks,
+		textBlock("phantom", "paragraph", int64(6), "Phantom text here."),
+		textBlock("eq9", "display_math", int64(44), "a = b", "(9)"),
+		textBlock("eq24", "display_math", int64(43), "x = y", "(24)"))
+	for _, test := range []struct {
+		name  string
+		label *LabelRecord
+		want  []string
+	}{
+		{"phantomsection", &LabelRecord{Name: "y", Counter: "subsection", Number: "1.1", Anchor: "section*.2", Entity: int64(6)}, []string{"phantom"}},
+		{"equation anchor suffix", &LabelRecord{Name: "tab", Counter: "subsection", Number: `V\,B`, Anchor: "equation.24", Entity: int64(44)}, []string{"eq24"}},
+		{"equation anchor, no such tag", &LabelRecord{Name: "f1", Counter: "section", Number: "1", Anchor: "equation.1.9", Entity: int64(44)}, nil},
+	} {
+		got := e.foreignAnchorBlocks(test.label)
+		if len(got) != len(test.want) || len(got) == 1 && blockIDs(got)[0] != test.want[0] {
+			t.Errorf("%s: %v, want %v", test.name, blockIDs(got), test.want)
+		}
+	}
+}
+
+// papers5/1185: an IEEEtran journal `\subsubsection*{...}\label{...}` after an align sets no
+// anchor of its own: the label carries the numbered subsection's counter, number and tree
+// heading, but hyperref's `equation.50` anchor. The align's numbered last row prints (50)
+// only in its formula's row label cell, with no trailing text span: the label names that
+// row's display, at the PDF link's destination, not the numbered heading. A second display
+// printing (50) leaves it unbound: the anchor's display must be unique.
+func TestForeignEquationAnchorNamesAlignRowPrintingItsTag(t *testing.T) {
+	e := treeHeadingEvidence()
+	row := func(number string) string {
+		return `<math display="block"><mtable class="align"><mtr><mtd intent=":equation-label"><mtext>` + number +
+			`</mtext></mtd><mtd columnalign="right"><mrow/></mtd><mtd columnalign="left"><mi>x</mi></mtd></mtr></mtable></math>`
+	}
+	e.input.Maths = append(e.input.Maths,
+		MathRecord{Formula: int64(8422), MathML: row("(49)")},
+		MathRecord{Formula: int64(8423), MathML: row("(50)")})
+	e.blocks = append(e.blocks,
+		formulaDisplay("eq49", int64(168), int64(8422)),
+		formulaDisplay("eq50", int64(168), int64(8423)))
+	label := &LabelRecord{Name: "proof: safe in k+1", Counter: "section", Number: "2", Anchor: "equation.50",
+		Entity: int64(99), TargetEntity: int64(5), TreeHeading: 5, HasTreeHeading: true, Seq: int64(50)}
+	if got := e.treeHeadingBlocks(label); got != nil {
+		t.Fatalf("numbered tree heading binds a foreign equation anchor: %v", blockIDs(got))
+	}
+	if got := blockIDs(testTargetBlocks(t, e, label)); len(got) != 1 || got[0] != "eq50" {
+		t.Fatalf("label targets %v, want the align row printing (50)", got)
+	}
+	e.blocks = append(e.blocks, formulaDisplay("eq50dup", int64(169), int64(8423)))
+	if got := e.foreignAnchorBlocks(label); len(got) == 1 && got[0].ID == "eq50" {
+		t.Fatalf("two displays printing (50) bound the label to %v, want unbound", blockIDs(got))
 	}
 }
 

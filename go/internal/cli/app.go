@@ -52,7 +52,7 @@ func (s *session) specs() []commandSpec {
 	return []commandSpec{convert, s.convert.replaySpec(), s.withReport(exportSpec(s.root, "export")), s.withReport(exportSpec(s.root, "reconstruct")),
 		s.withReport(validateSpec(s.root)), s.withReport(inspectSpec(s.root)), s.withReport(syncSpec(s.root)), s.withReport(capabilitiesSpec(s.root)),
 		s.withReport(layersSpec()), s.withReport(configSpec()), s.withReport(altSpec(s.root)), reviewSpec(s.root), lintSpec(s.root), synctexSpec(s.root), s.withReport(demoSyncSpec()),
-		s.withReport(tagPDFSpec(s.root)), doctorSpec(s.root), bibcleanSpec()}
+		s.withReport(tagPDFSpec(s.root)), doctorSpec(s.root), bibcleanSpec(), uiSpec()}
 }
 
 // app is the program as clihelp reads it: the root converts (`relatex paper.tex`), every other
@@ -66,7 +66,7 @@ func (s *session) app() *clihelp.App {
 	commands = append(commands, clihelp.CompletionCommand(), clihelp.ManPageCommand())
 	root := specs[0]
 	return &clihelp.App{
-		Name: Name, Description: root.description, GlobalNote: root.long + "\n\nRun as rlx (a link to relatex) it works like latexmk: `rlx paper.tex` writes the PDF and its SyncTeX file beside paper.tex.", UsageLine: Name + " [convert] [ZIP_OR_DIRECTORY] [options]",
+		Name: Name, Description: root.description, GlobalNote: root.long + "\n\nRun as rlx (a link to relatex) it works like latexmk: `rlx paper.tex` writes the PDF and its SyncTeX file beside paper.tex.", UsageLine: Name + " [convert] [TEX_FILE_OR_ZIP_OR_DIRECTORY] [options]",
 		Version: programVersion(s.root), Stdout: s.stdout, Stderr: s.stderr,
 		Options: root.options, Args: clihelp.MaximumNArgs(1), PositionalFilter: inputWord, Commands: commands,
 		Run: s.runner(root, nil), Examples: rootExamples(), EnableExamplesFlag: true,

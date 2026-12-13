@@ -24,7 +24,8 @@ func TestRoundTripDocument(t *testing.T) {
 	}
 	root, _ := filepath.Abs("../../..")
 	nodes := documentMath(t, path)
-	summary := Check(nodes, root, t.TempDir(), command.TeXLiveBin("lualatex"))
+	project := t.TempDir()
+	summary := Check(nodes, root, t.TempDir(), command.TeXLiveBin("lualatex"), project)
 	fmt.Printf("formulas %d verified %d (%.1f%%) typeset %d in %.1f s\n", summary.Formulas, summary.Verified,
 		100*float64(summary.Verified)/float64(max(summary.Formulas, 1)), summary.Typeset, summary.Seconds)
 	samples := 2
@@ -38,7 +39,8 @@ func TestRoundTripDocument(t *testing.T) {
 	}
 	for _, node := range nodes {
 		mathml, _ := node["mathml"].(string)
-		outcome, _ := readCache(cacheKey(prefix, mathml))
+		probeCache, _ := loadOutcomeCache(project, prefix)
+		outcome, _ := probeCache.lookup(mathmlDigest(mathml))
 		if outcome.Status != "failed" || shown[outcome.Class] >= samples {
 			continue
 		}

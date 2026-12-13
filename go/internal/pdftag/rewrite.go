@@ -18,6 +18,7 @@ type pageTags struct {
 	leafOf    func(ordinal int) string
 	spans     []span         // formulas and labels: paths painted inside them are theirs
 	objects   map[int]string // item index → leaf, for images and forms
+	rules     map[int]string // item index → leaf, for the rules that are the leaf's underscores (underscore.go)
 	roleOf    func(leaf string) string
 	moved     map[string]map[int]float64          // width changes to undo, by font (internal/pdffonts Moved)
 	drawn     map[string]bool                     // drawing fonts, by reference (internal/pdffonts Drawn)
@@ -162,6 +163,10 @@ func (e *emitter) item(index int, entry item) {
 	case kindPathPart:
 		e.pending = append(append(e.pending, entry.op.raw...), '\n')
 	case kindPaint:
+		if leaf, ok := e.tags.rules[index]; ok {
+			e.rule(leaf, entry)
+			return
+		}
 		e.begin(e.tags.paintKey(entry), entry.painted)
 		e.out.Write(e.pending)
 		e.write(entry.op.raw)
@@ -181,6 +186,16 @@ func (e *emitter) item(index int, entry item) {
 	default:
 		e.state(entry.op)
 	}
+}
+
+// rule writes an underscore drawn as a rule inside its leaf's content, with the document's "_" as its text.
+func (e *emitter) rule(leaf string, entry item) {
+	e.begin(leaf, entry.painted)
+	e.out.WriteString(actualTextBegin(ruleText))
+	e.out.Write(e.pending)
+	e.write(entry.op.raw)
+	e.out.WriteString("EMC\n")
+	e.pending = nil
 }
 
 // state writes a state operator; a sequence begun inside a q ends before its Q, so marked

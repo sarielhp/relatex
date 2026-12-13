@@ -140,8 +140,8 @@ if (type === 'image') return {type, id: element.id, asset: element.dataset.asset
   // A bibliography run's wrapper (decision 111) is no node of the document: its children are the
   // parent's, in their order. So are the unnamed <pre> runs of a listing split by a float (code.go, code-split).
   const structures = [...document.querySelectorAll('main [data-structure]')].map(e => ({id: e.id, type: e.dataset.structure,
-    children: [...e.children].flatMap(c => c.matches('div[role="doc-bibliography"], .code-split > pre.code:not([id])') ? [...c.children] : [c])
-      .filter(c => c.dataset.kind !== 'long-description' && !pageBreak(c)).map(c => c.id)}));
+    children: [...e.children].flatMap(c => c.matches('div[role="doc-bibliography"], .code-split > pre.code:not([id]), dd.description-body:not([id])') ? [...c.children] : [c])
+      .filter(c => c.dataset.kind !== 'long-description' && !pageBreak(c) && !c.matches('dt.description-term:not([id])')).map(c => c.id)}));
   const math = [...document.querySelectorAll('main math')].map(e => ({id: e.id, tree: tree(e), rows: [...e.querySelectorAll('mtr[id]')].map(r => r.id)}));
   const ids = [...document.querySelectorAll('[id]')].filter(e => !pageBreak(e)).map(e => e.id);
   // The print pages' markers (plan accessibility A8): no node of the document, checked on their own.

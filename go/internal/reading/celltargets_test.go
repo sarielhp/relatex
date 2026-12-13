@@ -24,6 +24,41 @@ func TestProjectedCellTargetsFollowTheInnermostTable(t *testing.T) {
 	}
 }
 
+// A float's caption set inside a table cell (a figure* holding a tabularx of captioned
+// minipages, papers3/0776) keeps its block target: the cell place would resolve the label to
+// the table_cell node instead of the caption's cell block. A caption whose start the collector
+// did not record in a cell, and a label of a table whose cells hold no caption, keep the cell
+// place as before.
+func TestFloatCaptionInCellKeepsBlockTarget(t *testing.T) {
+	caption := &Span{Type: "text", Text: "Figure 1:"}
+	e := &Evidence{
+		tree: []printtree.Entity{{ID: 1, Type: "cell", Info: map[string]any{"table": int64(1), "cell": int64(5)}}},
+		input: &StreamInput{
+			RichTablePresences: []RichTablePresenceRecord{{Table: int64(1)}},
+			ContextBoxes:       map[int64]int64{9: 1, 20: 1, 30: 1},
+			Diagnostics: []*DiagnosticRecord{
+				{Code: "caption_context", Entity: int64(9), Float: int64(3)},
+				{Code: "caption_context", Entity: int64(20), Float: int64(3)},
+			},
+		},
+		blocks: []*Block{{ID: "b1", Content: []*Span{caption}}},
+		origins: map[*Span]*SpanOrigin{caption: {Table: int64(1), HasTable: true, Cell: int64(5), HasCell: true,
+			ParagraphStart: true, CaptionStart: int64(9), HasCaptionStart: true}},
+		targets: []*Target{
+			{Label: "fig:hlh1", Block: "b1", record: &LabelRecord{Name: "fig:hlh1", Counter: "figure", TargetEntity: int64(9)}},
+			{Label: "fig:single", Block: "b1", record: &LabelRecord{Name: "fig:single", Counter: "figure", TargetEntity: int64(20)}},
+			{Label: "thm:cell", Block: "b1", record: &LabelRecord{Name: "thm:cell", Counter: "theorem", TargetEntity: int64(30)}},
+		},
+	}
+	places := e.targetCellPlaces()
+	if _, ok := places["fig:hlh1"]; ok {
+		t.Fatalf("a float caption in a cell took the cell place %v, want its block target kept", places["fig:hlh1"])
+	}
+	if places["fig:single"] != (cellPlace{1, 5}) || places["thm:cell"] != (cellPlace{1, 5}) {
+		t.Fatalf("places = %v, want both unchanged cell places", places)
+	}
+}
+
 func TestDirectCounterRequiresOneMarkedCell(t *testing.T) {
 	items := labelWords("(2)", "Right")
 	for _, item := range items {

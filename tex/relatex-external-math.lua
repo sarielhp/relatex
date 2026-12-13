@@ -590,6 +590,7 @@ function M.install(collector)
       -- A note call in the formula is the flow's note reference, not the formula's text.
       if core.notes then copied = core.notes.drop_marks(copied); list.head = copied end
       if observation.wrap_scripts then observation.wrap_scripts(copied) end
+      if observation.movable_limits then observation.movable_limits(copied) end
       if observation.slot_zero_delimiters then observation.slot_zero_delimiters(copied, remap.slot_code) end
       -- Primes the font joins into one glyph are one character (decision 149).
       primes.join(copied, style)

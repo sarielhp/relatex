@@ -238,6 +238,14 @@ func TestMakeTempCreatesUniquePrivateDirectories(t *testing.T) {
 		t.Fatalf("MakeTemp = %q, %q", first, second)
 	}
 	expectPanic(t, "MakeTemp", func() { MakeTemp(writeFile(t), "prefix") })
+	shortA, shortB := MakeShortTemp(parent, "c-"), MakeShortTemp(parent, "c-")
+	shortInfo, shortErr := os.Stat(shortA)
+	suffix, ok := strings.CutPrefix(filepath.Base(shortA), "c-")
+	validSuffix := ok && len(suffix) == 6 && strings.Trim(suffix, "0123456789abcdefghijklmnopqrstuvwxyz") == ""
+	if shortA == shortB || filepath.Dir(shortA) != parent || !validSuffix || shortErr != nil ||
+		!shortInfo.IsDir() || (runtime.GOOS != "windows" && shortInfo.Mode().Perm() != 0o700) {
+		t.Fatalf("MakeShortTemp = %q, %q", shortA, shortB)
+	}
 }
 func TestTraceSamplesMemoryAndWritesProfiles(t *testing.T) {
 	oldDirectory, oldCount, oldOn := memoryDirectory, memoryCount, traceOn

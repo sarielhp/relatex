@@ -25,6 +25,9 @@ type Formulas struct {
 	entities map[int64]*printtree.Entity
 	places   map[int64]*areas.FormulaPlace // TeX formula id -> place
 	rows     map[int64][]int64             // display context -> the formulas holding its lines, by entity
+	// formulaChildren: how many formula entities each entity holds directly (an IEEEeqnarray's
+	// display math entity holds one formula per cell).
+	formulaChildren map[int64]int64
 	// byContext: the entity that carries each context (the first opened, by id, a list item's or bibitem's label box
 	// excepted); contextBoxes: each context record's box entity in force when it opened.
 	byContext    map[int64]*printtree.Entity
@@ -34,9 +37,13 @@ type Formulas struct {
 // New reads the formula places of a pass's entities; contextBoxes is each context record's box_entity.
 func New(entities []printtree.Entity, contextBoxes map[int64]int64) *Formulas {
 	f := &Formulas{entities: map[int64]*printtree.Entity{}, places: map[int64]*areas.FormulaPlace{}, rows: map[int64][]int64{},
-		byContext: map[int64]*printtree.Entity{}, contextBoxes: contextBoxes}
+		formulaChildren: map[int64]int64{},
+		byContext:       map[int64]*printtree.Entity{}, contextBoxes: contextBoxes}
 	for i := range entities {
 		f.entities[entities[i].ID] = &entities[i]
+		if entities[i].Type == "formula" {
+			f.formulaChildren[entities[i].Parent]++
+		}
 	}
 	f.readContexts()
 	byEntity := f.readPlaces()
@@ -71,6 +78,13 @@ func (f *Formulas) readPlaces() map[int64]*areas.FormulaPlace {
 		if display := f.nearest(e.Parent, "display"); display != nil {
 			place.Display, place.DisplayContext = display.ID, display.Context()
 			place.Environment, _ = display.Info["environment"].(string)
+		}
+		// An IEEEeqnarray cell: the formula's own entity is a direct child of the display's math
+		// entity, one of several formulas there (its cells), where a shipped display's formula is
+		// the math entity's only formula.
+		if math := f.entities[e.Parent]; math != nil && math.Type == "math" && place.Display != 0 &&
+			math.Parent == place.Display && f.formulaChildren[math.ID] > 1 {
+			place.Cells = true
 		}
 		f.places[formula] = place
 		byEntity[e.ID] = place

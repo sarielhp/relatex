@@ -435,6 +435,12 @@ func (t *tagger) ownerLeaf(owners *glyphowner.Owners, page glyphowner.Page, pair
 		return "", false, ""
 	}
 	check.Matched++
+	// A run-in title's glyphs given the bare paragraph (no #title owner in the export) are its
+	// block's, not the body's leaf titleLeaf would name for them: left open, shareRuns shares
+	// them out between the title's H and the body's P in TeX's order (papers6 0485, 0584).
+	if block := t.builder.bareTitleBlock(owners.Owner(page, at)); block != "" {
+		return "", false, block
+	}
 	node = t.builder.titleLeaf(owners.Owner(page, at))
 	if node == "" {
 		return "", true, ""

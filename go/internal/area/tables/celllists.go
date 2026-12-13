@@ -3,7 +3,7 @@ package tables
 import "slices"
 
 // listRoles are the structure roles a list in a cell is read from.
-var listRoles = []string{"ordered_list", "unordered_list"}
+var listRoles = []string{"ordered_list", "unordered_list", "description_list"}
 
 // cellListScope is what a table's cell lists are read from: each reading span's paragraph entity
 // (the block it was read in), the structure contexts by entity, and the contexts every span of

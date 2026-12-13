@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accessibility review</title>
+<style>
+:root{
+  --bg:#f7f9fc; --fg:#141a20; --muted:#485562; --card:#ffffff; --card-2:#eef2f7;
+  --border:#c2cdda; --accent:#0b5cad; --accent-2:#084b8f; --accent-fg:#ffffff;
+  --ok:#0c6b34; --ok-bg:#e3f5ea; --warn:#7a4300; --warn-bg:#fdf0d8; --bad:#961616; --bad-bg:#fbe5e5;
+  --focus:#a85a00; --code-bg:#e8eef5; --shadow:0 1px 2px rgba(15,23,42,.08),0 6px 18px rgba(15,23,42,.06);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0e1116; --fg:#e9eef4; --muted:#aab6c4; --card:#161b22; --card-2:#1d242d;
+    --border:#394554; --accent:#82b9ff; --accent-2:#5a9df0; --accent-fg:#06121f;
+    --ok:#7ee2a6; --ok-bg:#10301f; --warn:#ffc46b; --warn-bg:#33260c; --bad:#ff9a9a; --bad-bg:#3a1414;
+    --focus:#ffd166; --code-bg:#0a0e13; --shadow:0 1px 2px rgba(0,0,0,.5),0 4px 14px rgba(0,0,0,.4);
+  }
+}
+*{ box-sizing:border-box; }
+html{ color-scheme:light dark; scroll-behavior:auto; }
+body{ margin:0; background:var(--bg); color:var(--fg); line-height:1.5; font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+h1,h2{ line-height:1.25; }
+a{ color:var(--accent); }
+code,pre{ font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+:focus-visible{ outline:3px solid var(--focus); outline-offset:2px; }
+.skip-link{ position:absolute; left:-9999px; top:0; z-index:300; background:var(--accent); color:var(--accent-fg); padding:.6rem 1rem; border-radius:0 0 .5rem 0; font-weight:700; }
+.skip-link:focus{ left:0; }
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{ animation:none!important; transition:none!important; scroll-behavior:auto!important; }
+}
+.button{ display:inline-flex; align-items:center; gap:.35rem; font:inherit; font-weight:600; padding:.5rem .85rem; border-radius:.5rem; border:1px solid var(--border); background:var(--card); color:var(--fg); cursor:pointer; text-decoration:none; }
+.button:hover{ border-color:var(--accent); }
+.button.primary{ background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
+.button.primary:hover{ background:var(--accent-2); }
+.button.secondary{ background:var(--card-2); }
+.button.danger{ border-color:var(--bad); color:var(--bad); }
+.button.danger:hover{ background:var(--bad-bg); }
+.button.small{ padding:.35rem .65rem; font-size:.85rem; }
+button[disabled]{ opacity:.42; filter:grayscale(1); cursor:not-allowed; }
+.badge{ display:inline-block; padding:.1rem .5rem; border-radius:999px; font-size:.74rem; font-weight:700; border:1px solid var(--border); white-space:nowrap; }
+.badge-ok{ background:var(--ok-bg); color:var(--ok); border-color:var(--ok); }
+.badge-idle{ background:var(--card-2); color:var(--muted); border-color:var(--border); }
+.badge-warning{ background:var(--warn-bg); color:var(--warn); border-color:var(--warn); }
+.badge-attention{ background:var(--card-2); color:var(--accent); border-color:var(--accent); }
+.muted{ color:var(--muted); }
+.topbar{ display:flex; flex-wrap:wrap; gap:.65rem 1.25rem; align-items:flex-start; justify-content:space-between; padding:.65rem 1.1rem; background:var(--card); border-bottom:1px solid var(--border); box-shadow:var(--shadow); }
+.topbar h1{ margin:0; font-size:1.3rem; overflow-wrap:anywhere; }
+.topbar .intro{ margin:.25rem 0 0; color:var(--muted); max-width:65ch; }
+#quit-msg{ font-weight:700; }
+main{ max-width:62rem; margin:0 auto; padding:1rem 1rem 7rem; }
+.panel,.figure{ background:var(--card); border:1px solid var(--border); border-radius:.75rem; padding:.9rem 1rem 1rem; margin:0 0 1rem; box-shadow:var(--shadow); }
+.panel-title{ font-weight:800; font-size:1.05rem; margin:0 0 .5rem; }
+#phase-line{ font-weight:700; margin:.2rem 0 .5rem; }
+#steps-list{ margin:.4rem 0 .6rem; padding-left:1.3rem; }
+#steps-list li{ margin:.25rem 0; overflow-wrap:anywhere; }
+#steps-list code{ background:var(--code-bg); padding:.1rem .35rem; border-radius:.3rem; font-size:.82rem; overflow-wrap:anywhere; }
+.step-mark{ font-weight:700; font-size:.8rem; white-space:nowrap; }
+.mark-ok{ color:var(--ok); }
+.mark-failed{ color:var(--bad); }
+.mark-soft-failed{ color:var(--warn); }
+.mark-running{ color:var(--accent); }
+.mark-not-run{ color:var(--muted); }
+pre.output{ background:var(--code-bg); border:1px solid var(--border); border-radius:.5rem; padding:.6rem .75rem; max-height:12rem; overflow:auto; font-size:.8rem; white-space:pre-wrap; }
+details{ margin:.6rem 0; }
+summary{ cursor:pointer; font-weight:700; padding:.3rem 0; }
+.actions{ display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.6rem 0; }
+#draft-notice,#sidecar-notice{ border-color:var(--warn); background:var(--warn-bg); }
+#draft-notice pre{ background:var(--card); }
+#results-panel{ border-color:var(--ok); }
+.result-review-warn{ color:var(--warn); background:var(--warn-bg); border:1px solid var(--warn); border-radius:.5rem; padding:.5rem .75rem; }
+.figure{ padding:1rem 1.15rem 1.15rem; }
+.fig-head{ display:flex; flex-wrap:wrap; gap:.4rem .7rem; align-items:center; margin-bottom:.6rem; }
+.fig-head h2{ margin:0; font-size:1.12rem; overflow-wrap:anywhere; }
+.figure-img{ max-width:100%; max-height:22rem; height:auto; display:block; background:#ffffff; border:1px solid var(--border); border-radius:.4rem; }
+.caption{ margin:.6rem 0 0; }
+.place{ display:flex; flex-wrap:wrap; gap:.35rem .7rem; align-items:center; margin:.45rem 0; }
+.place-line{ margin:0; }
+.field{ display:flex; flex-direction:column; gap:.25rem; margin:.7rem 0; font-weight:600; }
+.field label{ font-size:.9rem; }
+textarea{ width:100%; font:inherit; font-weight:400; padding:.45rem .55rem; border-radius:.4rem; border:1px solid var(--border); background:var(--bg); color:var(--fg); resize:vertical; }
+.counter{ margin:0; font-size:.8rem; color:var(--muted); font-weight:400; }
+.counter.over{ color:var(--warn); font-weight:800; }
+.check{ display:inline-flex; align-items:center; gap:.45rem; font-weight:600; }
+.check input{ width:1.05rem; height:1.05rem; }
+.footer-bar{ position:sticky; bottom:0; z-index:100; display:flex; flex-wrap:wrap; gap:.5rem .9rem; align-items:center; padding:.6rem 1rem; background:var(--card); border-top:2px solid var(--border); box-shadow:0 -4px 18px rgba(0,0,0,.12); }
+#counts-line{ margin:0; font-weight:700; }
+#footer-msg{ margin:0; flex-basis:100%; color:var(--bad); font-weight:600; }
+#footer-msg:empty{ display:none; }
+.footer-bar .spacer{ flex:1; }
+[hidden]{ display:none!important; }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to main content</a>
+<header class="topbar">
+  <div>
+    <h1 id="title">Accessibility review</h1>
+    <p class="intro">relatex-ui builds the paper, drafts figure descriptions where needed, and lets you review them here. Saving imports the approved texts and builds the tagged PDF.</p>
+    <p id="quit-msg" role="status" hidden></p>
+  </div>
+  <button id="quit-btn" class="button danger" type="button">Quit</button>
+</header>
+<main id="main">
+  <section class="panel" id="progress-panel" aria-label="Progress">
+    <p class="panel-title">Progress</p>
+    <div role="status" aria-live="polite">
+      <p id="phase-line">Loading…</p>
+      <ul id="steps-list"></ul>
+      <div id="failed-wrap" hidden>
+        <p id="failed-line"></p>
+        <p><button id="run-again-btn" class="button secondary" type="button">Run again</button></p>
+      </div>
+    </div>
+    <p class="actions"><button id="prepare-btn" class="button" type="button">Build the paper and draft descriptions</button></p>
+    <details id="output-details">
+      <summary>Command output</summary>
+      <pre class="output" id="command-output" tabindex="0" aria-label="Command output"></pre>
+    </details>
+  </section>
+  <section class="panel" id="draft-notice" hidden>
+    <p class="panel-title">AI drafting</p>
+    <pre class="output" id="draft-error" tabindex="0" aria-label="Drafting error"></pre>
+    <p id="draft-explain" hidden>AI drafting sends each figure (with its caption and nearby text) to the drafting service configured in alt_text. Approve once for this paper to draft.</p>
+    <p class="actions">
+      <button id="approve-draft-btn" class="button primary" type="button">Approve and draft</button>
+      <button id="draft-again-btn" class="button" type="button">Draft again</button>
+    </p>
+  </section>
+  <section class="panel" id="results-panel" hidden>
+    <p class="panel-title">Results</p>
+    <p id="result-validation"></p>
+    <div id="result-open-items"></div>
+    <p id="result-figure-review" class="result-review-warn" role="status" hidden></p>
+    <p id="result-status"></p>
+    <p id="result-losses"></p>
+    <p id="result-figures"></p>
+    <p class="actions">
+      <a class="button small" href="/a11y/tagged.pdf" target="_blank" rel="noopener">Open tagged PDF</a>
+      <a class="button small" href="/preview/accessibility.html" target="_blank" rel="noopener">Open accessibility report</a>
+      <a class="button small" href="/a11y/paper.pdf" target="_blank" rel="noopener">Open ordinary PDF</a>
+    </p>
+  </section>
+  <section class="panel" id="sidecar-notice" hidden>
+    <p class="panel-title">Figure descriptions file unreadable</p>
+    <p id="sidecar-error" role="alert"></p>
+  </section>
+  <p id="figures-empty" class="muted" hidden>No figures yet: the paper has not been built here (use &ldquo;Build the paper and draft descriptions&rdquo; above), or it has none.</p>
+  <div id="figures-list" hidden></div>
+</main>
+<footer class="footer-bar">
+  <p id="counts-line">0 of 0 figures approved, 0 without text</p>
+  <span class="spacer"></span>
+  <button id="approve-all-btn" class="button" type="button" disabled>Approve all</button>
+  <button id="save-btn" class="button primary" type="button" disabled>Save and build the tagged PDF</button>
+  <p id="footer-msg" role="status" aria-live="polite"></p>
+</footer>
+<script>
+'use strict';
+function $(id) { return document.getElementById(id); }
+function el(tag, className, text) {
+  var node = document.createElement(tag);
+  if (className) { node.className = className; }
+  if (text !== undefined && text !== null) { node.textContent = text; }
+  return node;
+}
+function setMessage(text) {
+  var msg = $('footer-msg');
+  if (msg.textContent !== text) { msg.textContent = text || ''; }
+}
+function badgeClassFor(cls) {
+  if (cls === 'missing' || cls === 'stale') { return 'badge-warning'; }
+  if (cls === 'draft') { return 'badge-attention'; }
+  if (cls === 'done') { return 'badge-ok'; }
+  return 'badge-idle';
+}
+function isRunningPhase(phase) { return phase === 'preparing' || phase === 'finishing'; }
+function failedStepOf(status) {
+  var steps = (status && status.steps) || [];
+  for (var i = 0; i < steps.length; i++) {
+    if (!steps[i].ok && steps[i].error) { return steps[i]; }
+  }
+  return null;
+}
+function isFinishStep(name) { return name === 'import' || name === 'certify'; }
+var currentStatus = null;
+var previousPhase = '';
+var figuresData = [];
+var viewsByKey = new Map();
+var currentViews = [];
+var figuresLoaded = false;
+var figuresEverShown = false;
+var lastSaveBody = null;
+var saveInFlight = false;
+var stepsSignature = '';
+var pollTimer = null;
+var pollInFlight = false;
+var pollQueued = false;
+var stopped = false;
+var runAgainKind = 'prepare';
+var eventSource = null;
+var sidecarError = '';
+var sidecarMessage = '';
+var nextFieldId = 1;
+var FINISH_STEPS = ['import', 'certify'];
+var PHASE_LABELS = { idle: 'Idle', preparing: 'Preparing', finishing: 'Finishing', review: 'Review', done: 'Done', failed: 'Failed' };
+function appendOutput(line) {
+  var pre = $('command-output');
+  var text = pre.textContent;
+  var lines = text ? text.split('\n') : [];
+  lines.push(String(line));
+  if (lines.length > 500) { lines = lines.slice(lines.length - 500); }
+  pre.textContent = lines.join('\n');
+  pre.scrollTop = pre.scrollHeight;
+}
+function parseEvent(event) {
+  try { return JSON.parse(event.data); } catch (e) { return null; }
+}
+function connectEvents() {
+  if (!window.EventSource) {
+    appendOutput('Live event stream is unavailable in this browser.');
+    return;
+  }
+  eventSource = new EventSource('/api/events');
+  eventSource.addEventListener('start', function (event) {
+    var data = parseEvent(event);
+    appendOutput('$ ' + (data && data.command ? data.command : 'relatex'));
+  });
+  eventSource.addEventListener('line', function (event) {
+    var data = parseEvent(event);
+    appendOutput(data && data.text !== undefined && data.text !== null ? String(data.text) : String(event.data));
+  });
+  eventSource.addEventListener('step_done', function (event) {
+    var data = parseEvent(event);
+    if (data && data.step) {
+      appendOutput('Step ' + data.step + ': ' + (data.ok ? 'ok' : 'failed'));
+    }
+    pollNow();
+  });
+  eventSource.addEventListener('done', function (event) {
+    var data = parseEvent(event);
+    var code = data ? data.exit_code : undefined;
+    appendOutput('Process finished with exit code ' + (code === undefined || code === null ? '?' : code) + '.');
+    pollNow();
+  });
+  // No error handler: EventSource reconnects on its own.
+}
+function loadPaperName() {
+  fetch('/api/state', { headers: { Accept: 'application/json' } })
+    .then(function (r) { if (!r.ok) { throw new Error('HTTP ' + r.status); } return r.json(); })
+    .then(function (data) {
+      var name = data.display_name || '';
+      if (!name && data.paper_dir) {
+        var parts = data.paper_dir.replace(/\/+$/, '').split('/');
+        name = parts[parts.length - 1] || '';
+      }
+      if (name) {
+        var title = 'Accessibility review — ' + name;
+        $('title').textContent = title;
+        document.title = title;
+      }
+    })
+    .catch(function () { /* keep the plain heading */ });
+}
+function stepMark(step, status) {
+  if (status.step && step.name === status.step && isRunningPhase(status.phase)) { return 'running'; }
+  if (step.ok) { return 'ok'; }
+  if (step.error) { return step.soft ? 'soft-failed' : 'failed'; }
+  return 'not run';
+}
+function renderSteps(status) {
+  var steps = status.steps || [];
+  var signature = JSON.stringify([status.phase, status.step, steps.map(function (s) {
+    return [s.name, s.command, s.ok, s.soft, s.error || ''];
+  })]);
+  if (signature === stepsSignature) { return; }
+  stepsSignature = signature;
+  var list = $('steps-list');
+  list.replaceChildren();
+  steps.forEach(function (step) {
+    var mark = stepMark(step, status);
+    var li = el('li');
+    li.appendChild(el('span', null, (step.name || 'step') + ' '));
+    if (step.command) { li.appendChild(el('code', null, step.command)); li.appendChild(document.createTextNode(' ')); }
+    li.appendChild(el('span', 'step-mark mark-' + mark, mark));
+    if (step.error) { li.appendChild(document.createTextNode(' — ' + step.error)); }
+    list.appendChild(li);
+  });
+}
+function renderFailed(status) {
+  var wrap = $('failed-wrap');
+  var btn = $('run-again-btn');
+  if (status.phase !== 'failed') {
+    wrap.hidden = true;
+    btn.hidden = true;
+    btn.disabled = false;
+    return;
+  }
+  var failed = failedStepOf(status);
+  var line = $('failed-line');
+  line.textContent = 'Failed step: ' + (failed && failed.name ? failed.name : 'unknown') +
+    (failed && failed.error ? ' — ' + failed.error : '');
+  runAgainKind = failed && FINISH_STEPS.indexOf(failed.name) !== -1 ? 'finish' : 'prepare';
+  wrap.hidden = false;
+  btn.hidden = false;
+  btn.disabled = saveInFlight;
+}
+function renderDraftNotice(status) {
+  var notice = $('draft-notice');
+  var text = status.draft_error || '';
+  notice.hidden = !text;
+  if (!text) { return; }
+  $('draft-error').textContent = text;
+  var needsApproval = !status.upload_approved;
+  $('draft-explain').hidden = !needsApproval;
+  var approveBtn = $('approve-draft-btn');
+  approveBtn.hidden = !needsApproval;
+  var running = isRunningPhase(status.phase);
+  approveBtn.disabled = running;
+  $('draft-again-btn').disabled = running;
+}
+function updateResultFigureCounts(status) {
+  var tally = {};
+  var order = ['done', 'draft', 'missing', 'stale'];
+  figuresData.forEach(function (f) {
+    var cls = f.status_class || 'unknown';
+    tally[cls] = (tally[cls] || 0) + 1;
+  });
+  var parts = [];
+  order.forEach(function (cls) { if (tally[cls]) { parts.push(tally[cls] + ' ' + cls); } });
+  Object.keys(tally).sort().forEach(function (cls) {
+    if (order.indexOf(cls) === -1) { parts.push(tally[cls] + ' ' + cls); }
+  });
+  $('result-figures').textContent = 'Figures: ' + (parts.length ? parts.join(', ') : '0');
+  updateResultFigureReview(tally, status || currentStatus);
+}
+function updateResultFigureReview(tally, status) {
+  var line = $('result-figure-review');
+  var remaining = (tally.draft || 0) + (tally.missing || 0) + (tally.stale || 0);
+  var phase = status ? status.phase : '';
+  if (remaining > 0) {
+    line.hidden = false;
+    line.className = 'result-review-warn';
+    line.textContent = remaining + ' figure(s) still have an AI draft nobody reviewed, no description, or a description written for an earlier version of the figure. The PDF passes the machine checks, but only a person can confirm the descriptions are right: review them and save again.';
+  } else if (phase === 'done' && figuresLoaded) {
+    line.hidden = false;
+    line.className = '';
+    line.textContent = 'Every figure description has been reviewed or written by a person.';
+  } else {
+    line.hidden = true;
+    line.className = '';
+    line.textContent = '';
+  }
+}
+function renderResults(status) {
+  var result = status.result || {};
+  // Only a tagging report of the last conversion (pdf-ua/export.json) is a result: a later plain build
+  // replaces it, and a tagged PDF left in the paper directory alone says nothing about validation.
+  var hasResult = status.phase === 'done' || !!result.status;
+  $('results-panel').hidden = !hasResult;
+  if (!hasResult) { return; }
+  var validation;
+  if (result.validated) {
+    validation = 'Tagged PDF validated (veraPDF, PDF/UA-2: passed)';
+  } else if (!result.verapdf_status) {
+    validation = 'Tagged PDF written but NOT validated: veraPDF did not run (install veraPDF to validate)';
+  } else {
+    validation = 'Tagged PDF NOT validated: veraPDF says ' + result.verapdf_status;
+  }
+  if (status.phase !== 'done') { validation = 'Earlier run: ' + validation; }
+  $('result-validation').textContent = validation;
+  var openItemsEl = $('result-open-items');
+  openItemsEl.replaceChildren();
+  (result.open_items || []).forEach(function (item) {
+    openItemsEl.appendChild(el('p', null, 'Open item: ' + (item.id || '') + ' (WCAG ' + (item.criterion || '') + '), ' + (item.count || 0)));
+  });
+  $('result-status').textContent = 'PDF/UA status: ' + (result.status || 'unknown');
+  $('result-losses').textContent = 'Losses: ' + (result.losses || 0);
+  updateResultFigureCounts(status);
+}
+function updateFooter() {
+  var editable = currentViews.filter(function (v) { return v.editable; });
+  var approved = 0;
+  var withoutText = 0;
+  editable.forEach(function (v) {
+    if (v.approveBox && v.approveBox.checked) { approved++; }
+    if (!v.altArea || !v.altArea.value.trim()) { withoutText++; }
+  });
+  $('counts-line').textContent = approved + ' of ' + editable.length + ' figures approved, ' + withoutText + ' without text';
+}
+function updateSaveState() {
+  var phase = currentStatus ? currentStatus.phase : '';
+  $('save-btn').disabled = saveInFlight || isRunningPhase(phase) || !figuresEverShown || !!sidecarError;
+  $('approve-all-btn').disabled = !figuresEverShown;
+  $('prepare-btn').disabled = saveInFlight || isRunningPhase(phase);
+}
+function renderSidecarError(text) {
+  var previousMessage = sidecarMessage;
+  sidecarError = text || '';
+  sidecarMessage = sidecarError ? 'relatex/alt.toml cannot be read: ' + sidecarError + '. Fix the file (it is in the paper directory), then reload this page.' : '';
+  var notice = $('sidecar-notice');
+  notice.hidden = !sidecarMessage;
+  $('sidecar-error').textContent = sidecarMessage;
+  if (sidecarMessage) {
+    setMessage(sidecarMessage);
+  } else if (previousMessage && $('footer-msg').textContent === previousMessage) {
+    setMessage('');
+  }
+  updateSaveState();
+}
+function handleStatus(status) {
+  var phase = status.phase || 'idle';
+  var label = PHASE_LABELS[phase] || phase;
+  var phaseText = label + (status.step && isRunningPhase(phase) ? ' — ' + status.step : '');
+  var phaseLine = $('phase-line');
+  if (phaseLine.textContent !== phaseText) { phaseLine.textContent = phaseText; }
+  renderSteps(status);
+  renderFailed(status);
+  renderDraftNotice(status);
+  renderSidecarError(status.sidecar_error);
+  renderResults(status);
+  var failed = failedStepOf(status);
+  var failedInFinish = phase === 'failed' && failed && isFinishStep(failed.name);
+  // idle: relatex-ui started without --accessibility; show the figures of the last build, if any.
+  var eligible = phase === 'review' || phase === 'done' || phase === 'idle' || failedInFinish;
+  if (eligible) { figuresEverShown = true; }
+  $('figures-list').hidden = !figuresEverShown;
+  var settledTransition = (phase === 'review' || phase === 'done' || phase === 'failed') && previousPhase !== phase;
+  var shouldLoad = eligible && (!figuresLoaded || settledTransition);
+  currentStatus = status;
+  updateSaveState();
+  if (shouldLoad) {
+    loadFigures().catch(function (e) { setMessage('Could not load figures: ' + e.message); });
+  }
+  previousPhase = phase;
+}
+function schedulePoll(delay) {
+  if (stopped) { return; }
+  if (pollTimer) { clearTimeout(pollTimer); }
+  pollTimer = setTimeout(pollStatus, delay);
+}
+function pollNow() {
+  if (stopped) { return; }
+  if (pollTimer) { clearTimeout(pollTimer); }
+  pollStatus();
+}
+function pollStatus() {
+  if (stopped) { return; }
+  if (pollInFlight) { pollQueued = true; return; }
+  pollInFlight = true;
+  fetch('/api/a11y/status', { headers: { Accept: 'application/json' } })
+    .then(function (r) {
+      if (!r.ok) { throw new Error('HTTP ' + r.status); }
+      return r.json();
+    })
+    .then(function (data) {
+      pollInFlight = false;
+      handleStatus(data);
+      schedulePoll(isRunningPhase(data.phase) ? 1000 : 5000);
+      if (pollQueued) { pollQueued = false; pollNow(); }
+    })
+    .catch(function () {
+      pollInFlight = false;
+      schedulePoll(5000);
+      if (pollQueued) { pollQueued = false; pollNow(); }
+    });
+}
+function postJSON(url, body) {
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+}
+function errorTextFromResponse(response) {
+  return response.text().then(function (t) {
+    var trimmed = (t || '').trim();
+    return 'HTTP ' + response.status + (trimmed ? ': ' + trimmed : '');
+  }, function () { return 'HTTP ' + response.status; });
+}
+function handleChainResponse(response, failurePrefix) {
+  if (response.status === 409) {
+    setMessage('busy, wait for the running step');
+    return Promise.resolve(false);
+  }
+  if (!response.ok) {
+    return errorTextFromResponse(response).then(function (t) {
+      setMessage(failurePrefix + ' ' + t);
+      return false;
+    });
+  }
+  setMessage('');
+  pollNow();
+  return Promise.resolve(true);
+}
+function startPrepare() {
+  postJSON('/api/a11y/prepare', {}).then(function (r) {
+    return handleChainResponse(r, 'Prepare failed:');
+  }).catch(function (e) { setMessage('Prepare failed: ' + e.message); });
+}
+function startDraft(body) {
+  postJSON('/api/a11y/draft', body).then(function (r) {
+    return handleChainResponse(r, 'Draft failed:');
+  }).catch(function (e) { setMessage('Draft failed: ' + e.message); });
+}
+function buildSaveBody() {
+  var figures = [];
+  currentViews.forEach(function (v) {
+    if (!v.editable) { return; }
+    figures.push({
+      key: v.key,
+      alt: v.altArea.value,
+      long: v.longArea.value,
+      details: v.detailsArea.value,
+      shown_alt: v.shownAlt,
+      shown_long: v.shownLong,
+      shown_details: v.shownDetails,
+      sha256: v.sha256 || '',
+      approve: !!(v.approveBox && v.approveBox.checked)
+    });
+  });
+  return { figures: figures };
+}
+function doSave(body) {
+  if (saveInFlight) { return Promise.resolve(false); }
+  saveInFlight = true;
+  lastSaveBody = body;
+  updateSaveState();
+  setMessage('');
+  return postJSON('/api/a11y/save', body).then(function (response) {
+    if (response.status === 409) {
+      setMessage('busy, wait for the running step');
+      return false;
+    }
+    if (!response.ok) {
+      return errorTextFromResponse(response).then(function (t) {
+        setMessage('Save failed: ' + t);
+        return false;
+      });
+    }
+    pollNow();
+    return true;
+  }).catch(function (e) {
+    setMessage('Save failed: ' + e.message);
+    return false;
+  }).then(function (ok) {
+    saveInFlight = false;
+    updateSaveState();
+    if (currentStatus) { renderFailed(currentStatus); }
+    return ok;
+  });
+}
+function updateCounter(view) {
+  if (!view.counter) { return; }
+  var count = Array.from(view.altArea.value).length;
+  view.counter.textContent = count + ' / 150';
+  view.counter.classList.toggle('over', count > 150);
+}
+function fillPlaces(view, fig) {
+  view.placesEl.replaceChildren();
+  var places = fig.places || [];
+  places.forEach(function (place) {
+    var page = place.page || 0;
+    var pagePart = page > 0 ? ' — PDF page ' + page : ' — PDF page unknown';
+    var lineText;
+    if (place.file) {
+      lineText = place.file + ', line ' + (place.line || 0) + pagePart;
+    } else if (place.line) {
+      lineText = 'line ' + place.line + pagePart;
+    } else {
+      lineText = 'Place' + pagePart;
+    }
+    var row = el('div', 'place');
+    row.appendChild(el('span', 'place-line', lineText));
+    var btn = el('button', 'button small', page > 0 ? 'Show in PDF (page ' + page + ')' : 'Page unknown');
+    btn.type = 'button';
+    if (page > 0) {
+      btn.addEventListener('click', function () {
+        var pdfWindow = window.open('/a11y/paper.pdf?page=' + page + '#page=' + page, 'relatex-pdf');
+        if (pdfWindow) { pdfWindow.focus(); }
+      });
+    } else {
+      btn.disabled = true;
+    }
+    row.appendChild(btn);
+    view.placesEl.appendChild(row);
+  });
+}
+function fillReadonly(view, fig) {
+  view.readonlyEl.replaceChildren();
+  function addLine(label, value) {
+    var p = el('p');
+    p.appendChild(el('strong', null, label + ': '));
+    p.appendChild(document.createTextNode(value || '(no text)'));
+    view.readonlyEl.appendChild(p);
+  }
+  addLine('Alternative text', fig.alt || '');
+  if (fig.long) { addLine('Short description', fig.long); }
+  if (fig.details) { addLine('Details', fig.details); }
+  if (fig.status_label) {
+    view.readonlyEl.appendChild(el('p', 'muted', 'Reason: ' + fig.status_label));
+  }
+}
+function makeField(view, labelText, initial, rows, fieldName, counterId) {
+  var wrap = el('div', 'field');
+  var id = 'fig-' + view.idNum + '-' + fieldName;
+  var label = el('label', null, labelText);
+  label.htmlFor = id;
+  var area = el('textarea');
+  area.id = id;
+  area.rows = rows;
+  area.value = initial || '';
+  if (counterId) { area.setAttribute('aria-describedby', counterId); }
+  area.addEventListener('input', function () {
+    if (view.approveBox) { view.approveBox.checked = true; }
+    if (fieldName === 'alt') { updateCounter(view); }
+    updateFooter();
+  });
+  wrap.appendChild(label);
+  wrap.appendChild(area);
+  return { wrap: wrap, area: area };
+}
+function createFigureView(fig, index) {
+  var view = {
+    key: fig.key,
+    editable: !!fig.editable,
+    sha256: fig.sha256 || '',
+    shownAlt: fig.alt || '',
+    shownLong: fig.long || '',
+    shownDetails: fig.details || '',
+    idNum: nextFieldId++,
+    imageURL: fig.image_url || ''
+  };
+  var section = el('section', 'figure');
+  view.section = section;
+  var head = el('div', 'fig-head');
+  var title = el('h2', null, 'Figure ' + (index + 1) + ': ' + fig.key);
+  view.titleEl = title;
+  var badge = el('span', 'badge ' + badgeClassFor(fig.status_class), fig.status_label || fig.status_class || '');
+  view.badgeEl = badge;
+  head.appendChild(title);
+  head.appendChild(badge);
+  section.appendChild(head);
+  var media = el('div');
+  view.mediaEl = media;
+  view.imgEl = null;
+  if (fig.image_url) {
+    var img = el('img', 'figure-img');
+    img.src = fig.image_url;
+    img.alt = 'Figure ' + (index + 1) + ' as printed';
+    view.imgEl = img;
+    media.appendChild(img);
+  }
+  section.appendChild(media);
+  var caption = el('p', 'caption', fig.caption || '');
+  caption.hidden = !fig.caption;
+  view.captionEl = caption;
+  section.appendChild(caption);
+  var places = el('div');
+  view.placesEl = places;
+  section.appendChild(places);
+  fillPlaces(view, fig);
+  if (view.editable) {
+    var approveBox = document.createElement('input');
+    approveBox.type = 'checkbox';
+    approveBox.checked = !!(fig.alt && fig.alt.trim());
+    approveBox.addEventListener('change', updateFooter);
+    view.approveBox = approveBox;
+    var counterId = 'fig-' + view.idNum + '-alt-count';
+    var altField = makeField(view, 'Alternative text (one sentence, at most 150 characters)', fig.alt || '', 2, 'alt', counterId);
+    view.altArea = altField.area;
+    var counter = el('p', 'counter', '0 / 150');
+    counter.id = counterId;
+    view.counter = counter;
+    altField.wrap.appendChild(counter);
+    updateCounter(view);
+    section.appendChild(altField.wrap);
+    var details = el('details');
+    var summary = el('summary', null, 'Short description and details (optional)');
+    details.appendChild(summary);
+    if (fig.long || fig.details) { details.open = true; }
+    var longField = makeField(view, 'Short description (at most 40 words)', fig.long || '', 2, 'long', null);
+    view.longArea = longField.area;
+    var detailsField = makeField(view, 'Details (at most 150 words)', fig.details || '', 4, 'details', null);
+    view.detailsArea = detailsField.area;
+    details.appendChild(longField.wrap);
+    details.appendChild(detailsField.wrap);
+    section.appendChild(details);
+    var approveLabel = el('label', 'check');
+    approveBox.id = 'fig-' + view.idNum + '-approve';
+    approveLabel.htmlFor = approveBox.id;
+    approveLabel.appendChild(approveBox);
+    approveLabel.appendChild(document.createTextNode('Approve this text'));
+    var resetBtn = el('button', 'button small', 'Reset');
+    resetBtn.type = 'button';
+    resetBtn.addEventListener('click', function () {
+      view.altArea.value = view.shownAlt;
+      view.longArea.value = view.shownLong;
+      view.detailsArea.value = view.shownDetails;
+      view.approveBox.checked = !!(view.shownAlt && view.shownAlt.trim());
+      updateCounter(view);
+      updateFooter();
+    });
+    var row = el('div', 'actions');
+    row.appendChild(approveLabel);
+    row.appendChild(resetBtn);
+    section.appendChild(row);
+  } else {
+    var readonly = el('div');
+    view.readonlyEl = readonly;
+    readonly.hidden = false;
+    section.appendChild(readonly);
+    fillReadonly(view, fig);
+  }
+  return view;
+}
+function updateFigureView(view, fig, index) {
+  view.sha256 = fig.sha256 || '';
+  view.titleEl.textContent = 'Figure ' + (index + 1) + ': ' + fig.key;
+  view.badgeEl.className = 'badge ' + badgeClassFor(fig.status_class);
+  view.badgeEl.textContent = fig.status_label || fig.status_class || '';
+  var imageURL = fig.image_url || '';
+  if (imageURL !== view.imageURL) {
+    view.imageURL = imageURL;
+    view.mediaEl.replaceChildren();
+    view.imgEl = null;
+    if (imageURL) {
+      var img = el('img', 'figure-img');
+      img.src = imageURL;
+      img.alt = 'Figure ' + (index + 1) + ' as printed';
+      view.imgEl = img;
+      view.mediaEl.appendChild(img);
+    }
+  } else if (view.imgEl) {
+    view.imgEl.alt = 'Figure ' + (index + 1) + ' as printed';
+  }
+  view.captionEl.textContent = fig.caption || '';
+  view.captionEl.hidden = !fig.caption;
+  fillPlaces(view, fig);
+  if (view.editable) {
+    // A draft that arrives for an empty, untouched box is approved by default, as on first load.
+    var arrived = view.altArea.value === view.shownAlt && !view.shownAlt.trim() && !!(fig.alt || '').trim();
+    if (arrived && view.approveBox) { view.approveBox.checked = true; }
+    if (view.altArea.value === view.shownAlt) { view.altArea.value = fig.alt || ''; }
+    if (view.longArea.value === view.shownLong) { view.longArea.value = fig.long || ''; }
+    if (view.detailsArea.value === view.shownDetails) { view.detailsArea.value = fig.details || ''; }
+    view.shownAlt = fig.alt || '';
+    view.shownLong = fig.long || '';
+    view.shownDetails = fig.details || '';
+    updateCounter(view);
+  } else {
+    fillReadonly(view, fig);
+  }
+}
+function loadFigures() {
+  return fetch('/api/a11y/figures', { headers: { Accept: 'application/json' } })
+    .then(function (r) {
+      if (!r.ok) { throw new Error('HTTP ' + r.status); }
+      return r.json();
+    })
+    .then(function (data) {
+      renderSidecarError(data.sidecar_error);
+      var list = data.figures || [];
+      figuresData = list;
+      var listEl = $('figures-list');
+      var present = new Map();
+      list.forEach(function (f) { present.set(f.key, true); });
+      viewsByKey.forEach(function (view, key) {
+        if (!present.has(key)) {
+          view.section.remove();
+          viewsByKey.delete(key);
+        }
+      });
+      currentViews = [];
+      list.forEach(function (fig, index) {
+        var view = viewsByKey.get(fig.key);
+        if (!view) {
+          view = createFigureView(fig, index);
+          viewsByKey.set(fig.key, view);
+          listEl.appendChild(view.section);
+        } else if (!!fig.editable !== view.editable) {
+          var fresh = createFigureView(fig, index);
+          view.section.replaceWith(fresh.section);
+          viewsByKey.set(fig.key, fresh);
+          view = fresh;
+        } else {
+          updateFigureView(view, fig, index);
+        }
+        currentViews.push(view);
+      });
+      var mismatch = listEl.children.length !== currentViews.length;
+      if (!mismatch) {
+        for (var i = 0; i < currentViews.length; i++) {
+          if (listEl.children[i] !== currentViews[i].section) { mismatch = true; break; }
+        }
+      }
+      if (mismatch) {
+        currentViews.forEach(function (v) { listEl.appendChild(v.section); });
+      }
+      $('figures-empty').hidden = list.length > 0;
+      figuresLoaded = true;
+      updateFooter();
+      updateResultFigureCounts();
+      updateSaveState();
+    });
+}
+function showStopped() {
+  var msg = $('quit-msg');
+  msg.hidden = false;
+  msg.textContent = 'relatex-ui stopped; you can close this tab';
+  $('quit-btn').disabled = true;
+  stopped = true;
+  if (pollTimer) { clearTimeout(pollTimer); }
+  if (eventSource) { eventSource.close(); }
+}
+function bind() {
+  $('quit-btn').addEventListener('click', function () {
+    fetch('/api/quit', { method: 'POST' }).then(function (r) {
+      if (!r.ok) {
+        var msg = $('quit-msg');
+        msg.hidden = false;
+        msg.textContent = 'Quit failed: HTTP ' + r.status;
+        return;
+      }
+      showStopped();
+    }).catch(function () { showStopped(); });
+  });
+  $('approve-draft-btn').addEventListener('click', function () {
+    startDraft({ allow_upload: true });
+  });
+  $('prepare-btn').addEventListener('click', function () { startPrepare(); });
+  $('draft-again-btn').addEventListener('click', function () {
+    startDraft({});
+  });
+  $('run-again-btn').addEventListener('click', function () {
+    if (runAgainKind === 'finish') {
+      doSave(lastSaveBody || buildSaveBody());
+    } else {
+      startPrepare();
+    }
+  });
+  $('approve-all-btn').addEventListener('click', function () {
+    currentViews.forEach(function (v) {
+      if (v.editable && v.approveBox) { v.approveBox.checked = true; }
+    });
+    updateFooter();
+  });
+  $('save-btn').addEventListener('click', function () {
+    var body = buildSaveBody();
+    var emptyApproved = body.figures.filter(function (f) {
+      return f.approve && !f.alt.trim();
+    }).length;
+    if (emptyApproved > 0) {
+      if (!window.confirm(emptyApproved + ' approved figures have no text; save anyway?')) { return; }
+    }
+    doSave(body);
+  });
+}
+bind();
+loadPaperName();
+connectEvents();
+updateFooter();
+pollStatus();
+</script>
+</body>
+</html>

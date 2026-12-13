@@ -253,15 +253,59 @@ func TestReownGivesFormulaBoxGlyphsToTheFormula(t *testing.T) {
 	}
 }
 
+// A repeated longtable head copy whose occurrence the grid dropped (papers6/0622: the stacked
+// head cell ships again on pages 4 and 5, but only its first copy on page 3 kept a math node):
+// its glyphs, formula material and a formula-box hyphen alike, are declared unplaced — the
+// canonical copy's node already claims the formula once; a glyph inside a picture is not declared.
+func TestReownRepeatedHeadCopyIsDeclaredUnplaced(t *testing.T) {
+	entities := []printtree.Entity{
+		{ID: 1, Type: "table"},
+		{ID: 3, Type: "cell", Parent: 1, Info: map[string]any{"cell": float64(13)}},
+		{ID: 2, Type: "formula", Parent: 3, Info: map[string]any{"formula": float64(4)}},
+		{ID: 6, Type: "picture", Parent: 2, Info: map[string]any{"picture_kind": "tikz"}},
+		{ID: 7, Type: "formula", Parent: 6, Info: map[string]any{"formula": float64(4)}},
+	}
+	node := func(key string) *paperdoc.Node {
+		return &paperdoc.Node{Type: "math", Provenance: paperdoc.Provenance{InspectionKey: key}}
+	}
+	document := &paperdoc.Document{Nodes: map[string]*paperdoc.Node{"n-first": node("m1"), "n-head": node("m2")}}
+	retention := []MathOccurrence{
+		{ID: "m1", Formula: 2, Pages: []int64{2}},
+		{ID: "m2", Formula: 4, Pages: []int64{3}},
+		{ID: "m3", Formula: 4, Pages: []int64{4}},
+		{ID: "m4", Formula: 4, Pages: []int64{5}},
+	}
+	index := newOwnerIndex(document, retention, nil, nil)
+	if got := index.formulaNodes[4]; got != "n-head" {
+		t.Fatalf("formula 4's canonical node %q, want n-head", got)
+	}
+	index.owners.Pages = append(index.owners.Pages, glyphowner.Page{Number: 4,
+		Text: []string{"T", "e", "[", "-", "y"}, Leaf: []int{0, 0, 0, 0, 0}})
+	fill := newTreeFill(ownerTreeNodes(document), entities)
+	fill.boxes = [][]int64{{2, 2, 2, 2, 7}}
+	fill.formulas = [][]int64{{4, 4, 4, 0, 4}}
+	fill.decorated = [][]bool{make([]bool, 5)}
+	fill.reown(index)
+	leaves := index.owners.Pages[0].Leaf
+	for at := 0; at < 5; at++ {
+		if leaves[at] != 0 {
+			t.Fatalf("repeated copy glyph %d leaf %d, want none", at, leaves[at])
+		}
+	}
+	if unknown := index.owners.Pages[0].Unknown; !slices.Equal(unknown, []int{0, 1, 2, 3}) {
+		t.Fatalf("repeated copy unknown %v, want [0 1 2 3]", unknown)
+	}
+}
+
 // A flow item the collector excluded as page decoration belongs to no node.
 func TestDecorationFlowItemsHaveNoOwner(t *testing.T) {
 	records := []OwnerStreamRecord{{Code: "excluded_page_decoration", Owner: 21, Slot: 1, Page: 2, HasOwner: true, HasSlot: true, HasPage: true}}
 	index := &ownerIndex{blocks: map[reading.SlotKey]string{{Owner: 21, Slot: 1, Page: 2}: "b1"},
 		nodes: map[string]string{"b1": "n-par"}, decorations: readOwnerHints(records).decorations}
-	if got := index.owner(2, 0, 21, 1); got != "" {
+	if got := index.owner(2, 0, 21, 1, ""); got != "" {
 		t.Fatalf("decoration owned by %q", got)
 	}
-	if got := index.owner(2, 0, 21, 2); got != "" {
+	if got := index.owner(2, 0, 21, 2, ""); got != "" {
 		t.Fatalf("an unbound slot owned by %q", got)
 	}
 }

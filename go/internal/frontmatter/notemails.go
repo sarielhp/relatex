@@ -269,7 +269,7 @@ func (b noteBinder) authorEnds(name string) int {
 func (b noteBinder) carriers(label string) ([]int, bool) {
 	var found []int
 	for _, author := range b.shadow.Authors {
-		if !slices.Contains(author.Marks, label) {
+		if !hasMark(author.Marks, label) {
 			continue
 		}
 		index := b.authorNamed(author.Name)

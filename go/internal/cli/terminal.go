@@ -226,22 +226,23 @@ func shorten(message string) string {
 // shortPath is one path as a person reads it: under ~, or a long directory's short link, a file
 // under that link.
 func shortPath(links map[string]string, path string) string {
-	if len(path) <= longPath {
-		return homeShorten(path)
+	short := homeShorten(path)
+	if len(short) <= longPath {
+		return short
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return homeShorten(path)
+		return short
 	}
 	if info.IsDir() {
 		return linkOnce(links, path)
 	}
 	parent := filepath.Dir(path)
-	if len(parent) <= longPath {
-		return homeShorten(path)
+	if len(homeShorten(parent)) <= longPath {
+		return short
 	}
 	if parentInfo, err := os.Stat(parent); err != nil || !parentInfo.IsDir() {
-		return homeShorten(path)
+		return short
 	}
 	return filepath.Join(linkOnce(links, parent), filepath.Base(path))
 }

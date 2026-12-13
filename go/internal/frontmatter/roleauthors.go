@@ -291,13 +291,45 @@ var (
 	printedEmailLabel = regexp.MustCompile(`(?i)\b(?:e[.\-]?mails?\b(?:\s+address(?:es)?)?|electronic\s+(?:mail(?:\s+address(?:es)?)?|address(?:es)?)\b)\s*:?`)
 	printedEmailJoin  = regexp.MustCompile(`\A(?i:and|&)\z`)
 	printedEmptyList  = regexp.MustCompile(`[{(\[][\s,;]*[})\]]`)
-	// printedContactLabel is the label a note of e-mails may start with ("Corresponding author:").
-	printedContactLabel = regexp.MustCompile(`(?i)\b(?:(?:corresponding|contact)\s+author|correspondence\s+(?:address|to)|author\s+to\s+whom\s+correspondence\s+should\s+be\s+addressed)\b\s*[:.]?`)
-	printedOpenList     = regexp.MustCompile(`(?:,|\s(?:and|AND|&))\s*\z`)
-	printedConjunction  = regexp.MustCompile(`\A(?:and|AND|And|&)\z`)
-	printedSuffix       = regexp.MustCompile(`\A(?:Jr|Sr|II|III|IV|Ph\.?D)\.?\z`)
-	unknownMarks        = regexp.MustCompile(`\?+`)
+	// printedContactLabel is the label a note of e-mails may open with ("Corresponding author:", "Correspondence
+	// address:"), after any note symbol printed as text before it ("*Correspondence address: …"). It is a label only
+	// at the opening of the text: the same words inside a sentence ("Please write to the corresponding author …")
+	// are that sentence's words, and "Correspondence to ..." opens a sentence, not a label, so neither is matched.
+	printedContactLabel = regexp.MustCompile(`(?i)\A(\s*(?:[∗*⋆★✉†‡§¶‖•+]+\s*)?)(?:(?:corresponding|contact)\s+authors?|correspondence\s+address(?:es)?|author\s+to\s+whom\s+correspondence\s+should\s+be\s+addressed)\b`)
+	// printedContactAt is the at that introduces the address a leading contact label names ("Corresponding author at …").
+	printedContactAt   = regexp.MustCompile(`\A\s+at\s+\p{Lu}`)
+	printedOpenList    = regexp.MustCompile(`(?:,|\s(?:and|AND|&))\s*\z`)
+	printedConjunction = regexp.MustCompile(`\A(?:and|AND|And|&)\z`)
+	printedSuffix      = regexp.MustCompile(`\A(?:Jr|Sr|II|III|IV|Ph\.?D)\.?\z`)
+	unknownMarks       = regexp.MustCompile(`\?+`)
 )
+
+// withoutLeadingContactLabel drops a contact label the text opens with, keeping any note symbol before it: only
+// where the label is a label, separated from what follows by its punctuation ("Corresponding author. Department …",
+// "Corresponding author, Department …", "*Correspondence address: …"), where it stands alone before an e-mail
+// ("Corresponding author(bob@…)" once the address is out), or where it introduces an address with "at"
+// ("Corresponding author at Department …", the "at" kept for the caller that strips it). A label the text merely
+// contains, mid-sentence, is left whole: no printed word of a sentence is cut out of the text typed from it.
+func withoutLeadingContactLabel(text string) string {
+	at := printedContactLabel.FindStringSubmatchIndex(text)
+	if at == nil {
+		return text
+	}
+	prefix, rest := text[:at[3]], text[at[1]:]
+	after := strings.TrimLeft(rest, " \t")
+	first, size := utf8.DecodeRuneInString(after)
+	switch {
+	case after == "":
+		return prefix
+	case first == '(':
+		return prefix + after
+	case strings.ContainsRune(":.,;-—–", first):
+		return prefix + after[size:]
+	case printedContactAt.MatchString(rest):
+		return prefix + rest
+	}
+	return text
+}
 
 // collapseMarks joins neighbouring marks, a run of formula items ("$^{1,2}$") being one mark.
 func collapseMarks(text string) string {

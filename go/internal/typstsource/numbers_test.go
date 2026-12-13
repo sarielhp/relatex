@@ -39,6 +39,31 @@ func TestAppendixSectionStartsTheLetteredSegment(t *testing.T) {
 	}
 }
 
+// A run-in heading steps no counter (imsart's sections, papers5/1213): its directive sets
+// the counter to its printed number, and a following element heading counts on from there.
+func TestRuninHeadingsSetTheCounter(t *testing.T) {
+	printed := func(text string) *string { return &text }
+	plan := planHeadings([]headingEntry{
+		{level: 1, printed: printed("1"), runin: true},
+		{level: 2, printed: printed("1.1")},
+		{level: 1, printed: printed("2"), runin: true},
+		{level: 2, printed: printed("2.1"), runin: true},
+	})
+	want := []string{"1", "", "2", "2.1"}
+	for index, directive := range plan {
+		got := ""
+		for _, value := range directive.update {
+			if got != "" {
+				got += "."
+			}
+			got += value.String()
+		}
+		if got != want[index] {
+			t.Errorf("plan[%d].update = %q, want %q", index, got, want[index])
+		}
+	}
+}
+
 // A class that sets its sections below a title heading (llncs: level 2) switches to the lettered
 // segment at its appendix section, A, and at the subsections of one deeper, C.1 (papers6/0261, 4/1090).
 func TestAppendixBelowATitleLevelStartsTheLetteredSegment(t *testing.T) {
@@ -59,6 +84,62 @@ func TestAppendixBelowATitleLevelStartsTheLetteredSegment(t *testing.T) {
 	})
 	if !deeper[2].hasSegment || deeper[2].segment != "upper" {
 		t.Errorf("C.1 directive = %+v, want the lettered segment", deeper[2])
+	}
+}
+
+// A run-in heading at a level deeper than any heading before it (papers4/0877's level-4
+// \paragraph{a.} under a section, with no subsection stepped yet): the plan must pad the
+// counter state with zeros instead of slicing past it, and set the counter to the padded
+// printed state.
+func TestRuninDeepHeadingPadsTheCounterState(t *testing.T) {
+	printed := func(text string) *string { return &text }
+	plan := planHeadings([]headingEntry{
+		{level: 1, printed: printed("1")},
+		{level: 2, printed: printed("1.1")},
+		{level: 4, printed: printed("a"), runin: true},
+	})
+	update := plan[2].update
+	want := []string{"1", "1", "0", "1"}
+	if len(update) != len(want) {
+		t.Fatalf("update = %v, want %v", update, want)
+	}
+	for index, value := range update {
+		if value.String() != want[index] {
+			t.Errorf("update[%d] = %q, want %q", index, value.String(), want[index])
+		}
+	}
+}
+
+// An appendix whose top heading carries no printed number (papers4/1126: "Appendix D:" set
+// unnumbered, its subsections "1."/"2.", their subsubsections "a."/"b."): the first heading
+// whose own numeral kind leaves its level's recorded format starts the new segment, so
+// Typst prints "a." there, not the main matter's "1.".
+func TestAppendixShortFormsStartTheirSegment(t *testing.T) {
+	printed := func(text string) *string { return &text }
+	plan := planHeadings([]headingEntry{
+		{level: 1, printed: printed("I")},
+		{level: 2, printed: printed("A")},
+		{level: 3, printed: printed("1")},
+		{level: 1},
+		{level: 2, printed: printed("1")},
+		{level: 3, printed: printed("a")},
+		{level: 3, printed: printed("b")},
+	})
+	// The switch lands on the first appendix subsection ("1." against the recorded
+	// lettered "A."), and its numbering already covers the "a." subsubsections.
+	start := plan[4]
+	if !start.hasSegment {
+		t.Fatalf("appendix subsection directive = %+v, want a segment switch", start)
+	}
+	if start.numbering == "" || !strings.Contains(start.numbering, `"a"`) || !strings.Contains(start.numbering, `"1"`) {
+		t.Errorf("segment numbering = %q, want it to print 1 subsections and a subsubsections", start.numbering)
+	}
+	if plan[5].numbering != "" || plan[6].numbering != "" {
+		t.Errorf("appendix subsubsection directives = %+v, %+v, want no switch", plan[5], plan[6])
+	}
+	// The main matter's own "1." subsection starts nothing.
+	if plan[2].numbering != "" {
+		t.Errorf("main subsection directive = %+v, want no switch", plan[2])
 	}
 }
 
@@ -125,7 +206,7 @@ func TestSectionPrintedZeroIsNotANegativeUpdate(t *testing.T) {
 }
 
 // A display numbered by a function prints its whole tag in a reference: "(15a)" is the
-// reference itself, not "(" @ref ")" (papers2/0245 printed ((15a))).
+// reference: "(" @ref ")", the preamble leaves the numbering's own parentheses off the reference (papers2/0245 printed ((15a))).
 func TestReferenceToAnOverriddenTagKeepsOneParenthesis(t *testing.T) {
 	e := &exporter{equations: newSeries("(%s)"), labelNumbers: map[string]string{}, placed: map[string]string{},
 		labels: map[string]string{"eq:a": "eq:a"}, document: &paperdoc.Document{Labels: map[string]*paperdoc.Label{"eq:a": {Number: new("15a")}}}}
@@ -133,8 +214,8 @@ func TestReferenceToAnOverriddenTagKeepsOneParenthesis(t *testing.T) {
 	e.equation("x", &tag, "eq:a")
 	e.placedBefore = e.placed
 	got := e.reference(&paperdoc.Span{Type: "reference", Text: new("(15a)"), Label: new("eq:a")})
-	if got != refMark("eq:a") {
-		t.Errorf("reference = %q, want %q", got, refMark("eq:a"))
+	if want := "(" + refMark("eq:a") + ")"; got != want {
+		t.Errorf("reference = %q, want %q", got, want)
 	}
 }
 
@@ -241,5 +322,52 @@ func TestUncaptionedFloatDoesNotShiftNumberedFigures(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(queried)); got != "[[1],null,null,[2]]" {
 		t.Errorf("figure numbers = %s, want [[1],null,null,[2]]", got)
+	}
+}
+
+// A custom tag prints exactly as recorded: "(P)" and "(4NLS)" keep their parentheses as an
+// override and step no counter, so the next ordinary number counts on (papers5/1346, papers6/0836).
+func TestCustomTagPrintsExactlyAndStepsNoCounter(t *testing.T) {
+	series := newSeries("(%s)")
+	for _, tag := range []string{"(P)", "(4NLS)"} {
+		directive := series.next(tag)
+		if directive.override == nil || *directive.override != tag || directive.mode != nil {
+			t.Errorf("%s directive = %+v, want override %q only", tag, directive, tag)
+		}
+	}
+	if got := series.next("(1)"); got.override != nil {
+		t.Errorf("(1) after custom tags = %+v, want the counter's first number", got)
+	}
+	// A bare tag (a \tag* symbol) prints bare, likewise as an override.
+	bare := series.next("†")
+	if bare.override == nil || *bare.override != "†" {
+		t.Errorf("bare tag directive = %+v, want override \"†\"", bare)
+	}
+	if got := series.next("(2)"); got.override != nil {
+		t.Errorf("(2) = %+v, want a pattern number", got)
+	}
+}
+
+// A display's tag text: parenthesised as recorded, or bare only when a math span carries it
+// (\tag*{$\dagger$}); a lone word or digit in prose is no tag.
+func TestTagTextShapes(t *testing.T) {
+	for text, want := range map[string]bool{
+		"(P)": true, "(4NLS)": true, "(12a)": true,
+		"†": true, "‡‡": true, "4NLS": true,
+		"and": false, "12": false, "": false, "x + y": false, "(x": false,
+	} {
+		if got := isTagText(text); got != want {
+			t.Errorf("isTagText(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+// A math row's recorded tag prints as recorded: bare □ stays bare, "(9a)" keeps its parentheses.
+func TestRowTagPrintsAsRecorded(t *testing.T) {
+	if got := rowTag(&paperdoc.Node{Tag: new("□")}); got != "□" {
+		t.Errorf("bare row tag = %q, want \"□\"", got)
+	}
+	if got := rowTag(&paperdoc.Node{Tag: new("(9a)")}); got != "(9a)" {
+		t.Errorf("parenthesised row tag = %q, want \"(9a)\"", got)
 	}
 }

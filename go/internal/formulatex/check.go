@@ -1,6 +1,7 @@
 package formulatex
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,14 +44,14 @@ type pending struct {
 // Check gives each math node whose TeX round-trips its formula_tex: the TeX written from its
 // MathML, typeset again with Preamble alone in one LuaLaTeX run, and compared with the node's
 // MathML by decision 064's projection. Formulas known from the cache are not typeset again.
-func Check(nodes []map[string]any, root, work, engine string) Summary {
+func Check(nodes []map[string]any, root, work, engine, project string) Summary {
 	formulas := make([]FormulaCheck, len(nodes))
 	for i, node := range nodes {
 		if node["type"] == "math" {
 			formulas[i].MathML, _ = node["mathml"].(string)
 		}
 	}
-	summary, err := CheckFormulas(formulas, root, work, engine)
+	summary, err := CheckFormulas(formulas, root, work, engine, project)
 	if err != nil {
 		panic(err)
 	}
@@ -74,13 +75,21 @@ type VerifiedTeX struct {
 	Environment string
 }
 
-// CheckFormulas verifies each formula's derived TeX and records successful round trips.
-func CheckFormulas(formulas []FormulaCheck, root, work, engine string) (_ Summary, err error) {
+// CheckFormulas verifies each formula's derived TeX and records successful round trips. The
+// verdict cache is best-effort: a cache that cannot be loaded is one warning and an empty
+// in-memory cache (this run typesets its formulas afresh and keeps none of the verdicts),
+// never an error — the conversion still succeeds.
+func CheckFormulas(formulas []FormulaCheck, root, work, engine, project string) (_ Summary, err error) {
 	defer texsandbox.Recover(&err)
 	started := time.Now()
 	summary := Summary{Failures: map[string]int{}, typeset: map[string]string{}}
 	doctor := texsandbox.Current(engine)
 	prefix := keyPrefix(doctor, root)
+	cache, cerr := loadOutcomeCache(project, prefix)
+	if cerr != nil {
+		fmt.Fprintf(os.Stderr, "formula-tex cache left out: %v\n", cerr)
+		cache = newOutcomeCache("", prefixDigest(prefix))
+	}
 	outcomes := map[string]result{}
 	candidates := []pending{}
 	for _, formula := range formulas {
@@ -88,18 +97,18 @@ func CheckFormulas(formulas []FormulaCheck, root, work, engine string) (_ Summar
 		if mathml == "" {
 			continue
 		}
-		key := cacheKey(prefix, mathml)
+		key := mathmlDigest(mathml)
 		if _, seen := outcomes[key]; seen {
 			continue
 		}
-		if cached, found := readCache(key); found {
+		if cached, found := cache.lookup(key); found {
 			outcomes[key] = cached
 			continue
 		}
 		formula, writeErr := Write(mathml)
 		if writeErr != nil {
 			outcomes[key] = result{Status: "failed", Class: writeErr.Error()}
-			writeCache(key, outcomes[key])
+			cache.store(key, outcomes[key])
 			continue
 		}
 		outcomes[key] = result{Status: "pending"}
@@ -115,7 +124,7 @@ func CheckFormulas(formulas []FormulaCheck, root, work, engine string) (_ Summar
 	for key, outcome := range trip {
 		outcomes[key] = outcome
 		if kept {
-			writeCache(key, outcome)
+			cache.store(key, outcome)
 		}
 	}
 	summary.Typeset = len(candidates)
@@ -125,7 +134,7 @@ func CheckFormulas(formulas []FormulaCheck, root, work, engine string) (_ Summar
 			continue
 		}
 		summary.Formulas++
-		outcome := outcomes[cacheKey(prefix, mathml)]
+		outcome := outcomes[mathmlDigest(mathml)]
 		if outcome.Status != "verified" {
 			summary.Failures[outcome.Class]++
 			if outcome.typeset != "" {

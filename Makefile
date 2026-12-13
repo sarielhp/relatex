@@ -1,4 +1,4 @@
-# Build relatex from this repository: needs Go 1.26 and nothing else.
+# Build relatex from this repository: needs Go (the version in go/go.mod) and nothing else.
 .PHONY: all stage build test install clean
 all: build
 

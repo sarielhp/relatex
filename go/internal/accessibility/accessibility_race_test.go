@@ -103,10 +103,10 @@ func TestMalformedAxeAndStructuralInputs(t *testing.T) {
 	if _, err := accessibility.Report("unverified", "offline", nil, []any{"not a row"}); err == nil {
 		t.Error("Report accepted a non-object structural row")
 	}
-	if _, err := accessibility.StructuralFromRecord("../../..", map[string]any{}, nil, t.TempDir()); err == nil {
+	if _, err := accessibility.StructuralFromRecord("../../..", map[string]any{}, nil, t.TempDir(), false); err == nil {
 		t.Error("StructuralFromRecord accepted a document without nodes")
 	}
-	if _, err := accessibility.StructuralFromRecord("../../..", map[string]any{"nodes": map[string]any{}, "block_order": "orders"}, nil, t.TempDir()); err == nil {
+	if _, err := accessibility.StructuralFromRecord("../../..", map[string]any{"nodes": map[string]any{}, "block_order": "orders"}, nil, t.TempDir(), false); err == nil {
 		t.Error("StructuralFromRecord accepted a non-array block order")
 	}
 

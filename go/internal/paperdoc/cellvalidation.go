@@ -69,7 +69,7 @@ func (v *validation) validateBlockRanges(children []string, low, high int, spans
 				fail("A cell table covers one table")
 			}
 		case kind == "cell_list":
-			if node.List == nil || (*node.List != "ordered_list" && *node.List != "unordered_list") {
+			if node.List == nil || (*node.List != "ordered_list" && *node.List != "unordered_list" && *node.List != "description_list") {
 				fail("A cell list has no kind")
 			}
 			v.validateBlockRanges(own, start, end, spans, true)

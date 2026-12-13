@@ -136,11 +136,19 @@ func (e *Evidence) unprintedDisplayTagBlocks(label *LabelRecord, displays, block
 // the display (without hyperref), and the heading does not print its number, it names the
 // display (papers5/1350 eq:indhyp, papers4/1172 61). A label of an untagged
 // starred display keeps its section, whose heading prints the number it records.
+//
+// The one non-starred shape: a label in an IEEEeqnarray cell row (papers6/0519 eq0rr1+ in
+// TABLE XXII) records the counter in force around the alignment (its float's table) with
+// hyperref's equation anchor, while its row display prints its number. Only when a cell-row
+// display of its entity prints that number (cellrows.go) does it name that display; an
+// equation anchor alone never converts a label.
 func (e *Evidence) displayTagLabel(label *LabelRecord) *LabelRecord {
 	entity := label.Entity
 	target := label.TargetEntity
+	cellRow := strings.HasPrefix(label.Anchor, "equation.") &&
+		e.cellRowPrintsTag(entity, printedLabelNumber(label))
 	if truthy(label.Formula) || label.Counter == "equation" || !positive(entity) || equalValues(entity, target) ||
-		!e.starredDisplayContext(entity) {
+		(!e.starredDisplayContext(entity) && !cellRow) {
 		return label
 	}
 	number := label.Number

@@ -47,8 +47,8 @@ func TestPageAndChapterRecordsMatchAfterDocumentRoundTrip(t *testing.T) {
 		t.Fatalf("ChapterPages mismatch: got %v", cpMap)
 	}
 
-	pl := src.PageList(doc)
-	plMap := encodePageList(src.PageList(paperdoc.FromMap(docMap)))
+	pl := src.PageList(doc, nil)
+	plMap := encodePageList(src.PageList(paperdoc.FromMap(docMap), nil))
 	if !canonjson.Equal(plMap, encodePageList(pl)) {
 		t.Fatalf("PageList mismatch: got %v", plMap)
 	}

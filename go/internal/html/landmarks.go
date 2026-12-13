@@ -14,9 +14,18 @@ import (
 // landmark named by its heading, and each theorem-like structure or proof is a group named by
 // its title and number.
 
-// pageHeader is the page's banner: the status notice and the link to the contents.
+// pageHeader is the page's banner: the status notice and the link to the contents. Only an accessibility
+// conversion's page carries the notice (decision 196, item 12, amendment of 2026-12-12); a standard page's
+// banner is the contents link alone, and a page with neither has no banner.
 func (p *Paper) pageHeader() string {
-	return "<header>" + statusNotice + p.contentsLink() + "</header>"
+	inner := p.contentsLink()
+	if p.accessible {
+		inner = statusNotice + inner
+	}
+	if inner == "" {
+		return ""
+	}
+	return "<header>" + inner + "</header>"
 }
 
 // noteNumber is a note number a name can show: a few letters, digits or note marks (a number

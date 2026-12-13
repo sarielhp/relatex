@@ -37,12 +37,13 @@ end
 -- they would vanish from the MathML. On the copy only, the over (or under) noad becomes an
 -- ordinary atom that carries the scripts around a copy of itself without them; the node keeps its
 -- place in the list, so the copy still frees as one list.
-local noad, sub_mlist, over, under, ord
+local noad, sub_mlist, over, under, ord, opdisplaylimits, kern
 local function noad_kinds()
   if noad then return end
-  noad, sub_mlist = node.id('noad'), node.id('sub_mlist')
+  noad, sub_mlist, kern = node.id('noad'), node.id('sub_mlist'), node.id('kern')
   for subtype, name in pairs(node.subtypes('noad')) do
-    if name == 'over' then over = subtype elseif name == 'under' then under = subtype elseif name == 'ord' then ord = subtype end
+    if name == 'over' then over = subtype elseif name == 'under' then under = subtype
+    elseif name == 'ord' then ord = subtype elseif name == 'opdisplaylimits' then opdisplaylimits = subtype end
   end
 end
 local wrap_scripts
@@ -73,6 +74,46 @@ end
 function M.wrap_scripts(list)
   noad_kinds()
   wrap_scripts(list)
+end
+
+-- LuaMML writes movablelimits="true" (limits that become scripts outside display style) only
+-- when a \displaylimits operator's nucleus core is the operator itself. A zero kern in that
+-- nucleus -- \DeclareMathOperator*'s \kern\z@ before the character -- hides the core, and the
+-- limit reads as \limits (always above). On the copy only, drop zero kerns from such a nucleus:
+-- they set no space LuaMML would write. \limits operators keep movablelimits="false" from
+-- LuaMML itself, and \overset is an accent, never an op noad, so neither is touched here.
+local function strip_zero_kerns(list)
+  local removed = {}
+  for n in node.traverse(list) do
+    if n.id == kern and n.kern == 0 then removed[#removed + 1] = n end
+  end
+  for _, n in ipairs(removed) do
+    list = node.remove(list, n)
+    node.flush_node(n)
+  end
+  return list
+end
+local movable_limits
+local function movable_children(n)
+  for _, field in ipairs(fields) do
+    local child = n[field]
+    if child and node.is_node(child) then
+      if child.id == sub_mlist then movable_limits(child.list) else movable_children(child) end
+    end
+  end
+end
+function movable_limits(list)
+  for n in node.traverse(list) do
+    if n.id == noad and n.subtype == opdisplaylimits and (n.sub or n.sup)
+        and n.nucleus and n.nucleus.id == sub_mlist then
+      n.nucleus.list = strip_zero_kerns(n.nucleus.list)
+    end
+    movable_children(n)
+  end
+end
+function M.movable_limits(list)
+  noad_kinds()
+  movable_limits(list)
 end
 
 -- LuaMML takes a delimiter whose small character is slot 0 for the null delimiter (\left.), whatever its family, and

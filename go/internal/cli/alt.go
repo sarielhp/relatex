@@ -21,13 +21,14 @@ const altLong = "Figure descriptions in DIRECTORY/" + figdesc.FileName + ", read
 	"  relatex alt accept NAME...|--all [DIRECTORY]  mark drafts reviewed: their text becomes yours and is never replaced\n" +
 	"  relatex alt import FILE [DIRECTORY]  apply the review page's saved decisions: accepted drafts reviewed, edits yours\n" +
 	"  relatex alt set NAME [DIRECTORY] --alt|--long|--details TEXT  write a figure's alternative, short description or details\n" +
+	"  relatex alt describe FIGURE       describe one figure via the configured vision endpoint (prompt on stdin)\n" +
 	"  relatex alt geometry --pdf FILE [--page N] [--json]  what a figure page draws (groups, paths, marks, labels)"
 
 // altSpec is relatex alt: drafting, reviewing and accepting figure descriptions.
 func altSpec(root string) commandSpec {
 	return commandSpec{name: "alt", description: "Draft, review and accept the descriptions of figures", long: altLong,
-		usage:       Name + " alt draft|review|accept|import|set|geometry ...",
-		subcommands: []commandSpec{altDraftSpec(root), altReviewSpec(root), altAcceptSpec(), altImportSpec(), altSetSpec(), altGeometrySpec(root)}}
+		usage:       Name + " alt draft|review|accept|import|set|describe|geometry ...",
+		subcommands: []commandSpec{altDraftSpec(root), altReviewSpec(root), altAcceptSpec(), altImportSpec(), altSetSpec(), altDescribeSpec(), altGeometrySpec(root)}}
 }
 
 // paperArg resolves a positional paper argument, as convert and doctor take it: a .tex file is its
@@ -128,8 +129,9 @@ func altDraft(root string, rest []string, request altDraftRequest) ojson.Object 
 	output, allowUpload, limit, redraft := request.output, request.allowUpload, int(request.limit), request.redraft
 	place := newAltPlace(root, rest, output)
 	settings := altTextSettings(place.settings)
+	settings.command = defaultDescribeCommand(settings)
 	if len(settings.command) == 0 {
-		failRuntime("No drafting command: set alt_text.command in %s (see the guide's Figure descriptions page)", globalConfigPath())
+		failRuntime("%s", missingDescriberMessage())
 	}
 	settings.checkKeyFile()
 	document := place.document()

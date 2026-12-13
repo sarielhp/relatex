@@ -21,6 +21,11 @@ type Accessibility struct {
 	Pages    int // page-break markers of the print edition, listed in the page list
 	// Claim is the WCAG conformance the accessibility report establishes (WCAGClaim); "" claims none.
 	Claim string
+	// Diagnostic is whether the report makes no claim or the page still carries the diagnostic notice
+	// (htmlkit.DiagnosticNotice, an accessibility conversion's page only): the notice and the claim are one
+	// decision (decision 196, item 12), so a diagnostic package claims no conformance, whatever the report
+	// established.
+	Diagnostic bool
 }
 
 // conformanceProfile prefixes the claim of the package (EPUB Accessibility 1.1, section 2.1).
@@ -31,9 +36,9 @@ const certifier = "relatex accessibility checks (axe-core and structural checks 
 
 // conformance is the package's dcterms:conformsTo, or "" when it claims none: the report's claim,
 // on a package that also offers the print edition's pages (a publication with a print source
-// gives its page navigation).
+// gives its page navigation), and never beside the diagnostic notice.
 func conformance(access Accessibility) string {
-	if access.Claim != htmlkit.WCAGClaim || access.Pages == 0 || access.Drafts > 0 {
+	if access.Diagnostic || access.Claim != htmlkit.WCAGClaim || access.Pages == 0 || access.Drafts > 0 {
 		return ""
 	}
 	return conformanceProfile + access.Claim
@@ -100,6 +105,8 @@ func summary(access Accessibility) string {
 	switch claim := conformance(access); {
 	case claim != "":
 		parts = append(parts, "The publication conforms to "+claim+", as established by the export's accessibility checks.")
+	case access.Diagnostic:
+		parts = append(parts, "Conformance to EPUB Accessibility 1.1 and WCAG is not claimed: full conversion verification is incomplete.")
 	case access.Claim == htmlkit.WCAGClaim && access.Pages == 0:
 		parts = append(parts, "Conformance to EPUB Accessibility 1.1 is not claimed: the publication has no page list of its print edition.")
 	default:

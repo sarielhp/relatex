@@ -238,6 +238,15 @@ func (r ReportRecord) blockRecords() ([]any, error) {
 	return requiredField[[]any](r.fields, "blocks", "an array")
 }
 
+// occurrenceRecords encodes retention occurrences as id/formula records.
+func occurrenceRecords(occurrences []RetentionOccurrence) []any {
+	records := make([]any, len(occurrences))
+	for i, occurrence := range occurrences {
+		records[i] = map[string]any{"id": occurrence.ID, "formula": occurrence.Formula}
+	}
+	return records
+}
+
 // Record encodes the reading for inspection and document assembly.
 func (r *Report) Record() ReportRecord {
 	blocks, targets, diags := encodeBlocksSlice(r.Blocks), encodeTargetsSlice(r.Targets), encodeDiagnosticsSlice(r.Diagnostics)
@@ -263,6 +272,7 @@ func (r *Report) Record() ReportRecord {
 		}
 	}
 	setIf(result, "nested_math", r.NestedMath, len(r.NestedMath) > 0)
+	setIf(result, "tag_formula_occurrences", occurrenceRecords(r.TagOccurrences), len(r.TagOccurrences) > 0)
 	if len(r.MathContinuations) > 0 {
 		conts := make([]any, len(r.MathContinuations))
 		for i, c := range r.MathContinuations {

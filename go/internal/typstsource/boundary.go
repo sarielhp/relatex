@@ -22,9 +22,17 @@ func Write(document map[string]any, directory, root string) (report map[string]a
 // WriteWith is Write with the conversion's bibliography inputs: a styled bibliography when they make
 // one (decision 172); the report's "bibliography" records the choice.
 func WriteWith(document map[string]any, directory, root string, bibliography *Bibliography) (report map[string]any, losses []any) {
+	return WriteWithLayout(document, nil, directory, root, bibliography)
+}
+
+// WriteWithLayout is WriteWith with the bundle's layout record: the page geometry the
+// document model does not record (page size, text block, columns) is derived from the
+// layout's first part (pagesetup.go), its float caption heads from every part; a nil
+// or unreadable layout leaves the A4 default.
+func WriteWithLayout(document, layout map[string]any, directory, root string, bibliography *Bibliography) (report map[string]any, losses []any) {
 	paperdoc.Validate(document, root)
 	doc := paperdoc.FromMap(document)
-	typedReport, typedLosses := writeTyped(doc, document, directory, root, bibliography)
+	typedReport, typedLosses := writeTyped(doc, document, layout, directory, root, bibliography)
 	return reportToMap(typedReport), lossesToAny(typedLosses)
 }
 

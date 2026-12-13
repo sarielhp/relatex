@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -35,9 +36,11 @@ const (
 
 var (
 	abstractHeading = regexp.MustCompile(`(?i)\A(?:abstract|ABSTRACT)[.:]?\z`)
-	wordPattern     = regexp.MustCompile(`[\p{L}\p{N}]+`)
-	authorWord      = regexp.MustCompile(`\A(?:[0-9]+|\p{L})\z`)
-	tagPattern      = regexp.MustCompile(`\A[ \t\n\v\f\r]*\((.+)\)[ \t\n\v\f\r]*\z`)
+	// abstractRunIn: an abstract's run-in title ("Abstract—…", "Abstract: …") at its first words.
+	abstractRunIn = regexp.MustCompile(`(?i)\AAbstract[.:—–]?\s*`)
+	wordPattern   = regexp.MustCompile(`[\p{L}\p{N}]+`)
+	authorWord    = regexp.MustCompile(`\A(?:[0-9]+|\p{L})\z`)
+	tagPattern    = regexp.MustCompile(`\A[ \t\n\v\f\r]*\((.+)\)[ \t\n\v\f\r]*\z`)
 )
 
 // placement of a label in a pass: on a numbered element, or an anchor only.
@@ -114,45 +117,74 @@ type exporter struct {
 	// headSkips: characters of a paragraph's text a theorem's head takes (the head opens a list's first item).
 	headSkips map[string]int
 	document  *paperdoc.Document
+	// miniRef caches miniRefWidth (0 until computed).
+	miniRef float64
+	// widestImg caches the widest recorded image width (recordedRefWidth; 0 until computed).
+	widestImg float64
 	rawDoc    any
 	nodes     map[string]*paperdoc.Node
 	directory string
 	root      string
 	math      *mathWriter
 	preamble  string
+	page      pageSetup
+	wideNow   bool // the float being rendered spans both columns (its panels pack into the text width)
+	// parentFloat caches parentFloated (nil until computed); parentFloatIn is its cache key: the
+	// float whose body its answer was computed in, and at the top level the table's anchor block.
+	parentFloat   *bool
+	parentFloatIn string
+	// parentNeighboursCache caches parentNeighbours (listsfloats.go) for parentNeighboursIn.
+	parentNeighboursCache []*paperdoc.Node
+	parentNeighboursIn    string
+	parentNeighboursSet   bool
+	// slideBegun: a slide deck (slides.go) has printed body content in this pass, so the
+	// next frame title starts a new page instead of standing mid-page.
+	slideBegun bool
 
-	citations       citationGraph
-	language        languageData
-	labels          map[string]string
-	labelsByTarget  map[string][]string
-	citationCalls   map[string]citationCall
-	citationLabels  map[string]string
-	citedEntries    map[string]string
-	bibliography    map[string][]citationEntry
-	parents         map[string]string
-	tags            map[string][]string
-	tagLabels       map[string][]string // the labels of the tag paragraphs each display consumed
-	consumed        map[string]bool
-	abstractBlocks  []string
-	abstractOpen    bool // #abstract[ is written and not yet closed
-	frontBlocks     []string
-	titleBlocks     []string
-	authors         []authorInfo
-	authorBlocks    []string
-	externalHrefs   map[string]string
-	sectioning      *bool
-	lastHeadings    map[string]string
-	counterRegister map[string]string
-	registersReady  bool
+	citations      citationGraph
+	language       languageData
+	labels         map[string]string
+	labelsByTarget map[string][]string
+	citationCalls  map[string]citationCall
+	citationLabels map[string]string
+	citedEntries   map[string]string
+	bibliography   map[string][]citationEntry
+	parents        map[string]string
+	tags           map[string][]string
+	tagLabels      map[string][]string // the labels of the tag paragraphs each display consumed
+	consumed       map[string]bool
+	abstractBlocks []string
+	abstractOpen   bool // #abstract[ is written and not yet closed
+	// abstractHeadingBlock: the block that prints the abstract's title alone (consumed by the
+	// template's title); abstractTitle: the title the abstract prints, "" for none.
+	abstractHeadingBlock string
+	abstractTitle        string
+	frontBlocks          []string
+	titleBlocks          []string
+	authors              []authorInfo
+	authorBlocks         []string
+	perAuthor            bool                  // each author's affiliation lines follow their own name in the author blocks
+	firstWords           []layoutWord          // page 1's layout words (frontgrid.go reads the author columns off them); nil without layout
+	emailLines           map[string]bool       // front or first-section paragraphs that only print an author's address
+	emailMarks           map[string][]markPart // the marks that stood before an address, by address
+	trailingMarks        map[string][]markPart // the marks printed after an affiliation, cached (frontaffiltrail.go)
+	frontNotices         []string              // short front paragraphs between the title blocks and the author blocks
+	altaffilNotes        []altaffilNote        // numbered affiliation notes the model set as a body paragraph (papers/0220)
+	externalHrefs        map[string]string
+	sectioning           *bool
+	lastHeadings         map[string]string
+	counterRegister      map[string]string
+	registersReady       bool
 
-	labelNumbers  map[string]string
-	labelsMerged  map[string]bool
-	placed        map[string]string
-	placedBefore  map[string]string
-	writtenImages map[string]string
-	names         *figures.Names
-	output        string
-	report        Report
+	labelNumbers   map[string]string
+	equationLabels map[string]bool
+	labelsMerged   map[string]bool
+	placed         map[string]string
+	placedBefore   map[string]string
+	writtenImages  map[string]string
+	names          *figures.Names
+	output         string
+	report         Report
 
 	losses           []Loss
 	frozen           int
@@ -173,15 +205,20 @@ type exporter struct {
 	topSection     *component // the top-level numeral of currentSection, a lone V read as roman after IV
 	segment        *string
 	scopeDepth     int
+	// theoremDepth: theorem bodies being written: their displays are explicit block
+	// equations, so a display stays a display inside the theorem's styling.
+	theoremDepth int
 	// proofParts: the last part of each proof a heading interrupted, by its first part (lastProofPart).
-	proofParts    map[string]string
-	noteDepth     int // footnotes being written
-	hoisted       []string
-	claimedLabels map[string]bool
-	theoremKinds  []*helper
-	kindNumbering map[string]string
-	floatStyles   []floatStyle
-	sectioned     []string
+	proofParts map[string]string
+	// pendingQedMark: a \qedhere mark the next display equation carries on its line.
+	pendingQedMark string
+	noteDepth      int // footnotes being written
+	hoisted        []string
+	claimedLabels  map[string]bool
+	theoremKinds   []*helper
+	kindNumbering  map[string]string
+	floatStyles    []floatStyle
+	sectioned      []string
 	// shiftedLabels: labels of headings that carry their own number (a section printed 0), with it as a Typst string.
 	shiftedLabels  map[string]string
 	headingFormats map[headingKey]headingFormat
@@ -193,26 +230,52 @@ type exporter struct {
 	// decision 110).
 	longDescriptions []string
 	floatDepth       int
-	imagePrefix      string
-	activeRules      map[string]string
+	// algorithmFloat counts the algorithm floats whose body is being written (code.go).
+	algorithmFloat int
+	// colorText prints a text span's recorded colour (algorithm bodies: a comment's ink).
+	colorText  bool
+	tableDepth int // tables being written (a nested tabular gains no rules of its own)
+	// tableFloat is the table float whose body is being written (nil at the top level): wholeTable
+	// (tablefit.go) reads its caption and its recorded page span from it.
+	tableFloat  *paperdoc.Node
+	imagePrefix string
+	activeRules map[string]string
 	// styled is the bibliography Pergamon prints (decision 172), nil for literal entries; bibReport records
 	// the choice (nil for an export without the conversion's bibliography inputs).
 	styledBib *styledBibliography
 	bibReport *BibReport
+	// abstractRunIn: the abstract's title is its first words, printed run-in with their own spans;
+	// abstractBodySize: the abstract's recorded size in pt (0 when no span records one);
+	// frontCutoff: block-order index of the first numbered heading, once computed.
+	abstractRunIn    bool
+	abstractBodySize float64
+	frontCutoff      int
+	frontCutoffSet   bool
+}
+
+// firstPageWords: page 1's layout words, when the layout record carries them (the same first
+// part derivePageSetup reads); nil when it does not, and the front matter then keeps its
+// layout-free reading (frontgrid.go).
+func firstPageWords(data layoutData) []layoutWord {
+	if len(data.first) > 0 {
+		return data.first[0].Words
+	}
+	return nil
 }
 
 // WriteTyped writes a Typst project from a typed paperdoc.Document and returns the typed report and losses.
 func WriteTyped(document *paperdoc.Document, directory, root string, bibliography *Bibliography) (Report, []Loss) {
-	return writeTyped(document, nil, directory, root, bibliography)
+	return writeTyped(document, nil, nil, directory, root, bibliography)
 }
 
-func writeTyped(document *paperdoc.Document, rawDoc any, directory, root string, bibliography *Bibliography) (Report, []Loss) {
+func writeTyped(document *paperdoc.Document, rawDoc any, layout map[string]any, directory, root string, bibliography *Bibliography) (Report, []Loss) {
 	preamble, err := os.ReadFile(filepath.Join(root, "lib", "relatex", "typst_source_preamble.typ"))
 	if err != nil {
 		fail("%v", err)
 	}
+	data := layoutPages(layout)
 	e := &exporter{document: document, rawDoc: rawDoc, nodes: document.Nodes, directory: directory, root: root,
-		math: &mathWriter{}, preamble: string(preamble)}
+		math: &mathWriter{}, preamble: string(preamble), page: derivePageSetup(document, data), firstWords: firstPageWords(data)}
 	e.index()
 	if mkdirErr := os.MkdirAll(directory, 0o755); mkdirErr != nil {
 		fail("%v", mkdirErr)
@@ -439,7 +502,38 @@ func (e *exporter) tagText(spans []*paperdoc.Span) (string, bool) {
 		return "", false
 	}
 	text := strip(e.textWithMath(spans))
-	return text, tagPattern.MatchString(text)
+	if tagPattern.MatchString(text) {
+		return text, true
+	}
+	// A bare tag with no parentheses (\tag*{$\dagger$}, printed as the dagger alone):
+	// its math span is the tag's content, so the math stands only here.
+	return text, bareTagText(text) && slices.ContainsFunc(spans, func(span *paperdoc.Span) bool { return span.Type == "math" })
+}
+
+// isTagText: a display's own text span holding its tag: "(54)" parenthesised, or a bare
+// tag a \tag* printed without parentheses. A lone word or number is prose, not a tag.
+func isTagText(text string) bool {
+	return tagPattern.MatchString(text) || bareTagText(text)
+}
+
+// bareTagText: a tag's printed text with no parentheses around it: one symbol, or letters
+// and digits that are no numeral a counter pattern could print (4NLS_bare aside, a word
+// like "and" is prose). Parentheses only when the recorded text carries them.
+func bareTagText(text string) bool {
+	if text == "" || strings.ContainsAny(text, " \t\n\v\f\r()[]{}") {
+		return false
+	}
+	if numberText.MatchString(text) {
+		return false
+	}
+	if len([]rune(text)) == 1 {
+		return true
+	}
+	if _, ok := parseNumber(text); ok {
+		return false
+	}
+	return !slices.ContainsFunc([]rune(text), unicode.IsLetter) ||
+		slices.ContainsFunc([]rune(text), unicode.IsDigit)
 }
 
 func (e *exporter) textWithMath(spans []*paperdoc.Span) string {

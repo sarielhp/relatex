@@ -67,7 +67,7 @@ func (r *lineReader) glyph(page glyphMapPage, at int, x int64) {
 	}
 	r.started = true
 	if r.node == "" && g.Formula[at] == 0 {
-		r.node = r.index.owner(page.Page, 0, g.Owner[at], g.Slot[at])
+		r.node = r.index.owner(page.Page, 0, g.Owner[at], g.Slot[at], g.Text[at])
 	}
 }
 

@@ -23,6 +23,50 @@ func TestClipTextObjectWithTwoLeavesIsWrittenOncePerLeaf(t *testing.T) {
 	}
 }
 
+// A link broken over lines using Td, TD or T* (instead of Tm) is still written once per leaf,
+// replaying the prior positioning state so the second copy's relative move lands on the same line.
+func TestClipTextObjectWithTwoLeavesSeparatedByLineMoves(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		move string
+		want string
+	}{
+		{"Td", "0 -12 Td", "1 0 0 1 100 500 Tm\n0 -12 Td\n[(b)]TJ"},
+		{"TD", "0 -12 TD", "1 0 0 1 100 500 Tm\n0 -12 TD\n[(b)]TJ"},
+		{"T*", "12 TL T*", "1 0 0 1 100 500 Tm\n12 TL\nT*\n[(b)]TJ"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := interpretTest(t, "q 7 Tr BT /F1 10 Tf 1 0 0 1 100 500 Tm [(a)]TJ "+tc.move+
+				" [(b)]TJ ET /OC /oc1 BDC 0 0 5 5 re f EMC 0 Tr Q")
+			content, marks := rewrite(items, clipTags([]string{"l1", "l2"}))
+			text := string(content)
+			if len(marks) != 2 || marks[0].leaf != "l1" || marks[1].leaf != "l2" {
+				t.Fatalf("marks %+v:\n%s", marks, text)
+			}
+			if strings.Count(text, "BT\n") != 2 || !strings.Contains(text, tc.want) {
+				t.Fatalf("expected split with %q:\n%s", tc.want, text)
+			}
+		})
+	}
+}
+
+// A prior ' show advances Tlm as a show operator that restoreState skips, so a later relative move
+// (Td) cannot be used as a cut point, whereas a subsequent Tm resets Tlm and still splits cleanly.
+func TestClipTextObjectRefusesRelativeMoveAfterQuoteShow(t *testing.T) {
+	items := interpretTest(t, "q 7 Tr BT /F1 10 Tf 12 TL (a)' 0 -12 Td [(b)]TJ ET "+
+		"/OC /oc1 BDC 0 0 5 5 re f EMC 0 Tr Q")
+	content, _ := rewrite(items, clipTags([]string{"l1", "l2"}))
+	if strings.Count(string(content), "BT\n") != 1 {
+		t.Fatalf("split across relative move after quote show:\n%s", content)
+	}
+	reset := interpretTest(t, "q 7 Tr BT /F1 10 Tf 12 TL (a)' 1 0 0 1 0 20 Tm [(b)]TJ ET "+
+		"/OC /oc1 BDC 0 0 5 5 re f EMC 0 Tr Q")
+	resetContent, marks := rewrite(reset, clipTags([]string{"l1", "l2"}))
+	if len(marks) != 2 || strings.Count(string(resetContent), "BT\n") != 2 {
+		t.Fatalf("did not split at Tm after quote show:\n%s", resetContent)
+	}
+}
+
 // A glyph whose origin lies left of a link's box but whose middle lies inside it belongs to the link.
 func TestLinkHoldsAGlyphStartingLeftOfItsBox(t *testing.T) {
 	glyphs := linkLine("Wei", 10, 100)

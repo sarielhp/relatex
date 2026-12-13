@@ -70,7 +70,7 @@ func points(value any) string {
 func (t *typst) renderGroup(node *paperdoc.Node, children []string) string {
 	kind := node.Type
 	id := node.ID
-	if kind == "ordered_list" || kind == "unordered_list" {
+	if kind == "ordered_list" || kind == "unordered_list" || kind == "description_list" {
 		items := []string{}
 		for _, child := range children {
 			items = append(items, "["+child+"]")

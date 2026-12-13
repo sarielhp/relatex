@@ -145,4 +145,4 @@ func enclosingSection(id string, nodes map[string]*paperdoc.Node, parents map[st
 	return ""
 }
 
-var entryContainers = map[string]bool{"unordered_list": true, "ordered_list": true, "list_item": true}
+var entryContainers = map[string]bool{"unordered_list": true, "ordered_list": true, "description_list": true, "list_item": true}

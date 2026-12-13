@@ -77,12 +77,17 @@ func (e *exporter) renderBookPass() (string, []bookFile) {
 }
 
 func (e *exporter) assembleBook(settings, front string, rendered []renderedUnit) (string, []bookFile) {
+	if front != "" && e.page.columns > 1 {
+		front = "#place(top, float: true, scope: \"parent\")[\n" + front + "\n]"
+	}
 	if front != "" {
 		if len(rendered) > 0 && rendered[0].isFront {
-			rendered[0].body = joinPresent("\n\n", front, rendered[0].body)
+			rendered[0].body = joinPresent("\n\n", front, e.licenceBlock(), rendered[0].body)
 		} else {
-			rendered = append([]renderedUnit{{body: front, isFront: true}}, rendered...)
+			rendered = append([]renderedUnit{{body: joinPresent("\n\n", front, e.licenceBlock()), isFront: true}}, rendered...)
 		}
+	} else if licence := e.licenceBlock(); licence != "" && len(rendered) > 0 {
+		rendered[0].body = joinPresent("\n\n", licence, rendered[0].body)
 	}
 	chapters := make([]renderedUnit, 0, len(rendered))
 	for _, unit := range rendered {
@@ -120,6 +125,12 @@ func (e *exporter) assembleBook(settings, front string, rendered []renderedUnit)
 func chapterImports(head, body string) string {
 	if strings.Contains(body, resetStateName+".update(") {
 		head += "#let " + resetStateName + " = state(\"" + resetStateName + "\", ())\n"
+	}
+	if strings.Contains(body, "ltd-aligned-tags(") {
+		head += tagBelowState + "\n" + alignedTagsHelper + "\n"
+	}
+	if strings.Contains(body, "ltd-slide-fit(") {
+		head += slideFitHelper + "\n"
 	}
 	return head
 }

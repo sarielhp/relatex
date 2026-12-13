@@ -120,7 +120,7 @@ func commandExamples() map[string][]clihelp.Example {
 			example("demo-sync -o demo/", "A page with the last conversion beside its LaTeX source, a click on a word finding the other"),
 		},
 		"tag-pdf": {example("tag-pdf --web-report accessibility.json", "Tag a finished conversion's PDF, judged against the web claim")},
-		"doctor":  {example("doctor", "The programs relatex starts, their versions and how to install a missing one"), example("doctor --json", "The same as JSON"), example("doctor paper/", "The TeX files a paper needs that TeX Live lacks, and its bibliography program"), example("doctor paper.zip --tlmgr", "Also ask tlmgr which TeX Live package has each missing file (slow, needs the network)")},
+		"doctor":  {example("doctor", "The programs relatex starts, their versions and how to install a missing one"), example("doctor --json", "The same as JSON"), example("doctor --fix-tools", "Point configured tool paths that name no program at the installed programs"), example("doctor paper/", "The TeX files a paper needs that TeX Live lacks, and its bibliography program"), example("doctor paper.zip --tlmgr", "Also ask tlmgr which TeX Live package has each missing file (slow, needs the network)")},
 		"bibclean": {
 			example("bibclean --all refs.bib > clean.bib", "Clean every entry for Typst's bibliography engine"),
 			example("bibclean --keys knuth84,lamport94 --report report.json refs.bib", "Only these entries, the per-entry report in a file"),

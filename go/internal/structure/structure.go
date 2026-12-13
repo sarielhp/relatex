@@ -267,7 +267,7 @@ func (e *evidence) target(block BlockInput) (int64, error) {
 	if !ok {
 		return 0, failError("Unknown block context")
 	}
-	if ctx.Role == "unordered_list" || ctx.Role == "ordered_list" || ctx.Role == "paragraph" {
+	if ctx.Role == "unordered_list" || ctx.Role == "ordered_list" || ctx.Role == "description_list" || ctx.Role == "paragraph" {
 		return ctx.Parent, nil
 	}
 	return block.Entity, nil
@@ -276,6 +276,9 @@ func (e *evidence) target(block BlockInput) (int64, error) {
 func (e *evidence) isAside(blockType string, entity, container int64, next []int64) bool {
 	if blockType != "section" {
 		return e.isDisplaced(entity, container, next)
+	}
+	if e.isClosed(entity) {
+		return true
 	}
 	first := e.frameFirst(entity)
 	return first != 0 && e.within(container, first) && e.isDisplaced(entity, first, next)
@@ -305,9 +308,9 @@ func (e *evidence) isDisplaced(entity, container int64, next []int64) bool {
 	if e.within(entity, container) {
 		return false
 	}
-	for index, owner := range next {
+	for _, owner := range next {
 		if owner == container || e.within(owner, container) {
-			return !slices.Contains(next[:index], container)
+			return true
 		}
 	}
 	return false
@@ -419,7 +422,7 @@ func (e *evidence) ensureNode(entity int64) *Node {
 }
 
 func (e *evidence) validateListContext(role, parentRole string) error {
-	if role != "unordered_list" && role != "ordered_list" && role != "list_item" {
+	if role != "unordered_list" && role != "ordered_list" && role != "description_list" && role != "list_item" {
 		return nil
 	}
 	if !e.in.ListsEnabled {
@@ -428,7 +431,7 @@ func (e *evidence) validateListContext(role, parentRole string) error {
 	if role != "list_item" {
 		return nil
 	}
-	if parentRole == "unordered_list" || parentRole == "ordered_list" {
+	if parentRole == "unordered_list" || parentRole == "ordered_list" || parentRole == "description_list" {
 		return nil
 	}
 	return failError("List item without list parent")

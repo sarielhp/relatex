@@ -135,14 +135,20 @@ local function vector_accent(node)
     {[0] = 'mo', '→', stretchy = 'true', [':nodes'] = {}}}
 end
 
+-- A hook piece: Computer Modern's by its raw slot (0x2C, 0x2D of the letters font), or mathabx's, which
+-- reads as the joined arrow's character at its \lhook and \rhook slots (relatex-math-remap).
+local function hook(node, slot, mslot, text, code)
+  return piece(node, MO, nil, slot) or piece(node, MO, text, mslot) or piece(node, MO, text, code)
+end
+
 local PATTERNS = {
   -- amsmath's \leftrightarrowfill@ (\overleftrightarrow): two heads, each backed up 7mu, and a leader of
   -- \relbar between them that LuaMML does not read; the PDF paints the shaft, one minus as the
   -- document spells an extensible arrow's shaft.
   {4, function(c, i) return arrow(c[i], '←') and backspace(c[i + 1]) and backspace(c[i + 2]) and arrow(c[i + 3], '→') end,
     '←−→'},
-  {3, function(c, i) return piece(c[i], MO, nil, 0x2C) and space(c[i + 1]) and arrow(c[i + 2], '→') end, '↪'},
-  {3, function(c, i) return arrow(c[i], '←') and space(c[i + 1]) and piece(c[i + 2], MO, nil, 0x2D) end, '↩'},
+  {3, function(c, i) return hook(c[i], 0x2C, 0xE3, '↪', 0x21AA) and space(c[i + 1]) and arrow(c[i + 2], '→') end, '↪'},
+  {3, function(c, i) return arrow(c[i], '←') and space(c[i + 1]) and hook(c[i + 2], 0x2D, 0xE2, '↩', 0x21A9) end, '↩'},
   {2, function(c, i) return piece(c[i], MN, '99', 0x39) and piece(c[i + 1], MI, 'K', 0x4B) end, '⇢'},
   {2, function(c, i) return piece(c[i], MI, 'L', 0x4C) and piece(c[i + 1], MN, '99', 0x39) end, '⇠'},
   -- \overbrace is \downbracefill: the brace tips of the extension font (slots 0x7A, 0x7D, 0x7C,
@@ -198,8 +204,10 @@ end
 
 -- \longmapsto and mathtools' \xmapsto: the mapsto glyph, an optional mpadded minus rule,
 -- one or more negative spaces (\joinrel, twice in \xmapsto) and the arrow head; \mapsto is glyph and head alone.
+-- The bar is ↦ as cmsy's mapstochar slot reads, or mathabx's bar (matha "DE) reading ↦ at its slot,
+-- as the hook pieces above are read (relatex-math-remap).
 local function longmapsto_run(tree, index)
-  if not arrow(tree[index], '↦') then return nil end
+  if not arrow(tree[index], '↦') and not piece(tree[index], MO, '↦', 0xDE) then return nil end
   local at = index + 1
   if at <= #tree and type(tree[at]) == 'table' and tree[at][0] ~= 'mo' and tree[at][0] ~= 'mspace' then
     at = at + 1

@@ -124,7 +124,7 @@ func (f *treeFill) claimTags(o *ownerIndex) {
 // claimTag gives the last run of glyphs among inBox that spells text to the block printing the formula's tag.
 func (f *treeFill) claimTag(o *ownerIndex, page *glyphowner.Page, inBox []int, text string, formula int64) {
 	want := strings.Join(strings.Fields(text), "")
-	block := f.tagged[o.owner(page.Number, formula, 0, 0)]
+	block := f.tagged[o.owner(page.Number, formula, 0, 0, "")]
 	if want == "" || block == "" {
 		return
 	}
@@ -153,29 +153,48 @@ func (f *treeFill) reown(o *ownerIndex) {
 			formula := f.formulas[p][at]
 			// An unowned glyph of a formula with no node of its own (an xy-pic diagram object held in a display) is
 			// read with the formula around it too; an exported TikZ picture is a figure only.
-			inner := formula != 0 && page.Leaf[at] == 0 && o.owner(page.Number, formula, 0, 0) == ""
+			inner := formula != 0 && page.Leaf[at] == 0 && o.owner(page.Number, formula, 0, 0, "") == ""
 			if (formula != 0 && !inner) || f.decorated[p][at] {
 				continue
 			}
-			if node := f.formulaNode(o, page, f.enclosingFormulas(f.boxes[p][at])); node != "" {
+			node, repeated := f.formulaNode(o, page, f.enclosingFormulas(f.boxes[p][at]), f.boxes[p][at])
+			switch {
+			case repeated:
+				if !slices.Contains(page.Unknown, at) {
+					page.Unknown = append(page.Unknown, at)
+				}
+			case node != "":
 				page.Leaf[at] = o.leaf(node)
-			} else if !inner {
+			case !inner:
 				if leaf := f.betweenFormula(o, page, p, at); leaf != 0 {
 					page.Leaf[at] = leaf
 				}
 			}
 		}
+		slices.Sort(page.Unknown)
 	}
 }
 
-// formulaNode is the math node of the first of formulas that has one on the page, "" for none.
-func (f *treeFill) formulaNode(o *ownerIndex, page *glyphowner.Page, formulas []int64) string {
+// formulaNode is the math node of the first of formulas that has one on the page, "" for none. A
+// repeated copy whose occurrence the grid dropped (a longtable head re-set on later pages,
+// papers6/0622) has none on its page: repeated reports it, and the glyph takes no leaf of its own
+// (declared unplaced above) — the canonical copy's node already claims the formula's glyphs once,
+// as the head cell's text is read per fragment. A glyph inside a picture is no repeated copy.
+func (f *treeFill) formulaNode(o *ownerIndex, page *glyphowner.Page, formulas []int64, box int64) (string, bool) {
 	for _, formula := range formulas {
-		if node := o.owner(page.Number, formula, 0, 0); node != "" {
-			return node
+		if node := o.owner(page.Number, formula, 0, 0, ""); node != "" {
+			return node, false
 		}
 	}
-	return ""
+	if f.inPicture(box) {
+		return "", false
+	}
+	for _, formula := range formulas {
+		if _, repeated := o.formulas[[2]int64{formula, int64(page.Number)}]; repeated && o.formulaNodes[formula] != "" {
+			return "", true
+		}
+	}
+	return "", false
 }
 
 // betweenFormula is the math leaf of the glyphs on both sides of a glyph TeX set in a display's math without formula

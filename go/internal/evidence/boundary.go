@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/ojson"
@@ -295,15 +296,15 @@ func decodeCitationEvent(read *recordReader, row map[string]any) CitationEvent {
 		Printed:         decodeRawPrinted(row),
 		ValidationError: validateCitationMap(row, code),
 	}
-	ev.Seq, _ = row["seq"].(int64)
-	ev.Citation, _ = row["citation"].(int64)
-	ev.CitationLink, ev.HasCitationLink = row["citation_link"].(int64)
-	ev.Bibliography, _ = row["bibliography"].(int64)
-	ev.Entry, _ = row["entry"].(int64)
-	ev.Owner, _ = row["owner"].(int64)
-	ev.First, _ = row["first"].(int64)
-	ev.Last, _ = row["last"].(int64)
-	ev.Page, _ = row["page"].(int64)
+	ev.Seq, _ = citationInt(row["seq"])
+	ev.Citation, _ = citationInt(row["citation"])
+	ev.CitationLink, ev.HasCitationLink = citationInt(row["citation_link"])
+	ev.Bibliography, _ = citationInt(row["bibliography"])
+	ev.Entry, _ = citationInt(row["entry"])
+	ev.Owner, _ = citationInt(row["owner"])
+	ev.First, _ = citationInt(row["first"])
+	ev.Last, _ = citationInt(row["last"])
+	ev.Page, _ = citationInt(row["page"])
 	ev.Key, _ = row["key"].(string)
 	ev.Keys, _ = row["keys"].(string)
 	ev.Requested, _ = row["requested"].(string)
@@ -352,6 +353,18 @@ func validateCitationMap(row map[string]any, code string) string {
 
 func positiveJSONInt(value any) bool {
 	return value != canonjson.Integer("") && canonjson.PositiveInt(value)
+}
+
+func citationInt(value any) (int64, bool) {
+	switch n := value.(type) {
+	case int64:
+		return n, true
+	case canonjson.Integer:
+		parsed, err := strconv.ParseInt(string(n), 10, 64)
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
 }
 
 func decodeFlowOwner(read *recordReader, row map[string]any) FlowOwner {

@@ -80,3 +80,23 @@ func TestSkipLinkLeadsToMain(t *testing.T) {
 		t.Fatal("the skip link shows when focused")
 	}
 }
+
+// Only an accessibility conversion's page opens with the skip link and carries the status notice; a standard
+// page carries neither, and keeps main (decision 196, item 12, amendment of 2026-12-12).
+func TestSkipLinkAndNoticeOnlyOnAnAccessiblePage(t *testing.T) {
+	paper := landmarkPaper()
+	standard := paper.Render()
+	for _, absent := range []string{"Skip to main content", `class="skip-link"`, `role="status"`, "reading copy", "Reading copy."} {
+		if strings.Contains(standard, absent) {
+			t.Errorf("standard page carries %q", absent)
+		}
+	}
+	if !strings.Contains(standard, `<body><header><p class="page-links">`) || !strings.Contains(standard, `<main id="main">`) {
+		t.Errorf("standard page opens with %.200s", standard[strings.Index(standard, "<body>"):])
+	}
+	paper.accessible = true
+	accessible := paper.Render()
+	if !strings.Contains(accessible, "<body>"+SkipLink+"<header>"+statusNotice) {
+		t.Errorf("accessible page opens with %.200s", accessible[strings.Index(accessible, "<body>"):])
+	}
+}

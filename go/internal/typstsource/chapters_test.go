@@ -271,6 +271,21 @@ func TestChapterImportsDefinesResetState(t *testing.T) {
 	}
 }
 
+// A chapter printing a merged display defines the aligned-tags helper and its state: chapters import only the
+// preamble, not main.typ's settings (books/0003 did not compile: unknown variable ltd-aligned-tags).
+func TestChapterImportsDefinesAlignedTags(t *testing.T) {
+	head := "#import \"../prefix.typ\": *\n"
+	if got := chapterImports(head, "text"); got != head {
+		t.Errorf("chapter without merged displays changed: %q", got)
+	}
+	got := chapterImports(head, "#ltd-aligned-tags(([(1)],), [x], pad => [x])")
+	for _, want := range []string{"#let ltd-tag-below = state(", "#let ltd-aligned-tags(tags, plain, tagged)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("chapter with a merged display lacks %q: %q", want, got)
+		}
+	}
+}
+
 func writeSupportTest(t *testing.T, directory string) {
 	t.Helper()
 	preamble, err := os.ReadFile(filepath.Join(setTestRoots(t), "lib", "relatex", "typst_source_preamble.typ"))

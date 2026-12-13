@@ -25,6 +25,9 @@ type Inputs struct {
 	// EPUB tells whether the package was written; Tagged is the pdf-ua report (nil when not built).
 	EPUB   bool
 	Tagged ojson.Object
+	// Accessible is whether the conversion ran with --accessible (pipeline.Options.Accessible): a standard
+	// conversion's report withholds its claim (author decision, 2026-12-12), and the page says so.
+	Accessible bool
 	// Lint is the source lint's items; LintNote says why there are none to show, "" when it ran.
 	Lint     []a11ylint.Item
 	LintNote string

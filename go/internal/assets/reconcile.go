@@ -18,9 +18,14 @@ func ReadCrops(reading map[string]any, pdf string, diags *diagnostics.Diagnostic
 	return Crops{Files: files, Pictures: pictures}, nil
 }
 
-// AddPictureText replaces outlined labels in the document's cropped pictures when possible.
-func AddPictureText(root string, document map[string]any, crops map[string][]byte, diags *diagnostics.Diagnostics) (err error) {
+// AddPictureText replaces outlined labels in the document's cropped pictures when possible,
+// then carries citations TeX set inside such a picture (an Inkscape pdf_tex label) into the
+// picture's display SVGs as <a> elements, read from the ordinary PDF's annotations (pdf; ""
+// means the caller already declared the PDF unreadable). Unplaceable links degrade to a
+// warning diagnostic; they never fail the conversion.
+func AddPictureText(root string, document map[string]any, crops map[string][]byte, pictures map[string][]DrawnPicture, pdf string, diags *diagnostics.Diagnostics) (err error) {
 	defer stagefail.Recover(&err)
 	TextPictures(root, document, crops, diags)
+	addPictureLinks(pdf, document, crops, pictures, diags)
 	return nil
 }

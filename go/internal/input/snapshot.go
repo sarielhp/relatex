@@ -24,9 +24,7 @@ type DirectoryProducts func(directory, main string, digests map[string]string) [
 
 // CaptureWithProducts excludes verified products before writing the build's source ZIP.
 func CaptureWithProducts(input, directory, main string, exclude, ignore []string, products DirectoryProducts) *Archive {
-	resolved, err := fspath.Real(input)
-	check(err)
-	resolved, err = filepath.Abs(resolved)
+	resolved, err := fspath.RealAbs(input)
 	check(err)
 	path := resolved
 	var skipped []any
@@ -67,17 +65,58 @@ func publicationStagingFile(name string) bool {
 	return err == nil
 }
 
-// directoryZIP is SourceSnapshot.directory_zip: the directory's files, outside the excluded
-// paths, zipped as rubyzip zips them, and checked against the files after zipping.
-func directoryZIP(input, output string, exclude []string, products func([]string, map[string]string) []string) (string, []any) {
-	excluded := []string{}
+// excludedPaths normalizes exclusion paths for comparison against the symlink-resolved input root.
+// Both the absolute path and the path with any symlinked ancestor resolved are kept, so an output
+// directory reached through a symlink matches entries walked under the real input root without
+// dereferencing a symlink at the excluded leaf itself.
+func excludedPaths(exclude []string) []string {
+	excluded := make([]string, 0, len(exclude)*2)
+	add := func(path string) {
+		if !slices.Contains(excluded, path) {
+			excluded = append(excluded, path)
+		}
+	}
 	for _, path := range exclude {
 		absolute, err := filepath.Abs(path)
 		check(err)
-		if !slices.Contains(excluded, absolute) {
-			excluded = append(excluded, absolute)
+		add(absolute)
+		if resolved := realAncestorPath(absolute); resolved != "" {
+			add(resolved)
 		}
 	}
+	return excluded
+}
+
+// realAncestorPath resolves symlinks along the longest existing ancestor directory of absolute
+// (starting at its parent so a symlink at the leaf keeps its own name), reattaching the remaining
+// suffix. Returns "" if no ancestor resolves or the result equals absolute.
+func realAncestorPath(absolute string) string {
+	dir := filepath.Dir(absolute)
+	if dir == absolute {
+		return ""
+	}
+	tail := []string{filepath.Base(absolute)}
+	for {
+		if realDir, err := fspath.Real(dir); err == nil {
+			joined := filepath.Join(append([]string{realDir}, tail...)...)
+			if joined != absolute {
+				return joined
+			}
+			return ""
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		tail = append([]string{filepath.Base(dir)}, tail...)
+		dir = parent
+	}
+}
+
+// directoryZIP is SourceSnapshot.directory_zip: the directory's files, outside the excluded
+// paths, zipped as rubyzip zips them, and checked against the files after zipping.
+func directoryZIP(input, output string, exclude []string, products func([]string, map[string]string) []string) (string, []any) {
+	excluded := excludedPaths(exclude)
 	if within(output, input) && !slices.ContainsFunc(excluded, func(path string) bool { return within(output, path) }) {
 		fail("Snapshot output inside source must be explicitly excluded")
 	}

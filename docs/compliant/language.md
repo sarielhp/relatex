@@ -1,4 +1,4 @@
-[Walkthrough](walkthrough.md) · [Author Tasks](author-tasks.md) · **1. Language** · [2. Alt Text](alt-text.md) · [3. Tables](tables.md) · [4. Colour](colour.md)
+[Walkthrough](walkthrough.md) · **1. Language** · [2. Alt Text](alt-text.md) · [3. Tables](tables.md) · [4. Colour](colour.md)
 
 # 1. Declare Document Language
 
@@ -17,4 +17,4 @@ Add your language to the options inside `\documentclass[...]` at the top of your
 Then re-run `relatex FILE.tex --accessible`.
 
 ---
-**Back:** [Author Tasks](author-tasks.md) · **Next:** [2. Figure Alt Text](alt-text.md)
+**Back:** [the four author tasks](scope.md#the-four-things-only-you-can-supply) · **Next:** [2. Figure Alt Text](alt-text.md)

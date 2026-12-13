@@ -64,7 +64,7 @@ lualatex -halt-on-error paper.tex
 
 If the paper has `\cite`, run `bibtex paper` (or `biber paper`) between the two `lualatex` passes: two passes alone leave citations as `[?]`. relatex runs the bibliography for its own conversion, but not for the PDF you build yourself.
 
-For an existing paper, start in its directory. Run `relatex doctor` to check the installation (including the EPS helpers and browser), then `relatex doctor paper.tex` to check the classes, packages and bibliography tools your paper needs. Substitute your main filename throughout. One standalone LuaLaTeX pass checks that the paper compiles. Repeat it as needed to resolve references. If the two builds disagree, compare `command -v lualatex` with the engine path in `relatex doctor`. For explicit EPS inclusions, see the [standalone EPS preparation command](install.md#3-check-the-installation-and-convert-a-paper).
+For an existing paper, start in its directory. Run `relatex doctor` to check the installation (including the EPS helpers and browser), then `relatex doctor paper.tex` to check the classes, packages and bibliography tools your paper needs. Substitute your main filename throughout. One standalone LuaLaTeX pass checks that the paper compiles. Repeat it as needed to resolve references. If the two builds disagree, compare `command -v lualatex` with the engine path in `relatex doctor`. For explicit EPS inclusions, see the [standalone EPS preparation command](install-manual.md#3-check-the-installation-and-convert-a-paper).
 
 ## 2. Convert and read the report
 
@@ -107,7 +107,7 @@ The summary line counts errors and warnings (alerts count as warnings); error-le
 
 An item labelled **axe-core rule** uses axe's own rule ID. Its count is the larger number of affected elements in either theme. The JSON lists the affected themes. If the action says the problem is relatex's to fix, keep the report and a small source that reproduces it.
 
-Tagged PDF rows show a diagnostic code followed by the message for that file. For `pdfua.undescribed`, describe the named figure. For `pdfua.unverified`, check the veraPDF installation. For `pdfua.invalid` or `pdfua.figure_font`, read the failed rule and figure name before re-exporting. [Tagged PDF diagnostics](diagnostics.md#pdfua) lists the remaining codes, including font repairs and failed fidelity checks.
+Tagged PDF rows show a diagnostic code followed by the message for that file. For `pdfua.undescribed`, describe the named figure. For `pdfua.unverified`, check the veraPDF installation. For `pdfua.invalid` or `pdfua.figure_font`, read the failed rule and figure name before re-exporting. [Tagged PDF diagnostics](diagnostic-codes.md#pdfua) lists the remaining codes, including font repairs and failed fidelity checks.
 
 ## 3. Review the patch and declare the language
 
@@ -168,7 +168,7 @@ relatex alt draft . --allow-upload
 relatex review .
 ```
 
-Compare each draft with the actual figure. Check the direction, labels and endpoints. Even without AI verdicts, your drafts appear as cards labelled **not judged**. The buttons save immediately. Each answer and its date are recorded in `relatex/judge.toml`.
+Compare each draft with the actual figure. Check the direction, labels and endpoints. Even without AI verdicts, your drafts appear as cards labelled **not judged**. The buttons save immediately: an accepted figure draft is written to `relatex/alt.toml` (as with `relatex alt accept`), an accepted colour caption writes its attestation to `relatex/hints.json`, an edit saves your own text, and a rejection is recorded in `relatex/judge.toml`.
 
 | Answer | Figure description | Colour caption |
 |---|---|---|
@@ -176,7 +176,7 @@ Compare each draft with the actual figure. Check the direction, labels and endpo
 | Edit | Saves your corrected alternative and optional longer text in `alt.toml` with provenance `author`. | Saves your proposed caption as `author_caption` in `judge.toml`. Copy it into the LaTeX source yourself. |
 | Reject | Leaves the draft as `model`. It remains open. Write a replacement or redraft it. | Leaves the caption open. Change the figure or its caption in the source. |
 
-Stop the page with Ctrl-C. A separate offline workflow lets you save decisions and import them later. If you already have AI verdicts, the live page can offer a sample. Items closed by bulk acceptance are labelled `sampled`, meaning AI reviewed them and you checked a sample. [Figure descriptions](figure-descriptions.md) explains both workflows.
+Stop the page with Ctrl-C. A separate offline workflow lets you save decisions and import them later. If you already have AI verdicts, the live page can offer a sample. Items closed by bulk acceptance are labelled `sampled`, meaning AI reviewed them and you checked a sample. [Figure descriptions](alt-review.md) explains both workflows.
 
 ## 5. Make the caption and headers work without sight
 

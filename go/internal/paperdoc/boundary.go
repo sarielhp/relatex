@@ -310,6 +310,15 @@ func decodeMathOccurrences(inspection map[string]any) []MathOccurrenceIn {
 		occ := needMap(value)
 		out[i] = MathOccurrenceIn{ID: needStrKey(occ, "id"), Formula: needIntKey(occ, "formula")}
 	}
+	// The inner formulas of dismantled mixed tag rows carry synthetic occurrences from
+	// the reading (tag_formula_occurrences): the collector retained no occurrence for
+	// them (their glyphs ship inside the tag row's display conversion).
+	if extra, ok := needMapKey(inspection, "reading")["tag_formula_occurrences"].([]any); ok {
+		for _, value := range extra {
+			occ := needMap(value)
+			out = append(out, MathOccurrenceIn{ID: needStrKey(occ, "id"), Formula: needIntKey(occ, "formula")})
+		}
+	}
 	return out
 }
 

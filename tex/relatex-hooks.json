@@ -3,19 +3,19 @@
   "generated_by": "tools/hook_inventory",
   "note": "Generated; do not edit. Line numbers move; ids are file:kind:target:ordinal.",
   "summary": {
-    "entries": 570,
-    "reachable_entries": 517,
-    "risky_reachable": 317,
+    "entries": 576,
+    "reachable_entries": 523,
+    "risky_reachable": 320,
     "risky_reachable_guarded": 64,
     "guarded": 64,
     "by_kind": {
       "callback": 19,
       "class_hook": 11,
-      "cmd_hook": 173,
+      "cmd_hook": 176,
       "cmd_hook_args": 52,
       "env_hook": 93,
       "file_hook": 2,
-      "generic_hook": 87,
+      "generic_hook": 90,
       "package_hook": 21,
       "patch": 7,
       "redefine": 14,
@@ -798,6 +798,20 @@
         "array"
       ],
       "core": false
+    },
+    "relatex-role-paircmd.lua": {
+      "reachable": true,
+      "loaded_under": [
+
+      ],
+      "core": true
+    },
+    "relatex-role-paircmd.sty": {
+      "reachable": true,
+      "loaded_under": [
+
+      ],
+      "core": true
     },
     "relatex-roles.lua": {
       "reachable": true,
@@ -2768,7 +2782,7 @@
     {
       "id": "relatex-area-roles.sty:wrap:and:1",
       "file": "relatex-area-roles.sty",
-      "line": 36,
+      "line": 39,
       "kind": "wrap",
       "hook": null,
       "target": "and",
@@ -2785,7 +2799,7 @@
     {
       "id": "relatex-area-roles.sty:wrap:and:2",
       "file": "relatex-area-roles.sty",
-      "line": 119,
+      "line": 122,
       "kind": "wrap",
       "hook": null,
       "target": "and",
@@ -2802,7 +2816,7 @@
     {
       "id": "relatex-area-roles.sty:wrap:and:3",
       "file": "relatex-area-roles.sty",
-      "line": 120,
+      "line": 123,
       "kind": "wrap",
       "hook": null,
       "target": "and",
@@ -5299,7 +5313,7 @@
     {
       "id": "relatex-external-math.lua:callback:post_mlist_to_hlist_filter:1",
       "file": "relatex-external-math.lua",
-      "line": 650,
+      "line": 651,
       "kind": "callback",
       "hook": "post_mlist_to_hlist_filter",
       "target": "post_mlist_to_hlist_filter",
@@ -5683,7 +5697,7 @@
     {
       "id": "relatex-flow.lua:callback:post_mlist_to_hlist_filter:1",
       "file": "relatex-flow.lua",
-      "line": 1165,
+      "line": 1183,
       "kind": "callback",
       "hook": "post_mlist_to_hlist_filter",
       "target": "post_mlist_to_hlist_filter",
@@ -5751,7 +5765,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/pgfsys@defineimage/after:1",
       "file": "relatex-graphics.sty",
-      "line": 24,
+      "line": 27,
       "kind": "cmd_hook",
       "hook": "cmd/pgfsys@defineimage/after",
       "target": "pgfsys@defineimage",
@@ -5762,14 +5776,13 @@
 
       ],
       "emits": [
-        "rich_table:glyph_identity",
-        "rich_table:rule"
+        "graphic_source"
       ]
     },
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/pgfsys@clipnext/before:1",
       "file": "relatex-graphics.sty",
-      "line": 28,
+      "line": 32,
       "kind": "cmd_hook",
       "hook": "cmd/pgfsys@clipnext/before",
       "target": "pgfsys@clipnext",
@@ -5787,7 +5800,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/pgfsys@\\ltd@graphics@use/before:1",
       "file": "relatex-graphics.sty",
-      "line": 31,
+      "line": 35,
       "kind": "cmd_hook",
       "hook": "cmd/pgfsys@\\ltd@graphics@use/before",
       "target": "pgfsys@\\ltd@graphics@use",
@@ -5805,7 +5818,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/includesvg/before:1",
       "file": "relatex-graphics.sty",
-      "line": 33,
+      "line": 37,
       "kind": "cmd_hook",
       "hook": "cmd/includesvg/before",
       "target": "includesvg",
@@ -5822,7 +5835,7 @@
     {
       "id": "relatex-graphics.sty:package_hook:package/pgf/after:1",
       "file": "relatex-graphics.sty",
-      "line": 34,
+      "line": 38,
       "kind": "package_hook",
       "hook": "package/pgf/after",
       "target": "pgf",
@@ -5839,7 +5852,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/xy/before:1",
       "file": "relatex-graphics.sty",
-      "line": 38,
+      "line": 42,
       "kind": "cmd_hook",
       "hook": "cmd/xy/before",
       "target": "xy",
@@ -5856,7 +5869,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/endxy/after:1",
       "file": "relatex-graphics.sty",
-      "line": 39,
+      "line": 43,
       "kind": "cmd_hook",
       "hook": "cmd/endxy/after",
       "target": "endxy",
@@ -5873,7 +5886,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/qrcode@int/before:1",
       "file": "relatex-graphics.sty",
-      "line": 44,
+      "line": 48,
       "kind": "cmd_hook",
       "hook": "cmd/qrcode@int/before",
       "target": "qrcode@int",
@@ -5890,7 +5903,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/qrcode@int/after:1",
       "file": "relatex-graphics.sty",
-      "line": 45,
+      "line": 49,
       "kind": "cmd_hook",
       "hook": "cmd/qrcode@int/after",
       "target": "qrcode@int",
@@ -5907,7 +5920,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/chessboard/before:1",
       "file": "relatex-graphics.sty",
-      "line": 50,
+      "line": 54,
       "kind": "cmd_hook",
       "hook": "cmd/chessboard/before",
       "target": "chessboard",
@@ -5924,7 +5937,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/chessboard/after:1",
       "file": "relatex-graphics.sty",
-      "line": 51,
+      "line": 55,
       "kind": "cmd_hook",
       "hook": "cmd/chessboard/after",
       "target": "chessboard",
@@ -5941,7 +5954,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/board@do@printrank/before:1",
       "file": "relatex-graphics.sty",
-      "line": 52,
+      "line": 56,
       "kind": "cmd_hook",
       "hook": "cmd/board@do@printrank/before",
       "target": "board@do@printrank",
@@ -5958,7 +5971,7 @@
     {
       "id": "relatex-graphics.sty:package_hook:package/chessboard/after:1",
       "file": "relatex-graphics.sty",
-      "line": 53,
+      "line": 57,
       "kind": "package_hook",
       "hook": "package/chessboard/after",
       "target": "chessboard",
@@ -5975,7 +5988,7 @@
     {
       "id": "relatex-graphics.sty:env_hook:env/picture/begin:1",
       "file": "relatex-graphics.sty",
-      "line": 56,
+      "line": 60,
       "kind": "env_hook",
       "hook": "env/picture/begin",
       "target": "picture",
@@ -5992,7 +6005,7 @@
     {
       "id": "relatex-graphics.sty:env_hook:env/picture/after:1",
       "file": "relatex-graphics.sty",
-      "line": 58,
+      "line": 62,
       "kind": "env_hook",
       "hook": "env/picture/after",
       "target": "picture",
@@ -6009,7 +6022,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/diagbox@pict/before:1",
       "file": "relatex-graphics.sty",
-      "line": 61,
+      "line": 65,
       "kind": "cmd_hook",
       "hook": "cmd/diagbox@pict/before",
       "target": "diagbox@pict",
@@ -6026,7 +6039,7 @@
     {
       "id": "relatex-graphics.sty:package_hook:package/svg/after:1",
       "file": "relatex-graphics.sty",
-      "line": 62,
+      "line": 66,
       "kind": "package_hook",
       "hook": "package/svg/after",
       "target": "svg",
@@ -6044,7 +6057,7 @@
     {
       "id": "relatex-graphics.sty:env_hook:env/tcb@drawing/before:1",
       "file": "relatex-graphics.sty",
-      "line": 66,
+      "line": 70,
       "kind": "env_hook",
       "hook": "env/tcb@drawing/before",
       "target": "tcb@drawing",
@@ -6062,7 +6075,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook_args:cmd/Ginclude@#1/before:1",
       "file": "relatex-graphics.sty",
-      "line": 68,
+      "line": 72,
       "kind": "cmd_hook_args",
       "hook": "cmd/Ginclude@#1/before",
       "target": "Ginclude@#1",
@@ -6080,7 +6093,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/Ginclude@#1/after:1",
       "file": "relatex-graphics.sty",
-      "line": 74,
+      "line": 78,
       "kind": "cmd_hook",
       "hook": "cmd/Ginclude@#1/after",
       "target": "Ginclude@#1",
@@ -6097,7 +6110,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/Gin@setfile/before:1",
       "file": "relatex-graphics.sty",
-      "line": 76,
+      "line": 80,
       "kind": "cmd_hook",
       "hook": "cmd/Gin@setfile/before",
       "target": "Gin@setfile",
@@ -6114,7 +6127,7 @@
     {
       "id": "relatex-graphics.sty:generic_hook:begindocument/before:1",
       "file": "relatex-graphics.sty",
-      "line": 82,
+      "line": 86,
       "kind": "generic_hook",
       "hook": "begindocument/before",
       "target": "begindocument",
@@ -6131,7 +6144,7 @@
     {
       "id": "relatex-graphics.sty:wrap:Gread@pdftex:1",
       "file": "relatex-graphics.sty",
-      "line": 85,
+      "line": 89,
       "kind": "wrap",
       "hook": null,
       "target": "Gread@pdftex",
@@ -6148,7 +6161,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/GPT@DoClipEnd/before:1",
       "file": "relatex-graphics.sty",
-      "line": 92,
+      "line": 96,
       "kind": "cmd_hook",
       "hook": "cmd/GPT@DoClipEnd/before",
       "target": "GPT@DoClipEnd",
@@ -6165,7 +6178,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/GPT@DoClipEnd/after:1",
       "file": "relatex-graphics.sty",
-      "line": 94,
+      "line": 98,
       "kind": "cmd_hook",
       "hook": "cmd/GPT@DoClipEnd/after",
       "target": "GPT@DoClipEnd",
@@ -6182,7 +6195,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/Grot@start/before:1",
       "file": "relatex-graphics.sty",
-      "line": 96,
+      "line": 100,
       "kind": "cmd_hook",
       "hook": "cmd/Grot@start/before",
       "target": "Grot@start",
@@ -6199,7 +6212,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/Gscale@start/before:1",
       "file": "relatex-graphics.sty",
-      "line": 100,
+      "line": 104,
       "kind": "cmd_hook",
       "hook": "cmd/Gscale@start/before",
       "target": "Gscale@start",
@@ -6216,7 +6229,7 @@
     {
       "id": "relatex-graphics.sty:package_hook:package/graphics/after:1",
       "file": "relatex-graphics.sty",
-      "line": 102,
+      "line": 106,
       "kind": "package_hook",
       "hook": "package/graphics/after",
       "target": "graphics",
@@ -6233,7 +6246,7 @@
     {
       "id": "relatex-graphics.sty:wrap:KV@Gin@alt:1",
       "file": "relatex-graphics.sty",
-      "line": 119,
+      "line": 123,
       "kind": "wrap",
       "hook": null,
       "target": "KV@Gin@alt",
@@ -6250,7 +6263,7 @@
     {
       "id": "relatex-graphics.sty:wrap:KV@Gin@actualtext:1",
       "file": "relatex-graphics.sty",
-      "line": 123,
+      "line": 127,
       "kind": "wrap",
       "hook": null,
       "target": "KV@Gin@actualtext",
@@ -6267,7 +6280,7 @@
     {
       "id": "relatex-graphics.sty:wrap:KV@Gin@artifact:1",
       "file": "relatex-graphics.sty",
-      "line": 127,
+      "line": 131,
       "kind": "wrap",
       "hook": null,
       "target": "KV@Gin@artifact",
@@ -6284,7 +6297,7 @@
     {
       "id": "relatex-graphics.sty:env_hook:env/figure/begin:1",
       "file": "relatex-graphics.sty",
-      "line": 138,
+      "line": 142,
       "kind": "env_hook",
       "hook": "env/figure/begin",
       "target": "figure",
@@ -6301,7 +6314,7 @@
     {
       "id": "relatex-graphics.sty:env_hook:env/figure*/begin:1",
       "file": "relatex-graphics.sty",
-      "line": 139,
+      "line": 143,
       "kind": "env_hook",
       "hook": "env/figure*/begin",
       "target": "figure*",
@@ -6318,7 +6331,7 @@
     {
       "id": "relatex-graphics.sty:env_hook:env/wrapfigure/begin:1",
       "file": "relatex-graphics.sty",
-      "line": 140,
+      "line": 144,
       "kind": "env_hook",
       "hook": "env/wrapfigure/begin",
       "target": "wrapfigure",
@@ -6335,7 +6348,7 @@
     {
       "id": "relatex-graphics.sty:env_hook:env/marginfigure/begin:1",
       "file": "relatex-graphics.sty",
-      "line": 141,
+      "line": 145,
       "kind": "env_hook",
       "hook": "env/marginfigure/begin",
       "target": "marginfigure",
@@ -6352,7 +6365,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/@teaser/before:1",
       "file": "relatex-graphics.sty",
-      "line": 153,
+      "line": 157,
       "kind": "cmd_hook",
       "hook": "cmd/@teaser/before",
       "target": "@teaser",
@@ -6369,7 +6382,7 @@
     {
       "id": "relatex-graphics.sty:cmd_hook:cmd/@teaser/after:1",
       "file": "relatex-graphics.sty",
-      "line": 154,
+      "line": 158,
       "kind": "cmd_hook",
       "hook": "cmd/@teaser/after",
       "target": "@teaser",
@@ -6386,7 +6399,7 @@
     {
       "id": "relatex-graphics.sty:generic_hook:begindocument/end:1",
       "file": "relatex-graphics.sty",
-      "line": 206,
+      "line": 210,
       "kind": "generic_hook",
       "hook": "begindocument/end",
       "target": "begindocument",
@@ -9146,9 +9159,27 @@
       ]
     },
     {
+      "id": "relatex-rich-tables.sty:generic_hook:tbl/row/init:1",
+      "file": "relatex-rich-tables.sty",
+      "line": 17,
+      "kind": "generic_hook",
+      "hook": "tbl/row/init",
+      "target": "tbl",
+      "risky": false,
+      "guarded": false,
+      "scope": "top",
+      "conditions": [
+
+      ],
+      "emits": [
+        "rich_table:caption",
+        "rich_table:section"
+      ]
+    },
+    {
       "id": "relatex-rich-tables.sty:cmd_hook:cmd/LT@get@widths/before:1",
       "file": "relatex-rich-tables.sty",
-      "line": 18,
+      "line": 19,
       "kind": "cmd_hook",
       "hook": "cmd/LT@get@widths/before",
       "target": "LT@get@widths",
@@ -9166,7 +9197,7 @@
     {
       "id": "relatex-rich-tables.sty:cmd_hook:cmd/LT@makecaption/after:1",
       "file": "relatex-rich-tables.sty",
-      "line": 21,
+      "line": 22,
       "kind": "cmd_hook",
       "hook": "cmd/LT@makecaption/after",
       "target": "LT@makecaption",
@@ -9183,7 +9214,7 @@
     {
       "id": "relatex-rich-tables.sty:cmd_hook_args:cmd/@xmultirow/before:1",
       "file": "relatex-rich-tables.sty",
-      "line": 23,
+      "line": 24,
       "kind": "cmd_hook_args",
       "hook": "cmd/@xmultirow/before",
       "target": "@xmultirow",
@@ -9200,7 +9231,7 @@
     {
       "id": "relatex-rich-tables.sty:package_hook:package/multirow/after:1",
       "file": "relatex-rich-tables.sty",
-      "line": 25,
+      "line": 26,
       "kind": "package_hook",
       "hook": "package/multirow/after",
       "target": "multirow",
@@ -9217,7 +9248,7 @@
     {
       "id": "relatex-rich-tables.sty:cmd_hook_args:cmd/@xmultirow/before:2",
       "file": "relatex-rich-tables.sty",
-      "line": 26,
+      "line": 27,
       "kind": "cmd_hook_args",
       "hook": "cmd/@xmultirow/before",
       "target": "@xmultirow",
@@ -9234,7 +9265,7 @@
     {
       "id": "relatex-rich-tables.sty:generic_hook:begindocument/end:1",
       "file": "relatex-rich-tables.sty",
-      "line": 36,
+      "line": 37,
       "kind": "generic_hook",
       "hook": "begindocument/end",
       "target": "begindocument",
@@ -9251,7 +9282,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:insert@column:1",
       "file": "relatex-rich-tables.sty",
-      "line": 42,
+      "line": 43,
       "kind": "wrap",
       "hook": null,
       "target": "insert@column",
@@ -9268,7 +9299,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:@mkpream:1",
       "file": "relatex-rich-tables.sty",
-      "line": 45,
+      "line": 46,
       "kind": "wrap",
       "hook": null,
       "target": "@mkpream",
@@ -9285,7 +9316,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:@xarraycr:1",
       "file": "relatex-rich-tables.sty",
-      "line": 47,
+      "line": 48,
       "kind": "wrap",
       "hook": null,
       "target": "@xarraycr",
@@ -9302,7 +9333,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:@multispan:1",
       "file": "relatex-rich-tables.sty",
-      "line": 49,
+      "line": 50,
       "kind": "wrap",
       "hook": null,
       "target": "@multispan",
@@ -9319,7 +9350,7 @@
     {
       "id": "relatex-rich-tables.sty:generic_hook:begindocument/end:2",
       "file": "relatex-rich-tables.sty",
-      "line": 57,
+      "line": 58,
       "kind": "generic_hook",
       "hook": "begindocument/end",
       "target": "begindocument",
@@ -9336,7 +9367,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:zztablehead:1",
       "file": "relatex-rich-tables.sty",
-      "line": 60,
+      "line": 61,
       "kind": "wrap",
       "hook": null,
       "target": "zztablehead",
@@ -9353,7 +9384,7 @@
     {
       "id": "relatex-rich-tables.sty:generic_hook:begindocument/end:3",
       "file": "relatex-rich-tables.sty",
-      "line": 70,
+      "line": 71,
       "kind": "generic_hook",
       "hook": "begindocument/end",
       "target": "begindocument",
@@ -9370,7 +9401,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:tablehead:1",
       "file": "relatex-rich-tables.sty",
-      "line": 74,
+      "line": 75,
       "kind": "wrap",
       "hook": null,
       "target": "tablehead",
@@ -9387,7 +9418,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:xxtablehead:1",
       "file": "relatex-rich-tables.sty",
-      "line": 77,
+      "line": 78,
       "kind": "wrap",
       "hook": null,
       "target": "xxtablehead",
@@ -9404,7 +9435,7 @@
     {
       "id": "relatex-rich-tables.sty:env_hook:env/array/begin:1",
       "file": "relatex-rich-tables.sty",
-      "line": 79,
+      "line": 80,
       "kind": "env_hook",
       "hook": "env/array/begin",
       "target": "array",
@@ -9421,7 +9452,7 @@
     {
       "id": "relatex-rich-tables.sty:env_hook:env/array/end:1",
       "file": "relatex-rich-tables.sty",
-      "line": 80,
+      "line": 81,
       "kind": "env_hook",
       "hook": "env/array/end",
       "target": "array",
@@ -9438,7 +9469,7 @@
     {
       "id": "relatex-rich-tables.sty:generic_hook:begindocument/end:4",
       "file": "relatex-rich-tables.sty",
-      "line": 85,
+      "line": 86,
       "kind": "generic_hook",
       "hook": "begindocument/end",
       "target": "begindocument",
@@ -9455,7 +9486,7 @@
     {
       "id": "relatex-rich-tables.sty:redefine:CT@cell@color:1",
       "file": "relatex-rich-tables.sty",
-      "line": 142,
+      "line": 143,
       "kind": "redefine",
       "hook": null,
       "target": "CT@cell@color",
@@ -9472,7 +9503,7 @@
     {
       "id": "relatex-rich-tables.sty:generic_hook:begindocument/end:5",
       "file": "relatex-rich-tables.sty",
-      "line": 147,
+      "line": 148,
       "kind": "generic_hook",
       "hook": "begindocument/end",
       "target": "begindocument",
@@ -9489,7 +9520,7 @@
     {
       "id": "relatex-rich-tables.sty:generic_hook:begindocument/end:6",
       "file": "relatex-rich-tables.sty",
-      "line": 158,
+      "line": 159,
       "kind": "generic_hook",
       "hook": "begindocument/end",
       "target": "begindocument",
@@ -9506,7 +9537,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:tab@commit:1",
       "file": "relatex-rich-tables.sty",
-      "line": 177,
+      "line": 178,
       "kind": "wrap",
       "hook": null,
       "target": "tab@commit",
@@ -9523,7 +9554,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:tab@midtext:1",
       "file": "relatex-rich-tables.sty",
-      "line": 180,
+      "line": 181,
       "kind": "wrap",
       "hook": null,
       "target": "tab@midtext",
@@ -9540,7 +9571,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:tab@midtext:2",
       "file": "relatex-rich-tables.sty",
-      "line": 184,
+      "line": 185,
       "kind": "wrap",
       "hook": null,
       "target": "tab@midtext",
@@ -9557,7 +9588,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:tab@readpreamble:1",
       "file": "relatex-rich-tables.sty",
-      "line": 187,
+      "line": 188,
       "kind": "wrap",
       "hook": null,
       "target": "tab@readpreamble",
@@ -9574,7 +9605,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:@array:1",
       "file": "relatex-rich-tables.sty",
-      "line": 191,
+      "line": 192,
       "kind": "wrap",
       "hook": null,
       "target": "@array",
@@ -9591,7 +9622,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:@mkpream:2",
       "file": "relatex-rich-tables.sty",
-      "line": 194,
+      "line": 195,
       "kind": "wrap",
       "hook": null,
       "target": "@mkpream",
@@ -9608,7 +9639,7 @@
     {
       "id": "relatex-rich-tables.sty:cmd_hook_args:cmd/@multispan/after:1",
       "file": "relatex-rich-tables.sty",
-      "line": 196,
+      "line": 197,
       "kind": "cmd_hook_args",
       "hook": "cmd/@multispan/after",
       "target": "@multispan",
@@ -9625,7 +9656,7 @@
     {
       "id": "relatex-rich-tables.sty:generic_hook:begindocument/end:7",
       "file": "relatex-rich-tables.sty",
-      "line": 205,
+      "line": 206,
       "kind": "generic_hook",
       "hook": "begindocument/end",
       "target": "begindocument",
@@ -9642,7 +9673,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:__tblr_build_whole::1",
       "file": "relatex-rich-tables.sty",
-      "line": 228,
+      "line": 229,
       "kind": "wrap",
       "hook": null,
       "target": "__tblr_build_whole:",
@@ -9659,7 +9690,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:__tblr_build_cell_background:NN:1",
       "file": "relatex-rich-tables.sty",
-      "line": 247,
+      "line": 248,
       "kind": "wrap",
       "hook": null,
       "target": "__tblr_build_cell_background:NN",
@@ -9676,7 +9707,7 @@
     {
       "id": "relatex-rich-tables.sty:wrap:__tblr_build_cell_content:NN:1",
       "file": "relatex-rich-tables.sty",
-      "line": 258,
+      "line": 259,
       "kind": "wrap",
       "hook": null,
       "target": "__tblr_build_cell_content:NN",
@@ -9691,9 +9722,128 @@
       ]
     },
     {
+      "id": "relatex-role-paircmd.lua:env_hook:env/%s/begin:1",
+      "file": "relatex-role-paircmd.lua",
+      "line": 116,
+      "kind": "env_hook",
+      "hook": "env/%s/begin",
+      "target": "%s",
+      "risky": false,
+      "guarded": false,
+      "scope": "lua-printed",
+      "conditions": [
+
+      ],
+      "emits": [
+
+      ]
+    },
+    {
+      "id": "relatex-role-paircmd.lua:env_hook:env/%s/after:1",
+      "file": "relatex-role-paircmd.lua",
+      "line": 116,
+      "kind": "env_hook",
+      "hook": "env/%s/after",
+      "target": "%s",
+      "risky": false,
+      "guarded": false,
+      "scope": "lua-printed",
+      "conditions": [
+
+      ],
+      "emits": [
+
+      ]
+    },
+    {
+      "id": "relatex-role-paircmd.lua:cmd_hook:cmd/%s/before:1",
+      "file": "relatex-role-paircmd.lua",
+      "line": 137,
+      "kind": "cmd_hook",
+      "hook": "cmd/%s/before",
+      "target": "%s",
+      "risky": true,
+      "guarded": false,
+      "scope": "lua-printed",
+      "conditions": [
+
+      ],
+      "emits": [
+
+      ]
+    },
+    {
+      "id": "relatex-role-paircmd.lua:cmd_hook:cmd/end%s/after:1",
+      "file": "relatex-role-paircmd.lua",
+      "line": 137,
+      "kind": "cmd_hook",
+      "hook": "cmd/end%s/after",
+      "target": "end%s",
+      "risky": true,
+      "guarded": false,
+      "scope": "lua-printed",
+      "conditions": [
+
+      ],
+      "emits": [
+
+      ]
+    },
+    {
+      "id": "relatex-role-paircmd.lua:cmd_hook:cmd/%s/after:1",
+      "file": "relatex-role-paircmd.lua",
+      "line": 139,
+      "kind": "cmd_hook",
+      "hook": "cmd/%s/after",
+      "target": "%s",
+      "risky": true,
+      "guarded": false,
+      "scope": "lua-printed",
+      "conditions": [
+
+      ],
+      "emits": [
+
+      ]
+    },
+    {
+      "id": "relatex-role-paircmd.sty:generic_hook:enddocument:1",
+      "file": "relatex-role-paircmd.sty",
+      "line": 45,
+      "kind": "generic_hook",
+      "hook": "enddocument",
+      "target": "enddocument",
+      "risky": false,
+      "guarded": false,
+      "scope": "top",
+      "conditions": [
+
+      ],
+      "emits": [
+
+      ]
+    },
+    {
+      "id": "relatex-role-paircmd.sty:generic_hook:begindocument/end:1",
+      "file": "relatex-role-paircmd.sty",
+      "line": 76,
+      "kind": "generic_hook",
+      "hook": "begindocument/end",
+      "target": "begindocument",
+      "risky": false,
+      "guarded": false,
+      "scope": "top",
+      "conditions": [
+
+      ],
+      "emits": [
+
+      ]
+    },
+    {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/before:1",
       "file": "relatex-roles.lua",
-      "line": 190,
+      "line": 199,
       "kind": "cmd_hook",
       "hook": "cmd/%s/before",
       "target": "%s",
@@ -9710,7 +9860,7 @@
     {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/after:1",
       "file": "relatex-roles.lua",
-      "line": 190,
+      "line": 199,
       "kind": "cmd_hook",
       "hook": "cmd/%s/after",
       "target": "%s",
@@ -9727,7 +9877,7 @@
     {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/before:2",
       "file": "relatex-roles.lua",
-      "line": 193,
+      "line": 202,
       "kind": "cmd_hook",
       "hook": "cmd/%s/before",
       "target": "%s",
@@ -9744,7 +9894,7 @@
     {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/after:2",
       "file": "relatex-roles.lua",
-      "line": 193,
+      "line": 202,
       "kind": "cmd_hook",
       "hook": "cmd/%s/after",
       "target": "%s",
@@ -9761,7 +9911,7 @@
     {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/before:3",
       "file": "relatex-roles.lua",
-      "line": 196,
+      "line": 205,
       "kind": "cmd_hook",
       "hook": "cmd/%s/before",
       "target": "%s",
@@ -9776,43 +9926,9 @@
       ]
     },
     {
-      "id": "relatex-roles.lua:env_hook:env/%s/begin:1",
-      "file": "relatex-roles.lua",
-      "line": 208,
-      "kind": "env_hook",
-      "hook": "env/%s/begin",
-      "target": "%s",
-      "risky": false,
-      "guarded": false,
-      "scope": "lua-printed",
-      "conditions": [
-
-      ],
-      "emits": [
-
-      ]
-    },
-    {
-      "id": "relatex-roles.lua:env_hook:env/%s/after:1",
-      "file": "relatex-roles.lua",
-      "line": 208,
-      "kind": "env_hook",
-      "hook": "env/%s/after",
-      "target": "%s",
-      "risky": false,
-      "guarded": false,
-      "scope": "lua-printed",
-      "conditions": [
-
-      ],
-      "emits": [
-
-      ]
-    },
-    {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/before:4",
       "file": "relatex-roles.lua",
-      "line": 221,
+      "line": 227,
       "kind": "cmd_hook",
       "hook": "cmd/%s/before",
       "target": "%s",
@@ -9829,7 +9945,7 @@
     {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/after:3",
       "file": "relatex-roles.lua",
-      "line": 221,
+      "line": 227,
       "kind": "cmd_hook",
       "hook": "cmd/%s/after",
       "target": "%s",
@@ -9846,7 +9962,7 @@
     {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/after:4",
       "file": "relatex-roles.lua",
-      "line": 237,
+      "line": 243,
       "kind": "cmd_hook",
       "hook": "cmd/%s/after",
       "target": "%s",
@@ -9863,7 +9979,7 @@
     {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/before:5",
       "file": "relatex-roles.lua",
-      "line": 237,
+      "line": 243,
       "kind": "cmd_hook",
       "hook": "cmd/%s/before",
       "target": "%s",
@@ -9880,7 +9996,7 @@
     {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/before:6",
       "file": "relatex-roles.lua",
-      "line": 256,
+      "line": 262,
       "kind": "cmd_hook",
       "hook": "cmd/%s/before",
       "target": "%s",
@@ -9897,7 +10013,7 @@
     {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/%s:1",
       "file": "relatex-roles.lua",
-      "line": 266,
+      "line": 272,
       "kind": "cmd_hook",
       "hook": "cmd/%s/%s",
       "target": "%s",
@@ -9914,7 +10030,7 @@
     {
       "id": "relatex-roles.lua:cmd_hook:cmd/%s/before:7",
       "file": "relatex-roles.lua",
-      "line": 324,
+      "line": 330,
       "kind": "cmd_hook",
       "hook": "cmd/%s/before",
       "target": "%s",
@@ -10186,7 +10302,7 @@
     {
       "id": "relatex-tree.lua:callback:pre_linebreak_filter:1",
       "file": "relatex-tree.lua",
-      "line": 568,
+      "line": 578,
       "kind": "callback",
       "hook": "pre_linebreak_filter",
       "target": "pre_linebreak_filter",
@@ -10203,7 +10319,7 @@
     {
       "id": "relatex-tree.lua:callback:hpack_filter:1",
       "file": "relatex-tree.lua",
-      "line": 569,
+      "line": 579,
       "kind": "callback",
       "hook": "hpack_filter",
       "target": "hpack_filter",
@@ -10220,7 +10336,7 @@
     {
       "id": "relatex-tree.lua:callback:post_mlist_to_hlist_filter:1",
       "file": "relatex-tree.lua",
-      "line": 570,
+      "line": 580,
       "kind": "callback",
       "hook": "post_mlist_to_hlist_filter",
       "target": "post_mlist_to_hlist_filter",
@@ -10254,7 +10370,7 @@
     {
       "id": "relatex.lua:callback:pre_linebreak_filter:1",
       "file": "relatex.lua",
-      "line": 1088,
+      "line": 1091,
       "kind": "callback",
       "hook": "pre_linebreak_filter",
       "target": "pre_linebreak_filter",
@@ -10271,7 +10387,7 @@
     {
       "id": "relatex.lua:callback:hpack_filter:1",
       "file": "relatex.lua",
-      "line": 1089,
+      "line": 1092,
       "kind": "callback",
       "hook": "hpack_filter",
       "target": "hpack_filter",

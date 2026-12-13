@@ -18,9 +18,28 @@ func (e *exporter) paragraph(node *paperdoc.Node) string {
 	if len(e.bibliography[node.ID]) > 0 {
 		return e.bibliographyItem(node)
 	}
-	text := e.abstractText(node, protectStart(trimTrailingBreak(strip(e.inline(node.Content, node.ID, e.headSkips[node.ID])))))
-	if text == "" {
+	if e.emailLines[node.ID] {
 		return ""
+	}
+	content := node.Content
+	if slices.Contains(e.frontBlocks, node.ID) {
+		content = e.stackedEmailSpans(node, spacedFrontSpans(content))
+	}
+	// An algorithm body set as running text (defect 6) is rebuilt as its lines.
+	var text string
+	if e.algorithmParagraph(node) {
+		text = e.algorithmText(node)
+	} else {
+		text = e.frameAroundText(content, e.abstractText(node, protectStart(trimTrailingBreak(strip(e.inline(content, node.ID, e.headSkips[node.ID]))))))
+	}
+	if text == "" {
+		// A paragraph holding only a frame rule (a ruled [H] algorithm's top rule):
+		// the rule stands as its own line, as recorded.
+		if rules := e.soleFrameRules(node); rules != "" {
+			text = rules
+		} else {
+			return ""
+		}
 	}
 	if anchors := e.anchors(node); anchors != "" {
 		text = anchors + " " + text
@@ -48,7 +67,7 @@ func (e *exporter) abstractText(node *paperdoc.Node, text string) string {
 	if !slices.Contains(e.abstractBlocks, node.ID) {
 		return text
 	}
-	if !e.abstractOpen {
+	if !e.abstractOpen && !e.abstractRunIn {
 		text = dropAbstractWord(text)
 	}
 	return text
@@ -106,7 +125,7 @@ func (e *exporter) bibliographyItem(node *paperdoc.Node) string {
 	if numbered {
 		skip = runeOffset(text, location[1])
 	}
-	body := strip(e.inline(node.Content, node.ID, skip))
+	body := protectStart(strip(e.inline(node.Content, node.ID, skip)))
 	var anchors strings.Builder
 	for _, other := range merged {
 		if !e.cited(other) {

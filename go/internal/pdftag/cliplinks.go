@@ -23,8 +23,9 @@ type clipPlan struct {
 }
 
 // planClip cuts the clip text object beginning at index by leaf, when it can be: every show has
-// one leaf, the next leaf's lines begin at a Tm (a text object restarts its matrix), and only state
-// operators lie between the q and the BT and only paints, layers and state between ET and the Q.
+// one leaf, the next leaf's lines begin at a text-positioning operator (Tm, or Td/TD/T* when no
+// earlier show used ' or "), and only state operators lie between the q and the BT and only paints,
+// layers and state between ET and the Q.
 func (e *emitter) planClip(index int) (clipPlan, bool) {
 	plan := clipPlan{text: index, opening: e.openingQ(index)}
 	if plan.opening < 0 {
@@ -87,7 +88,8 @@ func (e *emitter) closingQ(ending int) int {
 func (e *emitter) cutByLeaf(index int) ([]clipGroup, int, bool) {
 	var groups []clipGroup
 	clip := false
-	last := index // the item after which the next group may begin
+	movedByShow := false // a prior ' or " shifted Tlm in a show op restoreState does not replay
+	last := index        // the item after which the next group may begin
 	for at := index + 1; at < len(e.items); at++ {
 		entry := e.items[at]
 		switch entry.kind {
@@ -99,13 +101,19 @@ func (e *emitter) cutByLeaf(index int) ([]clipGroup, int, bool) {
 			return groups, at, true
 		case kindShow:
 			clip = clip || entry.clip
-			next, ok := e.nextGroup(groups, at, last)
+			next, ok := e.nextGroup(groups, at, last, movedByShow)
 			if !ok {
 				return nil, 0, false
 			}
 			groups = next
 			last = at
+			if entry.op.operator == "'" || entry.op.operator == "\"" {
+				movedByShow = true
+			}
 		case kindState:
+			if entry.op.operator == "Tm" {
+				movedByShow = false
+			}
 		default:
 			return nil, 0, false
 		}
@@ -114,8 +122,8 @@ func (e *emitter) cutByLeaf(index int) ([]clipGroup, int, bool) {
 }
 
 // nextGroup adds the show at index to the groups: to the last one, or as the first of a new one when
-// its leaf differs. A new group begins at the Tm that follows the previous show at after.
-func (e *emitter) nextGroup(groups []clipGroup, index, after int) ([]clipGroup, bool) {
+// its leaf differs. A new group begins at a text-positioning operator following the previous show at after.
+func (e *emitter) nextGroup(groups []clipGroup, index, after int, movedByShow bool) ([]clipGroup, bool) {
 	entry := e.items[index]
 	key := e.tags.keyOf(entry.font, entry.first)
 	for ordinal := entry.first + 1; ordinal < entry.first+entry.count; ordinal++ {
@@ -139,13 +147,27 @@ func (e *emitter) nextGroup(groups []clipGroup, index, after int) ([]clipGroup, 
 	if groups[len(groups)-1].key == key {
 		return groups, true
 	}
-	for at := index - 1; at > after; at-- {
-		if e.items[at].op.operator == "Tm" {
-			groups[len(groups)-1].upto = at
-			return append(groups, clipGroup{key: key, first: entry.first, from: at}), true
-		}
+	if at := e.clipCutPoint(index, after, movedByShow); at > 0 {
+		groups[len(groups)-1].upto = at
+		return append(groups, clipGroup{key: key, first: entry.first, from: at}), true
 	}
 	return nil, false
+}
+
+// clipCutPoint finds a text-positioning operator between after and index where a new leaf group can
+// start; relative line moves (Td, TD, T*) are only safe when no prior un-reset ' or " shifted Tlm.
+func (e *emitter) clipCutPoint(index, after int, movedByShow bool) int {
+	for at := index - 1; at > after; at-- {
+		switch e.items[at].op.operator {
+		case "Tm":
+			return at
+		case "Td", "TD", "T*":
+			if !movedByShow {
+				return at
+			}
+		}
+	}
+	return 0
 }
 
 // firstAfterBT is the index just after the BT before the item at index.

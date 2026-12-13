@@ -388,19 +388,88 @@ end
 function M.raster(n)
   return n.id == node.id('rule') and n.subtype == subtypes.image and rasters[n.index] == true
 end
--- PGF saved an image from filename (\pgfsys@defineimage); box `box` holds a rule placing it, set only
--- to be read and discarded. When the file is a PNG or JPEG, the image index the rule carries is a raster.
-function M.pgf_image(filename, box)
+-- PGF saved an image from filename (\pgfsys@defineimage, the PGF graphics driver call); box `box`
+-- holds a rule placing it, set only to be read and discarded. The file is recorded as a graphic
+-- source (like a graphicx read in after_read) and \pgf@image is wrapped, so every placement of it
+-- -- \pgfimage, \pgfdeclareimage+\pgfuseimage, and the tikz external library's
+-- \pgfincludeexternalgraphics of an externalised picture -- binds a graphic use: an image rule no
+-- driver hook claimed was dropped (papers3/0751 Figs. 6, 8 and 11). When the file is a PNG or
+-- JPEG, the image index the rule carries is also a raster (decision 162).
+function M.pgf_image(filename, box, page)
   local path = type(filename) == 'string' and filename ~= '' and filename or nil
   local file = path and (io.open(path, 'rb') or (kpse and kpse.find_file and io.open(kpse.find_file(path, 'graphic/figure') or '', 'rb')))
-  if not file then return end
-  local head = file:read(8) or ''
-  file:close()
-  if head ~= '\137PNG\13\10\26\10' and head:sub(1, 2) ~= '\255\216' then return end
-  local holder = tex.box[box]
-  local found = holder and holder.head
-  while found and not (found.id == node.id('rule') and found.subtype == subtypes.image) do found = found.next end
-  if found then rasters[found.index] = true end
+  if file then
+    local head = file:read(8) or ''
+    file:close()
+    if head == '\137PNG\13\10\26\10' or head:sub(1, 2) == '\255\216' then
+      local holder = tex.box[box]
+      local found = holder and holder.head
+      while found and not (found.id == node.id('rule') and found.subtype == subtypes.image) do found = found.next end
+      if found then rasters[found.index] = true end
+    end
+  end
+  local body = token.get_macro('pgf@image') or ''
+  local id = tonumber(body:match('^\\useimageresource%s+(%d+)%s*$') or body:match('^\\pdfrefximage%s+(%d+)%s*$'))
+  if not id or not path then return end
+  local name = source_name((path:gsub('^%./', '')))
+  local image, read = fingerprint(path)
+  if not image then
+    local reason = outside_source(path) and 'image found outside the source, through the TeX search path'
+      or 'unbound or unsupported image resource'
+    unsupported(reason, name)
+    return
+  end
+  local prior = sources[id]
+  if prior then
+    if prior.sha256 ~= image.sha256 or prior.filename ~= image.filename then unsupported('cached source changed', name); return end
+  else
+    local natural = image_in(tex.box[box])
+    if not natural then unsupported('ambiguous native image resource', name); return end
+    image.resource, image.index = id, natural.index
+    image.natural_width, image.natural_height, image.natural_depth = natural.natural_width, natural.natural_height, natural.natural_depth
+    image.page, image.pagebox = tonumber((page or ''):match('%d+')) or 1, 'cropbox'
+    sources[id] = image
+    if image.mime_type ~= 'application/pdf' then rasters[natural.index] = true end
+    requested[id] = name
+    read_paths[id] = read
+    emit('graphic_source', image)
+  end
+  -- No spaces around the driver's primitive: they would typeset as glue in the placement's box
+  -- and move it (the marks change nothing). The number \relax terminates is \useimageresource's
+  -- own scan: a following \directlua would be expanded by that scan and end the use before the
+  -- rule is placed, leaving it unbound.
+  token.set_macro('pgf@image', '\\directlua{ltd.graphics.pgf_begin_use(' .. id .. ')}' .. body:gsub('%s+$', '') .. '\\relax\\directlua{ltd.graphics.pgf_end_use()}')
+end
+-- A placement of a PGF-saved image: the wrapped \pgf@image calls this before the driver's
+-- \useimageresource and pgf_end_use after it, so the rule it places carries this use's attribute,
+-- whatever macro placed it. The requested size is the resource's own (PGF saved it at the size
+-- \pgfdeclareimage asked for) and the viewport is the whole page box, sp converted to bp as the
+-- product converts it, like \includegraphics without viewport/trim.
+function M.pgf_begin_use(id)
+  uses = uses + 1
+  use_stack[#use_stack + 1] = tex.getattribute(attribute) or -2147483647
+  tex.setattribute(attribute, uses)
+  local source = sources[id]
+  if not source or source.natural_width <= 0 or source.natural_height <= 0 then
+    unsupported('unbound image placement', source and source.filename or nil); return
+  end
+  local viewport = {0, 0, source.natural_width / 65536 * 72 / 72.27, source.natural_height / 65536 * 72 / 72.27}
+  local use = {use = uses, resource = id, index = source.index, width = source.natural_width, height = source.natural_height,
+    clip = false, viewport = viewport, transforms = {}}
+  bindings[uses] = use
+  emit('graphic_use', {use = uses, resource = id, width = source.natural_width, height = source.natural_height,
+    clip = false, viewport = viewport})
+  -- Where the source includes it (decision 115), as in begin_use.
+  local file = source_name(((status.filename or ''):gsub('^%./', '')))
+  if type(file) == 'string' and file ~= '' and not paths.is_absolute(file) and not file:find('%.%./') and tex.inputlineno > 0 then
+    emit('graphic_origin', {use = uses, file = file, line = tex.inputlineno})
+  end
+  -- The figure environment that holds it, for its \relatexalt/\Description (decision 096).
+  local figure = tonumber(token.get_macro('ltd@graphics@figure') or '') or 0
+  if figure > 0 then emit('graphic_alternative', {use = uses, figure = figure}) end
+end
+function M.pgf_end_use()
+  M.end_use()
 end
 function M.is_image(n)
   return bound(n) ~= nil

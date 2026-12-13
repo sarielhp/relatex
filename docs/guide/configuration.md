@@ -28,13 +28,14 @@ of the paper, so changing it counts as a change to the source.
 relatex config                 # the settings a conversion here would use, and the files read
 relatex config ~/papers/sums   # the same for another directory
 relatex config --init          # write the commented global template
-relatex config . --init-project  # write ./relatex/config.jsonc with every setting commented out
+relatex config . --init-project  # write ./relatex/config.jsonc with project-settable settings commented out
 ```
 
 Neither `--init` form overwrites an existing file.
 
 `--init` writes the complete template, with every setting at its default. `--init-project` writes
-the same settings with every one commented out, so the new file changes nothing: the paper's file
+the project-settable settings commented out (omitting the global-only `alt_text`, `tools`, `cache`,
+and `texlive` keys), so the new file changes nothing: the paper's file
 overrides the global one key by key, so uncomment only the settings you mean to set for this
 paper.
 
@@ -46,7 +47,7 @@ paper.
 | `formats` | `["markdown", "html"]` | formats written by default: any of `markdown`, `html`, `typst-source`, `typst`, `json`, `json.gz`, `pdf`, `epub`, `pdf-ua`. Explicit format switches such as `--epub` or `--format` replace the configured list |
 | `author_math` | `null` | your own TeX in Markdown formulas and the meaning your macros give HTML and EPUB formulas (`\norm`, `^\top`): `true`, `false`, or `null` for "whenever Markdown, HTML or EPUB is written" (`--[no-]author-math`) |
 | `output` | `"."` | where results go, relative to the directory reLaTeX runs in (`--output`): by default that directory itself, each format in an entry of its own (`html/`, `markdown/`, `NAME.epub`), and nothing else |
-| `work` | `"cache"` | where attempts and the stage cache go: `"cache"` keeps them in `~/.cache/relatex/projects/`, so the output holds only results; `"output"` keeps them in `_product/` of an output directory given with `-o` (never in the paper's own directory, which keeps using the cache) |
+| `work` | `"cache"` | where attempts and the stage cache go: `"cache"` keeps them under `~/.cache/relatex/p/<8-hex>/` (`w/` for attempts, `c/` for the stage cache), so the output holds only results; `"output"` keeps attempts in `_work/`, the stage cache in `_cache/stages/`, and the full product in `_product/` of an output directory given with `-o` (never in the paper's own directory, which keeps using the cache) |
 | `jobs` | `2` | parallel LaTeX builds, 1 to 8 (`--jobs`) |
 | `source_fonts` | `true` | link the paper's own fonts in HTML and Markdown (`--[no-]source-fonts`) |
 | `browser` | see below | the browser for `--verify-browser` |
@@ -59,9 +60,10 @@ paper.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `browser.endpoint` | `null` | a remote Chrome's DevTools address, `http://` with host and port, such as `"http://192.0.2.10:9223"`. `null` starts a local Chromium, Chrome or Edge. `RELATEX_BROWSER_ENDPOINT` overrides it |
+| `browser.endpoint` | `null` | a remote Chrome's DevTools `http://` address (typically host and port, such as `"http://192.0.2.10:9223"`). `null` starts a local Chromium, Chrome or Edge. `RELATEX_BROWSER_ENDPOINT` overrides it |
 | `browser.sessions` | `null` | the most pages checked at once, 1 to 64; `null` means 6 on a remote endpoint and half the processors (at least 2) locally |
-| `browser.token_file` | `null` | a file holding a bearer token, for an endpoint that requires one |
+| `browser.token_file` | `null` | a file holding a bearer token, for an endpoint that requires one (sent to `ace_endpoint` too) |
+| `browser.ace_endpoint` | `null` | a remote DAISY Ace HTTP service (`http://` address, such as `"http://192.0.2.10:9223/ace"`) for development EPUB checks; `RELATEX_ACE_ENDPOINT` overrides it |
 
 The page is handed to the browser by reLaTeX itself, so a remote browser needs no access to your
 files or to the internet.
@@ -92,7 +94,7 @@ them ignored.
 
 The command that drafts figure descriptions (`relatex alt draft`). Read from the global file
 only: a paper's `relatex/config.jsonc` that sets it is refused, so a paper from someone else can never
-choose a program to run. See [Figure descriptions](figure-descriptions.md).
+choose a program to run. See [Drafting figure descriptions](alt-drafting.md).
 
 | Setting | Default | Meaning |
 |---|---|---|

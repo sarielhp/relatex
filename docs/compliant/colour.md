@@ -1,4 +1,4 @@
-[Walkthrough](walkthrough.md) · [Author Tasks](author-tasks.md) · [1. Language](language.md) · [2. Alt Text](alt-text.md) · [3. Tables](tables.md) · **4. Colour**
+[Walkthrough](walkthrough.md) · [1. Language](language.md) · [2. Alt Text](alt-text.md) · [3. Tables](tables.md) · **4. Colour**
 
 # 4. Handle Colour-Only Captions
 

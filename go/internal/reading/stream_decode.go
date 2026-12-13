@@ -165,7 +165,7 @@ func decodeStreamKind(kind string, row map[string]any, in *StreamInput) error {
 		}
 	case "heading":
 		if row["type"] == "context" {
-			in.HeadingContexts = append(in.HeadingContexts, HeadingContextRecord{Entity: row["entity"], Counter: toS(row["counter"]), RunIn: truthy(row["runin"])})
+			in.HeadingContexts = append(in.HeadingContexts, HeadingContextRecord{Seq: row["seq"], Entity: row["entity"], Counter: toS(row["counter"]), RunIn: truthy(row["runin"])})
 		}
 	case "theorem":
 		if row["type"] == "context" {

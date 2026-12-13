@@ -15,6 +15,7 @@ var All = []Role{
 	{Name: "note", Context: false, ReadingBlock: false, StructureNode: false, Document: "container", BlockAs: "", HTML: "special", Markdown: "special", Typst: "block", TypstSource: "omit"},
 	{Name: "unordered_list", Context: true, ReadingBlock: false, StructureNode: true, Document: "container", BlockAs: "", HTML: "special", Markdown: "ul", Typst: "special", TypstSource: "special"},
 	{Name: "ordered_list", Context: true, ReadingBlock: false, StructureNode: true, Document: "container", BlockAs: "", HTML: "special", Markdown: "ol", Typst: "special", TypstSource: "special"},
+	{Name: "description_list", Context: true, ReadingBlock: false, StructureNode: true, Document: "container", BlockAs: "", HTML: "special", Markdown: "dl", Typst: "special", TypstSource: "special"},
 	{Name: "list_item", Context: true, ReadingBlock: false, StructureNode: true, Document: "container", BlockAs: "", HTML: "special", Markdown: "li", Typst: "block", TypstSource: "children"},
 	{Name: "code", Context: true, ReadingBlock: false, StructureNode: true, Document: "container", BlockAs: "", HTML: "special", Markdown: "div", Typst: "block", TypstSource: "special"},
 	{Name: "framed", Context: true, ReadingBlock: true, StructureNode: true, Document: "container", BlockAs: "paragraph", HTML: "div", Markdown: "div", Typst: "block", TypstSource: "children"},

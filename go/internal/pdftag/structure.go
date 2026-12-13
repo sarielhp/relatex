@@ -41,7 +41,7 @@ type mcr struct {
 
 // containerRoles maps container node types to structure roles.
 var containerRoles = map[string]string{
-	"document": "Document", "section": "Sect", "unordered_list": "L", "ordered_list": "L",
+	"document": "Document", "section": "Sect", "unordered_list": "L", "ordered_list": "L", "description_list": "L",
 	"list_item": "LI", "note": "FENote", "footnote": "FENote", "quote": "BlockQuote",
 	"figure_float": "Aside", "table_float": "Aside", "float": "Aside",
 }
@@ -73,7 +73,7 @@ type builder struct {
 	textLabels map[string]itemLabel // the paragraphs that begin with their list item's label
 	hosts      map[string]string    // each inline figure's host leaf
 	noteMarks  map[string]string    // each note mark's math node: the block it opens (labels.go)
-	textRuns   map[string][]string  // the text runs of a block cut at its tables, in order (no run-in title)
+	textRuns   map[string][]string  // the text runs of a block cut at its tables, in order (a bare run-in title first, when it has one)
 	heading    int                  // the level of the last heading built, for a run-in title's (runin.go)
 	// splitBlocks are the blocks splitRuns has split, once each: a cut block shares its content items
 	// with every run, so splitting a huge one again for each of its leaves took gigabytes (papers4 0950).
@@ -231,13 +231,16 @@ func (b *builder) runs(n node) []*selem {
 	var elements []*selem
 	var texts []string
 	runs := b.split(n)
+	// Only a bare run-in block's title joins its text runs: its glyphs reach shareRuns with the
+	// bare owner. Every other cut block's text runs are exactly its table-cut text runs.
+	bare := b.bareTitleBlock(n.ID) != ""
 	for index, run := range runs {
 		if run.grid != nil {
 			elements = append(elements, b.table(run.grid))
 			continue
 		}
 		elements = append(elements, b.inline(b.leaf(b.runRole(role, run), runID(n, len(runs), index)), run.items))
-		if !run.title {
+		if !run.title || bare {
 			texts = append(texts, runID(n, len(runs), index))
 		}
 	}

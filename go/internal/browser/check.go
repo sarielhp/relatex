@@ -122,7 +122,7 @@ const (
              caption:e.getAttribute('aria-labelledby'), role:e.getAttribute('role'),
              float_parent:e.dataset.structure === 'float_caption' ? e.parentElement.id : null}))`
 	listsScript = `[...document.querySelectorAll('main [data-structure]')]
-  .filter(e => ['ordered_list','unordered_list','list_item'].includes(e.dataset.structure))
+  .filter(e => ['ordered_list','unordered_list','description_list','list_item'].includes(e.dataset.structure))
   .map(e => ({id:e.id,type:e.dataset.structure,tag:e.localName,list_style:getComputedStyle(e).listStyleType}))`
 	pageTotalsScript = `[...document.querySelectorAll('main [data-document-page-total]')].map(e => ({
   id: e.id, count: Number(e.dataset.documentPageTotal), source_label: e.dataset.sourceLabel,

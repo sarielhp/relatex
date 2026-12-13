@@ -26,6 +26,7 @@ const (
 type textStyle struct {
 	bold, italic, mono, caps, underline, strike, super bool
 	lang                                               string // a BCP 47 tag other than the document's (decision 080)
+	color                                              string // recorded ink, where the writer keeps it (algorithm bodies)
 }
 
 // run is one inline run: text with its style and link, or raw markup.
@@ -68,7 +69,11 @@ func (e *exporter) inline(spans []*paperdoc.Span, ownerID string, skip int) stri
 		runs = append(runs, e.inlineRun(span, ownerID))
 		index++
 	}
-	return dropTrailingBreaks(terminateReferences(e.joinRuns(runs)))
+	// A text run that lands at a line start -- the start of the block this inline markup
+	// fills (a table cell, a list item, a caption, a content block), or just after a hard
+	// break -- must not open a heading, list, enum or term there (slides/0018). escape()
+	// already covers the other markup characters everywhere.
+	return protectMarkup(dropTrailingBreaks(terminateReferences(e.joinRuns(runs))))
 }
 
 // dropTrailingBreaks: a line break ending inline text says nothing (the text ends there) and, before the
@@ -163,9 +168,15 @@ func (e *exporter) inlineRun(span *paperdoc.Span, ownerID string) run {
 			// A heading set in several lines (decision 126): its space, then a visible break.
 			return run{raw: true, text: ` \ `}
 		}
-		return run{text: spokenText(span), style: styleOf(span, e.upright), link: ptrText(span.ExternalLink)}
+		return run{text: spokenText(span), style: e.styleOfSpan(span), link: ptrText(span.ExternalLink)}
 	case "math":
-		return run{raw: true, text: e.linkedFormula(span, e.mathRun(span))}
+		text := e.linkedFormula(span, e.mathRun(span))
+		if e.colorText {
+			if ink := spanInk(ptrText(span.Color)); ink != "" {
+				text = "#text(fill: rgb(" + typstString(ink) + "))[" + text + "]"
+			}
+		}
+		return run{raw: true, text: text}
 	case "reference":
 		return run{raw: true, text: e.reference(span)}
 	case "note_reference":
@@ -179,7 +190,13 @@ func (e *exporter) inlineRun(span *paperdoc.Span, ownerID string) run {
 		if span.Image != nil {
 			return run{raw: true, text: e.image(span.Image)}
 		}
-		return run{raw: true, text: escape(ptrText(span.Text))}
+		text := escape(ptrText(span.Text))
+		if e.colorText {
+			if ink := spanInk(ptrText(span.Color)); ink != "" {
+				text = "#text(fill: rgb(" + typstString(ink) + "))[" + text + "]"
+			}
+		}
+		return run{raw: true, text: text}
 	case "rule":
 		return run{raw: true}
 	}
@@ -194,6 +211,17 @@ func spokenText(span *paperdoc.Span) string {
 		return "[" + inline.GlyphLabel(*span.GlyphName) + "]"
 	}
 	return reqStr(span.Text, "text")
+}
+
+// spanInk: a recorded ink worth printing, "" for none or the default black. Only a hex
+// ink is taken: anything else would not compile as an rgb() the reader can trust.
+var inkPattern = regexp.MustCompile(`\A#[0-9a-fA-F]{3,8}\z`)
+
+func spanInk(value string) string {
+	if !inkPattern.MatchString(value) || strings.EqualFold(value, "#000000") {
+		return ""
+	}
+	return value
 }
 
 func styleOf(span *paperdoc.Span, upright bool) textStyle {
@@ -213,6 +241,16 @@ func styleOf(span *paperdoc.Span, upright bool) textStyle {
 		strike:    ptrText(span.Decoration) == "strike",
 		super:     ptrText(span.Script) == "super",
 	}
+}
+
+// styleOfSpan is styleOf with the span's recorded colour where this writer keeps it
+// (algorithm bodies: a comment marker's following text keeps its ink and weight).
+func (e *exporter) styleOfSpan(span *paperdoc.Span) textStyle {
+	style := styleOf(span, e.upright)
+	if e.colorText {
+		style.color = spanInk(ptrText(span.Color))
+	}
+	return style
 }
 
 // joinRuns: adjacent text runs of one style become one styled run; whitespace is collapsed. A run
@@ -302,6 +340,9 @@ func (e *exporter) styled(text string, style textStyle, link string) string {
 	if style.lang != "" {
 		body = "#text(" + typstLanguage(style.lang) + ")[" + body + "]"
 	}
+	if style.color != "" {
+		body = "#text(fill: rgb(" + typstString(style.color) + "))[" + body + "]"
+	}
 	if link != "" {
 		if href := e.externalHref(link); href != "" {
 			body = "#link(" + typstString(href) + ")[" + body + "]"
@@ -312,7 +353,7 @@ func (e *exporter) styled(text string, style textStyle, link string) string {
 
 // wrapped: styled puts the text in a content block of its own.
 func wrapped(style textStyle, link string) bool {
-	return style.caps || style.italic || style.bold || style.underline || style.strike || style.super || style.lang != "" || link != ""
+	return style.caps || style.italic || style.bold || style.underline || style.strike || style.super || style.lang != "" || style.color != "" || link != ""
 }
 
 // escapeNBSP: a no-break space is Typst's ~; everything else is escaped text.
@@ -426,7 +467,7 @@ func (e *exporter) reference(span *paperdoc.Span) string {
 		return leading + "#link(<" + label + ">)[" + escape(printed) + "]"
 	}
 	shown, known := e.labelNumbers[name]
-	return leading + e.numberedReference(label, printed, shown, known)
+	return leading + e.numberedReference(name, label, printed, shown, known)
 }
 
 // linkedFormula: a formula set wholly inside a \hyperref text is part of that link, where the
@@ -443,7 +484,10 @@ func (e *exporter) linkedFormula(span *paperdoc.Span, formula string) string {
 	return "#link(<" + label + ">)[" + formula + "]"
 }
 
-func (e *exporter) numberedReference(label, printed, shown string, known bool) string {
+func (e *exporter) numberedReference(name, label, printed, shown string, known bool) string {
+	if known && e.equationLabels[name] {
+		return equationReference(label, printed, shown)
+	}
 	// A thin space in the number (REVTeX's III\,B) may be lost from the reading.
 	if known && strings.ReplaceAll(printed, " ", "") == strings.ReplaceAll(shown, " ", "") {
 		return refMark(label)
@@ -487,9 +531,9 @@ func (e *exporter) citation(group []*paperdoc.Span, callID string) string {
 	var markup strings.Builder
 	for _, span := range group {
 		if span.Type == "math" {
-			// #emph[...];, not _..._: an underscore glued to a word (K_α_, papers6/1460) opens no emphasis;
-			// the semicolon ends the call before a following parenthesis.
-			markup.WriteString("#emph[" + escape(e.mathText(span)) + "];")
+			// A formula in the label (ABC$^+$24a) prints as math: as emphasized text it is
+			// no equation, and the model formula then pairs with nothing.
+			markup.WriteString("$" + e.mathBody(e.node(reqStr(span.Node, "node"))) + "$")
 		} else if span.Text != nil {
 			markup.WriteString(escape(*span.Text))
 		}
@@ -645,11 +689,8 @@ func (e *exporter) footnote(note *paperdoc.Node) string {
 	if directive.update != nil {
 		update = "#counter(footnote).update(" + directive.update.String() + ")"
 	}
-	head := "#footnote"
-	if directive.override != nil {
-		head = "#footnote(numbering: _ => " + typstString(*directive.override) + ")"
-	}
 	label := e.footnoteLabel(note)
+	call, head, entry := e.footnoteHead(note, directive, label != "")
 	e.noteDepth++
 	defer func() { e.noteDepth-- }()
 	body := e.nested(func() string {
@@ -661,7 +702,7 @@ func (e *exporter) footnote(note *paperdoc.Node) string {
 		}
 		return strings.Join(parts, " #parbreak() ")
 	})
-	return update + head + "[" + strip(body) + "]" + label
+	return update + call + head + "[" + entry + strip(body) + "]" + label
 }
 
 // footnoteLabel: a \label in a footnote names the footnote (\ref prints its number): it
@@ -689,17 +730,35 @@ func (e *exporter) footnoteLabel(note *paperdoc.Node) string {
 	return " <" + label + ">"
 }
 
+// textWidthPt is the default A4 page's text width (595.276pt with 2.5cm margins), used
+// for a document with no derived page setup (pagesetup.go). An image LaTeX set wider
+// than the containing width (width=\textwidth of a wider class, a wide float) would run
+// into the Typst margin; it is set to the containing block's width instead, as LaTeX set
+// it to \linewidth.
+const textWidthPt = 453.54
+
+// imageWidthPt is an image's recorded width in points, the width image() sets it at
+// fitted to the text width.
+func (e *exporter) imageWidthPt(span *paperdoc.Span) float64 {
+	width := rubyRound(geometry.SPToBP(float64(reqInt(span.WidthSP, "width_sp"))))
+	return min(width, e.textWidthPtValue())
+}
+
 func (e *exporter) image(span *paperdoc.Span) string {
-	width := rubyRound(geometry.SPToBP(float64(reqInt(span.WidthSP, "width_sp"))), 2)
+	width := rubyRound(geometry.SPToBP(float64(reqInt(span.WidthSP, "width_sp"))))
 	formatted, err := canonjson.Marshal(width)
 	if err != nil {
 		fail("%v", err)
+	}
+	widthArg := string(formatted) + "pt"
+	if width > e.textWidthPtValue() {
+		widthArg = "100%"
 	}
 	alt := ""
 	if span.Alt != nil && strings.TrimSpace(*span.Alt) != "" {
 		alt = ", alt: " + typstString(*span.Alt)
 	}
-	image := "#image(" + typstString(e.imagePrefix+e.materializeImageFile(span)) + ", width: " + string(formatted) + "pt" + alt + ")"
+	image := "#image(" + typstString(e.imagePrefix+e.materializeImageFile(span)) + ", width: " + widthArg + alt + ")"
 	// A long description (decision 110) follows the figure's block as text of its own.
 	if span.LongDescription != nil && strings.TrimSpace(*span.LongDescription) != "" && alt != "" {
 		if text := "#block[#emph[Description of the figure:] #text(" + typstString(*span.LongDescription) + ")]"; !slices.Contains(e.longDescriptions, text) {
@@ -715,16 +774,13 @@ func (e *exporter) image(span *paperdoc.Span) string {
 
 var hundred = 100.0
 
-// rubyRound is Float#round(ndigits) for small ndigits (round half up, as Ruby's
-// round_half_up corrects the scaled value).
-func rubyRound(number float64, digits int) float64 {
+// rubyRound is Float#round(2) (round half up, as Ruby's round_half_up corrects the
+// scaled value): every caller rounds to two digits.
+func rubyRound(number float64) float64 {
 	if number == 0 {
 		return number
 	}
-	scale := math.Pow(10, float64(digits))
-	if digits == 2 {
-		scale = hundred
-	}
+	scale := hundred
 	scaled := number * scale
 	rounded := math.Round(scaled)
 	if number > 0 {
@@ -748,4 +804,19 @@ func typstLanguage(tag string) string {
 		}
 	}
 	return arguments
+}
+
+// equationReference: a reference to a numbered display. The numbering's own parentheses are left off the
+// printed reference (relatex-setup), so \ref's "1.3" is the reference alone and \eqref's "(1.3)" sets the
+// parentheses around it: the printed text is LaTeX's, never "((1.3))". A tag that is the whole printed
+// number ("(15a)") is read without its parentheses the same way.
+func equationReference(label, printed, shown string) string {
+	bare := strings.TrimSuffix(strings.TrimPrefix(shown, "("), ")")
+	if strings.ReplaceAll(printed, " ", "") == strings.ReplaceAll(bare, " ", "") {
+		return refMark(label)
+	}
+	if printed == "("+bare+")" {
+		return "(" + refMark(label) + ")"
+	}
+	return "#link(<" + label + ">)[" + escape(printed) + "]"
 }

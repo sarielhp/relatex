@@ -58,7 +58,7 @@ func TestOwnerIndexBindsFormulasAndSlots(t *testing.T) {
 		want                 string
 	}{{7, 3, 1, "n-math"}, {0, 3, 1, "n-par"}, {0, 4, 2, "n-head"}, {0, 0, 0, ""}, {0, 3, 9, ""}, {8, 4, 2, "n-head"}}
 	for _, c := range cases {
-		if got := index.owner(2, c.formula, c.owner, c.slot); got != c.want {
+		if got := index.owner(2, c.formula, c.owner, c.slot, ""); got != c.want {
 			t.Errorf("formula %d owner %d slot %d: %q, want %q", c.formula, c.owner, c.slot, got, c.want)
 		}
 	}
@@ -140,7 +140,7 @@ func TestContinuedFormulaGlyphsOwnedByTheDisplay(t *testing.T) {
 	retention := []MathOccurrence{{ID: "m1", Formula: 7, Pages: []int64{2}}, {ID: "m2", Formula: 8, Pages: []int64{2}}}
 	leads := continuationLeads(ReadingView{MathContinuations: []MathContinuationView{{Occurrence: "m1", Rows: []string{"m2"}}}})
 	index := newOwnerIndex(document, retention, map[reading.SlotKey]string{}, leads)
-	if got := index.owner(2, 8, 0, 0); got != "n-math" {
+	if got := index.owner(2, 8, 0, 0, ""); got != "n-math" {
 		t.Fatalf("continued formula's glyph owned by %q", got)
 	}
 }
@@ -170,14 +170,45 @@ func TestQEDMathSymbolOwnedByProofBlock(t *testing.T) {
 	slots := map[reading.SlotKey]string{{Owner: 12, Slot: 2, Page: 3}: "b1"}
 	index := newOwnerIndex(document, nil, slots, nil)
 	index.qedAliases = hints.qedAliases
-	if got := index.owner(3, 0, 10, 1); got != "n-proof" {
+	if got := index.owner(3, 0, 10, 1, ""); got != "n-proof" {
 		t.Fatalf("qed symbol glyph owned by %q, want n-proof", got)
 	}
-	if got := index.owner(3, 0, 20, 1); got != "" {
+	if got := index.owner(3, 0, 20, 1, ""); got != "" {
 		t.Fatalf("mismatched qed text owned by %q, want empty", got)
 	}
-	if got := index.owner(4, 0, 10, 1); got != "" {
+	if got := index.owner(4, 0, 10, 1, ""); got != "" {
 		t.Fatalf("qed symbol on unshipped page owned by %q, want empty", got)
+	}
+}
+
+// A \footnote call TeX set inside a display formula (papers6/1440): the mark glyph carries the
+// formula's id and the display flow's last math item (note_mark), but the MathML drops the mark
+// and the host display_math block prints it as a note_reference (decision 105: a formula glyph
+// belongs to its math node, a note call inside one belongs to its flow item's block). Ordinary
+// formula items of the same flow keep the math node.
+func TestNoteCallInFormulaOwnedByHostBlock(t *testing.T) {
+	items := make([]OwnerFlowItem, 59)
+	for at := range items[:58] {
+		items[at] = OwnerFlowItem{Type: "math"}
+	}
+	items[58] = OwnerFlowItem{Type: "math", NoteMark: 3, HasNoteMark: true}
+	hints := readOwnerHints([]OwnerStreamRecord{{Kind: "flow_candidate", Owner: 211, Group: "math", Items: items}})
+	document := &paperdoc.Document{Nodes: map[string]*paperdoc.Node{
+		"n-disp": {Type: "display_math", Provenance: paperdoc.Provenance{InspectionKey: "b20"}},
+		"n-math": {Type: "math", Provenance: paperdoc.Provenance{InspectionKey: "m57"}},
+	}}
+	retention := []MathOccurrence{{ID: "m57", Formula: 69, Pages: []int64{3}}}
+	slots := map[reading.SlotKey]string{{Owner: 211, Slot: 58, Page: 3}: "b20", {Owner: 211, Slot: 59, Page: 3}: "b20"}
+	index := newOwnerIndex(document, retention, slots, nil)
+	index.noteCalls = hints.noteCalls
+	if got := index.owner(3, 69, 211, 58, ""); got != "n-math" {
+		t.Fatalf("formula glyph owned by %q, want n-math", got)
+	}
+	if got := index.owner(3, 69, 211, 59, ""); got != "n-disp" {
+		t.Fatalf("note call glyph owned by %q, want n-disp", got)
+	}
+	if got := index.owner(4, 69, 211, 59, ""); got != "" {
+		t.Fatalf("note call on an unshipped page owned by %q, want empty", got)
 	}
 }
 

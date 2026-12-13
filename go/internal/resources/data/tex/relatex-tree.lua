@@ -177,7 +177,17 @@ function M.open_box(kind, info, parent, placed)
     info = info or {}
     info.late = true
   end
-  local id = new_id(kind, parent or current(box_attr))
+  local chosen = parent or current(box_attr)
+  -- A note body TeX typesets for a call inside a formula (\footnote in a display) is an insert
+  -- shipped at the page foot, not formula content (decision 200: membership is the nearest note
+  -- container): an inline formula in the body is no part of the call's formula, so the note's
+  -- parent is the nearest box in force that is no formula or math list (in a display, the display box).
+  if kind == 'note' and not parent then
+    while chosen and chosen > 0 and (kind_of[chosen] == 'formula' or kind_of[chosen] == 'math') do
+      chosen = parent_of[chosen] or 0
+    end
+  end
+  local id = new_id(kind, chosen)
   if kind == 'formula' and not placed then late[id] = true end
   box_frames[#box_frames + 1] = {id = id, kind = kind, prior = tex.getattribute(box_attr) or UNSET,
     level = tex.currentgrouplevel}

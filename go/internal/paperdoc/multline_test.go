@@ -62,6 +62,32 @@ func TestMultlineIsOneMathNode(t *testing.T) {
 	}
 }
 
+// An IEEEeqnarray row (papers6/0519) is one display node whose MathML is one eqnarray row of
+// its cells, cell formulas recorded apart.
+func TestEqnarrayCellsAreOneMathNode(t *testing.T) {
+	reading := map[string]any{"math_rows": []any{},
+		"math_continuations": []any{map[string]any{"occurrence": "m1", "rows": []any{"m2", "m3"}}}}
+	b := &builder{nodes: map[string]*Node{}, identity: Identity{InputSHA256: "test"}, displayed: map[string]bool{}, reading: readingOf(reading)}
+	b.readContinuations()
+	block := map[string]any{"id": "b1", "type": "display_math", "content": []any{mathSpan("m1", 1), mathSpan("m2", 2), mathSpan("m3", 3)}}
+	b.buildBlock(blockOf(block))
+	cell := func(text string) string {
+		return `<math xmlns="http://www.w3.org/1998/Math/MathML"><mstyle displaystyle="true"><mi>` + text + `</mi></mstyle></math>`
+	}
+	definitions := map[int64][]string{1: {cell("a")}, 2: {cell("=")}, 3: {cell("b")}}
+	occurrences := []MathOccurrenceIn{{ID: "m1", Formula: 1}, {ID: "m2", Formula: 2}, {ID: "m3", Formula: 3}}
+	b.buildMathTyped(definitions, occurrences)
+	nodes := mathNodes(b)
+	if len(nodes) != 1 {
+		t.Fatalf("cell row holds %d math nodes, want its one joined row", len(nodes))
+	}
+	mathml := nodes[0]["mathml"].(string)
+	if strings.Count(mathml, "<mtr>") != 1 || strings.Count(mathml, "<mtd>") != 3 ||
+		!strings.Contains(mathml, `<mtable class="eqnarray">`) || !strings.Contains(mathml, `display="block"`) {
+		t.Fatalf("joined cell row MathML %s", mathml)
+	}
+}
+
 // An align keeps one display node per row.
 func TestAlignRowsStayApart(t *testing.T) {
 	blocks := []map[string]any{{"id": "b1", "type": "display_math", "content": []any{mathSpan("m1", 1)}},

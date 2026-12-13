@@ -31,7 +31,7 @@ func (e *Evidence) observeTitled(item *FlowItem, owner *FlowCandidate, page any)
 	count := len(block.Content)
 	block.TitleSpans, block.HasTitleSpans = int64(count), true
 	if !block.HasTitleEntity {
-		if heading, ok := e.titleHeadingForSpan(item, block.Content[:count]); ok {
+		if heading, ok := e.titleHeadingForSpan(item, block.Content[:count]); ok && !e.runInHeading(block.Entity) {
 			block.TitleEntity, block.HasTitleEntity = heading, true
 		}
 	}
@@ -69,22 +69,46 @@ func (e *Evidence) titleHeadingFormula(formula any) (any, bool) {
 	if formula == nil || e.input == nil {
 		return nil, false
 	}
-	if e.headingMath == nil {
-		e.headingMath = map[any]any{}
-		runIn := map[any]bool{}
-		for _, heading := range e.input.HeadingContexts {
-			if heading.RunIn && heading.Entity != nil {
-				runIn[heading.Entity] = true
-			}
-		}
-		for _, record := range e.input.Maths {
-			if record.Entity != nil && record.Formula != nil && runIn[record.Entity] {
-				e.headingMath[record.Formula] = record.Entity
-			}
-		}
-	}
+	e.headingMathIndex()
 	entity, ok := e.headingMath[formula]
 	return entity, ok
+}
+
+// headingMathIndex builds, once, the title formulas of each run-in heading.
+func (e *Evidence) headingMathIndex() {
+	if e.headingMath != nil {
+		return
+	}
+	e.headingMath = map[any]any{}
+	runIn := map[any]bool{}
+	for _, heading := range e.input.HeadingContexts {
+		if heading.RunIn && heading.Entity != nil {
+			runIn[heading.Entity] = true
+		}
+	}
+	for _, record := range e.input.Maths {
+		if record.Entity != nil && record.Formula != nil && runIn[record.Entity] {
+			e.headingMath[record.Formula] = record.Entity
+		}
+	}
+}
+
+// runInHeading: the entity is a run-in heading context, so a block of that entity already
+// names its heading. A following run-in heading with no body between them (papers3/0853's
+// \subsection{The crystal $\mathcal B_X$} then \subsubsection{Definition of crystal}) ships
+// the first title's math under the second heading's context: the formula's stamp renames the
+// first heading to the second, so it never stamps the block. Asked only once a title formula
+// named a heading, the scan of the heading contexts is short.
+func (e *Evidence) runInHeading(entity any) bool {
+	if entity == nil || e.input == nil {
+		return false
+	}
+	for _, heading := range e.input.HeadingContexts {
+		if heading.RunIn && equalValues(heading.Entity, entity) {
+			return true
+		}
+	}
+	return false
 }
 
 // titleSlot remembers that the active flow item is its block's run-in title, so its glyphs belong

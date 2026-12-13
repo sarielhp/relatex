@@ -76,3 +76,113 @@ func TestShareRunsInTeXOrder(t *testing.T) {
 		t.Fatal("a glyph that continues no run was decided")
 	}
 }
+
+// runinTagger is a tagger whose builder knows p as a bare run-in paragraph (title span, then
+// body), with the given model texts for its title and body runs: shareRuns then arms the
+// title-to-body hand-on for p, and for no other block.
+func runinTagger(title, body string) *tagger {
+	paragraph := node{ID: "p", Type: "paragraph", Content: []contentItem{{Type: "text"}, {Type: "text"}}}
+	paragraph.Semantics.Runin, paragraph.Semantics.TitleSpans = true, 1
+	b := newBuilder(&document{Root: "p", Nodes: map[string]node{"p": paragraph}})
+	b.textRuns["p"] = []string{"p#r0", "p#r1"}
+	return &tagger{builder: b, leafText: map[string]expectedText{"p#r0": {text: title}, "p#r1": {text: body}}}
+}
+
+// shareGlyphs shares texts, painted in the given order, among block's runs and returns the leaves.
+func shareGlyphs(t *testing.T, tagger *tagger, block string, texts []string) ([]string, []bool) {
+	t.Helper()
+	painted := make([]paintedGlyph, len(texts))
+	blocks := make([]string, len(texts))
+	pairs := map[int]int{}
+	for index, text := range texts {
+		painted[index] = paintedGlyph{text: text}
+		blocks[index] = block
+		pairs[index] = index
+	}
+	leaves, decided := make([]string, len(texts)), make([]bool, len(texts))
+	tagger.shareRuns(map[string]*runCursor{}, painted, pairs, blocks, leaves, decided)
+	return leaves, decided
+}
+
+// A run-in paragraph's bare-owner glyphs (papers6 0485, 0584) are shared between its title run
+// and its body run in TeX's order: the title read whole hands on to the body's first glyph, a
+// hyphen at the end of the title continues the title, and a glyph that continues neither run is
+// refused (left open), never given to a run it does not spell.
+func TestShareRunsRuninTitleThenBody(t *testing.T) {
+	tagger := runinTagger("Title:", "Bodytext")
+	texts := []string{"T", "i", "t", "l", "e", ":", "-", "B", "o", "d", "y", "Z"}
+	painted := make([]paintedGlyph, len(texts))
+	blocks := make([]string, len(texts))
+	pairs := map[int]int{}
+	for index, text := range texts {
+		painted[index] = paintedGlyph{text: text}
+		blocks[index] = "p"
+		pairs[index] = index
+	}
+	leaves, decided := make([]string, len(texts)), make([]bool, len(texts))
+	tagger.shareRuns(map[string]*runCursor{}, painted, pairs, blocks, leaves, decided)
+	want := []string{"p#r0", "p#r0", "p#r0", "p#r0", "p#r0", "p#r0", "p#r0", "p#r1", "p#r1", "p#r1", "p#r1", ""}
+	if !slices.Equal(leaves, want) {
+		t.Fatalf("leaves %v, want %v", leaves, want)
+	}
+	if decided[len(texts)-1] {
+		t.Fatal("a glyph that continues no run was decided")
+	}
+}
+
+// The hand-on is offset 0 only, even for a bare run-in block: a stray "b" after the title reads
+// whole does not skip the body's "(" to bind into "(b)Body"; it stays open, and the "(" that
+// follows takes the body at offset 0.
+func TestShareRunsRuninHandOnOnlyAtOffsetZero(t *testing.T) {
+	leaves, decided := shareGlyphs(t, runinTagger("Title:", "(b)Body"), "p",
+		[]string{"T", "i", "t", "l", "e", ":", "b", "(", "b", ")", "B", "o", "d", "y"})
+	want := []string{"p#r0", "p#r0", "p#r0", "p#r0", "p#r0", "p#r0", "", "p#r1", "p#r1", "p#r1", "p#r1", "p#r1", "p#r1", "p#r1"}
+	if !slices.Equal(leaves, want) {
+		t.Fatalf("leaves %v, want %v", leaves, want)
+	}
+	if decided[6] {
+		t.Fatal("the stray glyph after the title was bound into the body past its first character")
+	}
+}
+
+// An ordinary block cut at its tables (no run-in title) binds exactly as before: a stray "b"
+// after the first run reads whole stays open instead of skipping "(" into the next run
+// "(b)Pa", and the label that follows binds to that run from its first character.
+func TestShareRunsTableCutStrayGlyphStaysOpen(t *testing.T) {
+	tagger := &tagger{builder: &builder{textRuns: map[string][]string{"b": {"b#r0", "b#r2"}}},
+		leafText: map[string]expectedText{"b#r0": {text: "(a)Ov"}, "b#r2": {text: "(b)Pa"}}}
+	leaves, decided := shareGlyphs(t, tagger, "b",
+		[]string{"(", "a", ")", "O", "v", "b", "(", "b", ")", "P", "a"})
+	want := []string{"b#r0", "b#r0", "b#r0", "b#r0", "b#r0", "", "b#r2", "b#r2", "b#r2", "b#r2", "b#r2"}
+	if !slices.Equal(leaves, want) {
+		t.Fatalf("leaves %v, want %v", leaves, want)
+	}
+	if decided[5] {
+		t.Fatal("the stray glyph after the first run was bound into the next run past its first character")
+	}
+}
+
+// A glyph that mismatches the model mid-title (model "Title:", printed "Titel:") is not read
+// back as the title: the misplaced "l" continues no run and stays open, so the title's read-back
+// text differs from the model and the order check reports it (pdfua.unfaithful) instead of
+// passing on a title taken from the body or completed by skipping into the next run.
+func TestShareRunsRuninMismatchedTitleGlyph(t *testing.T) {
+	texts := []string{"T", "i", "t", "e", "l", ":", "B", "o", "d", "y"}
+	leaves, decided := shareGlyphs(t, runinTagger("Title:", "Body"), "p", texts)
+	want := []string{"p#r0", "p#r0", "p#r0", "p#r0", "", "p#r0", "p#r1", "p#r1", "p#r1", "p#r1"}
+	if !slices.Equal(leaves, want) {
+		t.Fatalf("leaves %v, want %v", leaves, want)
+	}
+	readBack := ""
+	for index, leaf := range leaves {
+		if leaf == "p#r0" {
+			readBack += texts[index]
+		}
+	}
+	if readBack == "Title:" {
+		t.Fatalf("the mismatched title read back equal to the model (%q)", readBack)
+	}
+	if decided[4] {
+		t.Fatal("the mismatching glyph was decided to a run")
+	}
+}

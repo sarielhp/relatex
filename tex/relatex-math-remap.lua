@@ -391,9 +391,17 @@ local function mathabx_aliases(lines)
   return others
 end
 
+-- The hook pieces of \hookrightarrow and \hookleftarrow (mathb "E2, "E3): unicode-math names the joined
+-- arrows, not the pieces, so they read U+FFFD. A piece reads as Computer Modern's hook slot does, by its
+-- glyph name (arrowhookleft U+21AA, arrowhookright U+21A9 in tex/relatex-glyph-names.tsv). The mapsto bar
+-- (\mapstochar, matha "DE) likewise: unicode-math does not name it, and it reads as cmsy's mapstochar slot
+-- does, by its glyph name "mapsto" (U+21A6 in tex/relatex-glyph-names.tsv).
+local MATHABX_PIECES = {lhook = 0x21AA, rhook = 0x21A9, mapstochar = 0x21A6}
+
 -- A declared name's character: its own, else the one character its package aliases agree on (\notequiv has no
 -- unicode-math name, its alias \nequiv is U+2262; \doublecap's \Cap is U+22D2), else none.
 local function mathabx_code(name, codes, others, table_codes)
+  if MATHABX_PIECES[name] then return MATHABX_PIECES[name] end
   if codes[name] then return codes[name] end
   local found
   for _, other in ipairs(others[name] or {}) do
@@ -755,8 +763,8 @@ function M.install()
   -- \mapstochar is the symbols font's mapsto bar (slot "37), which unicode-math does not name: in a foreign symbols
   -- font (fourier's FMS futsy) the raw slot read as the digit 7 in every \mapsto, "7→" (papers5/1370). A bar whose
   -- glyph is named "mapstochar" (txfonts' txsys: "uni21A6.endl", the left end of its arrow, papers/0097) is ↦, as OMS reads it, which composes with its arrow into one ↦ (relatex-math-arrows)
-  -- as the native reading composes the two glyphs (NativeArrows). Another font's bar (mathabx's "Thorn") stays a piece
-  -- without a character (decision 105).
+  -- as the native reading composes the two glyphs (NativeArrows). Another font's bar stays a piece
+  -- without a character here (decision 105); mathabx's bar is named by its layout (MATHABX_PIECES above).
   for _, slot in ipairs(slots('mapstochar')) do
     local name = glyph_name(slot[1], slot[2])
     if name == 'mapstochar' or name == 'uni21A6.endl' then add(slot[1], slot[2], 0x21A6) end

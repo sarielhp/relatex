@@ -72,6 +72,9 @@ func (m *markdown) renderGroup(node *paperdoc.Node, children []string) string {
 	if node.Type == "note" {
 		return "<aside id=\"" + id + "\">\n\n" + body + "\n\n</aside>"
 	}
+	if node.Type == "list_item" && m.inDescriptionList(id) {
+		return "<div id=\"" + id + "\">\n\n<dt></dt>\n\n<dd>\n\n" + body + "\n\n</dd>\n\n</div>"
+	}
 	role, _ := roles.Lookup(node.Type)
 	tag := role.Markdown
 	if tag == "" || tag == roles.Special {
@@ -86,6 +89,15 @@ func (m *markdown) renderGroup(node *paperdoc.Node, children []string) string {
 		style = ` style="list-style-type:` + node.Marker.Shape + `"`
 	}
 	return "<" + tag + " id=\"" + id + "\"" + style + ">\n\n" + body + "\n\n</" + tag + ">"
+}
+
+func (m *markdown) inDescriptionList(id string) bool {
+	for _, candidate := range m.doc.Nodes {
+		if candidate != nil && candidate.Type == "description_list" && slices.Contains(candidate.Children, id) {
+			return true
+		}
+	}
+	return false
 }
 
 // sectionNumber is /\A(\d+(?:\.\d+)*\.?)(?=[\p{L}<*_])/ with the lookahead consumed: Go's
