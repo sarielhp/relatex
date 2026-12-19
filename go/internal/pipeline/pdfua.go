@@ -61,7 +61,11 @@ func (c *conversion) taggedInputs() ojson.Object {
 // route 2 reads.
 func (c *conversion) taggedConfiguration() ojson.Object {
 	glyphs := filepath.Join("tex", "relatex-glyph-names.tsv")
-	return ojson.Object{{"toolchain", texsandbox.Current(c.options.Engine).Fingerprint()}, {"qpdf", c.helper("qpdf")},
+	toolchain := "bundle"
+	if c.options.Engine != "" {
+		toolchain = texsandbox.Current(c.options.Engine).Fingerprint()
+	}
+	return ojson.Object{{"toolchain", toolchain}, {"qpdf", c.helper("qpdf")},
 		{"verapdf", c.helper("verapdf")}, {"mutool", c.helper("mutool")},
 		{"files", ojson.Object{{glyphs, fileDigestOrNil(filepath.Join(c.options.Root, glyphs))}}}}
 }

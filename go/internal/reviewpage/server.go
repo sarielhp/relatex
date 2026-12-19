@@ -1,16 +1,20 @@
 package reviewpage
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"html"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // TokenHeader carries the session's token on every request that writes.
@@ -108,7 +112,14 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
-	http.ServeFile(w, r, s.session.images[index])
+	image := s.session.images[index]
+	data, err := os.ReadFile(image.path)
+	sum := sha256.Sum256(data)
+	if err != nil || hex.EncodeToString(sum[:]) != image.digest {
+		http.Error(w, "Picture changed. Restart the review.", http.StatusConflict)
+		return
+	}
+	http.ServeContent(w, r, image.path, time.Time{}, bytes.NewReader(data))
 }
 
 func (s *Server) answer(w http.ResponseWriter, r *http.Request) {

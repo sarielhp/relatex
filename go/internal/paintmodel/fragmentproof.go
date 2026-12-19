@@ -26,6 +26,12 @@ type paintBindings struct {
 	err   error
 }
 
+type observedRuleBinding struct {
+	id   string
+	rect []float64
+	safe bool
+}
+
 func readPaintFragment(read *recordReader, record map[string]any) paintFragment {
 	fragment := paintFragment{
 		page: readInt(read, record, "page"), trace: readText(read, record, "trace_sha256"),
@@ -88,16 +94,16 @@ func (t tableEntry) checkFragments(grid any, version string, fonts FontProof) er
 	if err := validateFragmentPages(pages); err != nil {
 		return err
 	}
-	record, ok := grid.(map[string]any)
-	if !ok || !RichGrid(grid) {
+	if !RichGrid(grid) {
 		return nil
 	}
-	return t.checkNativeFragments(record, pages, version, fonts)
+	return t.checkNativeFragments(grid, pages, version, fonts)
 }
 
-func (t tableEntry) checkNativeFragments(grid map[string]any, pages []int64, version string, fonts FontProof) error {
+func (t tableEntry) checkNativeFragments(grid any, pages []int64, version string, fonts FontProof) error {
 	var read recordReader
-	native := readList(&read, grid, "native_fragments")
+	record := recordValue(&read, grid)
+	native := readList(&read, record, "native_fragments")
 	expected := make([]int64, 0, len(native))
 	for _, fragment := range native {
 		expected = append(expected, readInt(&read, recordValue(&read, fragment), "page"))
@@ -109,10 +115,7 @@ func (t tableEntry) checkNativeFragments(grid map[string]any, pages []int64, ver
 		return refusal("Rich paint page coverage differs")
 	}
 	for index, fragment := range t.fragments {
-		nativeRecord := recordValue(&read, native[index])
-		if read.err != nil {
-			return read.err
-		}
+		nativeRecord := native[index]
 		if err := fragment.checkNative(nativeRecord, version, fonts); err != nil {
 			return err
 		}
@@ -120,8 +123,9 @@ func (t tableEntry) checkNativeFragments(grid map[string]any, pages []int64, ver
 	return nil
 }
 
-func (f paintFragment) checkNative(native map[string]any, version string, fonts FontProof) error {
+func (f paintFragment) checkNative(nativeVal any, version string, fonts FontProof) error {
 	var read recordReader
+	native := recordValue(&read, nativeVal)
 	glyphs := readList(&read, native, "glyphs")
 	if read.err != nil {
 		return read.err
@@ -179,17 +183,13 @@ func (f paintFragment) checkPrecision(glyphs, rules []any, fonts FontProof) erro
 }
 
 func (f paintFragment) checkGlyphs(native []any, fonts FontProof) (precisionErrors, error) {
-	bindings, err := f.glyphBindings.readAtoms(len(native), "g")
+	bindings, err := f.glyphBindings.readGlyphAtoms(len(native))
 	if err != nil {
 		return precisionErrors{}, err
 	}
 	var errors precisionErrors
-	for index, paint := range bindings {
+	for index, observed := range bindings {
 		glyph, err := projectRecordedGlyph(native[index], fonts)
-		if err != nil {
-			return precisionErrors{}, err
-		}
-		observed, err := readObservedGlyph(paint)
 		if err != nil {
 			return precisionErrors{}, err
 		}
@@ -204,12 +204,12 @@ func (f paintFragment) checkGlyphs(native []any, fonts FontProof) (precisionErro
 }
 
 func (f paintFragment) checkRules(native []any) ([]float64, error) {
-	bindings, err := f.ruleBindings.readAtoms(len(native), "r")
+	bindings, err := f.ruleBindings.readRuleAtoms(len(native))
 	if err != nil {
 		return nil, err
 	}
 	var errors []float64
-	for index, paint := range bindings {
+	for index, observed := range bindings {
 		var read recordReader
 		record := recordValue(&read, native[index])
 		if read.err != nil {
@@ -221,11 +221,7 @@ func (f paintFragment) checkRules(native []any) ([]float64, error) {
 		}
 		nativeRect := NativeRect([4]float64(rect))
 		target := Translated(nativeRect[:], f.origin)
-		observed, err := readCoordinates(paint, "rect", 4)
-		if err != nil {
-			return nil, err
-		}
-		errorBP, err := checkRuleMatch(target, observed, paint["safe"] == true)
+		errorBP, err := checkRuleMatch(target, observed.rect, observed.safe)
 		if err != nil {
 			return nil, err
 		}
@@ -234,7 +230,45 @@ func (f paintFragment) checkRules(native []any) ([]float64, error) {
 	return errors, nil
 }
 
-func (b paintBindings) readAtoms(count int, prefix string) ([]map[string]any, error) {
+func (b paintBindings) readGlyphAtoms(count int) ([]ObservedGlyph, error) {
+	raw, err := b.rawAtomObjects(count, "g")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ObservedGlyph, len(raw))
+	for i, item := range raw {
+		glyph, err := readObservedGlyph(item)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = glyph
+	}
+	return out, nil
+}
+
+func (b paintBindings) readRuleAtoms(count int) ([]observedRuleBinding, error) {
+	raw, err := b.rawAtomObjects(count, "r")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]observedRuleBinding, len(raw))
+	for i, item := range raw {
+		var read recordReader
+		record := recordValue(&read, item)
+		if read.err != nil {
+			return nil, read.err
+		}
+		rect, err := readCoordinates(record, "rect", 4)
+		if err != nil {
+			return nil, err
+		}
+		id, _ := record["id"].(string)
+		out[i] = observedRuleBinding{id: id, rect: rect, safe: record["safe"] == true}
+	}
+	return out, nil
+}
+
+func (b paintBindings) rawAtomObjects(count int, prefix string) ([]any, error) {
 	if b.err != nil {
 		return nil, b.err
 	}
@@ -252,7 +286,7 @@ func (b paintBindings) readAtoms(count int, prefix string) ([]map[string]any, er
 	if len(b.items) != count {
 		return nil, refusal("Native/PDF binding coverage differs")
 	}
-	bindings := make([]map[string]any, 0, len(b.items))
+	bindings := make([]any, 0, len(b.items))
 	ids := make([]string, 0, len(b.items))
 	for _, raw := range b.items {
 		pdf := readRecord(&read, recordValue(&read, raw), "pdf")
@@ -266,21 +300,16 @@ func (b paintBindings) readAtoms(count int, prefix string) ([]map[string]any, er
 	return bindings, validateBindingIDs(ids, prefix)
 }
 
-func readCoordinates(record map[string]any, key string, count int) ([]float64, error) {
+func readObservedGlyph(value any) (ObservedGlyph, error) {
 	var read recordReader
-	values := readList(&read, record, key)
+	record := recordValue(&read, value)
 	if read.err != nil {
-		return nil, read.err
+		return ObservedGlyph{}, read.err
 	}
-	return geometry.ReadNumbers(values, count)
-}
-
-func readObservedGlyph(record map[string]any) (ObservedGlyph, error) {
 	baseline, err := readCoordinates(record, "baseline", 2)
 	if err != nil {
 		return ObservedGlyph{}, err
 	}
-	var read recordReader
 	width, size := read.field(record, "width"), read.field(record, "size")
 	if read.err != nil {
 		return ObservedGlyph{}, read.err
@@ -326,22 +355,4 @@ func projectRecordedGlyph(value any, fonts FontProof) (ExpectedGlyph, error) {
 		return ExpectedGlyph{}, refusal("expected a string, got %T", rawFont)
 	}
 	return projected, nil
-}
-
-func readOptionalNumber(read *recordReader, record map[string]any, key string) float64 {
-	if value, present := record[key]; present {
-		number, ok := canonjson.AsNumber(value)
-		if !ok && read.err == nil {
-			read.err = refusal("expected a number, got %T", value)
-		}
-		return number
-	}
-	return 0
-}
-
-func nativeFontInput(record map[string]any, rawFont any) NativeGlyphInput {
-	font, named := rawFont.(string)
-	slot, hasSlot := record["slot"]
-	number, valid := slot.(int64)
-	return NativeGlyphInput{Font: font, InvalidFont: !named, HasSlot: hasSlot, Slot: number, InvalidSlot: hasSlot && !valid}
 }

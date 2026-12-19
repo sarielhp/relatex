@@ -17,13 +17,14 @@ import (
 // Run the page's Edit and Save edit actions with just the DOM and fetch operations they need.
 const editScript = `
 const elements = {};
-function element() {
-  return {set id(id) { elements[id] = this; }, append() {}, replaceChildren() {}, setAttribute() {}};
+const listeners = {};
+function element(tagName) {
+  return {tagName, matches() { return this.tagName === "textarea"; }, set id(id) { elements[id] = this; }, append() {}, replaceChildren() {}, setAttribute() {}, focus() { document.activeElement = this; }};
 }
 const document = {
   createElement: element,
   getElementById: id => elements[id] ||= element(),
-  addEventListener() {}
+  addEventListener(name, fn) { listeners[name] = fn; }
 };
 const fetch = async (path, options) => {
   if (path === "/answer") process.stdout.write(options.body);
@@ -53,16 +54,18 @@ func TestPageSaveEditUsesTheWholeProposal(t *testing.T) {
 		{"no proposal", "", alt, long, details},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			paper := Paper{Name: "p", Dir: t.TempDir()}
+			dir := t.TempDir()
+			paper := Paper{Root: "../../..", Name: "p", Dir: dir, Output: dir, Doc: reviewDocument(t, dir, []string{"plot"})}
+			sha := reviewSpan(paper.Doc, "plot")["asset"]
 			write(t, filepath.Join(paper.Dir, figdesc.FileName), fmt.Sprintf(
-				"[figs.plot]\nsha256 = \"f\"\nprovenance = \"model\"\nalt = %q\nlong = %q\ndetails = %q\n", alt, long, details))
+				"[figs.plot]\nsha256 = %q\nview = \"whole\"\nprovenance = \"model\"\nalt = %q\nlong = %q\ndetails = %q\n", sha, alt, long, details))
 			write(t, filepath.Join(paper.Dir, judgefile.FileName), fmt.Sprintf(
-				"[figs.plot]\nsha256 = \"f\"\ntext_sha256 = %q\nverdict = \"revise\"\n%s", judgefile.TextSHA(alt, long, details), tc.proposal))
+				"[figs.plot]\nsha256 = %q\ntext_sha256 = %q\nverdict = \"revise\"\n%s", sha, judgefile.TextSHA(alt, long, details), tc.proposal))
 			server, err := NewServer(open(t, paper), 4321)
 			if err != nil {
 				t.Fatal(err)
 			}
-			body := pageEdit(t, server.Handler(), node)
+			body := runPage(t, server.Handler(), node, strings.Repeat("act('edit'); ", 2))
 			var answer Answer
 			if err = json.Unmarshal(body, &answer); err != nil {
 				t.Fatalf("decode Save edit payload %q: %v", body, err)
@@ -86,7 +89,44 @@ func TestPageSaveEditUsesTheWholeProposal(t *testing.T) {
 	}
 }
 
-func pageEdit(t *testing.T, handler http.Handler, node string) []byte {
+func TestReviewShortcutsAndFocus(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is needed to run the review page's JavaScript")
+	}
+	server, err := NewServer(open(t, fixture(t, 4)), 4321)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const actions = `
+const assert = require("node:assert/strict");
+function key(key, flags = {}) {
+  listeners.keydown({key, target: document.activeElement || element("body"), preventDefault() {}, ...flags});
+}
+key("a"); key("j");
+assert.equal(at, 0);
+elements.shortcuts.checked = true;
+key("a", {ctrlKey:true}); key("a", {repeat:true}); key("a", {isComposing:true});
+key("j"); assert.equal(at, 1); assert.equal(document.activeElement.tagName, "h2");
+key("k"); key("e");
+assert.equal(document.activeElement, elements["edit-alt"]);
+key("j"); key("a"); key("e");
+assert.equal(at, 0); assert.ok(editing);
+key("Escape");
+assert.equal(document.activeElement, elements.edit); assert.ok(!editing);
+cards[0].needs_text = true;
+key("a");
+cards[0].needs_text = false;
+cards[0].unverified = true;
+key("a"); key("e"); key("r");
+assert.ok(!editing);
+`
+	if body := runPage(t, server.Handler(), node, actions); len(body) != 0 {
+		t.Fatalf("unexpected answer: %s", body)
+	}
+}
+
+func runPage(t *testing.T, handler http.Handler, node, actions string) []byte {
 	t.Helper()
 	request := func(path string) string {
 		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:4321"+path, nil)
@@ -100,7 +140,7 @@ func pageEdit(t *testing.T, handler http.Handler, node string) []byte {
 	_, rest, _ := strings.Cut(request("/"), "<script>")
 	script, _, _ := strings.Cut(rest, "</script>")
 	cmd := exec.CommandContext(t.Context(), node, "-")
-	cmd.Stdin = strings.NewReader(editScript + script + "\nsetImmediate(() => { " + strings.Repeat("act('edit'); ", 2) + "});\n")
+	cmd.Stdin = strings.NewReader(editScript + script + "\nsetImmediate(() => { " + actions + "});\n")
 	cmd.Env = append(cmd.Environ(), "RELATEX_REVIEW_STATE="+request("/state"))
 	body, err := cmd.CombinedOutput()
 	if err != nil {

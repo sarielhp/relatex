@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
+	"github.com/sarielhp/relatex/internal/mathexport"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
@@ -106,6 +107,47 @@ func mathLetter(r rune) bool {
 // without its annotation or invisible operators (a heading's or contents entry's name).
 func visibleText(content string) string {
 	return strings.Join(strings.Fields(invisibleOperators.Replace(textContent(content))), " ")
+}
+
+var (
+	mathElementBlock = regexp.MustCompile(`(?s)<math\b[^>]*>.*?</math>`)
+	mathOpenTag      = regexp.MustCompile(`^<math\b[^>]*>`)
+	mathAltAttr      = regexp.MustCompile(`\balttext=(?:"([^"]*)"|'([^']*)')`)
+)
+
+// mathHeadingName returns a clean accessible name for a formula-only heading: each <math> element
+// contributes its unescaped alttext attribute or mathexport.AltText so scripts, accents, and plain
+// letters are preserved instead of flattening to raw Unicode glyphs or losing superscripts. Falls
+// back to visibleText when no <math> element produces a name.
+func mathHeadingName(content string) string {
+	matches := mathElementBlock.FindAllString(content, -1)
+	if len(matches) == 0 {
+		return visibleText(content)
+	}
+	parts := make([]string, 0, len(matches))
+	for _, element := range matches {
+		if alt := mathElementAltText(element); alt != "" {
+			parts = append(parts, alt)
+		}
+	}
+	if len(parts) > 0 {
+		return strings.Join(parts, " ")
+	}
+	return visibleText(content)
+}
+
+func mathElementAltText(element string) string {
+	open := mathOpenTag.FindString(element)
+	if match := mathAltAttr.FindStringSubmatch(open); match != nil {
+		raw := match[1]
+		if raw == "" {
+			raw = match[2]
+		}
+		if alt := strings.TrimSpace(stdhtml.UnescapeString(raw)); alt != "" {
+			return alt
+		}
+	}
+	return mathexport.AltText(mathexport.ParseRaw(element))
 }
 
 // nameless is whether a link made of this span would have no accessible name: a formula, or text

@@ -54,12 +54,12 @@ func TestSynctexPagesIndexAndPageLookup(t *testing.T) {
 		{"paper.tex", 777, 0}, {"nope.tex", 18, 0},
 	}
 	for _, tc := range cases {
-		if got := index.page(dir, tc.file, tc.line); got != tc.want {
+		if got := index.page(dir, tc.file, tc.line, 0); got != tc.want {
 			t.Fatalf("page(%q, %d) = %d, want %d", tc.file, tc.line, got, tc.want)
 		}
 	}
 	missing := synctexPages(filepath.Join(dir, "missing.synctex.gz"))
-	if len(missing) != 0 || missing.page(dir, "paper.tex", 18) != 0 {
+	if len(missing) != 0 || missing.page(dir, "paper.tex", 18, 0) != 0 {
 		t.Fatalf("missing file index = %v, want empty", missing)
 	}
 }
@@ -106,5 +106,28 @@ func TestA11yPrepareStepsScratchOutputWithoutOutputDir(t *testing.T) {
 	wantCertify = []string{a.target, "--accessible", "--synctex-native", "-o", a.outputDir}
 	if got := a.finishSteps()[1].Args; !slices.Equal(got, wantCertify) {
 		t.Fatalf("certify args with -o = %v, want %v", got, wantCertify)
+	}
+}
+
+func TestRepeatedFigureFromOneSourceLine(t *testing.T) {
+	dir, index := synctexFixture(t)
+	line := figdesc.Place{File: "paper.tex", Line: 12}
+	first := &figdesc.Figure{Key: "plot", IDs: []string{"im1"}, Places: []figdesc.Place{line}}
+	second := &figdesc.Figure{Key: "plot", IDs: []string{"im2"}, Places: []figdesc.Place{line}}
+	pages := map[string]int{"im1": 3, "im2": 5}
+	places := func() []a11yPlace {
+		group := figdesc.GroupFigures([]*figdesc.Figure{first, second})[0]
+		return a11yPlaces(group, pages, index, dir)
+	}
+	if got := places(); len(got) != 2 || got[0].Page != 3 || got[1].Page != 5 {
+		t.Errorf("second placement lost its printed page: %+v", got)
+	}
+	first.Places = nil
+	if got := places(); got[0].File != "" || got[1].File != line.File || got[1].Page != 5 {
+		t.Errorf("lost or shifted known source location: %+v", got)
+	}
+	pages["im2"] = 8
+	if got := places(); got[1].Page != 3 {
+		t.Errorf("unverified page displaced the SyncTeX location: %+v", got)
 	}
 }

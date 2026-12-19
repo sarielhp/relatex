@@ -24,6 +24,7 @@ A figure's description comes from the first of these that has one:
 | [Descriptions in your LaTeX](alt-in-latex.md) | `alt=`, `\Description`, `\relatexalt`, long descriptions, the descriptions file `relatex/alt.toml` |
 | [What makes a good description](alt-good-descriptions.md) | writing for a mathematical figure; what the drafting prompt asks |
 | [Drafting with a model](alt-drafting.md) | the drafting command, the service and its key, privacy and upload approval |
+| [Which figures need attention first?](alt-review.md#which-figures-need-attention-first) | `alt rank` for local checks and optional AI review, `alt review --priorities` to edit in priority order |
 | [Reviewing and accepting](alt-review.md) | `alt draft`, `alt review`, `alt accept`, what the export and the report show |
 | [Reference](alt-reference.md) | entry keys, commands, settings, diagnostics |
 

@@ -243,3 +243,28 @@ func TestRemovingCropDoesNotVerifyLegacyReview(t *testing.T) {
 		t.Fatal("removing the crop verified its legacy review for a whole page")
 	}
 }
+
+func TestFigureIdentityIncludesRotation(t *testing.T) {
+	for _, figure := range []*Figure{
+		{SHA256: "abc"},
+		{SHA256: "abc", Page: 2, Box: []float64{4, 5, 10, 12}},
+	} {
+		original := figure.Identity()
+		entry := &Entry{Key: "earlier", SHA256: original, View: "whole", Alt: "The arrow points right.", Provenance: Model}
+		s := &Sidecar{Entries: map[string]*Entry{entry.Key: entry}}
+		for turns := 1; turns <= 3; turns++ {
+			figure.Turns = turns
+			if fields, _, stale := figure.ReviewText(entry); !stale || fields.Alt != "" || s.BySHA(figure.Identity(), "new", nil) != nil {
+				t.Fatalf("applied an earlier direction to turn %d: %+v", turns, fields)
+			}
+			entry.SHA256 = figure.Identity()
+			if fields, _, stale := figure.ReviewText(entry); stale || fields.Alt != entry.Alt {
+				t.Errorf("lost matching turn %d", turns)
+			}
+		}
+		figure.Turns = 0
+		if figure.Identity() != original || entry.Matches(original) {
+			t.Fatal("a return to the original view retained the rotated approval")
+		}
+	}
+}

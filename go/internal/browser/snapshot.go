@@ -58,18 +58,19 @@ type Verification struct {
 
 // Record returns the browser-verification.json fields in their existing wire form.
 func (v Verification) Record() map[string]any {
-	assets := map[string]any{"count": v.images}
+	assets := verificationAssets{Count: v.images}
 	if v.assetStatus.present {
-		assets["status"] = reportclone.Clone(v.assetStatus.raw, nil)
+		status := reportclone.Clone(v.assetStatus.raw, nil)
+		assets.Status = &status
 	}
-	cells := make([]any, len(v.cells))
+	cells := make([]shrunkCellWire, len(v.cells))
 	for i, c := range v.cells {
-		cells[i] = map[string]any{"table": c.table, "native_px": c.native, "browser_px": c.browser}
+		cells[i] = shrunkCellWire{Table: c.table, NativePX: c.native, BrowserPX: c.browser}
 	}
 	result := map[string]any{"status": "diagnostic", "ferrum": ferrumVersion, "offline": true, "browser_sandbox": true,
 		"qualified": false, "scope": "DOM retention and browser rendering only", "dom_status": "verified",
 		"blocks": v.blocks, "math": v.math, "rows": v.rows, "references": v.references,
-		"labels": v.labels, "notes": v.notes, "assets": assets, "shrunk_cells": cells,
+		"labels": v.labels, "notes": v.notes, "assets": toCanon(assets), "shrunk_cells": toCanon(cells),
 		"unverified_requirements": reportclone.Clone(v.requirements, nil)}
 	maps.Copy(result, v.session.Evidence())
 	if v.pages != 0 {
@@ -124,16 +125,23 @@ func (r fieldReader) positionedBox() positionedBox {
 	return positionedBox{boxObservation: r.box(), left: r("left"), top: r("top")}
 }
 
+type cellSemantics struct {
+	tag, id, scope, headers, tabIndex field
+}
+
 type cellObservation struct {
 	positionedBox
-	tag, scope, id, textContent, text, rules, rich, shape field
+	cellSemantics
+	textContent, text, rules, rich, shape field
 }
 
 func readCell(raw any) cellObservation {
 	r := fieldsOf(raw)
 	return cellObservation{
-		positionedBox: r.positionedBox(), tag: r("tag"), id: r("id"), scope: r("scope"), textContent: r("text_content"),
-		text: r("text"), rules: r("rules"), rich: r("rich"), shape: r("shape"),
+		positionedBox: r.positionedBox(),
+		cellSemantics: cellSemantics{tag: r("tag"), id: r("id"), scope: r("scope"), headers: r("headers"), tabIndex: r("tabindex")},
+		textContent:   r("text_content"),
+		text:          r("text"), rules: r("rules"), rich: r("rich"), shape: r("shape"),
 	}
 }
 
@@ -227,8 +235,7 @@ func readNode(record map[string]any, body string) projectedNode {
 	r := fieldsOf(record)
 	return projectedNode{r("id"), r("type"), r(body)}
 }
-func (n projectedNode) identity() map[string]any { return fieldRecord(n.id, n.kind) }
-func (n projectedNode) record() map[string]any   { return fieldRecord(n.id, n.kind, n.body) }
+func (n projectedNode) record() map[string]any { return fieldRecord(n.id, n.kind, n.body) }
 func fieldRecord(fields ...field) map[string]any {
 	record := map[string]any{}
 	for _, f := range fields {

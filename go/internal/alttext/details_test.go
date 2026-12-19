@@ -51,7 +51,7 @@ func TestDrafterKeepsDetailsAndTheReviewPageEditsThem(t *testing.T) {
 		t.Fatalf("drafted entry %+v", entry)
 	}
 	page := ReviewPage(figdesc.Figures("../../..", document), reread)
-	for _, want := range []string{"<dt>Details</dt><dd>Step 1 cuts the tree.</dd>",
+	for _, want := range []string{"<dt>Details</dt><dd dir=\"auto\">Step 1 cuts the tree.</dd>",
 		`class="details" rows="4" data-shown="Step 1 cuts the tree.">Step 1 cuts the tree.</textarea>`,
 		"'details = '+q(details.value)", "'shown_details = '+q(details.dataset.shown)"} {
 		if !strings.Contains(page, want) {

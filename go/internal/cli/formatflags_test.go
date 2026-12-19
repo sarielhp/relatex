@@ -2,7 +2,7 @@ package cli
 
 import "testing"
 
-func convertOptions(t *testing.T, arguments ...string) map[string]any {
+func parsedConvertOptions(t *testing.T, arguments ...string) map[string]any {
 	t.Helper()
 	options, _ := parsedConvert(t, arguments...)
 	return options
@@ -11,7 +11,7 @@ func convertOptions(t *testing.T, arguments ...string) map[string]any {
 // --all selects every export format but the separate builds (the tagged PDF), replacing the
 // configured selection; --pdf-ua adds the tagged PDF.
 func TestAllSelectsEveryFormat(t *testing.T) {
-	formats, _ := convertOptions(t, "--all")["formats"].([]any)
+	formats, _ := parsedConvertOptions(t, "--all")["formats"].([]any)
 	if len(formats) != len(exportFormats)-len(separateBuilds) {
 		t.Fatalf("formats %v", formats)
 	}
@@ -25,7 +25,7 @@ func TestAllSelectsEveryFormat(t *testing.T) {
 			t.Fatal("--all builds the tagged PDF")
 		}
 	}
-	extra, _ := convertOptions(t, "--pdf-ua")["extra_formats"].([]any)
+	extra, _ := parsedConvertOptions(t, "--pdf-ua")["extra_formats"].([]any)
 	if len(extra) != 1 || extra[0] != "pdf-ua" {
 		t.Fatalf("--pdf-ua: %v", extra)
 	}
@@ -35,7 +35,7 @@ func TestAllSelectsEveryFormat(t *testing.T) {
 // browser measurement and the report page; --all with it still adds the tagged PDF, which --all
 // alone never builds.
 func TestAccessibleTurnsOnTheAccessibilityConversion(t *testing.T) {
-	options := convertOptions(t, "--all", "--accessible")
+	options := parsedConvertOptions(t, "--all", "--accessible")
 	extra, _ := options["extra_formats"].([]any)
 	if len(extra) != 3 || extra[0] != "html" || extra[1] != "epub" || extra[2] != "pdf-ua" {
 		t.Fatalf("--accessible formats: %v", extra)
@@ -51,10 +51,10 @@ func TestAccessibleTurnsOnTheAccessibilityConversion(t *testing.T) {
 
 // The layout viewer is a development aid: only --layout-viewer writes it.
 func TestLayoutViewerIsOptIn(t *testing.T) {
-	if _, set := convertOptions(t)["layout_viewer"]; set {
+	if _, set := parsedConvertOptions(t)["layout_viewer"]; set {
 		t.Fatal("layout viewer on by default")
 	}
-	if viewer, _ := convertOptions(t, "--layout-viewer")["layout_viewer"].(bool); !viewer {
+	if viewer, _ := parsedConvertOptions(t, "--layout-viewer")["layout_viewer"].(bool); !viewer {
 		t.Fatal("--layout-viewer not recorded")
 	}
 }

@@ -15,7 +15,7 @@ func TestProductsOnlyRootsLeaveThePaperOut(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	saved, _ := os.Getwd()
 	t.Chdir(paper)
-	places := conversionPlaces(map[string]any{"work_mode": "cache", "output": "output"}, paper, true)
+	places := conversionPlaces(&convertOptions{workMode: new("cache"), output: new("output")}, paper, true)
 	resolved, _ := filepath.EvalSymlinks(paper)
 	for _, root := range places.roots {
 		if root == "" || root == paper || root == resolved || slices.Contains([]string{".", saved}, root) {
@@ -32,7 +32,7 @@ func TestPaperDirectoryOutputIsNotAWorkspace(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	resolved, _ := filepath.EvalSymlinks(paper)
-	places := conversionPlaces(map[string]any{"work_mode": "output", "output": paper}, paper, false)
+	places := conversionPlaces(&convertOptions{workMode: new("output"), output: new(paper)}, paper, false)
 	if !places.cached || places.scratch == "" || slices.Contains(places.roots, resolved) || slices.Contains(places.roots, paper) {
 		t.Errorf("the paper directory is a workspace: %+v", places)
 	}
@@ -40,7 +40,7 @@ func TestPaperDirectoryOutputIsNotAWorkspace(t *testing.T) {
 		t.Errorf("product %s is not in the project cache %s", got, places.scratch)
 	}
 	elsewhere := filepath.Join(t.TempDir(), "reading")
-	other := conversionPlaces(map[string]any{"work_mode": "output", "output": elsewhere}, paper, false)
+	other := conversionPlaces(&convertOptions{workMode: new("output"), output: new(elsewhere)}, paper, false)
 	if other.cached || !slices.Contains(other.roots, other.workspace) {
 		t.Errorf("an explicit output directory lost its workspace: %+v", other)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/diagnostics"
+	"github.com/sarielhp/relatex/internal/extlinks"
 	"github.com/sarielhp/relatex/internal/frontpage"
 	"github.com/sarielhp/relatex/internal/language"
 )
@@ -80,8 +81,8 @@ func TestTypedHelpersExternalHrefAndDrawnRule(t *testing.T) {
 	}
 	linkID := "n-" + strings.Repeat("c", 64)
 	doc := &Document{
-		ExternalLinks: map[string]any{
-			"items": map[string]any{linkID: map[string]any{"href": "https://example.org", "native": int64(1)}},
+		ExternalLinks: &extlinks.Graph{
+			Items: map[string]extlinks.LinkItem{linkID: {Href: "https://example.org", Native: 1}},
 		},
 	}
 	if got, err := ExternalHrefTyped(doc, &Span{Type: "text", ExternalLink: &linkID}); err != nil || got != "https://example.org" {
@@ -98,7 +99,7 @@ func TestTypedHelpersExternalHrefAndDrawnRule(t *testing.T) {
 	}
 	rawDoc := map[string]any{
 		"nodes":          map[string]any{"bad": map[string]any{"children": "not-a-list"}},
-		"external_links": doc.ExternalLinks,
+		"external_links": doc.ExternalLinks.Record(),
 	}
 	if got := ExternalHref(rawDoc, map[string]any{"type": "text", "external_link": linkID}); got != "https://example.org" {
 		t.Fatalf("ExternalHref(rawDoc) = %v", got)

@@ -76,29 +76,52 @@ func syncSpanFields(sp *Span, m map[string]any) {
 	}
 }
 
+func setIf(m map[string]any, key string, value any, ok bool) {
+	if ok {
+		m[key] = value
+	}
+}
+
+func setNonNil(m map[string]any, pairs ...any) {
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if key, ok := pairs[i].(string); ok && pairs[i+1] != nil {
+			m[key] = pairs[i+1]
+		}
+	}
+}
+
+func setNonEmpty(m map[string]any, pairs ...string) {
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i+1] != "" {
+			m[pairs[i]] = pairs[i+1]
+		}
+	}
+}
+
 func decodeSpanMap(m map[string]any) *Span {
+	v := newRecordView(m)
 	sp := &Span{
-		Type: toS(m["type"]), ID: toS(m["id"]), LineBreak: m["line_break"] == true,
-		Color: toS(m["color"]), Lang: toS(m["lang"]), Occurrence: m["occurrence"], Formula: m["formula"],
-		Display: m["display"] == true, Reference: m["reference"], Target: m["target"],
-		Mark: m["mark"], Note: m["note"], Symbol: m["symbol"], Name: m["name"],
-		WidthSP: m["width_sp"], HeightSP: m["height_sp"], DepthSP: m["depth_sp"], Citation: decodeCitation(m), Raw: m,
+		Type: v.str("type"), ID: v.str("id"), LineBreak: v.get("line_break") == true,
+		Color: v.str("color"), Lang: v.str("lang"), Occurrence: v.get("occurrence"), Formula: v.get("formula"),
+		Display: v.get("display") == true, Reference: v.get("reference"), Target: v.get("target"),
+		Mark: v.get("mark"), Note: v.get("note"), Symbol: v.get("symbol"), Name: v.get("name"),
+		WidthSP: v.get("width_sp"), HeightSP: v.get("height_sp"), DepthSP: v.get("depth_sp"), Citation: decodeCitation(v), Raw: m,
 	}
-	sp.Text, sp.HasText = m["text"].(string)
-	if st, ok := m["style"].(map[string]any); ok {
-		sp.Style = wrapStyle(st)
+	sp.Text, sp.HasText = v.optStr("text")
+	if st, ok := v.sub("style"); ok {
+		sp.Style = wrapStyle(st.data)
 	}
-	sp.GlyphName, sp.HasGlyphName = m["glyph_name"].(string)
-	sp.Decoration, sp.HasDecoration = m["decoration"].(string)
-	sp.Script, sp.HasScript = m["script"].(string)
-	sp.ExternalLink, sp.HasExternalLink = m["external_link"]
-	sp.TargetBlock, sp.HasTargetBlock = m["target_block"]
-	sp.TargetRow, sp.HasTargetRow = m["target_row"]
-	sp.TargetPageTotal, sp.HasPageTotal = m["target_page_total"]
-	if ml, has := m["margin_left_sp"]; has {
-		sp.MarginLeftSP, sp.MarginRightSP, sp.HasMargins = ml, m["margin_right_sp"], true
+	sp.GlyphName, sp.HasGlyphName = v.optStr("glyph_name")
+	sp.Decoration, sp.HasDecoration = v.optStr("decoration")
+	sp.Script, sp.HasScript = v.optStr("script")
+	sp.ExternalLink, sp.HasExternalLink = v.lookup("external_link")
+	sp.TargetBlock, sp.HasTargetBlock = v.lookup("target_block")
+	sp.TargetRow, sp.HasTargetRow = v.lookup("target_row")
+	sp.TargetPageTotal, sp.HasPageTotal = v.lookup("target_page_total")
+	if ml, has := v.lookup("margin_left_sp"); has {
+		sp.MarginLeftSP, sp.MarginRightSP, sp.HasMargins = ml, v.get("margin_right_sp"), true
 	}
-	sp.RegionSP, _ = m["region_sp"].([]any)
+	sp.RegionSP, _ = v.list("region_sp")
 	return sp
 }
 
@@ -127,17 +150,18 @@ func blockToMap(b *Block, content []any) map[string]any {
 }
 
 func decodeBlockMap(m map[string]any) *Block {
-	b := &Block{ID: toS(m["id"]), Type: toS(m["type"]), Owner: m["owner"], Entity: m["entity"]}
-	b.Pages, _ = m["pages"].([]any)
-	b.TitleSpans, b.HasTitleSpans = m["title_spans"].(int64)
-	if entity, ok := m["title_entity"]; ok {
+	v := newRecordView(m)
+	b := &Block{ID: v.str("id"), Type: v.str("type"), Owner: v.get("owner"), Entity: v.get("entity")}
+	b.Pages, _ = v.list("pages")
+	b.TitleSpans, b.HasTitleSpans = v.optInt("title_spans")
+	if entity, ok := v.lookup("title_entity"); ok {
 		b.TitleEntity, b.HasTitleEntity = entity, true
 	}
-	if im, ok := m["item_marker"].(map[string]any); ok {
-		c, hasC := im["color"]
-		b.ItemMarker = &ItemMarker{Shape: toS(im["shape"]), Color: c, HasColor: hasC}
+	if im, ok := v.sub("item_marker"); ok {
+		c, hasC := im.lookup("color")
+		b.ItemMarker = &ItemMarker{Shape: im.str("shape"), Color: c, HasColor: hasC}
 	}
-	rawSpans, _ := m["content"].([]any)
+	rawSpans, _ := v.list("content")
 	b.Content = make([]*Span, len(rawSpans))
 	for i, val := range rawSpans {
 		b.Content[i] = decodeSpanMap(expectMap(val))

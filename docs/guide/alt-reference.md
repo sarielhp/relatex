@@ -12,6 +12,7 @@ An entry of `relatex/alt.toml` ([the descriptions file](alt-in-latex.md#the-desc
 | `decorative` | `true` for decoration: an empty alternative screen readers skip (no `alt` needed) |
 | `provenance` | who wrote the text: `"author"` (you; the default when the key is absent), `"model"` (a draft nobody has reviewed), `"reviewed"` (a draft a person accepted), `"sampled"` (AI-reviewed and closed after an author sample) |
 | `sha256` | the figure the text was written for; reLaTeX fills it in for drafts. When the figure changes, reLaTeX tells you the text may be out of date |
+| `view` | `whole` records that a plain file hash refers to the whole first page. Specific pages, crops and quarter turns are recorded in `sha256`. Let the review tools record the view. |
 | `model`, `prompt`, `drafted`, `rested_on`, `reviewed` | where a draft came from, what it rested on (`ipe`, `trace`, `bitmap`, `ocr` or `image`: the figure's Ipe source, a trace of its PDF, a PDF that is one bitmap, the text OCR (tesseract) read in a PNG or JPEG figure, or the picture only) and when it was accepted (written by reLaTeX) |
 
 ## Commands, settings and diagnostics
@@ -19,9 +20,11 @@ An entry of `relatex/alt.toml` ([the descriptions file](alt-in-latex.md#the-desc
 | Command | Effect |
 |---|---|
 | `relatex alt draft [DIR] [--output DIR] [--allow-upload] [--limit N] [--redraft]` | draft missing descriptions with `alt_text.command` |
-| `relatex alt review [DIR] [--output DIR]` | write `alt-review.html` and print the counts |
-| `relatex alt accept NAME… \| --all [DIR] [--paper DIR]` | mark drafts reviewed |
-| `relatex alt import FILE [DIR] [--paper DIR]` | apply the review page's saved decisions: accepted drafts reviewed, edited texts yours |
+| `relatex alt rank [DIR] [--html] [--output DIR] [--figure NAME] [--model NAME] [--allow-upload] [--limit N] [--start-at N] [--report]` | [prioritize figure descriptions to check](alt-review.md#which-figures-need-attention-first), using local results unless you request new reviews |
+| `relatex alt review [DIR] [--output DIR] [--priorities [--model NAME]]` | write `alt-review.html` and print the counts. Add `--priorities` to link local checks and cached assessments to the forms offline |
+| `relatex alt review [DIR] [--output DIR] --confirm-view TOKEN` | confirm the description of one stale figure after [checking its current view](alt-review.md#confirming-one-figure) |
+| `relatex alt accept NAME… \| --all [DIR] [--paper DIR] [--output DIR]` | mark drafts reviewed |
+| `relatex alt import FILE [DIR] [--paper DIR] [--output DIR] [--strict]` | apply the review page's saved decisions: accepted drafts reviewed, edited texts yours |
 | `relatex lint --accessibility [DIR] [--main FILE] [--output DIR] [--math] [--strict] [--json] [--annotate DIR]` | list what only you can supply, from the source (see [Accessibility](accessibility.md#2-lint-what-is-open-in-your-source)); `--annotate` writes a marked copy of the source with `alt={TODO: …}` / `alt={DRAFT: …}` placeholders and `REVIEW.md` |
 
 | Setting (global configuration only) | Default | Meaning |
@@ -37,6 +40,6 @@ An entry of `relatex/alt.toml` ([the descriptions file](alt-in-latex.md#the-desc
 | Diagnostic | Level | Meaning |
 |---|---|---|
 | `alt.invalid` | alert | `relatex/alt.toml` could not be read; none of it is used |
-| `alt.stale` | warning | a description was written for an earlier version of its figure |
+| `alt.stale` | warning | the figure file, page, crop or rotation could not be verified against the description |
 | `alt.unreviewed` | warning | some descriptions are drafts nobody has reviewed |
 | `alt.unmatched` | whatever | entries for figures the paper does not have |

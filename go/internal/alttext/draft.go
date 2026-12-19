@@ -112,7 +112,7 @@ type Outcome struct {
 // a matching draft without a redraft) and reports whether the figure was kept.
 func (d *Drafter) preexisting(figure *figdesc.Figure, entry *figdesc.Entry, outcome *Outcome) bool {
 	switch {
-	case figure.FromSource() || figure.FromMacro():
+	case figure.FromSource() || figure.FromMacro() || (figure.InferredDecoration() && figure.UsesSourceText(entry)):
 		outcome.Kept = append(outcome.Kept, figure.Key)
 		return true
 	case entry != nil && entry.Provenance != figdesc.Model:
@@ -120,6 +120,12 @@ func (d *Drafter) preexisting(figure *figdesc.Figure, entry *figdesc.Entry, outc
 		if entry.SHA256 != "" && !entry.Matches(figure.Identity()) {
 			outcome.Stale = append(outcome.Stale, figure.Key)
 		}
+		return true
+	case figure.MixedViews():
+		// One keyed draft could never be verified for every placement.
+		reason := "Different pictures share this key. " + sourceCorrection
+		outcome.Failed = append(outcome.Failed, map[string]any{"figure": figure.Key, "reason": reason})
+		d.notify(figure.Key, "skipped: "+reason)
 		return true
 	case !d.Redraft && entry != nil && entry.Matches(figure.Identity()) && figdesc.Normalize(entry.Alt) != "":
 		outcome.Cached = append(outcome.Cached, figure.Key)
@@ -285,7 +291,7 @@ func (d *Drafter) describe(document map[string]any, figure *figdesc.Figure, lang
 		return answer{}, fmt.Errorf("printed %d bytes; a description is a few sentences", stdout.Len())
 	}
 	text := strings.TrimSpace(stdout.String())
-	if figdesc.Normalize(text) == "" {
+	if SplitDescription(text).Alt == "" {
 		return answer{}, fmt.Errorf("printed no description%s", lastLine(stderr.String()))
 	}
 	return answer{text: text, restedOn: geometry.RestedOn, model: answeringModel(modelPath)}, nil

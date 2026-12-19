@@ -45,14 +45,14 @@ func validateMap(m map[string]any) error {
 			return r.err
 		}
 	}
-	validator := r.sourceValidator(m)
+	validator := r.sourceValidator(readField(m, "source_files"), readField(m, "sources"))
 	if r.err != nil {
 		return r.err
 	}
-	words := r.records(r.field(m, "words"))
+	words := r.wireWords(r.field(m, "words"))
 	positions := make(map[any]int, len(words))
 	for index, word := range words {
-		id := r.key(r.field(word, "id"), len(positions) == 0)
+		id := r.key(r.take(word.id, "id"), len(positions) == 0)
 		_, duplicate := positions[id]
 		if !r.require(!duplicate, "Duplicate source map word") {
 			return r.err
@@ -136,8 +136,8 @@ type sourceValidator struct {
 	texts   map[string]*sourceText
 }
 
-func (r *jsonReader) sourceValidator(m map[string]any) *sourceValidator {
-	files := r.object(r.field(m, "source_files"))
+func (r *jsonReader) sourceValidator(sourceFilesField, sourcesField wireField) *sourceValidator {
+	files := r.object(r.take(sourceFilesField, "source_files"))
 	digests := make(map[string]string, len(files))
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		if !r.require(!UnsafeName(name), "Source map path escapes snapshot") || r.check(ValidateDigest(files[name])) != nil {
@@ -145,30 +145,30 @@ func (r *jsonReader) sourceValidator(m map[string]any) *sourceValidator {
 		}
 		digests[name], _ = files[name].(string)
 	}
-	catalog, err := r.catalog(r.object(r.field(m, "sources")), files, "Source catalog text differs from input")
+	catalog, err := r.catalog(r.object(r.take(sourcesField, "sources")), files, "Source catalog text differs from input")
 	if r.check(err) != nil {
 		return nil
 	}
 	return &sourceValidator{jsonReader: r, files: digests, sources: catalog, texts: map[string]*sourceText{}}
 }
 
-func (v *sourceValidator) validateWord(word map[string]any) error {
-	text, isText := v.field(word, "text").(string)
-	page, isInt := v.field(word, "page").(int64)
+func (v *sourceValidator) validateWord(word wireWord) error {
+	text, isText := v.take(word.text, "text").(string)
+	page, isInt := v.take(word.page, "page").(int64)
 	if !v.require(isInt && page > 0 && isText, "Invalid source map word") {
 		return v.err
 	}
-	if err := v.geometry(word, true); err != nil {
+	if err := v.geometry(word.boxes, word.baseline, true); err != nil {
 		return err
 	}
-	if !v.require(v.field(word, "normalized_text") == norm.NFKC.String(text), "Normalized word text differs") {
+	if !v.require(v.take(word.normalizedText, "normalized_text") == norm.NFKC.String(text), "Normalized word text differs") {
 		return v.err
 	}
-	precision, _ := v.field(word, "source_precision").(string)
+	precision, _ := v.take(word.sourcePrecision, "source_precision").(string)
 	if !v.require(slices.Contains(Precisions, precision), "Unknown source precision") {
 		return v.err
 	}
-	origins := v.array(v.field(word, "origins"))
+	origins := v.array(v.take(word.origins, "origins"))
 	expected := 1
 	if precision == "none" {
 		expected = 0
@@ -177,25 +177,25 @@ func (v *sourceValidator) validateWord(word map[string]any) error {
 		return v.err
 	}
 	if len(origins) != 0 {
-		origin := v.object(origins[0])
+		origin := v.wireOriginAt(origins[0])
 		if err := v.wordOrigin(origin, precision); err != nil {
 			return err
 		}
-		if err := v.validatePlacement(word, origin); err != nil {
+		if err := v.validatePlacement(word.placement(), origin); err != nil {
 			return err
 		}
 	}
 	return v.validateLetters(word)
 }
 
-func (r *jsonReader) geometry(word map[string]any, baseline bool) error {
-	for _, box := range r.array(r.field(word, "boxes")) {
+func (r *jsonReader) geometry(boxesField, baselineField wireField, baseline bool) error {
+	for _, box := range r.array(r.take(boxesField, "boxes")) {
 		if err := r.vector(box, 4); err != nil {
 			return err
 		}
 	}
 	if baseline {
-		return r.vector(r.field(word, "baseline"), 2)
+		return r.vector(r.take(baselineField, "baseline"), 2)
 	}
 	return nil
 }
@@ -205,15 +205,15 @@ func (r *jsonReader) vector(value any, size int) error {
 	return r.check(err)
 }
 
-func (v *sourceValidator) wordOrigin(origin map[string]any, precision string) error {
-	line := v.field(origin, "line")
+func (v *sourceValidator) wordOrigin(origin wireOrigin, precision string) error {
+	line := v.take(origin.line, "line")
 	end := endLine(origin, line)
 	const invalid = "Invalid source map origin"
-	if !v.require(v.field(origin, "precision") == precision, invalid) {
+	if !v.require(v.take(origin.precision, "precision") == precision, invalid) {
 		return v.err
 	}
-	file := v.string(v.field(origin, "file"))
-	sha := v.field(origin, "source_sha256")
+	file := v.string(v.take(origin.file, "file"))
+	sha := v.take(origin.sourceSHA256, "source_sha256")
 	digest, known := v.files[file]
 	if !v.require((known && sha == digest) || (!known && sha == nil), invalid) {
 		return v.err
@@ -232,25 +232,24 @@ func (v *sourceValidator) wordOrigin(origin map[string]any, precision string) er
 	if !v.require(last >= number, invalid) {
 		return v.err
 	}
-	_, characters := origin["characters"]
-	v.require(precision != "line" || !characters, "Line precision claims characters")
+	v.require(precision != "line" || !origin.characters.present, "Line precision claims characters")
 	return v.err
 }
 
-func (v *sourceValidator) validateLetters(word map[string]any) error {
-	letters, ok := word["letters"].([]any)
+func (v *sourceValidator) validateLetters(word wireWord) error {
+	letters, ok := word.letters.value.([]any)
 	if !ok {
 		return nil
 	}
 	var spelled strings.Builder
 	for _, value := range letters {
-		letter := v.object(value)
-		spelled.WriteString(v.string(v.field(letter, "text")))
-		if err := v.geometry(letter, false); err != nil {
+		letter := v.wireLetterAt(value)
+		spelled.WriteString(v.string(v.take(letter.text, "text")))
+		if err := v.geometry(letter.boxes, wireField{}, false); err != nil {
 			return err
 		}
-		for _, origin := range v.array(v.field(letter, "origins")) {
-			if err := v.validatePlacement(letter, v.object(origin)); err != nil {
+		for _, rawOrigin := range v.array(v.take(letter.origins, "origins")) {
+			if err := v.validatePlacement(letter.placement(), v.wireOriginAt(rawOrigin)); err != nil {
 				return err
 			}
 		}
@@ -258,13 +257,13 @@ func (v *sourceValidator) validateLetters(word map[string]any) error {
 			return v.err
 		}
 	}
-	v.require(spelled.String() == v.string(v.field(word, "text")), "Letters differ from their word")
+	v.require(spelled.String() == v.string(v.take(word.text, "text")), "Letters differ from their word")
 	return v.err
 }
 
-func endLine(origin map[string]any, first any) any {
-	if end, ok := origin["end_line"]; ok {
-		return end
+func endLine(origin wireOrigin, first any) any {
+	if origin.endLine.present {
+		return origin.endLine.value
 	}
 	return first
 }
@@ -290,12 +289,12 @@ func sourceKeyMissing(key string) error {
 	return stagefail.Failure{Message: `key not found: "` + key + `"`, Lookup: true}
 }
 
-func (v *sourceValidator) validatePlacement(word, origin map[string]any) error {
-	precision := v.field(origin, "precision")
+func (v *sourceValidator) validatePlacement(place wirePlacement, origin wireOrigin) error {
+	precision := v.take(origin.precision, "precision")
 	if precision == "line" {
 		return v.err
 	}
-	file := v.string(v.field(origin, "file"))
+	file := v.string(v.take(origin.file, "file"))
 	if v.err != nil {
 		return v.err
 	}
@@ -303,9 +302,9 @@ func (v *sourceValidator) validatePlacement(word, origin map[string]any) error {
 	if err != nil {
 		return err
 	}
-	characters := v.array(v.field(origin, "characters"))
+	characters := v.array(v.take(origin.characters, "characters"))
 	first, last := int(v.integer(v.at(characters, 0))), int(v.integer(v.at(characters, 1)))
-	lineValue := v.field(origin, "line")
+	lineValue := v.take(origin.line, "line")
 	line, end := int(v.integer(lineValue)), int(v.integer(endLine(origin, lineValue)))
 	if v.err != nil {
 		return v.err
@@ -315,14 +314,13 @@ func (v *sourceValidator) validatePlacement(word, origin map[string]any) error {
 		return err
 	}
 	offsets := []any{int64(span.bytes[0]), int64(span.bytes[1])}
-	if !v.require(canonjson.Equal(origin["byte_offsets"], offsets), "Source span byte offsets differ") {
+	if !v.require(canonjson.Equal(origin.byteOffsets.value, offsets), "Source span byte offsets differ") {
 		return v.err
 	}
 	prec, _ := precision.(string)
-	_, continues := word["continues"]
-	text := v.string(v.field(word, "text"))
-	if v.err == nil && !entry.honestText(text, continues, prec, span.start, span.stop) {
-		id := v.field(word, "id")
+	text := v.string(v.take(place.text, "text"))
+	if v.err == nil && !entry.honestText(text, place.continues.present, prec, span.start, span.stop) {
+		id := v.take(place.id, "id")
 		return v.check(refusal("Source span does not support %v precision: %v", precision, id))
 	}
 	return v.err

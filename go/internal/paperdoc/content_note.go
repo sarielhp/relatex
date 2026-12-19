@@ -29,4 +29,13 @@ func (b *builder) buildNote(note *noteIn) {
 		lookupFail("key not found: note")
 	}
 	node.Number, node.SourceParent, node.Labels, node.Callsites, node.HasNote = new(note.number), new(note.parent), labels, callsites, true
+	kind := note.noteKind
+	if !kind.Valid() {
+		kind = InferNoteKind(note.number, note.isTitleNote)
+	}
+	if node.Semantics == nil {
+		node.Semantics = &Semantics{Kind: new("note"), NoteKind: kind}
+	} else {
+		node.Semantics.NoteKind = kind
+	}
 }

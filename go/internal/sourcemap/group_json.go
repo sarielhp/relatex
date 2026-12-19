@@ -5,10 +5,10 @@ import "fmt"
 // ValidateGroups checks the legacy source-map-1.2 continuation records.
 func ValidateGroups(m map[string]any) error {
 	r := &jsonReader{}
-	words := r.records(r.field(m, "words"))
+	words := r.wireWords(r.field(m, "words"))
 	positions := make(map[any]int, len(words))
 	for index, word := range words {
-		positions[r.key(r.field(word, "id"), false)] = index
+		positions[r.key(r.take(word.id, "id"), false)] = index
 	}
 	if !r.require(len(positions) == len(words), "Duplicate native source word identity") {
 		return r.err
@@ -19,11 +19,12 @@ func ValidateGroups(m map[string]any) error {
 	}
 	used := map[string]bool{}
 	for _, value := range logical {
-		group, ok := value.(map[string]any)
-		if !r.require(ok, "Logical source word must be an object") {
+		group := r.wireGroupAt(value)
+		if r.err != nil {
+			r.err = refusal("Logical source word must be an object")
 			return r.err
 		}
-		ids := r.membership(r.field(group, "word_ids"), used)
+		ids := r.membership(r.take(group.wordIDs, "word_ids"), used)
 		if r.err != nil {
 			return r.err
 		}
@@ -32,14 +33,14 @@ func ValidateGroups(m map[string]any) error {
 		if r.err != nil {
 			return r.err
 		}
-		originValue := r.field(group, "origins")
+		originValue := r.take(group.origins, "origins")
 		if !r.matchesGroup(group, chain, originValue, "Source continuation changed native fragments or text") {
 			return r.err
 		}
 		origins := r.array(originValue)
 		precisions := make([]string, len(origins))
 		for index, origin := range origins {
-			precisions[index], _ = r.object(origin)["precision"].(string)
+			precisions[index], _ = r.wireOriginAt(origin).precision.value.(string)
 		}
 		if !r.require(HasLiteralEvidence(precisions), "Source continuation needs literal source evidence") {
 			return r.err
@@ -68,8 +69,8 @@ func (r *jsonReader) membership(value any, used map[string]bool) []string {
 	return result
 }
 
-func (r *jsonReader) legacyChain(ids []string, words []map[string]any, positions map[any]int) []map[string]any {
-	chain := make([]map[string]any, len(ids))
+func (r *jsonReader) legacyChain(ids []string, words []wireWord, positions map[any]int) []wireWord {
+	chain := make([]wireWord, len(ids))
 	previous := -1
 	for index, id := range ids {
 		position, found := positions[id]
@@ -83,42 +84,42 @@ func (r *jsonReader) legacyChain(ids []string, words []map[string]any, positions
 	return chain
 }
 
-func (r *jsonReader) validateBreaks(chain []map[string]any) {
+func (r *jsonReader) validateBreaks(chain []wireWord) {
 	texts := make([]string, len(chain))
 	for index, word := range chain {
-		texts[index] = r.string(r.field(word, "text"))
+		texts[index] = r.string(r.take(word.text, "text"))
 	}
 	for index := 0; r.err == nil && index+1 < len(chain); index++ {
 		left, right := chain[index], chain[index+1]
-		valid := hyphen.MatchString(texts[index]) && !(r.equal(left["page"], right["page"]) && r.equal(left["line"], right["line"]))
+		valid := hyphen.MatchString(texts[index]) && !(r.equal(left.page.value, right.page.value) && r.equal(left.line.value, right.line.value))
 		if !r.require(valid, "Source continuation has no retained break") {
 			return
 		}
 	}
 }
 
-func (v *sourceValidator) validateLogical(value any, words []map[string]any, positions map[any]int) error {
-	for _, value := range v.array(value) {
-		group := v.object(value)
-		chain, adjacent := v.linkedChain(v.array(v.field(group, "word_ids")), words, positions)
+func (v *sourceValidator) validateLogical(value any, words []wireWord, positions map[any]int) error {
+	for _, item := range v.array(value) {
+		group := v.wireGroupAt(item)
+		chain, adjacent := v.linkedChain(v.array(v.take(group.wordIDs, "word_ids")), words, positions)
 		if v.err != nil {
 			return v.err
 		}
-		origins := v.array(v.field(group, "origins"))
+		origins := v.array(v.take(group.origins, "origins"))
 		const invalid = "Invalid hyphenated source word"
 		if !v.require(adjacent, invalid) || !v.matchesGroup(group, chain, origins, invalid) ||
-			!v.require(len(origins) == 1 && v.object(origins[0])["precision"] == "exact", invalid) {
+			!v.require(len(origins) == 1 && v.wireOriginAt(origins[0]).precision.value == "exact", invalid) {
 			return v.err
 		}
-		if err := v.validatePlacement(group, v.object(origins[0])); err != nil {
+		if err := v.validatePlacement(group.placement(), v.wireOriginAt(origins[0])); err != nil {
 			return err
 		}
 	}
 	return v.err
 }
 
-func (r *jsonReader) linkedChain(ids []any, words []map[string]any, positions map[any]int) ([]map[string]any, bool) {
-	chain := make([]map[string]any, len(ids))
+func (r *jsonReader) linkedChain(ids []any, words []wireWord, positions map[any]int) ([]wireWord, bool) {
+	chain := make([]wireWord, len(ids))
 	indexes := make([]int, len(ids))
 	for index, id := range ids {
 		position, ok := positions[r.key(id, len(positions) == 0)]
@@ -135,31 +136,31 @@ func (r *jsonReader) linkedChain(ids []any, words []map[string]any, positions ma
 		chain[index] = words[position]
 	}
 	for index := 0; index+1 < len(chain); index++ {
-		if !r.canonicalEqual(chain[index]["continues"], ids[index+1]) || indexes[index+1] != indexes[index]+1 {
+		if !r.canonicalEqual(chain[index].continues.value, ids[index+1]) || indexes[index+1] != indexes[index]+1 {
 			return chain, false
 		}
 	}
 	return chain, len(chain) >= 2 && len(chain) <= maxFragments
 }
 
-func (r *jsonReader) matchesGroup(group map[string]any, chain []map[string]any, origins any, invalid string) bool {
+func (r *jsonReader) matchesGroup(group wireGroup, chain []wireWord, origins any, invalid string) bool {
 	if r.err != nil {
 		return false
 	}
 	wire := groupJSON{ids: make([]any, len(chain)), boxes: []any{}, fragments: make([]any, len(chain))}
 	texts := make([]string, len(chain))
 	for index, word := range chain {
-		wire.ids[index] = r.field(word, "id")
+		wire.ids[index] = r.take(word.id, "id")
 	}
 	for index, word := range chain {
-		texts[index] = r.string(r.field(word, "text"))
+		texts[index] = r.string(r.take(word.text, "text"))
 	}
-	wire.page = r.field(chain[0], "page")
+	wire.page = r.take(chain[0].page, "page")
 	for index, word := range chain {
-		page := r.field(word, "page")
+		page := r.take(word.page, "page")
 		samePage := r.canonicalEqual(page, wire.page)
-		boxes := copyBoxes(r.array(r.field(word, "boxes")))
-		baseline := jsonArray(r.array(r.field(word, "baseline")))
+		boxes := copyBoxes(r.array(r.take(word.boxes, "boxes")))
+		baseline := jsonArray(r.array(r.take(word.baseline, "baseline")))
 		if samePage {
 			wire.boxes = append(wire.boxes, boxes...)
 		}
@@ -171,13 +172,13 @@ func (r *jsonReader) matchesGroup(group map[string]any, chain []map[string]any, 
 	wire.origins = r.array(origins)
 	precisions := make([]string, len(wire.origins))
 	for index, origin := range wire.origins {
-		precisions[index] = fmt.Sprint(r.field(r.object(origin), "precision"))
+		precisions[index] = fmt.Sprint(r.take(r.wireOriginAt(origin).precision, "precision"))
 	}
 	if r.err != nil {
 		return false
 	}
 	description, err := describeGroup(wire.ids, texts, precisions)
-	return r.check(err) == nil && r.require(r.canonicalEqual(group, wire.object(description)), invalid)
+	return r.check(err) == nil && r.require(r.canonicalEqual(group.raw.raw, wire.object(description)), invalid)
 }
 
 func copyBoxes(boxes []any) []any {

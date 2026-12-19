@@ -66,3 +66,52 @@ func TestTableHeaderScopes(t *testing.T) {
 		t.Fatalf("header cells differ from %s:\n%s", path, outline.String())
 	}
 }
+
+func TestMultiTierTableHeaderIDsAndHeaders(t *testing.T) {
+	page := testPaper(nil, nil).TableGridSpan(scopeFixture(t, "multicolumn_groups"))
+	for _, want := range []string{
+		`<thead>`,
+		`</thead><tbody>`,
+		`<th scope="colgroup" id="t-multicolumn_groups-c0-1" data-rich-cell="c0-1"`,
+		`<th scope="col" id="t-multicolumn_groups-c1-1" headers="t-multicolumn_groups-c0-1" data-rich-cell="c1-1"`,
+		`<td headers="t-multicolumn_groups-c0-1 t-multicolumn_groups-c1-1 t-multicolumn_groups-c2-0" data-rich-cell="c2-1"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("multicolumn_groups missing %q\n%s", want, page)
+		}
+	}
+}
+
+func TestMultirowLabelsCoverOnlyTheirOwnRows(t *testing.T) {
+	page := testPaper(nil, nil).TableGridSpan(scopeFixture(t, "multirow_first_column"))
+	for _, want := range []string{
+		`<th scope="row" id="t-multirow_first_column-c1-0" data-rich-cell="c1-0" rowspan="2"`,
+		`<th scope="row" id="t-multirow_first_column-c3-0" data-rich-cell="c3-0" rowspan="2"`,
+		`<td headers="t-multirow_first_column-c0-1 t-multirow_first_column-c1-0" data-rich-cell="c1-1"`,
+		`<td headers="t-multirow_first_column-c0-1 t-multirow_first_column-c1-0" data-rich-cell="c2-1"`,
+		`<td headers="t-multirow_first_column-c0-1 t-multirow_first_column-c3-0" data-rich-cell="c3-1"`,
+		`<td headers="t-multirow_first_column-c0-2 t-multirow_first_column-c3-0" data-rich-cell="c4-2"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(page, `scope="rowgroup"`) || strings.Count(page, ` headers="`) != 8 {
+		t.Errorf("one shared tbody, got %d group scopes and %d explicit associations", strings.Count(page, `scope="rowgroup"`), strings.Count(page, ` headers="`))
+	}
+	plain := testPaper(nil, nil).TableGridSpan(scopeFixture(t, "multirow_first_column_numbers"))
+	if strings.Contains(plain, `scope="row`) || strings.Contains(plain, ` headers="`) {
+		t.Error("rowspan alone made a data cell into a header")
+	}
+}
+
+func TestMultirowLabelsWithoutColumnHeadings(t *testing.T) {
+	span := scopeFixture(t, "multirow_first_column")
+	grid := fetchMap(span, "grid")
+	grid["author_header_rows"] = []any{}
+	grid["author_header_columns"] = []any{int64(0)}
+	page := testPaper(nil, nil).TableGridSpan(span)
+	if !strings.Contains(page, `<td headers="t-multirow_first_column-c3-0" data-rich-cell="c4-1"`) {
+		t.Error("missing row label with no column headings")
+	}
+}

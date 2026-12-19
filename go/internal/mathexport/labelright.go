@@ -4,9 +4,10 @@ import "strings"
 
 // labelsRight moves the equation numbers of a page's alignments to the right margin, where the
 // PDF prints them. The collector writes a row's number as its first cell (reading order and the
-// acceptance read it there); only the page's copy is reordered: a spacer cell as wide as the
-// number's column keeps the formula centered, and the table takes the whole line so the number
-// sits at its end. Multline keeps its one-column lines, aligned by their cells.
+// acceptance read it there); only the page's copy is reordered: the number moves to the end of
+// its row with right alignment and the table spans the line, without inserting any empty spacer
+// cell that would pollute screen-reader table navigation. Multline keeps its one-column lines,
+// aligned by their cells.
 func labelsRight(node *Node) {
 	if node.Name == "mtable" && rightLabelled(node) {
 		moveLabels(node)
@@ -31,14 +32,14 @@ func rightLabelled(table *Node) bool {
 }
 
 func moveLabels(table *Node) {
-	table.SetAttribute("style", strings.TrimPrefix(table.Get("style")+";width:100%", ";"))
+	appendStyle(table, "width:100%")
 	for _, row := range table.Elements() {
 		cells := row.Elements()
 		label := cells[0]
-		label.SetAttribute("style", label.Get("style")+";text-align:right;text-align:-webkit-right;width:50%")
-		spacer := &Node{Name: "mtd", Parent: row}
-		spacer.SetAttribute("style", "width:50%")
-		spacer.Children = []*Node{{Name: "mtext", Parent: spacer}}
-		row.setElements(append(append([]*Node{spacer}, cells[1:]...), label))
+		appendStyle(label, "text-align:right;text-align:-webkit-right;white-space:nowrap")
+		moved := make([]*Node, 0, len(cells))
+		moved = append(moved, cells[1:]...)
+		moved = append(moved, label)
+		row.setElements(moved)
 	}
 }

@@ -22,8 +22,8 @@ func Decode(m map[string]any) (*Map, error) {
 		return nil, r.err
 	}
 	result.SourceFiles = make(map[string]string, len(files))
-	for name, digest := range files {
-		result.SourceFiles[name] = r.string(digest)
+	for name, fileDigest := range files {
+		result.SourceFiles[name] = r.string(fileDigest)
 		if r.err != nil {
 			return nil, r.err
 		}
@@ -34,7 +34,7 @@ func Decode(m map[string]any) (*Map, error) {
 	}
 	result.Words = make([]Word, len(values))
 	for index, value := range values {
-		result.Words[index] = r.word(r.object(value))
+		result.Words[index] = r.word(decodeWireWord(r.object(value)))
 		if r.err != nil {
 			return nil, r.err
 		}
@@ -73,22 +73,22 @@ func (r *jsonReader) float(value any) float64 {
 	return number
 }
 
-func (r *jsonReader) word(word map[string]any) Word {
-	result := Word{ID: r.string(r.field(word, "id")), Page: r.integer(r.field(word, "page")),
-		Text: r.string(r.field(word, "text")), Boxes: r.boxes(r.array(r.field(word, "boxes"))),
-		Origins: r.origins(r.array(r.field(word, "origins")))}
-	if baseline, ok := word["baseline"]; ok {
-		result.Baseline = r.floats(r.array(baseline), "comparison failed")
+func (r *jsonReader) word(word wireWord) Word {
+	result := Word{ID: r.string(r.take(word.id, "id")), Page: r.integer(r.take(word.page, "page")),
+		Text: r.string(r.take(word.text, "text")), Boxes: r.boxes(r.array(r.take(word.boxes, "boxes"))),
+		Origins: r.origins(r.array(r.take(word.origins, "origins")))}
+	if word.baseline.present {
+		result.Baseline = r.floats(r.array(word.baseline.value), "comparison failed")
 	}
 	if r.err != nil {
 		return result
 	}
-	if letters, ok := word["letters"].([]any); ok {
+	if letters, ok := word.letters.value.([]any); ok {
 		result.Letters = make([]Letter, len(letters))
 		for index, value := range letters {
-			letter := r.object(value)
-			result.Letters[index] = Letter{Text: r.string(r.field(letter, "text")), Boxes: r.boxes(r.array(r.field(letter, "boxes"))),
-				Origins: r.origins(r.array(r.field(letter, "origins")))}
+			letter := r.wireLetterAt(value)
+			result.Letters[index] = Letter{Text: r.string(r.take(letter.text, "text")), Boxes: r.boxes(r.array(r.take(letter.boxes, "boxes"))),
+				Origins: r.origins(r.array(r.take(letter.origins, "origins")))}
 			if r.err != nil {
 				break
 			}
@@ -133,7 +133,7 @@ func (r *jsonReader) origins(values []any) []Origin {
 	}
 	origins := make([]Origin, len(values))
 	for index, value := range values {
-		origins[index] = r.origin(r.object(value))
+		origins[index] = r.origin(r.wireOriginAt(value))
 		if r.err != nil {
 			return nil
 		}
@@ -141,15 +141,15 @@ func (r *jsonReader) origins(values []any) []Origin {
 	return origins
 }
 
-func (r *jsonReader) origin(origin map[string]any) Origin {
-	result := Origin{File: r.string(r.field(origin, "file")), Line: r.integer(r.field(origin, "line")),
-		EndLine: r.optionalInt(origin, "end_line"), Precision: r.string(r.field(origin, "precision")),
-		NativeColumn: r.optionalInt(origin, "native_column")}
+func (r *jsonReader) origin(origin wireOrigin) Origin {
+	result := Origin{File: r.string(r.take(origin.file, "file")), Line: r.integer(r.take(origin.line, "line")),
+		EndLine: r.optionalWireInt(origin.endLine), Precision: r.string(r.take(origin.precision, "precision")),
+		NativeColumn: r.optionalWireInt(origin.nativeColumn)}
 	if r.err != nil {
 		return result
 	}
-	if characters, ok := origin["characters"]; ok {
-		list := r.array(characters)
+	if origin.characters.present {
+		list := r.array(origin.characters.value)
 		if r.err != nil {
 			return result
 		}
@@ -161,16 +161,8 @@ func (r *jsonReader) origin(origin map[string]any) Origin {
 			}
 		}
 	}
-	if hint, ok := origin["native_hint"].(map[string]any); ok {
-		result.NativeHint = &NativeHint{Line: r.optionalInt(hint, "line"), Column: r.optionalInt(hint, "column")}
+	if hint, ok := origin.nativeHint.value.(map[string]any); ok {
+		result.NativeHint = &NativeHint{Line: r.optionalWireInt(readField(hint, "line")), Column: r.optionalWireInt(readField(hint, "column"))}
 	}
 	return result
-}
-
-func (r *jsonReader) optionalInt(m map[string]any, key string) *int64 {
-	if m[key] == nil {
-		return nil
-	}
-	number := r.integer(m[key])
-	return &number
 }

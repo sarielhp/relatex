@@ -355,7 +355,7 @@ func verifyPaper(inventory *domSnapshot, observedMath []any, document paperView)
 	imageIDs, shownImages := validateImages(inventory, document)
 	tableIDs, cells := validateTables(inventory, document)
 	ids := append(append(append(append(sortedKeys(nodes), callsites...), imageIDs...), tableIDs...), pageAnchors(document)...)
-	validateRendering(safeInventory(inventory, document, shownImages), ids)
+	validateRendering(safeInventory(inventory, document, shownImages), ids, hiddenFormulas(blocks))
 	return cells
 }
 
@@ -433,7 +433,7 @@ func shownMath(inventory ojson.Object, repeat bool) ojson.Object {
 	if !repeat {
 		return inventory
 	}
-	return ojson.Object{{"id", ""}, {"tree", inventory.Get("tree")}, {"rows", []any{}}}
+	return slices.Clone(inventory).Set("id", "").Set("rows", []any{})
 }
 
 func mathInventory(node map[string]any, macros mathintent.Macros, base int64) ojson.Object {
@@ -443,8 +443,16 @@ func mathInventory(node map[string]any, macros mathintent.Macros, base int64) oj
 	}
 	mathexport.FitToPage(root, base)
 	projected := mathexport.ParseRaw(mathexport.ProjectPage(root, node, macros))
-	return ojson.Object{{"id", fetch(node, "id")}, {"tree", mathTree(projected)},
-		{"rows", fetch(node, "children")}}
+	result := ojson.Object{{"id", fetch(node, "id")}, {"tree", mathTree(projected)}, {"rows", fetch(node, "children")}}
+	content, _ := node["content"].([]any)
+	var links []any
+	for _, link := range mathexport.CellReferences(projected, content) {
+		links = append(links, ojson.Object{{"href", "#" + link.Target}, {"text", link.Text}, {"label", link.Box}, {"focusable", true}})
+	}
+	if len(links) > 0 {
+		result = result.Set("cellLinks", links)
+	}
+	return result
 }
 
 // mathTree is BrowserCheck#math_tree: as the browser inventory's trim(), a text of Unicode
@@ -468,7 +476,22 @@ func mathTree(element *mathexport.Node) ojson.Object {
 		{"children", children}}
 }
 
-func validateRendering(inventory *domSnapshot, ids []string) {
+// Only formula IDs with verified hidden ink in the document may disappear.
+// The browser must also report the matching aria-hidden mark in its block.
+func hiddenFormulas(blocks []projectedNode) []string {
+	var ids []string
+	for _, block := range blocks {
+		for _, raw := range block.body.list() {
+			span := asMap(raw)
+			if span["type"] == "math" && span["aria_hidden"] == "true" {
+				ids = append(ids, toS(span["node"]))
+			}
+		}
+	}
+	return ids
+}
+
+func validateRendering(inventory *domSnapshot, ids, hidden []string) {
 	observed := []string{}
 	for _, id := range inventory.ids.list() {
 		observed = append(observed, toS(id))
@@ -478,7 +501,11 @@ func validateRendering(inventory *domSnapshot, ids []string) {
 	rejectIf(!slices.Equal(observed, ids), "Browser changed or duplicated anchors")
 	verifyPageBreaks(inventory, ids)
 	expectEqual(inventory.brokenLinks.required(), int64(0), "Broken browser references")
-	rejectIf(len(inventory.invisible.list()) > 0, "Invisible browser content")
+	var invisible []string
+	for _, id := range inventory.invisible.list() {
+		invisible = append(invisible, toS(id))
+	}
+	rejectIf(!slices.Equal(invisible, hidden), "Invisible browser content")
 	rejectIf(!truthy(inventory.nativeMath.required()) || !truthy(inventory.mathNamespaces.required()), "Native MathML unavailable or invalid")
 	for _, fraction := range inventory.fractions.list() {
 		rejectIf(!truthy(fraction), "Fraction layout failed")
@@ -559,8 +586,15 @@ func pageAnchors(document paperView) []string {
 	}
 	// The long descriptions of figures (decisions 096, 110): each a disclosure and its text.
 	for _, span := range imageSpans(document) {
+		if span.repeat {
+			continue // every printed copy refers to the first disclosure
+		}
 		if _, described := htmlkit.LongDescription(span.record); described {
-			anchors = append(anchors, htmlkit.DescriptionID(span.record), htmlkit.DetailsID(span.record))
+			id := toS(span.id.required())
+			anchors = append(anchors, htmlkit.DescriptionID(span.record), htmlkit.DetailsID(span.record), id+"-summary")
+			if details, ok := span.record["description_details"].(string); ok && strings.TrimSpace(details) != "" {
+				anchors = append(anchors, id+"-more")
+			}
 		}
 	}
 	// The bibliography run's wrapper (decision 111), when the page writes it: the English page's

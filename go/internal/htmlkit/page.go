@@ -2,8 +2,10 @@ package htmlkit
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/figures"
 	"github.com/sarielhp/relatex/internal/fontmodel"
 	"github.com/sarielhp/relatex/internal/langtag"
@@ -43,7 +45,7 @@ func LongDescriptionSpan(span *paperdoc.Span) (string, bool) {
 	if span == nil || span.LongDescription == nil {
 		return "", false
 	}
-	return *span.LongDescription, strings.TrimSpace(*span.LongDescription) != ""
+	return *span.LongDescription, figdesc.HasText(*span.LongDescription)
 }
 
 // DescriptionIDSpan is the id of the element that holds an image's long description's text, which the
@@ -71,15 +73,28 @@ const LongDescriptionSummary = "Description of the figure"
 // LongDescriptionHTMLSpan is an image's long description as the WAI pattern for complex images has it
 // (decision 110): a disclosure after the block that holds the image, closed until the reader opens
 // it, its text the element aria-describedby names. The label is English, and says so on a page in
-// another language.
-func LongDescriptionHTMLSpan(doc *paperdoc.Document, span *paperdoc.Span, long string) string {
+// another language. Position counts the disclosures after this block, starting at one.
+func LongDescriptionHTMLSpan(doc *paperdoc.Document, span *paperdoc.Span, long string, position, total int) string {
 	lang := ""
 	if !strings.HasPrefix(DocumentLanguageOf(doc), "en") {
 		lang = " lang=\"en\""
 	}
-	return "<details id=\"" + DetailsIDSpan(span) + "\" data-kind=\"long-description\" class=\"long-description\"><summary" + lang +
-		">" + LongDescriptionSummary + "</summary><p id=\"" + DescriptionIDSpan(span) + "\">" + Escape(long) + "</p>" +
-		moreHTMLSpan(span, lang) + "</details>"
+	order := ""
+	if total > 1 {
+		order = " (" + strconv.Itoa(position) + " of " + strconv.Itoa(total) + ")"
+	}
+	summary := figureSummary(span, "-summary", lang, LongDescriptionSummary+order)
+	return `<details id="` + Escape(DetailsIDSpan(span)) + `" data-kind="long-description" class="long-description">` +
+		summary + `<p id="` + Escape(DescriptionIDSpan(span)) + `">` + Escape(long) + "</p>" +
+		moreHTMLSpan(span, lang, order) + "</details>"
+}
+
+// Keep the visible words first and use the image's own accessible name to identify
+// each control. The description itself remains separate from both control names.
+func figureSummary(span *paperdoc.Span, suffix, lang, label string) string {
+	image := Escape(spanID(span))
+	id := image + suffix
+	return `<summary` + lang + ` id="` + id + `" aria-labelledby="` + id + " " + image + `">` + label + "</summary>"
 }
 
 // MoreSummary is the visible label of a figure's details (decision 125).
@@ -88,16 +103,17 @@ const MoreSummary = "More about this figure"
 // moreHTMLSpan is a figure's details (decision 125), "" when it has none: a disclosure of its own inside
 // the description's, after the short text, so the image's aria-details names both and its
 // aria-describedby still names the short text only.
-func moreHTMLSpan(span *paperdoc.Span, lang string) string {
-	if span == nil || span.DescriptionDetails == nil || strings.TrimSpace(*span.DescriptionDetails) == "" {
+func moreHTMLSpan(span *paperdoc.Span, lang, order string) string {
+	if span == nil || span.DescriptionDetails == nil || !figdesc.HasText(*span.DescriptionDetails) {
 		return ""
 	}
-	return "<details class=\"figure-details\"><summary" + lang + ">" + MoreSummary + "</summary><p>" + Escape(*span.DescriptionDetails) + "</p></details>"
+	return `<details class="figure-details">` + figureSummary(span, "-more", lang, MoreSummary+order) +
+		"<p>" + Escape(*span.DescriptionDetails) + "</p></details>"
 }
 
 // FigurePathSpan is ImageSourceSpan for a plan already built for the document.
 func FigurePathSpan(displayed map[string]string, doc *paperdoc.Document, span *paperdoc.Span) string {
-	digest, _ := figures.Identity(map[string]any{"assets": doc.Assets}, span.Map())
+	digest, _ := figures.IdentityMedia(doc.AssetsInventory(), *span.Asset, span.Placement)
 	relative, named := displayed[digest]
 	if !named {
 		fail("Figure has no exported file: %s", digest)
@@ -168,6 +184,40 @@ func DocumentLanguageOf(doc *paperdoc.Document) string {
 func EnglishOf(doc *paperdoc.Document) bool {
 	tag := strings.ToLower(DocumentLanguageOf(doc))
 	return tag == "" || strings.HasPrefix(tag, "en")
+}
+
+// FallbackTitle is the placeholder <title> emitted when a document has no typed frontmatter title.
+const FallbackTitle = "Reading copy"
+
+// EPUBFallbackTitle is the placeholder dc:title emitted when an EPUB package has no title.
+const EPUBFallbackTitle = "Untitled document"
+
+// IsPlaceholderTitle reports whether title is empty, whitespace-only, or one of relatex's generic
+// fallback titles (which do not describe the document's topic or purpose for WCAG 2.4.2).
+func IsPlaceholderTitle(title string) bool {
+	normalized := strings.Join(strings.Fields(title), " ")
+	return normalized == "" || normalized == FallbackTitle || normalized == EPUBFallbackTitle
+}
+
+// HasRealTitle reports whether title is descriptive for WCAG 2.4.2: non-empty and not a generic
+// fallback, unless the document's own typed frontmatter explicitly records that exact title.
+func HasRealTitle(doc *paperdoc.Document, title string) bool {
+	normalized := strings.Join(strings.Fields(title), " ")
+	if normalized == "" {
+		return false
+	}
+	if !IsPlaceholderTitle(normalized) {
+		return true
+	}
+	if doc == nil {
+		return false
+	}
+	front, ok := doc.FrontmatterRecord()
+	if !ok {
+		return false
+	}
+	raw, _ := front["title"].(string)
+	return strings.Join(strings.Fields(raw), " ") == normalized
 }
 
 // WCAGClaim is the only conformance the accessibility report states and the EPUB package claims

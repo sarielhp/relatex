@@ -8,19 +8,13 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/artifacts"
-	// The recorded kernel crossing stays until the protected architecture ratchet shrinks it; the
-	// resource root itself travels through the conversion options.
-	_ "github.com/sarielhp/relatex/internal/authormath"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/diagnostics"
 	"github.com/sarielhp/relatex/internal/engine"
-	"github.com/sarielhp/relatex/internal/epub"
-	"github.com/sarielhp/relatex/internal/exportwriter"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/input"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/texsandbox"
-	"github.com/sarielhp/relatex/internal/typstsource"
 )
 
 // Options are GeneralConversion.new's arguments: the input, output, work directory, main file
@@ -140,13 +134,10 @@ type conversion struct {
 	sourceMap    map[string]any
 	// chapterPages are the pages the parts and chapters begin on, where the layout is cut into files.
 	chapterPages []int64
-	// pageList is where each page of the PDF begins in the reading order, for the EPUB page list.
-	pageList    []epub.PageMark
+	stageState
 	exportRoot  string
 	exports     ojson.Object
 	diagnostics *diagnostics.Diagnostics
-	// bibliography is the typst-source writer's bibliography inputs, read once (decision 172).
-	bibliography *typstsource.Bibliography
 }
 
 // Convert is GeneralConversion.new(input, output:, work:, main:, engine:, **options).run: the
@@ -232,11 +223,7 @@ func (c *conversion) validate() {
 	if options.Synctex == "word" && !options.Synchronize {
 		fail("Word SyncTeX requires synchronization")
 	}
-	valid := len(options.Formats) > 0
-	for _, format := range options.Formats {
-		valid = valid && slices.Contains(exportwriter.Formats, format)
-	}
-	if !valid {
+	if !validFormats(options.Formats) {
 		fail("Invalid conversion formats")
 	}
 	if options.VerifyBrowser && !slices.Contains(options.Formats, "html") {

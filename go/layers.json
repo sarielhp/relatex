@@ -7,15 +7,15 @@
     "outputs": ["model", "utilities"],
     "orchestration": ["orchestration", "core", "model", "outputs", "utilities"]
   },
-  "output_libraries": ["glyphnames", "htmlkit", "mathexport", "pagetree", "pdffonts", "split"],
+  "output_libraries": ["glyphnames", "htmlkit", "mathexport", "pagetree", "pdffonts", "split", "typstsource/code", "typstsource/core", "typstsource/markup", "typstsource/footnotes", "typstsource/theorems", "typstsource/bibliography", "typstsource/front", "typstsource/ieeehead", "typstsource/panels", "typstsource/slides", "typstsource/numbering", "typstsource/pagesetup", "typstsource/text", "typstsource/typstfloats", "typstsource/typstmath", "typstsource/typsttables", "typstsource/blocks", "typstsource/typstinline", "typstsource/typstheadings"],
   "output_groups": [["html", "split"], ["alttext", "figscan"]],
   "layers": {
     "utilities": [
-      "affine", "authordir", "bibclean", "bibstyle", "canonjson", "command", "confusables", "fold", "fspath", "gaplocate", "geometry", "inkdiff", "legacyinput", "lockfile", "ojson", "omap", "records", "rubynum", "rubyuri", "schema", "stagefail", "stream", "texaccents", "typstvendor", "resourcestager", "tryarxiv",
+      "affine", "authordir", "bibclean", "bibstyle", "canonjson", "collectbundle", "command", "confusables", "fold", "fspath", "gaplocate", "geometry", "inkdiff", "legacyinput", "lockfile", "ojson", "omap", "records", "rubynum", "rubyuri", "schema", "stagefail", "stream", "texaccents", "typstvendor", "resourcestager", "tryarxiv",
       "reportclone", "wcag", "xmltree", "zgzip"
     ],
     "model": [
-      "area/floats", "area/formulas", "area/headings", "area/lists", "areas", "authortex", "authorhints", "bookindex", "bundle", "contrast", "diagnostics", "extlinks", "figdesc", "figures", "judgefile",
+      "area/floats", "area/formulas", "area/headings", "area/lists", "area/tables", "areas", "authortex", "authorhints", "bookindex", "bundle", "contrast", "diagnostics", "extlinks", "figdesc", "figures", "judgefile",
       "fontmodel", "frontmatter", "frontpage", "glyphowner", "inline", "langtag", "language", "links", "mathintent", "mathml", "mathsource",
       "mathtokens", "mediamodel", "nativetrace", "paintmodel", "paperdoc", "printtree", "roles", "sourcealt", "sourcemap", "sourcetext",
       "stylemodel", "svgoutline", "tablemodel", "tablemodel/tablefixture"
@@ -23,12 +23,12 @@
     "core": [
       "artifacts", "assets", "authormath", "engine", "evidence", "fontbinding", "formulatex", "input",
       "layout", "media", "notes", "papersource", "pdfpaint", "reading", "sourcefonts",
-      "structure", "synchronize", "area/tables", "texsandbox", "textstyle"
+      "structure", "synchronize", "texsandbox", "textstyle"
     ],
     "outputs": [
       "a11ylint", "accessibility", "alttext", "browser", "epub", "figscan", "glyphnames", "html", "htmlkit", "mathexport", "pagetree", "pdffonts", "reviewpage",
-      "pdftag", "pdfua", "semantic", "split", "syncdemo", "synctexout", "typstsource"
+      "pdftag", "pdfua", "semantic", "split", "syncdemo", "synctexout", "typstsource", "typstsource/code", "typstsource/core", "typstsource/markup", "typstsource/footnotes", "typstsource/theorems", "typstsource/bibliography", "typstsource/front", "typstsource/ieeehead", "typstsource/panels", "typstsource/slides", "typstsource/numbering", "typstsource/pagesetup", "typstsource/text", "typstsource/typstfloats", "typstsource/typstmath", "typstsource/typsttables", "typstsource/blocks", "typstsource/typstinline", "typstsource/typstheadings"
     ],
-    "orchestration": ["a11yreport", "cli", "cmd/printtree-dump", "cmd/relatex", "cmd/relatex-ui", "cmd/stageresources", "cmd/try_arxiv", "exportwriter", "pipeline", "resources"]
+    "orchestration": ["a11yreport", "cli", "cmd/printtree-dump", "cmd/relatex", "cmd/relatex-ui", "cmd/stageresources", "cmd/try_arxiv", "cmd/typstfields", "exportwriter", "pipeline", "resources"]
   }
 }

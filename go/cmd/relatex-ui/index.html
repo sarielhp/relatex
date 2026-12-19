@@ -1077,7 +1077,7 @@ td code{ background:var(--code-bg); padding:.05rem .3rem; border-radius:.3rem; d
     } else if (figure.needs_review) {
       head.appendChild(make('span', 'badge badge-review', 'Needs review'));
     } else {
-      head.appendChild(make('span', 'badge badge-ok', 'Described'));
+      head.appendChild(make('span', 'badge badge-ok', figure.decorative ? 'Decorative' : 'Described'));
     }
     card.appendChild(head);
 

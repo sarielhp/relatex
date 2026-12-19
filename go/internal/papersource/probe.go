@@ -40,9 +40,6 @@ func New(root, directory string, options Options, diags *diagnostics.Diagnostics
 	}
 	s := &Source{Root: root, directory: resolved, sourceFonts: options.SourceFonts, authorMath: options.AuthorMath,
 		engine: options.Engine, diagnostics: diags, hints: options.Hints, areas: options.Areas}
-	if s.engine == "" {
-		s.engine = DefaultEngine()
-	}
 	if err := s.readProbe(); err != nil {
 		return nil, evidenceError("Invalid paper evidence: ", err)
 	}

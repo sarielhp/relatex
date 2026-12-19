@@ -100,35 +100,43 @@ func (r *cmdRunner) broadcast(kind string, payload any) {
 	}
 }
 
-func (r *cmdRunner) start(parent context.Context, dir, bin string, args []string) (string, error) {
+func (r *cmdRunner) reserve(parent context.Context, command string) (context.Context, error) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.running {
-		r.mu.Unlock()
-		return "", errors.New("a command is already running; wait or cancel it first")
+		return nil, errors.New("a command is already running; wait or cancel it first")
 	}
 	ctx, cancel := context.WithCancel(parent)
-	cmdStr := formatCommand(bin, args)
 	r.running = true
-	r.activeCmd = cmdStr
+	r.activeCmd = command
 	r.cancelFn = cancel
-	r.mu.Unlock()
+	return ctx, nil
+}
 
+func (r *cmdRunner) release() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cancelFn()
+	r.running = false
+	r.activeCmd = ""
+	r.cancelFn = nil
+}
+
+func (r *cmdRunner) start(parent context.Context, dir, bin string, args []string) (string, error) {
+	cmdStr := formatCommand(bin, args)
+	ctx, err := r.reserve(parent, cmdStr)
+	if err != nil {
+		return "", err
+	}
 	fmt.Printf("$ %s\n", cmdStr)
 	r.broadcast("start", map[string]any{"command": cmdStr})
 
-	go r.execAndStream(ctx, cancel, dir, bin, args)
+	go r.execAndStream(ctx, dir, bin, args)
 	return cmdStr, nil
 }
 
-func (r *cmdRunner) execAndStream(ctx context.Context, cancel context.CancelFunc, dir, bin string, args []string) {
-	defer func() {
-		cancel()
-		r.mu.Lock()
-		r.running = false
-		r.activeCmd = ""
-		r.cancelFn = nil
-		r.mu.Unlock()
-	}()
+func (r *cmdRunner) execAndStream(ctx context.Context, dir, bin string, args []string) {
+	defer r.release()
 	_, err := r.execOne(ctx, dir, bin, args)
 	code := exitCode(err)
 	fmt.Printf("[done: exit %d]\n", code)
@@ -357,11 +365,11 @@ func (a *app) buildArgs(req runRequest) ([]string, error) {
 		if err := validateFigureKey(req.Key); err != nil {
 			return nil, err
 		}
-		return []string{"alt", "accept", req.Key, a.paperDir}, nil
+		return a.reviewProductArgs([]string{"alt", "accept", req.Key, a.paperDir}), nil
 	case "alt_accept_all":
-		return []string{"alt", "accept", "--all", a.paperDir}, nil
+		return a.reviewProductArgs([]string{"alt", "accept", "--all", a.paperDir}), nil
 	case "alt_review":
-		return []string{"alt", "review", a.paperDir}, nil
+		return a.reviewProductArgs([]string{"alt", "review", a.paperDir}), nil
 	case "certify":
 		return a.appendOutput([]string{a.target, "--accessible"}, req.Output), nil
 	case "convert":

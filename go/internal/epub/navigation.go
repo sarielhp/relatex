@@ -10,6 +10,16 @@ import (
 // NavigationName is the navigation document: table of contents and landmarks.
 const NavigationName = "nav.xhtml"
 
+// Only generated labels are English. Contents links and page labels
+// retain the book's language or their own explicit language.
+func englishLabels(lang string) string {
+	base, _, _ := strings.Cut(lang, "-")
+	if strings.EqualFold(base, "en") {
+		return ""
+	}
+	return ` lang="en" xml:lang="en"`
+}
+
 // navigation is nav.xhtml: the table of contents from the page's own (its headings, each link
 // pointing into the content document that holds the heading), and the landmarks: the contents,
 // the start of the text, and the bibliography when the document has one; and the page list of
@@ -24,27 +34,29 @@ func navigation(p *page, documents []contentDocument, pages []pageEntry, title s
 	}
 	builder.WriteString(`><head><meta charset="utf-8"/><title>` + textEscaper.Replace(title) + `</title>` +
 		`<link rel="stylesheet" href="` + StylesheetName + `"/></head><body>`)
-	builder.WriteString(`<nav epub:type="toc" role="doc-toc" id="toc"><h1>Contents</h1>`)
-	serialize(&builder, contentsList(documents, owner, title))
+	english := englishLabels(lang)
+	builder.WriteString(`<nav epub:type="toc" role="doc-toc" id="toc" tabindex="-1"><h1` + english + `>Contents</h1>`)
+	serialize(&builder, contentsList(p, documents, owner, title))
 	builder.WriteString(`</nav>`)
-	builder.WriteString(`<nav epub:type="landmarks" id="landmarks" hidden="hidden"><h2>Landmarks</h2><ol>` +
+	builder.WriteString(`<nav epub:type="landmarks" id="landmarks" hidden="hidden"` + english + `><h2>Landmarks</h2><ol>` +
+		`<li><a epub:type="toc" href="` + NavigationName + `#toc">Contents</a></li>` +
 		`<li><a epub:type="bodymatter" href="` + FirstDocument + `">Start of content</a></li>`)
 	if target := bibliographyTarget(documents, owner); target != "" {
 		builder.WriteString(`<li><a epub:type="bibliography" href="` + attributeEscaper.Replace(target) + `">Bibliography</a></li>`)
 	}
 	builder.WriteString("</ol></nav>")
-	writePageList(&builder, pages)
+	writePageList(&builder, pages, english)
 	builder.WriteString("</body></html>\n")
 	return builder.String()
 }
 
 // writePageList writes the page-list navigation: each page of the print edition, by its label,
 // linked to its page-break marker; nothing without marks.
-func writePageList(builder *strings.Builder, pages []pageEntry) {
+func writePageList(builder *strings.Builder, pages []pageEntry, english string) {
 	if len(pages) == 0 {
 		return
 	}
-	builder.WriteString(`<nav epub:type="page-list" role="doc-pagelist" id="page-list" hidden="hidden"><h2>Pages</h2><ol>`)
+	builder.WriteString(`<nav epub:type="page-list" role="doc-pagelist" id="page-list" hidden="hidden"><h2` + english + `>Pages</h2><ol>`)
 	for _, entry := range pages {
 		builder.WriteString(`<li><a href="` + attributeEscaper.Replace(entry.href) + `">` + textEscaper.Replace(entry.label) + `</a></li>`)
 	}
@@ -53,13 +65,19 @@ func writePageList(builder *strings.Builder, pages []pageEntry) {
 
 // contentsList is the table of contents as a list: a copy of the page's contents list with its
 // links into the package, or one entry for the whole document when the page has none.
-func contentsList(documents []contentDocument, owner map[string]int, title string) *pagetree.Node {
+func contentsList(p *page, documents []contentDocument, owner map[string]int, title string) *pagetree.Node {
 	list := pageContents(documents)
+	if list == nil && p != nil {
+		list = p.contents
+	}
 	if list == nil {
+		link := &pagetree.Node{Name: "a", Attrs: []pagetree.Attribute{{Name: "href", Value: FirstDocument}}}
 		if title == "" {
 			title = "Document"
+			link.SetAttr("lang", "en")
+			link.SetAttr("xml:lang", "en")
 		}
-		link := &pagetree.Node{Name: "a", Attrs: []pagetree.Attribute{{Name: "href", Value: FirstDocument}}, Children: []*pagetree.Node{{Text: title}}}
+		link.Children = []*pagetree.Node{{Text: title}}
 		return &pagetree.Node{Name: "ol", Children: []*pagetree.Node{{Name: "li", Children: []*pagetree.Node{link}}}}
 	}
 	list = pagetree.Clone(list)
@@ -71,20 +89,30 @@ func contentsList(documents []contentDocument, owner map[string]int, title strin
 		}
 		n.SetAttr("href", packageLink(documents, owner, href[1:]))
 		if strings.TrimSpace(n.TextContent()) == "" {
-			n.Children = []*pagetree.Node{{Text: fallbackLabel(headings[href[1:]])}}
+			text, lang := fallbackLabel(headings[href[1:]])
+			n.Children = []*pagetree.Node{{Text: text}}
+			if lang != "" {
+				n.SetAttr("lang", lang)
+				n.SetAttr("xml:lang", lang)
+			}
+			// A generic name on an old empty contents link masks the recovered text.
+			n.Attrs = slices.DeleteFunc(n.Attrs, func(a pagetree.Attribute) bool {
+				return a.Name == "aria-label" && a.Value == "Heading"
+			})
 		}
 	})
 	return list
 }
 
-// fallbackLabel names a heading whose contents entry has no text (a heading of formulas only).
-func fallbackLabel(heading *pagetree.Node) string {
+// fallbackLabel recovers a missing contents label from the actual heading.
+func fallbackLabel(heading *pagetree.Node) (string, string) {
 	if heading != nil {
-		if text := strings.Join(strings.Fields(heading.TextContent()), " "); text != "" {
-			return text
+		if text := strings.Join(strings.Fields(heading.HeadingText()), " "); text != "" {
+			lang, _ := heading.Attr("lang")
+			return text, lang
 		}
 	}
-	return "Untitled section"
+	return "Untitled section", "en"
 }
 
 func packageLink(documents []contentDocument, owner map[string]int, id string) string {

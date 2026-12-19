@@ -113,6 +113,8 @@ type Reading struct {
 	ItalicTranspose int
 	// Speech are the author's speech hints (decision 122), macro name -> spoken name.
 	Speech Speech
+	// StandardOperators counts direct, unredefined uses of hinted symbol commands.
+	StandardOperators map[string]int
 }
 
 // Count is the number of occurrences of the concept.
@@ -125,14 +127,41 @@ func Read(tex string, macros Macros, speech ...Speech) Reading {
 	for _, extra := range speech {
 		maps.Copy(hints, extra)
 	}
-	expanded := expand(tokenize(tex), macros, 0)
+	source := tokenize(tex)
+	expanded := expand(source, macros, 0)
 	s := &scanner{tokens: expanded, counts: map[Concept]int{}, singleClean: true, doubleClean: true, ketClean: true}
 	s.run()
 	reading := s.reading()
 	if len(hints) > 0 {
 		reading.Speech = hints
+		reading.StandardOperators = standardOperators(source, macros, hints)
 	}
 	return reading
+}
+
+// A printed script I or R can also be a variable. Only an explicit
+// command in verified author math can justify the corresponding hint.
+func standardOperators(source []token, macros Macros, hints Speech) map[string]int {
+	counts := map[string]int{}
+	for _, item := range source {
+		if item.kind != 'c' {
+			continue
+		}
+		// A macro can discard a command supplied as an argument.
+		if macros[item.text].Parameters > 0 {
+			return nil
+		}
+		switch item.text {
+		case "string", "detokenize", "verb", "noexpand":
+			return nil
+		case "Im", "Re":
+			_, redefined := macros[item.text]
+			if _, ok := IntentName(hints[item.text]); ok && !redefined {
+				counts[item.text]++
+			}
+		}
+	}
+	return counts
 }
 
 // barFamily is the bar a concept is written with: "|" or "‖".

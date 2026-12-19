@@ -44,7 +44,7 @@ func TestObservedCellDestinationMustMatch(t *testing.T) {
 		}
 		check := func() (err error) {
 			defer verificationError(&err)
-			attrs := checkCellAnchor(readCell(observed), tc.want, []string{"style"})
+			attrs := checkCellAnchor(readCell(observed), tc.want, false, []string{"style"})
 			if slices.Contains(attrs, "id") != (tc.want != "") {
 				t.Fatal(attrs)
 			}
@@ -52,6 +52,29 @@ func TestObservedCellDestinationMustMatch(t *testing.T) {
 		}
 		if err := check(); (err == nil) != tc.valid {
 			t.Errorf("want %q, observed %q: %v", tc.want, tc.seen, err)
+		}
+	}
+}
+
+func TestCanonicalCellNeedsNegativeTabIndex(t *testing.T) {
+	for _, index := range []string{"", "0", "-1", "1"} {
+		observed := map[string]any{"id": "cell"}
+		if index != "" {
+			observed["tabindex"] = index
+		}
+		for _, focus := range []bool{false, true} {
+			check := func() (err error) {
+				defer verificationError(&err)
+				attrs := checkCellAnchor(readCell(observed), "cell", focus, []string{"style"})
+				if slices.Contains(attrs, "tabindex") != focus {
+					t.Fatal(attrs)
+				}
+				return nil
+			}
+			valid := focus && index == "-1" || !focus && index == ""
+			if err := check(); (err == nil) != valid {
+				t.Errorf("destination %t, tabindex %q: %v", focus, index, err)
+			}
 		}
 	}
 }

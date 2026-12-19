@@ -2,6 +2,7 @@ package browser
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"path/filepath"
 	"slices"
@@ -30,28 +31,39 @@ func pixels(value any) float64 {
 }
 
 type imageSpan struct {
+	repeat                                     bool
 	record                                     map[string]any // passed intact to the figure and HTML schema adapters
 	id, asset, width, height, depth, placement field
 }
 
 func readImageSpan(record map[string]any) imageSpan {
 	r := fieldsOf(record)
-	return imageSpan{record, r("id"), r("asset"), r("width_sp"), r("height_sp"), r("depth_sp"), r("placement")}
+	return imageSpan{false, record, r("id"), r("asset"), r("width_sp"), r("height_sp"), r("depth_sp"), r("placement")}
 }
 
 // imageSpans follows reading order, including rich table cells in display order.
 func imageSpans(document paperView) []imageSpan {
 	var result []imageSpan
+	prints := map[string]int{}
 	nodes := document.nodes()
 	for _, id := range document.blocks() {
-		for _, span := range inline.Flat(document.resourceRoot, fetchList(nodeByID(nodes, id), "content"), true) {
+		for _, shown := range inline.FlatShown(document.resourceRoot, fetchList(nodeByID(nodes, id), "content")) {
+			span := shown.Span
 			// A symbol drawn as a picture (an author's QED mark, the duck; decision 176) shows its image as an img,
 			// as PaperImages.occurrences counts it (books/0004: "Browser changed paper image count").
 			if image, ok := asMap(span)["image"].(map[string]any); ok && fetch(span, "type") == "symbol" {
 				span = image
 			}
 			if fetch(span, "type") == "image" {
-				result = append(result, readImageSpan(span))
+				id := fetchString(span, "id")
+				prints[id]++
+				if shown.Repeat {
+					span = maps.Clone(span)
+					span["id"] = fmt.Sprintf("%s-print-%d", id, prints[id])
+				}
+				image := readImageSpan(span)
+				image.repeat = shown.Repeat
+				result = append(result, image)
 			}
 		}
 	}
@@ -251,7 +263,10 @@ func validateLists(inventory *domSnapshot, structures []projectedNode, nodes map
 			if kind == "list_item" && descItems[node.id.stringValue()] {
 				tag = "div"
 			}
-			expected = append(expected, mergeMaps(node.identity(), map[string]any{"tag": tag, "list_style": listStyleType(nodeByID(nodes, node.id.raw))}))
+			expected = append(expected, toCanon(expectedList{
+				ID: node.id.raw, Type: node.kind.raw, Tag: tag,
+				ListStyle: listStyleType(nodeByID(nodes, node.id.raw)),
+			}))
 		}
 	}
 	expectEqual(inventory.lists.list(), expected, "Browser changed semantic list elements or markers")
@@ -278,7 +293,10 @@ func validateFloats(root string, inventory *domSnapshot, structures []projectedN
 			parent = floatParent(structures, node.id.required())
 			tag = captionTag(structures, nodes, parent, node.id.required())
 		}
-		expected = append(expected, mergeMaps(node.identity(), map[string]any{"tag": tag, "caption": nil, "role": role, "float_parent": parent}))
+		expected = append(expected, toCanon(expectedFloat{
+			ID: node.id.raw, Type: node.kind.raw, Tag: tag,
+			Caption: nil, Role: role, FloatParent: parent,
+		}))
 	}
 	expectEqual(inventory.floats.list(), expected, "Browser changed semantic float/caption associations")
 }
@@ -328,8 +346,14 @@ func verifyPageTotals(inventory *domSnapshot, document paperView) {
 		if node.kind.raw != "document_page_total" {
 			continue
 		}
-		expected = append(expected, mergeMaps(fieldRecord(node.id, node.count, node.sourceLabel, node.digest, node.anchor),
-			map[string]any{"text": "Source PDF: " + toS(node.count.required()) + " pages.", "visible": true}))
+		expected = append(expected, toCanon(expectedPageTotal{
+			ID: node.id.raw, Count: node.count.raw,
+			SourceLabel: optionalField(node.sourceLabel),
+			PDFSHA256:   optionalField(node.digest),
+			Anchor:      optionalField(node.anchor),
+			Text:        "Source PDF: " + toS(node.count.required()) + " pages.",
+			Visible:     true,
+		}))
 	}
 	expectEqual(inventory.pageTotals.list(), expected, "Browser changed document page metadata")
 }
@@ -337,15 +361,7 @@ func verifyPageTotals(inventory *domSnapshot, document paperView) {
 // safeInventory is the inventory validate_rendering! reads: the document's own images, links
 // and linked files set aside.
 func safeInventory(inventory *domSnapshot, document paperView, images int) *domSnapshot {
-	fonts := []string{}
-	if catalog, ok := document.fonts.raw.(map[string]any); ok {
-		items, _ := catalog["items"].([]any)
-		for _, value := range items {
-			if file, ok := asMap(value)["file"].(map[string]any); ok {
-				fonts = append(fonts, toS(file["name"]))
-			}
-		}
-	}
+	fonts := readFontCatalog(document.fonts.raw).fileNames()
 	if mathexport.AccentFontUsed(document.record) {
 		fonts = append(fonts, mathexport.AccentFile)
 	}

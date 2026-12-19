@@ -11,7 +11,8 @@
 \msg_redirect_name:nnn { hooks } { cant-patch } { warning }
 \clist_map_inline:nn {figure,figure*,table,table*,wrapfigure,wraptable}
   {\AddToHook{env/#1/begin}[relatex-external-float]
-     {\directlua{ltd.float_begin('\str_if_eq:nnTF{#1}{figure*}{figure}{\str_if_eq:nnTF{#1}{table*}{table}{\str_if_eq:nnTF{#1}{wrapfigure}{figure}{\str_if_eq:nnTF{#1}{wraptable}{table}{#1}}}}')}}
+     {\directlua{ltd.float_begin('\str_if_eq:nnTF{#1}{figure*}{figure}{\str_if_eq:nnTF{#1}{table*}{table}{\str_if_eq:nnTF{#1}{wrapfigure}{figure}{\str_if_eq:nnTF{#1}{wraptable}{table}{#1}}}}',\str_if_eq:nnTF{#1}{figure*}{true}{\str_if_eq:nnTF{#1}{table*}{true}{false}})}}
+   \AddToHook{env/#1/end}[relatex-external-float]{\directlua{ltd.float_width()}}
    \AddToHook{env/#1/after}[relatex-external-float]{\directlua{ltd.float_end()}}}
 \ExplSyntaxOff
 \RequirePackage{relatex-other-floats}

@@ -105,28 +105,36 @@ func (m *markdown) inDescriptionList(id string) bool {
 var sectionNumber = regexp.MustCompile(`\A(\d+(?:\.\d+)*\.?)([\p{L}<*_])`)
 
 // separatedNumber is the heading's text with a space after its number where the reading glued the two
-// ("2.1Results"). The number is the one the collector saw the heading print where it observed one (the
-// semantics' printed_number, the heading-number switch): an observed unnumbered heading has none to separate
-// (\section*{3D models} keeps "3D"), and a number ending in a letter is not separated from a word it may begin
-// ("A" and "Appendix"). A heading the probe did not observe is read with sectionNumber, the frozen legacy reading.
+// ("2.1Results"). It consumes typed HeadingParts first, falling back to PrintedNumber or the legacy
+// sectionNumber pattern for older document.json files.
 func separatedNumber(node *paperdoc.Node, body string) string {
+	if node != nil && node.Semantics != nil && node.Semantics.HeadingParts != nil && node.Semantics.HeadingParts.Number != "" {
+		if separated, handled := separateWithNumber(node.Semantics.HeadingParts.Number, body); handled {
+			return separated
+		}
+		return body
+	}
 	if node == nil || node.Semantics == nil || node.Semantics.PrintedNumber == nil {
 		if match := sectionNumber.FindStringSubmatchIndex(body); match != nil {
 			return body[:match[3]] + " " + body[match[3]:]
 		}
 		return body
 	}
-	printed := *node.Semantics.PrintedNumber
+	separated, _ := separateWithNumber(*node.Semantics.PrintedNumber, body)
+	return separated
+}
+
+func separateWithNumber(printed, body string) (string, bool) {
 	last, _ := utf8.DecodeLastRuneInString(printed)
 	if printed == "" || unicode.IsLetter(last) {
-		return body
+		return body, true
 	}
 	for _, number := range []string{printed + ".", printed} {
 		if rest, found := strings.CutPrefix(body, number); found && glued.MatchString(rest) {
-			return number + " " + rest
+			return number + " " + rest, true
 		}
 	}
-	return body
+	return body, false
 }
 
 // glued is a heading text that runs on from its number without a space.
@@ -178,14 +186,18 @@ func (m *markdown) styledText(span *paperdoc.Span) string {
 // underline, soul's \st strikes out (decision 134).
 var markdownDecorations = map[string]string{"underline": "underline", "strike": "line-through"}
 
-// scripted: a citation number TeX set raised (script super) is a superscript, written as HTML (Markdown has
+// scripted: text TeX set raised or lowered (script "super" or "sub"), written as HTML (Markdown has
 // none of its own). Leading white space stays outside it.
 func scripted(span *paperdoc.Span, value string) string {
-	if span.Script == nil || *span.Script != "super" {
+	if span.Script == nil || (*span.Script != "super" && *span.Script != "sub") {
 		return value
 	}
+	tag := "sup"
+	if *span.Script == "sub" {
+		tag = "sub"
+	}
 	trimmed := strings.TrimLeft(value, spaceCharacters)
-	return value[:len(value)-len(trimmed)] + "<sup>" + trimmed + "</sup>"
+	return value[:len(value)-len(trimmed)] + "<" + tag + ">" + trimmed + "</" + tag + ">"
 }
 
 // underlined: decorated text (an underline, a strike-out) is written like small caps, as the page's

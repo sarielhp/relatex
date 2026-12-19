@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
+	"github.com/sarielhp/relatex/internal/mediamodel"
 )
 
 func fakeRelatex(t *testing.T, body string) string {
@@ -113,7 +114,7 @@ func TestTOMLBasicStringEscapes(t *testing.T) {
 func TestReviewFileRoundTrip(t *testing.T) {
 	figure := a11ySaveFigure{
 		Key: "plot-1", Alt: "A \"rising\" curve\nsecond line", Long: "Short\tlong",
-		Details: "Détails ☃ \\ end", ShownAlt: "shown alt", SHA256: "deadbeef", Approve: true,
+		Details: "Détails ☃ \\ end", ShownAlt: "shown alt", SHA256: "deadbeef", ReviewID: "reviewed-view", Approve: true,
 	}
 	content := renderReviewFile([]a11ySaveFigure{figure}, "2026-12-10")
 	for _, want := range []string{"[review]", `saved = "2026-12-10"`, `[figs."plot-1"]`} {
@@ -130,7 +131,7 @@ func TestReviewFileRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := figdesc.Decision{Key: "plot-1", Alt: figure.Alt, Long: figure.Long, Details: figure.Details,
-		Shown: "shown alt", SHA256: "deadbeef"}
+		Shown: "shown alt", SHA256: "deadbeef", ReviewID: "reviewed-view"}
 	if len(decisions) != 1 || decisions[0] != want {
 		t.Fatalf("decisions = %+v, want %+v", decisions, want)
 	}
@@ -154,6 +155,25 @@ func TestA11ySaveWritesOnlyApproved(t *testing.T) {
 	}
 	if len(decisions) != 1 || decisions[0].Key != "fig1" || decisions[0].Alt != `One "quoted" alt` || decisions[0].SHA256 != "sha1" {
 		t.Fatalf("decisions = %+v", decisions)
+	}
+}
+
+func TestA11ySaveStopsBeforeCertifyingARefusedReview(t *testing.T) {
+	a := testApp(t)
+	a.relatexBin = fakeRelatex(t, `case " $* " in
+	*" --strict "*) echo "Review changed. Check figure a." ; exit 1 ;;
+	esac
+	echo unexpected > certified`)
+	rec := doA11yReq(a, http.MethodPost, "/api/a11y/save", `{"figures":[{"key":"a","alt":"A map.","approve":true}]}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatal(rec.Body.String())
+	}
+	waitNotRunning(t, a.runner)
+	if a.phase() != "failed" {
+		t.Fatalf("expected import failure, got %s", a.phase())
+	}
+	if _, err := os.Stat(filepath.Join(a.paperDir, "certified")); !os.IsNotExist(err) {
+		t.Fatalf("ran certification despite refusal: %v", err)
 	}
 }
 
@@ -483,6 +503,45 @@ func TestA11yStatusUploadApproved(t *testing.T) {
 	}
 }
 
+func TestStaleFigureHasNoApprovalControl(t *testing.T) {
+	figure := &figdesc.Figure{Key: "plot", File: "figs/chart #1.svg", SHA256: "src"}
+	entry := &figdesc.Entry{Key: "plot", SHA256: "src", Provenance: figdesc.Model, Alt: "Draft."}
+	sidecar := &figdesc.Sidecar{Entries: map[string]*figdesc.Entry{"plot": entry}}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "figs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, figure.File), []byte("picture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	current := func() a11yFigure {
+		return buildA11yFigures([]*figdesc.Figure{figure}, sidecar, root, nil, nil, "")[0]
+	}
+	if row := current(); row.Editable || row.StatusClass != "stale" || row.ImageURL != "/figs/chart%20%231.svg" {
+		t.Fatalf("legacy view: %+v", row)
+	}
+	entry.View = "whole"
+	if row := current(); !row.Editable || row.StatusClass != "draft" {
+		t.Fatalf("matched draft: %+v", row)
+	}
+	figure.DisplaySHA256 = "other"
+	if row := current(); row.Editable || row.ImageURL != "" || row.StatusClass != "stale" {
+		t.Fatalf("changed display: %+v", row)
+	}
+}
+
+func TestReviewCommandsUseSelectedProduct(t *testing.T) {
+	a := testApp(t)
+	a.outputDir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(a.outputDir, "document.json.gz"), []byte("bundle"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := a.finishSteps()[0].Args
+	if !slices.Equal(args[len(args)-2:], []string{"--output", a.productDir()}) {
+		t.Fatalf("review import selects a different product: %v", args)
+	}
+}
+
 func TestBuildA11yFiguresPlacesAndEditable(t *testing.T) {
 	plot := &figdesc.Figure{Key: "plot", File: "figs/plot.svg", Caption: "A plot", SHA256: "abc123",
 		IDs: []string{"im1", "im2"}, Places: []figdesc.Place{{File: "main.tex", Line: 12}, {File: "ch.tex", Line: 3}}}
@@ -533,14 +592,19 @@ func TestA11yPageServesEmbeddedPage(t *testing.T) {
 	for _, want := range []string{`id="sidecar-notice"`, `role="alert"`, "sidecar_error",
 		"relatex/alt.toml cannot be read: ", ". Fix the file (it is in the paper directory), then reload this page.",
 		"pdfWindow.focus()", "(tally.draft || 0) + (tally.missing || 0) + (tally.stale || 0)",
-		"figure(s) still have an AI draft nobody reviewed, no description, or a description written for an earlier version of the figure. The PDF passes the machine checks, but only a person can confirm the descriptions are right: review them and save again.",
-		"Every figure description has been reviewed or written by a person.",
+		"Figures needing attention (", "Check missing descriptions, unreviewed drafts and changed pictures before saving.",
+		"No missing descriptions, pending drafts or stale entries reported. Check description accuracy against the figures.",
 		"'Open item: '", "' (WCAG '", "result.open_items",
 		`id="result-figure-review" class="result-review-warn" role="status"`,
 		".result-review-warn{ color:var(--warn); background:var(--warn-bg);",
 		"'PDF/UA status: ' + (result.status || 'unknown')"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("/a11y page lacks %q", want)
+		}
+	}
+	for _, unwarranted := range []string{"Every figure description has been reviewed or written by a person.", "The PDF passes the machine checks"} {
+		if strings.Contains(body, unwarranted) {
+			t.Errorf("review makes an unsupported claim: %s", unwarranted)
 		}
 	}
 	if got := strings.Count(body, "<h1"); got != 1 {
@@ -660,5 +724,69 @@ func TestA11ySidecarErrorInFiguresStatusAndSave(t *testing.T) {
 	}
 	if figuresResp.SidecarError != "" || a.a11yStatusSnapshot().SidecarError != "" {
 		t.Fatalf("valid sidecar reported error: figures=%q status=%q", figuresResp.SidecarError, a.a11yStatusSnapshot().SidecarError)
+	}
+}
+
+func TestDesktopCountsInferredDecorationOnce(t *testing.T) {
+	data := []byte("mark")
+	rep := mediamodel.Encoded(data, "image/png")
+	id := rep["sha256"].(string)
+	asset := map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": id, "representations": map[string]any{"original": rep}}
+	mark := map[string]any{"type": "image", "id": "mark", "asset": id, "source": "bullet.png", "decorative": true, "alt_provenance": figdesc.Inferred}
+	doc := map[string]any{"block_order": []any{"p"}, "assets": map[string]any{"items": map[string]any{id: asset}},
+		"nodes": map[string]any{"p": map[string]any{"id": "p", "type": "paragraph", "content": []any{mark}}}}
+	figures := figdesc.Figures("../../..", doc)
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "figs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, figures[0].File), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sidecar := &figdesc.Sidecar{Entries: map[string]*figdesc.Entry{}}
+	state := buildFigureState(figures[0], sidecar, root)
+	var counts FigureCounts
+	tallyFigure(&counts, state)
+	row := buildA11yFigures(figures, sidecar, root, nil, nil, "")[0]
+	if !state.Decorative || state.Provenance != figdesc.Inferred || counts.Missing != 0 || counts.Described != 1 ||
+		counts.Source != 0 || row.Editable || row.StatusClass != "done" {
+		t.Errorf("inferred ornament: %+v %+v %+v", state, counts, row)
+	}
+	sidecar.Entries["bullet"] = &figdesc.Entry{Alt: "Author override", Provenance: figdesc.Author}
+	if row := buildA11yFigures(figures, sidecar, root, nil, nil, "")[0]; !row.Editable || row.Alt != "Author override" {
+		t.Errorf("author correction: %+v", row)
+	}
+}
+
+func TestCompletePartialDescriptionInReview(t *testing.T) {
+	const saved = "[figs.plot]\nlong = \"Red is the control.\"\ndetails = \"Line A rises.\"\n"
+	figure := &figdesc.Figure{Key: "plot", File: "figs/plot.png", SHA256: "new", IDs: []string{"im1"}}
+	for _, hash := range []string{"", "new", "old"} {
+		sidecar, err := figdesc.Parse(saved + "sha256 = \"" + hash + "\"\nview = \"whole\"\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := buildA11yFigures([]*figdesc.Figure{figure}, sidecar, "", nil, nil, "")[0]
+		if hash == "old" {
+			if row.Editable || row.StatusClass != "stale" || !strings.Contains(row.Recovery, "alt set plot --alt") {
+				t.Errorf("offered an impossible import: %+v", row)
+			}
+			continue
+		}
+		state := buildFigureState(figure, sidecar, "")
+		if !state.Missing || !row.Editable || row.StatusClass != "missing" || row.Long != "Red is the control." || row.Details != "Line A rises." {
+			t.Errorf("incomplete review: %+v", row)
+		}
+		decision := figdesc.Decision{Key: row.Key, Alt: "Line chart.", Long: row.Long, Details: row.Details,
+			Shown: row.Alt, ShownLong: row.Long, ShownDetails: row.Details, SHA256: row.SHA256}
+		changed := decision
+		changed.ShownLong = "Earlier text."
+		if got, importErr := sidecar.Import([]figdesc.Decision{changed}, "2026-12-19"); importErr != nil || got.Refused["plot"] == "" {
+			t.Errorf("unseen change accepted: %+v %v", got, importErr)
+		}
+		result, err := sidecar.Import([]figdesc.Decision{decision}, "2026-12-19")
+		if err != nil || !slices.Equal(result.Edited, []string{"plot"}) || sidecar.Entries["plot"].Details != "Line A rises." || sidecar.Entries["plot"].SHA256 != "new" {
+			t.Errorf("import: %+v %v", result, err)
+		}
 	}
 }

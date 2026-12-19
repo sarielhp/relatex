@@ -58,7 +58,14 @@ func commandExamples() map[string][]clihelp.Example {
 			example("replay ATTEMPT", "Continue an earlier attempt with its settings, reusing its finished stages"),
 			example("replay ATTEMPT --force export,publish", "Rerun the export and publish stages"),
 		},
+		"collect": {
+			example("collect paper.tex -o bundle", "Collect TeX observables into bundle/ without exporting"),
+			example("collect paper.tex -o paper.rlx", "Collect and pack into a deterministic single-file .rlx archive"),
+			example("collect paper/ --main main.tex --no-cache", "Collect afresh into the managed bundle cache"),
+		},
 		"export": {
+			example("export bundle --output markdown --format markdown", "Markdown from a sealed CollectorBundle directory"),
+			example("export paper.rlx --output out --format html,markdown,typst-source", "Zero-TeX export from a single-file .rlx archive"),
 			example("export json-gz/document.json.gz --output markdown --format markdown", "Markdown from a finished conversion"),
 			example("export json-gz/document.json.gz --output typst --format typst-source", "Typst source"),
 			example("export json-gz/document.json.gz --output epub --format epub", "An EPUB package"),
@@ -92,6 +99,7 @@ func commandExamples() map[string][]clihelp.Example {
 			example("alt draft paper/", "Draft descriptions for the figures that have none (needs alt_text.command)"),
 			example("alt draft paper/ --allow-upload --limit 5", "Approve sending the figures and draft at most five"),
 		},
+		"alt rank":   {example("alt rank paper/ --html", "List priorities and write an offline page with the figures"), example("alt rank paper/ --allow-upload --limit 3", "Send at most three figures and descriptions to the configured reviewer")},
 		"alt review": {example("alt review paper/", "Write alt-review.html here: the review page of the figures")},
 		"alt accept": {
 			example("alt accept --all paper/", "Mark every draft reviewed"),

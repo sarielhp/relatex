@@ -153,3 +153,38 @@ func TestAdoptMarksAnEntryWithoutProvenance(t *testing.T) {
 		t.Fatalf("adopted %+v\n%s", entry, sidecar.Bytes())
 	}
 }
+
+func TestInvisibleDescriptionsCannotReplaceOrApproveText(t *testing.T) {
+	const invisible = " \u200b\u200f\u2067\ufe0f\u2069 "
+	for _, word := range []string{"می\u200cرود", "👩\u200d🔬", "→", "点", "٣"} {
+		if got := Normalize(word); got != word {
+			t.Errorf("lost %q, got %q", word, got)
+		}
+	}
+	if Normalize(invisible) != "" {
+		t.Error("format controls alone supplied a description")
+	}
+	side, err := Parse(reviewedSidecar + "\n[figs.empty]\nprovenance = \"model\"\nalt = \"" + invisible + "\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := side.Accept("empty", "today"); ok || err == nil {
+		t.Error("accepted invisible draft")
+	}
+	if ok, err := side.MarkSampled("empty", "today", "a,b", "test"); ok || err == nil {
+		t.Error("sampled invisible draft")
+	}
+	if err := side.Set("mine", "alt", invisible); err == nil || side.Entries["mine"].Alt != "My own words." {
+		t.Fatal("invisible edit overwrote an author's words")
+	}
+	for _, d := range []Decision{
+		{Key: "mine", Shown: "My own words.", Alt: invisible},
+		{Key: "mine", Shown: "My own words.", Alt: "Revised", Long: invisible},
+		{Key: "mine", Shown: "My own words.", Alt: "Revised", Long: "A plot", Details: invisible},
+	} {
+		got, err := side.Import([]Decision{d}, "today")
+		if err != nil || got.Refused["mine"] == "" || side.Entries["mine"].Alt != "My own words." {
+			t.Fatalf("invalid decision applied %+v %v", got, err)
+		}
+	}
+}

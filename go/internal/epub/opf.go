@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/htmlkit"
 )
 
 // PackageDirectory holds the package document and the publication's files inside the ZIP.
@@ -22,12 +24,13 @@ func container() string {
 
 // Metadata is what the package document says about the publication.
 type Metadata struct {
-	Identifier string // a URN
-	Title      string
-	Creators   []string
-	Language   string // a BCP 47 tag
-	Modified   string // CCYY-MM-DDThh:mm:ssZ
-	Source     string // dc:source: the print edition the page list follows; "" without a page list
+	Identifier  string // a URN
+	Title       string
+	Description string // dc:description: the document's abstract, when present
+	Creators    []string
+	Language    string // a BCP 47 tag
+	Modified    string // CCYY-MM-DDThh:mm:ssZ
+	Source      string // dc:source: the print edition the page list follows; "" without a page list
 	// PageBreakSource is the source of the page breaks (EPUB Accessibility 1.1 pageBreakSource):
 	// the PDF's identifier, else a statement naming the PDF by its title; "" without a page list.
 	PageBreakSource string
@@ -75,7 +78,8 @@ func itemID(href string, taken map[string]bool) string {
 // the content documents in reading order.
 func packageDocument(metadata Metadata, items []item, spine []string) string {
 	var builder strings.Builder
-	builder.WriteString(xmlDeclaration + `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id"`)
+	builder.WriteString(xmlDeclaration + `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id"` +
+		` prefix="a11y: http://www.idpf.org/epub/vocab/package/a11y/#"`)
 	if metadata.Language != "" {
 		builder.WriteString(` xml:lang="` + attributeEscaper.Replace(metadata.Language) + `"`)
 	}
@@ -93,7 +97,11 @@ func packageDocument(metadata Metadata, items []item, spine []string) string {
 	}
 	builder.WriteString("</manifest>\n<spine>\n")
 	for _, href := range spine {
-		builder.WriteString(`<itemref idref="` + ids[href] + `"/>` + "\n")
+		linear := ""
+		if href == NavigationName {
+			linear = ` linear="no"`
+		}
+		builder.WriteString(`<itemref idref="` + ids[href] + `"` + linear + "/>\n")
 	}
 	builder.WriteString("</spine>\n</package>\n")
 	return builder.String()
@@ -106,9 +114,12 @@ func writeMetadata(builder *strings.Builder, metadata Metadata) {
 	builder.WriteString(`<dc:identifier id="pub-id">` + textEscaper.Replace(metadata.Identifier) + "</dc:identifier>\n")
 	title := metadata.Title
 	if title == "" {
-		title = "Untitled document"
+		title = htmlkit.EPUBFallbackTitle
 	}
 	element("dc:title", title)
+	if metadata.Description != "" {
+		element("dc:description", metadata.Description)
+	}
 	for _, creator := range metadata.Creators {
 		element("dc:creator", creator)
 	}
@@ -128,7 +139,7 @@ func writeMetadata(builder *strings.Builder, metadata Metadata) {
 		// both are written for readers of either).
 		builder.WriteString(`<meta property="pageBreakSource">` + textEscaper.Replace(metadata.PageBreakSource) + "</meta>\n")
 	}
-	builder.WriteString(`<meta property="dcterms:modified">` + metadata.Modified + "</meta>\n")
+	builder.WriteString(`<meta property="dcterms:modified">` + textEscaper.Replace(metadata.Modified) + "</meta>\n")
 	for _, pair := range accessibilityMetadata(metadata.Access) {
 		builder.WriteString(`<meta property="` + pair[0] + `">` + textEscaper.Replace(pair[1]) + "</meta>\n")
 	}

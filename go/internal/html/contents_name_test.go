@@ -29,3 +29,22 @@ func TestContentsEntryWithoutTextIsNamed(t *testing.T) {
 		t.Errorf("contents %s", got)
 	}
 }
+
+// Math italic letters in headings flatten to plain ASCII letters and scripts stay intact in TOC entries.
+func TestContentsEntryUsesCleanAltTextForMath(t *testing.T) {
+	heading := map[string]any{"type": "heading", "semantics": map[string]any{"counter": "section"}, "content": []any{
+		map[string]any{"type": "text", "text": "1.3. The "},
+		map[string]any{"type": "math", "node": "mk"},
+		map[string]any{"type": "text", "text": "-enclosing disk in "},
+		map[string]any{"type": "math", "node": "mlp"}}}
+	mathK := map[string]any{"type": "math", "children": []any{}, "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>𝑘</mi></math>`}
+	mathLP := map[string]any{"type": "math", "children": []any{}, "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>𝐿</mi><mi>𝑝</mi></msup></math>`}
+	paper := testPaper(map[string]any{"main_block_order": []any{"h1"}}, map[string]any{"h1": heading, "mk": mathK, "mlp": mathLP})
+	got := paper.contents()
+	if !strings.Contains(got, `<a href="#h1">1.3. The k-enclosing disk in L^p</a>`) {
+		t.Errorf("contents %s", got)
+	}
+	if strings.ContainsRune(got, '𝑘') {
+		t.Errorf("raw math italic k leaked into contents: %s", got)
+	}
+}

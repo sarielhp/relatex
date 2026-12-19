@@ -339,11 +339,12 @@ func (t *tagger) bindPage(state *bindState, number int, page glyphowner.Page, fr
 		state.named[glyphRef{number, index}] = node != "" && !decisions[index]
 		if cell := t.cellLeaf(state.cells[number], pairs, index, node); cell != "" {
 			leaves[index], decisions[index] = cell, true
-			if t.builder.artifacts[cell] {
+			if t.paginationCell(cell, number) {
 				leaves[index] = ""
+			} else {
+				state.placed[cell] += len(normalized(painted[index].text))
 			}
 			check.Cells.Glyphs++
-			state.placed[cell] += len(normalized(painted[index].text))
 		} else if state.cuts[node] {
 			blocks[index] = node
 		}

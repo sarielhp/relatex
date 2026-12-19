@@ -56,6 +56,18 @@
         \directlua{ltd.flow.text_underline(2)}%
         \ltd@underline@text{\directlua{ltd.flow.text_underline(1)}#1}%
         \directlua{ltd.flow.text_underline_end()}%
-      \endgroup}}{}}}
+      \endgroup}}{}}%
+  % latex209.def consumes the first token of the argument with \@gobble.
+  % Inserting \directlua there would print its argument as superscript text.
+  \if@compatibility\else
+  \@ifundefined{@textsuperscript}{}{\ltd@ifhookable\@textsuperscript{1}{%
+    \let\ltd@textsuperscript\@textsuperscript
+    \protected\long\def\@textsuperscript#1{%
+      \ltd@textsuperscript{\directlua{ltd.flow.text_script(1)}#1}}}{}}%
+  \fi
+  \@ifundefined{@textsubscript}{}{\ltd@ifhookable\@textsubscript{1}{%
+    \let\ltd@textsubscript\@textsubscript
+    \protected\long\def\@textsubscript#1{%
+      \ltd@textsubscript{\directlua{ltd.flow.text_script(2)}#1}}}{}}}
 \PopDefaultHookLabel
 \endinput

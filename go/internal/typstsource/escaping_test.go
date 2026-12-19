@@ -11,7 +11,13 @@ import (
 	"unicode"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/typstinline"
 )
+
+func inlineText(e *testWriter, spans []*paperdoc.Span, ownerID string, skip int) string {
+	return typstinline.Inline(e.ctx, core.Env{}, spans, ownerID, skip)
+}
 
 // A listing, a rule and its tag (books/0001): the rule writes nothing, so the tag's "(1)"
 // follows the #raw call directly and must not become its arguments.
@@ -22,7 +28,7 @@ func TestCallBeforeParenthesisAcrossAnEmptyRunIsEnded(t *testing.T) {
 		{Type: "rule"},
 		{Type: "text", Text: new("(1)")},
 	}
-	got := (&exporter{}).inline(spans, "p", 0)
+	got := inlineText(hosted(core.DocFacts{}, &testWriter{}), spans, "p", 0)
 	if want := ` #raw("\\begin{equation} a=b \\end{equation}");(1)`; got != want {
 		t.Errorf("inline = %s, want %s", got, want)
 	}
@@ -32,8 +38,16 @@ func TestCallBeforeParenthesisAcrossAnEmptyRunIsEnded(t *testing.T) {
 		{Type: "rule"},
 		{Type: "text", Text: new(".Then")},
 	}
-	if got, want := (&exporter{}).inline(spans, "p", 0), `#emph[word];.Then`; got != want {
+	if got, want := inlineText(hosted(core.DocFacts{}, &testWriter{}), spans, "p", 0), `#emph[word];.Then`; got != want {
 		t.Errorf("inline = %s, want %s", got, want)
+	}
+	// Trailing space before "(" or "." already terminates the call and must be kept.
+	spans = []*paperdoc.Span{
+		{Type: "text", Text: new("Theorem"), Style: &paperdoc.Style{Series: new("bx")}},
+		{Type: "text", Text: new(" (see below)")},
+	}
+	if got, want := inlineText(hosted(core.DocFacts{}, &testWriter{}), spans, "p", 0), `#strong[Theorem] (see below)`; got != want {
+		t.Errorf("inline space before paren = %q, want %q", got, want)
 	}
 }
 
@@ -56,7 +70,7 @@ func TestEscapingFuzz(t *testing.T) {
 	source.WriteString("#set page(width: 40cm, height: auto)\n\n")
 	for index := range cases {
 		cases[index] = fuzzSpans(random)
-		fmt.Fprintf(&source, "ZQZ%d\n\nx %s QE\n\n", index, (&exporter{}).inline(cases[index], "p", 0))
+		fmt.Fprintf(&source, "ZQZ%d\n\nx %s QE\n\n", index, inlineText(hosted(core.DocFacts{}, &testWriter{}), cases[index], "p", 0))
 	}
 	source.WriteString("ZQZend\n")
 	directory := t.TempDir()
@@ -79,7 +93,7 @@ func TestEscapingFuzz(t *testing.T) {
 			if index+1 < len(extracted) {
 				got = extracted[index+1]
 			}
-			t.Errorf("case %d: text %q, want %q from %q", index, got, want, (&exporter{}).inline(spans, "p", 0))
+			t.Errorf("case %d: text %q, want %q from %q", index, got, want, inlineText(hosted(core.DocFacts{}, &testWriter{}), spans, "p", 0))
 		}
 	}
 }

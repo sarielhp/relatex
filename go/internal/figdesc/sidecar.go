@@ -246,12 +246,12 @@ func (s *Sidecar) LegacyCropDrafts(figures []*Figure) map[string]string {
 }
 
 // BySHA is an entry with drafted or reviewed text for the figure identity (its SHA-256, page and
-// box, decision 123) other than key; nil when there is none. A renamed figure, or another view of
-// the same page, reuses it instead of being sent again; another page or box does not.
+// box and rotation, decision 123) other than key. A renamed figure with the same view reuses
+// the draft without another request.
 func (s *Sidecar) BySHA(identity, key string, ambiguous map[string]string) *Entry {
 	for _, name := range s.Keys() {
 		entry := s.Entries[name]
-		if name != key && (entry.View == "whole" || ambiguous[name] != identity) && entry.Matches(identity) && entry.Alt != "" && entry.Provenance != Author {
+		if name != key && (entry.View == "whole" || ambiguous[name] != identity) && entry.Matches(identity) && HasText(entry.Alt) && entry.Provenance != Author {
 			return entry
 		}
 	}

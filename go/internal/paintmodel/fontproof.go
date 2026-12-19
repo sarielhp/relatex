@@ -1,19 +1,10 @@
 package paintmodel
 
 import (
-	"slices"
 	"strconv"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/fontmodel"
 )
-
-// FontProof holds the PDF identity and the native slots resolved from table font evidence.
-type FontProof struct {
-	PDFSHA256 string
-	Encodings map[string]map[string]string
-	Names     map[string]string
-}
 
 // ReadFonts checks proof coverage and resolves the covered fonts and slots.
 func ReadFonts(value any, glyphs []NativeGlyphInput) (FontProof, error) {
@@ -33,21 +24,34 @@ func ReadFonts(value any, glyphs []NativeGlyphInput) (FontProof, error) {
 	if !ok || !sameKeys(found, required.Keys()) {
 		return FontProof{}, refusal("Table font binding coverage differs")
 	}
-	result := FontProof{PDFSHA256: sha, Encodings: make(map[string]map[string]string, len(found)), Names: make(map[string]string, len(found))}
+	bindings := make(map[string]FontBindingRecord, len(found))
 	for name, item := range found {
 		entry, _ := required.Get(name)
-		binding, ok := item.(map[string]any)
-		if !ok || !sameKeys(binding, bindingFields) || binding["native_font"] != entry.Font ||
-			!sameSlots(binding["slots"], entry.Slots) {
+		raw, ok := item.(map[string]any)
+		if !ok || !sameKeys(raw, bindingFields) || raw["native_font"] != entry.Font ||
+			!sameSlots(raw["slots"], entry.Slots) {
 			return FontProof{}, refusal("Native slot binding identity differs")
 		}
-		resolved, err := readFontBinding(binding)
+		binding, err := decodeFontBindingMap(raw)
 		if err != nil {
 			return FontProof{}, err
 		}
-		result.Encodings[name], result.Names[name] = resolved.slots, resolved.pdfFont
+		bindings[name] = binding
 	}
-	return result, nil
+	return ReadFontsTyped(FontProofRecord{
+		SchemaVersion: TableFontsVersion,
+		PDFSHA256:     sha,
+		Bindings:      bindings,
+	}, glyphs)
+}
+
+// ValidateFontBinding checks one native font against the PDF faces and its slot texts.
+func ValidateFontBinding(record map[string]any) error {
+	binding, err := decodeFontBindingMap(record)
+	if err != nil {
+		return err
+	}
+	return ValidateFontBindingTyped(binding)
 }
 
 func sameSlots(value any, slots []int64) bool {
@@ -63,91 +67,83 @@ func sameSlots(value any, slots []int64) bool {
 	return true
 }
 
-type resolvedFont struct {
-	pdfFont string
-	slots   map[string]string
-}
-
-// ValidateFontBinding checks one native font against the PDF faces and its slot texts.
-func ValidateFontBinding(record map[string]any) error {
-	_, err := readFontBinding(record)
-	return err
-}
-
-func readFontBinding(record map[string]any) (resolvedFont, error) {
+func decodeFontBindingMap(record map[string]any) (FontBindingRecord, error) {
 	var read recordReader
 	font, ok := read.field(record, "pdf_font").(string)
 	if read.err != nil {
-		return resolvedFont{}, read.err
+		return FontBindingRecord{}, read.err
 	}
 	if !ok || FontName(font) != font || font == "" {
-		return resolvedFont{}, refusal("Invalid PDF font face identity")
+		return FontBindingRecord{}, refusal("Invalid PDF font face identity")
 	}
-	rawFaces := read.field(record, "faces")
-	if read.err != nil {
-		return resolvedFont{}, read.err
-	}
-	if err := checkFontFaces(rawFaces, font); err != nil {
-		return resolvedFont{}, err
+	faces, err := decodeFacesChecked(read.field(record, "faces"), font)
+	if err != nil {
+		return FontBindingRecord{}, err
 	}
 	rawSource := read.field(record, "source")
 	if read.err != nil {
-		return resolvedFont{}, read.err
-	}
-	var source *fontSource
-	if truthy(rawSource) {
-		var err error
-		source, err = readFontSource(record, rawSource)
-		if err != nil {
-			return resolvedFont{}, err
-		}
+		return FontBindingRecord{}, read.err
 	}
 	native := readText(&read, record, "native_font")
+	var source *FontSourceRecord
+	if truthy(rawSource) {
+		if read.err != nil {
+			// Preserve source checks before native_font read errors when source is present.
+			read.err = nil
+		}
+		source, err = decodeFontSourceMap(record, rawSource)
+		if err != nil {
+			return FontBindingRecord{}, err
+		}
+		native = readText(&read, record, "native_font")
+	}
 	if read.err != nil {
-		return resolvedFont{}, read.err
+		return FontBindingRecord{}, read.err
 	}
-	if source == nil && FontName(native) != font {
-		return resolvedFont{}, refusal("Native/PDF alias has no source binding")
+	rawSlots := readList(&read, record, "slots")
+	slots := make([]string, 0, len(rawSlots))
+	for _, item := range rawSlots {
+		slots = append(slots, readValue[string](&read, item, "a string"))
 	}
-	slots, err := resolveFontSlots(record, source)
-	if err != nil {
-		return resolvedFont{}, err
+	if read.err != nil {
+		return FontBindingRecord{}, read.err
 	}
-	if err := validateStringMaps(map[string]map[string]string{FontName(native): slots}); err != nil {
-		return resolvedFont{}, err
-	}
-	return resolvedFont{pdfFont: font, slots: slots}, nil
+	return FontBindingRecord{
+		NativeFont: native,
+		PDFFont:    font,
+		Source:     source,
+		Faces:      faces,
+		Slots:      slots,
+	}, nil
 }
 
-func checkFontFaces(value any, font string) error {
+func decodeFacesChecked(value any, font string) ([]FontFaceRecord, error) {
 	list, ok := value.([]any)
 	if !ok || len(list) == 0 {
-		return refusal("Missing PDF font faces")
+		return nil, refusal("Missing PDF font faces")
 	}
-	references := map[string]bool{}
-	for _, value := range list {
-		record, ok := value.(map[string]any)
+	faces := make([]FontFaceRecord, 0, len(list))
+	references := make(map[string]bool, len(list))
+	for _, item := range list {
+		record, ok := item.(map[string]any)
 		reference, isReference := record["reference"].(string)
 		name, isName := record["postscript_name"].(string)
-		_, isCMap := record["cmap"].(string)
+		cmap, isCMap := record["cmap"].(string)
 		if !ok || !sameKeys(record, faceFields) || !isReference || !isName || !isCMap ||
 			!ObjectRef.MatchString(reference) || FontName(name) != font {
-			return refusal("PDF font face binding differs")
+			return nil, refusal("PDF font face binding differs")
 		}
 		references[reference] = true
+		enc, _ := canonjson.Marshal(record["encoding"])
+		faces = append(faces, FontFaceRecord{Reference: reference, PostScriptName: name, CMap: cmap, Encoding: enc})
 	}
 	if len(references) != len(list) {
-		return refusal("Duplicate PDF font face")
+		return nil, refusal("Duplicate PDF font face")
 	}
-	return nil
+	return faces, nil
 }
 
-type fontSource struct {
-	slots    map[string]string
-	encoding map[string]string
-}
-
-func readFontSource(binding map[string]any, raw any) (*fontSource, error) {
+func decodeFontSourceMap(binding map[string]any, raw any) (*FontSourceRecord, error) {
 	source, ok := raw.(map[string]any)
 	if !ok {
 		return nil, refusal("Invalid source font binding")
@@ -168,146 +164,131 @@ func readFontSource(binding map[string]any, raw any) (*fontSource, error) {
 	if FontName(psName) != binding["pdf_font"] {
 		return nil, refusal("Source/PDF font names differ")
 	}
-	if err := checkFontDependencies(source); err != nil {
+	deps, tfmPath, tfmSHA, fullPath, fullSHA, err := decodeDependencies(&read, source)
+	if err != nil {
 		return nil, err
 	}
-	rawVector := read.field(source, "source_encoding")
+	vector, err := decodeSourceVector(read.field(source, "source_encoding"))
+	if err != nil {
+		return nil, err
+	}
 	if read.err != nil {
 		return nil, read.err
 	}
-	vector, err := readSourceVector(rawVector)
-	if err != nil {
-		return nil, err
-	}
-	slots, err := readSourceSlots(binding, source)
-	if err != nil {
-		return nil, err
-	}
-	return &fontSource{slots: slots, encoding: vector}, nil
-}
-
-func checkFontDependencies(source map[string]any) error {
-	var read recordReader
-	for _, key := range []string{"tfm_sha256", "full_source_sha256"} {
-		value := read.field(source, key)
-		if read.err != nil {
-			return read.err
-		}
-		if _, err := evidenceDigest(value); err != nil {
-			return err
-		}
-	}
-	raw := read.field(source, "dependencies")
-	if read.err != nil {
-		return read.err
-	}
-	deps, ok := raw.(map[string]any)
-	if !ok {
-		return refusal("Invalid source font dependencies")
-	}
-	for _, sha := range deps {
-		if _, err := evidenceDigest(sha); err != nil {
-			return err
-		}
-	}
-	for _, prefix := range []string{"tfm", "full_source"} {
-		path := readText(&read, source, prefix+"_path")
-		sha := read.field(deps, path)
-		if read.err != nil {
-			return read.err
-		}
-		if sha != source[prefix+"_sha256"] {
-			return refusal("Source font dependency binding differs")
-		}
-	}
-	return nil
-}
-
-func readSourceSlots(binding, source map[string]any) (map[string]string, error) {
-	var read recordReader
-	nativeSlots := map[string]int64{}
 	required := readList(&read, binding, "slots")
 	for _, item := range required {
 		slot := readValue[string](&read, item, "a string")
 		if read.err != nil {
 			return nil, read.err
 		}
-		number, err := strconv.ParseInt(slot, 10, 64)
-		if err != nil {
+		if _, parseErr := strconv.ParseInt(slot, 10, 64); parseErr != nil {
 			return nil, refusal("invalid value for Integer(): %q", slot)
 		}
-		nativeSlots[slot] = number
 	}
-	raw := read.field(source, "virtual_packets")
-	if read.err != nil {
-		return nil, read.err
-	}
-	packets, ok := raw.(map[string]any)
-	if !ok {
-		return nil, refusal("Invalid virtual font packet inventory")
-	}
-	expected := nativeSlots
-	if len(packets) != 0 {
-		mapped, err := packetSlots(packets)
-		if err != nil {
-			return nil, err
-		}
-		expected = mapped
+	packets, err := decodeStringMap(read.field(source, "virtual_packets"), "Invalid virtual font packet inventory", "Invalid virtual font packets")
+	if err != nil {
+		return nil, err
 	}
 	rawSlots := read.field(source, "slot_map")
 	if read.err != nil {
 		return nil, read.err
 	}
-	if len(expected) != len(required) || len(packets) != 0 && !slices.Equal(sortedSlotKeys(expected), sortedSlotKeys(nativeSlots)) {
-		return nil, refusal("Native virtual slot mapping differs")
-	}
-	return checkSourceSlots(rawSlots, expected)
-}
-
-func sortedSlotKeys(slots map[string]int64) []string {
-	keys := make([]string, 0, len(slots))
-	for slot := range slots {
-		keys = append(keys, slot)
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-func packetSlots(packets map[string]any) (map[string]int64, error) {
-	typed := make(map[string]string, len(packets))
-	for slot, packet := range packets {
-		text, ok := packet.(string)
-		if !ok {
-			return nil, refusal("Invalid virtual font packets")
-		}
-		typed[slot] = text
-	}
-	slots, err := fontmodel.PacketSlotsMap(typed)
+	slotMap, err := decodeSlotMap(rawSlots)
 	if err != nil {
-		return nil, refusal("%s", err.Error())
+		return nil, err
 	}
-	return slots, nil
+	nameStr, nameOK := name.(string)
+	if !nameOK {
+		return nil, refusal("Source/PDF font names differ")
+	}
+	return &FontSourceRecord{
+		FontName: nameStr, PostScriptName: psName,
+		TFMPath: tfmPath, TFMSHA256: tfmSHA, FullSourcePath: fullPath, FullSourceSHA256: fullSHA,
+		Dependencies: deps, SourceEncoding: vector, VirtualPackets: packets, SlotMap: slotMap,
+	}, nil
 }
 
-func checkSourceSlots(value any, expected map[string]int64) (map[string]string, error) {
-	actual, ok := value.(map[string]any)
-	if !ok || len(actual) != len(expected) {
+func decodeDependencies(read *recordReader, source map[string]any) (map[string]string, string, string, string, string, error) {
+	tfmSHA, err := evidenceDigest(read.field(source, "tfm_sha256"))
+	if read.err != nil {
+		return nil, "", "", "", "", read.err
+	}
+	if err != nil {
+		return nil, "", "", "", "", err
+	}
+	fullSHA, err := evidenceDigest(read.field(source, "full_source_sha256"))
+	if read.err != nil {
+		return nil, "", "", "", "", read.err
+	}
+	if err != nil {
+		return nil, "", "", "", "", err
+	}
+	rawDeps := read.field(source, "dependencies")
+	if read.err != nil {
+		return nil, "", "", "", "", read.err
+	}
+	deps, err := decodeStringMap(rawDeps, "Invalid source font dependencies", "Invalid evidence digest")
+	if err != nil {
+		return nil, "", "", "", "", err
+	}
+	tfmPath := readText(read, source, "tfm_path")
+	if read.err != nil {
+		return nil, "", "", "", "", read.err
+	}
+	tfmDep, ok := deps[tfmPath]
+	if !ok {
+		return nil, "", "", "", "", missingKey(tfmPath)
+	}
+	if tfmDep != tfmSHA {
+		return nil, "", "", "", "", refusal("Source font dependency binding differs")
+	}
+	fullPath := readText(read, source, "full_source_path")
+	if read.err != nil {
+		return nil, "", "", "", "", read.err
+	}
+	fullDep, ok := deps[fullPath]
+	if !ok {
+		return nil, "", "", "", "", missingKey(fullPath)
+	}
+	if fullDep != fullSHA {
+		return nil, "", "", "", "", refusal("Source font dependency binding differs")
+	}
+	return deps, tfmPath, tfmSHA, fullPath, fullSHA, nil
+}
+
+func decodeStringMap(value any, mapErr, itemErr string) (map[string]string, error) {
+	raw, ok := value.(map[string]any)
+	if !ok {
+		return nil, refusal("%s", mapErr)
+	}
+	out := make(map[string]string, len(raw))
+	for k, v := range raw {
+		text, isStr := v.(string)
+		if !isStr {
+			return nil, refusal("%s", itemErr)
+		}
+		out[k] = text
+	}
+	return out, nil
+}
+
+func decodeSlotMap(value any) (map[string]int64, error) {
+	raw, ok := value.(map[string]any)
+	if !ok {
 		return nil, refusal("Native virtual slot mapping differs")
 	}
-	for slot, number := range expected {
-		if !canonjson.Equal(actual[slot], number) {
+	out := make(map[string]int64, len(raw))
+	for k, v := range raw {
+		n, isInt := v.(int64)
+		if !isInt {
 			return nil, refusal("Native virtual slot mapping differs")
 		}
+		out[k] = n
 	}
-	var read recordReader
-	slots := make(map[string]string, len(actual))
-	for slot, value := range actual {
-		slots[slot] = stringValue(&read, value)
-	}
-	return slots, read.err
+	return out, nil
 }
 
-func readSourceVector(value any) (map[string]string, error) {
+func decodeSourceVector(value any) (map[string]string, error) {
 	raw, ok := value.(map[string]any)
 	if !ok || len(raw) != 256 {
 		return nil, refusal("Invalid source font encoding vector")
@@ -330,74 +311,6 @@ func evidenceDigest(value any) (string, error) {
 		return "", refusal("Invalid evidence digest")
 	}
 	return text, nil
-}
-
-// FontBindingEncoding projects the recorded slots for serialization. Only fields
-// used to resolve slot text are needed here.
-func FontBindingEncoding(binding map[string]any) (map[string]string, error) {
-	return resolveFontSlots(binding, nil)
-}
-
-func resolveFontSlots(binding map[string]any, source *fontSource) (map[string]string, error) {
-	var read recordReader
-	faces := readList(&read, binding, "faces")
-	hasSource := truthy(binding["source"])
-	parsed := make([]parsedFace, 0, len(faces))
-	for _, raw := range faces {
-		face := recordValue(&read, raw)
-		cmap := readText(&read, face, "cmap")
-		if read.err != nil {
-			return nil, read.err
-		}
-		data, err := decodeBase64(cmap)
-		if err != nil {
-			return nil, err
-		}
-		unicode, err := parseCMap(data)
-		if err != nil {
-			return nil, err
-		}
-		current := parsedFace{unicode: unicode}
-		if hasSource {
-			encoding := read.field(face, "encoding")
-			if read.err != nil {
-				return nil, read.err
-			}
-			current.names, err = decodeEncodingVector(encoding)
-			if err != nil {
-				return nil, err
-			}
-		}
-		parsed = append(parsed, current)
-	}
-	rawSlots := readList(&read, binding, "slots")
-	slots := make([]string, 0, len(rawSlots))
-	for _, item := range rawSlots {
-		slots = append(slots, readValue[string](&read, item, "a string"))
-	}
-	if raw, ok := binding["source"].(map[string]any); source == nil && ok && raw != nil {
-		source = &fontSource{
-			slots:    readSlotStrings(&read, raw, "slot_map"),
-			encoding: readSlotStrings(&read, raw, "source_encoding"),
-		}
-	}
-	native := stringValue(&read, read.field(binding, "native_font"))
-	if read.err != nil {
-		return nil, read.err
-	}
-	if source == nil {
-		return resolveSlotValues(native, slots, parsed, false, nil, nil)
-	}
-	return resolveSlotValues(native, slots, parsed, true, source.slots, source.encoding)
-}
-
-func readSlotStrings(read *recordReader, source map[string]any, key string) map[string]string {
-	raw := readRecord(read, source, key)
-	result := make(map[string]string, len(raw))
-	for slot, value := range raw {
-		result[slot] = stringValue(read, value)
-	}
-	return result
 }
 
 func decodeEncodingVector(value any) ([]namedSlot, error) {

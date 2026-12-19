@@ -129,10 +129,67 @@ func (t *tagger) pageSpans(page *prepared, leafOf func(int) string) []span {
 	return spans
 }
 
-// placeImages gives each image of the model the closest unclaimed image or form placement whose
+func imageObject(entry item) bool {
+	return entry.kind == kindObject && (entry.xobject == "Image" || entry.xobject == "Form")
+}
+
+func imageSequenceMatch(images []imagePiece, drawn map[string]bool, n int, entry item) bool {
+	if n == len(images) || drawn[images[n].leaf] || images[n].size[0] <= 0 {
+		return false
+	}
+	diff, ok := sizeMatch(images[n].size, entry)
+	return ok && diff <= 0.05
+}
+
+// The text cursor can stall past a group of floats. Searching backwards
+// from that one page reverses equal-sized pictures across page breaks.
+// Trust paint order only when every picture has a corresponding object,
+// in sequence, with just the rounding of the PDF scale (0.05 bp total).
+// Keep the individual page hints if they distinguish the page breaks.
+func placeImageSequence(pages []*prepared, images []imagePiece, drawn map[string]bool) bool {
+	if len(images) < 2 || len(pages) < 2 {
+		return false
+	}
+	type position struct {
+		page  *prepared
+		index int
+	}
+	var positions []position
+	stalled := false
+	for _, page := range pages {
+		if page.failure != "" || len(page.objects) != 0 {
+			return false
+		}
+		for index, entry := range page.items {
+			if !imageObject(entry) {
+				continue
+			}
+			n := len(positions)
+			if !imageSequenceMatch(images, drawn, n, entry) {
+				return false
+			}
+			if n > 0 && positions[n-1].page != page && images[n-1].page == images[n].page {
+				stalled = true
+			}
+			positions = append(positions, position{page, index})
+		}
+	}
+	if !stalled || len(positions) != len(images) {
+		return false
+	}
+	for i, pos := range positions {
+		pos.page.objects[pos.index] = images[i].leaf
+	}
+	return true
+}
+
+// placeImages first checks the full sequence, then looks for the closest unclaimed object whose
 // size agrees within 1 bp, on the page its block was bound on first, then on the nearest page. A
 // drawn picture has no such placement: its box places it (pictures.go).
 func placeImages(pages []*prepared, images []imagePiece, drawn map[string]bool) {
+	if placeImageSequence(pages, images, drawn) {
+		return
+	}
 	for _, image := range images {
 		if image.size[0] <= 0 || drawn[image.leaf] {
 			continue
@@ -175,7 +232,10 @@ func (page *prepared) claim(size [2]float64) (int, bool) {
 		if entry.xobject != "Image" && entry.xobject != "Form" {
 			continue
 		}
-		if diff, ok := sizeMatch(size, entry); ok && diff < bestDiff {
+		// Translating the same rectangle can change the last bits of
+		// its measured dimensions. Preserve paint order on such ties.
+		const roundoffBP = 1e-9 // far below one TeX scaled point
+		if diff, ok := sizeMatch(size, entry); ok && diff < bestDiff-roundoffBP {
 			best, bestDiff = index, diff
 		}
 	}
@@ -190,8 +250,13 @@ func sizeMatch(want [2]float64, entry item) (float64, bool) {
 			best, matched = dx+dy, true
 		}
 	}
-	check(entry.size)
-	if entry.xobject == "Form" && entry.boxed && !entry.box.empty() {
+	// A raster's unit axes keep their original lengths after a quarter
+	// turn. Match its visible page rectangle, including any crop, instead.
+	visible := entry.boxed && !entry.box.empty()
+	if entry.xobject != "Image" || !visible {
+		check(entry.size)
+	}
+	if visible {
 		check([2]float64{entry.box[2] - entry.box[0], entry.box[3] - entry.box[1]})
 	}
 	return best, matched
@@ -226,7 +291,7 @@ func (t *tagger) tagPage(page *prepared) pageResult {
 	if page.items == nil {
 		return result
 	}
-	tags := &pageTags{number: page.number, roleOf: t.roleOf, objects: page.objects, moved: t.moved,
+	tags := &pageTags{number: page.number, roleOf: t.roleOf, objects: page.objects, artifacts: t.builder.artifacts, moved: t.moved,
 		drawn: t.drawn, owns: t.ownsPaths, leafOf: func(ordinal int) string { return t.leafOf(page, ordinal) },
 		stretched: t.stretched}
 	if page.failure == "" {

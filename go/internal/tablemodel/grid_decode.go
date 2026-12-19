@@ -40,6 +40,7 @@ func (d *gridDecoder) readGrid(raw map[string]any) (*Grid, error) {
 	g.SchemaVersion, _ = raw["schema_version"].(string)
 	g.SourceVersion, _ = raw["source_version"].(string)
 	g.NativePreamble, _ = raw["native_preamble"].(string)
+	decodeGridPreambleMeta(g, raw)
 	if v, ok := raw["row_count"].(int64); ok {
 		g.RowCount, g.HasRowCount = v, true
 	}
@@ -69,6 +70,47 @@ func (d *gridDecoder) readGrid(raw map[string]any) (*Grid, error) {
 	}
 	return g, nil
 }
+
+// DecodeBooktabsRules parses a booktabs_rules object into a typed BooktabsRules struct.
+// Returns nil when none of the three rule weight fields are present.
+func DecodeBooktabsRules(raw map[string]any) *BooktabsRules {
+	if raw == nil {
+		return nil
+	}
+	rules := &BooktabsRules{}
+	if v, isInt := raw["heavy_rule_width_sp"].(int64); isInt {
+		rules.HeavyRuleWidthSP = new(v)
+	}
+	if v, isInt := raw["light_rule_width_sp"].(int64); isInt {
+		rules.LightRuleWidthSP = new(v)
+	}
+	if v, isInt := raw["cmidrule_width_sp"].(int64); isInt {
+		rules.CmidRuleWidthSP = new(v)
+	}
+	if rules.HeavyRuleWidthSP == nil && rules.LightRuleWidthSP == nil && rules.CmidRuleWidthSP == nil {
+		return nil
+	}
+	return rules
+}
+
+// DecodePreambleMeta reads vrules, rule_width_sp, double_rule_sep_sp, and booktabs_rules
+// from a map onto g.
+func DecodePreambleMeta(g *Grid, raw map[string]any) {
+	if nums, _, ok := decodeInt64List(raw, "vrules"); ok && len(nums) > 0 {
+		g.VRules = nums
+	}
+	if v, ok := raw["rule_width_sp"].(int64); ok {
+		g.RuleWidthSP = new(v)
+	}
+	if v, ok := raw["double_rule_sep_sp"].(int64); ok {
+		g.DoubleRuleSepSP = new(v)
+	}
+	if bt, ok := raw["booktabs_rules"].(map[string]any); ok {
+		g.BooktabsRules = DecodeBooktabsRules(bt)
+	}
+}
+
+func decodeGridPreambleMeta(g *Grid, raw map[string]any) { DecodePreambleMeta(g, raw) }
 
 func decodeGridWidths(g *Grid, raw map[string]any) {
 	v, ok := raw["column_widths_sp"]
@@ -286,6 +328,10 @@ func decodeCellMetrics(c *Cell, cm map[string]any) {
 	if v, ok := cm["decimal_fraction"]; ok {
 		c.DecimalFraction = ojson.ToS(v)
 	}
+	if v, ok := cm["fill"]; ok {
+		s, isStr := v.(string)
+		c.Fill, c.HasFill, c.FillValid = s, true, isStr
+	}
 	if v, ok := cm["width_sp"]; ok {
 		c.WidthSP, c.HasWidthSP = v, true
 	}
@@ -315,6 +361,11 @@ func (d *gridDecoder) readInlineSpan(sm map[string]any) (InlineSpan, error) {
 		sp.Text, sp.TextValid = v, true
 	}
 	sp.Node, _ = sm["node"].(string)
+	if sp.Type == "image" {
+		alt, _ := sm["alt"].(string)
+		provenance, _ := sm["alt_provenance"].(string)
+		sp.ImageLabel = sm["decorative"] != true && namedImage(alt, provenance)
+	}
 	if style, ok := sm["style"]; ok {
 		sp.Style, sp.HasStyle = style, true
 		if styleMap, isMap := style.(map[string]any); isMap {

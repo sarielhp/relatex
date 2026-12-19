@@ -1,6 +1,9 @@
 package tables
 
-import "github.com/sarielhp/relatex/internal/stylemodel"
+import (
+	"github.com/sarielhp/relatex/internal/stylemodel"
+	"github.com/sarielhp/relatex/internal/tablemodel"
+)
 
 // Typed domain model for area/tables (architecture step F2): the records, spans, blocks,
 // origins, diagnostics, targets and grids the classic and rich table projections work on.
@@ -293,6 +296,16 @@ type PresenceCounts struct {
 	RowRules  any
 }
 
+// TablePreambleMeta holds parsed preamble vertical rule counts and rule weights
+// emitted on a rich_table preamble record.
+type TablePreambleMeta struct {
+	Preamble        string
+	VRules          []int64
+	RuleWidthSP     *int64
+	DoubleRuleSepSP *int64
+	BooktabsRules   *tablemodel.BooktabsRules
+}
+
 // RichEvent is one of the collector's rich_table records.
 type RichEvent struct {
 	Type              string
@@ -312,6 +325,7 @@ type RichEvent struct {
 	MalformedCell     bool
 	RowSnapshot       *NativeRow
 	Rule              *NativeRule
+	PreambleMeta      *TablePreambleMeta
 	Glyphs            []NativeGlyph
 	glyphsOutsideList int
 	invalidGlyphs     string
@@ -389,6 +403,10 @@ type RichGrid struct {
 	HasSections        bool
 	NativePreamble     any
 	HasNativePreamble  bool
+	VRules             []int64
+	RuleWidthSP        *int64
+	DoubleRuleSepSP    *int64
+	BooktabsRules      *tablemodel.BooktabsRules
 	BodyRows           []any
 	HeaderRows         []any
 	FooterRows         []any

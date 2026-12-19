@@ -118,8 +118,31 @@ func (f *floats) projectFrame(frame FloatFrameIn) {
 		kind = "table_float"
 	}
 	f.addNode(id, kind, grouped, "float_context:"+strconv.FormatInt(frame.Seq, 10))
+	if f.b != nil {
+		f.b.nodes[id].Semantics = f.frameSemantics(frame)
+	}
 	own := parent.Children
 	parent.Children = append(append(slices.Clone(own[:first]), id), own[first+len(children):]...)
+}
+
+func (f *floats) frameSemantics(frame FloatFrameIn) *Semantics {
+	sem := f.b.semanticsFor(frame.Entity, "float")
+	if frame.WidthSP == nil && frame.HeightSP == nil && frame.Placement == nil {
+		return sem
+	}
+	if sem == nil {
+		sem = &Semantics{Kind: new("float"), Entity: new(frame.Entity)}
+	}
+	if frame.WidthSP != nil {
+		sem.WidthSP = new(*frame.WidthSP)
+	}
+	if frame.HeightSP != nil {
+		sem.HeightSP = new(*frame.HeightSP)
+	}
+	if frame.Placement != nil {
+		sem.Placement = new(*frame.Placement)
+	}
+	return sem
 }
 
 // ownCaption is the float's own caption: the one caption that prints the float's kind and number,

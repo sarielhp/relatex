@@ -26,20 +26,12 @@ local context, context_id = 'paragraph', 0
 local context_total, section_id = 0, 0
 -- Proof environments and their open frames (M.proof_begin).
 local proof_names, proof_frames, proof_content = {proof = true}, {}, {}
-local pending_runin
-local section_levels = {}
--- A part and a chapter sit above the section (book, report, memoir, amsbook). In a class with
--- chapters the reported depth counts from the chapter: chapter 1, section 2 (a part shares the top).
-local heading_levels = {part=-1, chapter=0, section=1, subsection=2, subsubsection=3, paragraph=4, subparagraph=5}
-local level_offset = 0
+local pending_runin, skipped_headings = nil, 0
+local tree_sections = {}
 local contexts = {[0] = 'paragraph'}
 local parents, context_stack = {[0] = 0}, {}
 local math_events = 0
 local named_contexts = {}
--- Labels set right after \begin{subequations} name the first display of the group.
-local subequations_open, subequation_labels = false, {}
--- A display set inside another (align* in gather) is a cell of the outer display, like aligned.
-local equation_depth = 0
 local theorem_counters = {}
 local glyph_mappings = {}
 local character
@@ -216,432 +208,7 @@ function M.context(name, parent, environment)
   end
 end
 
--- The heading a label names (print tree, plan step E2 "headings"; decision 200): TeX's reference state, hyperref's
--- anchor, the counter and the label text in force (\@currentHref, \@currentcounter, \@currentlabel), as a heading
--- begins and as it ends. A heading that ends in another state than it began in set that state (\refstepcounter, a
--- starred heading's anchor); a label set while the state is still in force (nothing stepped since) is that heading's:
--- the label records its context (tree_heading), the print tree's heading_title entity of which (info.context) holds
--- the title as it printed. A state two headings set names neither. A label set in an open heading's title is that
--- heading's when the heading has already set a state. A heading that sets nothing (\section* without hyperref) is
--- named by no label: its labels carry the state of the heading before it, as LaTeX's \ref prints. hyperref sets the
--- anchor globally, while LaTeX restores the counter and the label text at a group's end: after a float (MNRAS's
--- \label{lastpage} after an appendix figure, papers3/0669) the anchor is the float's and the rest the heading's. A
--- label whose whole state no heading set names the heading whose counter and label text it carries, when one heading
--- alone set them by stepping its counter (a starred heading steps neither).
-local heading_states, heading_numbers, heading_open = {}, {}, nil
-local function reference_state()
-  local parts = {}
-  for index, name in ipairs({'@currentHref', '@currentcounter', '@currentlabel'}) do
-    local ok, value = pcall(token.get_macro, name)
-    parts[index] = ok and value or ''
-  end
-  return table.concat(parts, '\0'), table.concat(parts, '\0', 2)
-end
--- A chapter steps its counter (\@chapter) and a starred one sets its anchor (hyperref's \@schapter) before its head
--- begins: its begin state is taken as \chapter begins (M.chapter_command).
-local chapter_state, chapter_number = nil, nil
-local function heading_state_begin(heading, title, counter)
-  local state = counter == 'chapter' and chapter_state or nil
-  local stepped = counter == 'chapter' and chapter_number or nil
-  chapter_state, chapter_number = nil, nil
-  if not M.tree then return end
-  local now, number = reference_state()
-  heading_open = {context = heading, title = title, state = state or now, number = stepped or number}
-end
-local function heading_state_end()
-  local open = heading_open
-  heading_open = nil
-  if not open then return end
-  local state, number = reference_state()
-  if state == open.state then return end
-  heading_states[state] = heading_states[state] == nil and open.context or false
-  if number ~= open.number then heading_numbers[number] = heading_numbers[number] == nil and open.context or false end
-end
-local function label_heading()
-  if not M.tree then return nil end
-  local state, number = reference_state()
-  local open = heading_open
-  if open and open.title and state ~= open.state and M.tree.current_box() == open.title then return open.context end
-  if heading_states[state] ~= nil then return heading_states[state] or nil end
-  -- Counter and label text name a heading only together: a class that sets no \@currentcounter (aastex63, whose
-  -- \tablecaption label carries the number 1 beside section 1) leaves the label text alone, which any object prints
-  -- (papers2/0372: tab:zp_check named "1. INTRODUCTION").
-  if number:sub(1, 1) == '\0' then return nil end
-  return heading_numbers[number] or nil
-end
-
--- Printed heading numbers (printed-0.1, docs/reviews/collector-2026-11.md, "Step 7 T2 facts as built"): the heading
--- that is open, its counter's value and \@svsec as it began. When it ends (heading_finished) a counter that did not
--- move says the heading is unnumbered; one that moved, with \@svsec set anew (the kernel's \@sect and the classes
--- that keep it set it to \@seccntformat, the number as the heading prints it), has \@svsec read in the scratch box.
--- Chapters and parts print their number in their own head, not from \@svsec: a numbered one has its class's number
--- (\ltd@chapternumber, \ltd@partnumber) read in the scratch box. \@chapter steps its counter before the chapter head
--- begins: a chapter is numbered when its counter differs from the value it had when \chapter began (chapter_command).
--- titlesec prints the label of its \titleformat in the shape that sets the heading (\ttlh@hang and the others):
--- heading_label reads it there, before any other probe of the heading.
-local pending_heading, probed_heading, labelled_heading = nil, nil, nil
-local chapter_start = nil
-local function counter_value(counter)
-  local ok, value = pcall(function() return tex.count['c@' .. counter] end)
-  if ok then return value end
-end
-local function svsec_text()
-  local ok, value = pcall(token.get_macro, '@svsec')
-  if ok then return value end
-end
--- The token list \@svsec holds: each assignment makes a new one, also with the same text. REVTeX keeps \@svsec
--- unexpanded (\@seccntformat{section}), so a heading's \@svsec reads like the one its level's previous heading set
--- (papers/0021: every section after I. and every subsection after A. had "no probe").
-local function svsec_list()
-  local ok, value = pcall(function() return token.create('@svsec').mode end)
-  if ok then return value end
-end
-
--- The chapter counter as \chapter begins, before \@chapter steps it.
-function M.chapter_command()
-  chapter_start = counter_value('chapter')
-  chapter_state, chapter_number = reference_state()
-end
-
-local function heading_expected(counter)
-  M.probe.expect('heading_number', context_id, {unobserved = 'no probe'})
-  labelled_heading = context_id
-  local value = counter_value(counter)
-  -- A chapter head no \chapter began (a class that calls it from another command) stays unobserved.
-  if counter == 'chapter' then value, chapter_start = chapter_start, nil end
-  pending_heading = {entity = context_id, counter = counter, value = value, svsec = svsec_text(), svsec_list = svsec_list()}
-end
-
-local function heading_finished()
-  heading_state_end()
-  local heading = pending_heading
-  pending_heading, labelled_heading = nil, nil
-  if not heading or not heading.value then return end
-  local value = counter_value(heading.counter)
-  if value == heading.value then
-    M.probe.observe('heading_number', heading.entity, {unobserved = 'unnumbered'})
-    return
-  end
-  if heading.counter == 'chapter' or heading.counter == 'part' then
-    probed_heading = heading.entity
-    tex.sprint('\\csname ltd@probe@' .. heading.counter .. '\\endcsname')
-    return
-  end
-  local svsec = svsec_text()
-  if not svsec or (svsec == heading.svsec and svsec_list() == heading.svsec_list) then return end
-  probed_heading = heading.entity
-  tex.sprint('\\csname ltd@probe@heading\\endcsname')
-end
-
--- A titlesec shape's label (its second argument, what the heading prints before its separator), typeset in the
--- scratch box in register when the heading is numbered (\ifttl@label); without a register the heading printed no
--- label. It belongs to the heading that began last, once: a shape no heading context began for (a heading set inside
--- a block) observes nothing.
-function M.heading_label(register, source)
-  local record = register and M.probe.read(register, source) or {unobserved = 'unnumbered'}
-  local entity = labelled_heading
-  labelled_heading = nil
-  if entity then M.probe.observe('heading_number', entity, record) end
-end
-
-function M.heading_printed(register, source)
-  local entity = probed_heading
-  probed_heading = nil
-  local record = M.probe.read(register, source or '\\@svsec')
-  if entity then M.probe.observe('heading_number', entity, record) end
-end
-
--- The print tree's section entity of each heading context (PROTOTYPE, arch/proto-headings).
-local tree_sections = {}
-
-local function external_section(counter, runin)
-  local level = heading_levels[counter] or 1
-  local parent = 0
-  for index = level - 1, -1, -1 do
-    if section_levels[index] then parent = section_levels[index]; break end
-  end
-  for index = level, 5 do section_levels[index] = nil end
-  if runin then
-    M.context('paragraph', parent)
-    pending_runin = context_id
-    section_id = parent
-  else
-    M.context('section', parent)
-    section_id = context_id
-    section_levels[level] = context_id
-  end
-  if M.tree then
-    tree_sections[context_id] = M.tree.open_section(level, {counter = counter, runin = runin and true or nil, context = context_id})
-    -- A displayed heading sets its title now (closed at M.section_end); a run-in one with its paragraph (M.runin_begin).
-    local title = not runin and M.tree.open_title(context_id, tree_sections[context_id]) or nil
-    heading_state_begin(context_id, title, counter)
-  end
-  named_contexts.section = section_levels[1]
-  named_contexts[counter] = context_id
-  -- The heading's sectioning command, for writers that rebuild the author's structure.
-  if active then emit('heading', {type='context', entity=context_id,
-    parent=parent, counter=counter, level=math.max(1, level + level_offset), runin=runin and true or false}) end
-  if active and M.printed_labels then heading_expected(counter) end
-end
-
--- A class with \chapter: its headings are observed, and sections count one level deeper.
-function M.chapter_levels() level_offset = 1 end
-
--- \frontmatter, \mainmatter and \backmatter close every open part and chapter: the back
--- matter's bibliography and index are not inside the last part.
--- The bookmark text hyperref makes of the heading just begun (\pdfstringdef of its title, relatex.sty \ltd@pdfstring):
--- heading_pdf_string {entity, text}, the PDF string decoded (octal escapes; UTF-16BE after its byte-order mark), so
--- an outline entry \texorpdfstring sets apart from the printed title binds to its heading (papers2/1182).
-local function pdf_string_text(raw)
-  -- Decode the escapes in one pass: an octal escape may spell a backslash byte, and a second pass would strip that byte
-  -- as if it were an escape itself. In the UTF-16BE strings hyperref writes, that byte is text (U+005C), not an escape.
-  local decoded, at = {}, 1
-  while at <= #raw do
-    local start, finish, octal = raw:find('^\\(%d%d?%d?)', at)
-    if start then
-      decoded[#decoded + 1] = string.char(tonumber(octal, 8) % 256)
-      at = finish + 1
-    else
-      local character = raw:sub(at, at)
-      decoded[#decoded + 1] = character == '\\' and raw:sub(at + 1, at + 1) or character
-      at = at + (character == '\\' and 2 or 1)
-    end
-  end
-  local bytes = table.concat(decoded)
-  if bytes:sub(1, 2) ~= '\254\255' then
-    return (bytes:gsub('[\128-\255]', function(byte) return utf8.char(byte:byte()) end))
-  end
-  local out, i = {}, 3
-  while i + 1 <= #bytes do
-    local unit = bytes:byte(i) * 256 + bytes:byte(i + 1)
-    i = i + 2
-    if unit >= 0xD800 and unit < 0xDC00 and i + 1 <= #bytes then
-      local low = bytes:byte(i) * 256 + bytes:byte(i + 1)
-      i = i + 2
-      unit = 0x10000 + (unit - 0xD800) * 0x400 + (low - 0xDC00)
-    end
-    out[#out + 1] = utf8.char(unit)
-  end
-  return table.concat(out)
-end
-function M.heading_pdf_string(raw)
-  if not active or M.probe.active then return end
-  if context ~= 'section' and pending_runin ~= context_id then return end
-  emit('heading', {type = 'pdf_string', entity = context_id, text = pdf_string_text(raw)})
-end
--- A bookmark hyperref writes for a part that prints no heading (relatex-external.sty \ltd@unprintedheading: beamer's
--- sections, IEEEtran's biographies, revtex's acknowledgments without a heading): heading unprinted {text, level}, the
--- bookmark's PDF string decoded and its outline level. It sets no glyph and opens no context (author's decision,
--- 2026-11-22): the headings check owns the outline entry of that exact text by it.
-function M.unprinted_heading(raw, level)
-  if not active or M.probe.active then return end
-  emit('heading', {type = 'unprinted', text = pdf_string_text(raw),
-    level = tonumber(level) or level})
-end
-
--- Every bookmark hyperref or the bookmark package writes (relatex-external.sty \ltd@outlinebookmark): heading bookmark
--- {text, level}, the bookmark's PDF string decoded and the level it is written at. It sets no glyph and opens no
--- context (author's decision, 2026-11-23): the headings check compares the PDF outline's entries and depths with them.
-function M.outline_bookmark(raw, level)
-  if not active or M.probe.active then return end
-  emit('heading', {type = 'bookmark', text = pdf_string_text(raw),
-    level = tonumber(level) or level})
-end
-
--- A contents list (\tableofcontents, \listoffigures, \listoftables: \@starttoc reading the .toc, .lof or .lot file)
--- is recorded as a range record (kind range, range contents): begin {id, file} .. end {id}, with an entry {id,
--- level} for each \contentsline it sets: the numbers its lines print ("I. Introduction 1") are the contents', no item
--- labels (papers3/0599, 0751, 0786, papers4/1126). A range, not a context: the reading of the lines is unchanged.
-local contents_total, contents_open = 0, {}
-function M.contents_begin(file)
-  if not active or M.probe.active then return end
-  contents_total = contents_total + 1
-  contents_open[#contents_open + 1] = contents_total
-  emit('range', {type = 'begin', range = 'contents', id = contents_total, file = file})
-end
-function M.contents_entry(level)
-  local open = contents_open[#contents_open]
-  if not active or M.probe.active or not open then return end
-  emit('range', {type = 'entry', range = 'contents', id = open, level = level})
-end
-function M.contents_end()
-  if not active or M.probe.active or #contents_open == 0 then return end
-  emit('range', {type = 'end', range = 'contents', id = table.remove(contents_open)})
-end
-
-function M.matter()
-  if os.getenv('RELATEX_STRATEGY') ~= 'external' or #context_stack > 0 then return end
-  for index = -1, 5 do section_levels[index] = nil end
-  named_contexts.section, named_contexts.chapter, named_contexts.part = nil, nil, nil
-  section_id = 0
-  M.context('paragraph', 0)
-end
-
--- Headings skipped by section_begin: their section_end is skipped too.
-local skipped_headings = 0
-
--- A heading skipped inside the open block: the diagnostic names the heading's command, the block and
--- the source position (once per position, the heading's own wrappers may both observe it).
-local reported_headings = {}
-local function heading_inside_block(counter)
-  if not active then return end
-  local file = ((status.filename or tex.jobname or ''):gsub('^%./', ''))
-  local key = file .. ':' .. tex.inputlineno .. ':' .. counter
-  if reported_headings[key] then return end
-  reported_headings[key] = true
-  emit('diagnostic', {code = 'heading_inside_block', source = 'latex-heading-hooks', counter = counter,
-    block = context_stack[#context_stack].entered, file = file, line = tex.inputlineno})
-end
-
--- A heading set inside an open proof or theorem (a proof split over several sections, second cohort 268: papers2/0268)
--- interrupts it (author's decision, 2026-11-22): block_part interrupted {entity, role} for each open block, innermost
--- first; the blocks are closed, the heading is recorded as any other, and as the heading ends each block is opened
--- again, outermost first, as a new context of the same role in the new section: block_part continued {entity, of, role},
--- of the block's first part. The block's later paragraphs and its end mark belong to the continuation, which the
--- environment's end closes. Any other open context (a list, a float, a footnote, a display, a listing) keeps the
--- heading out of the structure (heading_inside_block).
-local continued_roles = {proof = true, theorem = true}
-local resumed_blocks = nil
-
-local function interruptible()
-  for _, frame in ipairs(context_stack) do
-    if not continued_roles[frame.entered] or not frame.entity then return false end
-  end
-  return context_id == context_stack[#context_stack].entity
-end
-
-local function interrupt_blocks()
-  local frames = {}
-  for index = #context_stack, 1, -1 do
-    local frame = context_stack[index]
-    if active then
-      emit('block_part', {type = 'interrupted', entity = frame.entity, role = frame.entered})
-    end
-    table.insert(frames, 1, frame)
-  end
-  context_stack = {}
-  context, context_id = frames[1].role, frames[1].id
-  tex.setattribute('global', context_attr, context_id)
-  resumed_blocks = frames
-end
-
-local function resume_blocks()
-  local frames = resumed_blocks
-  resumed_blocks = nil
-  if not frames then return end
-  -- After a run-in heading the open context is the heading's own paragraph: the blocks' text after the heading
-  -- and the text after them belong to the section, not to the heading.
-  if context ~= 'paragraph' or context_id == pending_runin then M.context('paragraph', section_id) end
-  for _, frame in ipairs(frames) do
-    local parent, named = M.current_parent(), named_contexts[frame.entered]
-    local continued = {id = context_id, role = context, entered = frame.entered, named = frame.named,
-      first = frame.first or frame.entity, environment = frame.environment}
-    context_stack[#context_stack + 1] = continued
-    M.context(frame.entered, parent, frame.environment)
-    named_contexts[frame.entered] = named
-    continued.entity = context_id
-    if active then
-      emit('block_part', {type = 'continued', entity = context_id, of = continued.first, role = frame.entered})
-    end
-    -- A proof begun in the continuation is a proof inside it, never the same proof (M.proof_begin).
-    for _, proof in ipairs(proof_frames) do
-      if proof.id == frame.entity then proof.id, proof.total = context_id, nil end
-    end
-  end
-end
-
-function M.section_begin(counter, runin)
-  counter = counter or 'section'
-  -- A heading whose end was not observed: its blocks go on before this one.
-  resume_blocks()
-  local previous = named_contexts.section
-  -- A heading set inside an open proof or theorem interrupts it; inside a list, a float or another block (a
-  -- \subsection in an itemize is legal LaTeX) it has no place in the bounded structure: its title stays text of the
-  -- enclosing block, and says so.
-  if #context_stack > 0 and interruptible() then
-    interrupt_blocks()
-  elseif #context_stack > 0 then
-    skipped_headings = skipped_headings + 1
-    heading_inside_block(counter)
-    return
-  end
-  if os.getenv('RELATEX_STRATEGY') == 'external' then external_section(counter, runin); return end
-  -- Subheadings own their title, while body/float scope remains the enclosing
-  -- top-level section. Complete heading hierarchy is outside this bounded IR.
-  if runin then
-    M.context('paragraph', section_id)
-    pending_runin = context_id
-  else
-    local top = counter == 'section' or counter == 'chapter' or counter == 'part'
-    M.context('section', top and 0 or section_id)
-    if top then section_id = context_id else named_contexts.section = previous end
-  end
-  named_contexts[counter] = context_id
-end
-
-local runin_saved = {}
-
-function M.runin_begin(id)
-  runin_saved[#runin_saved + 1] = tex.attribute[context_attr]
-  if M.tree and tree_sections[id] then M.tree.open_title(id, tree_sections[id]) end
-  tex.setattribute(context_attr, id)
-  if M.flow then M.flow.runin_title(true) end
-end
-
--- A display's tag (\maketag@@@, \@eqnnum) and an \eqref, whose number is set the same way.
-function M.equation_tag(on)
-  if M.flow then M.flow.equation_tag(on) end
-end
-function M.equation_reference(on)
-  if M.flow then M.flow.equation_reference(on) end
-end
-
-function M.runin_end()
-  tex.setattribute(context_attr, table.remove(runin_saved))
-  if M.tree then M.tree.close_title() end
-  if M.flow then M.flow.runin_title(false) end
-end
-
--- runin: the heading ran in (titlesec's runin shape, relatex.sty \ltd@titlesec@level): its paragraph context stays open
--- for the text after the title, as at the end of a kernel run-in heading (M.heading).
-function M.section_end(runin)
-  if skipped_headings > 0 then skipped_headings = skipped_headings - 1; return end
-  if M.tree then M.tree.close_title() end
-  if not runin then M.context('paragraph', section_id) end
-  heading_finished()
-  resume_blocks()
-end
-
-
-local heading_counters = {
-  ['section-@startsection'] = 'section', ['subsection-@startsection'] = 'subsection',
-  ['subsubsection-@startsection'] = 'subsubsection', ['paragraph-@startsection'] = 'paragraph',
-  ['subparagraph-@startsection'] = 'subparagraph', chapter = 'chapter', part = 'part',
-  -- A heading of no sectioning level: amsart's contents title (\@starttoc's \@startsection{}\@M..., papers/0042) is an
-  -- unnumbered section heading, its contents list the section's text.
-  ['-@startsection'] = 'section'
-}
-
--- keep_block: a heading that never interrupts a block (a beamer frame title set in a block stays its text).
-function M.heading(name, ending, runin, keep_block)
-  local counter = heading_counters[name]
-  if not counter then return end
-  -- A heading inside a list or another block that is no proof or theorem has no place in the bounded structure:
-  -- its title stays text of the block, and says so. One inside a proof or theorem interrupts it (M.section_begin).
-  if #context_stack > 0 and (keep_block or not interruptible()) then
-    if not ending then heading_inside_block(counter) end
-    return
-  end
-  if ending then
-    if not runin then M.section_end() end
-    -- A run-in title is typeset with the next paragraph, which may already be a theorem's:
-    -- its glyphs carry the heading's own entity.
-    if runin and pending_runin then tex.sprint(string.format('\\csname ltd@runinwrap\\endcsname{%d}', pending_runin)) end
-    if runin then heading_finished(); resume_blocks() end
-  else
-    M.section_begin(counter, runin)
-  end
-end
+-- Headings, chapters, contents lists, and PDF outline strings live in relatex-headings.lua (slot lua).
 
 -- Floats and captions live in relatex-floats.lua: an area module relatex-modules.lua
 -- installs from tex/relatex-modules.json (slot lua) through the kernel API (M.kernel_api); it gives back M.current_float and M.caption_float.
@@ -680,130 +247,13 @@ function M.enter(name, environment, package)
   end
 end
 
--- A theorem observer's entry for ENVIRONMENT; a proof environment (a proof declared with \newtheorem, as
--- ntheorem's \newtheorem*{proof} or an author's proofsketch) is left to the proof hooks, so it is one proof,
--- not a theorem inside a proof. theorem_leave closes what theorem_enter opened.
-local theorem_frames = {}
-function M.theorem_enter(environment)
-  local skipped = proof_names[environment] == true
-  theorem_frames[#theorem_frames + 1] = skipped
-  if not skipped then M.enter('theorem') end
-end
-
-function M.theorem_leave()
-  local skipped = table.remove(theorem_frames)
-  assert(skipped ~= nil, 'Unbalanced theorem observer')
-  if not skipped then M.leave('theorem') end
-end
-
-function M.theorem_counter(counter, numbered)
-  if context ~= 'theorem' and theorem_frames[#theorem_frames] == true then return end
-  assert(context == 'theorem', 'Native theorem outside its structural context')
-  local previous = assert(context_stack[#context_stack], 'Missing theorem parent')
-  if not numbered or counter ~= 'theorem' then named_contexts.theorem = previous.named end
-  theorem_counters[context_id] = numbered and counter or false
-  if numbered then
-    assert(counter ~= '', 'Missing native theorem counter')
-    named_contexts[counter] = context_id
-  end
-end
-
--- A theorem set outside an environment of its own (thm-restate at the document level) has no
--- context: its observation is skipped.
-local theorem_skipped = false
-function M.skip_theorem() theorem_skipped = true end
--- The theorem whose head is read next (M.theorem_head).
-local pending_theorem = nil
-
-function M.theorem_context(environment, counter, title)
-  if theorem_skipped then theorem_skipped = false; return end
-  if proof_names[environment] then return end -- a proof declared with \newtheorem (M.theorem_enter)
-  local numbered = counter ~= ''
-  M.theorem_counter(counter, numbered)
-  if numbered then named_contexts[environment] = context_id end
-  local register = token.create('c@' .. counter)
-  local shared = token.create('c@theorem')
-  emit('theorem', {type='context',source='amsthm-arguments',entity=context_id,
-    parent=parents[context_id],environment=environment,counter=counter,title=title,numbered=numbered,
-    counter_register=register.cmdname == 'assign_int' and register.mode or nil,
-    theorem_register=shared.cmdname == 'assign_int' and shared.mode or nil})
-  if active and M.printed_labels then
-    M.probe.expect('theorem_head', context_id, {unobserved = 'no probe'})
-    pending_theorem = context_id
-  end
-end
-
--- Whether context entity is ancestor or one of its descendants.
-local function within(entity, ancestor)
-  while entity and entity ~= 0 do
-    if entity == ancestor then return true end
-    entity = parents[entity]
-  end
-  return false
-end
+-- Theorems, subequations, and equation context tracking live in relatex-theorems.lua (slot lua).
 
 -- \@item sets its label box (ltd.item_label_begin); relatex-flow.lua ends the interval at the paragraph that takes the box.
 function M.item_label_begin()
   if M.flow then M.flow.item_open(true) end
   -- The print tree's label entity: the box \@item packs first at this group level (\sbox\@tempboxa{\makelabel}).
   if M.tree then M.tree.arm_label({context = context_id}) end
-end
-
--- The printed head of the theorem just begun (printed-0.1): the box its head macro set (\@labels), read and not
--- typeset when a paragraph begins with it pending. Only the theorem whose context was recorded last, only in a
--- paragraph of its own context (a list label pending elsewhere is not its head), and only once.
-function M.theorem_head(register)
-  local entity = pending_theorem
-  if entity ~= context_id then return end
-  pending_theorem = nil
-  M.probe.observe('theorem_head', entity, M.probe.read(register))
-end
-
--- A body that opens with a list adds the first item's label to the head's box (\@item under \if@inlabel), so the
--- head is read as that \item begins: register is \@labels, or -1 when it is void. Only an \item in a context inside
--- the theorem's own: the theorem's own \item comes before its context opens.
-function M.theorem_item(register)
-  local entity = pending_theorem
-  if not entity or register < 0 or context_id == entity or not within(context_id, entity) then return end
-  pending_theorem = nil
-  M.probe.observe('theorem_head', entity, M.probe.read(register))
-end
-
-
-function M.subequations_begin() subequations_open, subequation_labels = true, {} end
-
-function M.subequations_end()
-  subequations_open = false
-  for _, record in ipairs(subequation_labels) do emit('label', record) end
-  subequation_labels = {}
-end
-
-function M.equation_nested() return equation_depth > 1 end
-
-function M.equation_begin(environment)
-  equation_depth = equation_depth + 1
-  if equation_depth > 1 then return end
-  M.enter('paragraph')
-  named_contexts.equation = context_id
-  if M.tree then M.tree.set_display(context_id, M.tree.open_box('display', {context = context_id, environment = environment})) end
-  -- A display set in a float (amsldoc's table of display examples) is a member of that float.
-  emit('equation', {type='context', source='latex-equation-hooks',
-    entity=context_id, parent=parents[context_id], environment=environment, float=M.current_float()})
-  if subequations_open then
-    for _, record in ipairs(subequation_labels) do
-      record.target_entity = context_id
-      emit('label', record)
-    end
-    subequation_labels = {}
-    subequations_open = false
-  end
-end
-
-function M.equation_end()
-  equation_depth = equation_depth - 1
-  if equation_depth > 0 then return end
-  if M.tree then M.tree.close_box('display') end
-  M.leave('paragraph')
 end
 
 function M.leave(name)
@@ -894,7 +344,9 @@ local function has_following_glyph(head, nested)
   return false
 end
 
-local function collect(head, pieces, positions, id, nested, style_font, last_font, in_paragraph)
+-- breaks (page decoration only): where text another candidate already holds prints between this box's own
+-- glyphs, as {piece, glyph} counts at that point (split_decoration).
+local function collect(head, pieces, positions, id, nested, style_font, last_font, in_paragraph, breaks)
   if nested and not style_font and M.text_styles then
     for n in node.traverse(head) do
       if n.id == glyph then
@@ -906,6 +358,10 @@ local function collect(head, pieces, positions, id, nested, style_font, last_fon
   for n in node.traverse(head) do
     if n.id == glyph then
       if n.font then last_font = n.font end
+      local owner = breaks and #positions > 0 and node.has_attribute(n, candidate_attr)
+      if owner and owner ~= id and not layout_discretionary(n) then
+        breaks[#breaks + 1] = {piece = #pieces, glyph = #positions}
+      end
       local own_style = nested and M.text_styles and M.text_styles.identity(n)
       if not layout_discretionary(n) and not node.has_attribute(n, candidate_attr)
           and not (M.math_bridge and M.math_bridge.is_math(n) and not node.has_attribute(n, decoration_attr))
@@ -959,11 +415,11 @@ local function collect(head, pieces, positions, id, nested, style_font, last_fon
       if second_disc and n.subtype == second_disc then
         mark_discretionary(n.replace, 2)
       else
-        collect(n.replace, pieces, positions, id, nested, style_font, last_font, in_paragraph)
+        collect(n.replace, pieces, positions, id, nested, style_font, last_font, in_paragraph, breaks)
         literal_hyphen(n)
       end
     elseif nested and (n.id == hlist or n.id == vlist or n.id == node.id('math') or n.id == node.id('mlist')) then
-      collect(n.head, pieces, positions, id, nested, style_font, last_font, false)
+      collect(n.head, pieces, positions, id, nested, style_font, last_font, false, breaks)
     end
   end
 end
@@ -1010,6 +466,53 @@ local function mark_page_decoration(head, value)
   end
 end
 
+-- A decoration box can print a box another candidate holds between glyphs of its own: beamer's infolines foot
+-- "Torsten Schaub (KRR@UP)" packs the short author and the short institute in boxes of their own, the parentheses
+-- in the colour box around them (slides/0013). Read as one candidate, the parentheses made one row "()" before the
+-- row of the text they enclose. Each run of the box's own glyphs between such boxes is a candidate of its own, so the
+-- rows read in printed order ("Torsten Schaub", "(", "KRR@UP", ")"). A box without one keeps its one candidate.
+local function renumber(head, id, moved)
+  for n in node.traverse(head) do
+    if n.id == glyph and node.has_attribute(n, candidate_attr) == id then
+      local target = moved[node.has_attribute(n, position_attr)]
+      if target then
+        node.set_attribute(n, candidate_attr, target[1])
+        node.set_attribute(n, position_attr, target[2])
+      end
+    elseif (n.id == hlist or n.id == vlist) and n.head then
+      renumber(n.head, id, moved)
+    elseif n.id == disc then
+      -- literal_hyphen gives the pre-break hyphen its replacement's candidate and position.
+      if n.replace then renumber(n.replace, id, moved) end
+      if n.pre then renumber(n.pre, id, moved) end
+    end
+  end
+end
+
+local function split_decoration(head, id, pieces, positions, breaks)
+  local spans, from_piece, from_glyph = {}, 1, 0
+  for _, cut in ipairs(breaks or {}) do
+    if cut.glyph > from_glyph and cut.glyph < #positions then
+      spans[#spans + 1] = {from_piece, cut.piece, from_glyph}
+      from_piece, from_glyph = cut.piece + 1, cut.glyph
+    end
+  end
+  spans[#spans + 1] = {from_piece, #pieces, from_glyph}
+  local rows, moved = {}, {}
+  for index, span in ipairs(spans) do
+    local last = spans[index + 1] and spans[index + 1][3] or #positions
+    local row_id = id
+    if index > 1 then
+      candidate = candidate + 1
+      row_id = candidate
+      for position = span[3] + 1, last do moved[position] = {row_id, position - span[3]} end
+    end
+    rows[index] = {candidate = row_id, text = table.concat(pieces, '', span[1], span[2]), glyphs = last - span[3]}
+  end
+  if #rows > 1 then renumber(head, id, moved) end
+  return rows
+end
+
 local function capture(head, group)
   if not active or M.probe.active then return head end
   -- A QED mark box is one symbol (relatex-flow, decision 176): what is packed inside it is not read apart.
@@ -1038,12 +541,16 @@ local function capture(head, group)
     entity = first_glyph_context(head)
   end
   entity = entity or context_id
-  collect(head, pieces, positions, candidate, decoration and decoration > 0, nil, nil, group == 'paragraph')
+  local id, breaks = candidate, decoration and decoration > 0 and {} or nil
+  collect(head, pieces, positions, id, breaks ~= nil, nil, nil, group == 'paragraph', breaks)
+  local rows = split_decoration(head, id, pieces, positions, breaks)
   if M.flow then M.flow.capture(head, group, entity, contexts[entity]) end
   if #positions > 0 then
     if contexts[entity] == 'proof' then proof_content[entity] = true end
-    emit('candidate', {candidate = candidate, entity = entity, role = contexts[entity],
-      group = group or 'paragraph', text = table.concat(pieces), glyphs = #positions})
+    for _, row in ipairs(rows) do
+      emit('candidate', {candidate = row.candidate, entity = entity, role = contexts[entity],
+        group = group or 'paragraph', text = row.text, glyphs = row.glyphs})
+    end
   end
   -- A page's running head set as a paragraph (acmart's, by the output routine a run-in heading's page break
   -- fires before its title is typeset) is no paragraph of the heading: the run-in title still waits for its own
@@ -1335,8 +842,8 @@ function M.label(name, number, counter, anchor, environment, row, title)
     if type(title) == 'string' and title ~= '' then record.title = title end
     if M.flow then
       record.anchor, record.counter = anchor, counter
-      -- The heading whose reference state the label carries (label_heading), by its context.
-      record.tree_heading = label_heading()
+      -- The heading whose reference state the label carries (M.label_heading), by its context.
+      record.tree_heading = M.label_heading()
       -- A subfigure label (subcaption, subfig) names the subcaption being typeset: the open
       -- caption of its float type.
       -- The subfigure package sets no subcaption context: the open caption of the float type is then the last one
@@ -1359,9 +866,8 @@ function M.label(name, number, counter, anchor, environment, row, title)
         end
       end
     end
-    if subequations_open and M.flow then
+    if M.subequations_hold(record) then
       record.target_entity = 0
-      subequation_labels[#subequation_labels + 1] = record
       hold(record, false)
     elseif not (M.external_equations and M.external_equations.defer(record, environment, row)) then
       hold(record, true)
@@ -1502,16 +1008,24 @@ M.kernel_api = {
   context_id = function() return context_id end,
   parents = parents,
   named_contexts = named_contexts,
-  -- The heading state a run-in title module reads (relatex-mod-titlesec.lua).
+  -- The heading state a run-in title module reads (relatex-mod-titlesec.lua, relatex-headings.lua).
   skipped_headings = function() return skipped_headings end,
+  set_skipped_headings = function(value) skipped_headings = value end,
   pending_runin = function() return pending_runin end,
+  set_pending_runin = function(value) pending_runin = value end,
+  section_id = function() return section_id end,
+  set_section_id = function(value) section_id = value end,
   tree_sections = tree_sections,
-  -- What the proofs area reads (relatex-proofs.lua).
+  -- Context stack and live role/id accessors shared with relatex-headings.lua and relatex-theorems.lua.
   context = function() return context end,
+  set_context = function(role, id) context, context_id = role, id end,
+  context_stack = function() return context_stack end,
+  set_context_stack = function(stack) context_stack = stack end,
   context_total = function() return context_total end,
   context_attr = context_attr,
   proof_names = proof_names,
   proof_frames = proof_frames,
   proof_content = proof_content,
+  theorem_counters = theorem_counters,
 }
 return M

@@ -9,7 +9,7 @@ import (
 
 // Raw fields kept by the document decoder still take precedence at the JSON boundary.
 func hasFrontpageWireOverrides(doc *Document) bool {
-	if hasAnyField(doc.Extra, "identity", "nodes", "block_order", "frontmatter", "page_decorations", "external_links") ||
+	if hasAnyField(doc.Extra, "identity", "nodes", "block_order", "frontmatter", "page_decorations", "page_geometry", "page_numbers", "role_layout", "external_links") ||
 		hasAnyField(doc.Identity.Extra, "input_sha256") {
 		return true
 	}
@@ -17,7 +17,7 @@ func hasFrontpageWireOverrides(doc *Document) bool {
 		if node == nil {
 			continue
 		}
-		if hasAnyField(node.Extra, "id", "type", "content", "mathml") || hasFrontpageSpanOverrides(node.Content) {
+		if hasAnyField(node.Extra, "id", "type", "content", "mathml", "role_mark") || hasFrontpageSpanOverrides(node.Content) {
 			return true
 		}
 	}
@@ -59,6 +59,19 @@ func hasAnyField(record map[string]any, names ...string) bool {
 		}
 	}
 	return false
+}
+
+func checkFrontpageNativeHrefDoc(doc *Document, id string) error {
+	if doc != nil && doc.ExternalLinks != nil {
+		if doc.ExternalLinks.Items == nil {
+			return frontpageObjectError(nil)
+		}
+		if _, present := doc.ExternalLinks.Items[id]; !present {
+			return frontpageRecordKey(id)
+		}
+		return nil
+	}
+	return checkFrontpageNativeHref(rawExternalLinks(doc), id)
 }
 
 func checkFrontpageNativeHref(graph map[string]any, id string) error {

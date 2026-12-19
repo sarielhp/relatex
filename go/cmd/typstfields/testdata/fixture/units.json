@@ -1,0 +1,7 @@
+{
+  "units": {
+    "core": ["fixture.go"],
+    "other": ["other.go"],
+    "link": ["link.go"]
+  }
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/sarielhp/relatex/internal/bookindex"
 	"github.com/sarielhp/relatex/internal/diagnostics"
 	"github.com/sarielhp/relatex/internal/extlinks"
+	"github.com/sarielhp/relatex/internal/frontpage"
 	"github.com/sarielhp/relatex/internal/language"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/sourcealt"
@@ -38,6 +39,10 @@ type BuildInput struct {
 	HasCitationEvents    bool
 	LanguageRecords      []language.Record
 	DrawnTitleCount      int
+	PageGeometry         *PageGeometry
+	PageNumbers          map[int64]string
+	RoleLayout           []frontpage.RoleLayoutPage
+	RoleMarkFormulas     map[int64]bool
 	Alternatives         *sourcealt.Evidence
 	BookIndexBlocks      []bookindex.BlockInput
 	BookIndexRows        []bookindex.StreamRow
@@ -51,11 +56,14 @@ type AssetsIn = mediamodel.Inventory
 
 // FloatFrameIn is one float context record.
 type FloatFrameIn struct {
-	Entity   int64
-	Seq      int64
-	Parent   any
-	Source   string
-	Category string
+	Entity    int64
+	Seq       int64
+	Parent    any
+	Source    string
+	Category  string
+	WidthSP   *int64
+	HeightSP  *int64
+	Placement *string
 }
 
 // CaptionIn is one caption context record.
@@ -211,6 +219,8 @@ type structureItemIn struct {
 type noteIn struct {
 	id, entity, parent int64
 	number             string
+	noteKind           NoteKind
+	isTitleNote        bool
 	blocks             []*blockIn
 	structure          *structureIn
 	labels             []noteLabelIn

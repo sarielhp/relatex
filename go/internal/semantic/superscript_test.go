@@ -18,6 +18,7 @@ func TestRaisedCitationNumbersAreSuperscripts(t *testing.T) {
 		{map[string]any{"type": "text", "text": " 3", "style": roman, "script": "super", "citation": int64(1)},
 			` <sup>3</sup>`, `#super[#text(size: ` + size + `, " 3")]`},
 		{map[string]any{"type": "text", "text": "–", "script": "super"}, `<sup>–</sup>`, `#super[#text("–")]`},
+		{map[string]any{"type": "text", "text": "vis", "script": "sub"}, `<sub>vis</sub>`, `#sub[#text("vis")]`},
 		{map[string]any{"type": "text", "text": "12", "style": roman}, "12", `#text(size: ` + size + `, "12")`},
 	}
 	md, ty := &markdown{}, &typst{}

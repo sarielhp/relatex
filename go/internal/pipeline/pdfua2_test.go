@@ -67,3 +67,28 @@ func TestUnwrappedMessageNamesTheFigureAndItsFace(t *testing.T) {
 		t.Errorf("message without a figure %q", got)
 	}
 }
+
+func TestUnplacedFiguresAreSeparateFromMissingDescriptions(t *testing.T) {
+	r := pdftag.Report{Unplaced: []string{"left.pdf", "right.pdf", "a", "b", "c", "d"}}
+	found := route2Diagnostics(r)
+	if len(found) != 1 || found[0].Code != "pdfua.unplaced" || found[0].Magnitude != 6 ||
+		!strings.Contains(found[0].Message, "left.pdf, right.pdf, a, b, c … (+1 more)") {
+		t.Errorf("unplaced figures: %+v", found)
+	}
+}
+
+func TestValidatorCannotSeeAnOmittedFigure(t *testing.T) {
+	pass := pdfua.Validation{Status: "passed"}
+	r := pdftag.Report{Images: 2, ImagesPlaced: 1, Unplaced: []string{"transparent.png"}}
+	if got := taggedStatus(pass, r); got != "tagged" {
+		t.Errorf("unplaced figure earned %q", got)
+	}
+	found := route2Diagnostics(r)
+	if len(found) != 1 || !strings.Contains(found[0].Message, "1 figure (transparent.png)") {
+		t.Errorf("missing figure: %+v", found)
+	}
+	r.ImagesExcluded, r.Unplaced = 1, nil
+	if got := taggedStatus(pass, r); got != "conforming" {
+		t.Errorf("decorative image changed verdict to %q", got)
+	}
+}

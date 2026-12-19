@@ -2,6 +2,7 @@ package tables
 
 import (
 	stdmaps "maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -107,12 +108,25 @@ func sameSpanContent(a, b []*Span) bool {
 	return true
 }
 
+// Each print of a retained graphic gets a fresh g-number. The collector's
+// graphic_use still identifies the inclusion. Keep the use, placement,
+// source, link and every other field in the full record comparison.
+var graphicPrintID = regexp.MustCompile(`^g[1-9][0-9]*$`)
+
 func sameSpansWithoutOccurrences(a, b []*Span) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for i := range a {
 		left, right := spanToMap(a[i]), spanToMap(b[i])
+		if a[i].Type == "image" && b[i].Type == "image" && isPositive(left["graphic_use"]) {
+			first, _ := left["id"].(string)
+			second, _ := right["id"].(string)
+			if graphicPrintID.MatchString(first) && graphicPrintID.MatchString(second) {
+				delete(left, "id")
+				delete(right, "id")
+			}
+		}
 		if a[i].Type == "math" {
 			delete(left, "occurrence")
 		}
@@ -275,8 +289,36 @@ func decodeRichEvent(row map[string]any, eventType string) RichEvent {
 		if c, ok := row["counts"].(map[string]any); ok {
 			ev.Counts = &PresenceCounts{Glyphs: c["glyphs"], Rules: c["rules"], RowGlyphs: c["row_glyphs"], RowRules: c["row_rules"]}
 		}
+	case "preamble":
+		ev.PreambleMeta = decodePreambleMeta(row)
 	}
 	return ev
+}
+
+func decodePreambleMeta(row map[string]any) *TablePreambleMeta {
+	meta := &TablePreambleMeta{}
+	meta.Preamble, _ = row["preamble"].(string)
+	if raw, ok := row["vrules"].([]any); ok && len(raw) > 0 {
+		vrules := make([]int64, 0, len(raw))
+		for _, item := range raw {
+			if n, isInt := item.(int64); isInt && n >= 0 {
+				vrules = append(vrules, n)
+			}
+		}
+		if len(vrules) == len(raw) {
+			meta.VRules = vrules
+		}
+	}
+	if v, ok := row["rule_width_sp"].(int64); ok {
+		meta.RuleWidthSP = new(v)
+	}
+	if v, ok := row["double_rule_sep_sp"].(int64); ok {
+		meta.DoubleRuleSepSP = new(v)
+	}
+	if bt, ok := row["booktabs_rules"].(map[string]any); ok {
+		meta.BooktabsRules = tablemodel.DecodeBooktabsRules(bt)
+	}
+	return meta
 }
 
 func decodeFlowOwner(row map[string]any) FlowOwner {

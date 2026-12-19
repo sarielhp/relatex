@@ -2,6 +2,7 @@ package figdesc
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/sarielhp/relatex/internal/fold"
 )
@@ -31,20 +32,28 @@ type AppliedFields struct {
 func ComputeApplications(figs []*Figure, sidecar *Sidecar) (Summary, map[string]AppliedFields) {
 	summary := Summary{}
 	alts := map[string]AppliedFields{}
-	matched := map[string]bool{}
+	// Resolve each placement separately but count each key once per
+	// category. Two uses can have a source alt on just one of them.
+	matched, source := map[string]bool{}, map[string]bool{}
+	applied, obsolete := map[string]bool{}, map[string]bool{}
 	for _, figure := range figs {
-		entry := sidecar.Entries[figure.Key]
-		if entry != nil {
-			matched[figure.Key] = true
+		key := figure.Key
+		matched[key] = true
+		entry := sidecar.Entries[key]
+		fields, ok, stale := figure.entryFields(entry)
+		if stale && !obsolete[key] {
+			summary.Stale = append(summary.Stale, key)
+			obsolete[key] = true
 		}
-		if figure.FromSource() || figure.FromMacro() && (entry == nil || entry.Provenance == Model || entry.Provenance == Sampled) {
-			summary.Source++
-			continue
-		}
-		fields, ok := summary.entryFields(figure, entry)
 		if !ok {
-			summary.Source += boolCount(figure.FromMacro())
+			if figure.FromSource() || figure.FromMacro() {
+				source[key] = true
+			}
 			continue
+		}
+		if !applied[key] {
+			summary.countEntry(key, entry.Provenance)
+			applied[key] = true
 		}
 		for _, id := range figure.IDs {
 			alts[id] = fields
@@ -55,27 +64,41 @@ func ComputeApplications(figs []*Figure, sidecar *Sidecar) (Summary, map[string]
 			summary.Unmatched = append(summary.Unmatched, key)
 		}
 	}
+	summary.Source = len(source)
 	summary.Applied = len(alts)
 	return summary, alts
 }
 
-func (summary *Summary) entryFields(figure *Figure, entry *Entry) (AppliedFields, bool) {
-	if entry == nil {
-		return AppliedFields{}, false
+func (f *Figure) prefersSource(entry *Entry) bool {
+	return f.FromSource() || f.FromMacro() && (entry == nil || entry.Provenance == Model || entry.Provenance == Sampled)
+}
+
+// ReviewText selects the current sidecar text when it would be applied,
+// otherwise the exported text. An obsolete entry is reported separately.
+func (f *Figure) ReviewText(entry *Entry) (fields AppliedFields, fromSidecar, stale bool) {
+	fields, fromSidecar, stale = f.entryFields(entry)
+	if fromSidecar || stale {
+		return fields, true, stale
 	}
-	text := Normalize(entry.Alt)
-	if text == "" && !entry.Decorative {
-		return AppliedFields{}, false
+	// A partial entry contributes no export text, but its recorded view
+	// still binds an import. Keep protected source readings in effect.
+	if entry != nil && entry.SHA256 != "" && !f.FromSource() && !f.FromMacro() && !f.InferredDecoration() && !entry.Matches(f.Identity()) {
+		return AppliedFields{}, true, true
 	}
-	if entry.SHA256 != "" && !entry.Matches(figure.Identity()) {
-		summary.Stale = append(summary.Stale, figure.Key)
-		if entry.Provenance == Model {
-			return AppliedFields{}, false
-		}
+	// A deleted or cleared sidecar entry can still be in the last export.
+	// Never send that withdrawn text to a reviewer.
+	switch f.Provenance() {
+	case Author, Model, Reviewed, Sampled:
+		return AppliedFields{}, false, false
 	}
-	switch entry.Provenance {
+	return AppliedFields{Alt: f.Alt(), Long: f.Long(), Details: f.Details(),
+		Provenance: f.Provenance(), Decorative: f.meta.Decorative}, false, false
+}
+
+func (summary *Summary) countEntry(key, provenance string) {
+	switch provenance {
 	case Model:
-		summary.Drafts = append(summary.Drafts, figure.Key)
+		summary.Drafts = append(summary.Drafts, key)
 	case Reviewed:
 		summary.Reviewed++
 	case Sampled:
@@ -83,11 +106,22 @@ func (summary *Summary) entryFields(figure *Figure, entry *Entry) (AppliedFields
 	default:
 		summary.Author++
 	}
-	if entry.Decorative && entry.Provenance != Model {
-		return AppliedFields{Decorative: true, Provenance: Author}, true
+}
+
+func (f *Figure) entryFields(entry *Entry) (AppliedFields, bool, bool) {
+	if entry == nil || f.prefersSource(entry) {
+		return AppliedFields{}, false, false
 	}
-	if text == "" {
-		return AppliedFields{}, false
+	text := Normalize(entry.Alt)
+	if text == "" && !entry.Decorative {
+		return AppliedFields{}, false, false
+	}
+	stale := entry.SHA256 != "" && !entry.Matches(f.Identity())
+	if entry.Provenance == Model && (stale || text == "") {
+		return AppliedFields{}, false, stale
+	}
+	if entry.Decorative {
+		return AppliedFields{Decorative: true, Provenance: Author}, true, stale
 	}
 	fields := AppliedFields{Alt: text, Provenance: entry.Provenance}
 	if long := Normalize(entry.Long); long != "" {
@@ -96,7 +130,18 @@ func (summary *Summary) entryFields(figure *Figure, entry *Entry) (AppliedFields
 			fields.Details = details
 		}
 	}
-	return fields, true
+	return fields, true, stale
+}
+
+// UsesSourceText reports whether a review should show the converted source
+// text as read-only. A current author override can replace a macro or an
+// inferred description even before the next conversion.
+func (f *Figure) UsesSourceText(entry *Entry) bool {
+	if !f.FromSource() && !f.FromMacro() && !f.InferredDecoration() {
+		return false
+	}
+	_, fromFile, _ := f.ReviewText(entry)
+	return !fromFile
 }
 
 // FromSource tells whether the source describes the figure (decision 096).
@@ -114,6 +159,12 @@ func (f *Figure) FromMacro() bool {
 // draws (decision 163), provenance Inferred; a decorative mark relatex inferred is not.
 func (f *Figure) Derived() bool {
 	return f.hasSpan && f.meta.AltProvenance == Inferred && !f.meta.Decorative
+}
+
+// InferredDecoration identifies a mark the converter treats as ornamental.
+// A sidecar entry may still give it meaning (decision 111).
+func (f *Figure) InferredDecoration() bool {
+	return f.hasSpan && f.meta.AltProvenance == Inferred && f.meta.Decorative
 }
 
 // Included tells whether the source names the figure's file (\includegraphics).
@@ -144,8 +195,26 @@ func (f *Figure) Provenance() string {
 	return f.meta.AltProvenance
 }
 
-// Normalize is an alternative as one line: runs of white space as one space.
+// HasText checks for a base character without stripping direction markers,
+// joiners or variation selectors from a real description.
+func HasText(text string) bool {
+	for _, r := range text {
+		switch r {
+		case '\u115f', '\u1160', '\u2800', '\u3164', '\uffa0': // Hangul fillers and Braille blank
+			continue
+		}
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// Normalize returns a one-line alternative, empty if it contains no text.
 func Normalize(text string) string {
+	if !HasText(text) {
+		return ""
+	}
 	return strings.TrimSpace(fold.SqueezeASCIISpace(text, " "))
 }
 
@@ -166,10 +235,3 @@ func (f *Figure) Long() string { return f.meta.LongDescription }
 
 // Alt is the text alternative the figure's image span holds, "" when it holds none.
 func (f *Figure) Alt() string { return f.meta.Alt }
-
-func boolCount(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
-}

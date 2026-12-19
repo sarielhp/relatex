@@ -76,10 +76,48 @@ Without a conversion, lint scans the source alone.
 | `--patch FILE` | the suggestions as a unified diff; apply it in the paper directory with `patch -p1 < FILE` |
 | `--accept FILE` | with `--patch`: keep only the items the review page's saved decisions (`relatex/lint.toml`) tick |
 | `--annotate DIR` | a **copy** of the source with each place marked, and `DIR/REVIEW.md` ([the marked copy](accessibility-items.md#the-language-patch-and-the-marked-copy)); your files are never changed |
-| `--math` | one document-level note on bars (`\|x\|`) that no macro gives a meaning |
+| `--math` | document-level advice about ambiguous bars (`\|x\|`) and speech hints that match no verified formula |
 | `--strict` | exit status 1 when anything but advice is listed (otherwise 0) |
 
 The fixes for each kind of item, the language patch and the marked copy are in [Accessibility items](accessibility-items.md).
+
+### Give a math operator a spoken name
+
+If `\Im f` means the image of a map in your paper, put this line near the top
+of your main TeX file.
+
+```tex
+%% relatex speech: \Im = "image"
+```
+
+You can also put the following entry in `relatex/hints.json`. The JSON file takes
+precedence over comments. Omit the backslash from the key.
+
+```json
+{"speech": {"Im": "image"}}
+```
+
+Convert with `--author-math` and check the result in a math reader. The HTML
+uses the hint when relatex can verify the author's TeX and identify the operator
+and a complete argument. For example, a hint on `\Im` in `\frac{\Im f}{g}`
+applies to *f*. In `\frac{\Im}{g}` it cannot apply to the denominator.
+The hint can match the printed name “Im” or the standard LaTeX symbol for
+`\Im` (ℐ or ℑ). The same support covers `\Re` (ℛ or ℜ). When a formula also
+uses the same letter for a variable, a custom macro takes arguments, or
+the operator carries a script, check the default reading. The hint may be
+skipped to preserve the notation.
+
+After converting, run `relatex lint --accessibility --math`. If you chose a
+product directory, pass the same `--output DIR`. The lint points to a hint
+that matches no formula in the current conversion. It checks the saved
+formulas without running TeX. If you have changed the source or the hints,
+convert again before checking. This advice does not affect `--strict`.
+A hint can work in one formula and be skipped in another, so check the
+individual readings as well.
+
+A reader that supports MathML intent can say “image of f”. Other readers may
+use the default pronunciation. EPUB preserves the hint as `data-intent` and
+`data-arg`. Check the reading separately in your EPUB app.
 
 ## 3. Describe the figures
 
@@ -90,18 +128,27 @@ format, the drafting command and what makes a good description: [Figure descript
 ```sh
 relatex alt draft . --allow-upload   # after a conversion; the drafting command is yours
 relatex alt review .                 # alt-review.html: each figure with its draft
-relatex alt accept --all .           # or: relatex alt accept NAME...
+relatex alt accept NAME              # replace NAME with a figure you checked
 ```
 
+- **Choose what to check first.** `relatex alt rank --html` builds a [priority list](alt-review.md#which-figures-need-attention-first)
+  from local checks and any current AI assessments. To request new assessments, use
+  `relatex alt rank --allow-upload --limit 3` only if the configured service may receive
+  the pictures and text. Each run needs separate permission. Service charges may apply.
 - **What is sent where.** reLaTeX has no model of its own: `alt draft` runs the command you set as
   `alt_text.command`, once per figure that has no current draft, and a command that uploads needs
-  `--allow-upload` once per paper. With no command nothing is sent
+  `--allow-upload` once per paper. With an endpoint and no custom command, reLaTeX uses its built-in describer
   ([Drafting with a model](alt-drafting.md#privacy)).
 - **Provenance.** Each entry records who wrote it: `author`, `model` (an open draft), `reviewed` or `sampled`
   ([entry keys](alt-reference.md#entry-keys)). `alt accept` makes a read draft `reviewed`; `alt import` does the
   same for the decisions saved on the review page. A later draft leaves author, reviewed and sampled entries intact.
-- **Drafts do not count.** A draft is used on the page so the reader gets text, but is counted apart
-  (`image_drafts_reviewed`, warning `alt.unreviewed`); no claim rests on one.
+- **Check the picture as well as the words.** Compare the description with the displayed figure,
+  page, crop and caption. If the review page flags an uncertain match, follow
+  [Confirming one figure](alt-review.md#confirming-one-figure). Regenerate the page after a new conversion.
+- **Open drafts.** A matching draft can supply text to the reader while you review it. It counts
+  separately (`image_drafts_reviewed`, warning `alt.unreviewed`). The exporter withholds a model draft
+  when it cannot verify the picture. It keeps author, reviewed and sampled descriptions and flags
+  an uncertain match with `alt.stale`.
 - **The QED mark is automatic.** A proof's end mark drawn as an image (the author's duck) is named
   "End of proof" and is not a figure to describe; the lint does not list it.
 

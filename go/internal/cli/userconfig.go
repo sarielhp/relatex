@@ -37,7 +37,7 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
   },
   // Formats written by default: markdown, html, typst-source, typst, json, json.gz, pdf, epub, pdf-ua.
   // Explicit format flags such as --html or --format replace them.
-  "formats": ["markdown", "html"],
+  "formats": ["html", "epub", "markdown"],
   // The author's TeX in Markdown math (decision 064): true, false, or null for "with Markdown, HTML or EPUB".
   "author_math": null,
   // Where results go, relative to the directory relatex runs in: "." puts markdown/, html/, typst/ and
@@ -97,7 +97,7 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
 
 // configDefaults is UserConfig::DEFAULTS, in its order.
 func configDefaults() ojson.Object {
-	return ojson.Object{{"main", ojson.Object{{"ignore", []any{"prefix.tex", "prelim.tex"}}}}, {"formats", []any{"markdown", "html"}},
+	return ojson.Object{{"main", ojson.Object{{"ignore", []any{"prefix.tex", "prelim.tex"}}}}, {"formats", []any{"html", "epub", "markdown"}},
 		{"author_math", nil}, {"output", "."}, {"work", "cache"}, {"jobs", int64(2)}, {"source_fonts", true},
 		{"browser", ojson.Object{{"endpoint", nil}, {"sessions", nil}, {"token_file", nil}, {"ace_endpoint", nil}}},
 		{"alt_text", ojson.Object{{"command", nil}, {"uploads", true}, {"model", nil}, {"timeout_seconds", int64(120)}}},

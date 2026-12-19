@@ -41,7 +41,7 @@ type Derivatives struct {
 	data  []byte
 	mime  string
 	png   *mediamodel.PNG
-	asset map[string]any
+	asset *assetRecord
 	pages map[[2]any][]byte
 }
 
@@ -59,31 +59,30 @@ func NewDerivatives(data []byte, expected map[string]any) *Derivatives {
 // Add is MediaDerivatives#add: the asset with one more placement and its display SVG.
 func (d *Derivatives) Add(placement map[string]any) map[string]any {
 	dp := decodePlacement(placement)
-	if assetHasPlacement(d.asset, dp.id) {
-		return d.asset
+	if !d.asset.hasPlacement(dp.id) {
+		d.asset.addDisplay(dp.id, dp.raw, d.svg(dp))
 	}
-	assetAddDisplay(d.asset, dp.id, dp.raw, d.svg(dp))
-	return d.asset
+	return d.asset.record()
 }
 
-func (d *Derivatives) metadata() map[string]any {
+func (d *Derivatives) metadata() assetMetadata {
 	switch d.mime {
 	case "image/png":
-		return pngMetadataMap(d.png)
+		return pngAssetMetadata(d.png)
 	case "image/jpeg":
 		width, height := d.jpegDimensions()
 		if width <= 0 || height <= 0 || width*height > mediamodel.PixelLimit {
 			fail("JPEG source exceeds pixel limit")
 		}
-		return jpegMetadataMap(width, height)
+		return jpegAssetMetadata(width, height)
 	case "application/pdf":
 		if !bytes.HasPrefix(d.data, []byte("%PDF-")) {
 			fail("Expected a PDF media source")
 		}
-		return emptyMetadataMap()
+		return assetMetadata{}
 	}
 	fail("Unsupported collected media type")
-	return nil
+	return assetMetadata{}
 }
 
 func (d *Derivatives) jpegDimensions() (int64, int64) {
@@ -190,7 +189,7 @@ func imageElement(width, height svgNumber, uri string) string {
 }
 
 func (d *Derivatives) raster(width, height svgNumber) string {
-	return imageElement(width, height, assetOriginalURI(d.asset, d.png, d.mime))
+	return imageElement(width, height, d.asset.originalURI(d.png, d.mime))
 }
 
 func (d *Derivatives) pdfPage(placement decodedPlacement, width, height svgNumber) string {

@@ -19,20 +19,46 @@ function F.install(M, K)
   -- The float's counter as the float began (\c@figure, \c@table), by float: whatever sets a caption's number steps it, a caption
   -- command of a class that is not \caption (aastex's \tablecaption, KOMA's \captionabove) as \caption does, a head the author
   -- typed does not.
-  local float_counters = {}
+  local float_counters, float_widths, float_heights, float_placements = {}, {}, {}, {}
   local function counter_value(category)
     local ok, value = pcall(function() return tex.count['c@' .. tostring(category)] end)
     return ok and value or nil
   end
+  local function dimen_sp(name)
+    local ok, value = pcall(function() return tex.dimen[name] end)
+    return (ok and type(value) == 'number' and value > 0) and value or nil
+  end
+  local function read_fps()
+    local ok, value = pcall(function() return token.get_macro('@fps') end)
+    return (ok and type(value) == 'string' and value ~= '') and value or nil
+  end
+  function M.float_placement(spec)
+    local float = float_stack[#float_stack]
+    if float and type(spec) == 'string' and spec ~= '' then float_placements[float] = spec end
+  end
+  function M.float_width(register)
+    local float = float_stack[#float_stack]
+    if not float then return end
+    local box = register and tex.box[register]
+    if not float_widths[float] then
+      local width = (box and box.head and box.width and box.width > 0) and box.width or dimen_sp('linewidth')
+      if width and width > 0 then float_widths[float] = width end
+    end
+    if not float_heights[float] and box and box.head then
+      local height = (box.height or 0) + (box.depth or 0)
+      if height > 0 then float_heights[float] = height end
+    end
+    if not float_placements[float] then float_placements[float] = read_fps() end
+  end
 
-  function M.float_begin(category)
+  function M.float_begin(category, starred)
     M.enter('paragraph')
     float_stack[#float_stack + 1] = K.context_id()
     float_categories[#float_categories + 1] = category
     float_counters[K.context_id()] = {category = category, start = counter_value(category)}
     if M.tree then M.tree.open_box('float', {category = category, context = K.context_id()}) end
     if K.active() then emit('float', {type='context',source='latex-float-environment-hooks',
-      entity=K.context_id(),parent=parents[K.context_id()],category=category}) end
+      entity=K.context_id(),parent=parents[K.context_id()],category=category,starred=(starred == true)}) end
   end
 
   -- How many captions were set in each float, whether or not a caption formatter the collector observes set them: the
@@ -51,7 +77,10 @@ function F.install(M, K)
     local counter = float_counters[float]
     local calls = caption_calls[float] or 0
     if calls == 0 and counter and counter.start and counter_value(counter.category) ~= counter.start then calls = 1 end
-    if K.active() then emit('float', {type = 'captions', float = float, calls = calls}) end
+    local width_sp, height_sp, placement = float_widths[float], float_heights[float], float_placements[float]
+    float_widths[float], float_heights[float], float_placements[float] = nil, nil, nil
+    if K.active() then emit('float', {type = 'captions', float = float, calls = calls,
+      width_sp = width_sp, height_sp = height_sp, placement = placement}) end
     caption_calls[float], float_counters[float] = nil, nil
     if M.tree then M.tree.close_box('float') end
     table.remove(float_categories)
@@ -70,16 +99,16 @@ function F.install(M, K)
   -- Floats of other types close at the kernel's float end. A one-column \end@dblfloat runs
   -- \end@float itself, so the second end finds its float already closed.
   local other_floats = {}
-  function M.other_float_begin(category)
-    M.float_begin(category)
+  function M.other_float_begin(category, starred)
+    M.float_begin(category, starred)
     other_floats[#other_floats + 1] = K.context_id()
   end
 
   -- A class float (\@float{table} from a class environment, aastex 5 deluxetable) is a float of its own
   -- only when no float is open: LaTeX floats do not nest, so inside an open table the kernel float is that
   -- table's own (sn-jnl's table wraps the original environment, papers3/0810).
-  function M.class_float_begin(category)
-    if #float_stack == 0 then M.other_float_begin(category) end
+  function M.class_float_begin(category, starred)
+    if #float_stack == 0 then M.other_float_begin(category, starred) end
   end
 
   function M.other_float_end()

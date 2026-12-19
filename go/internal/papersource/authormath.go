@@ -85,6 +85,16 @@ func authorMathReasons(nodes []*authormath.MathNode) ([]AuthorMathReason, error)
 
 // authorMathSource locates and verifies the author's TeX, recording why formulas keep derived TeX.
 func (s *Source) authorMathSource(inspection inspectionRecord, document *paperdoc.Document) error {
+	pm, ok, err := s.loadMathVerification()
+	if err != nil {
+		return err
+	}
+	if ok {
+		return s.applyPrecomputedAuthorMath(pm, document)
+	}
+	if s.engine == "" {
+		return fmt.Errorf("%w: author-math verification requires %s or a configured TeX engine", ErrMissingMathVerification, MathVerificationFile)
+	}
 	work, err := command.ReadScratch("math-verification-")
 	if err != nil {
 		return err
@@ -93,18 +103,22 @@ func (s *Source) authorMathSource(inspection inspectionRecord, document *paperdo
 	if err != nil {
 		return err
 	}
-	for _, entry := range reasons {
-		plural := "s"
-		if entry.Count == 1 {
-			plural = ""
-		}
-		s.diagnostics.Add(entry.Reason, fmt.Sprintf("%d formula%s keep the TeX derived from MathML in Markdown", entry.Count, plural), nil)
-	}
+	recordAuthorMathDiagnostics(s.diagnostics, reasons)
 	return nil
 }
 
 // formulaTeX records derived TeX that round-trips and declares the rest (decision 141).
 func (s *Source) formulaTeX(document *paperdoc.Document) error {
+	pm, ok, err := s.loadMathVerification()
+	if err != nil {
+		return err
+	}
+	if ok {
+		return s.applyPrecomputedFormulaTeX(pm, document)
+	}
+	if s.engine == "" {
+		return fmt.Errorf("%w: formula-TeX verification requires %s or a configured TeX engine", ErrMissingMathVerification, MathVerificationFile)
+	}
 	work, err := command.ReadScratch("formula-tex-")
 	if err != nil {
 		return err
@@ -113,10 +127,11 @@ func (s *Source) formulaTeX(document *paperdoc.Document) error {
 	if err != nil {
 		return err
 	}
-	if missing := summary.Formulas - summary.Verified; missing > 0 {
-		s.diagnostics.Add("math.formula_tex_unverified", fmt.Sprintf("%d of %d formulas have no TeX written from their MathML: "+
-			"it did not typeset to the same MathML (most often: %s)", missing, summary.Formulas, summary.Classes()[0]), nil)
+	var topClass string
+	if summary.Formulas > summary.Verified {
+		topClass = summary.Classes()[0]
 	}
+	recordFormulaTeXDiagnostic(s.diagnostics, summary.Formulas, summary.Verified, topClass)
 	return nil
 }
 

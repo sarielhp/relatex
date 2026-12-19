@@ -40,7 +40,7 @@ code,pre{ font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
 .button.danger:hover{ background:var(--bad-bg); }
 .button.small{ padding:.35rem .65rem; font-size:.85rem; }
 button[disabled]{ opacity:.42; filter:grayscale(1); cursor:not-allowed; }
-.badge{ display:inline-block; padding:.1rem .5rem; border-radius:999px; font-size:.74rem; font-weight:700; border:1px solid var(--border); white-space:nowrap; }
+.badge{ display:inline-block; padding:.1rem .5rem; border-radius:999px; font-size:.74rem; font-weight:700; border:1px solid var(--border); }
 .badge-ok{ background:var(--ok-bg); color:var(--ok); border-color:var(--ok); }
 .badge-idle{ background:var(--card-2); color:var(--muted); border-color:var(--border); }
 .badge-warning{ background:var(--warn-bg); color:var(--warn); border-color:var(--warn); }
@@ -50,9 +50,17 @@ button[disabled]{ opacity:.42; filter:grayscale(1); cursor:not-allowed; }
 .topbar h1{ margin:0; font-size:1.3rem; overflow-wrap:anywhere; }
 .topbar .intro{ margin:.25rem 0 0; color:var(--muted); max-width:65ch; }
 #quit-msg{ font-weight:700; }
-main{ max-width:62rem; margin:0 auto; padding:1rem 1rem 7rem; }
+main{ max-width:62rem; margin:0 auto; padding:1rem; }
 .panel,.figure{ background:var(--card); border:1px solid var(--border); border-radius:.75rem; padding:.9rem 1rem 1rem; margin:0 0 1rem; box-shadow:var(--shadow); }
 .panel-title{ font-weight:800; font-size:1.05rem; margin:0 0 .5rem; }
+main,.footer-bar{ overflow-wrap:anywhere; }
+#recovery-status:empty{ margin:0; }
+#recovered-edits details p{ white-space:pre-wrap; }
+#priority-list{ padding-inline-start:1.5rem; margin:0; }
+#adequate-list,#unassessed-list{ padding-inline-start:1.5rem; }
+#adequate-list li,#unassessed-list li,#priority-list li{ margin-top:1rem; }
+#adequate-list p,#unassessed-list p,#priority-list p{ margin:.25rem 0; }
+#adequate-list a,#unassessed-list a,#priority-list a,.priority-return{ display:inline-block; padding-block:.35rem; }
 #phase-line{ font-weight:700; margin:.2rem 0 .5rem; }
 #steps-list{ margin:.4rem 0 .6rem; padding-left:1.3rem; }
 #steps-list li{ margin:.25rem 0; overflow-wrap:anywhere; }
@@ -85,7 +93,8 @@ textarea{ width:100%; font:inherit; font-weight:400; padding:.45rem .55rem; bord
 .counter.over{ color:var(--warn); font-weight:800; }
 .check{ display:inline-flex; align-items:center; gap:.45rem; font-weight:600; }
 .check input{ width:1.05rem; height:1.05rem; }
-.footer-bar{ position:sticky; bottom:0; z-index:100; display:flex; flex-wrap:wrap; gap:.5rem .9rem; align-items:center; padding:.6rem 1rem; background:var(--card); border-top:2px solid var(--border); box-shadow:0 -4px 18px rgba(0,0,0,.12); }
+.footer-bar.pinned{ position:sticky; bottom:0; }
+.footer-bar{ z-index:100; display:flex; flex-wrap:wrap; gap:.5rem .9rem; align-items:center; padding:.6rem 1rem; background:var(--card); border-top:2px solid var(--border); box-shadow:0 -4px 18px rgba(0,0,0,.12); }
 #counts-line{ margin:0; font-weight:700; }
 #footer-msg{ margin:0; flex-basis:100%; color:var(--bad); font-weight:600; }
 #footer-msg:empty{ display:none; }
@@ -98,7 +107,7 @@ textarea{ width:100%; font:inherit; font-weight:400; padding:.45rem .55rem; bord
 <header class="topbar">
   <div>
     <h1 id="title">Accessibility review</h1>
-    <p class="intro">relatex-ui builds the paper, drafts figure descriptions where needed, and lets you review them here. Saving imports the approved texts and builds the tagged PDF.</p>
+    <p class="intro">relatex-ui builds the paper, drafts figure descriptions where needed, and lets you review them here. Check each draft against its picture and select “Approve this text” to accept it. Saving imports approved texts and builds the tagged PDF.</p>
     <p id="quit-msg" role="status" hidden></p>
   </div>
   <button id="quit-btn" class="button danger" type="button">Quit</button>
@@ -111,6 +120,7 @@ textarea{ width:100%; font:inherit; font-weight:400; padding:.45rem .55rem; bord
       <ul id="steps-list"></ul>
       <div id="failed-wrap" hidden>
         <p id="failed-line"></p>
+      <pre class="output" id="import-error" tabindex="0" aria-label="Review import errors" hidden></pre>
         <p><button id="run-again-btn" class="button secondary" type="button">Run again</button></p>
       </div>
     </div>
@@ -147,7 +157,27 @@ textarea{ width:100%; font:inherit; font-weight:400; padding:.45rem .55rem; bord
     <p class="panel-title">Figure descriptions file unreadable</p>
     <p id="sidecar-error" role="alert"></p>
   </section>
-  <p id="figures-empty" class="muted" hidden>No figures yet: the paper has not been built here (use &ldquo;Build the paper and draft descriptions&rdquo; above), or it has none.</p>
+  <p id="recovery-status" role="status"></p>
+  <section id="recovered-edits" class="panel" hidden aria-labelledby="recovery-title">
+    <h2 id="recovery-title" class="panel-title">Unsubmitted edits</h2>
+    <p>These figures changed or left the review. Copy any edits you want to keep before closing or reloading this tab. These copies are excluded from approval and saving.</p>
+  </section>
+  <p id="figures-empty" tabindex="-1" class="muted" hidden>No figures yet: the paper has not been built here (use &ldquo;Build the paper and draft descriptions&rdquo; above), or it has none.</p>
+  <section class="panel" id="priority-panel" aria-labelledby="priority-title" hidden>
+    <h2 class="panel-title" id="priority-title">Figure description priorities</h2>
+    <p id="priority-help">Check saved descriptions and cached AI reviews offline. Unsaved edits are excluded. No uploads or approvals.</p>
+    <button class="button" id="priorities-btn" type="button" aria-describedby="priority-help" aria-controls="priority-list unassessed adequate">Show priorities</button>
+    <p id="priority-status" role="status"></p>
+    <ol id="priority-list"></ol>
+    <details id="unassessed" hidden>
+      <summary id="unassessed-summary">Without a conclusive assessment</summary>
+      <ul id="unassessed-list"></ul>
+    </details>
+    <details id="adequate" hidden>
+      <summary id="adequate-summary">Drafts rated adequate that still need review</summary>
+      <ul id="adequate-list"></ul>
+    </details>
+  </section>
   <div id="figures-list" hidden></div>
 </main>
 <footer class="footer-bar">
@@ -164,6 +194,13 @@ function el(tag, className, text) {
   var node = document.createElement(tag);
   if (className) { node.className = className; }
   if (text !== undefined && text !== null) { node.textContent = text; }
+  return node;
+}
+// Let the browser resolve the direction of each passage separately from
+// English labels and from the other controls.
+function passage(text, className) {
+  var node = el('p', className, text);
+  node.dir = 'auto';
   return node;
 }
 function setMessage(text) {
@@ -192,7 +229,6 @@ var viewsByKey = new Map();
 var currentViews = [];
 var figuresLoaded = false;
 var figuresEverShown = false;
-var lastSaveBody = null;
 var saveInFlight = false;
 var stepsSignature = '';
 var pollTimer = null;
@@ -300,8 +336,14 @@ function renderFailed(status) {
   }
   var failed = failedStepOf(status);
   var line = $('failed-line');
-  line.textContent = 'Failed step: ' + (failed && failed.name ? failed.name : 'unknown') +
+  var failure = 'Failed step: ' + (failed && failed.name ? failed.name : 'unknown') +
     (failed && failed.error ? ' — ' + failed.error : '');
+  var report = $('import-error');
+  var details = failed && failed.name === 'import' ? (failed.lines || []).join('\n') : '';
+  if (details) { failure += '. Check the import errors and review your choices below before trying again.'; }
+  if (report.textContent !== details) { report.textContent = details; }
+  report.hidden = !details;
+  if (line.textContent !== failure) { line.textContent = failure; }
   runAgainKind = failed && FINISH_STEPS.indexOf(failed.name) !== -1 ? 'finish' : 'prepare';
   wrap.hidden = false;
   btn.hidden = false;
@@ -340,19 +382,16 @@ function updateResultFigureReview(tally, status) {
   var line = $('result-figure-review');
   var remaining = (tally.draft || 0) + (tally.missing || 0) + (tally.stale || 0);
   var phase = status ? status.phase : '';
+  var message = '';
   if (remaining > 0) {
-    line.hidden = false;
-    line.className = 'result-review-warn';
-    line.textContent = remaining + ' figure(s) still have an AI draft nobody reviewed, no description, or a description written for an earlier version of the figure. The PDF passes the machine checks, but only a person can confirm the descriptions are right: review them and save again.';
-  } else if (phase === 'done' && figuresLoaded) {
-    line.hidden = false;
-    line.className = '';
-    line.textContent = 'Every figure description has been reviewed or written by a person.';
-  } else {
-    line.hidden = true;
-    line.className = '';
-    line.textContent = '';
+    message = 'Figures needing attention (' + remaining + '). Check missing descriptions, unreviewed drafts and changed pictures before saving.';
+  } else if (phase === 'done' && figuresLoaded && !sidecarError && figuresData.length && tally.done === figuresData.length) {
+    message = 'No missing descriptions, pending drafts or stale entries reported. Check description accuracy against the figures.';
   }
+  if (line.textContent === message && line.hidden === !message) { return; }
+  line.hidden = !message;
+  line.className = remaining > 0 ? 'result-review-warn' : '';
+  line.textContent = message;
 }
 function renderResults(status) {
   var result = status.result || {};
@@ -386,14 +425,15 @@ function updateFooter() {
   var withoutText = 0;
   editable.forEach(function (v) {
     if (v.approveBox && v.approveBox.checked) { approved++; }
-    if (!v.altArea || !v.altArea.value.trim()) { withoutText++; }
+    if (!v.altArea || !hasText(v.altArea.value)) { withoutText++; }
   });
   $('counts-line').textContent = approved + ' of ' + editable.length + ' figures approved, ' + withoutText + ' without text';
 }
 function updateSaveState() {
   var phase = currentStatus ? currentStatus.phase : '';
   $('save-btn').disabled = saveInFlight || isRunningPhase(phase) || !figuresEverShown || !!sidecarError;
-  $('approve-all-btn').disabled = !figuresEverShown;
+  $('approve-all-btn').disabled = !figuresEverShown || !!sidecarError;
+  $('priorities-btn').disabled = saveInFlight || isRunningPhase(phase) || !!sidecarError;
   $('prepare-btn').disabled = saveInFlight || isRunningPhase(phase);
 }
 function renderSidecarError(text) {
@@ -402,7 +442,7 @@ function renderSidecarError(text) {
   sidecarMessage = sidecarError ? 'relatex/alt.toml cannot be read: ' + sidecarError + '. Fix the file (it is in the paper directory), then reload this page.' : '';
   var notice = $('sidecar-notice');
   notice.hidden = !sidecarMessage;
-  $('sidecar-error').textContent = sidecarMessage;
+  if (previousMessage !== sidecarMessage) { $('sidecar-error').textContent = sidecarMessage; }
   if (sidecarMessage) {
     setMessage(sidecarMessage);
   } else if (previousMessage && $('footer-msg').textContent === previousMessage) {
@@ -518,6 +558,7 @@ function buildSaveBody() {
       shown_long: v.shownLong,
       shown_details: v.shownDetails,
       sha256: v.sha256 || '',
+      review_id: v.reviewID,
       approve: !!(v.approveBox && v.approveBox.checked)
     });
   });
@@ -526,14 +567,9 @@ function buildSaveBody() {
 function doSave(body) {
   if (saveInFlight) { return Promise.resolve(false); }
   saveInFlight = true;
-  lastSaveBody = body;
   updateSaveState();
   setMessage('');
   return postJSON('/api/a11y/save', body).then(function (response) {
-    if (response.status === 409) {
-      setMessage('busy, wait for the running step');
-      return false;
-    }
     if (!response.ok) {
       return errorTextFromResponse(response).then(function (t) {
         setMessage('Save failed: ' + t);
@@ -552,6 +588,51 @@ function doSave(body) {
     return ok;
   });
 }
+function hasText(value) {
+  // Match figdesc.HasText without modifying joiners inside words.
+  return /[\p{L}\p{N}\p{P}\p{S}]/u.test(value.replace(/[\u115f\u1160\u2800\u3164\uffa0]/g,''));
+}
+function invisible(value) {
+  return /[^\p{White_Space}]/u.test(value) && !hasText(value);
+}
+function incompleteField(view) {
+  if (!hasText(view.altArea.value)) { return view.altArea; }
+  if (invisible(view.longArea.value)) { return view.longArea; }
+  if (invisible(view.detailsArea.value)) { return view.detailsArea; }
+  if (hasText(view.detailsArea.value) && !hasText(view.longArea.value)) { return view.longArea; }
+  return null;
+}
+function clearFieldError(view) {
+  if (!view.invalid) { return; }
+  view.invalid.removeAttribute('aria-invalid');
+  if (view.invalid === view.altArea) { view.invalid.setAttribute('aria-describedby', view.counter.id); }
+  else { view.invalid.removeAttribute('aria-describedby'); }
+  view.invalid = null;
+  view.error.remove();
+}
+function checkApprovals() {
+  for (var i = 0; i < currentViews.length; i++) {
+    var view = currentViews[i];
+    if (!view.editable || !view.approveBox.checked) { continue; }
+    var field = incompleteField(view);
+    if (!field) { continue; }
+    clearFieldError(view);
+    var help = field === view.altArea ? 'Add alternative text' : 'Add a short description before supplying details';
+    if (invisible(field.value)) {
+      help = field === view.altArea ? 'Replace invisible characters with alternative text' : 'Enter visible text, clear this field,';
+    }
+    view.invalid = field;
+    view.error = el('p', 'result-review-warn', help + ' or uncheck Approve this text.');
+    view.error.id = field.id + '-error';
+    field.after(view.error);
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', view.error.id + (field === view.altArea ? ' ' + view.counter.id : ''));
+    if (field.closest('details')) { field.closest('details').open = true; }
+    field.focus();
+    return false;
+  }
+  return true;
+}
 function updateCounter(view) {
   if (!view.counter) { return; }
   var count = Array.from(view.altArea.value).length;
@@ -559,9 +640,13 @@ function updateCounter(view) {
   view.counter.classList.toggle('over', count > 150);
 }
 function fillPlaces(view, fig) {
-  view.placesEl.replaceChildren();
   var places = fig.places || [];
-  places.forEach(function (place) {
+  // Keep the focused button when the draft changes but its locations do not.
+  var locations = JSON.stringify(places);
+  if (view.locations === locations) { return; }
+  view.locations = locations;
+  view.placesEl.replaceChildren();
+  places.forEach(function (place, index) {
     var page = place.page || 0;
     var pagePart = page > 0 ? ' — PDF page ' + page : ' — PDF page unknown';
     var lineText;
@@ -573,13 +658,23 @@ function fillPlaces(view, fig) {
       lineText = 'Place' + pagePart;
     }
     var row = el('div', 'place');
-    row.appendChild(el('span', 'place-line', lineText));
     var btn = el('button', 'button small', page > 0 ? 'Show in PDF (page ' + page + ')' : 'Page unknown');
     btn.type = 'button';
+    btn.id = 'fig-' + view.idNum + '-place-' + index;
+    var label = btn.id + ' ' + view.titleEl.id;
+    if (places.length > 1) {
+      var ordinal = el('span', null, 'Placement ' + (index + 1) + ' of ' + places.length);
+      ordinal.id = btn.id + '-ordinal';
+      row.appendChild(ordinal);
+      label += ' ' + ordinal.id;
+    }
+    btn.setAttribute('aria-labelledby', label);
+    row.appendChild(el('span', 'place-line', lineText));
     if (page > 0) {
       btn.addEventListener('click', function () {
         var pdfWindow = window.open('/a11y/paper.pdf?page=' + page + '#page=' + page, 'relatex-pdf');
         if (pdfWindow) { pdfWindow.focus(); }
+        else { setMessage('Could not open PDF page ' + page + '. Check whether your browser blocked the window.'); }
       });
     } else {
       btn.disabled = true;
@@ -593,10 +688,15 @@ function fillReadonly(view, fig) {
   function addLine(label, value) {
     var p = el('p');
     p.appendChild(el('strong', null, label + ': '));
-    p.appendChild(document.createTextNode(value || '(no text)'));
+    p.appendChild(el('bdi', null, value || '(no text)'));
     view.readonlyEl.appendChild(p);
   }
-  addLine('Alternative text', fig.alt || '');
+  addLine(fig.status_class === 'stale' ? 'Previous description' : 'Alternative text', fig.alt || '');
+  if (fig.status_class === 'stale') {
+    var advice = fig.uses && fig.uses.length ? 'Check each use in the LaTeX source. Give each included picture its own alternative and convert again.' :
+      'Check the current picture with relatex alt review before approving this description.';
+    view.readonlyEl.appendChild(el('p', 'muted', fig.recovery || advice));
+  }
   if (fig.long) { addLine('Short description', fig.long); }
   if (fig.details) { addLine('Details', fig.details); }
   if (fig.status_label) {
@@ -609,18 +709,39 @@ function makeField(view, labelText, initial, rows, fieldName, counterId) {
   var label = el('label', null, labelText);
   label.htmlFor = id;
   var area = el('textarea');
+  area.dir = 'auto';
   area.id = id;
+  label.id = id + '-label';
+  area.setAttribute('aria-labelledby', label.id + ' ' + view.titleEl.id);
   area.rows = rows;
   area.value = initial || '';
   if (counterId) { area.setAttribute('aria-describedby', counterId); }
   area.addEventListener('input', function () {
     if (view.approveBox) { view.approveBox.checked = true; }
+    if (view.invalid && incompleteField(view) !== view.invalid) { clearFieldError(view); }
     if (fieldName === 'alt') { updateCounter(view); }
     updateFooter();
   });
   wrap.appendChild(label);
   wrap.appendChild(area);
   return { wrap: wrap, area: area };
+}
+function reviewImage(fig) {
+  if (!fig.image_url || !fig.display_hash) { return fig.image_url || ''; }
+  return fig.image_url + '?display=' + encodeURIComponent(fig.display_hash);
+}
+function fillUses(view, fig) {
+  var uses = fig.uses || [];
+  view.uses.hidden = !uses.length;
+  view.usesSummary.textContent = 'Check all ' + uses.length + ' uses of ' + fig.key;
+  view.usesList.replaceChildren();
+  view.placementIDs = fig.placement_ids || [];
+  uses.forEach(function (text, index) {
+    var placement = el('li', null, text);
+    placement.id = 'fig-' + view.idNum + '-use-' + (index + 1);
+    placement.tabIndex = -1;
+    view.usesList.appendChild(placement);
+  });
 }
 function createFigureView(fig, index) {
   var view = {
@@ -631,12 +752,16 @@ function createFigureView(fig, index) {
     shownLong: fig.long || '',
     shownDetails: fig.details || '',
     idNum: nextFieldId++,
-    imageURL: fig.image_url || ''
+    displayHash: fig.display_hash || '',
+    imageURL: reviewImage(fig),
+    reviewID: fig.review_id || ''
   };
   var section = el('section', 'figure');
   view.section = section;
   var head = el('div', 'fig-head');
   var title = el('h2', null, 'Figure ' + (index + 1) + ': ' + fig.key);
+  title.id = 'fig-' + view.idNum + '-title';
+  title.tabIndex = -1;
   view.titleEl = title;
   var badge = el('span', 'badge ' + badgeClassFor(fig.status_class), fig.status_label || fig.status_class || '');
   view.badgeEl = badge;
@@ -648,13 +773,13 @@ function createFigureView(fig, index) {
   view.imgEl = null;
   if (fig.image_url) {
     var img = el('img', 'figure-img');
-    img.src = fig.image_url;
+    img.src = view.imageURL;
     img.alt = 'Figure ' + (index + 1) + ' as printed';
     view.imgEl = img;
     media.appendChild(img);
   }
   section.appendChild(media);
-  var caption = el('p', 'caption', fig.caption || '');
+  var caption = passage(fig.caption || '', 'caption');
   caption.hidden = !fig.caption;
   view.captionEl = caption;
   section.appendChild(caption);
@@ -662,11 +787,20 @@ function createFigureView(fig, index) {
   view.placesEl = places;
   section.appendChild(places);
   fillPlaces(view, fig);
+  view.uses = el('details');
+  view.usesSummary = el('summary');
+  view.usesList = el('ol');
+  view.uses.append(view.usesSummary, view.usesList);
+  fillUses(view, fig);
+  section.appendChild(view.uses);
   if (view.editable) {
     var approveBox = document.createElement('input');
     approveBox.type = 'checkbox';
-    approveBox.checked = !!(fig.alt && fig.alt.trim());
-    approveBox.addEventListener('change', updateFooter);
+    approveBox.checked = false;
+    approveBox.addEventListener('change', function () {
+      if (!approveBox.checked) { clearFieldError(view); }
+      updateFooter();
+    });
     view.approveBox = approveBox;
     var counterId = 'fig-' + view.idNum + '-alt-count';
     var altField = makeField(view, 'Alternative text (one sentence, at most 150 characters)', fig.alt || '', 2, 'alt', counterId);
@@ -679,7 +813,10 @@ function createFigureView(fig, index) {
     section.appendChild(altField.wrap);
     var details = el('details');
     var summary = el('summary', null, 'Short description and details (optional)');
+    summary.id = title.id + '-more';
+    summary.setAttribute('aria-labelledby', summary.id + ' ' + title.id);
     details.appendChild(summary);
+    view.supplement = details;
     if (fig.long || fig.details) { details.open = true; }
     var longField = makeField(view, 'Short description (at most 40 words)', fig.long || '', 2, 'long', null);
     view.longArea = longField.area;
@@ -692,14 +829,20 @@ function createFigureView(fig, index) {
     approveBox.id = 'fig-' + view.idNum + '-approve';
     approveLabel.htmlFor = approveBox.id;
     approveLabel.appendChild(approveBox);
-    approveLabel.appendChild(document.createTextNode('Approve this text'));
+    var approval = el('span', null, 'Approve this text');
+    approval.id = approveBox.id + '-label';
+    approveLabel.appendChild(approval);
+    approveBox.setAttribute('aria-labelledby', approval.id + ' ' + title.id);
     var resetBtn = el('button', 'button small', 'Reset');
     resetBtn.type = 'button';
+    resetBtn.id = title.id + '-reset';
+    resetBtn.setAttribute('aria-labelledby', resetBtn.id + ' ' + title.id);
     resetBtn.addEventListener('click', function () {
+      clearFieldError(view);
       view.altArea.value = view.shownAlt;
       view.longArea.value = view.shownLong;
       view.detailsArea.value = view.shownDetails;
-      view.approveBox.checked = !!(view.shownAlt && view.shownAlt.trim());
+      view.approveBox.checked = false;
       updateCounter(view);
       updateFooter();
     });
@@ -721,7 +864,7 @@ function updateFigureView(view, fig, index) {
   view.titleEl.textContent = 'Figure ' + (index + 1) + ': ' + fig.key;
   view.badgeEl.className = 'badge ' + badgeClassFor(fig.status_class);
   view.badgeEl.textContent = fig.status_label || fig.status_class || '';
-  var imageURL = fig.image_url || '';
+  var imageURL = reviewImage(fig);
   if (imageURL !== view.imageURL) {
     view.imageURL = imageURL;
     view.mediaEl.replaceChildren();
@@ -738,37 +881,209 @@ function updateFigureView(view, fig, index) {
   }
   view.captionEl.textContent = fig.caption || '';
   view.captionEl.hidden = !fig.caption;
+  fillUses(view, fig);
   fillPlaces(view, fig);
   if (view.editable) {
-    // A draft that arrives for an empty, untouched box is approved by default, as on first load.
-    var arrived = view.altArea.value === view.shownAlt && !view.shownAlt.trim() && !!(fig.alt || '').trim();
-    if (arrived && view.approveBox) { view.approveBox.checked = true; }
+    // Refreshes must never approve a new draft or carry a decision to changed text.
+    var changed = view.shownLong !== (fig.long || '') || view.shownDetails !== (fig.details || '');
+    if (changed) { view.supplement.open = true; }
+    if (view.reviewID !== (fig.review_id || '') || view.shownAlt !== (fig.alt || '') || changed) {
+      view.approveBox.checked = false;
+    }
+    if (!view.approveBox.checked) { clearFieldError(view); }
     if (view.altArea.value === view.shownAlt) { view.altArea.value = fig.alt || ''; }
     if (view.longArea.value === view.shownLong) { view.longArea.value = fig.long || ''; }
     if (view.detailsArea.value === view.shownDetails) { view.detailsArea.value = fig.details || ''; }
-    view.shownAlt = fig.alt || '';
-    view.shownLong = fig.long || '';
-    view.shownDetails = fig.details || '';
     updateCounter(view);
   } else {
     fillReadonly(view, fig);
   }
+  view.reviewID = fig.review_id || '';
+  view.shownAlt = fig.alt || '';
+  view.shownLong = fig.long || '';
+  view.shownDetails = fig.details || '';
 }
+// Priorities describe saved text. Keep the form in reading order and link
+// only to the same picture and wording, even when a key occurs more than once.
+var priorityRequest = null;
+function clearPriorities() {
+  if (priorityRequest) { priorityRequest.abort(); priorityRequest = null; }
+  $('priorities-btn').removeAttribute('aria-disabled');
+  $('priority-list').replaceChildren();
+  ['unassessed','adequate'].forEach(function (group) {
+    $(group + '-list').replaceChildren();
+    $(group).hidden = true;
+    $(group).open = false;
+  });
+  $('priority-status').textContent = '';
+  document.querySelectorAll('.priority-return').forEach(function (a) { a.remove(); });
+}
+function priorityTarget(row) {
+  var v = viewsByKey.get(row.figure);
+  if (!v || !row.review_id) { return null; }
+  if (row.review_id === v.reviewID) { return {view:v, anchor:v.titleEl}; }
+  if (!row.placement_id || !v.reviewID || row.placement_id !== v.reviewID + ':' + row.review_id) { return null; }
+  var index = v.placementIDs.indexOf(row.placement_id);
+  if (index < 0 || index !== v.placementIDs.lastIndexOf(row.placement_id)) { return null; }
+  var placement = v.usesList.children[index];
+  return placement ? {view:v, anchor:placement, shared:true} : null;
+}
+function priorityItem(row) {
+  var item = el('li');
+  var title = row.figure + ' · occurrence ' + row.position + ' · ' + row.issue;
+  if (row.unapproved_draft) { title += ' · unapproved draft'; }
+  var target = priorityTarget(row);
+  if (target) {
+    if (target.shared) { title += ' · check this use of the shared description'; }
+    var link = el('a', null, title);
+    link.href = '#' + target.anchor.id;
+    link.id = 'priority-item-' + row.position;
+    item.appendChild(link);
+    // Keep a return link only on the figure actually visited. Returning to
+    // the originating item puts the next finding one Tab away.
+    link.addEventListener('click', function () {
+      if (target.shared) { target.view.uses.open = true; }
+      var view = target.view;
+      if (view.editable && row.quote && (view.shownLong.includes(row.quote) || view.shownDetails.includes(row.quote))) {
+        view.supplement.open = true;
+      }
+      var previous = document.querySelector('.priority-return');
+      if (previous) { previous.remove(); }
+      var back = el('a', 'priority-return', 'Back to priorities · occurrence ' + row.position);
+      back.href = '#' + link.id;
+      back.addEventListener('click', function () {
+        var group = link.closest('details');
+        if (group) { group.open = true; }
+      });
+      target.view.section.appendChild(back);
+    });
+  } else {
+    item.appendChild(el('strong', null, title));
+    item.appendChild(el('p', null, row.location ? 'No matching occurrence in this form. Check the source location below.' :
+      'No matching occurrence in this form. Check this figure in the LaTeX source and reload after converting.'));
+  }
+  if (row.caption) { item.appendChild(passage(row.caption)); }
+  if (row.panel) { item.appendChild(passage(row.panel)); }
+  var origin = row.origin === 'export' ? 'Converted document' : row.origin;
+  item.appendChild(el('p', 'muted', [origin, row.location].filter(Boolean).join(' · ')));
+  if (row.quote) {
+    if (row.quote_location) { item.appendChild(el('p', null, 'Found in ' + row.quote_location)); }
+    item.appendChild(passage('“' + row.quote + '”'));
+  }
+  if (row.assessment === 'cached') { item.appendChild(el('p', 'muted', 'Cached AI review.')); }
+  item.appendChild(passage(row.reason + ' ' + row.action));
+  return item;
+}
+function showPriorities(data) {
+  var list = $('priority-list');
+  var other = $('unassessed-list');
+  var drafts = $('adequate-list');
+  var counts = data.counts || {};
+  var pending = (counts.pending || 0) + (counts.uncertain || 0) + (counts.unavailable || 0) + (counts.failed || 0);
+  (data.figures || []).forEach(function (row) {
+    if (row.rank > 0) { list.appendChild(priorityItem(row)); }
+    else if (['pending','failed','uncertain','unavailable'].includes(row.issue)) { other.appendChild(priorityItem(row)); }
+    else if (row.issue === 'adequate' && row.unapproved_draft) { drafts.appendChild(priorityItem(row)); }
+  });
+  $('adequate-summary').textContent = 'Drafts rated adequate that still need review (' + drafts.children.length + ')';
+  $('adequate').hidden = !drafts.children.length;
+  $('unassessed-summary').textContent = 'Without a conclusive assessment (' + other.children.length + ')';
+  $('unassessed').hidden = !other.children.length;
+  $('unassessed').open = !!(counts.failed || counts.unavailable);
+  var msg = data.ranked ? data.ranked + ' to check first.' : 'No ranked findings.';
+  if (data.draft_occurrences) { msg += ' Occurrences using an unapproved draft · ' + data.draft_occurrences + '.'; }
+  if (pending) { msg += ' ' + pending + ' without a conclusive assessment.'; }
+  if (data.cached) { msg += ' Cached AI reviews from ' + data.model + ' (' + data.cached + ').'; }
+  $('priority-status').textContent = msg;
+}
+function loadPriorities() {
+  if (priorityRequest || $('priorities-btn').disabled) { return; }
+  clearPriorities();
+  var request = new AbortController();
+  priorityRequest = request;
+  $('priorities-btn').setAttribute('aria-disabled', 'true');
+  $('priority-status').textContent = 'Checking saved descriptions…';
+  return fetch('/api/a11y/priorities', {method:'POST', signal:request.signal})
+    .then(function (r) {
+      if (r.ok) { return r.json(); }
+      return errorTextFromResponse(r).then(function (text) { throw new Error(text); });
+    })
+    .then(function (data) {
+      if (priorityRequest === request) { showPriorities(data); }
+    })
+    .catch(function (e) {
+      if (priorityRequest === request) { $('priority-status').textContent = 'Priorities unavailable. ' + e.message; }
+    })
+    .finally(function () {
+      if (priorityRequest !== request) { return; }
+      priorityRequest = null;
+      $('priorities-btn').removeAttribute('aria-disabled');
+    });
+}
+// A replacement picture must start clean. Keep the author's edits available
+// for copying in this tab without submitting them against the new picture.
+function recoverEdits(view) {
+  if (!view.editable) { return; }
+  var fields = [
+    ['Alternative text', view.altArea.value, view.shownAlt],
+    ['Short description', view.longArea.value, view.shownLong],
+    ['Details', view.detailsArea.value, view.shownDetails]
+  ].filter(function (row) { return row[1] !== row[2]; });
+  if (!fields.length) { return; }
+  var box = $('recovered-edits');
+  var group = el('details');
+  group.appendChild(el('summary', null, view.titleEl.textContent));
+  fields.forEach(function (row) {
+    group.appendChild(el('strong', null, row[0]));
+    group.appendChild(el('p', null, row[1] || '(cleared)'));
+  });
+  box.appendChild(group);
+  box.hidden = false;
+  $('recovery-status').textContent = 'Saved a copy of edits to ' + view.key + ' under Unsubmitted edits in this tab.';
+}
+
+// Capture at response time so moving away while the request is pending
+// never pulls a reader back. A replacement gets focus on its new heading.
+function reviewFocus() {
+  var active = document.activeElement;
+  var priorities = $('priority-panel').contains(active) || active.classList.contains('priority-return');
+  var index = currentViews.findIndex(function (v) { return v.section.contains(active); });
+  var view = currentViews[index];
+  return function () {
+    if (!view && !priorities) { return; }
+    if (priorities) {
+      ($('priority-panel').hidden ? $('figures-empty') : $('priorities-btn')).focus();
+      return;
+    }
+    if (active === document.activeElement) { return; }
+    if (active.isConnected) { active.focus(); return; }
+    var replacement = view && viewsByKey.get(view.key);
+    var nearest = replacement || currentViews[Math.min(index, currentViews.length - 1)];
+    (nearest ? nearest.titleEl : $('figures-empty')).focus();
+  };
+}
+var figureRequest = 0;
 function loadFigures() {
+  var request = ++figureRequest;
   return fetch('/api/a11y/figures', { headers: { Accept: 'application/json' } })
     .then(function (r) {
       if (!r.ok) { throw new Error('HTTP ' + r.status); }
       return r.json();
     })
     .then(function (data) {
+      if (request !== figureRequest) { return; }
+      var restoreFocus = reviewFocus();
       renderSidecarError(data.sidecar_error);
       var list = data.figures || [];
+      clearPriorities();
+      $('priority-panel').hidden = !list.length;
       figuresData = list;
       var listEl = $('figures-list');
       var present = new Map();
       list.forEach(function (f) { present.set(f.key, true); });
       viewsByKey.forEach(function (view, key) {
         if (!present.has(key)) {
+          recoverEdits(view);
           view.section.remove();
           viewsByKey.delete(key);
         }
@@ -780,7 +1095,9 @@ function loadFigures() {
           view = createFigureView(fig, index);
           viewsByKey.set(fig.key, view);
           listEl.appendChild(view.section);
-        } else if (!!fig.editable !== view.editable) {
+        } else if (!!fig.editable !== view.editable || (fig.sha256 || '') !== view.sha256 ||
+                   (fig.display_hash || '') !== view.displayHash) {
+          recoverEdits(view);
           var fresh = createFigureView(fig, index);
           view.section.replaceWith(fresh.section);
           viewsByKey.set(fig.key, fresh);
@@ -804,6 +1121,7 @@ function loadFigures() {
       updateFooter();
       updateResultFigureCounts();
       updateSaveState();
+      restoreFocus();
     });
 }
 function showStopped() {
@@ -815,7 +1133,33 @@ function showStopped() {
   if (pollTimer) { clearTimeout(pollTimer); }
   if (eventSource) { eventSource.close(); }
 }
+// Keep actions available on large displays. At high zoom or when a long
+// message wraps, let the footer follow the form in normal reading order.
+function bindReviewFocus() {
+  var footer = document.querySelector('.footer-bar');
+  function reveal(control) {
+    if (!control || !control.matches('main :focus-visible')) { return; }
+    var box = control.getBoundingClientRect();
+    var bottom = footer.classList.contains('pinned') ? footer.getBoundingClientRect().top : innerHeight;
+    if (box.top < 6 || box.bottom > bottom - 6) {
+      control.scrollIntoView({block: box.height > bottom - 12 ? 'start' : 'center', inline: 'nearest'});
+    }
+  }
+  function adjust() {
+    var height = footer.getBoundingClientRect().height;
+    var pinned = height <= innerHeight / 4;
+    footer.classList.toggle('pinned', pinned);
+    document.documentElement.style.scrollPaddingBottom = (pinned ? Math.ceil(height) + 8 : 8) + 'px';
+    reveal(document.activeElement);
+  }
+  document.addEventListener('focusin', function (event) { reveal(event.target); });
+  window.addEventListener('resize', adjust);
+  if (window.ResizeObserver) { new ResizeObserver(adjust).observe(footer); }
+  adjust();
+}
 function bind() {
+  bindReviewFocus();
+  $('priorities-btn').addEventListener('click', loadPriorities);
   $('quit-btn').addEventListener('click', function () {
     fetch('/api/quit', { method: 'POST' }).then(function (r) {
       if (!r.ok) {
@@ -836,26 +1180,24 @@ function bind() {
   });
   $('run-again-btn').addEventListener('click', function () {
     if (runAgainKind === 'finish') {
-      doSave(lastSaveBody || buildSaveBody());
+      if (checkApprovals()) { doSave(buildSaveBody()); }
     } else {
       startPrepare();
     }
   });
   $('approve-all-btn').addEventListener('click', function () {
+    var skipped = 0;
     currentViews.forEach(function (v) {
-      if (v.editable && v.approveBox) { v.approveBox.checked = true; }
+      if (!v.editable) { return; }
+      clearFieldError(v);
+      v.approveBox.checked = !incompleteField(v);
+      if (!v.approveBox.checked) { skipped++; }
     });
     updateFooter();
+    setMessage(skipped ? 'Skipped incomplete descriptions (' + skipped + '). Add alternative text and a short description for any details.' : '');
   });
   $('save-btn').addEventListener('click', function () {
-    var body = buildSaveBody();
-    var emptyApproved = body.figures.filter(function (f) {
-      return f.approve && !f.alt.trim();
-    }).length;
-    if (emptyApproved > 0) {
-      if (!window.confirm(emptyApproved + ' approved figures have no text; save anyway?')) { return; }
-    }
-    doSave(body);
+    if (checkApprovals()) { doSave(buildSaveBody()); }
   });
 }
 bind();

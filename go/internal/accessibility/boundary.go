@@ -194,6 +194,9 @@ func itemMap(item Item) any {
 		applyPlace(record, item.Place)
 	case ItemHeading:
 		record["id"], record["level"], record["previous"] = item.IDString, item.Level, item.Previous
+	case ItemTitle:
+		record["problem"] = item.Problem
+		putText(record, "title", item.Text)
 	case ItemTextImage:
 		record["id"], record["kind"] = optStr(item.ID), item.ImageKind
 		if item.HasWords {

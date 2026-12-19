@@ -1,7 +1,10 @@
 package alttext
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,8 +37,11 @@ func TestDescribeFigureRetriesAndFallback(t *testing.T) {
 	defer srv.Close()
 
 	img := filepath.Join(t.TempDir(), "fig.png")
-	// Minimal 1x1 valid PNG (or plain small raster)
-	if err := os.WriteFile(img, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, 0o644); err != nil {
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewGray(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(img, picture.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	res, err := DescribeFigure(DescribeConfig{

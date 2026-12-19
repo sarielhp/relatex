@@ -12,23 +12,23 @@ import (
 // read from the page as written.
 
 var (
-	groupOpener   = regexp.MustCompile(`<div\b[^>]*\bdata-structure="(?:theorem|proof)"[^>]*>`)
-	groupNamed    = regexp.MustCompile(`\brole="group"[^>]*\baria-label(?:ledby)?="[^"]+"`)
-	headerElement = regexp.MustCompile(`(?s)<body>\s*<a class="skip-link"[^>]*>[^<]*</a>\s*<header>(.*?)</header>`)
-	plainHeader   = regexp.MustCompile(`(?s)<body>\s*<header>(.*?)</header>`)
-	contentsNav   = regexp.MustCompile(`<nav id="` + htmlkit.ContentsID + `"`)
-	mainElement   = regexp.MustCompile(`<main id="` + htmlkit.MainID + `">`)
-	bibliography  = regexp.MustCompile(`<section\b[^>]*\brole="doc-bibliography"[^>]*\baria-labelledby="[^"]+"`)
-	bibRun        = regexp.MustCompile(`<div\b[^>]*\brole="doc-bibliography"[^>]*\baria-label="References"`)
-	styleElement  = regexp.MustCompile(`(?s)<style>(.*?)</style>`)
+	groupOpener    = regexp.MustCompile(`<div\b[^>]*\bdata-structure="(?:theorem|proof)"[^>]*>`)
+	groupNamed     = regexp.MustCompile(`\brole="group"[^>]*\baria-label(?:ledby)?="[^"]+"`)
+	skipLinkOpener = regexp.MustCompile(`(?s)<body>\s*<a class="skip-link" href="#` + htmlkit.MainID + `">[^<]+</a>`)
+	headerElement  = regexp.MustCompile(`(?s)<body>\s*<a class="skip-link"[^>]*>[^<]*</a>\s*<header>(.*?)</header>`)
+	contentsNav    = regexp.MustCompile(`<nav id="` + htmlkit.ContentsID + `"`)
+	mainElement    = regexp.MustCompile(`<main id="` + htmlkit.MainID + `"(?: tabindex="-1")?>`)
+	bibliography   = regexp.MustCompile(`<section\b[^>]*\brole="doc-bibliography"[^>]*\baria-labelledby="[^"]+"`)
+	bibRun         = regexp.MustCompile(`<div\b[^>]*\brole="doc-bibliography"[^>]*\baria-label="References"`)
+	styleElement   = regexp.MustCompile(`(?s)<style>(.*?)</style>`)
 )
 
-// landmarkItems: the page's landmarks. On an accessibility conversion's page the banner (a header right after
-// the skip link) holds the status notice and, when the page has contents, the link to them; a standard page has
-// neither skip link nor notice (decision 196, item 12, amendment of 2026-12-12), so its banner, the body's first
-// element, is the contents link and is there only when the page has contents. main is the skip link's target
-// and the landmark WCAG 2.4.1 rests on; the bibliography the document's citations place in a section of its
-// own is a doc-bibliography landmark named by its heading.
+// landmarkItems: the page's landmarks. Every page opens with the skip link to main (WCAG 2.4.1).
+// On an accessibility conversion's page the banner (a header right after the skip link) holds the
+// status notice and, when the page has contents, the link to them; a standard page omits the
+// status notice, so its banner is the contents link and is required only when the page has contents.
+// main is the skip link's target; the bibliography the document's citations place in a section of
+// its own is a doc-bibliography landmark named by its heading.
 func landmarkItems(doc *paperdoc.Document, page []byte, accessible bool) []Item {
 	text := string(page)
 	items := bannerItems(text, accessible)
@@ -48,11 +48,14 @@ func landmarkItems(doc *paperdoc.Document, page []byte, accessible bool) []Item 
 	return items
 }
 
-// bannerItems: the banner's gaps (landmarkItems).
+// bannerItems: the skip link and banner's gaps (landmarkItems).
 func bannerItems(text string, accessible bool) []Item {
 	contents := contentsNav.MatchString(text)
+	if !skipLinkOpener.MatchString(text) {
+		return []Item{{Kind: ItemLandmark, Landmark: "banner"}}
+	}
+	banner := headerElement.FindStringSubmatch(text)
 	if !accessible {
-		banner := plainHeader.FindStringSubmatch(text)
 		switch {
 		case contents && banner == nil:
 			return []Item{{Kind: ItemLandmark, Landmark: "banner"}}
@@ -61,7 +64,6 @@ func bannerItems(text string, accessible bool) []Item {
 		}
 		return []Item{}
 	}
-	banner := headerElement.FindStringSubmatch(text)
 	switch {
 	case banner == nil:
 		return []Item{{Kind: ItemLandmark, Landmark: "banner"}}

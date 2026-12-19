@@ -32,6 +32,18 @@ local function count(name)
   local ok, value = pcall(function() return tex.count[name] end)
   return ok and value or nil
 end
+function M.frame_begin()
+  if not emit then return end
+  emit('frame', {type = 'begin',
+    frame = count('beamer@zoomframecount'), page = count('beamer@autobreakcount'),
+    section_page = false})
+end
+function M.section_page()
+  if not emit then return end
+  emit('frame', {type = 'begin',
+    frame = count('beamer@zoomframecount'), page = count('beamer@autobreakcount'),
+    section_page = true})
+end
 function M.frame_page(id)
   if not emit then return end
   emit('frame', {type = 'page', entity = id,

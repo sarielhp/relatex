@@ -219,6 +219,7 @@ func (p *Paper) cutRules(id string, indexes ...int) {
 
 // frameRules is a paragraph's content with the rules a frame's border replaces marked hidden: the
 // paper's blocks keep every rule (the browser check reads them back), the border paints the frame.
+// Compat: spans.go (Track A) currently reads span.Extra["frame_hidden"]; switch to p.frameCuts on landing.
 func (p *Paper) frameRules(identifier string, content []*paperdoc.Span) []*paperdoc.Span {
 	cuts := p.frameCuts[identifier]
 	if len(cuts) == 0 {

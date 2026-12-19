@@ -105,3 +105,85 @@ func TestDisplayRetainedCountsOnlyDisplayWithContent(t *testing.T) {
 		t.Fatal("empty display, or one of another float, counted as the body")
 	}
 }
+
+func TestFloatNodeSemanticsStarredRoundTrip(t *testing.T) {
+	kind, cat, starred, widthSP := "float", "figure", true, int64(30720000)
+	node := &Node{
+		ID: "f1", Type: "figure_float", Children: []string{},
+		Provenance: Provenance{InspectionKey: "float_context:10", SourceHint: "unavailable"},
+		Semantics:  &Semantics{Kind: &kind, Extra: map[string]any{"category": cat}, Starred: &starred, WidthSP: &widthSP},
+	}
+	round := NodeFromMap(node.Map())
+	if round.Semantics == nil || round.Semantics.Starred == nil || !*round.Semantics.Starred {
+		t.Fatalf("round-trip lost Semantics.Starred: %+v", round.Semantics)
+	}
+	if round.Semantics.WidthSP == nil || *round.Semantics.WidthSP != widthSP {
+		t.Fatalf("round-trip lost Semantics.WidthSP: %+v", round.Semantics)
+	}
+}
+
+func TestDecodeFloatRecordsAndProjectWidthSP(t *testing.T) {
+	inspection := map[string]any{
+		"typed_records": []any{
+			map[string]any{"kind": "float", "type": "context", "entity": int64(7), "seq": int64(10), "parent": int64(0), "source": "latex-float-environment-hooks", "category": "figure"},
+			map[string]any{"kind": "float", "type": "captions", "seq": int64(11), "float": int64(7), "calls": int64(1),
+				"width_sp": int64(12288000), "height_sp": int64(6553600), "placement": "H"},
+		},
+	}
+	frames, _, _ := decodeFloatRecords(inspection)
+	if len(frames) != 1 || frames[0].WidthSP == nil || *frames[0].WidthSP != 12288000 ||
+		frames[0].HeightSP == nil || *frames[0].HeightSP != 6553600 ||
+		frames[0].Placement == nil || *frames[0].Placement != "H" {
+		t.Fatalf("decodeFloatRecords frames = %+v, want WidthSP=12288000 HeightSP=6553600 Placement=H", frames)
+	}
+	b := &builder{
+		hasInputSHA: true,
+		inputSHA:    "sha",
+		order:       []string{"root"},
+		semantics:   map[string]*Semantics{},
+	}
+	blockID := b.uid("block", "b7")
+	b.nodes = map[string]*Node{
+		"root":  {ID: "root", Type: "document", Children: []string{blockID}},
+		blockID: {ID: blockID, Type: "paragraph", Content: []*Span{{Type: "text"}}},
+	}
+	b.order = append(b.order, blockID)
+	block := &blockIn{id: "b7", kind: "paragraph", entity: 7, content: []*spanIn{{kind: "text"}}}
+	f := &floats{
+		b:        b,
+		blocks:   []*blockIn{block},
+		byEntity: map[int64][]*blockIn{7: {block}},
+		frames:   frames,
+		tree:     floatarea.New(nil, nil),
+	}
+	f.project()
+	floatID := b.uid("float", int64(7))
+	sem := b.nodes[floatID].Semantics
+	if sem == nil || sem.WidthSP == nil || *sem.WidthSP != 12288000 ||
+		sem.HeightSP == nil || *sem.HeightSP != 6553600 ||
+		sem.Placement == nil || *sem.Placement != "H" {
+		t.Fatalf("projected float Semantics = %+v, want WidthSP=12288000 HeightSP=6553600 Placement=H", sem)
+	}
+	round := SemanticsFromMap(sem.Map())
+	if round.HeightSP == nil || *round.HeightSP != 6553600 || round.Placement == nil || *round.Placement != "H" {
+		t.Fatalf("round-trip float Semantics = %+v", round)
+	}
+}
+
+func TestSemanticsForClonesStarredAndWidthSP(t *testing.T) {
+	orig := &Semantics{Kind: new("float"), Starred: new(true), WidthSP: new(int64(33154007)),
+		HeightSP: new(int64(6553600)), Placement: new("t")}
+	b := &builder{semantics: map[string]*Semantics{"42": orig}}
+	cloned := b.semanticsFor(42, "float")
+	if cloned == nil || cloned.Starred == nil || !*cloned.Starred || cloned.WidthSP == nil || *cloned.WidthSP != 33154007 ||
+		cloned.HeightSP == nil || *cloned.HeightSP != 6553600 || cloned.Placement == nil || *cloned.Placement != "t" {
+		t.Fatalf("semanticsFor lost float fields: %+v", cloned)
+	}
+	*cloned.Starred = false
+	*cloned.WidthSP = 1
+	*cloned.HeightSP = 2
+	*cloned.Placement = "b"
+	if !*orig.Starred || *orig.WidthSP != 33154007 || *orig.HeightSP != 6553600 || *orig.Placement != "t" {
+		t.Fatalf("mutating clone mutated original Semantics: %+v", orig)
+	}
+}

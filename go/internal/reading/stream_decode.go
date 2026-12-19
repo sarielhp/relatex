@@ -3,6 +3,7 @@ package reading
 import (
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/evidence"
@@ -14,6 +15,30 @@ import (
 	"github.com/sarielhp/relatex/internal/structure"
 	"github.com/sarielhp/relatex/internal/textstyle"
 )
+
+// recordView centralizes safe, typed access to one collector stream record at the decode boundary.
+type recordView struct {
+	data map[string]any
+}
+
+func newRecordView(data map[string]any) recordView { return recordView{data: data} }
+
+func (v recordView) get(key string) any               { return v.data[key] }
+func (v recordView) lookup(key string) (any, bool)    { val, ok := v.data[key]; return val, ok }
+func (v recordView) str(key string) string            { return toS(v.data[key]) }
+func (v recordView) optStr(key string) (string, bool) { s, ok := v.data[key].(string); return s, ok }
+func (v recordView) optInt(key string) (int64, bool)  { n, ok := v.data[key].(int64); return n, ok }
+func (v recordView) flag(key string) bool             { return truthy(v.data[key]) }
+func (v recordView) list(key string) ([]any, bool)    { l, ok := v.data[key].([]any); return l, ok }
+
+func (v recordView) sub(key string) (recordView, bool) {
+	m, ok := v.data[key].(map[string]any)
+	return recordView{data: m}, ok
+}
+
+func (v recordView) reqInt(key string) (int64, error) {
+	return requiredField[int64](v.data, key, "an integer")
+}
 
 // DecodeStream reads the collector records needed by the reading pass.
 func DecodeStream(records []map[string]any) (_ *StreamInput, err error) {
@@ -42,12 +67,12 @@ func DecodeStream(records []map[string]any) (_ *StreamInput, err error) {
 		if err := in.readCatalogs(records); err != nil {
 			return nil, err
 		}
-		last := records[len(records)-1]
-		in.End = EndRecord{Seq: last["seq"], Pages: last["pages"]}
+		last := newRecordView(records[len(records)-1])
+		in.End = EndRecord{Seq: last.get("seq"), Pages: last.get("pages")}
 	}
 	kerns := &textKerns{quads: map[int64]int64{}, widths: map[int64]map[int64]int64{}}
 	for _, row := range records {
-		kerns.observe(row)
+		observeKernRecord(newRecordView(row), kerns)
 		if err := decodeStreamRecord(row, in); err != nil {
 			return nil, err
 		}
@@ -59,6 +84,26 @@ func DecodeStream(records []map[string]any) (_ *StreamInput, err error) {
 	bindLeadingLabels(in)
 	in.structure, in.structureErr = structure.DecodeStreamInput(records)
 	return in, nil
+}
+
+func observeKernRecord(row recordView, kerns *textKerns) {
+	switch {
+	case row.get("kind") == "font" && row.get("type") == "source":
+		font, ok := row.optInt("font")
+		params, hasParams := row.sub("parameters")
+		if ok && hasParams {
+			if quad, measured := params.optInt("quad"); measured {
+				kerns.observeFont(font, quad)
+			}
+		}
+	case row.get("kind") == "slot_fact" && row.get("type") == "kern":
+		owner, hasOwner := row.optInt("owner")
+		slot, hasSlot := row.optInt("slot")
+		if hasOwner && hasSlot {
+			width, _ := row.optInt("width")
+			kerns.observeKern(owner, slot, width)
+		}
+	}
 }
 
 func readPrintedNumbers(records []map[string]any) (map[string]evidence.Printed, map[string]evidence.Printed, error) {
@@ -89,17 +134,18 @@ func (in *StreamInput) readCatalogs(records []map[string]any) error {
 	return nil
 }
 
-func decodeStreamRecord(row map[string]any, in *StreamInput) error {
-	rawKind, ok := row["kind"]
+func decodeStreamRecord(raw map[string]any, in *StreamInput) error {
+	row := newRecordView(raw)
+	rawKind, ok := row.lookup("kind")
 	if !ok {
 		return missingField("kind")
 	}
 	kind := toS(rawKind)
-	if _, ok := typedDiagnosticCode(kind, toS(row["type"])); ok {
+	if _, ok := typedDiagnosticCode(kind, row.str("type")); ok {
 		diagnostic := decodeDiagnosticRecord(row)
 		in.Diagnostics = append(in.Diagnostics, diagnostic)
-		if row["kind"] == "role" && row["type"] == "fact" && diagnostic.Profile != nil {
-			role, _ := row["role"].(string)
+		if row.get("kind") == "role" && row.get("type") == "fact" && diagnostic.Profile != nil {
+			role, _ := row.optStr("role")
 			in.roleFacts[role] = append(in.roleFacts[role], diagnostic)
 		}
 		return nil
@@ -108,7 +154,7 @@ func decodeStreamRecord(row map[string]any, in *StreamInput) error {
 }
 
 // decodeStreamKind appends a row of the named kind, when the kind carries records.
-func decodeStreamKind(kind string, row map[string]any, in *StreamInput) error {
+func decodeStreamKind(kind string, row recordView, in *StreamInput) error {
 	switch kind {
 	case "flow_candidate":
 		candidate, err := decodeFlowCandidate(row)
@@ -121,73 +167,73 @@ func decodeStreamKind(kind string, row map[string]any, in *StreamInput) error {
 		if err != nil {
 			return err
 		}
-		in.FlowOccurrences = append(in.FlowOccurrences, FlowOccurrence{Seq: row["seq"], Owner: row["owner"], First: first, Last: last, Page: row["page"]})
+		in.FlowOccurrences = append(in.FlowOccurrences, FlowOccurrence{Seq: row.get("seq"), Owner: row.get("owner"), First: first, Last: last, Page: row.get("page")})
 	case "math_occurrence":
 		first, last, err := decodeRange(row)
 		if err != nil {
 			return err
 		}
-		in.MathOccurrences = append(in.MathOccurrences, MathOccurrenceRecord{Formula: row["formula"], Fragment: row["fragment"], First: first, Last: last})
+		in.MathOccurrences = append(in.MathOccurrences, MathOccurrenceRecord{Formula: row.get("formula"), Fragment: row.get("fragment"), First: first, Last: last})
 	case "reference":
-		in.References = append(in.References, &ReferenceRecord{Seq: row["seq"], Reference: row["reference"], Target: row["target"], Selector: toS(row["selector"])})
+		in.References = append(in.References, &ReferenceRecord{Seq: row.get("seq"), Reference: row.get("reference"), Target: row.get("target"), Selector: row.str("selector")})
 	case "math_candidate":
-		in.Formulas = append(in.Formulas, &FormulaCandidate{Seq: row["seq"], Formula: row["formula"], Display: truthy(row["display"])})
+		in.Formulas = append(in.Formulas, &FormulaCandidate{Seq: row.get("seq"), Formula: row.get("formula"), Display: row.flag("display")})
 	case "math_fragment":
-		nodes, err := requiredField[int64](row, "nodes", "an integer")
+		nodes, err := row.reqInt("nodes")
 		if err != nil {
 			return err
 		}
-		in.Fragments = append(in.Fragments, &MathFragment{Fragment: row["fragment"], Nodes: nodes})
+		in.Fragments = append(in.Fragments, &MathFragment{Fragment: row.get("fragment"), Nodes: nodes})
 	case "math":
-		src, _ := row["source"].(map[string]any)
-		env, _ := src["environment"].(string)
-		in.Maths = append(in.Maths, MathRecord{Formula: row["formula"], Entity: row["entity"], MathML: toS(row["mathml"]), SourceEnv: env, SourceLine: src["line"]})
+		src, _ := row.sub("source")
+		env, _ := src.optStr("environment")
+		in.Maths = append(in.Maths, MathRecord{Formula: row.get("formula"), Entity: row.get("entity"), MathML: row.str("mathml"), SourceEnv: env, SourceLine: src.get("line")})
 	case "symbol_candidate":
-		in.Symbols = append(in.Symbols, &SymbolCandidate{Seq: row["seq"], Symbol: row["symbol"], Name: row["name"]})
+		in.Symbols = append(in.Symbols, &SymbolCandidate{Seq: row.get("seq"), Symbol: row.get("symbol"), Name: row.get("name")})
 	case "context":
-		in.Contexts = append(in.Contexts, ContextRecord{Seq: row["seq"], Entity: row["entity"], Parent: row["parent"], Role: toS(row["role"])})
+		in.Contexts = append(in.Contexts, ContextRecord{Seq: row.get("seq"), Entity: row.get("entity"), Parent: row.get("parent"), Role: row.str("role")})
 	case "label":
 		in.Labels = append(in.Labels, decodeLabelRecord(row))
 	case "diagnostic":
 		in.Diagnostics = append(in.Diagnostics, decodeDiagnosticRecord(row))
 	case "slot_fact":
-		slot, has := row["slot"]
-		in.SlotFacts = append(in.SlotFacts, SlotFactRecord{Owner: row["owner"], Slot: slot, HasSlot: has, Type: toS(row["type"]), NextOwner: row["next_owner"]})
+		slot, has := row.lookup("slot")
+		in.SlotFacts = append(in.SlotFacts, SlotFactRecord{Owner: row.get("owner"), Slot: slot, HasSlot: has, Type: row.str("type"), NextOwner: row.get("next_owner")})
 	case "flow_row":
-		indent, ok := row["indent"].(int64)
+		indent, ok := row.optInt("indent")
 		if !ok {
-			return fieldTypeError(row["indent"], "an integer")
+			return fieldTypeError(row.get("indent"), "an integer")
 		}
-		in.FlowRows = append(in.FlowRows, FlowRowRecord{Owner: row["owner"], Slot: row["slot"], Indent: indent})
+		in.FlowRows = append(in.FlowRows, FlowRowRecord{Owner: row.get("owner"), Slot: row.get("slot"), Indent: indent})
 	case "page":
-		if row["type"] == "number" {
+		if row.get("type") == "number" {
 			in.PageNumbers = append(in.PageNumbers, decodePageNumber(row))
 		}
 	case "heading":
-		if row["type"] == "context" {
-			in.HeadingContexts = append(in.HeadingContexts, HeadingContextRecord{Seq: row["seq"], Entity: row["entity"], Counter: toS(row["counter"]), RunIn: truthy(row["runin"])})
+		if row.get("type") == "context" {
+			in.HeadingContexts = append(in.HeadingContexts, HeadingContextRecord{Seq: row.get("seq"), Entity: row.get("entity"), Counter: row.str("counter"), RunIn: row.flag("runin")})
 		}
 	case "theorem":
-		if row["type"] == "context" {
-			title, _ := row["title"].(string)
-			in.TheoremContexts = append(in.TheoremContexts, TheoremContextRecord{Seq: row["seq"], Entity: row["entity"], Source: toS(row["source"]), Title: title})
+		if row.get("type") == "context" {
+			title, _ := row.optStr("title")
+			in.TheoremContexts = append(in.TheoremContexts, TheoremContextRecord{Seq: row.get("seq"), Entity: row.get("entity"), Source: row.str("source"), Title: title})
 		}
 	case "candidate":
-		in.Candidates = append(in.Candidates, CandidateRecord{Entity: row["entity"], Text: toS(row["text"])})
+		in.Candidates = append(in.Candidates, CandidateRecord{Entity: row.get("entity"), Text: row.str("text")})
 	case "rich_table":
-		switch row["type"] {
+		switch row.get("type") {
 		case "presence":
-			in.RichTablePresences = append(in.RichTablePresences, RichTablePresenceRecord{Table: row["table"], Page: row["page"]})
+			in.RichTablePresences = append(in.RichTablePresences, RichTablePresenceRecord{Table: row.get("table"), Page: row.get("page")})
 		case "caption":
-			in.RichTableCaptions = append(in.RichTableCaptions, RichTableCaptionRecord{Seq: row["seq"], Source: toS(row["source"]), Table: row["table"], Cell: row["cell"], Anchor: row["anchor"]})
+			in.RichTableCaptions = append(in.RichTableCaptions, RichTableCaptionRecord{Seq: row.get("seq"), Source: row.str("source"), Table: row.get("table"), Cell: row.get("cell"), Anchor: row.get("anchor")})
 		}
 	}
 	return nil
 }
 
-func decodePageNumber(row map[string]any) PageNumberRecord {
-	page, isPage := row["page"].(int64)
-	text, isText := row["printed"].(string)
+func decodePageNumber(row recordView) PageNumberRecord {
+	page, isPage := row.optInt("page")
+	text, isText := row.optStr("printed")
 	return PageNumberRecord{Page: page, IsPage: isPage, Printed: text, IsText: isText}
 }
 
@@ -201,12 +247,12 @@ func (in *StreamInput) PrintedPages() map[int64]string {
 	return PrintedPagesTyped(in.PageNumbers, in.PageFacts)
 }
 
-func decodeRange(row map[string]any) (int64, int64, error) {
-	first, err := requiredField[int64](row, "first", "an integer")
+func decodeRange(row recordView) (int64, int64, error) {
+	first, err := row.reqInt("first")
 	if err != nil {
 		return 0, 0, err
 	}
-	last, err := requiredField[int64](row, "last", "an integer")
+	last, err := row.reqInt("last")
 	return first, last, err
 }
 
@@ -226,125 +272,125 @@ func fieldTypeError(value any, expected string) error {
 	return stagefail.Failure{Message: fmt.Sprintf("expected %s, got %T", expected, value)}
 }
 
-func decodeFlowCandidate(row map[string]any) (*FlowCandidate, error) {
+func decodeFlowCandidate(row recordView) (*FlowCandidate, error) {
 	fc := &FlowCandidate{
-		Seq: row["seq"], Owner: row["owner"], Entity: row["entity"],
-		Group: toS(row["group"]), Role: toS(row["role"]), ItemLabel: truthy(row["item_label"]),
+		Seq: row.get("seq"), Owner: row.get("owner"), Entity: row.get("entity"),
+		Group: row.str("group"), Role: row.str("role"), ItemLabel: row.flag("item_label"),
 	}
-	_, fc.HasSeq = row["seq"]
-	fc.BoxEntity, fc.HasBox = row["box_entity"].(int64)
-	rawItems, _ := row["items"].([]any)
+	_, fc.HasSeq = row.lookup("seq")
+	fc.BoxEntity, fc.HasBox = row.optInt("box_entity")
+	rawItems, _ := row.list("items")
 	fc.Items = make([]*FlowItem, len(rawItems))
 	for i, val := range rawItems {
 		item, ok := val.(map[string]any)
 		if !ok {
 			return nil, fieldTypeError(val, "an object")
 		}
-		fc.Items[i] = decodeFlowItem(item)
+		fc.Items[i] = decodeFlowItem(newRecordView(item))
 	}
 	return fc, nil
 }
 
-func decodeFlowItem(m map[string]any) *FlowItem {
+func decodeFlowItem(m recordView) *FlowItem {
 	it := &FlowItem{
-		Type: toS(m["type"]), Reference: m["reference"], NoteMark: m["note_mark"], NoteNumber: m["note_number"],
-		RunInTitle: truthy(m["runin_title"]), Tag: truthy(m["tag"]),
-		Table: m["table"], TableCell: m["table_cell"], Formula: m["formula"], Fragment: m["fragment"],
-		Position: m["position"], Symbol: m["symbol"], Height: m["height"], Depth: m["depth"],
-		Rules: m["rules"], Graphic: m["graphic"], Citation: decodeCitation(m),
+		Type: m.str("type"), Reference: m.get("reference"), NoteMark: m.get("note_mark"), NoteNumber: m.get("note_number"),
+		RunInTitle: m.flag("runin_title"), Tag: m.flag("tag"),
+		Table: m.get("table"), TableCell: m.get("table_cell"), Formula: m.get("formula"), Fragment: m.get("fragment"),
+		Position: m.get("position"), Symbol: m.get("symbol"), Height: m.get("height"), Depth: m.get("depth"),
+		Rules: m.get("rules"), Graphic: m.get("graphic"), Citation: decodeCitation(m),
 	}
-	it.Text, it.HasText = m["text"].(string)
-	it.Space, it.HasSpace = m["space"].(string)
-	it.Style, it.HasStyle = m["style"]
-	it.SpaceStyle, it.HasSpaceStyle = m["space_style"]
-	it.Font, it.HasFont = m["font"].(int64)
-	it.GlyphName, it.HasGlyphName = m["glyph_name"].(string)
-	it.Decoration, it.HasDecoration = m["decoration"].(string)
-	it.Script, it.HasScript = m["script"].(string)
-	it.ExternalLinkRaw, it.HasExternalLink = m["external_link"]
+	it.Text, it.HasText = m.optStr("text")
+	it.Space, it.HasSpace = m.optStr("space")
+	it.Style, it.HasStyle = m.lookup("style")
+	it.SpaceStyle, it.HasSpaceStyle = m.lookup("space_style")
+	it.Font, it.HasFont = m.optInt("font")
+	it.GlyphName, it.HasGlyphName = m.optStr("glyph_name")
+	it.Decoration, it.HasDecoration = m.optStr("decoration")
+	it.Script, it.HasScript = m.optStr("script")
+	it.ExternalLinkRaw, it.HasExternalLink = m.lookup("external_link")
 	it.ExternalLink, _ = it.ExternalLinkRaw.(int64)
-	it.TagStyle, it.HasTagStyle = m["tag_style"].(int64)
-	it.ItemMarker, it.HasItemMarker = m["item_marker"].(string)
-	it.Width, it.HasWidth = m["width"]
-	_, it.HasGraphic = m["graphic"]
-	_, it.HasDepth = m["depth"]
+	it.TagStyle, it.HasTagStyle = m.optInt("tag_style")
+	it.ItemMarker, it.HasItemMarker = m.optStr("item_marker")
+	it.Width, it.HasWidth = m.lookup("width")
+	_, it.HasGraphic = m.lookup("graphic")
+	_, it.HasDepth = m.lookup("depth")
 	if it.Type == "image" {
-		image := media.DecodeImageItem(m)
+		image := media.DecodeImageItem(m.data)
 		it.Image = &image
-	} else if nested, ok := m["image"].(map[string]any); ok {
-		image := media.DecodeImageItem(nested)
+	} else if nested, ok := m.sub("image"); ok {
+		image := media.DecodeImageItem(nested.data)
 		it.Image = &image
 	}
 	return it
 }
 
-func decodeCitation(m map[string]any) Citation {
+func decodeCitation(m recordView) Citation {
 	var c Citation
-	c.Citation, c.HasCitation = m["citation"]
-	c.CitationLink, c.HasCitationLink = m["citation_link"]
-	c.BibliographyEntry, c.HasBibEntry = m["bibliography_entry"]
+	c.Citation, c.HasCitation = m.lookup("citation")
+	c.CitationLink, c.HasCitationLink = m.lookup("citation_link")
+	c.BibliographyEntry, c.HasBibEntry = m.lookup("bibliography_entry")
 	return c
 }
 
-func decodeLabelRecord(row map[string]any) *LabelRecord {
+func decodeLabelRecord(row recordView) *LabelRecord {
 	l := &LabelRecord{
-		Seq: row["seq"], Name: row["name"], Anchor: toS(row["anchor"]), Counter: toS(row["counter"]),
-		Entity: row["entity"], TargetEntity: row["target_entity"], Formula: row["formula"],
-		MathEnvironment: toS(row["math_environment"]), MathRow: row["math_row"],
-		Enclosing: truthy(row["enclosing"]), Printed: decodePrintedField(row, true), Raw: row,
+		Seq: row.get("seq"), Name: row.get("name"), Anchor: row.str("anchor"), Counter: row.str("counter"),
+		Entity: row.get("entity"), TargetEntity: row.get("target_entity"), Formula: row.get("formula"),
+		MathEnvironment: row.str("math_environment"), MathRow: row.get("math_row"),
+		Enclosing: row.flag("enclosing"), Printed: decodePrintedField(row, true), Raw: row.data,
 	}
-	l.Number, l.HasNumber = row["number"].(string)
-	l.Title, l.HasTitle = row["title"].(string)
-	if th, ok := canonjson.AsNumber(row["tree_heading"]); ok {
+	l.Number, l.HasNumber = row.optStr("number")
+	l.Title, l.HasTitle = row.optStr("title")
+	if th, ok := canonjson.AsNumber(row.get("tree_heading")); ok {
 		l.TreeHeading, l.HasTreeHeading = int64(th), true
 	}
 	return l
 }
 
-func decodePrintedField(row map[string]any, folded bool) *PrintedValue {
-	pm, ok := row["printed"].(map[string]any)
+func decodePrintedField(row recordView, folded bool) *PrintedValue {
+	pm, ok := row.sub("printed")
 	if !ok {
 		return nil
 	}
-	pv := &PrintedValue{Unobserved: toS(pm["unobserved"]), Raw: pm}
+	pv := &PrintedValue{Unobserved: pm.str("unobserved"), Raw: pm.data}
 	if folded {
-		if printed, obs := evidence.ObservedPrinted(row); obs {
+		if printed, obs := evidence.ObservedPrinted(row.data); obs {
 			pv.Text, pv.Observed = printed.Text, true
 		}
 		return pv
 	}
-	if txt, obs := pm["text"].(string); obs {
+	if txt, obs := pm.optStr("text"); obs {
 		pv.Text, pv.Observed = txt, true
 	}
 	return pv
 }
 
-func decodeDiagnosticRecord(row map[string]any) *DiagnosticRecord {
-	code, raw := toS(row["code"]), row
-	if tc, ok := typedDiagnosticCode(toS(row["kind"]), toS(row["type"])); ok {
+func decodeDiagnosticRecord(row recordView) *DiagnosticRecord {
+	code, raw := row.str("code"), row.data
+	if tc, ok := typedDiagnosticCode(row.str("kind"), row.str("type")); ok {
 		code = tc
 		if code == "unsupported_document_page_total" || code == "unsupported_external_alignment" {
-			raw = maps.Clone(row)
+			raw = maps.Clone(row.data)
 			raw["code"] = code
 		}
 	}
 	d := &DiagnosticRecord{
-		Seq: row["seq"], Code: code, Source: toS(row["source"]), Entity: row["entity"], Parent: row["parent"],
-		Category: toS(row["category"]), Environment: toS(row["environment"]), Owner: row["owner"], Slot: row["slot"],
-		Color: toS(row["color"]), Language: toS(row["language"]), Space: toS(row["space"]),
-		Width: row["width"], Height: row["height"], Depth: row["depth"], MarginLeft: row["margin_left"], MarginRight: row["margin_right"],
-		Table: row["table"], Cell: row["cell"], Anchor: row["anchor"], Entry: row["entry"],
-		Number: toS(row["number"]), Key: row["key"], Role: toS(row["role"]), Profile: row["profile"],
-		Printed: decodePrintedField(row, code == "note_mark" || code == "note_body"), PackageSHA256: toS(row["package_sha256"]),
-		Label: row["label"], Total: row["total"], Cached: row["cached"], Shipouts: row["shipouts"], Raw: raw,
+		Seq: row.get("seq"), Code: code, Source: row.str("source"), Entity: row.get("entity"), Parent: row.get("parent"),
+		Category: row.str("category"), Environment: row.str("environment"), Owner: row.get("owner"), Slot: row.get("slot"),
+		Color: row.str("color"), RawColor: row.get("color"), Language: row.str("language"), Space: row.str("space"),
+		Width: row.get("width"), Height: row.get("height"), Depth: row.get("depth"), MarginLeft: row.get("margin_left"), MarginRight: row.get("margin_right"),
+		Table: row.get("table"), Cell: row.get("cell"), Anchor: row.get("anchor"), Entry: row.get("entry"),
+		Number: row.str("number"), Key: row.get("key"), Role: row.str("role"), Profile: row.get("profile"),
+		Printed: decodePrintedField(row, code == "note_mark" || code == "note_body"), PackageSHA256: row.str("package_sha256"),
+		Label: row.get("label"), Total: row.get("total"), Cached: row.get("cached"), Shipouts: row.get("shipouts"), Raw: raw,
 	}
-	d.Numbered, d.HasNumbered = row["numbered"]
-	d.Float, d.HasFloat = row["float"]
+	d.Numbered, d.HasNumbered = row.lookup("numbered")
+	d.Float, d.HasFloat = row.lookup("float")
 	if fields, known := scopeFields[code]; known {
-		d.ValidScopeKeys = sameKeys(row, fields)
+		d.ValidScopeKeys = validScopeKeys(row.data, fields, code)
 	}
-	d.ValidPageTotalKeys = code == "document_page_total" && sameKeys(row, pageTotalFields)
-	if list, ok := row["spans"].([]any); ok {
+	d.ValidPageTotalKeys = code == "document_page_total" && sameKeys(row.data, pageTotalFields)
+	if list, ok := row.list("spans"); ok {
 		for _, val := range list {
 			if sm, ok := val.(map[string]any); ok {
 				d.Spans = append(d.Spans, RoleSpan{Owner: intOf(sm["owner"]), First: intOf(sm["first"]), Last: intOf(sm["last"])})
@@ -373,19 +419,43 @@ func DecodePageProof(raw any) *PageProof {
 	if !ok || m == nil {
 		return &PageProof{}
 	}
-	p := &PageProof{Present: true, ValidKeys: sameKeys(m, []string{"helper", "pages", "pdf_sha256", "stage"}), Pages: m["pages"]}
-	p.PDFSHA256, p.HasPDFSHA256 = m["pdf_sha256"].(string)
-	if st, ok := m["stage"].(map[string]any); ok {
-		p.HasStage, p.StageExit, p.StageTimeout = true, st["exit"], st["timeout"]
+	v := newRecordView(m)
+	p := &PageProof{Present: true, ValidKeys: sameKeys(m, []string{"helper", "pages", "pdf_sha256", "stage"}), Pages: v.get("pages")}
+	p.PDFSHA256, p.HasPDFSHA256 = v.optStr("pdf_sha256")
+	if st, ok := v.sub("stage"); ok {
+		p.HasStage, p.StageExit, p.StageTimeout = true, st.get("exit"), st.get("timeout")
 	}
-	if h, ok := m["helper"].(map[string]any); ok {
-		p.HasHelper, p.HelperValidKeys, p.HelperAllStrings = true, sameKeys(h, []string{"path", "realpath", "sha256", "version"}), true
-		for _, val := range h {
+	if h, ok := v.sub("helper"); ok {
+		p.HasHelper, p.HelperValidKeys, p.HelperAllStrings = true, sameKeys(h.data, []string{"path", "realpath", "sha256", "version"}), true
+		for _, val := range h.data {
 			txt, isS := val.(string)
 			p.HelperAllStrings = p.HelperAllStrings && isS && txt != ""
 		}
-		p.HelperSHA256, _ = h["sha256"].(string)
-		p.HelperVersion, _ = h["version"].(string)
+		p.HelperSHA256, _ = h.optStr("sha256")
+		p.HelperVersion, _ = h.optStr("version")
 	}
 	return p
+}
+
+func validScopeKeys(row map[string]any, required []string, code string) bool {
+	if code != "float_context" {
+		return sameKeys(row, required)
+	}
+	for _, name := range required {
+		if _, ok := row[name]; !ok {
+			return false
+		}
+	}
+	for key, val := range row {
+		if slices.Contains(required, key) {
+			continue
+		}
+		if key != "starred" {
+			return false
+		}
+		if _, ok := val.(bool); !ok {
+			return false
+		}
+	}
+	return true
 }

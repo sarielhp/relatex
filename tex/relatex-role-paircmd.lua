@@ -93,7 +93,10 @@ end
 -- own begin code sets (article's \section*{\abstractname} in a twocolumn \abstract). An env-entered entry
 -- is never closed here. The close is recorded as a collector diagnostic (unclosed_structural_context: the
 -- environment's end was never observed), which the conversion reports as the existing warning
--- structure.context_unclosed -- no new diagnostic code is needed.
+-- structure.context_unclosed -- no new diagnostic code is needed. The record is held until the role facts are
+-- written (P.install wraps roles.finish): a record only the marks produce must not renumber the stream the
+-- collector writes without them (test/role_marks_support.rb, the marks change nothing).
+local pending = {}
 function P.close_unclosed(final)
   local entries = roles and roles.entries()
   if not entries then return end
@@ -101,9 +104,14 @@ function P.close_unclosed(final)
     if e.envcmd and not e.via_env and (final or e.branch == nil or e.gobblelead) then
       e.branch = nil
       P.leave_once(index)
-      roles.emit_record('diagnostic', {code = 'unclosed_structural_context', contexts = {e.env}})
+      pending[#pending + 1] = {code = 'unclosed_structural_context', contexts = {e.env}}
     end
   end
+end
+
+local function flush_pending()
+  for _, record in ipairs(pending) do roles.emit_record('diagnostic', record) end
+  pending = {}
 end
 
 -- Hook installation for one env entry (called from the kernel's install_entry): the environment hooks and
@@ -117,14 +125,30 @@ function P.install_entry(e)
     e.env, e.index, e.env, e.index))
   if defined(e.env) and defined('end' .. e.env) then
     local body = token.get_macro(e.env) or ''
+    -- A stored value (svjour's \abstract#1) is marked when the title prints it.
+    -- A command hook here would consume the setter's argument as a second body.
+    if e.how == 'slot' and (token.get_meaning(e.env) or ''):match('^#') then return end
+    -- A document environment (cas-sc's Abstract) has a generated argument
+    -- dispatcher, not a pair of ordinary commands. The env hooks above cover it.
+    if body:find('\\__cmd_start_env:', 1, true) then return end
     -- A begin code of one macro delegating to another (ieeecolor's
     -- \IEEEkeywords is just \keywords, whose body ends in the gobble) ends
     -- where the delegate ends: follow the delegation, bounded, or the after
     -- hook's first token is what the gobble takes instead of the author's
     -- leading space (papers/0098: the space prints and the first word of
     -- the keywords loses its marks).
+    local UNITS = {pt=1, pc=1, ['in']=1, bp=1, cm=1, mm=1, dd=1, cc=1, sp=1, em=1, ex=1, px=1, mu=1}
     local function lead_gobble(text, hops)
       if text:match('\\[%a@]*gobble[%a@]*%s*$') or text:match('\\ignorespaces%s*$') then return true end
+      -- An unterminated TeX dimension/glue at the end of a begin macro (e.g. ws-ijmpa's
+      -- `\noindent\leftskip18pt\rightskip18pt `) scans optional spaces for `plus`/`minus`;
+      -- an after hook stops that scan early and leaks the author's leading newline as a space.
+      local unit = text:match('%d%s*(%a%a)%s*$')
+      if unit and UNITS[unit:lower()] then return true end
+      -- LaTeX's skip commands finish with \vspace, whose \@esphack must
+      -- see the author's next token to discard the leading space.
+      local last = text:match('\\([%a@]+)%s*$')
+      if last == 'smallskip' or last == 'medskip' or last == 'bigskip' then return true end
       -- Any other peek at the next token (an optional-argument or star test) is obstructed the same way.
       for _, peek in ipairs({'\\@ifnextchar', '\\kernel@ifnextchar', '\\@ifstar', '\\futurelet', '\\peek_'}) do
         if text:find(peek, 1, true) then return true end
@@ -146,6 +170,11 @@ end
 function P.install(collector)
   roles = collector.roles
   collector.roles.paircmd = P
+  local finish = roles.finish
+  roles.finish = function(...)
+    finish(...)
+    flush_pending()
+  end
   local heading, section_begin = collector.heading, collector.section_begin
   if heading then
     collector.heading = function(name, ending, runin, keep_block)

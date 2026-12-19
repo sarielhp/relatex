@@ -49,7 +49,7 @@ func TestCaptionImagesAreFoundByFloat(t *testing.T) {
 		files, why := captionImages(paper, index, figures, map[string]any{"block": c.block, "float": c.float, "text": "Figure 1: red"})
 		got := []string{}
 		for _, file := range files {
-			got = append(got, filepath.ToSlash(file))
+			got = append(got, filepath.ToSlash(filepath.Join(paper.Output, file.File)))
 		}
 		if len(c.want) != len(got) || (len(got) > 0 && !slices.Equal(got, c.want)) || (why != "") != c.reason {
 			t.Errorf("block %q: files %v reason %q, want %v (reason %v)", c.block, got, why, c.want, c.reason)

@@ -2,9 +2,11 @@ package html
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/stylemodel"
 )
 
 // Cell blocks (decision 198): a cell that holds blocks writes each as an element of its own (a paragraph, a nested table, a
@@ -58,15 +60,100 @@ func (p *Paper) cellBlock(node *paperdoc.Node, content []*paperdoc.Span, inDescr
 		return "<" + tag + attributes + " style=\"list-style:none;margin:0;padding:0\">" + p.blocksIn(node.Children, start, end, content, desc) +
 			"</" + tag + ">"
 	case "cell_item":
-		body := p.blocksIn(node.Children, start, end, content, false)
 		if inDescription {
-			return "<div" + attributes + " style=\"margin:0;padding:0\"><dt class=\"description-term\" aria-hidden=\"true\" data-cell-block=\"term\"></dt><dd class=\"description-body\" data-cell-block=\"body\">" + body + "</dd></div>"
+			return p.descriptionCellItem(node, attributes, start, end, content)
 		}
-		return "<li" + attributes + " style=\"margin:0;padding:0\">" + body + "</li>"
+		return "<li" + attributes + " style=\"margin:0;padding:0\">" + p.blocksIn(node.Children, start, end, content, false) + "</li>"
 	case "cell_table":
 		return "<div" + attributes + ">" + p.spans(content[start:end]) + "</div>"
 	}
 	return "<p" + attributes + " style=\"margin:0\">" + p.spans(content[start:end]) + "</p>"
+}
+
+// descriptionCellItem splits a leading bold label run from a description item into a real <dt> term
+// and leaves the remainder in <dd>; items without a bold label keep an empty hidden <dt>.
+func (p *Paper) descriptionCellItem(node *paperdoc.Node, attributes string, start, end int, content []*paperdoc.Span) string {
+	termHTML, bodyHTML := p.splitDescriptionCellBody(node, start, end, content)
+	termOpen := `<dt class="description-term" data-cell-block="term">`
+	if termHTML == "" {
+		termOpen = `<dt class="description-term" aria-hidden="true" data-cell-block="term">`
+	}
+	return "<div" + attributes + " style=\"margin:0;padding:0\">" + termOpen + termHTML +
+		`</dt><dd class="description-body" data-cell-block="body">` + bodyHTML + "</dd></div>"
+}
+
+func (p *Paper) splitDescriptionCellBody(node *paperdoc.Node, start, end int, content []*paperdoc.Span) (termHTML, bodyHTML string) {
+	if len(node.Children) == 0 {
+		term, rest := splitLeadingBoldTerm(content[start:end])
+		if len(term) == 0 {
+			return "", p.spans(content[start:end])
+		}
+		return p.spans(term), p.spans(rest)
+	}
+	first := p.node(node.Children[0])
+	if first.Type == "cell_paragraph" {
+		pStart, pEnd := cellRange(first)
+		term, rest := splitLeadingBoldTerm(content[pStart:pEnd])
+		if len(term) > 0 {
+			var body strings.Builder
+			if pStart > start {
+				body.WriteString(p.spans(content[start:pStart]))
+			}
+			body.WriteString(`<p data-cell-block="paragraph" id="` + htmlkit.Escape(first.ID) + `" style="margin:0">` + p.spans(rest) + `</p>`)
+			body.WriteString(p.blocksIn(node.Children[1:], pEnd, end, content, false))
+			return p.spans(term), body.String()
+		}
+	}
+	return "", p.blocksIn(node.Children, start, end, content, false)
+}
+
+// splitLeadingBoldTerm separates a leading run of bold spans (e.g. \item[Label] in a description
+// list) from the remaining definition spans. Shared helper for cell description lists and top-level
+// descriptionItems in html.go.
+func splitLeadingBoldTerm(spans []*paperdoc.Span) (term, rest []*paperdoc.Span) {
+	start := 0
+	for start < len(spans) && isBlankSpan(spans[start]) {
+		start++
+	}
+	end, hasBold := start, false
+	for end < len(spans) {
+		span := spans[end]
+		if isBoldSpan(span) {
+			hasBold = true
+			end++
+			continue
+		}
+		if hasBold && isBlankSpan(span) {
+			end++
+			continue
+		}
+		break
+	}
+	if !hasBold {
+		return nil, spans
+	}
+	for end > start && isBlankSpan(spans[end-1]) {
+		end--
+	}
+	restStart := end
+	for restStart < len(spans) && isBlankSpan(spans[restStart]) {
+		restStart++
+	}
+	if restStart >= len(spans) {
+		return nil, spans
+	}
+	return spans[start:end], spans[restStart:]
+}
+
+func isBoldSpan(span *paperdoc.Span) bool {
+	if span == nil || span.Style == nil || span.Style.Series == nil {
+		return false
+	}
+	return stylemodel.Weights[*span.Style.Series] >= 600
+}
+
+func isBlankSpan(span *paperdoc.Span) bool {
+	return span != nil && span.Type == "text" && span.Text != nil && strings.TrimFunc(*span.Text, unicode.IsSpace) == ""
 }
 
 func (p *Paper) cellAnchor(id string) string {
@@ -74,7 +161,7 @@ func (p *Paper) cellAnchor(id string) string {
 		return ""
 	}
 	if node := p.doc.Nodes[id]; node != nil && node.Type == "table_cell" {
-		return `id="` + htmlkit.Escape(id) + `" `
+		return `id="` + htmlkit.Escape(id) + `" tabindex="-1" `
 	}
 	return ""
 }

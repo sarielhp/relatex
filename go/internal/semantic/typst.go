@@ -121,9 +121,9 @@ func (t *typst) styledText(span *paperdoc.Span) string {
 			content = "#strike[" + content + "]"
 		}
 	}
-	// A citation number TeX set raised (script super) is a superscript.
-	if span.Script != nil && *span.Script == "super" {
-		content = "#super[" + content + "]"
+	// Text TeX set raised or lowered (script "super" or "sub").
+	if span.Script != nil && (*span.Script == "super" || *span.Script == "sub") {
+		content = "#" + *span.Script + "[" + content + "]"
 	}
 	if span.Style == nil {
 		return content

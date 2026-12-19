@@ -2,10 +2,11 @@ package figdesc
 
 import (
 	"maps"
-	"slices"
+	"path/filepath"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
+	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/figures"
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/inline"
@@ -16,7 +17,7 @@ import (
 
 // Apply carries the sidecar's descriptions into the document.
 func Apply(root string, document map[string]any, sidecar *Sidecar) Summary {
-	summary, alts := ComputeApplications(Figures(root, document), sidecar)
+	summary, alts := ComputeApplications(readFigures(root, document, false), sidecar)
 	if len(alts) > 0 {
 		rawAlts := make(map[string]map[string]any, len(alts))
 		for id, f := range alts {
@@ -70,6 +71,19 @@ func FromSource(span map[string]any) bool {
 	return span["alt_provenance"] == Source
 }
 
+// VerifiedDisplay locates the picture in the selected product. The source
+// digest used for placement identity cannot verify a derived SVG or bitmap.
+func (f *Figure) VerifiedDisplay(product string) (string, bool) {
+	if f.DisplaySHA256 == "" || !filepath.IsLocal(f.File) {
+		return "", false
+	}
+	path := filepath.Join(product, filepath.FromSlash(f.File))
+	if digest, err := command.DigestFile(path); err != nil || digest != f.DisplaySHA256 {
+		return "", false
+	}
+	return path, true
+}
+
 // displayed is the figure's picture as the page shows it, with its MIME type.
 func (f *Figure) displayed() ([]byte, string) {
 	return figures.Displayed(f.rawDoc, f.rawSpan)
@@ -89,12 +103,24 @@ func (f *Figure) Image(document map[string]any) ([]byte, string) {
 
 // Figures are the document's figure files in reading order.
 func Figures(root string, document map[string]any) []*Figure {
+	return GroupFigures(Occurrences(root, document))
+}
+
+// Occurrences keeps the description, view and context of each placement,
+// including later uses of the same file with different source alternatives.
+func Occurrences(root string, document map[string]any) []*Figure {
+	return readFigures(root, document, true)
+}
+
+func readFigures(root string, document map[string]any, withContext bool) []*Figure {
 	displayed, _ := figures.Plan(root, document)
 	rawNodes := fieldAs[map[string]any](document, "nodes", "an object")
 	order := decodeOrder(document)
-	nodes := decodeDocNodes(rawNodes)
-	reader := newTypedContextReader(nodes, order)
-	byFile := map[string]*Figure{}
+	var reader *contextReader
+	if withContext {
+		reader = newTypedContextReader(decodeDocNodes(rawNodes), order)
+		reader.indexPanelCells(root, rawNodes)
+	}
 	listed := []*Figure{}
 	for _, id := range order {
 		key := ojson.ToS(id)
@@ -102,15 +128,67 @@ func Figures(root string, document map[string]any) []*Figure {
 		if !ok {
 			panic(stagefail.Failure{Message: "key not found: " + ojson.InspectString(key), Lookup: true})
 		}
-		readFigureNode(root, document, displayed, reader, id, node, byFile, &listed)
+		readFigureNode(root, document, displayed, reader, id, node, &listed)
 	}
 	nameFigures(listed)
 	return listed
 }
 
+// Keep cell boundaries for a figure laid out as a table. Only the text
+// sharing a cell with the picture belongs in that panel's context. Leave
+// the ordinary paragraph and citation text independent of table contents.
+func (r *contextReader) indexPanelCells(root string, rawNodes map[string]any) {
+	r.panelCells = map[string][][]DocSpan{}
+	for _, id := range r.order {
+		for _, span := range r.nodes[id].Content {
+			if span.Type == "table_grid" && r.enclosing(id, "figure_float") != "" {
+				node := fieldAs[map[string]any](rawNodes, id, "an object")
+				r.panelCells[id] = panelRuns(root, fieldAs[[]any](node, "content", "an array"))
+				break
+			}
+		}
+	}
+}
+
+func panelRuns(root string, content []any) [][]DocSpan {
+	var runs [][]DocSpan
+	var run []DocSpan
+	for _, item := range content {
+		span, ok := item.(map[string]any)
+		if !ok {
+			stagefail.Fail("expected an object, got %T", item)
+		}
+		if span["type"] != "table_grid" {
+			run = append(run, decodeDocSpan(span))
+			continue
+		}
+		if len(run) > 0 {
+			runs = append(runs, run)
+			run = nil
+		}
+		seen := map[string]bool{}
+		for _, cell := range inline.Cells(root, span, true) {
+			id := ojson.ToS(cell["id"])
+			if id != "" && seen[id] {
+				continue
+			}
+			seen[id] = true
+			runs = append(runs, panelRuns(root, fieldAs[[]any](cell, "content", "an array"))...)
+		}
+	}
+	if len(run) > 0 {
+		runs = append(runs, run)
+	}
+	return runs
+}
+
 // readFigureNode records the figures the image spans of one block node show.
-func readFigureNode(root string, document map[string]any, displayed map[string]string, reader *contextReader, id string, node map[string]any, byFile map[string]*Figure, listed *[]*Figure) {
-	for _, span := range inline.Flat(root, fieldAs[[]any](node, "content", "an array"), true) {
+func readFigureNode(root string, document map[string]any, displayed map[string]string, reader *contextReader, id string, node map[string]any, listed *[]*Figure) {
+	for _, shown := range inline.FlatShown(root, fieldAs[[]any](node, "content", "an array")) {
+		if shown.Repeat {
+			continue // another print of the same header, with the same source decision
+		}
+		span := shown.Span
 		if spanType, hasType := span["type"]; !hasType {
 			stagefail.LookupFail("type")
 		} else if spanType != "image" {
@@ -122,30 +200,28 @@ func readFigureNode(root string, document map[string]any, displayed map[string]s
 		meta := decodeImageSpanMeta(span)
 		digest, _ := figures.Identity(document, span)
 		file := displayed[digest]
-		figure, seen := byFile[file]
-		if !seen {
-			figure = &Figure{
-				File:    file,
-				SHA256:  originalDigest(document, span, digest),
-				hasSpan: true,
-				meta:    meta,
-				rawSpan: span,
-				rawDoc:  document,
-			}
-			figure.Page, figure.Box, figure.PageBox = figurePageFromMeta(meta.Placement)
-			figure.Turns = quarterTurnsFromMeta(meta.Placement)
+		figure := &Figure{
+			File:          file,
+			DisplaySHA256: digest,
+			SHA256:        originalDigest(document, span, digest),
+			hasSpan:       true,
+			meta:          meta,
+			rawSpan:       span,
+			rawDoc:        document,
+		}
+		figure.Page, figure.Box, figure.PageBox = figurePageFromMeta(meta.Placement)
+		figure.Turns = quarterTurnsFromMeta(meta.Placement)
+		if reader != nil {
 			figure.Caption, figure.Citations = reader.describe(id)
 			figure.Panel = reader.panel(id, meta.ID)
 			figure.Context = clip(strings.Join(figure.Citations, "\n\n"))
-			byFile[file] = figure
-			*listed = append(*listed, figure)
 		}
+		*listed = append(*listed, figure)
 		figure.IDs = append(figure.IDs, meta.ID)
-		for _, float := range reader.floats(id) {
-			if !slices.Contains(figure.Floats, float) {
-				figure.Floats = append(figure.Floats, float)
-			}
+		if reader == nil {
+			continue
 		}
+		figure.Floats = reader.floats(id)
 		if meta.HasSourceFile {
 			figure.Places = append(figure.Places, Place{File: meta.SourceFile, Line: int(meta.SourceLine), Described: meta.described(), Provenance: meta.AltProvenance})
 		}

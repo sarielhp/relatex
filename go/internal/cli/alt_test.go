@@ -119,6 +119,32 @@ func TestAltImportTakesBackTheReviewFile(t *testing.T) {
 	}
 }
 
+func TestAltImportStrictKeepsAllDecisionsPendingOnRefusal(t *testing.T) {
+	paper := t.TempDir()
+	sidecar, saved := filepath.Join(paper, figdesc.FileName), filepath.Join(paper, "saved.toml")
+	if err := authordir.Ensure(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	text := "[figs.a]\nalt = 'Draft.'\nprovenance = 'model'\n[figs.b]\nalt = 'New text.'\n"
+	review := "[review]\n[figs.a]\nalt = 'Draft.'\nshown = 'Draft.'\n[figs.b]\nalt = 'Edit.'\nshown = 'Old text.'\n"
+	for name, data := range map[string]string{sidecar: text, saved: review} {
+		if err := os.WriteFile(name, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report := commandResult("alt", "import", saved, "--strict", "--paper", paper)
+	if report.Get("status") != "failed" || report.Get("refused").(ojson.Object).Get("b") == nil {
+		t.Fatalf("missing explanation for refusal: %v", report)
+	}
+	if actual, err := os.ReadFile(sidecar); err != nil || string(actual) != text {
+		t.Fatalf("partly applied a strict batch: %s %v", actual, err)
+	}
+	report = commandResult("alt", "import", saved, "--paper", paper)
+	if report.Get("status") != "success" || len(report.Get("accepted").([]any)) != 1 {
+		t.Fatalf("default import lost valid edits: %v", report)
+	}
+}
+
 // relatex alt set writes details beside the short description in any flag order (decision 125)
 // and refuses details for a figure without one.
 func TestAltSetWritesDetailsBesideTheShortDescription(t *testing.T) {
@@ -214,5 +240,45 @@ func TestAltReviewNamesFigureKeys(t *testing.T) {
 	if !strings.Contains(text, "missing: fig01") || !strings.Contains(text, "fig20, ... (5 more in alt-review.html)\n") ||
 		strings.Contains(text, "fig21") {
 		t.Errorf("twenty-five keys:\n%s", text)
+	}
+}
+
+func TestAltSetReportsDecorativeOverride(t *testing.T) {
+	paper := t.TempDir()
+	path := filepath.Join(paper, figdesc.FileName)
+	if err := authordir.Ensure(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("[figs.plot]\ndecorative = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := commandResult("alt", "set", "plot", "--alt", "A rising curve.", "--paper", paper)
+	if report.Get("decorative") != true || !strings.Contains(altHuman("set")(report), "decorative = true") {
+		t.Errorf("silent suppression: %v", report)
+	}
+	saved, err := figdesc.Read(path)
+	if err != nil || !saved.Entries["plot"].Decorative || saved.Entries["plot"].Alt != "A rising curve." {
+		t.Fatalf("lost text or decorative choice: %v, %v", saved, err)
+	}
+}
+
+func TestBulkApprovalLeavesInvisibleDraftForEditing(t *testing.T) {
+	paper := t.TempDir()
+	path := filepath.Join(paper, figdesc.FileName)
+	text := "[figs.a]\nalt = \"\u200b\u200f\"\nprovenance = \"model\"\n\n[figs.b]\nalt = \"می\u200cرود\"\nprovenance = \"model\"\n"
+	if err := authordir.Ensure(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := commandResult("alt", "accept", "--all", "--paper", paper)
+	refused, _ := report.Get("refused").(ojson.Object)
+	if !strings.Contains(toString(refused.Get("a")), "no alt text") {
+		t.Fatalf("missing refusal: %v", report)
+	}
+	side, err := figdesc.Read(path)
+	if err != nil || side.Entries["a"].Provenance != figdesc.Model || side.Entries["b"].Provenance != figdesc.Reviewed {
+		t.Fatalf("unexpected accept result %v %v", report, err)
 	}
 }

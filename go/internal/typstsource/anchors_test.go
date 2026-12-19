@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
 )
 
 // Tests of the Typst acceptance's writer gaps (decision 154, item C-TY): every label of the model
@@ -27,11 +29,11 @@ func testDocument(top []map[string]any, extra []map[string]any, labels map[strin
 	nodes := map[string]any{}
 	ids := []any{}
 	for _, node := range top {
-		nodes[jsonToS(node["id"])] = node
+		nodes[markup.JSONToS(node["id"])] = node
 		ids = append(ids, node["id"])
 	}
 	for _, node := range extra {
-		nodes[jsonToS(node["id"])] = node
+		nodes[markup.JSONToS(node["id"])] = node
 	}
 	// The nodes are a section's: blocks before the first section are front matter.
 	nodes["root"] = map[string]any{"id": "root", "type": "document", "children": []any{"section"}}
@@ -52,9 +54,34 @@ func testDocument(top []map[string]any, extra []map[string]any, labels map[strin
 func renderTest(t *testing.T, document map[string]any) (string, map[string]string) {
 	t.Helper()
 	doc := paperdoc.FromMap(document)
-	e := &exporter{document: doc, rawDoc: document, nodes: doc.Nodes, directory: t.TempDir(), root: testRoot, math: &mathWriter{}}
-	e.index()
-	return e.render(), e.placed
+	e := hosted(core.DocFacts{Document: doc, Nodes: doc.Nodes, Directory: t.TempDir(), Root: testRoot}, &testWriter{})
+	indexDocument(e.ctx)
+	return render(e.ctx), e.ctx.Labels.Placements()
+}
+
+// hosted gives the test exporter a Ctx on the facts whose host is the exporter itself, as writeTyped does.
+// A labels state seeded beforehand (seeded) is kept.
+func hosted(facts core.DocFacts, e *testWriter) *testWriter {
+	host := driver{}
+	var labels *core.Labels
+	if e.ctx != nil {
+		labels = e.ctx.Labels
+	}
+	e.ctx = core.New(facts, host)
+	installUnits(e.ctx)
+	if labels != nil {
+		e.ctx.Labels = labels
+	}
+	return e
+}
+
+// seeded gives the test exporter's labels service the state given, on a Ctx of no facts when it has none.
+func seeded(e *testWriter, state core.LabelState) *testWriter {
+	if e.ctx == nil {
+		e.ctx = core.New(core.DocFacts{}, nil)
+	}
+	e.ctx.Labels = core.NewLabels(state)
+	return e
 }
 
 func display(id, math string) map[string]any {
@@ -83,7 +110,7 @@ func TestHeadingKeepsEverySecondLabel(t *testing.T) {
 	if !strings.Contains(output, "= Introduction <sec:a>\n#metadata(none) <sec:b>") {
 		t.Errorf("heading:\n%s", output)
 	}
-	wantPlaced(t, placed, map[string]string{"sec:a": element, "sec:b": anchor})
+	wantPlaced(t, placed, map[string]string{"sec:a": markup.Element, "sec:b": markup.Anchor})
 }
 
 // A display's labels: a second one, one on its tag paragraph "(16)" (papers/0191) and one on an
@@ -102,7 +129,7 @@ func TestDisplayPlacesTagParagraphAndSecondLabels(t *testing.T) {
 	if !strings.Contains(output, "$ x $ <ltd-nonumber>\n#metadata(none) <eq:untagged>") {
 		t.Errorf("untagged display:\n%s", output)
 	}
-	wantPlaced(t, placed, map[string]string{"eq:own": element, "eq:tag": anchor, "eq:untagged": anchor})
+	wantPlaced(t, placed, map[string]string{"eq:own": markup.Element, "eq:tag": markup.Anchor, "eq:untagged": markup.Anchor})
 }
 
 // A subequation row (9a) labels its display rather than the group's (9) (papers2/0245); the
@@ -117,7 +144,7 @@ func TestDisplayPrefersTheLabelOfItsPrintedTag(t *testing.T) {
 	if !strings.Contains(output, `$x$) <eq:row>`+"\n#metadata(none) <eq:group>") {
 		t.Errorf("subequation:\n%s", output)
 	}
-	wantPlaced(t, placed, map[string]string{"eq:row": element, "eq:group": anchor})
+	wantPlaced(t, placed, map[string]string{"eq:row": markup.Element, "eq:group": markup.Anchor})
 }
 
 // Labels on a theorem's head paragraph whose number LaTeX wrote with braces (36.4.{5},
@@ -132,7 +159,7 @@ func TestTheoremHeadParagraphLabelsAreLinkTargets(t *testing.T) {
 	if !strings.Contains(output, "[#metadata(none) <claim:a> Every x is y.] <claim:b>") {
 		t.Errorf("theorem:\n%s", output)
 	}
-	wantPlaced(t, placed, map[string]string{"claim:a": anchor, "claim:b": element})
+	wantPlaced(t, placed, map[string]string{"claim:a": markup.Anchor, "claim:b": markup.Element})
 }
 
 // A \label in a bibliography entry (\label{LastBibItem}, papers/0210) is a link target there.
@@ -145,7 +172,7 @@ func TestBibliographyEntryLabelIsALinkTarget(t *testing.T) {
 	if !strings.Contains(output, `#bibitem("1")[A. Author, A title. #metadata(none) <LastBibItem>] <a>`) {
 		t.Errorf("bibliography:\n%s", output)
 	}
-	wantPlaced(t, placed, map[string]string{"LastBibItem": anchor})
+	wantPlaced(t, placed, map[string]string{"LastBibItem": markup.Anchor})
 }
 
 // An author-year item prints no label, so its entry's number is "" (decision 196, citations rule 2;
@@ -170,8 +197,11 @@ func TestPageTotalPlacesItsLabel(t *testing.T) {
 		map[string]any{"type": "reference", "label": "TotPages", "target": "total", "text": "9"}, text(" pages.")}}
 	document := testDocument([]map[string]any{cite, total}, nil, map[string][2]string{"TotPages": {"total", "9"}})
 	output, placed := renderTest(t, document)
-	wantPlaced(t, placed, map[string]string{"TotPages": anchor})
+	wantPlaced(t, placed, map[string]string{"TotPages": markup.Anchor})
 	if !strings.Contains(output, "#link(<TotPages>)[9] pages.") {
 		t.Errorf("the reference does not link to the page total:\n%s", output)
 	}
 }
+
+// testWriter holds a test's Ctx (the writer itself keeps none: decision 204).
+type testWriter struct{ ctx *core.Ctx }

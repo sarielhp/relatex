@@ -248,9 +248,9 @@ func installHint(name, owner string, searched bool) string {
 // paperSource is the directory and main file of the paper input: a .tex file, a directory or a ZIP
 // (its source files are extracted into a scratch directory, returned to be removed).
 func paperSource(input, requested string) (directory, main, scratch string) {
-	options := map[string]any{}
+	options := &convertOptions{}
 	if requested != "" {
-		options["main"] = requested
+		options.main = new(requested)
 	}
 	input = texFileInput(input, options)
 	info, err := os.Stat(input)
@@ -266,7 +266,7 @@ func paperSource(input, requested string) (directory, main, scratch string) {
 		}
 		directory = scratch
 	}
-	main, _ = options["main"].(string)
+	main = strVal(options.main)
 	if main == "" {
 		if main, err = a11ylint.FindMain(directory, ""); err != nil {
 			_ = os.RemoveAll(scratch)

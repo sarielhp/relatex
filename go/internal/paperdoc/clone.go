@@ -37,7 +37,10 @@ func (s *Semantics) clone() *Semantics {
 	return &Semantics{Kind: clonePtr(s.Kind), Environment: clonePtr(s.Environment), Counter: clonePtr(s.Counter), BeamerBlock: clonePtr(s.BeamerBlock),
 		Title: clonePtr(s.Title), PrintedHead: clonePtr(s.PrintedHead), PrintedNumber: clonePtr(s.PrintedNumber),
 		Entity: clonePtr(s.Entity), Level: clonePtr(s.Level), CounterRegister: clonePtr(s.CounterRegister), TitleSpans: clonePtr(s.TitleSpans),
-		Numbered: clonePtr(s.Numbered), Runin: clonePtr(s.Runin), Extra: cloneRecord(s.Extra)}
+		WidthSP: clonePtr(s.WidthSP), HeightSP: clonePtr(s.HeightSP), Placement: clonePtr(s.Placement),
+		Numbered: clonePtr(s.Numbered), Runin: clonePtr(s.Runin), Starred: clonePtr(s.Starred),
+		NoteKind: s.NoteKind, HeadingParts: s.HeadingParts.clone(), CaptionParts: s.CaptionParts.clone(),
+		Extra: cloneRecord(s.Extra)}
 }
 
 func (s *Style) clone() *Style {

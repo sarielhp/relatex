@@ -30,7 +30,7 @@ type Session struct {
 
 // Evidence returns the session fields of a browser report.
 func (s Session) Evidence() map[string]any {
-	return map[string]any{"browser": s.Version, "browser_endpoint": s.Endpoint, "browser_attempts": int64(s.Attempts)}
+	return toCanonMap(sessionEvidenceWire{Browser: s.Version, BrowserEndpoint: s.Endpoint, BrowserAttempts: int64(s.Attempts)})
 }
 
 // Unavailable is a browser that timed out or could not be reached on every attempt.

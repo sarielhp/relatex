@@ -294,7 +294,7 @@ func TestConversionHelpers(t *testing.T) {
 	t.Setenv("RELATEX_PROJECTS_DIR", projects)
 	if defaultProduct("/out", "/scratch") != filepath.Join("/scratch", "product") ||
 		defaultProduct("/out", "") != filepath.Join("/out", "_product") ||
-		!reportRequested(map[string]any{"report": true}) || reportRequested(map[string]any{"report": "yes"}) {
+		!reportRequested(&convertOptions{report: new(true)}) || reportRequested(&convertOptions{}) {
 		t.Error("defaultProduct")
 	}
 	input := t.TempDir()
@@ -334,20 +334,20 @@ func TestConversionHelpers(t *testing.T) {
 	if resumedInput(t.TempDir(), object("input", input)) != input || !panics(func() { resumedInput(t.TempDir(), ojson.Object{}) }) {
 		t.Error("resumedInput")
 	}
-	options := map[string]any{}
+	options := &convertOptions{}
 	checkedStageCache(options, root, []string{root}, true, true)
-	if options["cache"] != "off" {
+	if strVal(options.cache) != "off" {
 		t.Errorf("checkedStageCache = %#v", options)
 	}
-	options = map[string]any{}
+	options = &convertOptions{}
 	checkedStageCache(options, root, []string{root}, true, false)
-	if options["cache"] != filepath.Join(root, "c") {
+	if strVal(options.cache) != filepath.Join(root, "c") {
 		t.Errorf("checkedStageCache cached = %#v", options)
 	}
-	options = map[string]any{"cache": filepath.Join(root, "_cache")}
+	options = &convertOptions{cache: new(filepath.Join(root, "_cache"))}
 	checkedStageCache(options, root, []string{root}, false, false)
-	if options["cache"] != filepath.Join(root, "_cache") || !panics(func() {
-		checkedStageCache(map[string]any{"cache": "/elsewhere"}, root, []string{root}, false, false)
+	if strVal(options.cache) != filepath.Join(root, "_cache") || !panics(func() {
+		checkedStageCache(&convertOptions{cache: new("/elsewhere")}, root, []string{root}, false, false)
 	}) {
 		t.Errorf("checkedStageCache inside = %#v", options)
 	}
@@ -639,7 +639,7 @@ func TestSynctexConfigureAndKeep(t *testing.T) {
 	if string(r.ours) != "pdf" || string(r.synctex) != "synctex" {
 		t.Error("keep")
 	}
-	r.options = map[string]any{"main": "main.tex"}
+	r.options = &convertOptions{main: new("main.tex")}
 	o := &pipeline.Options{}
 	r.adjust(o)
 	if o.Products == nil || len(o.SnapshotExclusions) == 0 {
@@ -723,7 +723,7 @@ func TestInspectAsset(t *testing.T) {
 	asset := map[string]any{"schema_version": "media-1", "sha256": original["sha256"], "metadata": map[string]any{},
 		"representations": map[string]any{"original": original}}
 	i := testInspection()
-	i.doc.Assets = map[string]any{"items": map[string]any{"sha": asset}}
+	i.doc.Assets = &mediamodel.Inventory{Status: "source_verified", Items: map[string]map[string]any{"sha": asset}}
 	result := i.inspectAsset("sha")
 	if result.Get("asset") == nil || len(result.Get("uses").([]any)) != 0 || !panics(func() { i.inspectAsset("absent") }) {
 		t.Errorf("inspectAsset = %#v", result)
@@ -776,7 +776,7 @@ func TestSymlinkWorkingDirectoryDoesNotExcludeInput(t *testing.T) {
 	if !outputHoldsInput(output, ".") {
 		t.Fatalf("outputHoldsInput(%q, \".\") = false, want true", output)
 	}
-	places := conversionPlaces(map[string]any{"output": output}, ".", false)
+	places := conversionPlaces(&convertOptions{output: new(output)}, ".", false)
 	for _, root := range places.roots {
 		if root == wantReal || root == linkPaper {
 			t.Fatalf("conversionPlaces put paper directory %q in snapshot exclusions roots %v", root, places.roots)

@@ -24,6 +24,11 @@ It needs the page layout. Its runtime depends on the document.
   ([Figure descriptions](figure-descriptions.md)). A figure with no description gets its file
   name as alternative text and the diagnostic `pdfua.undescribed`. A validator can accept that
   placeholder. Write a description a reader can use.
+- Reports `pdfua.unplaced` when it cannot associate a figure with any marked content.
+  Check that each named figure is visible and that a screen reader reaches it in order.
+  The PDF stays `tagged` even if veraPDF passes. In the report, `tagging.images` includes
+  decorative pictures and unnamed link icons. These count toward `images_excluded` and
+  stay out of `unplaced`. The latter lists each missing figure by source file or document ID.
 - Attaches each formula's MathML as an associated file.
 - Checks its own work: every glyph bound, the structure reading back in the document's order, every
   page looking as the ordinary PDF's.

@@ -132,7 +132,7 @@ type frontpagePlace struct {
 // ProjectFrontpageLinks binds declarations against the typed document and its executed links.
 func (doc *Document) ProjectFrontpageLinks(root string, declarations []frontpage.LinkDeclaration) ([]frontpage.ExternalLink, error) {
 	if hasFrontpageWireOverrides(doc) {
-		return frontpage.ProjectLinkRecords(root, declarations, doc.Map(), doc.ExternalLinks == nil)
+		return frontpage.ProjectLinkRecords(root, declarations, doc.Map(), !doc.HasExternalLinks())
 	}
 	view := doc.FrontpageView(doc.BlockOrder)
 	view.HasBlockOrder = true // document.json writes block_order as an array even when it is empty.
@@ -148,7 +148,7 @@ func (doc *Document) ProjectFrontpageLinks(root string, declarations []frontpage
 	if err != nil {
 		return nil, err
 	}
-	return frontpage.ProjectLinksTyped(declarations, view, locations, native, doc.ExternalLinks == nil)
+	return frontpage.ProjectLinksTyped(declarations, view, locations, native, !doc.HasExternalLinks())
 }
 
 func (doc *Document) frontpagePlaces(root string) ([]frontpagePlace, error) {
@@ -212,7 +212,7 @@ func textSpanLocation(block string, index int64, span *Span) frontpage.TextSpanL
 
 func (doc *Document) frontpageNativeLinks(places []frontpagePlace) ([]frontpage.NativeLink, error) {
 	var native []frontpage.NativeLink
-	if doc.ExternalLinks == nil {
+	if !doc.HasExternalLinks() {
 		return native, nil
 	}
 	for _, place := range places {
@@ -220,7 +220,7 @@ func (doc *Document) frontpageNativeLinks(places []frontpagePlace) ([]frontpage.
 		if span.ExternalLink == nil {
 			continue
 		}
-		if err := checkFrontpageNativeHref(doc.ExternalLinks, *span.ExternalLink); err != nil {
+		if err := checkFrontpageNativeHrefDoc(doc, *span.ExternalLink); err != nil {
 			return nil, err
 		}
 		link, err := doc.frontpageNativeLink(place)

@@ -147,6 +147,7 @@ func structuralRows(w *walk, htmlRoot string) ([]StructuralRow, error) {
 	}
 	return append(rows, tables,
 		makeRow("2.4.6", "heading_levels", headingItems(page)),
+		makeRow("2.4.2", "document_title", titleItems(w.document, page)),
 		makeRow("1.4.5", "images_of_text", textImageItems(w, w.images, htmlRoot)),
 		makeRow("1.3.1", "landmarks", landmarkItems(w.landmarkDocument(), page, w.accessible)),
 		makeRow("1.3.1", "named_groups", groupItems(page)),

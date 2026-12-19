@@ -212,10 +212,25 @@ func signedGeometry(node *Node) {
 	css := cssLength(length, 1)
 	node.SetAttribute(attribute, "0pt")
 	if node.Name == "mspace" {
-		node.SetAttribute("style", "margin-inline-start:"+css)
+		appendStyle(node, "margin-inline-start:"+css)
 	} else {
-		node.SetAttribute("style", "position:relative;inset-inline-start:"+css)
+		appendStyle(node, "position:relative;inset-inline-start:"+css)
 	}
+}
+
+// appendStyle appends CSS declarations to node's style attribute without overwriting existing
+// styles or emitting a leading semicolon.
+func appendStyle(node *Node, declaration string) {
+	declaration = strings.Trim(strings.TrimSpace(declaration), ";")
+	if declaration == "" {
+		return
+	}
+	existing := strings.TrimRight(strings.TrimSpace(node.Get("style")), ";")
+	if existing == "" {
+		node.SetAttribute("style", declaration)
+		return
+	}
+	node.SetAttribute("style", existing+";"+declaration)
 }
 
 // cssLength is BrowserMathML.css_length.
@@ -232,7 +247,7 @@ func cssLength(length Length, scale float64) string {
 
 func tableAlignment(table *Node) {
 	if table.Has("columnspacing") || table.Has("rowspacing") {
-		table.SetAttribute("style", "border-spacing:0")
+		appendStyle(table, "border-spacing:0")
 	}
 	rows := table.Elements()
 	columns := 0
@@ -257,7 +272,7 @@ func tableAlignment(table *Node) {
 			}
 			style += paddingStyle(table, "columnspacing", column, columns)
 			style += paddingStyle(table, "rowspacing", rowIndex, len(rows))
-			cell.SetAttribute("style", style)
+			appendStyle(cell, style)
 		}
 	}
 }
@@ -306,7 +321,7 @@ func accentAttribute(node *Node) {
 		if !decoration.Has("stretchy") {
 			decoration.SetAttribute("stretchy", "true")
 		}
-		decoration.SetAttribute("style", fmt.Sprintf("font-family:'%s',%s", AccentFamily, MathFontFamily))
+		appendStyle(decoration, fmt.Sprintf("font-family:'%s',%s", AccentFamily, MathFontFamily))
 	}
 }
 

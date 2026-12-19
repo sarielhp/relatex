@@ -32,7 +32,11 @@ func readPaintEncodings(value any) (map[string]map[string]string, error) {
 func readRichFontNames(record map[string]any, grids []gridSpan, encodings map[string]map[string]string) (map[string]string, error) {
 	var read recordReader
 	glyphs := gridFontGlyphs(&read, grids)
-	value := readRecord(&read, record, "font_bindings")
+	value := read.field(record, "font_bindings")
+	if read.err != nil {
+		return nil, read.err
+	}
+	recordValue(&read, value)
 	if read.err != nil {
 		return nil, read.err
 	}

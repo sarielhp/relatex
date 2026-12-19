@@ -51,18 +51,20 @@ type a11yPlace struct {
 }
 
 type a11yFigure struct {
-	Key         string      `json:"key"`
-	ImageURL    string      `json:"image_url"`
-	Caption     string      `json:"caption"`
-	Alt         string      `json:"alt"`
-	Long        string      `json:"long"`
-	Details     string      `json:"details"`
-	Provenance  string      `json:"provenance"`
-	StatusLabel string      `json:"status_label"`
-	StatusClass string      `json:"status_class"`
-	Editable    bool        `json:"editable"`
-	SHA256      string      `json:"sha256"`
-	Places      []a11yPlace `json:"places"`
+	Key         string `json:"key"`
+	ReviewID    string `json:"review_id"`
+	DisplayHash string `json:"display_hash"`
+	ImageURL    string `json:"image_url"`
+	Caption     string `json:"caption"`
+	figureDescription
+	StatusLabel  string      `json:"status_label"`
+	StatusClass  string      `json:"status_class"`
+	Recovery     string      `json:"recovery,omitempty"`
+	Editable     bool        `json:"editable"`
+	SHA256       string      `json:"sha256"`
+	Uses         []string    `json:"uses,omitempty"`
+	PlacementIDs []string    `json:"placement_ids,omitempty"`
+	Places       []a11yPlace `json:"places"`
 }
 
 type a11ySaveFigure struct {
@@ -70,6 +72,7 @@ type a11ySaveFigure struct {
 	Alt          string `json:"alt"`
 	Long         string `json:"long"`
 	Details      string `json:"details"`
+	ReviewID     string `json:"review_id"`
 	ShownAlt     string `json:"shown_alt"`
 	ShownLong    string `json:"shown_long"`
 	ShownDetails string `json:"shown_details"`
@@ -164,7 +167,7 @@ func (a *app) draftStep(allowUpload, redraft bool) chainStep {
 func (a *app) finishSteps() []chainStep {
 	reviewPath := filepath.Join(a.paperDir, filepath.FromSlash(authordir.AltReview))
 	return []chainStep{
-		{Name: "import", Args: []string{"alt", "import", reviewPath, "--paper", a.paperDir}},
+		{Name: "import", Args: a.reviewProductArgs([]string{"alt", "import", reviewPath, "--paper", a.paperDir, "--strict"})},
 		{Name: "certify", Args: a.appendOutput([]string{a.target, "--accessible", "--synctex-native"}, "")},
 	}
 }
@@ -444,7 +447,7 @@ func (a *app) loadFigures() ([]*figdesc.Figure, *figdesc.Sidecar, string) {
 
 func (a *app) collectA11yFigures() ([]a11yFigure, string) {
 	figures, sidecar, sidecarErr := a.loadFigures()
-	htmlDir := a.findHTMLDir(a.effectiveOutDir(), a.productDir())
+	htmlDir := a.figureDir(a.effectiveOutDir(), a.productDir())
 	var pages map[string]int
 	if index := a.htmlIndexPath(); index != "" {
 		pages = imagePages(index)
@@ -471,17 +474,25 @@ func stateAt(states []alttext.Status, i int) alttext.Status {
 
 func buildA11yFigure(f *figdesc.Figure, sidecar *figdesc.Sidecar, htmlDir string, pages map[string]int, state alttext.Status, synctex synctexIndex, paperDir string) a11yFigure {
 	fs := buildFigureState(f, sidecar, htmlDir)
+	if f.DisplaySHA256 != "" {
+		if _, ok := f.VerifiedDisplay(htmlDir); !ok || htmlDir == "" {
+			fs.ImageURL = ""
+			state.Label, state.Class, state.Recovery = "Picture missing or changed. Convert again before review.", "stale", ""
+		}
+	}
 	return a11yFigure{
-		Key: f.Key, ImageURL: fs.ImageURL, Caption: f.Caption,
-		Alt: fs.Alt, Long: fs.Long, Details: fs.Details, Provenance: fs.Provenance,
-		StatusLabel: state.Label, StatusClass: state.Class,
-		Editable: a11yEditable(f, sidecar), SHA256: f.Identity(), Places: a11yPlaces(f, pages, synctex, paperDir),
+		ReviewID: alttext.ReviewID(f, sidecarEntry(sidecar, f.Key)), DisplayHash: f.DisplaySHA256,
+		Key: f.Key, ImageURL: fs.ImageURL, Caption: f.Caption, Uses: alttext.PlacementDescriptions(f, state.Entry),
+		PlacementIDs:      alttext.PlacementIDs(f, sidecarEntry(sidecar, f.Key)),
+		figureDescription: fs.figureDescription,
+		StatusLabel:       state.Label, StatusClass: state.Class, Recovery: state.Recovery,
+		Editable: state.Class != "stale" && a11yEditable(f, sidecar), SHA256: f.Identity(), Places: a11yPlaces(f, pages, synctex, paperDir),
 	}
 }
 
 func a11yEditable(f *figdesc.Figure, sidecar *figdesc.Sidecar) bool {
 	entry := sidecarEntry(sidecar, f.Key)
-	return !f.FromSource() && !f.FromMacro() && !(entry != nil && entry.Decorative)
+	return !f.UsesSourceText(entry) && !(entry != nil && entry.Decorative)
 }
 
 func sidecarEntry(sidecar *figdesc.Sidecar, key string) *figdesc.Entry {
@@ -501,10 +512,18 @@ func a11yPlaces(f *figdesc.Figure, pages map[string]int, synctex synctexIndex, p
 
 func a11yPlaceFor(f *figdesc.Figure, i int, id string, pages map[string]int, synctex synctexIndex, paperDir string) a11yPlace {
 	place := a11yPlace{Page: pages[id]}
+	// An unlocated occurrence shortens the group's flat list. Bind the
+	// source line to its own image ID before using it for navigation.
+	if len(f.Uses) > 0 {
+		if len(f.Uses) != len(f.IDs) || len(f.Uses[i].IDs) != 1 || f.Uses[i].IDs[0] != id {
+			return place
+		}
+		f, i = f.Uses[i], 0
+	}
 	if len(f.Places) == len(f.IDs) {
 		place.File = f.Places[i].File
 		place.Line = f.Places[i].Line
-		if page := synctex.page(paperDir, place.File, place.Line); page > 0 {
+		if page := synctex.page(paperDir, place.File, place.Line, place.Page); page > 0 {
 			place.Page = page
 		}
 	}
@@ -587,6 +606,9 @@ func writeReviewFigure(out *strings.Builder, figure a11ySaveFigure) {
 		{"alt", figure.Alt}, {"long", figure.Long}, {"details", figure.Details},
 		{"shown", figure.ShownAlt}, {"shown_long", figure.ShownLong}, {"shown_details", figure.ShownDetails},
 		{"sha256", figure.SHA256},
+	}
+	if figure.ReviewID != "" {
+		fields = append(fields, [2]string{"review_id", figure.ReviewID})
 	}
 	for _, field := range fields {
 		fmt.Fprintf(out, "%s = %s\n", field[0], tomlBasicString(field[1]))

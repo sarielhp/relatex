@@ -157,3 +157,38 @@ func TestMalformedAndMissingSidecars(t *testing.T) {
 		t.Errorf("missing sidecar = %+v", sidecar)
 	}
 }
+
+func TestFigureKeyCollisionsAcrossExtensions(t *testing.T) {
+	doc := raceFigureDocument()
+	nodes := doc["nodes"].(map[string]any)
+	for _, item := range []struct{ id, source, mime string }{
+		{"p3", "plot.png.svg", "image/svg+xml"},
+		{"p4", "plot.png.svg.png", "image/png"},
+	} {
+		digest, asset := raceAsset(item.source, item.mime)
+		doc["assets"].(map[string]any)["items"].(map[string]any)[digest] = asset
+		nodes[item.id] = map[string]any{"id": item.id, "type": "paragraph", "children": []any{}, "content": []any{
+			map[string]any{"type": "image", "id": "i" + item.id, "asset": digest, "source": item.source}}}
+	}
+	sidecar, err := Parse(EntryHeader("plot.png") + "\nalt = \"First plot.\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, order := range [][]any{{"p1", "p2", "p3", "p4"}, {"p4", "p3", "p2", "p1"}} {
+		doc["block_order"] = order
+		for _, figures := range [][]*Figure{Figures("../../..", doc), Occurrences("../../..", doc)} {
+			if len(figures) != 4 {
+				t.Fatal(figures)
+			}
+			for _, f := range figures {
+				if f.Key != filepath.Base(f.File) {
+					t.Errorf("%s assigned to %s", f.Key, f.File)
+				}
+			}
+			summary, fields := ComputeApplications(figures, sidecar)
+			if summary.Applied != 1 || fields["i1"].Alt != "First plot." {
+				t.Errorf("one entry applied to %v", fields)
+			}
+		}
+	}
+}

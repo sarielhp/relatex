@@ -54,6 +54,9 @@ type Writer struct {
 	// Bibliography is the typst-source writer's bibliography inputs (decision 172); nil writes literal
 	// entries (a bundle read back).
 	Bibliography *typstsource.Bibliography
+	// GlyphOwners is the directory holding the build's glyph owners (glyphowner.File): the typst-source writer
+	// breaks a display where LaTeX broke it across pages; "" when there are none.
+	GlyphOwners string
 	// Accessible is an accessibility conversion (decision 112): its pages, the web page and the EPUB's, open
 	// with the skip link and the status notice; a standard conversion's carry neither (html.RenderAccessible).
 	Accessible bool
@@ -149,7 +152,7 @@ func (w *Writer) render(format, directory string) ojson.Object {
 		return w.Tagged(directory)
 	case "typst-source":
 		layout, _ := w.Part("layout").(map[string]any)
-		writer, losses := typstsource.WriteWithLayout(document, layout, directory, w.Root, w.Bibliography)
+		writer, losses := typstsource.WriteWithLayout(document, layout, w.GlyphOwners, directory, w.Root, w.Bibliography)
 		bibliography, styled := writer["bibliography"]
 		delete(writer, "bibliography")
 		result := ojson.Object{{"status", status(losses)}, {"file", "main.typ"}, {"losses", orderedLosses(losses)},

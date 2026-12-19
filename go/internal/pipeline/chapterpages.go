@@ -74,3 +74,24 @@ func (c *conversion) publishGlyphOwners(root string) {
 	}
 	copyFile(c.stageArtifact("reconcile", glyphowner.File), filepath.Join(root, glyphowner.File), 0o644)
 }
+
+// glyphOwnersDirectory is the directory holding the reconcile stage's glyph owners (glyphowner.File),
+// which the typst-source writer reads the pages each display was printed on from; "" when the stage
+// has none (publishGlyphOwners).
+func (c *conversion) glyphOwnersDirectory() string {
+	receipt := c.pipeline.receipt("reconcile")
+	outputs, _ := receipt.Get("outputs").(ojson.Object)
+	if !outputs.Has(glyphowner.File) {
+		return ""
+	}
+	return filepath.Dir(c.stageArtifact("reconcile", glyphowner.File))
+}
+
+// glyphOwnersDigest is the digest of the glyph owners in directory (glyphOwnersDirectory), a
+// typst-source input; nil when there are none.
+func glyphOwnersDigest(directory string) any {
+	if directory == "" {
+		return nil
+	}
+	return fileDigestOrNil(filepath.Join(directory, glyphowner.File))
+}

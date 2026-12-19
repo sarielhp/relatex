@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
 )
 
@@ -15,26 +14,36 @@ import (
 // when first read: most of an inventory is image streams no font check looks at.
 type objects = *inventoryObjects
 
+type qpdfObject struct {
+	Value  json.RawMessage `json:"value"`
+	Stream *qpdfStream     `json:"stream"`
+}
+
+type qpdfStream struct {
+	Dict json.RawMessage `json:"dict"`
+	Data *string         `json:"data"`
+}
+
 type inventoryObjects struct {
 	keys    []string
 	raw     map[string]json.RawMessage
-	decoded map[string]any
+	decoded map[string]qpdfObject
 }
 
 // Keys are the object references in qpdf's order.
 func (o *inventoryObjects) Keys() []string { return o.keys }
 
-// Get is the decoded object.
-func (o *inventoryObjects) Get(key string) (any, bool) {
+// Get returns the lazily decoded qpdf object.
+func (o *inventoryObjects) Get(key string) (qpdfObject, bool) {
 	if value, ok := o.decoded[key]; ok {
 		return value, true
 	}
 	raw, ok := o.raw[key]
 	if !ok {
-		return nil, false
+		return qpdfObject{}, false
 	}
-	value, err := canonjson.Decode(bytes.NewReader(raw))
-	if err != nil {
+	var value qpdfObject
+	if err := json.Unmarshal(raw, &value); err != nil {
 		fail("%v", err)
 	}
 	o.decoded[key] = value
@@ -118,7 +127,7 @@ func readObjects(path string) objects {
 }
 
 func objectsOf(data []byte) *inventoryObjects {
-	result := &inventoryObjects{raw: map[string]json.RawMessage{}, decoded: map[string]any{}}
+	result := &inventoryObjects{raw: map[string]json.RawMessage{}, decoded: map[string]qpdfObject{}}
 	scan := &jsonScanner{data: data}
 	scan.skipSpace()
 	if scan.at >= len(data) || data[scan.at] != '{' {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // landmarkPaper is a document with a theorem, a proof and a references section whose entries
@@ -194,7 +195,8 @@ func TestVisualRulesAreInTheStylesheet(t *testing.T) {
 func TestNotesAreFootnotesNotLandmarks(t *testing.T) {
 	for number, want := range map[string]string{"3": `role="doc-footnote" aria-label="Footnote 3"`, "†": `aria-label="Footnote †"`, "⋆": `aria-label="Footnote ⋆"`,
 		`\TextOrMath {\textasteriskcentered }{*}`: `aria-label="Footnote"`} {
-		if got := noteRole(number); !strings.Contains(got, want) {
+		note := &paperdoc.Node{Type: "note", Number: new(number), Semantics: &paperdoc.Semantics{Kind: new("note"), NoteKind: paperdoc.NoteKindFootnote}}
+		if got := noteRoleFor(note); !strings.Contains(got, want) {
 			t.Errorf("%q: %s, want %s", number, got, want)
 		}
 	}
@@ -202,10 +204,100 @@ func TestNotesAreFootnotesNotLandmarks(t *testing.T) {
 
 // A margin note (\marginpar) is a plain note named "Margin note", not a footnote.
 func TestMarginNoteRoleIsANamedNote(t *testing.T) {
-	if got := noteRole("marginpar"); got != ` role="note" aria-label="Margin note"` {
-		t.Errorf("margin note role %s", got)
+	typed := &paperdoc.Node{Type: "note", Number: new("1"), Semantics: &paperdoc.Semantics{Kind: new("note"), NoteKind: paperdoc.NoteKindMarginpar}}
+	if got := noteRoleFor(typed); got != ` role="note" aria-label="Margin note"` {
+		t.Errorf("typed margin note role %s", got)
 	}
-	if got := noteRole("2"); got != ` role="doc-footnote" aria-label="Footnote 2"` {
+	legacy := &paperdoc.Node{Type: "note", Number: new("marginpar")}
+	if got := noteRoleFor(legacy); got != ` role="note" aria-label="Margin note"` {
+		t.Errorf("legacy margin note role %s", got)
+	}
+	footnote := &paperdoc.Node{Type: "note", Number: new("2")}
+	if got := noteRoleFor(footnote); got != ` role="doc-footnote" aria-label="Footnote 2"` {
 		t.Errorf("footnote role %s", got)
+	}
+}
+
+func TestCaptionLabelPrefersTypedCaptionParts(t *testing.T) {
+	capNode := &paperdoc.Node{
+		Type: "float_caption",
+		Semantics: &paperdoc.Semantics{
+			Kind:         new("caption"),
+			PrintedHead:  new("Figure 99"),
+			CaptionParts: &paperdoc.CaptionParts{Head: "Figure 2", Separator: ":", Body: "Summary"},
+		},
+	}
+	if got := captionLabel(capNode, nil); got != "Figure 2" {
+		t.Errorf("captionLabel typed = %q, want Figure 2", got)
+	}
+	sub := &paperdoc.Node{
+		Type: "float_caption",
+		Semantics: &paperdoc.Semantics{
+			Kind:         new("caption"),
+			CaptionParts: &paperdoc.CaptionParts{Head: "(a)", Body: "Left"},
+		},
+	}
+	if got := captionLabel(sub, nil); got != "" {
+		t.Errorf("captionLabel non-letter = %q, want empty", got)
+	}
+}
+
+func TestSharedNoteReturnTargets(t *testing.T) {
+	note := &paperdoc.Node{Type: "note", Number: new("7"), Callsites: []paperdoc.Callsite{{ID: "mark-1"}, {ID: "mark-2"}}}
+	html := landmarkPaper().noteNode("note", note)
+	for _, want := range []string{
+		`role="doc-footnote" aria-label="Footnote 7" tabindex="-1"`,
+		`href="#mark-1" aria-label="Back to reference 1 of 2 for footnote 7" data-note-position="1"`,
+		`href="#mark-2" aria-label="Back to reference 2 of 2 for footnote 7" data-note-position="2"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("missing %s in %s", want, html)
+		}
+	}
+	if strings.Contains(html, ` title="`) {
+		t.Error("title repeats the accessible name as a description")
+	}
+	note.Callsites = note.Callsites[:1]
+	note.Number = new("A")
+	if got := noteReturnName(note, 0); got != "Back to the reference for footnote A" {
+		t.Error(got)
+	}
+	note.Number = new(`\TextOrMath{*}{*}`)
+	if got := noteReturnName(note, 0); got != "Back to the reference for footnote" {
+		t.Error(got)
+	}
+	note.Number = new("marginpar")
+	if got := noteReturnName(note, 0); got != "Back to the reference for margin note" {
+		t.Error(got)
+	}
+	note.Callsites = nil
+	if strings.Contains(landmarkPaper().noteNode("margin", note), "tabindex") {
+		t.Error("untargeted margin note gained focus")
+	}
+}
+
+func TestExplicitEndnoteNames(t *testing.T) {
+	p := landmarkPaper()
+	note := &paperdoc.Node{Type: "note", Number: new("7"), Callsites: []paperdoc.Callsite{{ID: "ref1"}, {ID: "ref2"}},
+		Semantics: &paperdoc.Semantics{Kind: new("note"), NoteKind: paperdoc.NoteKindEndnote}}
+	p.doc.Nodes["end"] = note
+	mark := testSpan(map[string]any{"type": "note_reference", "text": "7", "target": "end", "callsite": "ref1"})
+	ref := p.noteReferenceSpan(mark)
+	if !strings.Contains(ref, `href="#end" aria-label="Endnote 7"`) || !strings.Contains(ref, `role="doc-noteref"`) {
+		t.Errorf("endnote reference: %s", ref)
+	}
+	out := p.noteNode("end", note)
+	for _, want := range []string{
+		`data-note-kind="endnote" role="note" aria-label="Endnote 7" tabindex="-1"`,
+		`href="#ref1" aria-label="Back to reference 1 of 2 for endnote 7"`,
+		`href="#ref2" aria-label="Back to reference 2 of 2 for endnote 7"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	note.Number = new(`\notelabel`)
+	if strings.Contains(noteRoleFor(note), *note.Number) || noteReturnName(note, 0) != "Back to reference 1 of 2 for endnote" {
+		t.Error("raw TeX number read aloud")
 	}
 }

@@ -61,6 +61,11 @@ func writeTaggedFixture(t *testing.T, qpdf, directory string) string {
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
 		fmt.Sprintf("<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n%s\nendstream", len(kernelPacket)+1, kernelPacket),
 	}
+	return writeObjectFixture(t, qpdf, directory, objects)
+}
+
+func writeObjectFixture(t *testing.T, qpdf, directory string, objects []string) string {
+	t.Helper()
 	var out strings.Builder
 	out.WriteString("%PDF-2.0\n")
 	offsets := []int{}

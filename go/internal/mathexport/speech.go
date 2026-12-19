@@ -53,12 +53,12 @@ func autoItalic(character rune) bool {
 }
 
 func cleanSpeech(node *Node) {
-	cleanSpeechRows(node, &accentNames{})
+	cleanSpeechRows(node, &accentNames{}, nil)
 }
 
-func cleanSpeechRows(node *Node, accents *accentNames) {
+func cleanSpeechRows(node *Node, accents *accentNames, symbols map[string]string) {
 	for _, child := range node.Elements() {
-		cleanSpeechRows(child, accents)
+		cleanSpeechRows(child, accents, symbols)
 	}
 	if node.Name == "mi" {
 		normalVariant(node)
@@ -75,13 +75,15 @@ func cleanSpeechRows(node *Node, accents *accentNames) {
 	joinTextRuns(node)
 	mergeLetters(node)
 	mergeStyledNames(node)
+	nameCenteredDots(node)
 	mergeDecimals(node)
 	attachScripts(node)
-	separateIdentifiers(node)
+	separateIdentifiers(node, symbols)
 	applyFunctions(node)
 	applyAccents(node, accents)
 	normBars(node)
 	groupFences(node)
+	protectCellArithmetic(node)
 }
 
 func tokenString(node *Node) string { return strings.Join(node.Texts(), "") }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/contrast"
+	"github.com/sarielhp/relatex/internal/figures"
 )
 
 func headingNode(text, counter string) map[string]any {
@@ -17,7 +18,7 @@ func TestContentsNestsHeadingsByTheirCounter(t *testing.T) {
 	nodes := map[string]any{"h1": headingNode("1 Intro", "section"), "h2": headingNode("1.1 Setup", "subsection"),
 		"h3": headingNode("1.1.1 Deep", "subsubsection"), "h4": headingNode("2 Next", "section"), "p": map[string]any{"type": "paragraph"}}
 	paper := testPaper(map[string]any{"main_block_order": []any{"h1", "p", "h2", "h3", "h4"}}, nodes)
-	want := `<nav id="contents" aria-label="Contents"><h2>Contents</h2><ol><li><a href="#h1">1 Intro</a><ol><li><a href="#h2">1.1 Setup</a>` +
+	want := `<nav id="contents" aria-label="Contents" tabindex="-1"><h2>Contents</h2><ol><li><a href="#h1">1 Intro</a><ol><li><a href="#h2">1.1 Setup</a>` +
 		`<ol><li><a href="#h3">1.1.1 Deep</a></li></ol></li></ol></li><li><a href="#h4">2 Next</a></li></ol></nav>`
 	if got := paper.contents(); got != want {
 		t.Errorf("contents\n got %s\nwant %s", got, want)
@@ -134,5 +135,26 @@ func TestNavNestedListSelectorPreservesEPUB3Compatibility(t *testing.T) {
 	}
 	if strings.Contains(pageStyle, ":is(") || strings.Contains(pageStyle, "nolint") {
 		t.Errorf("pageStyle contains unexpected selector or linter comment: %s", pageStyle)
+	}
+}
+
+func TestContentsUsesImageAlternativesInHeadings(t *testing.T) {
+	title := figure("figs/title.pdf", "10")
+	title.span["alt"], title.span["long_description"] = "Methods & results", "All the steps."
+	doc := figurePaper(title)
+	image := fetchList(asMap(fetchMap(doc, "nodes")["n-0"]), "content")[0]
+	decoration := map[string]any{"type": "image", "decorative": true, "alt": "Ornament"}
+	logo := map[string]any{"type": "image", "external_link": "logo", "alt": "ORCID"}
+	only, mixed := headingNode("", "section"), headingNode("", "section")
+	only["content"] = []any{image}
+	mixed["content"] = []any{map[string]any{"type": "text", "text": "Our "}, image, decoration, logo}
+	displayed, _ := figures.Plan("../../..", doc)
+	doc["main_block_order"] = []any{"h1", "h2"}
+	p := testPaper(doc, map[string]any{"h1": only, "h2": mixed})
+	p.figures = displayed
+	for _, want := range []string{`<a href="#h1">Methods &amp; results</a>`, `<a href="#h2">Our Methods &amp; results</a>`} {
+		if got := p.contents(); !strings.Contains(got, want) {
+			t.Errorf("contents missing %q in %s", want, got)
+		}
 	}
 }

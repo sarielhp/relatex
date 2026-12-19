@@ -5,12 +5,16 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/theorems"
 )
 
-func headTestExporter(nodes map[string]*paperdoc.Node) *exporter {
-	return &exporter{document: &paperdoc.Document{Root: "root", Nodes: nodes}, nodes: nodes, labelsByTarget: map[string][]string{},
-		placed: map[string]string{}, consumed: map[string]bool{}, series: map[string]*series{}, claimedLabels: map[string]bool{},
-		kindNumbering: map[string]string{}, labelNumbers: map[string]string{}}
+func headTestExporter(nodes map[string]*paperdoc.Node) *testWriter {
+	e := hosted(core.DocFacts{Document: &paperdoc.Document{Root: "root", Nodes: nodes}, Nodes: nodes},
+		seeded(&testWriter{}, core.LabelState{ByTarget: map[string][]string{}, Placed: map[string]string{}, Claimed: map[string]bool{}, Numbers: map[string]string{}}))
+	theorems.Install(e.ctx)
+	e.ctx.Theorems.BeginPass(e.ctx)
+	return e
 }
 
 func headTestText(id, value string) *paperdoc.Node {
@@ -28,7 +32,7 @@ func TestAHeadInTheFirstItemOfAListIsTheTheoremsHead(t *testing.T) {
 		"i":    {ID: "i", Type: "list_item", Children: []string{"p"}},
 		"p":    headTestText("p", "Assumption 1. The first condition holds."),
 	}
-	got := headTestExporter(nodes).renderNodeOnly("t")
+	got := renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "t")
 	if !strings.Contains(got, "The first condition holds.") || strings.Contains(got, "Assumption 1.") ||
 		!strings.Contains(got, "#ass[") || !strings.Contains(got, "#list(") {
 		t.Errorf("theorem = %q, want a theorem call whose list body lost the head", got)
@@ -43,7 +47,7 @@ func TestAHeadPrintingItsNumberFirstKeepsThePrintedOrder(t *testing.T) {
 		"t":    {ID: "t", Type: "theorem", Children: []string{"p"}, Semantics: semantics},
 		"p":    headTestText("p", "3.2. Theorem. Every bounded sequence converges."),
 	}
-	got := headTestExporter(nodes).renderNodeOnly("t")
+	got := renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "t")
 	if !strings.Contains(got, `lead: "3.2."`) || !strings.Contains(got, "[Every bounded sequence converges.]") {
 		t.Errorf("theorem = %q, want lead: \"3.2.\" and the body", got)
 	}
@@ -58,7 +62,7 @@ func TestARecordedNameLongerThanThePrintedWordStillReadsTheHead(t *testing.T) {
 		"t":    {ID: "t", Type: "theorem", Children: []string{"p"}, Semantics: semantics},
 		"p":    headTestText("p", "Theorem 3.2 (Key). Every bounded sequence converges."),
 	}
-	got := headTestExporter(nodes).renderNodeOnly("t")
+	got := renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "t")
 	if !strings.Contains(got, "title: [Key]") || !strings.Contains(got, "[Every bounded sequence converges.]") {
 		t.Errorf("theorem = %q, want the head's note as the title and the body", got)
 	}

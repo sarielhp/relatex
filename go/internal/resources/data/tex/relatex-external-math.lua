@@ -644,7 +644,27 @@ function M.install(collector)
     local trial = measuring.command == truth.command and measuring.mode == truth.mode
     core.math_bridge.begin_formula(total, numeric_style < 2, trial)
     if #children > 0 then core.math_bridge.compose_formula(total, children) end
-    core.external_math(write_xml(xml, false), total, nil, source)
+    local entity, api, role_mark = nil, core.kernel_api, false
+    if numeric_style >= 2 and core.current_context and core.roles and core.roles.in_mark_role then
+      local ctx_role
+      entity, ctx_role = core.current_context()
+      local in_footnote = ctx_role == 'footnote'
+      local foot = not in_footnote and api and api.named_contexts and api.named_contexts.footnote
+      local cur = foot and api.parents and entity
+      while cur and cur > 0 do
+        if cur == foot then in_footnote = true; break end
+        cur = api.parents[cur]
+      end
+      role_mark = not in_footnote and core.roles.in_mark_role(head)
+    end
+    if role_mark then
+      assert(api and api.active() and os.getenv('RELATEX_STRATEGY') == 'external',
+        'External math outside external collection')
+      api.emit('math', {mathml = write_xml(xml, false), entity = entity,
+        retention = 'unresolved', provenance = 'luamml-mlist', formula = total, source = source, role_mark = true})
+    else
+      core.external_math(write_xml(xml, false), total, nil, source)
+    end
     for _, reason in ipairs(failures) do core.external_math_diagnostic('unsupported_native_math_box', {formula=total, reason=reason}) end
     return true
   end, 'relatex.external.math')

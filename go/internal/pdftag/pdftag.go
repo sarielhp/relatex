@@ -41,34 +41,36 @@ func (o Options) schemaRoot() string {
 
 // Report is what the tagging did.
 type Report struct {
-	PDF           string          `json:"pdf"`
-	Source        string          `json:"source"`
-	Pages         int             `json:"pages"`
-	PagesTagged   int             `json:"pages_tagged"`
-	PageFailures  map[int]string  `json:"page_failures,omitempty"`
-	Glyphs        int             `json:"glyphs"`
-	GlyphsBound   int             `json:"glyphs_bound"`
-	PositionsSeen int             `json:"positions_checked"`
-	Words         int             `json:"words"`
-	WordsBound    int             `json:"words_bound"`
-	Formulas      int             `json:"formulas"`
-	FormulasBound int             `json:"formulas_bound"`
-	Images        int             `json:"images"`
-	ImagesPlaced  int             `json:"images_placed"`
-	Undescribed   []string        `json:"undescribed,omitempty"`
-	FigureFonts   []FigureFont    `json:"figure_fonts,omitempty"`
-	Elements      map[string]int  `json:"elements"`
-	Links         int             `json:"links"`
-	LinksWithText int             `json:"links_with_text"`
-	ActualText    int             `json:"actual_text,omitempty"` // glyphs given the document's character (decision 148)
-	Misses        []string        `json:"misses,omitempty"`
-	Title         string          `json:"title"`
-	Language      string          `json:"language"`
-	Warnings      string          `json:"qpdf_warnings,omitempty"`
-	Order         OrderCheck      `json:"order_check"`
-	Appearance    AppearanceCheck `json:"appearance_check"`
-	Fonts         FontReport      `json:"fonts"`
-	Binding       OwnerCheck      `json:"binding"`
+	PDF            string          `json:"pdf"`
+	Source         string          `json:"source"`
+	Pages          int             `json:"pages"`
+	PagesTagged    int             `json:"pages_tagged"`
+	PageFailures   map[int]string  `json:"page_failures,omitempty"`
+	Glyphs         int             `json:"glyphs"`
+	GlyphsBound    int             `json:"glyphs_bound"`
+	PositionsSeen  int             `json:"positions_checked"`
+	Words          int             `json:"words"`
+	WordsBound     int             `json:"words_bound"`
+	Formulas       int             `json:"formulas"`
+	FormulasBound  int             `json:"formulas_bound"`
+	Images         int             `json:"images"`
+	ImagesPlaced   int             `json:"images_placed"`
+	ImagesExcluded int             `json:"images_excluded,omitempty"`
+	Unplaced       []string        `json:"unplaced,omitempty"`
+	Undescribed    []string        `json:"undescribed,omitempty"`
+	FigureFonts    []FigureFont    `json:"figure_fonts,omitempty"`
+	Elements       map[string]int  `json:"elements"`
+	Links          int             `json:"links"`
+	LinksWithText  int             `json:"links_with_text"`
+	ActualText     int             `json:"actual_text,omitempty"` // glyphs given the document's character (decision 148)
+	Misses         []string        `json:"misses,omitempty"`
+	Title          string          `json:"title"`
+	Language       string          `json:"language"`
+	Warnings       string          `json:"qpdf_warnings,omitempty"`
+	Order          OrderCheck      `json:"order_check"`
+	Appearance     AppearanceCheck `json:"appearance_check"`
+	Fonts          FontReport      `json:"fonts"`
+	Binding        OwnerCheck      `json:"binding"`
 }
 
 // Faithful reports whether every page was tagged, looks as the ordinary PDF and reads back as the
@@ -89,6 +91,7 @@ type tagger struct {
 	binding  *binding
 	report   Report
 	placed   map[string]bool
+	prints   map[string][]int           // physical pages of a repeated table cell
 	orphans  []*selem                   // leaves bound to glyphs that the tree does not reach
 	leafText map[string]expectedText    // each leaf's text in the model
 	prepared []*prepared                // the pages interpreted and mapped to the layout
@@ -132,6 +135,7 @@ func Tag(options Options) (Report, error) {
 	t.report.Pages = len(pages)
 	pieces := t.builder.pieces()
 	t.leafText = leafExpectations(pieces)
+	t.prints = repeatedPages(t.builder.grids)
 	t.binding = bind(pieces, newGlyphStream(t.painted, len(pages)))
 	t.report.Binding = OwnerCheck{Source: "alignment"}
 	if t.owners != nil {
@@ -147,7 +151,7 @@ func Tag(options Options) (Report, error) {
 		t.prepared[index] = t.prepare(index+1, p)
 		t.completeContinuations(t.prepared[index])
 	}
-	placeImages(t.prepared, t.binding.images, t.drawnLeaves())
+	t.placePictures()
 	t.report.FigureFonts = t.figureFonts()
 	t.report.Fonts = t.repairFonts(t.usedCodes(), glyphnames.Load(t.options.Glyphs))
 	t.report.Fonts.GlyphMaps += t.identityGlyphMaps()
@@ -258,6 +262,17 @@ func (t *tagger) summarize(writer *treeWriter) {
 		t.report.FormulasBound = t.boundFormulas()
 	}
 	t.report.Images, t.report.ImagesPlaced = len(b.images), len(t.placed)
+	for _, image := range b.images {
+		if t.builder.artifacts[image.leaf] {
+			t.report.ImagesExcluded++
+		} else if !t.placed[image.leaf] {
+			name := t.builder.sources[image.leaf]
+			if name == "" {
+				name = image.leaf
+			}
+			t.report.Unplaced = append(t.report.Unplaced, name)
+		}
+	}
 	t.report.Undescribed = t.builder.undescribe
 	t.report.Elements = writer.roles
 	t.report.Links = writer.links

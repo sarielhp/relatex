@@ -144,7 +144,5 @@ func ProjectFormula(root *Node, node map[string]any, macros mathintent.Macros, s
 // browser draws a stretchy fence padded; see softFences), and the numbers of alignments at the right
 // margin where the PDF prints them (labelsRight).
 func ProjectPage(root *Node, node map[string]any, macros mathintent.Macros) string {
-	page := ProjectPageTyped(root, AuthorTeX(node), AnnotationTeX(node), macros)
-	content, _ := node["content"].([]any)
-	return linkCellReferences(page, content)
+	return ProjectPageTyped(root, AuthorTeX(node), AnnotationTeX(node), macros)
 }

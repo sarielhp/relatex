@@ -134,7 +134,7 @@
     },
     "alt.stale": {
       "level": "warning",
-      "summary": "An entry in relatex/alt.toml was written for other figure bytes than the paper has now: an author's or reviewed text is still used and should be checked; a model draft is left out until drafted again."
+      "summary": "The file, page or crop for a description in relatex/alt.toml could not be verified. Run relatex alt review to check the current figure. Author, reviewed and sampled descriptions remain in use. Model drafts with an uncertain match are withheld."
     },
     "alt.unmatched": {
       "level": "whatever",
@@ -175,6 +175,10 @@
     "pdfua.undescribed": {
       "level": "warning",
       "summary": "Graphics of the tagged PDF have no description in relatex/alt.toml; they are tagged with their file name as alternative text, which does not meet WCAG 1.1.1."
+    },
+    "pdfua.unplaced": {
+      "level": "warning",
+      "summary": "A figure in the document has no marked content in the tagged PDF. Its description may be missing from the reading order. The file keeps tagged status even if veraPDF passes."
     },
     "pdfua.unverified": {
       "level": "whatever",

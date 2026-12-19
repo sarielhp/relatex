@@ -45,7 +45,8 @@
        \directlua{ltd.page_end()}}}}
 \clist_map_inline:nn {figure,figure*,table,table*}
   {\AddToHook{env/#1/begin}
-     {\directlua{ltd.float_begin('\str_if_eq:nnTF{#1}{figure*}{figure}{\str_if_eq:nnTF{#1}{table*}{table}{#1}}')}}
+     {\directlua{ltd.float_begin('\str_if_eq:nnTF{#1}{figure*}{figure}{\str_if_eq:nnTF{#1}{table*}{table}{#1}}',\str_if_eq:nnTF{#1}{figure*}{true}{\str_if_eq:nnTF{#1}{table*}{true}{false}})}}
+   \AddToHook{env/#1/end}{\directlua{ltd.float_width()}}
    \AddToHook{env/#1/after}{\directlua{ltd.float_end()}}}
 \RequirePackage{relatex-other-floats}
 % algorithm2e swaps \@makecaption for its own style formatter when an algorithm's \caption runs, which the public caption

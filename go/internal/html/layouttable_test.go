@@ -99,11 +99,11 @@ func TestOnlyCanonicalNamedCellsReceiveFragments(t *testing.T) {
 		if headers != nil {
 			tag = "th"
 		}
-		if strings.Count(page, `id="c0-1"`) != 1 || !strings.Contains(page, "<"+tag+` id="c0-1"`) || strings.Contains(page, ` id="c0-0"`) {
+		if strings.Count(page, `id="c0-1"`) != 1 || !strings.Contains(page, "<"+tag+` id="c0-1" tabindex="-1"`) || strings.Contains(page, ` id="c0-0"`) {
 			t.Fatal(page)
 		}
 		p.repeatCopy = true
-		if repeated := p.richTableSpan(span); strings.Contains(repeated, `id="c0-1"`) {
+		if repeated := p.richTableSpan(span); strings.Contains(repeated, `id="c0-1"`) || strings.Contains(repeated, `tabindex=`) {
 			t.Fatal("repeated fragment", repeated)
 		}
 	}

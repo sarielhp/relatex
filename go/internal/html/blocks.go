@@ -64,14 +64,70 @@ func (p *Paper) blockNode(identifier string, node *paperdoc.Node, family string)
 	}
 	if len(node.Children) > 0 && !blockUntitled(node) {
 		if first := p.node(node.Children[0]); first.Type == "paragraph" {
-			label = " role=\"group\" aria-labelledby=\"" + htmlkit.Escape(node.Children[0]) + "\""
-			if p.hasBlockTitle(first) {
-				label += ` data-relatex-repeat="beamer-title"`
-			}
+			label = p.blockTitleLabel(node.Children[0], first)
 		}
 	}
 	return "<div id=\"" + identifier + "\" data-structure=\"theorem\" data-block-family=\"" + family +
 		"\" class=\"" + classes + "\"" + label + ">" + p.children(node) + "</div>"
+}
+
+// blockTitleLabel names a titled beamer block by aria-labelledby, or by a normalized AltText
+// aria-label for math, citations or edge whitespace. A citation link keeps its
+// expanded reference, while the enclosing group announces only the short title.
+func (p *Paper) blockTitleLabel(firstID string, first *paperdoc.Node) string {
+	var label string
+	if blockTitleNeedsAriaLabel(first) {
+		if text := p.blockTitleText(first); text != "" {
+			label = " role=\"group\" aria-label=\"" + htmlkit.Escape(text) + "\""
+		}
+	}
+	if label == "" {
+		label = " role=\"group\" aria-labelledby=\"" + htmlkit.Escape(firstID) + "\""
+	}
+	if p.hasBlockTitle(first) {
+		label += ` data-relatex-repeat="beamer-title"`
+	}
+	return label
+}
+
+func blockTitleNeedsAriaLabel(title *paperdoc.Node) bool {
+	var raw strings.Builder
+	for _, span := range title.Content {
+		if span == nil || span.Type == "rule" {
+			continue
+		}
+		if span.Type == "math" || span.CitationLink != nil {
+			return true
+		}
+		if span.Text != nil {
+			raw.WriteString(*span.Text)
+		} else if span.Type == "image" && span.Alt != nil {
+			raw.WriteString(*span.Alt)
+		}
+	}
+	text := raw.String()
+	return text != "" && text != strings.TrimSpace(text)
+}
+
+func (p *Paper) blockTitleText(title *paperdoc.Node) string {
+	var b strings.Builder
+	for _, span := range title.Content {
+		if span == nil || span.Type == "rule" {
+			continue
+		}
+		if span.Text != nil {
+			b.WriteString(*span.Text)
+			continue
+		}
+		if span.Type == "image" && span.Alt != nil {
+			b.WriteString(*span.Alt)
+			continue
+		}
+		if span.Type == "math" && span.Node != nil {
+			b.WriteString(p.captionMathName(p.node(*span.Node)))
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
 }
 
 // A title box can contain only rules or spaces. Its reference still labels the group,

@@ -322,3 +322,43 @@ func TestSpeechSampleFill(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSpeechCenteredDots(t *testing.T) {
+	dot := "<mo lspace='0' rspace='0'>⋅</mo>"
+	more := "<mo lspace='0.167em' rspace='0'>⋅</mo>"
+	triple := dot + more + more
+	if got := project(t, "<mrow>"+triple+"</mrow>"); got != "<mrow intent='dot-dot-dot'>"+triple+"</mrow>" {
+		t.Errorf("lost the three dots or their spaces: %s", got)
+	}
+	for _, row := range []string{
+		"<mrow>" + dot + more + "</mrow>", "<mrow>" + triple + more + "</mrow>",
+		"<mrow><mi>a</mi>" + dot + "<mi>b</mi>" + dot + "<mi>c</mi>" + dot + "<mi>d</mi></mrow>",
+		"<mrow intent='other'>" + triple + "</mrow>",
+		"<mrow><mo intent='times'>⋅</mo>" + more + more + "</mrow>",
+		"<mrow>" + dot + more + "<mo>.</mo></mrow>",
+	} {
+		if got := project(t, row); got != row {
+			t.Errorf("changed %q to %q", row, got)
+		}
+	}
+}
+
+func TestTableParenthesesKeepBothOperands(t *testing.T) {
+	left := "<mo lspace='0' rspace='0' stretchy='false'>(</mo>"
+	right := "<mo lspace='0' rspace='0' stretchy='false'>)</mo>"
+	inside := left + "<mn>1</mn><mo>−</mo><mi>𝜆</mi>" + right
+	after := "<mi mathvariant='normal'>C</mi>"
+	cell := func(body string) string { return "<mtable><mtr><mtd>" + body + "</mtd></mtr></mtable>" }
+	want := strings.Replace(cell("<mrow intent=':literal'>"+inside+"</mrow>"+after), "<mtd>", "<mtd style='text-align:center'>", 1)
+	for _, body := range []string{inside, "<mrow>" + inside + "</mrow>"} {
+		if got := project(t, cell(body+after)); got != want {
+			t.Errorf("missing literal operands: %s", got)
+		}
+	}
+	for _, body := range []string{inside + after, cell(inside + "<mi>𝑥</mi>"), cell(left + "<mn>1</mn>" + right + after),
+		cell(strings.Replace(inside, "<mi>", "<mi intent='rate'>", 1) + after), cell("<mrow intent='existing'>" + inside + "</mrow>" + after)} {
+		if got := project(t, body); strings.Contains(got, ":literal") {
+			t.Errorf("unrelated row or existing name changed: %s", got)
+		}
+	}
+}

@@ -31,7 +31,7 @@ type Session struct {
 	options Options
 	papers  []*paperFiles
 	cards   []*Card
-	images  []string           // the files /img/N serves
+	images  []reviewImage      // the files /img/N serves
 	pools   map[string][]*Card // by kind, the judge-accepted cards in the sample's random order
 }
 

@@ -3,6 +3,8 @@ package typstsource
 import (
 	"strings"
 	"testing"
+
+	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 )
 
 // Defects 6 and 9 (plans/status/typst-audit-2026-12-11): algorithm and tabbing lines must not
@@ -65,7 +67,7 @@ func TestRuninHeadingKeepsItsNumber(t *testing.T) {
 		}
 		// The title's number is text, so a line-start "1." is escaped ("1\."): it prints
 		// the same characters but cannot open an enum item (protectStart).
-		if want := strip(fixture.title[:len(fixture.title)-1]); !strings.Contains(out, want) && !strings.Contains(out, strings.Replace(want, "1.", `1\.`, 1)) {
+		if want := strtext.Strip(fixture.title[:len(fixture.title)-1]); !strings.Contains(out, want) && !strings.Contains(out, strings.Replace(want, "1.", `1\.`, 1)) {
 			t.Errorf("run-in title %q lost its printed number:\n%s", fixture.title, out)
 		}
 		if !strings.Contains(out, "The body follows here.") {

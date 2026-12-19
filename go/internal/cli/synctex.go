@@ -30,7 +30,7 @@ type synctexRun struct {
 	input   string // the paper's directory, absolute
 	pdf     string // the other tool's PDF, absolute
 	wait    time.Duration
-	options map[string]any
+	options *convertOptions
 	built   pipeline.Built
 	ours    []byte // the PDF relatex built
 	synctex []byte // its word-level SyncTeX file
@@ -104,9 +104,9 @@ func (r *synctexRun) configure(rest []string, request synctexRequest) {
 	if program == "" {
 		program = papersource.DefaultEngine()
 	}
-	r.options = map[string]any{"engine": program, "synctex": "word", "publish": false, "work_mode": "cache"}
+	r.options = &convertOptions{engine: program, synctex: new("word"), publish: new(false), workMode: new("cache")}
 	if request.main != "" {
-		r.options["main"] = request.main
+		r.options.main = new(request.main)
 	}
 	input = texFileInput(input, r.options)
 	r.input = realpath(input)
@@ -117,9 +117,9 @@ func (r *synctexRun) configure(rest []string, request synctexRequest) {
 // build is the products-only conversion: the instrumented build alone, seeded, and the word SyncTeX
 // writer, in the project cache; nothing is published. What it built is kept in memory.
 func (r *synctexRun) build() {
-	r.options["products_only"] = true
+	r.options.productsOnly = true
 	product := filepath.Join(projectScratch(r.input), "_synctex")
-	r.options["product"] = product
+	r.options.product = new(product)
 	stopping.outputDirectory(product)
 	applyUserConfig(r.options, r.input)
 	engine.Quiet = true
@@ -134,7 +134,7 @@ func (r *synctexRun) build() {
 // adjust gives the conversion the other tool's environment, the files it must not read, and the
 // hooks that keep the attempt (for a signal) and what it built.
 func (r *synctexRun) adjust(o *pipeline.Options) {
-	main, _ := r.options["main"].(string)
+	main := strVal(r.options.main)
 	o.Host = engine.NewHost(os.Getenv("TEXINPUTS"), filepath.Join(r.input, filepath.Dir(main)))
 	synctex := synctexout.Path(r.pdf)
 	o.SnapshotExclusions = append(o.SnapshotExclusions, r.pdf, r.pdf+".tmp", synctex, synctex+".tmp")

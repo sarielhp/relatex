@@ -63,7 +63,7 @@ func (e *Evidence) initDiagnostics(records []*DiagnosticRecord) {
 		case "rule_paint":
 			name := ruleKey{row.Owner, row.Slot}
 			e.rulePaint[name] = append(e.rulePaint[name],
-				[]any{row.Width, row.Height, row.Depth, row.Raw["color"], row.MarginLeft, row.MarginRight})
+				[]any{row.Width, row.Height, row.Depth, row.RawColor, row.MarginLeft, row.MarginRight})
 		}
 		if slices.Contains(keptDiagnostics, row.Code) {
 			e.diagnostics = append(e.diagnostics, decodeReadingDiagnostic(row.Raw, row.Code))

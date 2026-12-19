@@ -86,6 +86,33 @@ func cellAround(tree *printtree.Tree, box int64) cellPlace {
 	return cellPlace{}
 }
 
+// A custom counter printed in a cell can have the same number as its
+// table's caption. Require the printed marker in a unique block carrying
+// the matching cell before using it in preference to a caption line.
+func (e *Evidence) countedCellBlocks(label *LabelRecord) []*Block {
+	if !customCounterLabel(label) || len(e.input.RichTablePresences) == 0 {
+		return nil
+	}
+	place := e.countedCell(label)
+	if place.cell == 0 {
+		return nil
+	}
+	return one(e.blocksWhere(func(block *Block) bool {
+		// Until projection, adjacent cells can share this block. Don't
+		// borrow digits or a closing parenthesis from another cell.
+		var run []*Span
+		for _, span := range block.Content {
+			origin := e.origins[span]
+			if origin != nil && origin.HasTable && origin.HasCell && origin.Table == place.table && origin.Cell == place.cell {
+				run = append(run, span)
+			} else if len(run) != 0 {
+				break
+			}
+		}
+		return opensWithMarker(leadingTextOf(run), "("+label.Number+")")
+	}))
+}
+
 // A counter stepped directly in a cell can share its paragraph context with
 // the whole alignment. TeX closes that cell with an align_set candidate whose
 // printed marker and item-level cell ownership identify the destination.

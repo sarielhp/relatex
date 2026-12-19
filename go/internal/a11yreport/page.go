@@ -20,6 +20,7 @@ var checkTitles = []struct{ id, title string }{
 	{"formula_alternatives", "Formulas with a text alternative"},
 	{"table_headers", "Data tables with header cells"},
 	{"heading_levels", "Heading levels continuous"},
+	{"document_title", "Descriptive document title"},
 	{"images_of_text", "No text as a picture"},
 	{"landmarks", "Page landmarks"},
 	{"named_groups", "Theorems and proofs as named groups"},
@@ -37,12 +38,14 @@ var checkActions = map[string]string{
 	"image_alternatives":    "Describe each figure: alt={…} on its \\includegraphics, or relatex/alt.toml (relatex alt draft, then relatex alt review).",
 	"image_drafts_reviewed": "Review the model drafts: relatex alt review, accept or correct each one on the page, then relatex alt import FILE.",
 	"table_headers":         "Mark each table's header row: a rule under it (\\midrule, \\hline), or say it in relatex/hints.json ({\"tables\": {\"tab:label\": {\"header_rows\": 1}}}).",
+	"document_title":        "Give the document a real title (\\title{…} and \\author{…} with \\maketitle); if the source already has one, relatex's front-matter reading missed it (see frontmatter.unsupported in the conversion diagnostics).",
 	"images_of_text":        "Set the text as text (prose, a table or a formula) instead of a picture, or say it in the caption.",
 	"use_of_color":          "Say in words, markers or patterns what each colour says (WCAG 1.4.1); or, when the figure already does, attest the caption in relatex/hints.json (colour_captions; the lint gives the line).",
 }
 
 // taggedActions say what closes a tagged-PDF finding; a finding missing here is relatex's own.
 var taggedActions = map[string]string{
+	"pdfua.unplaced":        "Compare the named figures with the PDF reading order. If a visible figure is missing, report it with its page and source file.",
 	"pdfua.undescribed":     "Describe the figures (as for the web page); the tagged PDF uses the same descriptions.",
 	"pdfua.figure_font":     "Re-export the figure named in the item with its font fully embedded as a single font (the item says what veraPDF rejects).",
 	"pdfua.font_unwrapped":  "Re-export the figure named in the item with the font embedded as a single font; the tagged PDF already embeds the one face it names, so a reader shows the same glyphs.",

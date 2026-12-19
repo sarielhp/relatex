@@ -29,7 +29,7 @@ func (p *Paper) spans(content []*paperdoc.Span) string {
 	p.runin = runinTitle{}
 	var builder strings.Builder
 	previous := ""
-	joins := joinRun{kept: p.identityKept}
+	joins := joinRun{kept: p.identityKept, boundary: title.spans}
 	for index, span := range content {
 		builder.WriteString(title.edge(index))
 		p.fill = fills[index]
@@ -43,6 +43,10 @@ func (p *Paper) spans(content []*paperdoc.Span) string {
 			previous = *span.Text
 		}
 		builder.WriteString(p.withIndexAnchors(html, span))
+	}
+	if joins.open {
+		builder.WriteString("</span>")
+		joins.open = false
 	}
 	builder.WriteString(title.edge(len(content)))
 	return builder.String()

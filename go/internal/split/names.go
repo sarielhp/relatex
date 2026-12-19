@@ -32,7 +32,7 @@ func (n *namer) name(p *piece) (name, title string) {
 		return n.unique("front"), "Front matter"
 	case "part":
 		n.parts++
-		return n.unique(fmt.Sprintf("part-%d", n.parts)), headingTitle(p.part, "Part "+strconv.Itoa(n.parts))
+		return n.unique(fmt.Sprintf("part-%d", n.parts)), headingTitle(p.part, "Part "+strconv.Itoa(n.parts), (*pagetree.Node).HeadingText)
 	}
 	section := p.content[0]
 	for _, candidate := range p.content {
@@ -42,7 +42,7 @@ func (n *namer) name(p *piece) (name, title string) {
 		}
 	}
 	headings := leadingHeadings(section)
-	title = headingTitle(section, "Untitled")
+	title = headingTitle(section, "Untitled", (*pagetree.Node).HeadingText)
 	if len(headings) == 0 {
 		return n.unique(slug(title)), title
 	}
@@ -54,7 +54,10 @@ func (n *namer) name(p *piece) (name, title string) {
 	case paperdoc.IsChapterLetter(number):
 		return n.unique("appendix-" + strings.ToLower(number)), title
 	}
-	return n.unique(slug(title)), title
+	// Existing URLs are based on printed text. A new or edited alternative
+	// may change the navigation label without renaming the chapter.
+	printedTitle := headingTitle(section, "Untitled", (*pagetree.Node).TextContent)
+	return n.unique(slug(printedTitle)), title
 }
 
 // numberText is what a unit's first heading is read for its number: the number the collector saw the heading print
@@ -78,10 +81,10 @@ func (n *namer) unique(stem string) string {
 }
 
 // headingTitle is the text of the headings a section opens with, or the fallback.
-func headingTitle(section *pagetree.Node, fallback string) string {
+func headingTitle(section *pagetree.Node, fallback string, wording func(*pagetree.Node) string) string {
 	var words []string
 	for _, heading := range leadingHeadings(section) {
-		words = append(words, strings.Fields(heading.TextContent())...)
+		words = append(words, strings.Fields(wording(heading))...)
 	}
 	if len(words) == 0 {
 		return fallback

@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/paperdoc"
@@ -32,19 +33,66 @@ func (p *Paper) pageHeader() string {
 // recorded as TeX source, such as \TextOrMath{…}, is not).
 var noteNumber = regexp.MustCompile(`^[0-9A-Za-z∗*⋆†‡§¶]{1,4}$`)
 
-// noteRole makes a note's aside a DPUB-ARIA footnote, not a complementary landmark: a page of
+// captionLabel returns a float caption's label, preferring typed Semantics.CaptionParts.Head and
+// falling back to htmlkit.CaptionLabelNode for legacy document.json files.
+func captionLabel(caption *paperdoc.Node, nodes map[string]*paperdoc.Node) string {
+	if caption != nil && caption.Semantics != nil && caption.Semantics.CaptionParts != nil {
+		label := strings.TrimRight(strings.Join(strings.Fields(caption.Semantics.CaptionParts.Head), " "), ".:")
+		if label == "" {
+			return ""
+		}
+		if first, _ := utf8.DecodeRuneInString(label); !unicode.IsLetter(first) {
+			return ""
+		}
+		return label
+	}
+	return htmlkit.CaptionLabelNode(caption, nodes)
+}
+
+func noteName(note *paperdoc.Node) string {
+	switch note.ResolvedNoteKind() {
+	case paperdoc.NoteKindEndnote:
+		return "Endnote"
+	case paperdoc.NoteKindMarginpar:
+		return "Margin note"
+	default:
+		return "Footnote"
+	}
+}
+
+// noteRoleFor makes a note's aside a DPUB-ARIA footnote, not a complementary landmark: a page of
 // notes would otherwise hold many landmarks of one name (Ace's landmark-unique). Its name is
-// "Footnote N" when the number is plain, else "Footnote". A margin note (\marginpar, the number
-// "marginpar", decision 195) is a plain note named "Margin note".
-func noteRole(number string) string {
-	if number == "marginpar" {
+// "Footnote N" when the number is plain, else "Footnote". A margin note (\marginpar, typed
+// NoteKindMarginpar or legacy number "marginpar", decision 195) is a plain note named "Margin note".
+func noteRoleFor(note *paperdoc.Node) string {
+	if note.IsMarginpar() {
 		return " role=\"note\" aria-label=\"Margin note\""
 	}
-	name := "Footnote"
+	number := ""
+	if note != nil && note.Number != nil {
+		number = *note.Number
+	}
+	name := noteName(note)
 	if noteNumber.MatchString(number) {
 		name += " " + number
 	}
+	if note.ResolvedNoteKind() == paperdoc.NoteKindEndnote {
+		return ` data-note-kind="endnote" role="note" aria-label="` + htmlkit.Escape(name) + `"`
+	}
 	return " role=\"doc-footnote\" aria-label=\"" + htmlkit.Escape(name) + "\""
+}
+
+// noteReturnName distinguishes return destinations when several references
+// share a note. As for the note itself, never read a raw TeX macro as a number.
+func noteReturnName(note *paperdoc.Node, index int) string {
+	name := strings.ToLower(noteName(note))
+	if !note.IsMarginpar() && note.Number != nil && noteNumber.MatchString(*note.Number) {
+		name += " " + *note.Number
+	}
+	if count := len(note.Callsites); count > 1 {
+		return "Back to reference " + itoa(index+1) + " of " + itoa(count) + " for " + name
+	}
+	return "Back to the reference for " + name
 }
 
 // groupNumber is a structure's printed number as its first paragraph shows it after the title:

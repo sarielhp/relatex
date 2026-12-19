@@ -3,6 +3,11 @@ package typstsource
 import (
 	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
+	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
 )
 
 // abstractDocument: front blocks before the first section, the abstract's blocks named in the front matter.
@@ -12,7 +17,7 @@ func abstractDocument(front []map[string]any, abstract []any) map[string]any {
 	children := []any{}
 	for _, node := range front {
 		node["children"] = []any{}
-		nodes[jsonToS(node["id"])] = node
+		nodes[markup.JSONToS(node["id"])] = node
 		children = append(children, node["id"])
 	}
 	nodes["root"].(map[string]any)["children"] = append(children, "section")
@@ -192,5 +197,45 @@ func TestFootnoteParagraphTakesNoFrontSmallPrint(t *testing.T) {
 	output, _ := renderTest(t, document)
 	if !strings.Contains(output, "#footnote[") || strings.Contains(output, "set text(size: 7pt)") {
 		t.Errorf("a footnote paragraph must not carry a size rule:\n%s", output)
+	}
+}
+
+// A two-column paper whose abstract heading and paragraphs share a section (acmart before
+// \maketitle, 20261216-abstract-double-place): the wrapper opens once before the heading and
+// closes once after the last paragraph, never reopening at the section.
+func TestTwoColumnHeadingFirstAbstractOpensAndClosesOnce(t *testing.T) {
+	heading := map[string]any{"id": "h", "type": "heading", "content": []any{text("Abstract")},
+		"semantics": map[string]any{"kind": "heading", "level": 1}}
+	first := paragraphOf("a", "First abstract paragraph.")
+	second := paragraphOf("b", "Second abstract paragraph.")
+	body := paragraphOf("body", strings.Repeat("Body text at the base size. ", 20))
+	document := testDocument([]map[string]any{heading, first, second, body}, nil, nil)
+	document["frontmatter"] = map[string]any{"abstract_blocks": []any{"a", "b"}}
+	doc := paperdoc.FromMap(document)
+	e := hosted(core.DocFacts{Document: doc, Nodes: doc.Nodes, Directory: t.TempDir(), Root: testRoot}, &testWriter{})
+	e.ctx.Page = pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Columns: 2, Gutter: 12}
+	indexDocument(e.ctx)
+	output := render(e.ctx)
+	open := "#place(top, float: true, scope: \"parent\")[#block(width: 100%, inset: (x: 2em))["
+	if strings.Count(output, open) != 1 || strings.Count(output, "]]") != 1 {
+		t.Fatalf("abstract wrapper opened %d, closed %d times:\n%s", strings.Count(output, open), strings.Count(output, "]]"), output)
+	}
+	openAt, closeAt := strings.Index(output, open), strings.Index(output, "]]")
+	if openAt > strings.Index(output, "First abstract paragraph") || closeAt < strings.Index(output, "Second abstract paragraph") ||
+		closeAt > strings.Index(output, "Body text") {
+		t.Errorf("heading and paragraphs must stand inside the wrapper, body after it:\n%s", output)
+	}
+}
+
+// The wrapper opens before its block renders (20261216-abstract-double-place), yet the first
+// abstract block still drops a leading Abstract word when a consumed heading line prints the
+// title, and a later block keeps a word of its own.
+func TestAbstractWordDroppedOnceWhenTheWrapperOpensFirst(t *testing.T) {
+	front := []map[string]any{paragraphOf("h", "Abstract"), paragraphOf("a", "Abstract. First abstract paragraph."),
+		paragraphOf("b", "Abstract interpretation is the second paragraph.")}
+	output, _ := renderTest(t, abstractDocument(front, []any{"a", "b"}))
+	if strings.Contains(output, "Abstract. First") || !strings.Contains(output, "First abstract paragraph.") ||
+		!strings.Contains(output, "Abstract interpretation is the second") {
+		t.Errorf("the first block drops its Abstract word, the second keeps its own:\n%s", output)
 	}
 }

@@ -36,6 +36,8 @@ Old links, by their former anchor:
 - go-and-ruby: [Go and Ruby](faq/design.md#go-and-ruby)
 <a id="not-supported"></a>
 - not-supported: [Limits](faq/design.md#not-supported)
+<a id="typst-layout-checks"></a>
+- typst-layout-checks: [How are Typst layouts checked?](faq/design.md#typst-layout-checks)
 <a id="typst-markdown"></a>
 - typst-markdown: see [Markdown and Typst](guide/markdown-typst.md)
 <a id="books"></a>

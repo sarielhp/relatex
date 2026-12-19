@@ -11,7 +11,9 @@ import (
 	"slices"
 
 	"github.com/sarielhp/relatex/internal/bookindex"
+	"github.com/sarielhp/relatex/internal/extlinks"
 	"github.com/sarielhp/relatex/internal/frontpage"
+	"github.com/sarielhp/relatex/internal/mediamodel"
 )
 
 // Document is document.json.
@@ -28,11 +30,15 @@ type Document struct {
 	Metadata                       *Metadata
 	// Owned by other packages: assets (mediamodel), language, citations (the citation graph, ValidateCitations),
 	// external links (extlinks), index (bookindex).
-	Assets, Language, Citations map[string]any
-	ExternalLinks               map[string]any
-	Index                       *bookindex.Graph
-	Frontmatter                 *frontpage.Frontmatter
-	PageDecorations             []frontpage.Decoration
+	Assets              *mediamodel.Inventory
+	Language, Citations map[string]any
+	ExternalLinks       *extlinks.Graph
+	Index               *bookindex.Graph
+	Frontmatter         *frontpage.Frontmatter
+	PageDecorations     []frontpage.Decoration
+	PageGeometry        *PageGeometry
+	PageNumbers         map[int64]string
+	RoleLayout          []frontpage.RoleLayoutPage
 	// Extra holds additional JSON fields, including front matter read from stored records.
 	Extra map[string]any
 }
@@ -79,9 +85,13 @@ type Marker struct {
 type Semantics struct {
 	Kind, Environment, Counter, BeamerBlock *string
 	Title, PrintedHead, PrintedNumber       *string
+	Placement                               *string
 	Entity, Level, CounterRegister          *int64
-	TitleSpans                              *int64
-	Numbered, Runin                         *bool
+	TitleSpans, WidthSP, HeightSP           *int64
+	Numbered, Runin, Starred                *bool
+	NoteKind                                NoteKind
+	HeadingParts                            *HeadingParts
+	CaptionParts                            *CaptionParts
 	Extra                                   map[string]any
 }
 
@@ -103,6 +113,7 @@ type Node struct {
 	Align      *string
 	MathML     *string
 	MathMLPath *string
+	RoleMark   bool
 	// Index and Tag: a formula row's (Tag may be null: HasTag).
 	Index  *int64
 	Tag    *string
@@ -257,8 +268,8 @@ func anyList[T any](values []T) []any {
 func FromMap(data map[string]any) *Document {
 	f := newFields(data)
 	doc := &Document{SchemaVersion: f.str("schema_version"), Profile: f.str("profile"), Status: f.str("status"), Root: f.str("root"),
-		Assets: cloneRecord(f.obj("assets")), Language: cloneRecord(f.obj("language")), Citations: cloneRecord(f.obj("citations")),
-		ExternalLinks: cloneRecord(f.obj("external_links")), MainBlockOrder: f.strings("main_block_order"),
+		Assets: readStoredAssets(f), Language: cloneRecord(f.obj("language")), Citations: cloneRecord(f.obj("citations")),
+		ExternalLinks: readStoredExternalLinks(f), MainBlockOrder: f.strings("main_block_order"),
 		NoteOrder: f.strings("note_order"), BlockOrder: f.strings("block_order"), UnverifiedRequirements: f.strings("unverified_requirements")}
 	if raw := f.obj("metadata"); raw != nil {
 		meta := newFields(raw)
@@ -283,6 +294,21 @@ func FromMap(data map[string]any) *Document {
 		}
 	}
 	doc.Index = readStoredIndex(f)
+	if geom := f.obj("page_geometry"); geom != nil {
+		doc.PageGeometry = PageGeometryFromMap(geom)
+	}
+	if raw, ok := f.rest["page_numbers"].(map[string]any); ok {
+		if pages, valid := pageNumbersFromMap(raw); valid {
+			doc.PageNumbers = pages
+			delete(f.rest, "page_numbers")
+		}
+	}
+	if raw, ok := f.rest["role_layout"]; ok {
+		if pages, valid := frontpage.DecodeRoleLayoutJSON(raw); valid {
+			doc.RoleLayout = pages
+			delete(f.rest, "role_layout")
+		}
+	}
 	doc.Extra = f.extra()
 	return doc
 }
@@ -322,16 +348,25 @@ func (doc *Document) Map() map[string]any {
 	if doc.Metadata != nil {
 		m["metadata"] = doc.Metadata.record()
 	}
-	setObj(m, "assets", doc.Assets)
+	setObj(m, "assets", doc.Assets.Map())
 	setObj(m, "language", doc.Language)
 	setObj(m, "citations", doc.Citations)
-	setObj(m, "external_links", doc.ExternalLinks)
+	setObj(m, "external_links", doc.ExternalLinks.Record())
 	setObj(m, "index", doc.Index.Record())
 	if doc.Frontmatter != nil {
 		m["frontmatter"] = doc.Frontmatter.Map()
 	}
 	if doc.PageDecorations != nil {
 		m["page_decorations"] = frontpage.EncodeDecorations(doc.PageDecorations)
+	}
+	if doc.PageGeometry != nil {
+		m["page_geometry"] = doc.PageGeometry.Map()
+	}
+	if len(doc.PageNumbers) > 0 {
+		m["page_numbers"] = pageNumbersToMap(doc.PageNumbers)
+	}
+	if len(doc.RoleLayout) > 0 {
+		m["role_layout"] = frontpage.EncodeRoleLayout(doc.RoleLayout)
 	}
 	return withExtra(m, doc.Extra)
 }
@@ -372,6 +407,10 @@ func NodeFromMap(m map[string]any) *Node {
 	if semantics := f.obj("semantics"); semantics != nil {
 		node.Semantics = SemanticsFromMap(semantics)
 	}
+	if roleMark, ok := f.rest["role_mark"].(bool); ok && roleMark {
+		node.RoleMark = true
+		delete(f.rest, "role_mark")
+	}
 	node.readNote(f)
 	node.Extra = f.extra()
 	return node
@@ -398,7 +437,18 @@ func SemanticsFromMap(m map[string]any) *Semantics {
 		BeamerBlock: take[string](g, "beamer_block"), Title: take[string](g, "title"), PrintedHead: take[string](g, "printed_head"),
 		PrintedNumber: take[string](g, "printed_number"), Entity: take[int64](g, "entity"), Level: take[int64](g, "level"),
 		CounterRegister: take[int64](g, "counter_register"), TitleSpans: take[int64](g, "title_spans"),
-		Numbered: take[bool](g, "numbered"), Runin: take[bool](g, "runin")}
+		WidthSP:  take[int64](g, "width_sp"),
+		HeightSP: take[int64](g, "height_sp"), Placement: take[string](g, "placement"),
+		Numbered: take[bool](g, "numbered"), Runin: take[bool](g, "runin"), Starred: take[bool](g, "starred")}
+	if rawKind := g.obj("heading_parts"); rawKind != nil {
+		semantics.HeadingParts = HeadingPartsFromMap(rawKind)
+	}
+	if rawCap := g.obj("caption_parts"); rawCap != nil {
+		semantics.CaptionParts = CaptionPartsFromMap(rawCap)
+	}
+	if noteKind := take[string](g, "note_kind"); noteKind != nil && NoteKind(*noteKind).Valid() {
+		semantics.NoteKind = NoteKind(*noteKind)
+	}
 	semantics.Extra = g.extra()
 	return semantics
 }
@@ -417,8 +467,21 @@ func (s *Semantics) Map() map[string]any {
 	set(m, "level", s.Level)
 	set(m, "counter_register", s.CounterRegister)
 	set(m, "title_spans", s.TitleSpans)
+	set(m, "width_sp", s.WidthSP)
+	set(m, "height_sp", s.HeightSP)
+	set(m, "placement", s.Placement)
 	set(m, "numbered", s.Numbered)
 	set(m, "runin", s.Runin)
+	set(m, "starred", s.Starred)
+	if s.NoteKind != "" {
+		m["note_kind"] = string(s.NoteKind)
+	}
+	if s.HeadingParts != nil {
+		m["heading_parts"] = s.HeadingParts.Map()
+	}
+	if s.CaptionParts != nil {
+		m["caption_parts"] = s.CaptionParts.Map()
+	}
 	return withExtra(m, s.Extra)
 }
 
@@ -492,6 +555,9 @@ func (node *Node) Map() map[string]any {
 	set(m, "align", node.Align)
 	set(m, "mathml", node.MathML)
 	set(m, "mathml_path", node.MathMLPath)
+	if node.RoleMark {
+		m["role_mark"] = true
+	}
 	set(m, "index", node.Index)
 	set(m, "number", node.Number)
 	set(m, "source_parent", node.SourceParent)

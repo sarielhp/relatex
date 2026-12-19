@@ -6,19 +6,20 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/fspath"
 )
 
-// synctexKey is one source line; synctexIndex maps it to its smallest printed page.
+// synctexKey is one source line; synctexIndex maps it to the pages on which it printed.
 type synctexKey struct {
 	file string
 	line int
 }
 
-type synctexIndex map[synctexKey]int
+type synctexIndex map[synctexKey][]int
 
 // synctexFilePath is STEM.synctex.gz in the product dir; for a directory target, its first *.synctex.gz.
 func (a *app) synctexFilePath() string {
@@ -90,8 +91,10 @@ func (s *synctexScan) record(line string) {
 		return
 	}
 	key := synctexKey{file: file, line: sourceLine}
-	if current, seen := s.index[key]; !seen || s.page < current {
-		s.index[key] = s.page
+	// Nodes from the same page arrive together. Retain one entry per sheet.
+	pages := s.index[key]
+	if len(pages) == 0 || pages[len(pages)-1] != s.page {
+		s.index[key] = append(pages, s.page)
 	}
 }
 
@@ -143,8 +146,9 @@ func parseSynctexRecord(line string) (int, int, bool) {
 	return tag, sourceLine, err == nil
 }
 
-// page returns the smallest printed page the source line occurs on, 0 when the index has none.
-func (x synctexIndex) page(paperDir, file string, line int) int {
+// Prefer a printed page matching this occurrence's HTML marker. Otherwise
+// keep the earliest SyncTeX page, or zero if the line is unknown.
+func (x synctexIndex) page(paperDir, file string, line, hint int) int {
 	if file == "" || line <= 0 {
 		return 0
 	}
@@ -152,5 +156,12 @@ func (x synctexIndex) page(paperDir, file string, line int) int {
 	if !filepath.IsAbs(path) && paperDir != "" {
 		path = filepath.Join(paperDir, filepath.FromSlash(path))
 	}
-	return x[synctexKey{file: synctexKeyPath(path), line: line}]
+	pages := x[synctexKey{file: synctexKeyPath(path), line: line}]
+	if len(pages) == 0 {
+		return 0
+	}
+	if slices.Contains(pages, hint) {
+		return hint
+	}
+	return slices.Min(pages)
 }

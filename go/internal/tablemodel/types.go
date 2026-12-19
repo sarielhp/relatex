@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/sarielhp/relatex/internal/stagefail"
+	"github.com/sarielhp/relatex/internal/stylemodel"
 )
 
 // ModelError is a table model validation or lookup failure.
@@ -38,11 +39,22 @@ func handleModelError(recovered any, err *error) {
 	stagefail.Handle(recovered, err)
 }
 
+// BooktabsRules holds the compiled booktabs rule weights in scaled points.
+type BooktabsRules struct {
+	HeavyRuleWidthSP *int64
+	LightRuleWidthSP *int64
+	CmidRuleWidthSP  *int64
+}
+
 // Grid is the typed representation of a rich (table-2) or classic table grid.
 type Grid struct {
 	SchemaVersion          string
 	SourceVersion          string
 	NativePreamble         string
+	VRules                 []int64
+	RuleWidthSP            *int64
+	DoubleRuleSepSP        *int64
+	BooktabsRules          *BooktabsRules
 	RowCount               int64
 	HasRowCount            bool
 	ColumnCount            int64
@@ -98,6 +110,9 @@ type Cell struct {
 	Role             string
 	HasRole          bool
 	DecimalFraction  string
+	Fill             string
+	HasFill          bool
+	FillValid        bool
 	WidthSP          any
 	HasWidthSP       bool
 	HeightSP         any
@@ -118,19 +133,23 @@ type Cell struct {
 
 // InlineSpan is one typed inline span inside a table cell.
 type InlineSpan struct {
-	Type          string
-	TypeValid     bool
-	Text          string
-	TextValid     bool
-	Node          string
-	Series        string
-	Style         any
-	HasStyle      bool
-	Grid          *Grid
-	HasGrid       bool
-	GridNonObject bool
-	GridNonObjVal any
-	ExtraKeys     bool
+	Type              string
+	TypeValid         bool
+	Text              string
+	TextValid         bool
+	ImageLabel        bool
+	Node              string
+	Series            string
+	Style             any
+	HasStyle          bool
+	TypedStyle        stylemodel.Style
+	HasTypedStyle     bool
+	TypedStyleInvalid bool
+	Grid              *Grid
+	HasGrid           bool
+	GridNonObject     bool
+	GridNonObjVal     any
+	ExtraKeys         bool
 }
 
 // ClassicRun is one text run inside a classic cell.

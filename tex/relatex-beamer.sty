@@ -8,6 +8,8 @@
 % the frame's body, is that section's heading. beamer's own \section and \subsection print
 % nothing on a frame and are no headings (relatex.sty observes no sectioning for beamer).
 \directlua{ltd.beamer = require('relatex-beamer')}
+\ltd@ifhookable\beamer@frameslide{+}{\AddToHook{cmd/beamer@frameslide/before}{\directlua{ltd.beamer.frame_begin()}}}{}
+\ltd@ifhookable\sectionpage{+}{\AddToHook{cmd/sectionpage/before}{\directlua{ltd.beamer.section_page()}}}{}
 \AddToHook{cmd/beamer@@frametitle/before}{\directlua{ltd.beamer.frame_title(ltd)}}
 \patchcmd\endbeamer@frameslide{\usebeamertemplate***{frametitle}}
   {\ltd@beamer@titlebegin\usebeamertemplate***{frametitle}\ltd@beamer@titleend}

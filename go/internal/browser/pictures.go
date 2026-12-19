@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/figures"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
@@ -126,7 +125,7 @@ func pictureChildren(children []*xmltree.Node) []any {
 	kept := []any{}
 	for _, child := range children {
 		if child.Name != "" {
-			kept = append(kept, map[string]any{"tag": child.Name, "attributes": canonjson.StringMap(child.Attrs), "children": pictureChildren(child.Children)})
+			kept = append(kept, toCanon(pictureChildNode{Tag: child.Name, Attributes: child.Attrs, Children: pictureChildren(child.Children)}))
 		} else if strings.TrimSpace(child.Text) != "" {
 			kept = append(kept, child.Text)
 		}

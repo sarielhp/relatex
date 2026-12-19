@@ -72,6 +72,7 @@ local discretionary_attr, last_inserted_hyphen
 -- glyphs of the same serial shipped before it, over the whole pass (0 for the first; a glyph without a serial: 0,
 -- counted per page as unstamped).
 local box_attr, scope_attr, serial_attr
+local role_entry_attr
 local serial_seen, unstamped = {}, 0
 -- Covered Beamer material's depth at the walk's place, in shipping order over the whole page (see literal_box).
 local covered = 0
@@ -160,6 +161,11 @@ local function emit(n, h, v, flags)
   columns.tag[index], columns.before[index], columns.after[index] = previous_line[1], previous_line[2], 0
   columns.atag[index] = 0
   columns.formula[index] = formula_attr and d.has_attribute(n, formula_attr) or 0
+  if covered == 0 and role_entry_attr and d.has_attribute(n, role_entry_attr)
+      and ltd and ltd.roles and ltd.roles.note_shipout_glyph then
+    ltd.roles.note_shipout_glyph(n, x, y, px, py, page_height, not plain and matrix or nil,
+      expanded(n, d.getwidth(n)), columns.formula[index])
+  end
   local owner = owner_attr and d.has_attribute(n, owner_attr) or 0
   -- A pre-break hyphen with no logical slot was added where TeX broke the word.
   last_inserted_hyphen = (text == '-' or text == '‐') and owner == 0 and discretionary_attr
@@ -674,6 +680,7 @@ function M.capture(box, path)
   box_attr = box_attr or (luatexbase.attributes and luatexbase.attributes['relatex.box_entity'])
   scope_attr = scope_attr or (luatexbase.attributes and luatexbase.attributes['relatex.scope_entity'])
   serial_attr = serial_attr or (luatexbase.attributes and luatexbase.attributes['relatex.serial'])
+  role_entry_attr = role_entry_attr or (luatexbase.attributes and luatexbase.attributes['relatex.role_entry'])
   reset()
   page_height = tex.pageheight
   local b = d.todirect(box)
@@ -685,6 +692,7 @@ function M.capture(box, path)
   first_record = false
   file:write(record(), string.format(',"cpu":%.6f}', os.clock() - started), '\n')
   file:close()
+  if ltd and ltd.roles and ltd.roles.end_shipout_page then ltd.roles.end_shipout_page(page_number) end
 end
 
 return M

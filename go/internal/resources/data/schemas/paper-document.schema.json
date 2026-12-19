@@ -971,6 +971,138 @@
         "type": "object"
       }
     },
+    "page_geometry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "paper_width_sp": { "type": "integer" },
+        "paper_height_sp": { "type": "integer" },
+        "text_width_sp": { "type": "integer" },
+        "text_height_sp": { "type": "integer" },
+        "column_width_sp": { "type": "integer" },
+        "column_sep_sp": { "type": "integer" },
+        "odd_side_margin_sp": { "type": "integer" },
+        "even_side_margin_sp": { "type": "integer" },
+        "top_margin_sp": { "type": "integer" },
+        "head_height_sp": { "type": "integer" },
+        "head_sep_sp": { "type": "integer" },
+        "foot_skip_sp": { "type": "integer" },
+        "h_offset_sp": { "type": "integer" },
+        "v_offset_sp": { "type": "integer" },
+        "par_indent_sp": { "type": "integer" },
+        "par_skip_sp": { "type": "integer" },
+        "baseline_skip_sp": { "type": "integer" },
+        "top_skip_sp": { "type": "integer" },
+        "array_rule_width_sp": { "type": "integer" },
+        "double_rule_sep_sp": { "type": "integer" },
+        "tab_col_sep_sp": { "type": "integer" },
+        "fbox_rule_sp": { "type": "integer" },
+        "fbox_sep_sp": { "type": "integer" },
+        "head_rule_width_sp": { "type": "integer" },
+        "foot_rule_width_sp": { "type": "integer" },
+        "heavy_rule_width_sp": { "type": "integer" },
+        "light_rule_width_sp": { "type": "integer" },
+        "cmidrule_width_sp": { "type": "integer" },
+        "normal_size_sp": { "type": "integer" },
+        "two_column": { "type": "boolean" },
+        "two_side": { "type": "boolean" },
+        "tags_left": { "type": "boolean" },
+        "beamer": { "type": "boolean" },
+        "deltas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "page": { "type": "integer", "minimum": 1 },
+              "text_width_sp": { "type": "integer" },
+              "text_height_sp": { "type": "integer" },
+              "two_column": { "type": "boolean" }
+            }
+          }
+        },
+        "beamer_frames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["frame", "page"],
+            "additionalProperties": false,
+            "properties": {
+              "frame": { "type": "integer" },
+              "page": { "type": "integer" },
+              "section_page": { "type": "boolean" },
+              "entity": { "type": "integer" }
+            }
+          }
+        }
+      }
+    },
+    "page_numbers": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "role_layout": {
+      "type": "array",
+      "description": "Per-page observed shipout bounding boxes of role-marked front matter glyphs (sp, y-down from top of page).",
+      "items": {
+        "type": "object",
+        "required": [
+          "page",
+          "boxes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "boxes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "role",
+                "inst",
+                "x0",
+                "y0",
+                "x1",
+                "y1",
+                "baseline_y"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "role": {
+                  "type": "string"
+                },
+                "inst": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "call": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "x0": {
+                  "type": "integer"
+                },
+                "y0": {
+                  "type": "integer"
+                },
+                "x1": {
+                  "type": "integer"
+                },
+                "y1": {
+                  "type": "integer"
+                },
+                "baseline_y": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
 "ink_adjustments": {
   "type": "object",
   "required": ["schema_version", "theme", "method", "items"],

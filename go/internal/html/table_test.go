@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
@@ -104,7 +105,7 @@ func TestRichTableCellBordersLackZIndexWhileAreaFillsKeepIt(t *testing.T) {
 	}
 	p := testPaper(nil, nil)
 	p.root = root
-	rendered := p.richTableCell(table.Data.Cells[0], nil, records, layout)
+	rendered := p.richTableCell(table.Data.Cells[0], nil, records, layout, nil)
 	parts := strings.Split(rendered, "<span data-rich-rule=")
 	if len(parts) != 3 {
 		t.Fatalf("expected 2 rich rule spans, got %d in %s", len(parts)-1, rendered)
@@ -115,5 +116,62 @@ func TestRichTableCellBordersLackZIndexWhileAreaFillsKeepIt(t *testing.T) {
 	}
 	if !strings.Contains(areaSpan, "z-index:-1") {
 		t.Errorf("area fill rule span should have z-index:-1: %s", areaSpan)
+	}
+}
+
+func TestRichTableScrollWrapperAndSections(t *testing.T) {
+	grid := testGrid(3, 2, []any{int64(0)}, nil)
+	grid["footer_rows"] = []any{int64(2)}
+	page := testPaper(nil, nil).richTableSpan(testSpan(tableSpan("t1", grid)))
+	for _, want := range []string{
+		`<div class="table-scroll"><table`,
+		`</table></div>`,
+		`<thead><tr data-row="0"`,
+		`</thead><tbody><tr data-row="1"`,
+		`</tbody><tfoot><tr data-row="2"`,
+		`</tfoot></table></div>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %q in %s", want, page)
+		}
+	}
+}
+
+func TestTableSectionBoundsKeepsRowspanIntact(t *testing.T) {
+	display := []tablemodel.DisplayRow{
+		{Row: 0, Cells: []*tablemodel.Cell{{Row: 0, Rowspan: 2}}},
+		{Row: 1, Cells: []*tablemodel.Cell{{Row: 1, Rowspan: 1}}},
+		{Row: 2, Cells: []*tablemodel.Cell{{Row: 2, Rowspan: 1}}},
+	}
+	headEnd, footStart := htmlkit.RichTableSectionBounds(display, []int{0}, nil, []any{int64(2)})
+	if headEnd != 0 || footStart != 2 {
+		t.Fatalf("got headEnd=%d footStart=%d, want 0, 2", headEnd, footStart)
+	}
+}
+
+func TestTableRowOriginEmptyRowAndPreambleEscaping(t *testing.T) {
+	grid := &tablemodel.ClassicGrid{
+		Preamble: `|>{$}c<{$}|`,
+		WidthSP:  int64(1_000_000),
+		Rows:     [][]*tablemodel.ClassicCell{{}, {}},
+	}
+	if got := tableRowOrigin(grid, 2); got != int64(0) {
+		t.Fatalf("tableRowOrigin with empty rows = %v, want 0", got)
+	}
+	if got := tableRowOrigin(grid, 99); got != int64(0) {
+		t.Fatalf("tableRowOrigin past end = %v, want 0", got)
+	}
+	raw := map[string]any{
+		"schema_version": "classic",
+		"preamble":       `|>{$}c<{$}|`,
+		"width_sp":       int64(1_000_000),
+		"rows":           []any{},
+	}
+	if parsed, err := tablemodel.ReadClassicGrid(filepath.Join("..", "..", ".."), raw); err == nil && parsed != nil {
+		span := testSpan(map[string]any{"id": `t"1`, "type": "table_grid", "grid": raw})
+		page := testPaper(nil, nil).TableGridSpanTyped(span)
+		if !strings.Contains(page, `<div class="table-scroll"><table`) || !strings.Contains(page, `data-preamble="|&gt;{$}c&lt;{$}|"`) {
+			t.Fatalf("unexpected classic table HTML: %s", page)
+		}
 	}
 }

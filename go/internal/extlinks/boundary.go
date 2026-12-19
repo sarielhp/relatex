@@ -74,6 +74,43 @@ func (g *Graph) Record() map[string]any {
 	return record
 }
 
+// GraphFromCanonical decodes record only when it has the exact canonical external_links shape
+// (keys schema_version and items, string schema_version, and nil or object items whose entries
+// carry only href string and native int64). Returning (nil, false) lets callers keep noncanonical
+// records untouched in Extra for byte-identical round-tripping.
+func GraphFromCanonical(record map[string]any) (*Graph, bool) {
+	if record == nil || !hasKeys(record, "items", "schema_version") {
+		return nil, false
+	}
+	version, ok := record["schema_version"].(string)
+	if !ok {
+		return nil, false
+	}
+	graph := &Graph{SchemaVersion: version}
+	rawItems := record["items"]
+	if rawItems == nil {
+		return graph, true
+	}
+	items, ok := rawItems.(map[string]any)
+	if !ok || items == nil {
+		return nil, false
+	}
+	graph.Items = make(map[string]LinkItem, len(items))
+	for id, value := range items {
+		item, isMap := value.(map[string]any)
+		if !isMap || !hasKeys(item, "href", "native") {
+			return nil, false
+		}
+		href, hrefOK := item["href"].(string)
+		native, nativeOK := item["native"].(int64)
+		if !hrefOK || !nativeOK {
+			return nil, false
+		}
+		graph.Items[id] = LinkItem{Href: href, Native: native}
+	}
+	return graph, true
+}
+
 // GraphFromRecord decodes fields for typed validation. CheckRecord additionally
 // checks the exact raw item shapes and distinguishes malformed input values.
 func GraphFromRecord(record map[string]any) *Graph {

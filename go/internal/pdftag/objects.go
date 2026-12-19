@@ -34,6 +34,7 @@ type page struct {
 	ref       string
 	dict      pdfDict
 	resources pdfDict
+	inherited pdfDict // page geometry from /Pages ancestors, separate from the leaf dictionary
 }
 
 // readCopy reads the PDF from a copy without object streams, which the patch is applied to:
@@ -247,11 +248,11 @@ func (f *pdfFile) root() string {
 	return f.objects["trailer"].dictionary().text("/Root")
 }
 
-// pages lists the pages in order with their inherited resources.
+// pages lists the pages in order with their inherited resources and geometry.
 func (f *pdfFile) pages() []page {
 	var pages []page
-	var walk func(node pdfValue, resources pdfDict, depth int)
-	walk = func(node pdfValue, resources pdfDict, depth int) {
+	var walk func(node pdfValue, resources, inherited pdfDict, depth int)
+	walk = func(node pdfValue, resources, inherited pdfDict, depth int) {
 		dict := f.dict(node)
 		if dict == nil || depth > 64 {
 			return
@@ -261,14 +262,20 @@ func (f *pdfFile) pages() []page {
 		}
 		if dict.text("/Type") == "/Page" {
 			ref := textOf(node)
-			pages = append(pages, page{ref: ref, dict: dict, resources: resources})
+			pages = append(pages, page{ref: ref, dict: dict, resources: resources, inherited: inherited})
 			return
 		}
+		geometry := copyDict(inherited)
+		for _, key := range []string{"/MediaBox", "/CropBox", "/Rotate"} {
+			if value := dict[key]; value != nil {
+				geometry[key] = value
+			}
+		}
 		for _, kid := range f.array(dict["/Kids"]) {
-			walk(kid, resources, depth+1)
+			walk(kid, resources, geometry, depth+1)
 		}
 	}
-	walk(f.refDict(f.root())["/Pages"], nil, 0)
+	walk(f.refDict(f.root())["/Pages"], nil, nil, 0)
 	return pages
 }
 

@@ -121,3 +121,51 @@ func TestMarkedTextBoxRequiresContiguousGlyphs(t *testing.T) {
 		t.Fatal("matched an unlinked XY elsewhere in the box")
 	}
 }
+
+func TestCountedCellBeatsAnUnrelatedCaptionOfTheSameNumber(t *testing.T) {
+	items := labelWords("(1)", "B")
+	for _, item := range items {
+		item.Table, item.TableCell = int64(2), int64(10)
+	}
+	entry := &Span{Type: "text", Text: "(1) B", HasText: true}
+	caption := &Span{Type: "text", Text: "Table 1: Measurements", HasText: true}
+	e := &Evidence{
+		input: &StreamInput{
+			RichTablePresences: []RichTablePresenceRecord{{Table: int64(2)}},
+			Diagnostics:        []*DiagnosticRecord{{Code: "caption_context", Seq: int64(44), Category: "table", Entity: int64(4), Float: int64(3)}},
+			FlowCandidates:     []*FlowCandidate{{Entity: int64(3), Seq: int64(77), Group: "align_set", Items: items}},
+		},
+		blocks: []*Block{
+			{ID: "caption", Entity: int64(4), Content: []*Span{caption}},
+			{ID: "entry", Entity: int64(3), Content: []*Span{entry}},
+		},
+		origins: map[*Span]*SpanOrigin{entry: {HasTable: true, Table: int64(2), HasCell: true, Cell: int64(10)}},
+	}
+	label := &LabelRecord{Name: "cell:direct", Anchor: "entry.1", Seq: int64(75), Entity: int64(3), TargetEntity: int64(0), Number: "1", Counter: "entry"}
+	check := func(want string) {
+		t.Helper()
+		got, err := e.targetBlocks(label)
+		if err != nil || len(got) != 1 || got[0].ID != want {
+			t.Errorf("target %v, want %s, error %v", blockIDs(got), want, err)
+		}
+	}
+	check("entry")
+	// A whole grid can be a single reading block until projection.
+	neighbor := &Span{Type: "text", Text: "9", HasText: true}
+	e.blocks[1].Content = []*Span{neighbor, entry}
+	e.origins[neighbor] = &SpanOrigin{HasTable: true, Table: int64(2), HasCell: true, Cell: int64(9)}
+	check("entry")
+	items[1].TableCell = int64(11)
+	check("caption")
+	items[1].TableCell = int64(10)
+	e.origins[entry].Cell = int64(9)
+	check("caption")
+	e.origins[entry].Cell = int64(10)
+	entry.Text = "(11) B"
+	check("caption")
+	neighbor.Text, entry.Text = "(1", ") B"
+	check("caption")
+	entry.Text = "(1) B"
+	label.Counter, label.Anchor, label.TargetEntity = "table", "table.1", int64(4)
+	check("caption")
+}

@@ -45,6 +45,9 @@ func run(arguments []string) error {
 	relatex := flags.String("relatex", "", "the relatex executable (default: beside try_arxiv, else on PATH)")
 	delay := flags.Int("delay", 3, "seconds between requests to arXiv (at least 3)")
 	if err := flags.Parse(arguments); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	program, err := findRelatex(*relatex)

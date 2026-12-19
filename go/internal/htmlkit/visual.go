@@ -6,6 +6,7 @@ package htmlkit
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/wcag"
@@ -44,8 +45,9 @@ type ContrastPair struct {
 
 // visualContrastPairs are the palette's foregrounds and the backgrounds behind them, in both themes.
 var visualContrastPairs = []ContrastPair{
-	{"--muted", []string{"--bg", "--card"}, wcag.TextRatio},
-	{"--link", []string{"--bg", "--card", "--theorem-bg", "--proof-bg"}, wcag.TextRatio},
+	{"--ink", []string{"--bg", "--card", "--target", "--theorem-bg", "--proof-bg"}, wcag.TextRatio},
+	{"--muted", []string{"--bg", "--card", "--target", "--theorem-bg", "--proof-bg"}, wcag.TextRatio},
+	{"--link", []string{"--bg", "--card", "--target", "--theorem-bg", "--proof-bg"}, wcag.TextRatio},
 	{"--rule", []string{"--bg", "--card"}, 3},
 	{"--theorem", []string{"--bg", "--theorem-bg"}, 3},
 	{"--proof", []string{"--bg", "--proof-bg"}, 3},
@@ -54,7 +56,8 @@ var visualContrastPairs = []ContrastPair{
 }
 
 var (
-	customProperty = regexp.MustCompile(`(--[a-z-]+):\s*(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})\b`)
+	customProperty = regexp.MustCompile(`(--[a-z-]+):\s*(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|rgb\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\))`)
+	rgbProperty    = regexp.MustCompile(`rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)`)
 	darkRoot       = regexp.MustCompile(`(?m)^:root \{([^}]*)\}`)
 	lightRoot      = regexp.MustCompile(`:root\[data-theme="light"\] \{([^}]*)\}`)
 )
@@ -102,7 +105,7 @@ func ContrastGaps(page string) []ContrastGap {
 func paletteGaps(theme, declarations string) []ContrastGap {
 	palette := map[string]wcag.RGB{}
 	for _, match := range customProperty.FindAllStringSubmatch(declarations, -1) {
-		if color, ok := wcag.Parse(expandHex(match[2])); ok {
+		if color, ok := parseCSSColor(match[2]); ok {
 			palette[match[1]] = color
 		}
 	}
@@ -121,6 +124,25 @@ func paletteGaps(theme, declarations string) []ContrastGap {
 		}
 	}
 	return gaps
+}
+
+func parseCSSColor(value string) (wcag.RGB, bool) {
+	if strings.HasPrefix(value, "#") {
+		return wcag.Parse(expandHex(value))
+	}
+	match := rgbProperty.FindStringSubmatch(value)
+	if match == nil {
+		return wcag.RGB{}, false
+	}
+	var color wcag.RGB
+	for i := range color {
+		channel, err := strconv.Atoi(match[i+1])
+		if err != nil || channel < 0 || channel > 255 {
+			return wcag.RGB{}, false
+		}
+		color[i] = float64(channel) / 255
+	}
+	return color, true
 }
 
 // expandHex is #rgb as #rrggbb; #rrggbb stays.

@@ -283,7 +283,7 @@ func (v *validation) validateBlock(node *Node) {
 		v.validateTableBlock(node, grids)
 	}
 	for _, span := range rest {
-		v.validateSpan(span)
+		v.validateBlockSpan(node, span)
 	}
 	v.validateInline(node)
 }
@@ -311,7 +311,9 @@ func legacyMark(mark *Span) bool {
 	return mark.Decorative != nil && *mark.Decorative && mark.Alt == nil && !hasExtraKey(mark.Extra, "alt") && textOf(mark.AltProvenance) == Inferred
 }
 
-func (v *validation) validateSpan(span *Span) {
+func (v *validation) validateSpan(span *Span) { v.validateBlockSpan(nil, span) }
+
+func (v *validation) validateBlockSpan(block *Node, span *Span) {
 	switch span.Type {
 	case "image":
 		v.validateImageSpan(span)
@@ -321,7 +323,7 @@ func (v *validation) validateSpan(span *Span) {
 	case "symbol":
 		v.validateSymbolMark(span)
 	}
-	validateSpanColor(span)
+	v.validateBlockColor(block, span)
 	validateSpanLanguage(span)
 	validateSpanGlyphName(span)
 	validateLineBreak(span)
@@ -638,7 +640,7 @@ func (v *validation) validateImages() {
 		seen[id] = true
 		images = append(images, span)
 	}
-	if v.doc.Assets == nil {
+	if !v.doc.HasAssets() {
 		lookupFail(`key not found: "assets"`)
 	}
 	validateAssetsInventoryTyped(v.doc, images)

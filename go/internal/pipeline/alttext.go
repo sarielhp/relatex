@@ -15,7 +15,11 @@ import (
 // not LuaLaTeX. A ZIP carries it as relatex/ beside its main file (decision 124; a store item's
 // author files, decision 136); before the input is captured there is none to exclude.
 func (c *conversion) altTextPath() string {
-	if directory := c.inputDirectory(); directory != "" {
+	if c.fromBundle {
+		if c.bundleSourceDir != "" {
+			return filepath.Join(c.bundleSourceDir, figdesc.FileName)
+		}
+	} else if directory := c.inputDirectory(); directory != "" {
 		return filepath.Join(directory, figdesc.FileName)
 	}
 	if c.archive == nil {
@@ -65,7 +69,8 @@ func (c *conversion) applyAltText() {
 			"review them with relatex alt review and accept them with relatex alt accept", count, listed(summary.Drafts)), int64(count))
 	}
 	if count := len(summary.Stale); count > 0 {
-		c.diagnostics.Add("alt.stale", fmt.Sprintf("%d figure descriptions were written for an earlier version of their figure (%s)",
+		c.diagnostics.Add("alt.stale", fmt.Sprintf("%d figure descriptions could not be verified against the current file, page or crop (%s). "+
+			"Run relatex alt review to check them.",
 			count, listed(summary.Stale)), int64(count))
 	}
 	if count := len(summary.Unmatched); count > 0 {

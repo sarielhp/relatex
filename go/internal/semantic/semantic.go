@@ -396,21 +396,26 @@ func withoutProjection(result *string, ok *bool) {
 }
 
 func (e *export) assetFile(span *paperdoc.Span) string {
-	items := fetchMap(e.doc.Assets, "items")
 	assetName := mustString(span.Asset, "asset")
-	asset, ok := items[assetName].(map[string]any)
+	figure, ok := e.doc.LookupAsset(assetName)
 	if !ok {
 		panic(stagefail.Failure{Message: "key not found: " + quote(assetName), Lookup: true})
 	}
-	figure := mediamodel.NewMediaAsset(asset)
-	item := figure.Representation(e.format, span.Placement)
-	extension, known := mediamodel.Extensions[fetchString(item, "mime_type")]
+	item := figure.RepresentationFor(e.format, span.Placement)
+	extension, known := mediamodel.Extensions[item.MIMEType]
 	if !known {
-		stagefail.Fail("key not found: %s", quote(fetchString(item, "mime_type")))
+		stagefail.Fail("key not found: %s", quote(item.MIMEType))
 	}
 	names := e.figureNames()
-	name := names.Claim(fetchString(item, "sha256"), names.Stem(assetName, span.Map())+"."+extension)
+	name := names.Claim(item.SHA256, names.StemOf(assetName, mustOptionalString(span.Source))+"."+extension)
 	return figure.Materialize(e.directory, e.format, span.Placement, name)
+}
+
+func mustOptionalString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 // figureNames is the figures of this output, in the document's reading order (decision 068).

@@ -44,6 +44,23 @@ const axeNodes = 50
 // axeFailure is how much of axe's failure summary a node keeps.
 const axeFailure = 500
 
+// ReflowViolationID is the rule id emitted when a page overflows horizontally at 320px (WCAG 1.4.10).
+const ReflowViolationID = "reflow-320px"
+
+// reflowViewport is the 320px CSS viewport required by WCAG 1.4.10 Reflow (equivalent to 1280px at 400% zoom).
+var reflowViewport = ojson.Object{{"width", int64(320)}, {"height", int64(1000)}, {"deviceScaleFactor", int64(1)}, {"mobile", false}}
+
+// reflowScript measures whether the page overflows horizontally past the viewport width (+1px rounding slack).
+const reflowScript = `(async () => {
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const scrollWidth = Math.ceil(document.documentElement.scrollWidth);
+  const innerWidth = Math.ceil(window.innerWidth);
+  return JSON.stringify({scrollWidth, innerWidth, overflow: scrollWidth > innerWidth + 1});
+})()`
+
+// reflowLimit bounds one reflow measurement so a stalled frame never hangs the accessibility pass.
+const reflowLimit = 15 * time.Second
+
 // axeScript runs axe on the whole page and returns its violations as JSON, in the report's shape.
 var axeScript = `(async () => {
   const result = await axe.run(document, {runOnly: {type: 'tag', values: %s}, resultTypes: ['violations']});
@@ -101,7 +118,77 @@ func (c *checker) measureAccessibility() Measurement {
 		}
 		result.Themes[theme.name] = violations
 	}
+	if err := c.measureReflow(&result); err != nil {
+		return unmeasured(err.Error())
+	}
 	return result
+}
+
+// measureReflow checks WCAG 1.4.10 (Reflow) at 320px viewport width across both themes, always restoring viewport.
+func (c *checker) measureReflow(result *Measurement) error {
+	c.browser.page("Emulation.setDeviceMetricsOverride", reflowViewport)
+	defer c.browser.page("Emulation.setDeviceMetricsOverride", viewport)
+	for _, theme := range themes {
+		c.browser.page("Runtime.evaluate", ojson.Object{{"expression", theme.expression}})
+		violation, err := c.reflowCheck()
+		if err != nil {
+			return fmt.Errorf("320px reflow check in the %s theme: %w", theme.name, err)
+		}
+		if violation != nil {
+			result.Themes[theme.name] = append(result.Themes[theme.name], violation)
+		}
+	}
+	return nil
+}
+
+// reflowCheck evaluates horizontal overflow at the current viewport and returns a violation record if it overflows.
+func (c *checker) reflowCheck() (map[string]any, error) {
+	response, err := c.browser.commandWithin(c.browser.session, "Runtime.evaluate",
+		ojson.Object{{"expression", reflowScript}, {"awaitPromise", true}, {"returnByValue", true}}, reflowLimit)
+	if errors.Is(err, errTimedOut) {
+		return nil, fmt.Errorf("no result within %s", reflowLimit)
+	}
+	refuse(err)
+	raw, err := evaluatedValue(response)
+	if err != nil {
+		return nil, err
+	}
+	text, ok := raw.(string)
+	if !ok {
+		return nil, errors.New("reflow check returned no JSON")
+	}
+	value, err := ojson.Decode(strings.NewReader(text))
+	if err != nil {
+		return nil, err
+	}
+	measured, ok := ojson.Plain(value).(map[string]any)
+	if !ok {
+		return nil, errors.New("reflow result is not an object")
+	}
+	overflow, _ := measured["overflow"].(bool)
+	if !overflow {
+		return nil, nil
+	}
+	scrollWidth, _ := numberOf(measured["scrollWidth"])
+	innerWidth, _ := numberOf(measured["innerWidth"])
+	return reflowViolation(int64(scrollWidth), int64(innerWidth)), nil
+}
+
+// reflowViolation builds an axe-compatible violation record for horizontal overflow at 320px.
+func reflowViolation(scrollWidth, innerWidth int64) map[string]any {
+	return map[string]any{
+		"id":     ReflowViolationID,
+		"impact": "serious",
+		"tags":   []any{"wcag21aa", "wcag1410"},
+		"help":   "Page content must reflow at 320px viewport width without horizontal scrolling",
+		"count":  int64(1),
+		"nodes": []any{
+			map[string]any{
+				"target":  []any{"html"},
+				"failure": fmt.Sprintf("Document scrollWidth (%dpx) exceeds viewport innerWidth (%dpx) at 320px reflow width", scrollWidth, innerWidth),
+			},
+		},
+	}
 }
 
 // axeRun awaits the JavaScript promise within the page-specific deadline.

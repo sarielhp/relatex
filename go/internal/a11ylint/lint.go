@@ -46,7 +46,7 @@ type Item struct {
 // Options choose the opt-in parts of the report.
 type Options struct {
 	Root string // repository root where schemas/ lives
-	Math bool   // the document-level summary of ambiguous math (never per occurrence)
+	Math bool   // document-level advice on ambiguous math and unused speech hints
 }
 
 // onlyMarks: every id is the image of a QED mark (and there is at least one).
@@ -110,6 +110,9 @@ func Lint(paper Paper, options Options) []Item {
 	items = append(items, hintItems(paper, hints, hintErr)...)
 	if options.Math {
 		items = append(items, mathItems(paper.Files)...)
+		if tables.current && paper.speechDocument != nil && hints != nil {
+			items = append(items, speechItems(paper, hints)...)
+		}
 	}
 	return collapseRepeats(withoutQEDMarks(mergeExport(items, paper, hints), paper))
 }
@@ -421,6 +424,10 @@ func (paper Paper) WithConversionTyped(document *paperdoc.Document) Paper {
 }
 
 func (paper Paper) withConversion(document *paperdoc.Document, raw map[string]any) Paper {
+	paper.speechDocument = nil
+	if len(mapOf(raw["math_speech"])) > 0 {
+		paper.speechDocument = document
+	}
 	paper.Drawings = []Drawing{}
 	paper.images = map[string]exportImage{}
 	if raw == nil {

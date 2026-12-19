@@ -13,6 +13,8 @@ func TestHeadingsWithoutTextHaveANameOrAreHidden(t *testing.T) {
 	paper := testPaper(nil, nil)
 	ruleHTML := paper.renderSpan(testSpan(rule))
 	formula := `<span data-kind="math"><math alttext="n=4"><mi>n</mi><mo>=</mo><mn>4</mn></math></span>`
+	supFormula := `<span data-kind="math"><math><msup><mi>𝐿</mi><mi>𝑝</mi></msup></math></span>`
+	supAlt := `<span data-kind="math"><math alttext='a &lt; b'><mi>𝑎</mi><mo>&lt;</mo><mi>𝑏</mi></math></span>`
 	for _, test := range []struct {
 		content []any
 		html    string
@@ -21,7 +23,13 @@ func TestHeadingsWithoutTextHaveANameOrAreHidden(t *testing.T) {
 		{[]any{rule}, ruleHTML, ` aria-hidden="true"`},
 		{[]any{map[string]any{"type": "text", "text": " "}, rule}, " " + ruleHTML, ` aria-hidden="true"`},
 		{[]any{map[string]any{"type": "math", "node": "m"}}, formula, ` aria-label="n=4"`},
+		{[]any{map[string]any{"type": "math", "node": "m"}}, supFormula, ` aria-label="L^p"`},
+		{[]any{map[string]any{"type": "math", "node": "m"}}, supAlt, ` aria-label="a &lt; b"`},
 		{[]any{map[string]any{"type": "text", "text": "Introduction"}, rule}, "Introduction" + ruleHTML, ""},
+		{[]any{map[string]any{"type": "image", "id": "i", "alt": "Growth"}},
+			`<svg data-kind="image" aria-label="Growth"><text>axis</text></svg>`, ""},
+		{[]any{map[string]any{"type": "image", "id": "i", "alt": "Growth"}, map[string]any{"type": "math", "node": "m"}},
+			`<img alt="Growth" src="figs/a.png"/>` + formula, ` aria-label="Growth n=4"`},
 		{[]any{map[string]any{"type": "image", "id": "i"}}, `<img alt="" src="figs/a.png">`, ""},
 	} {
 		if got := headingName(testNode(map[string]any{"type": "heading", "content": test.content}), test.html); got != test.want {

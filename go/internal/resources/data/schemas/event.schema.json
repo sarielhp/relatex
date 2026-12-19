@@ -355,6 +355,9 @@
             }
           },
           "additionalProperties": false
+        },
+        "role_mark": {
+          "const": true
         }
       },
       "additionalProperties": false
@@ -681,7 +684,10 @@
                     ]
                   },
                   "script": {
-                    "const": "super"
+                    "enum": [
+                      "super",
+                      "sub"
+                    ]
                   },
                   "runin_title": {
                     "const": true
@@ -1398,6 +1404,38 @@
         "kind",
         "seq",
         "type",
+        "frame",
+        "page"
+      ],
+      "properties": {
+        "kind": {
+          "const": "frame"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "begin"
+        },
+        "frame": {
+          "type": "integer"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "section_page": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
         "text"
       ],
       "properties": {
@@ -1462,6 +1500,17 @@
         "calls": {
           "type": "integer",
           "minimum": 0
+        },
+        "width_sp": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height_sp": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "placement": {
+          "type": "string"
         }
       },
       "additionalProperties": false
@@ -2000,6 +2049,9 @@
         "category": {
           "type": "string"
         },
+        "starred": {
+          "type": "boolean"
+        },
         "numbered": {
           "type": "boolean"
         },
@@ -2045,6 +2097,9 @@
         },
         "category": {
           "type": "string"
+        },
+        "starred": {
+          "type": "boolean"
         }
       }
     },
@@ -2413,6 +2468,96 @@
         "source": {
           "type": "string"
         }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "page"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "geometry"
+        },
+        "source": {
+          "const": "latex-page-geometry"
+        },
+        "paper_width_sp": { "type": "integer" },
+        "paper_height_sp": { "type": "integer" },
+        "text_width_sp": { "type": "integer" },
+        "text_height_sp": { "type": "integer" },
+        "column_width_sp": { "type": "integer" },
+        "column_sep_sp": { "type": "integer" },
+        "odd_side_margin_sp": { "type": "integer" },
+        "even_side_margin_sp": { "type": "integer" },
+        "top_margin_sp": { "type": "integer" },
+        "head_height_sp": { "type": "integer" },
+        "head_sep_sp": { "type": "integer" },
+        "foot_skip_sp": { "type": "integer" },
+        "h_offset_sp": { "type": "integer" },
+        "v_offset_sp": { "type": "integer" },
+        "par_indent_sp": { "type": "integer" },
+        "par_skip_sp": { "type": "integer" },
+        "baseline_skip_sp": { "type": "integer" },
+        "top_skip_sp": { "type": "integer" },
+        "array_rule_width_sp": { "type": "integer" },
+        "double_rule_sep_sp": { "type": "integer" },
+        "tab_col_sep_sp": { "type": "integer" },
+        "fbox_rule_sp": { "type": "integer" },
+        "fbox_sep_sp": { "type": "integer" },
+        "head_rule_width_sp": { "type": "integer" },
+        "foot_rule_width_sp": { "type": "integer" },
+        "heavy_rule_width_sp": { "type": "integer" },
+        "light_rule_width_sp": { "type": "integer" },
+        "cmidrule_width_sp": { "type": "integer" },
+        "normal_size_sp": { "type": "integer" },
+        "two_column": { "type": "boolean" },
+        "two_side": { "type": "boolean" },
+        "tags_left": { "type": "boolean" },
+        "beamer": { "type": "boolean" }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "page"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "geometry_delta"
+        },
+        "source": {
+          "const": "latex-page-geometry"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "text_width_sp": { "type": "integer" },
+        "text_height_sp": { "type": "integer" },
+        "two_column": { "type": "boolean" }
       }
     },
     {
@@ -2965,6 +3110,73 @@
         },
         "typed": {
           "type": "object"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "seq",
+        "kind",
+        "page",
+        "boxes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "kind": {
+          "const": "role_layout"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "boxes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "role",
+              "inst",
+              "x0",
+              "y0",
+              "x1",
+              "y1",
+              "baseline_y"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "role": {
+                "type": "string"
+              },
+              "inst": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "call": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "x0": {
+                "type": "integer"
+              },
+              "y0": {
+                "type": "integer"
+              },
+              "x1": {
+                "type": "integer"
+              },
+              "y1": {
+                "type": "integer"
+              },
+              "baseline_y": {
+                "type": "integer"
+              }
+            }
+          }
         }
       }
     },
@@ -3669,6 +3881,57 @@
               "type": "integer",
               "minimum": 0
             }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "source",
+        "table"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rich_table"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "preamble"
+        },
+        "source": {
+          "const": "native-array-cells"
+        },
+        "table": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "preamble": {
+          "type": "string"
+        },
+        "vrules": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "rule_width_sp": { "type": "integer" },
+        "double_rule_sep_sp": { "type": "integer" },
+        "booktabs_rules": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "heavy_rule_width_sp": { "type": "integer" },
+            "light_rule_width_sp": { "type": "integer" },
+            "cmidrule_width_sp": { "type": "integer" }
           }
         }
       }

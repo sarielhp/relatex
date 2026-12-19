@@ -187,7 +187,7 @@ func (b *builder) projectExtensions(doc *Document, input BuildInput) {
 			panic(err)
 		}
 		if links != nil {
-			doc.ExternalLinks = links.Record()
+			doc.ExternalLinks = links.Clone()
 			doc.SchemaVersion, doc.Profile = "paper-0.2", "paper-reading-diagnostic-v2"
 		}
 	}
@@ -225,7 +225,7 @@ func (b *builder) assemble() *Document {
 	}
 	doc := &Document{SchemaVersion: "paper-0.1", Profile: "paper-reading-diagnostic-v1", Status: "diagnostic",
 		Identity: b.identity, Root: b.uid("main", int64(0)), Nodes: b.nodes, MainBlockOrder: mainOrder,
-		NoteOrder: noteOrder, BlockOrder: blockOrder, Labels: labels, Metadata: pageMetadata(b.pageTotal), Assets: cloneRecord(b.assets.Map()),
+		NoteOrder: noteOrder, BlockOrder: blockOrder, Labels: labels, Metadata: pageMetadata(b.pageTotal), Assets: cloneAssets(b.assets),
 		UnverifiedRequirements: slices.Clone(gapsTyped)}
 	if b.mediaAssets() || b.richGrids() {
 		doc.SchemaVersion, doc.Profile = "paper-0.2", "paper-reading-diagnostic-v2"
@@ -345,7 +345,7 @@ func (b *builder) buildGroup(groups map[int64]*structureNodeIn, identifier int64
 	if isRoot {
 		ownID, kind = b.uidOf("note", scope), "note"
 	}
-	semantics := b.semanticsFor(identifier, "heading", "theorem")
+	semantics := b.semanticsFor(identifier, "heading", "theorem", "proof")
 	var marker *Marker
 	if kind == "list_item" {
 		marker = b.itemMarker(group)

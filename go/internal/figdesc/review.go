@@ -19,12 +19,12 @@ import (
 const ReviewTable = "review"
 
 // ReviewKeys are the settings of a figure in a review file.
-var ReviewKeys = []string{"alt", "long", "details", "shown", "shown_long", "shown_details", "sha256"}
+var ReviewKeys = []string{"alt", "long", "details", "shown", "shown_long", "shown_details", "sha256", "review_id"}
 
 // Decision is one figure the author accepted or edited on the review page: the text now, the text
 // the page showed, and the figure's bytes.
 type Decision struct {
-	Key, Alt, Long, Details, Shown, ShownLong, ShownDetails, SHA256 string
+	Key, Alt, Long, Details, Shown, ShownLong, ShownDetails, SHA256, ReviewID string
 }
 
 // Edited tells whether the author changed the text the page showed.
@@ -66,7 +66,7 @@ func ReadReview(path string) ([]Decision, error) {
 func readDecision(table *section) (Decision, error) {
 	decision := Decision{Key: table.path[1]}
 	targets := map[string]*string{"alt": &decision.Alt, "long": &decision.Long, "details": &decision.Details, "shown": &decision.Shown,
-		"shown_long": &decision.ShownLong, "shown_details": &decision.ShownDetails, "sha256": &decision.SHA256}
+		"shown_long": &decision.ShownLong, "shown_details": &decision.ShownDetails, "sha256": &decision.SHA256, "review_id": &decision.ReviewID}
 	for _, key := range table.order {
 		target, known := targets[key]
 		text, isString := table.fields[key].value.(string)
@@ -123,6 +123,8 @@ func (s *Sidecar) stale(decision Decision) string {
 	switch {
 	case Normalize(decision.Alt) == "":
 		return "no description: an empty text is not accepted (mark a decorative figure in " + FileName + ")"
+	case invisible(decision.Long) || invisible(decision.Details):
+		return "use visible text in the short description and details or clear the field"
 	case Normalize(decision.Details) != "" && Normalize(decision.Long) == "":
 		return "details without a short description: details extend it (decision 125)"
 	case Normalize(current.Alt) != Normalize(decision.Shown) || Normalize(current.Long) != Normalize(decision.ShownLong) ||
@@ -140,6 +142,9 @@ func (s *Sidecar) stale(decision Decision) string {
 // figure's bytes when the entry records none, provenance "author" and the review date. A draft's
 // model and drafting date stay as its history.
 func (s *Sidecar) Adopt(entry Entry, date string) error {
+	if !HasText(entry.Alt) || invisible(entry.Long) || invisible(entry.Details) {
+		return fmt.Errorf("figure %s needs visible alt text and visible text in any supplemental description", entry.Key)
+	}
 	if s.table(figuresTable, entry.Key) == nil {
 		entry.Provenance, entry.Reviewed = Author, date
 		entry.Alt, entry.Long, entry.Details = Normalize(entry.Alt), Normalize(entry.Long), Normalize(entry.Details)
@@ -150,10 +155,7 @@ func (s *Sidecar) Adopt(entry Entry, date string) error {
 		return err
 	}
 	if existing := s.Entries[entry.Key]; existing.SHA256 == "" && entry.SHA256 != "" {
-		table := s.table(figuresTable, entry.Key)
-		end := fieldsEnd(table)
-		s.replace(end, end, []string{"sha256 = " + quoteString(entry.SHA256)})
-		if err := s.reparse(); err != nil {
+		if err := s.setField(s.table(figuresTable, entry.Key), "sha256", entry.SHA256); err != nil {
 			return err
 		}
 	}

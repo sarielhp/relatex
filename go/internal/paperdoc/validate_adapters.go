@@ -490,7 +490,11 @@ func validateExtLinksTyped(doc *Document) {
 			})
 		}
 	}
-	if err := extlinks.ValidateGraph(doc.SchemaVersion, extlinks.GraphFromRecord(doc.ExternalLinks), used); err != nil {
+	graph := doc.ExternalLinks
+	if raw := rawExternalLinks(doc); raw != nil {
+		graph = extlinks.GraphFromRecord(raw)
+	}
+	if err := extlinks.ValidateGraph(doc.SchemaVersion, graph, used); err != nil {
 		fail("%s", err.Error())
 	}
 }
@@ -679,12 +683,13 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 func validateAssetsInventoryTyped(doc *Document, images []*Span) {
-	status, _ := doc.Assets["status"].(string)
-	items, isMap := doc.Assets["items"].(map[string]any)
-	if len(images) == 0 && sameKeys(doc.Assets, []string{"status"}) && status == "unverified" {
+	assets := doc.AssetsRecord()
+	status, _ := assets["status"].(string)
+	items, isMap := assets["items"].(map[string]any)
+	if len(images) == 0 && sameKeys(assets, []string{"status"}) && status == "unverified" {
 		return
 	}
-	if !sameKeys(doc.Assets, []string{"items", "status"}) || status != "source_verified" || !isMap {
+	if !sameKeys(assets, []string{"items", "status"}) || status != "source_verified" || !isMap {
 		fail("Paper images require verified source assets")
 	}
 	expected := map[string]bool{}

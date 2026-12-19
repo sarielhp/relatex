@@ -147,6 +147,28 @@
         "type": "object"
       }
     },
+    "vrules": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "rule_width_sp": {
+      "type": "integer"
+    },
+    "double_rule_sep_sp": {
+      "type": "integer"
+    },
+    "booktabs_rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "heavy_rule_width_sp": { "type": "integer" },
+        "light_rule_width_sp": { "type": "integer" },
+        "cmidrule_width_sp": { "type": "integer" }
+      }
+    },
     "header_rows": {
       "type": "array",
       "items": {

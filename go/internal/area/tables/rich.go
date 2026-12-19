@@ -14,7 +14,7 @@ import (
 const RichSource = tablemodel.RichSource
 
 var richTypes = []string{"cell", "row", "rule", "presence", "glyphs",
-	"section", "caption", "nesting", "declared_header"}
+	"section", "caption", "nesting", "declared_header", "preamble"}
 
 var alignments = map[string]string{"l": "l", "c": "c", "r": "r", "p": "l", "m": "l", "b": "l"}
 var paragraphAlignments = map[string]string{"p": "top", "m": "middle", "b": "bottom"}
@@ -46,6 +46,7 @@ type rich struct {
 	nesting        map[string]RichEvent
 	// declared are the tagging project's header-rows settings by table (decision 111).
 	declared    map[string]string
+	preambles   map[string]*TablePreambleMeta
 	blocks      []*Block
 	diagnostics []*Diagnostic
 	targets     []*Target
@@ -95,6 +96,7 @@ func newRich(in *RichInput) *rich {
 		cells:           map[string]*CellDecl{},
 		nesting:         map[string]RichEvent{},
 		declared:        map[string]string{},
+		preambles:       map[string]*TablePreambleMeta{},
 		blocks:          in.Blocks,
 		diagnostics:     in.Diagnostics,
 		targets:         in.Targets,
@@ -117,6 +119,9 @@ func newRich(in *RichInput) *rich {
 				fail("expected a string, got %T", row.rowsValue)
 			}
 			e.declared[key(row.Table)] = row.Rows
+		}
+		if row.Type == "preamble" && row.PreambleMeta != nil {
+			e.preambles[key(row.Table)] = row.PreambleMeta
 		}
 	}
 	return e

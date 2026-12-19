@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,14 +50,14 @@ func TestMarkupBecomesXHTML(t *testing.T) {
 	p := preparePage(samplePage)
 	document := p.xhtml(contentDocument{name: FirstDocument, body: p.body.Children})
 	wellFormed(t, "page", document)
-	for _, want := range []string{`<html lang="de" data-theme="light" xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="de">`,
+	for _, want := range []string{`<html lang="de" xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="de">`,
 		`<span data-cell-text="">x</span><br/>`, "Front\u00a0matter", `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>`,
 		`<title>A &amp; B</title>`, `<link rel="stylesheet" href="style.css"/>`} {
 		if !strings.Contains(document, want) {
 			t.Errorf("missing %q in\n%s", want, document)
 		}
 	}
-	for _, unwanted := range []string{"<script", "Content-Security-Policy", "<style"} {
+	for _, unwanted := range []string{"<script", "Content-Security-Policy", "<style", "data-theme="} {
 		if strings.Contains(document, unwanted) {
 			t.Errorf("unexpected %q in\n%s", unwanted, document)
 		}
@@ -104,10 +105,12 @@ func TestSplitBySectionsRewritesLinks(t *testing.T) {
 		document int
 		want     string
 	}{
-		{0, `<p role="status">Notice</p>`}, {0, `<a href="section-2.xhtml#contents">Contents</a>`},
+		{0, `<p role="status">Notice</p>`}, {0, `<a href="nav.xhtml#toc">Contents</a>`}, {0, `<aside id="note"`},
 		{0, `<div id="root" data-structure="document" class="document"><p id="front">`},
+		{1, `<title>One — A &amp; B</title>`}, {1, `<h1 id="h1" data-split-levels="1">One</h1>`},
 		{1, `<a href="section-2.xhtml#p2">two</a>`}, {1, `<div data-structure="document" class="document"><section id="s1">`},
-		{2, `<a href="section-1.xhtml#p1">one</a>`}, {2, `<aside id="note"`}, {2, `<nav id="contents"`},
+		{2, `<title>y — A &amp; B</title>`}, {2, `<h1 id="h2" data-split-levels="1">`},
+		{2, `<a href="section-1.xhtml#p1">one</a>`},
 	}
 	for _, check := range checks {
 		if !strings.Contains(texts[check.document], check.want) {
@@ -116,6 +119,9 @@ func TestSplitBySectionsRewritesLinks(t *testing.T) {
 	}
 	if strings.Contains(texts[1], "Notice") || strings.Contains(texts[1], "<aside") {
 		t.Errorf("a middle document holds the notice or the notes:\n%s", texts[1])
+	}
+	if strings.Contains(texts[2], `<nav id="contents"`) || strings.Contains(texts[2], "<aside") {
+		t.Errorf("the last section holds duplicate contents or unrelated note:\n%s", texts[2])
 	}
 }
 
@@ -136,8 +142,9 @@ func TestNavigationContentsAndLandmarks(t *testing.T) {
 	documents, _ := splitPage(p)
 	nav := navigation(p, documents, nil, p.title())
 	wellFormed(t, "nav", nav)
-	for _, want := range []string{`<nav epub:type="toc" role="doc-toc" id="toc">`, `<a href="section-1.xhtml#h1">One</a>`,
-		`<a href="section-2.xhtml#h2">y</a>`, `<a epub:type="bodymatter" href="index.xhtml">`,
+	for _, want := range []string{`<nav epub:type="toc" role="doc-toc" id="toc" tabindex="-1">`, `<a href="section-1.xhtml#h1">One</a>`,
+		`<a href="section-2.xhtml#h2">y</a>`, `<a epub:type="toc" href="nav.xhtml#toc">Contents</a>`,
+		`<a epub:type="bodymatter" href="index.xhtml">`,
 		`<a epub:type="bibliography" href="section-2.xhtml#s2">Bibliography</a>`, `lang="de" xml:lang="de"`} {
 		if !strings.Contains(nav, want) {
 			t.Errorf("missing %q in\n%s", want, nav)
@@ -177,14 +184,16 @@ func TestContainer(t *testing.T) {
 }
 
 func TestPackageDocumentMetadataAndManifest(t *testing.T) {
-	metadata := Metadata{Identifier: "urn:uuid:x", Title: "T <1>", Creators: []string{"Ada", "Bob"}, Language: "en",
+	metadata := Metadata{Identifier: "urn:uuid:x", Title: "T <1>", Description: "An abstract <sum>.", Creators: []string{"Ada", "Bob"}, Language: "en",
 		Modified: "2026-10-18T21:08:12Z", Access: Accessibility{Images: 2, Described: 1, Formulas: 3, Headings: 4}}
 	items := []item{{"i-nav", "nav.xhtml", "application/xhtml+xml", []string{"nav"}},
 		{"i-index", "index.xhtml", "application/xhtml+xml", []string{"mathml"}}, {"i-fig", "figs/a.pdf", "application/pdf", nil}}
 	opf := packageDocument(metadata, items, []string{"index.xhtml"})
 	wellFormed(t, "opf", opf)
-	for _, want := range []string{`unique-identifier="pub-id" xml:lang="en"`, `<dc:identifier id="pub-id">urn:uuid:x</dc:identifier>`,
-		`<dc:title>T &lt;1&gt;</dc:title>`, "<dc:creator>Ada</dc:creator>\n<dc:creator>Bob</dc:creator>", `<dc:language>en</dc:language>`,
+	for _, want := range []string{`unique-identifier="pub-id" prefix="a11y: http://www.idpf.org/epub/vocab/package/a11y/#" xml:lang="en"`,
+		`<dc:identifier id="pub-id">urn:uuid:x</dc:identifier>`,
+		`<dc:title>T &lt;1&gt;</dc:title>`, `<dc:description>An abstract &lt;sum&gt;.</dc:description>`,
+		"<dc:creator>Ada</dc:creator>\n<dc:creator>Bob</dc:creator>", `<dc:language>en</dc:language>`,
 		`<meta property="dcterms:modified">2026-10-18T21:08:12Z</meta>`, `<meta property="schema:accessMode">visual</meta>`,
 		`<meta property="schema:accessModeSufficient">textual,visual</meta>`, `<meta property="schema:accessibilityFeature">MathML</meta>`,
 		`<meta property="schema:accessibilityFeature">structuralNavigation</meta>`, `<meta property="schema:accessibilityHazard">none</meta>`,
@@ -241,13 +250,18 @@ func TestAccessibilityMetadataFollowsTheEvidence(t *testing.T) {
 			t.Errorf("claimed metadata lacks %q:\n%s", want, builder.String())
 		}
 	}
-	// No claim without the page list, nor while a description is an unreviewed draft, nor with no claim at
-	// all (a standard conversion, whose report withholds it: no WCAG claim without --accessible).
-	for _, access := range []Accessibility{{Claim: htmlkit.WCAGClaim}, {Claim: htmlkit.WCAGClaim, Pages: 3, Images: 1, Described: 1, Drafts: 1}, {Pages: 3}} {
+	// No claim without the page list when a print source exists, nor while a description is an
+	// unreviewed draft, nor with no claim at all (a standard conversion, whose report withholds it).
+	for _, access := range []Accessibility{{Claim: htmlkit.WCAGClaim, HasPrintSource: true}, {Claim: htmlkit.WCAGClaim, Pages: 3, Images: 1, Described: 1, Drafts: 1}, {Pages: 3}} {
 		listed := text(access)
 		if strings.Contains(listed, "conformsTo") || strings.Contains(listed, "certifiedBy") || !strings.Contains(listed, "not claimed") {
 			t.Errorf("unearned claim for %+v:\n%s", access, listed)
 		}
+	}
+	// A born-digital publication without a print source may claim conformance without pageNavigation.
+	bornDigital := text(Accessibility{Claim: htmlkit.WCAGClaim})
+	if !strings.Contains(bornDigital, "dcterms:conformsTo=EPUB Accessibility 1.1 - WCAG 2.2 Level AA") {
+		t.Errorf("born-digital package without print source was denied conformance:\n%s", bornDigital)
 	}
 	drafted := text(Accessibility{Images: 3, Described: 2, Drafts: 2})
 	if !strings.Contains(drafted, "1 figure of 3 has no text alternative yet. 2 figure descriptions were drafted by a model and not yet reviewed by the author.") {
@@ -393,6 +407,32 @@ func TestStandardPageClaimFollowsTheReport(t *testing.T) {
 	}
 }
 
+func TestFallbackTitleWithholdsConformance(t *testing.T) {
+	access := Accessibility{Claim: htmlkit.WCAGClaim, Pages: 3, FallbackTitle: true}
+	if got := conformance(access); got != "" {
+		t.Fatalf("conformance with fallback title = %q, want empty", got)
+	}
+	if got := summary(access); !strings.Contains(got, "no descriptive title") {
+		t.Fatalf("summary with fallback title lacks reason:\n%s", got)
+	}
+	fallbackPage := strings.Replace(samplePage, "<title>A &amp; B</title>", "<title>"+htmlkit.FallbackTitle+"</title>", 1)
+	opf, _ := noticePackage(t, fallbackPage, htmlkit.WCAGClaim)
+	for _, unwanted := range []string{"dcterms:conformsTo", "a11y:certifiedBy", "The publication conforms to"} {
+		if strings.Contains(opf, unwanted) {
+			t.Errorf("fallback-title package states %q:\n%s", unwanted, opf)
+		}
+	}
+	if !strings.Contains(opf, "no descriptive title") {
+		t.Errorf("fallback-title package summary lacks reason:\n%s", opf)
+	}
+	doc := paperdoc.FromMap(map[string]any{"frontmatter": map[string]any{"title": htmlkit.FallbackTitle}})
+	p := preparePage(fallbackPage)
+	meta := publicationMetadata(doc, p, Options{Claim: htmlkit.WCAGClaim})
+	if meta.Access.FallbackTitle {
+		t.Error("matching frontmatter title was marked fallback")
+	}
+}
+
 // A sampled description (decision 202) is no draft, and the summary says it was reviewed by AI and
 // sampled, never reviewed by the author.
 func TestSampledDescriptionsAreSaidSo(t *testing.T) {
@@ -519,13 +559,22 @@ func TestConformToEPUBContentModels(t *testing.T) {
 	}
 }
 
-// Every display formula is a named group the keyboard reaches, so a wide one can be scrolled without
-// the page's script (decision 095).
+// Only wide display formulas are marked focusable groups in EPUB (which holds no script), avoiding
+// hundreds of unnecessary Tab stops on narrow equations.
 func TestDisplaysAreFocusable(t *testing.T) {
-	p := preparePage(`<html><head><title>t</title></head><body><div id="d1" data-block="display_math" class="display_math">` +
-		`<span data-kind="math"><math><mi>x</mi></math></span><span data-kind="text">(3)</span></div>` +
-		`<div id="d2" data-block="display_math" class="display_math"><span data-kind="math"><math><mi>y</mi></math></span></div></body></html>`)
+	wideMath := `<math><mrow><mi>a</mi><mo>+</mo><mi>b</mi><mo>+</mo><mi>c</mi><mo>+</mo><mi>d</mi><mo>+</mo><mi>e</mi><mo>+</mo>` +
+		`<mi>f</mi><mo>+</mo><mi>g</mi><mo>+</mo><mi>h</mi><mo>+</mo><mi>i</mi><mo>+</mo><mi>j</mi><mo>+</mo><mi>k</mi><mo>+</mo>` +
+		`<mi>l</mi><mo>+</mo><mi>m</mi><mo>+</mo><mi>n</mi><mo>+</mo><mi>o</mi><mo>+</mo><mi>p</mi><mo>+</mo><mi>q</mi><mo>+</mo>` +
+		`<mi>r</mi><mo>+</mo><mi>s</mi><mo>+</mo><mi>t</mi><mo>+</mo><mi>u</mi><mo>+</mo><mi>v</mi></mrow></math>`
+	wideMatrix := `<math><mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable></math>`
+	p := preparePage(`<html><head><title>t</title></head><body>` +
+		`<div id="narrow" data-block="display_math" class="display_math"><span data-kind="math"><math><mi>x</mi></math></span><span data-kind="text">(1)</span></div>` +
+		`<div id="d1" data-block="display_math" class="display_math"><span data-kind="math">` + wideMath + `</span><span data-kind="text">(3)</span></div>` +
+		`<div id="d2" data-block="display_math" class="display_math"><span data-kind="math">` + wideMatrix + `</span></div></body></html>`)
 	document := p.xhtml(contentDocument{name: FirstDocument, body: p.body.Children})
+	if strings.Contains(document, `id="narrow" data-block="display_math" class="display_math" tabindex="0"`) {
+		t.Errorf("narrow display should not receive tabindex=0:\n%s", document)
+	}
 	for _, want := range []string{`tabindex="0" role="group" aria-label="Equation (3), scrollable"`,
 		`tabindex="0" role="group" aria-label="Display formula, scrollable"`} {
 		if !strings.Contains(document, want) {
@@ -545,5 +594,54 @@ func TestSectionLinkTargetsTheNamedTableCell(t *testing.T) {
 	from, to := p.xhtml(sections[1]), p.xhtml(sections[2])
 	if !strings.Contains(from, `href="section-2.xhtml#entry"`) || strings.Contains(from, `id="entry"`) || strings.Count(to, `id="entry"`) != 1 || !strings.Contains(to, `<td id="entry">Target</td>`) {
 		t.Fatal("cell fragment lost across sections", from, to)
+	}
+}
+
+// A named ORCID link already supplies the text for its icon. An arbitrary
+// linked image with an empty alt must still be reported as missing.
+func TestOrcidLogoInAccessibilityMetadata(t *testing.T) {
+	const image = `<img data-kind="image" src="figs/orcid.svg" data-width-sp="458752" data-height-sp="393216" alt=""/>`
+	const logo = `<a data-external-link="x" href="https://orcid.org/0000-0001-9416-1742" aria-label="ORCID iD 0000-0001-9416-1742">` + image + "</a>"
+	for _, tc := range []struct {
+		name, markup string
+		complete     bool
+	}{
+		{"named", logo, true},
+		{"unnamed", strings.Replace(logo, "ORCID iD 0000-0001-9416-1742", "", 1), false},
+		{"missing", image, false},
+		{"other link", strings.Replace(logo, "orcid.org", "example.org", 1), false},
+		{"large figure", strings.Replace(logo, "458752", "6553600", 1), false},
+		{"placeholder", strings.Replace(logo, "alt=", `data-undescribed="true" alt=`, 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := preparePage(`<html><head><title>Authors</title></head><body><img src="chart.svg" alt="A chart"/>` + tc.markup + "</body></html>")
+			access := evidence(p)
+			meta := accessibilityMetadata(access)
+			if access.Images != 2 || access.Described < 1 || (access.Described == 2) != tc.complete ||
+				slices.Contains(meta, [2]string{"schema:accessModeSufficient", "textual"}) != tc.complete ||
+				slices.Contains(meta, [2]string{"schema:accessibilityFeature", "alternativeText"}) != tc.complete {
+				t.Errorf("figure counts or discovery metadata incorrect: %+v %v", access, meta)
+			}
+		})
+	}
+}
+
+func TestImageHeadingInNavigation(t *testing.T) {
+	for _, image := range []string{
+		`<img data-kind="image" src="figs/title.svg" alt="Methods &amp; results"/>`,
+		`<svg data-kind="image" role="img" aria-label="Methods &amp; results"><text>unrelated</text></svg>`,
+	} {
+		page := strings.Replace(samplePage, "<math><mi>y</mi></math>", image, 1)
+		page = strings.Replace(page, `href="#h2"></a>`, `href="#h2" aria-label="Heading"></a>`, 1)
+		p := preparePage(page)
+		docs, _ := splitPage(p)
+		nav := navigation(p, docs, nil, p.title())
+		wellFormed(t, "nav", nav)
+		if !strings.Contains(nav, `<a href="section-2.xhtml#h2">Methods &amp; results</a>`) {
+			t.Errorf("heading alternative missing from navigation: %s", nav)
+		}
+		if !strings.Contains(p.xhtml(docs[2]), `<title>Methods &amp; results — A &amp; B</title>`) {
+			t.Error("section document title lost the alternative")
+		}
 	}
 }

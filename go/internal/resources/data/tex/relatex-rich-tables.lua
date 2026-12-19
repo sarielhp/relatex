@@ -22,7 +22,7 @@ local virtual_font = require('relatex-virtual-font')
 local cell_attr = luatexbase.new_attribute('relatex.table.cell')
 local table_attr, contexts, emit
 local cells, serial, stack = {}, 0, {}
-local last_cells, sections_seen, noalign_cells = {}, {}, {}
+local last_cells, sections_seen, noalign_cells, preamble_emitted = {}, {}, {}, {}
 -- The cell boxes of the rows matched on the page being captured, each to its rich cell.
 local cell_boxes = {}
 -- The boxes of a tabularray row's vertical rules (drawn over the row after its cells), on the page being captured:
@@ -153,6 +153,109 @@ local function preamble_columns(preamble)
   if type(preamble) ~= 'string' or preamble == '' then return nil end
   return parse_sequence(preamble)
 end
+local function safe_table_dimen(name)
+  local ok, v = pcall(function() return tex.dimen[name] end)
+  if ok and type(v) == 'number' then return math.floor(v) end
+  return nil
+end
+local function snapshot_rule_meta(context)
+  if not context or context.rule_meta then return end
+  local heavy = safe_table_dimen('heavyrulewidth')
+  local light = safe_table_dimen('lightrulewidth')
+  local cmid = safe_table_dimen('cmidrulewidth')
+  local booktabs = nil
+  if heavy ~= nil or light ~= nil or cmid ~= nil then
+    booktabs = {heavy_rule_width_sp = heavy, light_rule_width_sp = light, cmidrule_width_sp = cmid}
+  end
+  context.rule_meta = {
+    rule_width_sp = safe_table_dimen('arrayrulewidth'),
+    double_rule_sep_sp = safe_table_dimen('doublerulesep'),
+    booktabs_rules = booktabs
+  }
+end
+local parse_vrules_into
+local function parse_vrules_one(s, i, vrules)
+  while true do
+    i = skip_spaces(s, i)
+    local ch = s:sub(i, i)
+    if ch == '|' then
+      vrules[#vrules] = vrules[#vrules] + 1
+      i = i + 1
+    elseif ch == ':' or ch == ';' then
+      i = i + 1
+    elseif ch == '@' or ch == '!' or ch == '>' or ch == '<' then
+      local _, next_i = braced_at(s, skip_spaces(s, i + 1))
+      if not next_i then return nil end
+      i = next_i
+    else break end
+  end
+  if i > #s then return i end
+  local ch = s:sub(i, i)
+  if plain_columns[ch] then
+    vrules[#vrules + 1] = 0
+    return i + 1
+  end
+  local arguments = column_braced_args[ch]
+  if not arguments then return nil end
+  for _ = 1, arguments do
+    local _, next_i = braced_at(s, skip_spaces(s, i + 1))
+    if not next_i then return nil end
+    i = next_i
+  end
+  vrules[#vrules + 1] = 0
+  return i
+end
+local function parse_vrules_rep(s, i, vrules)
+  i = skip_spaces(s, i + 1)
+  local ch, count = s:sub(i, i), nil
+  if ch == '{' then
+    local number, next_i = braced_at(s, i)
+    count = number and tonumber(number:match('^%s*(%d+)%s*$'))
+    if not count then return nil end
+    i = next_i
+  elseif ch:match('%d') then
+    local digits = s:sub(i):match('^%d+')
+    count, i = tonumber(digits), i + #digits
+  else return nil end
+  i = skip_spaces(s, i)
+  if i > #s then return nil end
+  if s:sub(i, i) == '{' then
+    local spec, next_i = braced_at(s, i)
+    if not spec then return nil end
+    for _ = 1, count do
+      if not parse_vrules_into(spec, vrules) then return nil end
+    end
+    return next_i
+  end
+  local next_i = nil
+  for _ = 1, count do
+    local after = parse_vrules_one(s, i, vrules)
+    if not after then return nil end
+    next_i = after
+  end
+  return next_i or i
+end
+parse_vrules_into = function(s, vrules)
+  local i = 1
+  while i <= #s do
+    i = skip_spaces(s, i)
+    if i > #s then break end
+    local ch = s:sub(i, i)
+    if ch == '*' then
+      i = parse_vrules_rep(s, i, vrules)
+    else
+      i = parse_vrules_one(s, i, vrules)
+    end
+    if not i then return false end
+  end
+  return true
+end
+local function parse_preamble_vrules(preamble)
+  if type(preamble) ~= 'string' or preamble == '' then return nil end
+  local vrules = {0}
+  if not parse_vrules_into(preamble, vrules) or #vrules < 2 then return nil end
+  return vrules
+end
 local function mark_enclosing_cells_nested(table_id)
   local function mark(serial_id)
     local declaration = cells[serial_id]
@@ -234,6 +337,7 @@ function M.begin_cell(row, column, kind, colspan, padding)
   local id = tex.getattribute(table_attr)
   local context = contexts[id]
   if not context or not context.modern then return end
+  snapshot_rule_meta(context)
   mark_enclosing_cells_nested(id)
   if not context.tblr then row, column = own_coordinates(context, row, column, colspan) end
   if context.raw_row ~= row then
@@ -331,7 +435,10 @@ function M.in_cell()
 end
 function M.core_preamble_begin()
   local context = contexts[tex.getattribute(table_attr)]
-  if context and not M.in_cell() then context.core_collecting, context.core_columns = true, 0 end
+  if context and not M.in_cell() then
+    context.core_collecting, context.core_columns = true, 0
+    snapshot_rule_meta(context)
+  end
 end
 function M.core_column()
   local context = contexts[tex.getattribute(table_attr)]
@@ -1282,6 +1389,18 @@ function M.capture(box, page)
   end)
   for _, row in ipairs(rows) do emit('rich_table', {type = 'row', source = 'native-array-cells', snapshot = row}) end
   for id, counts in pairs(state.counts) do
+    local ctx = contexts[id]
+    if ctx and ctx.modern and not preamble_emitted[id] then
+      preamble_emitted[id] = true
+      local meta = ctx.rule_meta or {}
+      local vrules = (not ctx.tblr) and parse_preamble_vrules(ctx.preamble) or nil
+      if vrules or meta.rule_width_sp ~= nil or meta.double_rule_sep_sp ~= nil or meta.booktabs_rules ~= nil then
+        emit('rich_table', {type = 'preamble', source = 'native-array-cells', table = id,
+          preamble = ctx.preamble, vrules = vrules,
+          rule_width_sp = meta.rule_width_sp, double_rule_sep_sp = meta.double_rule_sep_sp,
+          booktabs_rules = meta.booktabs_rules})
+      end
+    end
     local glyphs = state.glyphs[id] or {}
     for first = 1, #glyphs, 128 do
       local chunk = {}

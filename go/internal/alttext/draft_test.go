@@ -209,7 +209,7 @@ func TestDrafterKeepsALongDescriptionAfterAnEmptyLine(t *testing.T) {
 	if entry := reread.Entries["disk"]; entry == nil || entry.Alt != "A plot of disk." || entry.Long != "The horizontal axis is the step." {
 		t.Fatalf("drafted entry %+v", entry)
 	}
-	if page := ReviewPage(figdesc.Figures("../../..", document), reread); !strings.Contains(page, "<dt>Short description</dt><dd>The horizontal axis is the step.</dd>") {
+	if page := ReviewPage(figdesc.Figures("../../..", document), reread); !strings.Contains(page, "<dt>Short description</dt><dd dir=\"auto\">The horizontal axis is the step.</dd>") {
 		t.Errorf("the review page lacks the long description:\n%s", page)
 	}
 }

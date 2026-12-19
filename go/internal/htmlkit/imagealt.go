@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
@@ -26,13 +27,13 @@ func UndescribedSpan(span *paperdoc.Span) bool {
 	if span.Decorative != nil && *span.Decorative {
 		return false
 	}
-	return span.Alt == nil || strings.TrimSpace(*span.Alt) == ""
+	return span.Alt == nil || !figdesc.HasText(*span.Alt)
 }
 
 // ImageAltSpan is an image's text alternative: the description the paper's relatex/alt.toml gave it
 // (decision 086), else the label its float's caption is typeset with, else UndescribedImage.
 func ImageAltSpan(span *paperdoc.Span, captionLabel string) string {
-	if span != nil && span.Alt != nil && strings.TrimSpace(*span.Alt) != "" {
+	if span != nil && span.Alt != nil && figdesc.HasText(*span.Alt) {
 		return *span.Alt
 	}
 	if label := strings.TrimSpace(captionLabel); label != "" {

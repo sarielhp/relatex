@@ -8,6 +8,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/contrast"
+	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/paintmodel"
 	"github.com/sarielhp/relatex/internal/rubynum"
 	"github.com/sarielhp/relatex/internal/tablemodel"
@@ -19,16 +20,19 @@ type shrunkCell struct {
 }
 
 type richCheck struct {
-	root    string
-	anchors map[[2]int]string
-	shrunk  *[]shrunkCell
-	table   string
-	records *tablemodel.TableRecords
-	layout  *tablemodel.Layout
-	color   string
+	root      string
+	nodes     map[string]any
+	anchors   map[[2]int]string
+	shrunk    *[]shrunkCell
+	headerIDs *[]string
+	table     string
+	records   *tablemodel.TableRecords
+	layout    *tablemodel.Layout
+	headerMap *htmlkit.TableHeaderMap
+	color     string
 }
 
-func (r *richCheck) validate(table tableObservation, span tableSpan, name string) {
+func (r *richCheck) validate(table tableObservation, span tableSpan, name string, explicitNamed bool) {
 	r.table = toS(span.id)
 	r.layout, r.records = readDisplayedLayout(r.root, span.grid.object())
 	expected := []string{"data-grid-meta", "data-kind", "data-schema", "id", "style"}
@@ -37,18 +41,38 @@ func (r *richCheck) validate(table tableObservation, span tableSpan, name string
 	}
 	if name != "" {
 		expected = append(expected, "aria-labelledby")
+	} else if explicitNamed {
+		expected = append(expected, "aria-label")
 	}
 	slices.Sort(expected)
 	if !equalValues([]any{table.id.raw, table.kind.raw, table.schema.raw, table.attributes.raw, table.name.raw, table.visible.raw},
 		[]any{span.id, "table_grid", tablemodel.Version, canonjson.Strings(expected), nameValue(name), true}) {
 		fail("Browser changed rich table markup")
 	}
-	shape := []any{map[string]any{"tag": "COLGROUP", "attributes": []any{}}, map[string]any{"tag": "TBODY", "attributes": []any{}}}
+	display := must(r.layout.DisplayRows())
+	r.headerMap = htmlkit.BuildTableHeaderMap(r.table, display, r.layout, func(cellID string) bool {
+		node, ok := r.nodes[cellID].(map[string]any)
+		return ok && node["type"] == "table_cell"
+	})
+	layoutHeaders := r.layout.HeaderRows()
+	headerRows, _ := r.records.Grid["header_rows"].([]any)
+	footerRows, _ := r.records.Grid["footer_rows"].([]any)
+	headEnd, footStart := htmlkit.RichTableSectionBounds(display, layoutHeaders, headerRows, footerRows)
+	shapeEntries := []tableShapeEntry{{Tag: "COLGROUP", Attributes: []any{}}}
+	if headEnd > 0 {
+		shapeEntries = append(shapeEntries, tableShapeEntry{Tag: "THEAD", Attributes: []any{}})
+	}
+	if headEnd < footStart {
+		shapeEntries = append(shapeEntries, tableShapeEntry{Tag: "TBODY", Attributes: []any{}})
+	}
+	if footStart < len(display) {
+		shapeEntries = append(shapeEntries, tableShapeEntry{Tag: "TFOOT", Attributes: []any{}})
+	}
+	shape := toCanon(shapeEntries)
 	expectEqual(table.shape.required(), shape, "Browser changed rich table structure")
 	richMeasure(table.width, pixels(rubynum.Sum(r.layout.ColumnWidths)), tolerance)
 	r.verifyColumns(table.columns.list())
 	rows := table.rows.list()
-	display := must(r.layout.DisplayRows())
 	rejectIf(len(rows) != len(display), "Browser changed rich table row count")
 	for index, value := range rows {
 		r.verifyRow(readRow(value), display[index])
@@ -56,7 +80,7 @@ func (r *richCheck) validate(table tableObservation, span tableSpan, name string
 }
 
 func (r *richCheck) verifyRow(row rowObservation, entry tablemodel.DisplayRow) {
-	rich := map[string]any{"row": int64(entry.Row), "page": entry.Page, "occurrence": int64(entry.Occurrence), "role": entry.Role}
+	rich := toCanon(richRowExpect{Row: int64(entry.Row), Page: entry.Page, Occurrence: int64(entry.Occurrence), Role: entry.Role})
 	expectEqual(row.richRow.raw, rich, "Browser changed logical/physical table row ownership")
 	expected := []string{"data-occurrence", "data-page", "data-role", "data-row", "style"}
 	headers, _ := r.records.Grid["header_rows"].([]any)
@@ -104,14 +128,48 @@ func (r *richCheck) verifyColumns(columns []any) {
 	}
 }
 
-func (r *richCheck) verifyCell(observed cellObservation, placed *tablemodel.Cell, occurrence int) {
-	cell := r.records.CellRecord(placed.ID)
-	scope := r.layout.CellScope(placed)
-	anchor := ""
-	if occurrence == 0 {
-		anchor = r.anchors[[2]int{int(placed.Row), int(placed.Column)}]
+func (r *richCheck) expectedCellAnchor(placed *tablemodel.Cell, occurrence int) string {
+	if occurrence != 0 {
+		return ""
 	}
-	tag, attributes := cellMarkup(scope != "", checkCellAnchor(observed, anchor, richCellMarkup(cell)))
+	if anchor := r.anchors[[2]int{int(placed.Row), int(placed.Column)}]; anchor != "" {
+		return anchor
+	}
+	if r.headerMap == nil {
+		return ""
+	}
+	headerID := r.headerMap.IDs[placed.ID]
+	if headerID != "" && r.headerIDs != nil && headerID != placed.ID {
+		*r.headerIDs = append(*r.headerIDs, headerID)
+	}
+	return headerID
+}
+
+func (r *richCheck) expectedCellAttrs(placed *tablemodel.Cell, cell map[string]any) []string {
+	attrs := richCellMarkup(cell)
+	if r.headerMap != nil && r.headerMap.Headers[placed.ID] != "" {
+		attrs = append(slices.Clone(attrs), "headers")
+		slices.Sort(attrs)
+	}
+	return attrs
+}
+
+func (r *richCheck) verifyHeaders(observed cellObservation, id string) {
+	expected := ""
+	if r.headerMap != nil {
+		expected = r.headerMap.Headers[id]
+	}
+	if observed.headers.present != (expected != "") || observed.headers.present && observed.headers.raw != expected {
+		fail("Browser changed header associations for cell %s (expected %q, saw %v)", id, expected, observed.headers.raw)
+	}
+}
+
+func (r *richCheck) verifyCell(observed cellObservation, placed *tablemodel.Cell, occurrence int) {
+	r.verifyHeaders(observed, placed.ID)
+	cell := r.records.CellRecord(placed.ID)
+	scope := r.layout.HTMLCellScope(placed)
+	anchor := r.expectedCellAnchor(placed, occurrence)
+	tag, attributes := cellMarkup(scope != "", checkCellAnchor(observed, anchor, anchor != "" && anchor == placed.ID, r.expectedCellAttrs(placed, cell)))
 	if !equalValues([]any{observed.tag.raw, observed.attributes.raw, observed.visible.raw}, []any{tag, attributes, true}) ||
 		scope != "" && observed.scope.raw != scope {
 		fail("Browser changed rich table cell markup: %v %v visible=%v, expected %s %v scope %q (%v)", observed.tag.raw, observed.attributes.raw, observed.visible.raw, tag, attributes, scope, observed.scope.raw)
@@ -269,13 +327,19 @@ func tableCellAnchors(grid, nodes map[string]any) map[[2]int]string {
 	return anchors
 }
 
-func checkCellAnchor(cell cellObservation, expected string, attributes []string) []string {
+func checkCellAnchor(cell cellObservation, expected string, focus bool, attributes []string) []string {
+	// Generated header IDs describe associations. Only a cell that is a
+	// reference destination takes focus, and only by fragment navigation.
+	rejectIf(cell.tabIndex.present != focus || focus && cell.tabIndex.raw != "-1", "Browser changed table cell focus")
 	if expected == "" {
 		rejectIf(cell.id.present, "Unexpected table cell destination")
 		return attributes
 	}
 	expectEqual(cell.id.raw, expected, "Browser changed table cell destination")
 	names := append(slices.Clone(attributes), "id")
+	if focus {
+		names = append(names, "tabindex")
+	}
 	slices.Sort(names)
 	return names
 }

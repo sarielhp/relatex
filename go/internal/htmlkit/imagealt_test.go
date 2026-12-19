@@ -67,6 +67,10 @@ func TestImageAlternative(t *testing.T) {
 	if !Undescribed(captioned) || ImageAlt(captioned, "Figure 3") != "Figure 3" {
 		t.Errorf("an undescribed image in a captioned float takes the caption's label")
 	}
+	invisible := map[string]any{"type": "image", "alt": "\u2066\u200b\u2069"}
+	if !Undescribed(invisible) || ImageAlt(invisible, "Figure 3") != "Figure 3" || ImageAlt(invisible, "") != UndescribedImage {
+		t.Error("invisible text displaced the missing-image warning")
+	}
 	outside := map[string]any{"type": "image"}
 	if !Undescribed(outside) || ImageAlt(outside, "") != "Undescribed image" {
 		t.Errorf("an undescribed image outside a float says so")

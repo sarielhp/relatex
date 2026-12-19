@@ -3,6 +3,7 @@ package browser
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/html"
@@ -55,5 +56,25 @@ func TestImageSpansCountASymbolsImage(t *testing.T) {
 	spans := imageSpans(readPaper("../../..", document))
 	if len(spans) != 1 || spans[0].id.raw != "duck" {
 		t.Fatalf("image spans %v", spans)
+	}
+}
+
+func TestDisclosureControlAnchors(t *testing.T) {
+	doc := pictureDocument(labelledPicture)
+	doc["main_block_order"] = doc["block_order"]
+	picture := asMap(fetchList(fetchMap(fetchMap(doc, "nodes"), "n-0"), "content")[0])
+	want := []string{"main"}
+	for _, part := range []string{"plain", "long_description", "description_details"} {
+		switch part {
+		case "long_description":
+			picture[part] = "A line."
+			want = append(want, "n-0-image-description", "n-0-image-details", "n-0-image-summary")
+		case "description_details":
+			picture[part] = "It goes up."
+			want = append(want, "n-0-image-more")
+		}
+		if got := pageAnchors(readPaper("../../..", doc)); !slices.Equal(got, want) {
+			t.Errorf("%s: page anchors %v, want %v", part, got, want)
+		}
 	}
 }

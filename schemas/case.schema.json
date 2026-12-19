@@ -5,6 +5,7 @@
   "required": ["kind", "status", "issue", "origin", "observable"],
   "properties": {
     "id": { "type": "string", "description": "YYYYMMDD-short-name: the directory's name (optional; when present it must match)" },
+    "accessible": { "type": "boolean", "description": "Run tools/run_paper with --accessible (for cases observing WCAG/EPUB/PDF-UA claims or accessible-only structural checks)" },
     "first_run": { "type": "object", "description": "A coverage case's first conversion, as its author recorded it" },
     "kind": { "enum": ["issue", "coverage"] },
     "status": { "enum": ["open", "fixed", "coverage"] },

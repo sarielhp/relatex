@@ -6,6 +6,10 @@ import (
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/tablemodel/tablefixture"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
+	"github.com/sarielhp/relatex/internal/typstsource/typstfloats"
+	"github.com/sarielhp/relatex/internal/typstsource/typsttables"
 )
 
 // tallTestGrid: a breakable grid of ~610pt model height (two rows of ~305pt).
@@ -20,7 +24,7 @@ func tallTestGrid(first, second string) *paperdoc.Grid {
 	doc := testDocument([]map[string]any{{"id": "p1", "type": "paragraph",
 		"content": []any{tablefixture.Span("g1", gmap)}}}, nil, nil)
 	grid := paperdoc.FromMap(doc).Nodes["p1"].Content[0].Grid
-	if !tableBreakable(grid) || tableModelHeight(grid) <= 600 {
+	if !typsttables.TableBreakable(grid) || typsttables.TableModelHeight(grid) <= 600 {
 		panic("tallTestGrid: the fixture grid must be breakable and over 600pt")
 	}
 	return grid
@@ -33,6 +37,7 @@ func tallTestGrid(first, second string) *paperdoc.Grid {
 // The same table beside the wide float is set whole (the next test), as
 // papers5/1210's top-level tables beside its wide figures must be to compile.
 func TestTopLevelBreakableTableBreaksBesideADocumentWideFloat(t *testing.T) {
+	var env core.Env
 	grid := tallTestGrid("a", "b")
 	w, h := int64(40_000_000), int64(10_000_000)
 	nodes := map[string]*paperdoc.Node{
@@ -50,20 +55,20 @@ func TestTopLevelBreakableTableBreaksBesideADocumentWideFloat(t *testing.T) {
 			WidthSP: new(int64(4_000_000)), HeightSP: new(int64(19_660_800))}, {Grid: emptyGrid()}}}
 	}
 	e := headTestExporter(nodes)
-	e.page = pageSetup{width: 612, height: 792, left: 49, right: 49, top: 72, bottom: 72, columns: 2, gutter: 12, derived: true}
-	if !strings.Contains(e.wideFloatOptions(nodes["fig1"]), "parent") {
+	e.ctx.Page = pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Top: 72, Bottom: 72, Columns: 2, Gutter: 12, Derived: true}
+	if !strings.Contains(typstfloats.WideFloatOptions(e.ctx, nodes["fig1"]), "parent") {
 		t.Fatal("the fixture figure must span the columns")
 	}
-	if got := e.parentNeighbours("", ""); len(got) != 0 {
+	if got := typstfloats.ParentNeighbours(e.ctx, env, "", ""); len(got) != 0 {
 		t.Fatalf("an anchorless top-level table's neighbours = %v, want none", got)
 	}
-	if got := e.parentNeighbours("", "body"); len(got) != 0 {
+	if got := typstfloats.ParentNeighbours(e.ctx, env, "", "body"); len(got) != 0 {
 		t.Fatalf("a far top-level table's neighbours = %v, want none (the wide float is out of reach)", got)
 	}
-	if e.parentFloatedIn("", "body") {
+	if typstfloats.ParentFloatedIn(e.ctx, env, "", "body") {
 		t.Error("a top-level table far from a document-wide float must not be parent-floated by it")
 	}
-	rendered := e.table(grid)
+	rendered := typsttables.Table(e.ctx, env, grid)
 	if !strings.Contains(rendered, "#table(") {
 		t.Fatalf("the top-level table did not render as a table:\n%s", rendered)
 	}
@@ -72,13 +77,12 @@ func TestTopLevelBreakableTableBreaksBesideADocumentWideFloat(t *testing.T) {
 			t.Errorf("a far top-level breakable table must still break, found %q in:\n%s", banned, rendered)
 		}
 	}
-	e.tableDepth = 1
-	if e.gridScaled(grid) {
+	if gridScaled(e.ctx, env, grid) {
 		t.Error("a top-level grid far from a wide float is never scaled")
 	}
-	e.tableScaleReport("body")
-	if len(e.losses) != 0 {
-		t.Errorf("a far top-level table was reported scaled: %v", e.losses)
+	tableScaleReport(e.ctx, env, "body")
+	if len(e.ctx.Losses.All()) != 0 {
+		t.Errorf("a far top-level table was reported scaled: %v", e.ctx.Losses.All())
 	}
 }
 
@@ -86,6 +90,7 @@ func TestTopLevelBreakableTableBreaksBesideADocumentWideFloat(t *testing.T) {
 // page break in it beside the parent float trips the tag builder exactly as a
 // break inside a float does (papers5/1210's top-level tables).
 func TestTopLevelTableBesideANearWideFloatIsSetWhole(t *testing.T) {
+	var env core.Env
 	grid := tallTestGrid("a", "b")
 	w, h := int64(40_000_000), int64(10_000_000)
 	nodes := map[string]*paperdoc.Node{
@@ -96,12 +101,12 @@ func TestTopLevelTableBesideANearWideFloatIsSetWhole(t *testing.T) {
 		"body": {ID: "body", Type: "paragraph", Content: []*paperdoc.Span{{Grid: grid}}},
 	}
 	e := headTestExporter(nodes)
-	e.page = pageSetup{width: 612, height: 792, left: 49, right: 49, top: 72, bottom: 72, columns: 2, gutter: 12, derived: true}
-	if neighbours := e.parentNeighbours("", "body"); len(neighbours) != 1 || neighbours[0].ID != "fig1" {
+	e.ctx.Page = pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Top: 72, Bottom: 72, Columns: 2, Gutter: 12, Derived: true}
+	if neighbours := typstfloats.ParentNeighbours(e.ctx, env, "", "body"); len(neighbours) != 1 || neighbours[0].ID != "fig1" {
 		t.Fatalf("a near top-level table's neighbours = %v, want the wide figure", neighbours)
 	}
-	rendered := e.table(grid)
-	if !strings.Contains(rendered, "#block(breakable: false)[#layout(size => { let m = measure([") {
+	rendered := typsttables.Table(e.ctx, env, grid)
+	if !strings.HasPrefix(rendered, "#block(breakable: false)[") {
 		t.Errorf("a top-level table beside a near wide float must be set whole:\n%s", rendered)
 	}
 }
@@ -111,6 +116,7 @@ func TestTopLevelTableBesideANearWideFloatIsSetWhole(t *testing.T) {
 // so floatOrder does not mark it table-bearing (T46 round 5). Whether it counts
 // as a neighbour is by parent scope alone (below).
 func TestHoldsTableFindsOnlyGrids(t *testing.T) {
+	var env core.Env
 	w, h := int64(40_000_000), int64(10_000_000)
 	nodes := map[string]*paperdoc.Node{
 		"root":  {ID: "root", Type: "document", Children: []string{"fimg", "ftab", "fnest", "tf"}},
@@ -125,48 +131,47 @@ func TestHoldsTableFindsOnlyGrids(t *testing.T) {
 		"tb":    {ID: "tb", Type: "paragraph", Content: []*paperdoc.Span{{Grid: emptyGrid()}}},
 	}
 	e := headTestExporter(nodes)
-	if e.holdsTable(nodes["fimg"]) {
+	if typstfloats.HoldsTable(e.ctx, nodes["fimg"]) {
 		t.Error("a figure float with no table (an image only) must not hold a table")
 	}
-	if !e.holdsTable(nodes["ftab"]) {
+	if !typstfloats.HoldsTable(e.ctx, nodes["ftab"]) {
 		t.Error("a figure wrapping a tabular must hold a table")
 	}
-	if !e.holdsTable(nodes["fnest"]) {
+	if !typstfloats.HoldsTable(e.ctx, nodes["fnest"]) {
 		t.Error("a grid under a nested block must count as held")
 	}
-	if e.holdsTable(nil) {
+	if typstfloats.HoldsTable(e.ctx, nil) {
 		t.Error("no float holds no table")
 	}
-	if e.holdsTable(&paperdoc.Node{ID: "gone", Type: "figure_float", Children: []string{"missing"}}) {
+	if typstfloats.HoldsTable(e.ctx, &paperdoc.Node{ID: "gone", Type: "figure_float", Children: []string{"missing"}}) {
 		t.Error("a float whose body ids are unknown holds no table, and must not fail")
 	}
-	items, _ := e.floatOrder()
-	byBlock := map[string]floatItem{}
+	items, _ := typstfloats.FloatOrder(e.ctx, env)
+	byBlock := map[string]typstfloats.FloatItem{}
 	for _, item := range items {
-		byBlock[item.block] = item
+		byBlock[item.Block] = item
 	}
-	if byBlock["fimg"].table {
+	if byBlock["fimg"].Table {
 		t.Error("floatOrder: an image-only figure must not be table-bearing")
 	}
-	if !byBlock["ftab"].table || !byBlock["tf"].table {
+	if !byBlock["ftab"].Table || !byBlock["tf"].Table {
 		t.Errorf("floatOrder: a figure wrapping a tabular and a table float must be table-bearing: %+v", items)
 	}
 	// The neighbour consequence is by parent scope, not by holding a table: the
 	// image-only wide figure beside the table float still sets its table whole
 	// (papers5/1210's wide image figures beside its tables trip the tag builder
 	// when those tables break), and giving it a tabular changes nothing there.
-	e.page = pageSetup{width: 612, height: 792, left: 49, right: 49, top: 72, bottom: 72, columns: 2, gutter: 12, derived: true}
-	e.tableFloat = nodes["tf"]
-	if !strings.Contains(e.wideFloatOptions(nodes["fimg"]), "parent") {
+	e.ctx.Page = pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Top: 72, Bottom: 72, Columns: 2, Gutter: 12, Derived: true}
+	env.TableFloat = nodes["tf"]
+	if !strings.Contains(typstfloats.WideFloatOptions(e.ctx, nodes["fimg"]), "parent") {
 		t.Fatal("the fixture figure must span the columns")
 	}
-	if !e.parentFloated() {
+	if !typstfloats.ParentFloated(e.ctx, env) {
 		t.Error("an image-only wide figure beside the table's float must set its table whole")
 	}
 	nodes["imgb"].Content = append(nodes["imgb"].Content, &paperdoc.Span{Grid: emptyGrid()})
-	e.parentFloat, e.parentFloatIn = nil, ""
-	e.parentNeighboursCache, e.parentNeighboursIn, e.parentNeighboursSet = nil, "", false
-	if !e.parentFloated() {
+	installUnits(e.ctx)
+	if !typstfloats.ParentFloated(e.ctx, env) {
 		t.Error("a wide figure wrapping a tabular beside the table's float must set its table whole")
 	}
 }
@@ -176,6 +181,7 @@ func TestHoldsTableFindsOnlyGrids(t *testing.T) {
 // the page's worth of recorded height untouched, so the candidate still counts
 // (the reach errs towards counting a parent float; T46 round 5).
 func TestParentReachAcrossFloatsWithNoRecordedHeight(t *testing.T) {
+	var env core.Env
 	w := int64(40_000_000)
 	nodes := map[string]*paperdoc.Node{
 		"root": {ID: "root", Type: "document", Children: []string{"w", "m1", "m2", "m3", "t"}},
@@ -191,21 +197,21 @@ func TestParentReachAcrossFloatsWithNoRecordedHeight(t *testing.T) {
 			Content: []*paperdoc.Span{{Type: "text", Text: new("x")}}}
 	}
 	e := headTestExporter(nodes)
-	e.page = pageSetup{width: 612, height: 792, left: 49, right: 49, top: 72, bottom: 72, columns: 2, gutter: 12, derived: true}
+	e.ctx.Page = pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Top: 72, Bottom: 72, Columns: 2, Gutter: 12, Derived: true}
 	for _, id := range []string{"w", "m1", "m2", "m3"} {
-		if got := e.floatRecordedHeight(id); got != 0 {
+		if got := typstfloats.FloatRecordedHeight(e.ctx, id); got != 0 {
 			t.Fatalf("%s recorded height = %v, want 0 (the fixture records none)", id, got)
 		}
 	}
-	if !strings.Contains(e.wideFloatOptions(nodes["w"]), "parent") {
+	if !strings.Contains(typstfloats.WideFloatOptions(e.ctx, nodes["w"]), "parent") {
 		t.Fatal("the fixture wide float must span the columns")
 	}
-	e.tableFloat = nodes["t"]
-	neighbours := e.parentNeighbours("t", "")
+	env.TableFloat = nodes["t"]
+	neighbours := typstfloats.ParentNeighbours(e.ctx, env, "t", "")
 	if len(neighbours) != 1 || neighbours[0].ID != "w" {
 		t.Fatalf("neighbours across unmeasured floats = %v, want only the wide float", neighbours)
 	}
-	if !e.parentFloated() {
+	if !typstfloats.ParentFloated(e.ctx, env) {
 		t.Error("a wide float across floats with no recorded height must still set the table whole")
 	}
 }
@@ -214,6 +220,7 @@ func TestParentReachAcrossFloatsWithNoRecordedHeight(t *testing.T) {
 // recorded heights sum in the float's height, and the float's caption reserve is
 // kept once for the float, not once per table (T46 round 5).
 func TestTwoTablesInOneFloatAreEachSetWholeWithOneCaptionReserve(t *testing.T) {
+	var env core.Env
 	first, second := tallTestGrid("a", "b"), tallTestGrid("e", "f")
 	w, h := int64(40_000_000), int64(10_000_000)
 	nodes := map[string]*paperdoc.Node{
@@ -223,28 +230,28 @@ func TestTwoTablesInOneFloatAreEachSetWholeWithOneCaptionReserve(t *testing.T) {
 			{Type: "image", WidthSP: &w, HeightSP: &h}, {Grid: emptyGrid()}}},
 		"tf": {ID: "tf", Type: "table_float", Children: []string{"tb", "cap"}},
 		"tb": {ID: "tb", Type: "paragraph", Content: []*paperdoc.Span{
-			{Grid: first, HeightSP: new(int64(1))}, {Grid: second, HeightSP: new(int64(1))}}},
+			{Grid: first}, {Grid: second}}},
 		"cap": {ID: "cap", Type: "float_caption"},
 	}
 	e := headTestExporter(nodes)
-	e.page = pageSetup{width: 612, height: 792, left: 49, right: 49, top: 72, bottom: 72, columns: 2, gutter: 12, derived: true, textSize: 10}
-	e.tableFloat = nodes["tf"]
-	if !e.holdsTable(nodes["tf"]) {
+	e.ctx.Page = pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Top: 72, Bottom: 72, Columns: 2, Gutter: 12, Derived: true, TextSize: 10}
+	env.TableFloat = nodes["tf"]
+	if !typstfloats.HoldsTable(e.ctx, nodes["tf"]) {
 		t.Fatal("a float holding two tabulars must hold a table")
 	}
-	wantHeight := 12 + tableModelHeight(first) + tableModelHeight(second)
-	if got := e.floatRecordedHeight("tf"); got < wantHeight-0.01 || got > wantHeight+0.01 {
+	wantHeight := 12 + typsttables.TableModelHeight(first) + typsttables.TableModelHeight(second)
+	if got := typstfloats.FloatRecordedHeight(e.ctx, "tf"); got < wantHeight-0.01 || got > wantHeight+0.01 {
 		t.Errorf("two tables' recorded height = %v, want both grids plus the caption line (%v)", got, wantHeight)
 	}
-	if got := e.wholeTableReserve(); got != 12 {
+	if got := typstfloats.WholeTableReserve(e.ctx, env); got != 12 {
 		t.Errorf("reserve = %v, want the float's one caption line (12), not one per table", got)
 	}
-	if !e.parentFloated() {
+	if !typstfloats.ParentFloated(e.ctx, env) {
 		t.Fatal("the wide neighbour must set the float's tables whole")
 	}
 	for name, grid := range map[string]*paperdoc.Grid{"first": first, "second": second} {
-		rendered := e.table(grid)
-		if !strings.Contains(rendered, "#block(breakable: false)[#layout(") {
+		rendered := typsttables.Table(e.ctx, env, grid)
+		if !strings.HasPrefix(rendered, "#block(breakable: false)[") {
 			t.Errorf("the %s table in a float with two tables was not set whole beside the wide float:\n%s", name, rendered)
 		}
 	}

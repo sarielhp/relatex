@@ -23,7 +23,7 @@
     shape: [...table.children].map(e => ({tag: e.tagName, attributes: attributes(e)})),
     ...(table.dataset.schema === 'table-2' ? {schema: 'table-2',
       columns: [...table.querySelectorAll(':scope > colgroup > col')].map(col => ({width_sp: Number(col.dataset.widthSp), ...size(col)}))} : {}),
-    rows: table.tBodies.length === 1 ? [...table.tBodies[0].rows].map((row, rowIndex) => ({
+    rows: [...table.rows].map((row, rowIndex) => ({
       attributes: attributes(row), shape: [...row.children].map(e => e.tagName),
       ...(row.dataset.row !== undefined ? {rich_row: {row:Number(row.dataset.row),page:Number(row.dataset.page),
         occurrence:Number(row.dataset.occurrence),role:row.dataset.role}} : {}),
@@ -31,6 +31,8 @@
         const text = cell.querySelector(':scope > [data-cell-text]'), style = text && getComputedStyle(text);
         const cellBox = cell.getBoundingClientRect();
         return {tag: cell.tagName, ...(cell.id ? {id:cell.id} : {}), ...(cell.hasAttribute('scope') ? {scope: cell.getAttribute('scope')} : {}),
+          ...(cell.hasAttribute('tabindex') ? {tabindex: cell.getAttribute('tabindex')} : {}),
+          ...(cell.hasAttribute('headers') ? {headers: cell.getAttribute('headers')} : {}),
           text_content: cell.textContent, attributes: attributes(cell), ...size(cell), visible: visible(cell), left: cellBox.left - table.getBoundingClientRect().left,
           top: cellBox.top - table.getBoundingClientRect().top,
           ...(cell.dataset.richCell ? {rich: {
@@ -60,7 +62,7 @@
               ...size(rule), background: style.backgroundColor, color: style.color, position: style.position};
           })};
       })
-    })) : []
+    }))
   }));
   window.scrollTo(scrollX, scrollY);
   return tables;

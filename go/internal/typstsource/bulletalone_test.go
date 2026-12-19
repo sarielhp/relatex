@@ -1,10 +1,12 @@
 package typstsource
 
 import (
+	"github.com/sarielhp/relatex/internal/typstsource/core"
 	"strings"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/typstmath"
 )
 
 // The ∗ marker (isBulletText's set) alone before a display is the item's marker too.
@@ -20,8 +22,8 @@ func TestStarAloneParagraphBeforeADisplayPrintsOneBullet(t *testing.T) {
 		"m1": {ID: "m1", Type: "math", MathML: new(blockX)},
 	}
 	e := headTestExporter(nodes)
-	e.math = &mathWriter{}
-	got := e.renderNodeOnly("l")
+	e.ctx.Math = &typstmath.MathWriter{}
+	got := renderNodeOnly(e.ctx, core.Env{}, "l")
 	want := "#list([$ x $ <ltd-nonumber>])"
 	if got != want {
 		t.Errorf("list = %q, want %q", got, want)
@@ -38,7 +40,7 @@ func TestLoneDashParagraphWithoutADisplayKeepsItsText(t *testing.T) {
 		"p1":   headTestText("p1", "-"),
 		"p2":   headTestText("p2", "A minus sign opens the item."),
 	}
-	got := headTestExporter(nodes).renderNodeOnly("l")
+	got := renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "l")
 	if !strings.Contains(got, "\\-") || !strings.Contains(got, "A minus sign opens the item.") {
 		t.Errorf("list = %q, want the lone dash kept as the item's text", got)
 	}
@@ -58,8 +60,8 @@ func TestLoneBulletParagraphInADescriptionItemKeepsItsText(t *testing.T) {
 		"m1": {ID: "m1", Type: "math", MathML: new(blockX)},
 	}
 	e := headTestExporter(nodes)
-	e.math = &mathWriter{}
-	got := e.renderNodeOnly("l")
+	e.ctx.Math = &typstmath.MathWriter{}
+	got := renderNodeOnly(e.ctx, core.Env{}, "l")
 	if !strings.HasPrefix(got, "#list(marker: none, [•") || !strings.Contains(got, "$ x $") {
 		t.Errorf("description list = %q, want the lone bullet kept before the display", got)
 	}

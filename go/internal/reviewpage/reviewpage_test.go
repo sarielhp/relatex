@@ -12,9 +12,31 @@ import (
 
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/judgefile"
+	"github.com/sarielhp/relatex/internal/mediamodel"
 )
 
 const captionSHA = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+func reviewDocument(t *testing.T, directory string, keys []string) map[string]any {
+	t.Helper()
+	items, nodes, order := map[string]any{}, map[string]any{}, []any{}
+	for _, key := range keys {
+		write(t, filepath.Join(directory, "figs", key+".png"), key)
+		original := mediamodel.Encoded([]byte(key), "image/png")
+		sha := original["sha256"].(string)
+		items[sha] = map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": sha,
+			"representations": map[string]any{"original": original}}
+		span := map[string]any{"type": "image", "id": "i-" + key, "source": key + ".png", "asset": sha}
+		nodes[key] = map[string]any{"id": key, "type": "paragraph", "content": []any{span}}
+		order = append(order, key)
+	}
+	return map[string]any{"nodes": nodes, "block_order": order, "assets": map[string]any{"items": items}}
+}
+
+func reviewSpan(doc map[string]any, key string) map[string]any {
+	node := doc["nodes"].(map[string]any)[key].(map[string]any)
+	return node["content"].([]any)[0].(map[string]any)
+}
 
 // fixture is a paper with drafts f00..f(n-1) the judges accepted, f-revise they revised, f-stale whose
 // verdict is for another draft text, and two colour captions the judges accepted.
@@ -28,9 +50,11 @@ func fixture(t *testing.T, accepted int) Paper {
 	for index := range accepted {
 		keys = append(keys, fmt.Sprintf("f%02d", index))
 	}
+	doc := reviewDocument(t, directory, keys)
 	for _, key := range keys {
+		sha := reviewSpan(doc, key)["asset"]
 		text := "A figure " + key + "."
-		fmt.Fprintf(&alt, "[figs.%s]\nalt = %q\nprovenance = \"model\"\nsha256 = \"sha-%s\"\n\n", key, text, key)
+		fmt.Fprintf(&alt, "[figs.%s]\nalt = %q\nprovenance = \"model\"\nview = \"whole\"\nsha256 = %q\n\n", key, text, sha)
 		verdict, judgedText := judgefile.Accept, text
 		switch key {
 		case "f-revise":
@@ -38,8 +62,8 @@ func fixture(t *testing.T, accepted int) Paper {
 		case "f-stale":
 			judgedText = "An older draft."
 		}
-		fmt.Fprintf(&judge, "\n[figs.%s]\nsha256 = \"sha-%s\"\ntext_sha256 = %q\nverdict = %q\nreason = \"checked\"\n",
-			key, key, judgefile.TextSHA(judgedText, "", ""), verdict)
+		fmt.Fprintf(&judge, "\n[figs.%s]\nsha256 = %q\ntext_sha256 = %q\nverdict = %q\nreason = \"checked\"\n",
+			key, sha, judgefile.TextSHA(judgedText, "", ""), verdict)
 	}
 	for _, key := range []string{"fig:a", "fig:b"} {
 		fmt.Fprintf(&judge, "\n[captions.%q]\nsha256 = %q\nverdict = \"accept\"\nreason = \"dashed and solid\"\n", key, captionSHA)
@@ -49,7 +73,7 @@ func fixture(t *testing.T, accepted int) Paper {
 	report := map[string]any{"structural": []any{map[string]any{"check": "use_of_color", "items": []any{
 		map[string]any{"label": "fig:a", "sha256": captionSHA, "text": "Figure 1: red and blue."},
 		map[string]any{"label": "fig:b", "sha256": captionSHA, "text": "Figure 2: green."}}}}}
-	return Paper{Name: "p", Dir: directory, Output: directory, Report: report}
+	return Paper{Root: "../../..", Doc: doc, Name: "p", Dir: directory, Output: directory, Report: report}
 }
 
 func write(t *testing.T, path, text string) {

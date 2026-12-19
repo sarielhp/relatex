@@ -144,6 +144,19 @@
       {"role": "contact", "how": "setter", "macro": "@mkauthorsaddresses"}
     ]
   },
+  "acmart1": {
+    "detect": ["@mktitle", "@mkauthors", "@typeset@author@bx", "@typeset@author@line", "@mkabstract", "@mkauthorsaddresses"],
+    "prints": {"macros": ["maketitle", "HyOrg@maketitle"], "contains": ["\\@mktitle", "\\@mkauthors"]},
+    "entries": [
+      {"role": "title", "how": "setter", "macro": "@mktitle"},
+      {"role": "subtitle", "how": "slot", "macro": "@subtitle"},
+      {"role": "authors", "how": "setter", "macro": "@mkauthors", "typed_by": "MakeUppercase",
+        "split": {"before": ["@typeset@author@bx", "@typeset@author@line"]},
+        "case_when": {"macro": "ACM@format@nr", "in": ["0", "1", "2", "3", "10"], "case": "upper"}},
+      {"role": "abstract", "how": "setter", "macro": "@mkabstract"},
+      {"role": "contact", "how": "setter", "macro": "@mkauthorsaddresses"}
+    ]
+  },
   "elsarticle": {
     "detect": ["elsauthors", "elsaddress", "MaketitleBox", "pprintMaketitle", "printFirstPageNotes"],
     "prints": [{"macros": ["maketitle", "HyOrg@maketitle"], "contains": ["Maketitle"]},

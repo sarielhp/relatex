@@ -1,13 +1,16 @@
 package figdesc
 
 import (
+	"maps"
 	"math"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
+	"github.com/sarielhp/relatex/internal/figures"
 	"github.com/sarielhp/relatex/internal/fold"
 	"github.com/sarielhp/relatex/internal/geometry"
 )
@@ -74,10 +77,11 @@ type DocNode struct {
 
 // Figure is one figure file of the export and what describes it.
 type Figure struct {
-	Key    string // the sidecar's name for it: its file in figs/ without the extension
-	File   string // the displayed file, relative to the export: figs/disk.svg
-	SHA256 string // the bytes the author included (the original), else the displayed file's
-	Page   int    // the page of that file the figure shows, 1-based; 1 when the placement names none
+	Key           string // the sidecar's name for it: its file in figs/ without the extension
+	File          string // the displayed file, relative to the export: figs/disk.svg
+	DisplaySHA256 string // the rendered file, which can differ from the included original
+	SHA256        string // the bytes the author included (the original), else the displayed file's
+	Page          int    // the page of that file the figure shows, 1-based; 1 when the placement names none
 	// Box is the part of the page the figure shows: left, top, right, bottom in bp from its
 	// top-left corner; nil when it is the page's own box.
 	Box     []float64
@@ -91,6 +95,7 @@ type Figure struct {
 	Citations []string
 	Places    []Place
 	Panel     Panel
+	Uses      []*Figure // individual placements for a repeated file, in reading order
 
 	hasSpan    bool
 	meta       ImageSpanMeta
@@ -99,8 +104,17 @@ type Figure struct {
 	complexity *Complexity
 }
 
-// Identity is what identifies the picture for caching and draft reuse (decision 123).
+// Identity keeps drafts and saved decisions on the page, crop and
+// orientation the reader sees. Keep unrotated sidecar keys unchanged.
 func (f *Figure) Identity() string {
+	identity := f.pageIdentity()
+	if f.Turns != 0 {
+		identity += "#turn" + strconv.Itoa(f.Turns)
+	}
+	return identity
+}
+
+func (f *Figure) pageIdentity() string {
 	pageBox := f.PageBox
 	if pageBox == "" {
 		pageBox = "cropbox"
@@ -168,16 +182,108 @@ type Place struct {
 	Provenance string // origin of the description at this occurrence
 }
 
+// GroupFigures gives a file one form while retaining each placement's
+// context. Prefer the first use needing a sidecar over uses with source text.
+func GroupFigures(occurrences []*Figure) []*Figure {
+	type key struct{ file, name string }
+	byFile := map[key][]*Figure{}
+	var order []key
+	for _, f := range occurrences {
+		k := key{f.File, f.Key}
+		if _, found := byFile[k]; !found {
+			order = append(order, k)
+		}
+		byFile[k] = append(byFile[k], f)
+	}
+	groups := make([]*Figure, 0, len(order))
+	for _, k := range order {
+		uses := byFile[k]
+		if len(uses) == 1 {
+			groups = append(groups, uses[0])
+			continue
+		}
+		group := *decisionUse(uses)
+		group.Uses = uses
+		group.IDs, group.Floats, group.Places = nil, nil, nil
+		for _, f := range uses {
+			group.IDs = append(group.IDs, f.IDs...)
+			group.Places = append(group.Places, f.Places...)
+			for _, id := range f.Floats {
+				if !slices.Contains(group.Floats, id) {
+					group.Floats = append(group.Floats, id)
+				}
+			}
+		}
+		groups = append(groups, &group)
+	}
+	return groups
+}
+
+func decisionUse(uses []*Figure) *Figure {
+	selected := uses[0]
+	for _, use := range uses {
+		if !use.FromSource() && !use.FromMacro() {
+			if use.InferredDecoration() {
+				selected = use
+				continue
+			}
+			return use
+		}
+		if selected.FromSource() && use.FromMacro() {
+			selected = use
+		}
+	}
+	return selected
+}
+
+// DecisionUse is the occurrence shown in this file's review fields.
+func (f *Figure) DecisionUse() *Figure {
+	if len(f.Uses) == 0 {
+		return f
+	}
+	return decisionUse(f.Uses)
+}
+
+// MixedViews reports whether one decision would cover different pictures.
+// A direct source alternative is protected even after model text is approved.
+func (f *Figure) MixedViews() bool {
+	for _, use := range f.Uses {
+		if !use.FromSource() && (use.Identity() != f.Identity() || use.DisplaySHA256 != f.DisplaySHA256) {
+			return true
+		}
+	}
+	return false
+}
+
 func nameFigures(figures []*Figure) {
-	stems := map[string]int{}
+	// A full name needed to distinguish plot.png from plot.svg may itself
+	// be the stem of plot.png.svg. Reserve those names transitively.
+	byStem := map[string][]string{}
+	keys := map[string]string{}
 	for _, figure := range figures {
-		stems[stem(figure.File)]++
+		if _, seen := keys[figure.File]; !seen {
+			key := stem(figure.File)
+			keys[figure.File] = key
+			byStem[key] = append(byStem[key], figure.File)
+		}
+	}
+	var conflicts []string
+	for _, files := range byStem {
+		if len(files) > 1 {
+			conflicts = append(conflicts, files...)
+		}
+	}
+	for len(conflicts) > 0 {
+		file := conflicts[0]
+		conflicts = conflicts[1:]
+		full := path.Base(file)
+		if keys[file] != full {
+			keys[file] = full
+			conflicts = append(conflicts, byStem[full]...)
+		}
 	}
 	for _, figure := range figures {
-		figure.Key = stem(figure.File)
-		if stems[figure.Key] > 1 {
-			figure.Key = path.Base(figure.File)
-		}
+		figure.Key = keys[figure.File]
 	}
 }
 
@@ -188,9 +294,10 @@ func stem(file string) string {
 
 // contextReader finds a figure's caption and the text around it from typed document nodes.
 type contextReader struct {
-	nodes   map[string]DocNode
-	parents map[string]string
-	order   []string
+	panelCells map[string][][]DocSpan
+	nodes      map[string]DocNode
+	parents    map[string]string
+	order      []string
 }
 
 func newTypedContextReader(nodes map[string]DocNode, order []string) *contextReader {
@@ -209,10 +316,11 @@ func (r *contextReader) describe(block string) (caption string, citations []stri
 		return "", []string{clipWindow(r.before(block, map[string]bool{block: true}))}
 	}
 	inside := r.descendants(float)
-	if found := r.firstOfType(float, "float_caption", 0); found != "" {
+	found, targets := r.pictureScope(float, block)
+	if found != "" {
 		caption = r.text(found)
 	}
-	citations = r.windows(inside)
+	citations = r.windows(inside, targets)
 	if len(citations) == 0 {
 		citations = append(citations, clipWindow(r.before(float, inside)))
 	}
@@ -241,19 +349,30 @@ func (r *contextReader) enclosing(id, kind string) string {
 	return ""
 }
 
-func (r *contextReader) firstOfType(id, kind string, depth int) string {
-	if depth > 50 {
-		return ""
+// Keep the whole float out of citation windows, but take the caption,
+// panel numbers and reference targets only from this picture's group.
+func (r *contextReader) pictureScope(float, block string) (string, map[string]bool) {
+	children := r.nodes[float].Children
+	groups := figures.CaptionGroups(children, func(id string) bool { return r.nodes[id].Type == "float_caption" })
+	if groups == nil {
+		return "", r.descendants(float)
 	}
-	for _, name := range r.nodes[id].Children {
-		if r.nodes[name].Type == kind {
-			return name
-		}
-		if found := r.firstOfType(name, kind, depth+1); found != "" {
-			return found
+	child := block
+	for steps := 0; steps < len(r.nodes) && r.parents[child] != float && child != ""; steps++ {
+		child = r.parents[child]
+	}
+	caption := groups[child]
+	if caption == "" {
+		return "", r.descendants(block)
+	}
+	inside := map[string]bool{}
+	for _, id := range children {
+		if groups[id] == caption {
+			maps.Copy(inside, r.descendants(id))
 		}
 	}
-	return ""
+	inside[float] = true
+	return caption, inside
 }
 
 func (r *contextReader) descendants(id string) map[string]bool {
@@ -282,8 +401,8 @@ type citationBlock struct {
 	marks      [][2]int
 }
 
-func (r *contextReader) windows(inside map[string]bool) []string {
-	stream, blocks := r.citationStream(inside)
+func (r *contextReader) windows(inside, targets map[string]bool) []string {
+	stream, blocks := r.citationStream(inside, targets)
 	found := []string{}
 	for _, block := range blocks {
 		if len(block.marks) == 0 {
@@ -297,14 +416,14 @@ func (r *contextReader) windows(inside map[string]bool) []string {
 	return found
 }
 
-func (r *contextReader) citationStream(inside map[string]bool) ([]rune, []citationBlock) {
+func (r *contextReader) citationStream(inside, targets map[string]bool) ([]rune, []citationBlock) {
 	stream := []rune{}
 	blocks := []citationBlock{}
 	for _, id := range r.order {
 		if inside[id] {
 			continue
 		}
-		clean, marks := normalizeRunes(r.markedText(id, inside))
+		clean, marks := normalizeRunes(r.markedText(id, targets))
 		if len(clean) == 0 {
 			continue
 		}

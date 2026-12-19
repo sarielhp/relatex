@@ -77,7 +77,8 @@ func restoreNumbers(main *pagetree.Node) error {
 				continue
 			}
 			title := nextHeading(parent.Children[index+1:])
-			if title == nil || attrOf(title, "aria-label") != joinedName(child, title) {
+			if title == nil || attrOf(child, "aria-hidden") != "true" || !plainNumberLine(child) ||
+				attrOf(title, "aria-label") != joinedName(child, title) {
 				failure = fmt.Errorf("the number heading #%s has no title heading named after it", attrOf(child, "id"))
 				return
 			}
@@ -147,6 +148,20 @@ func firstHeading(main *pagetree.Node) (parent, heading *pagetree.Node) {
 	return parent, heading
 }
 
+// JoinedTitle returns the IDs of a hidden number and the visible heading that
+// speaks it. Script-free readers need the visible destination in the link itself.
+func JoinedTitle(main *pagetree.Node) (numberID, titleID string) {
+	parent, first := firstHeading(main)
+	if first == nil || attrOf(first, "aria-hidden") != "true" {
+		return "", ""
+	}
+	run := leadingHeadings(parent)
+	if _, marked := first.Attr(NumberAttribute); !marked || len(run) < 2 || run[0] != first {
+		return "", ""
+	}
+	return attrOf(first, "id"), attrOf(run[1], "id")
+}
+
 // numberAndTitle are the heading a section opens with, when it is a chapter's bare number, and the
 // heading right after it; the title is nil for any other opening. Where the collector saw the heading
 // print its number (printed, the heading-number switch), the opening is the number when it reads as
@@ -157,11 +172,30 @@ func numberAndTitle(parent, first *pagetree.Node, printed map[string]string) (nu
 	if len(run) < 2 || run[0] != first || attrOf(first, "aria-hidden") != "" {
 		return nil, nil
 	}
+	if _, hidden := run[1].Attr("hidden"); hidden || strings.EqualFold(attrOf(run[1], "aria-hidden"), "true") {
+		return nil, nil
+	}
 	words := strings.Fields(first.TextContent())
-	if len(words) != 1 || !isNumberLine(words[0], first, printed) || attrOf(run[1], "aria-label") != "" {
+	if len(words) != 1 || !isNumberLine(words[0], first, printed) || !plainNumberLine(first) || attrOf(run[1], "aria-label") != "" {
 		return nil, nil
 	}
 	return first, run[1]
+}
+
+// A number heading can have just one text node but still contain a
+// picture or a focusable link. Never hide that content as a bare number.
+func plainNumberLine(heading *pagetree.Node) bool {
+	plain := true
+	heading.Walk(func(node *pagetree.Node) {
+		switch node.Name {
+		case "a", "img", "svg", "button", "summary", "input", "select", "textarea":
+			plain = false
+		}
+		if _, focus := node.Attr("tabindex"); focus || attrOf(node, "aria-label") != "" {
+			plain = false
+		}
+	})
+	return plain
 }
 
 // isNumberLine: the heading's one word is its chapter number (numberAndTitle).
@@ -186,9 +220,9 @@ func nextHeading(nodes []*pagetree.Node) *pagetree.Node {
 	return nil
 }
 
-// joinedName is a chapter's number and title as one name.// directions read the same elements.
+// joinedName keeps the printed number and the title's alternatives in one name.
 func joinedName(number, title *pagetree.Node) string {
-	return strings.Join(strings.Fields(number.TextContent()+" "+title.TextContent()), " ")
+	return strings.Join(strings.Fields(number.TextContent()+" "+title.HeadingText()), " ")
 }
 
 func attrOf(n *pagetree.Node, name string) string {

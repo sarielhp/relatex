@@ -1,6 +1,11 @@
 package typstsource
 
 import (
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -39,17 +44,22 @@ func TestFormulaNoteMarkPrintsAsFormula(t *testing.T) {
 	}
 }
 
-// A note whose mark the model printed as a numeral ("1", an amsart \thanks) keeps that number,
-// which prints beside the formula at the call and the entry (the number is no ASCII "*").
-func TestNumeralFormulaNoteKeepsItsNumber(t *testing.T) {
-	document := noteDocument([]any{map[string]any{"text": "1", "block": "n-p", "math": "mark"}})
+// A note whose mark the model printed as a numeral ("1", an amsart \thanks) prints its
+// formula at the call and at the entry's start. The numbering is empty: a constant "1"
+// would print the numeral as text beside the formula at both places.
+func TestNumeralFormulaNoteEntryIsFormulaNotText(t *testing.T) {
+	document := noteWithMarks(
+		[]any{map[string]any{"text": "1", "block": "n-p", "math": "m1"}},
+		[]map[string]any{
+			{"id": "m1", "type": "math", "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mrow/><mn>1</mn></msup></math>`},
+		}, nil)
 	document["nodes"].(map[string]any)["n"].(map[string]any)["number"] = "1"
 	output, _ := renderTest(t, document)
-	if !strings.Contains(output, `#footnote(numbering: _ => "1")[Work done at a lab.]`) {
-		t.Errorf("want the numeral kept in:\n%s", output)
+	if want := `Martin Strauss#super[$""^1$]#footnote(numbering: _ => "")[$""^1$Work done at a lab.]`; !strings.Contains(output, want) {
+		t.Errorf("want %q in:\n%s", want, output)
 	}
-	if !strings.Contains(output, `Martin Strauss#super[$""^(ast.op)$]#footnote`) {
-		t.Errorf("want the mark still at the call in:\n%s", output)
+	if strings.Contains(output, `numbering: _ => "1"`) {
+		t.Errorf("the numeral must not print as text beside the formula:\n%s", output)
 	}
 }
 
@@ -119,21 +129,136 @@ func TestTextNoteMarkKeepsNumbering(t *testing.T) {
 	}
 }
 
-// A labelled formula-marked note (\ref prints its number): the numbering is the one constant
-// override, so it prints the recorded mark's text (∗, U+2217) instead of the ASCII "*" the
-// override carries; a numeral override is no formula mark's text and keeps its number.
-func TestLabelledFormulaNoteKeepsNumbering(t *testing.T) {
+// A labelled formula-marked note (\ref prints its number): its formula prints at the call
+// and at the entry's start with an empty numbering (never the ASCII "*" or the mark text
+// beside it); the label is an anchor so references keep the recorded number instead of an
+// empty footnote numbering.
+func TestLabelledFormulaNotePrintsFormulaAtEntry(t *testing.T) {
 	document := noteDocument([]any{map[string]any{"text": "∗", "block": "n-p", "math": "mark"}})
 	document["labels"] = map[string]any{"fn": map[string]any{"target": "n-p", "number": "*"}}
-	output, _ := renderTest(t, document)
-	if !strings.Contains(output, `Martin Strauss#footnote(numbering: _ => "∗")[`) || strings.Contains(output, `"*"`) {
-		t.Errorf("want the recorded mark as the numbering for a labelled note in:\n%s", output)
+	output, placements := renderTest(t, document)
+	want := `Martin Strauss#super[$""^(ast.op)$]#footnote(numbering: _ => "")[$""^(ast.op)$Work done at a lab.] <fn>`
+	if !strings.Contains(output, want) || strings.Contains(output, `numbering: _ => "∗"`) || strings.Contains(output, `"*"`) {
+		t.Errorf("want %q in:\n%s", want, output)
+	}
+	if placements["fn"] != "anchor" {
+		t.Errorf("want the formula note's label as an anchor, got %q", placements["fn"])
 	}
 }
 
-// A labelled note with two formula marks keeps the series override: one constant numbering
-// cannot print both marks (known limit, plans/bugs.md, papers3/0669).
-func TestLabelledTwoMarkFormulaNoteKeepsOverride(t *testing.T) {
+// compiledText compiles a rendered body with Typst and returns the PDF's extracted text.
+func compiledText(t *testing.T, body string) string {
+	t.Helper()
+	typst, errTypst := exec.LookPath("typst")
+	pdftotext, errText := exec.LookPath("pdftotext")
+	if errTypst != nil || errText != nil {
+		t.Fatal("typst and pdftotext are required for the compiled writer tests")
+	}
+	directory := t.TempDir()
+	preamble, readErr := os.ReadFile(filepath.Join(testRoot, "lib", "relatex", "typst_source_preamble.typ"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if writeErr := os.WriteFile(filepath.Join(directory, "prefix.typ"), preamble, 0o644); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	main := filepath.Join(directory, "main.typ")
+	if writeErr := os.WriteFile(main, []byte(body), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	pdf := filepath.Join(directory, "main.pdf")
+	if out, compileErr := exec.Command(typst, "compile", "--ignore-system-fonts", main, pdf).CombinedOutput(); compileErr != nil {
+		t.Fatalf("typst compile: %v\n%s\nsource:\n%s", compileErr, out, body)
+	}
+	out, runErr := exec.Command(pdftotext, "-raw", pdf, "-").Output()
+	if runErr != nil {
+		t.Fatalf("pdftotext: %v", runErr)
+	}
+	return string(out)
+}
+
+// A formula-marked note called twice prints its formula mark at both calls (the second
+// call's footnote reference would print its numbering as text) and once at its entry.
+func TestFormulaNoteCalledTwicePrintsMarkAtBothCalls(t *testing.T) {
+	document := noteWithMarks(
+		[]any{map[string]any{"text": "1", "block": "n-p", "math": "m1"}},
+		[]map[string]any{
+			{"id": "m1", "type": "math", "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mrow/><mn>1</mn></msup></math>`},
+		}, nil)
+	nodes := document["nodes"].(map[string]any)
+	note := nodes["n"].(map[string]any)
+	note["number"] = "1"
+	note["callsites"] = []any{map[string]any{"id": "p", "block": "p"}, map[string]any{"id": "q", "block": "q"}}
+	call := nodes["p"].(map[string]any)
+	call["content"] = []any{text("Martin Strauss"), map[string]any{"type": "note_reference", "target": "n"},
+		text(" wrote this."), map[string]any{"type": "note_reference", "target": "n"}, text(" again.")}
+	output, _ := renderTest(t, document)
+	want := `Martin Strauss#super[$""^1$]#footnote(numbering: _ => "")[$""^1$Work done at a lab.] <fn-1> ` +
+		`wrote this.#link(<fn-1>)[#super[$""^1$]] again.`
+	if !strings.Contains(output, want) || strings.Contains(output, "#hide") {
+		t.Errorf("want %q in:\n%s", want, output)
+	}
+	text := compiledText(t, output)
+	if !strings.Contains(text, "Martin Strauss1") || !strings.Contains(text, "wrote this.1") {
+		t.Errorf("want the formula mark at both calls in the compiled text:\n%s", text)
+	}
+	if got := strings.Count(text, "1"); got != 3 {
+		t.Errorf("want two call marks and one entry mark (three 1s), got %d:\n%s", got, text)
+	}
+	if got := strings.Count(text, "Work done at a lab."); got != 1 {
+		t.Errorf("want one footnote entry, got %d:\n%s", got, text)
+	}
+	// The second call's linked mark has exactly the width of the first call's mark: no hidden
+	// footnote reference widening it.
+	measured := compiledText(t, output+"\n#context [W #(measure[#super[$\"\"^1$]].width / 1pt) "+
+		"#(measure[#link(<fn-1>)[#super[$\"\"^1$]]].width / 1pt)]\n")
+	fields := strings.Fields(measured)
+	widths := []float64{}
+	for index, field := range fields {
+		if field == "W" && index+2 < len(fields) {
+			first, firstErr := strconv.ParseFloat(fields[index+1], 64)
+			second, secondErr := strconv.ParseFloat(fields[index+2], 64)
+			if firstErr == nil && secondErr == nil {
+				widths = []float64{first, second}
+			}
+		}
+	}
+	if len(widths) != 2 || math.Abs(widths[0]-widths[1]) > 0.01 {
+		t.Errorf("want the second call's mark width equal to the first call's (no extra width), got %v:\n%s", widths, measured)
+	}
+}
+
+// A \ref to a labelled formula-marked note prints the number LaTeX recorded: the label is
+// an anchor (the note's empty numbering would print nothing) and the reference links the
+// printed number.
+func TestLabelledFormulaNoteReferencePrintsRecordedNumber(t *testing.T) {
+	document := noteWithMarks(
+		[]any{map[string]any{"text": "1", "block": "n-p", "math": "m1"}},
+		[]map[string]any{
+			{"id": "m1", "type": "math", "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mrow/><mn>1</mn></msup></math>`},
+		}, nil)
+	nodes := document["nodes"].(map[string]any)
+	nodes["n"].(map[string]any)["number"] = "1"
+	document["labels"] = map[string]any{"fn": map[string]any{"target": "n-p", "number": "1"}}
+	call := nodes["p"].(map[string]any)
+	call["content"] = []any{text("Martin Strauss"), map[string]any{"type": "note_reference", "target": "n"},
+		text(" wrote this. See "), map[string]any{"type": "reference", "label": "fn", "target": "n-p", "text": "1"}, text(".")}
+	output, placements := renderTest(t, document)
+	if placements["fn"] != "anchor" {
+		t.Errorf("want the formula note's label as an anchor, got %q", placements["fn"])
+	}
+	if !strings.Contains(output, `#link(<fn>)[1]`) {
+		t.Errorf("want the reference to link the recorded number in:\n%s", output)
+	}
+	text := compiledText(t, output)
+	if !strings.Contains(text, "See 1.") {
+		t.Errorf("want the reference to print 1 in the compiled text:\n%s", text)
+	}
+}
+
+// A labelled note with two formula marks prints both at the call and the entry, in order,
+// with an empty numbering (no constant override beside them; papers3/0669).
+func TestLabelledTwoMarkFormulaNotePrintsBoth(t *testing.T) {
 	document := noteWithMarks(
 		[]any{map[string]any{"text": "∗", "block": "n-p", "math": "m1"},
 			map[string]any{"text": "†", "block": "n-p", "math": "m2"}},
@@ -143,7 +268,8 @@ func TestLabelledTwoMarkFormulaNoteKeepsOverride(t *testing.T) {
 		}, nil)
 	document["labels"] = map[string]any{"fn": map[string]any{"target": "n-p", "number": "*"}}
 	output, _ := renderTest(t, document)
-	if !strings.Contains(output, `Martin Strauss#footnote(numbering: _ => "*")[`) {
-		t.Errorf("want the override kept for a labelled two-mark note in:\n%s", output)
+	want := `Martin Strauss#super[$""^(ast.op)$,$""^(dagger)$]#footnote(numbering: _ => "")[$""^(ast.op)$ \ $""^(dagger)$Work done at a lab.] <fn>`
+	if !strings.Contains(output, want) || strings.Contains(output, `numbering: _ => "*"`) {
+		t.Errorf("want %q in:\n%s", want, output)
 	}
 }

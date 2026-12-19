@@ -1,7 +1,9 @@
 package pdfpaint
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -107,11 +109,7 @@ func textProofToMap(proof TextPaintProof) map[string]any {
 		paint["canvas"] = proof.Canvas
 	}
 	if len(proof.Inks) > 0 {
-		inks := make([]any, len(proof.Inks))
-		for i, hex := range proof.Inks {
-			inks[i] = hex
-		}
-		paint["inks"] = inks
+		paint["inks"] = canonjson.Strings(proof.Inks)
 	}
 	if len(proof.Backdrops) > 0 {
 		drops := make([]any, len(proof.Backdrops))
@@ -426,35 +424,58 @@ func runCommandAndReceipt(arguments []string, workdir, logPath, receiptPath stri
 	return stageResult{exit: exit, hasExit: hasExit, timeout: stage["timeout"] == true}
 }
 
-// fontRow is a Type1 font object of the inventory: its value and its base font name.
-func fontRow(reference string, row any) (map[string]any, string, bool) {
-	entry, ok := row.(map[string]any)
-	if !paintmodel.ObjectRef.MatchString(reference) || !ok {
-		return nil, "", false
-	}
-	font, ok := entry["value"].(map[string]any)
-	if !ok || font["/Subtype"] != "/Type1" {
-		return nil, "", false
-	}
-	base, ok := font["/BaseFont"].(string)
-	return font, base, ok
+type qpdfFontDict struct {
+	Subtype        string          `json:"/Subtype"`
+	BaseFont       string          `json:"/BaseFont"`
+	ToUnicode      *string         `json:"/ToUnicode"`
+	Encoding       json.RawMessage `json:"/Encoding"`
+	FontDescriptor *string         `json:"/FontDescriptor"`
 }
 
-func fetchObject(inventory objects, reference string) map[string]any {
+type qpdfDescriptorDict struct {
+	FontFile string `json:"/FontFile"`
+}
+
+type qpdfStreamLength struct {
+	Length1 *int64 `json:"/Length1"`
+}
+
+// fontRow decodes a Type1 font object of the inventory: its typed dictionary and base font name.
+func fontRow(reference string, obj qpdfObject) (qpdfFontDict, bool) {
+	if !paintmodel.ObjectRef.MatchString(reference) || len(obj.Value) == 0 {
+		return qpdfFontDict{}, false
+	}
+	var font qpdfFontDict
+	if err := json.Unmarshal(obj.Value, &font); err != nil {
+		return qpdfFontDict{}, false
+	}
+	if font.Subtype != "/Type1" || font.BaseFont == "" {
+		return qpdfFontDict{}, false
+	}
+	return font, true
+}
+
+func fetchObject(inventory objects, reference string) qpdfObject {
 	value, ok := inventory.Get(reference)
 	if !ok {
 		lookupFail("key not found: " + strconv.Quote(reference))
 	}
-	return expectMap(value)
+	return value
 }
 
 // cmapStream is the font's ToUnicode stream data (base64).
-func cmapStream(inventory objects, font map[string]any) string {
-	cmap, ok := font["/ToUnicode"]
-	if !ok {
+func cmapStream(inventory objects, font qpdfFontDict) string {
+	if font.ToUnicode == nil {
 		fail("PDF font has no ToUnicode map")
 	}
-	return expectStr(mapGet(expectMap(mapGet(fetchObject(inventory, "obj:"+expectStr(cmap)), "stream")), "data"))
+	obj := fetchObject(inventory, "obj:"+*font.ToUnicode)
+	if obj.Stream == nil {
+		lookupFail(`key not found: "stream"`)
+	}
+	if obj.Stream.Data == nil {
+		lookupFail(`key not found: "data"`)
+	}
+	return *obj.Stream.Data
 }
 
 func collectFaces(inventory objects, name string, aliased bool) []FontFace {
@@ -464,43 +485,69 @@ func collectFaces(inventory objects, name string, aliased bool) []FontFace {
 			continue
 		}
 		row, _ := inventory.Get(reference)
-		font, base, ok := fontRow(reference, row)
-		if !ok || paintmodel.FontName(strings.TrimPrefix(base, "/")) != name {
+		font, ok := fontRow(reference, row)
+		if !ok || paintmodel.FontName(strings.TrimPrefix(font.BaseFont, "/")) != name {
 			continue
 		}
 		data := cmapStream(inventory, font)
-		encoding, named := font["/Encoding"]
-		if text, isString := encoding.(string); isString && strings.HasSuffix(text, " R") {
-			encoding = mapGet(fetchObject(inventory, "obj:"+text), "value")
-		}
-		if aliased && !named {
-			encoding = builtInEncoding(inventory, font)
-		}
-		encoded, err := canonjson.Marshal(encoding)
-		if err != nil {
-			fail("%v", err)
-		}
-		result = append(result, FontFace{Reference: reference, PostScriptName: strings.TrimPrefix(base, "/"), CMap: data, Encoding: encoded})
+		encoding := resolveFontEncoding(inventory, font, aliased)
+		result = append(result, FontFace{
+			Reference:      reference,
+			PostScriptName: strings.TrimPrefix(font.BaseFont, "/"),
+			CMap:           data,
+			Encoding:       encoding,
+		})
 	}
 	return result
 }
 
-func builtInEncoding(inventory objects, font map[string]any) any {
-	descriptor, ok := font["/FontDescriptor"].(string)
-	if !ok {
-		return nil
+func resolveFontEncoding(inventory objects, font qpdfFontDict, aliased bool) json.RawMessage {
+	raw := font.Encoding
+	if len(raw) > 0 {
+		var ref string
+		if json.Unmarshal(raw, &ref) == nil && strings.HasSuffix(ref, " R") {
+			raw = fetchObject(inventory, "obj:"+ref).Value
+		}
+	} else if aliased {
+		return builtInEncoding(inventory, font)
 	}
-	program, ok := expectMap(fetchObject(inventory, "obj:"+descriptor)["value"])["/FontFile"].(string)
-	if !ok {
-		return nil
+	if len(raw) == 0 {
+		return json.RawMessage("null")
 	}
-	stream := expectMap(fetchObject(inventory, "obj:"+program)["stream"])
-	length, isInt := expectMap(stream["dict"])["/Length1"].(int64)
-	data, err := base64.StdEncoding.DecodeString(expectStr(stream["data"]))
-	if !isInt || err != nil || length <= 0 || length > int64(len(data)) {
-		return nil
+	decoded, err := canonjson.Decode(bytes.NewReader(raw))
+	if err != nil {
+		fail("%v", err)
 	}
-	return map[string]any{paintmodel.BuiltInKey: base64.StdEncoding.EncodeToString(data[:length])}
+	encoded, err := canonjson.Marshal(decoded)
+	if err != nil {
+		fail("%v", err)
+	}
+	return encoded
+}
+
+func builtInEncoding(inventory objects, font qpdfFontDict) json.RawMessage {
+	if font.FontDescriptor == nil {
+		return json.RawMessage("null")
+	}
+	var desc qpdfDescriptorDict
+	if err := json.Unmarshal(fetchObject(inventory, "obj:"+*font.FontDescriptor).Value, &desc); err != nil || desc.FontFile == "" {
+		return json.RawMessage("null")
+	}
+	obj := fetchObject(inventory, "obj:"+desc.FontFile)
+	if obj.Stream == nil || obj.Stream.Data == nil {
+		return json.RawMessage("null")
+	}
+	var meta qpdfStreamLength
+	_ = json.Unmarshal(obj.Stream.Dict, &meta)
+	data, err := base64.StdEncoding.DecodeString(*obj.Stream.Data)
+	if meta.Length1 == nil || err != nil || *meta.Length1 <= 0 || *meta.Length1 > int64(len(data)) {
+		return json.RawMessage("null")
+	}
+	encoded, err := json.Marshal(map[string]string{paintmodel.BuiltInKey: base64.StdEncoding.EncodeToString(data[:*meta.Length1])})
+	if err != nil {
+		fail("%v", err)
+	}
+	return encoded
 }
 
 func fragmentMatchToMap(m FragmentMatch, page int64, trace string) map[string]any {

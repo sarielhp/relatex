@@ -26,6 +26,10 @@ const svgNamespace = "http://www.w3.org/2000/svg"
 type Picture struct {
 	Attributes []xml.Attr
 	Content    string
+	HasLinks   bool
+	HasTitle   bool
+	Title      string
+	TitleID    string
 }
 
 // PictureForbidden are the SVG elements a figure shown inline may not hold: a style sheet would
@@ -43,7 +47,7 @@ func InlinePictureSpan(doc *paperdoc.Document, span *paperdoc.Span) (Picture, bo
 		(span.Decorative != nil && *span.Decorative) || span.ExternalLink != nil {
 		return Picture{}, false
 	}
-	data, mime := figures.Displayed(map[string]any{"assets": doc.Assets}, span.Map())
+	data, mime := figures.DisplayedMedia(doc.AssetsInventory(), *span.Asset, span.Placement)
 	if mime != "image/svg+xml" {
 		return Picture{}, false
 	}
@@ -54,6 +58,14 @@ func InlinePictureSpan(doc *paperdoc.Document, span *paperdoc.Span) (Picture, bo
 	picture, err := inlineSVG(data, id+"-")
 	if err != nil {
 		return Picture{}, false
+	}
+	if !picture.HasTitle {
+		if title := strings.TrimSpace(ImageAltSpan(span, "")); title != "" && !UndescribedSpan(span) {
+			picture.Title = title
+			if id != "" {
+				picture.TitleID = id + "-title"
+			}
+		}
 	}
 	return picture, true
 }
@@ -117,6 +129,12 @@ func (w *svgWriter) start(start xml.StartElement) error {
 	}
 	if PictureForbidden[name] {
 		return errors.New("forbidden element " + name)
+	}
+	if name == "a" || name == "svg:a" {
+		w.picture.HasLinks = true
+	}
+	if w.depth == 1 && (name == "title" || name == "svg:title") {
+		w.picture.HasTitle = true
 	}
 	w.text = w.text || name == "text"
 	closeTag(&w.content, &w.open)
@@ -204,4 +222,45 @@ func (p Picture) PictureAttributes() string {
 		builder.WriteString(" " + qualified(attribute.Name) + `="` + attributeEscaper.Replace(attribute.Value) + `"`)
 	}
 	return builder.String()
+}
+
+// Role returns the ARIA role for the inline SVG: "graphics-document" when it contains interior
+// <a> links (so those links remain reachable by keyboard and screen readers; role="img" would
+// hide all descendants), else "img".
+func (p Picture) Role() string {
+	if p.HasLinks {
+		return "graphics-document"
+	}
+	return "img"
+}
+
+// AccessibleContent returns p.Content prefixed with a <title> element when the SVG does not
+// already contain a top-level <title> and a non-empty title is available.
+func (p Picture) AccessibleContent(fallbackTitle string) string {
+	if p.HasTitle {
+		return p.Content
+	}
+	title := strings.TrimSpace(fallbackTitle)
+	if title == "" {
+		title = strings.TrimSpace(p.Title)
+	}
+	if title == "" {
+		return p.Content
+	}
+	idAttr := ""
+	if p.TitleID != "" {
+		idAttr = ` id="` + attributeEscaper.Replace(p.TitleID) + `"`
+	}
+	return "<title" + idAttr + ">" + textEscaper.Replace(title) + "</title>" + p.Content
+}
+
+// LabelAttributes returns the role and accessible naming attributes for an inline SVG. When a
+// generated <title> id is present on a non-linked image, it references it with aria-labelledby;
+// linked graphics use role="graphics-document" so interior <a> links stay focusable.
+func (p Picture) LabelAttributes(alt string) string {
+	role := p.Role()
+	if !p.HasLinks && !p.HasTitle && p.TitleID != "" {
+		return `role="` + role + `" aria-labelledby="` + attributeEscaper.Replace(p.TitleID) + `"`
+	}
+	return `role="` + role + `" aria-label="` + Escape(alt) + `"`
 }

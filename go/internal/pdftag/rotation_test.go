@@ -67,3 +67,36 @@ func TestTableCellsOfASidewaysTable(t *testing.T) {
 		}
 	}
 }
+
+func TestPageFramesInheritOnlyAlongTheirOwnBranch(t *testing.T) {
+	ref := func(id string) pdfStringValue { return pdfStringValue(id + " 0 R") }
+	media := pdfArray{pdfNumber("0"), pdfNumber("0"), pdfNumber("640"), pdfNumber("900")}
+	crop := pdfArray{pdfNumber("10"), pdfNumber("20"), pdfNumber("590"), pdfNumber("780")}
+	f := &pdfFile{objects: qpdfObjects{
+		"trailer":   {value: pdfDict{"/Root": ref("1")}},
+		"obj:1 0 R": {value: pdfDict{"/Pages": ref("2")}},
+		"obj:2 0 R": {value: pdfDict{"/Type": pdfStringValue("/Pages"), "/Kids": pdfArray{ref("3"), ref("6")}, "/MediaBox": media, "/Rotate": pdfNumber("180")}},
+		"obj:3 0 R": {value: pdfDict{"/Type": pdfStringValue("/Pages"), "/Kids": pdfArray{ref("4"), ref("5")}, "/CropBox": ref("7"), "/Rotate": pdfNumber("-90")}},
+		"obj:4 0 R": {value: pdfDict{"/Type": pdfStringValue("/Page")}},
+		"obj:5 0 R": {value: pdfDict{"/Type": pdfStringValue("/Page"), "/Rotate": pdfNumber("0"), "/CropBox": nil}},
+		"obj:6 0 R": {value: pdfDict{"/Type": pdfStringValue("/Page")}},
+		"obj:7 0 R": {value: crop},
+	}}
+	pages := f.pages()
+	want := []pageFrame{
+		{box: [4]float64{10, 20, 590, 780}, rotate: 270},
+		{box: [4]float64{10, 20, 590, 780}},
+		{box: [4]float64{0, 0, 640, 900}, rotate: 180},
+	}
+	if len(pages) != len(want) {
+		t.Fatal(len(pages))
+	}
+	for i, p := range pages {
+		if got := f.frameOf(p); got != want[i] {
+			t.Errorf("page %d: got %+v, want %+v", i+1, got, want[i])
+		}
+	}
+	if len(pages[0].dict) != 1 {
+		t.Error("inherited values must not be written into the page")
+	}
+}

@@ -49,7 +49,7 @@ func newSession(root string, stdout, stderr io.Writer) *session {
 // specs are the commands of the program, in the order the help lists them.
 func (s *session) specs() []commandSpec {
 	convert := s.convert.spec(false)
-	return []commandSpec{convert, s.convert.replaySpec(), s.withReport(exportSpec(s.root, "export")), s.withReport(exportSpec(s.root, "reconstruct")),
+	return []commandSpec{convert, s.convert.replaySpec(), s.withReport(collectSpec(s.root)), s.withReport(exportSpec(s.root, "export")), s.withReport(exportSpec(s.root, "reconstruct")),
 		s.withReport(validateSpec(s.root)), s.withReport(inspectSpec(s.root)), s.withReport(syncSpec(s.root)), s.withReport(capabilitiesSpec(s.root)),
 		s.withReport(layersSpec()), s.withReport(configSpec()), s.withReport(altSpec(s.root)), reviewSpec(s.root), lintSpec(s.root), synctexSpec(s.root), s.withReport(demoSyncSpec()),
 		s.withReport(tagPDFSpec(s.root)), doctorSpec(s.root), bibcleanSpec(), uiSpec()}

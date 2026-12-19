@@ -16,21 +16,20 @@ import (
 	"github.com/sarielhp/relatex/internal/stylemodel"
 )
 
-// superscript raises a rendered span: a citation number TeX set raised (the cite package's superscript,
-// natbib's super; the span's script). The span's own element (the one with data-kind, its link when it is
-// one) is raised in place, so the page keeps one element per span for the browser's inventories.
-func superscript(html string) string {
+// scriptSpan raises or lowers a rendered span (script "super" or "sub") in place, keeping one
+// element per span for browser inventories.
+func scriptSpan(html, script string) string {
 	kind := strings.Index(html, "data-kind=")
 	if kind < 0 {
 		return html
 	}
 	start := strings.LastIndex(html[:kind], "<")
-	html = html[:kind] + `data-script="super" ` + html[kind:]
+	html = html[:kind] + `data-script="` + script + `" ` + html[kind:]
 	if at := strings.Index(html[start:kind], ` style="`); at >= 0 {
 		position := start + at + len(` style="`)
-		return html[:position] + "vertical-align:super;" + html[position:]
+		return html[:position] + "vertical-align:" + script + ";" + html[position:]
 	}
-	return html[:kind] + `style="vertical-align:super" ` + html[kind:]
+	return html[:kind] + `style="vertical-align:` + script + `" ` + html[kind:]
 }
 
 // renderSpan is PaperHTML#render_span.
@@ -43,11 +42,16 @@ func (p *Paper) renderSpan(span *paperdoc.Span) string {
 	case "rule":
 		return p.ruleSpan(span)
 	}
-	if span.Script != nil && *span.Script == "super" {
-		plain := *span
-		plain.Script = nil
-		return superscript(p.renderSpan(&plain))
+	// External link descriptors identify the original span by pointer. Apply
+	// vertical alignment after rendering so a script keeps its own links.
+	html := p.renderInlineSpan(span)
+	if span.Script != nil && (*span.Script == "super" || *span.Script == "sub") {
+		return scriptSpan(html, *span.Script)
 	}
+	return html
+}
+
+func (p *Paper) renderInlineSpan(span *paperdoc.Span) string {
 	if span.LineBreak {
 		// The break between two lines of one heading (decision 126): the space every reader reads,
 		// then the line break the PDF shows, in one span the browser inventory reads back.
@@ -81,7 +85,7 @@ func (p *Paper) renderSpan(span *paperdoc.Span) string {
 	if span.Decoration != nil {
 		if line, decorated := textDecorationLines[*span.Decoration]; decorated {
 			decoration = ";text-decoration:" + line
-			html = strings.Replace(html, "data-kind=", "data-decoration=\""+*span.Decoration+"\" data-kind=", 1)
+			html = strings.Replace(html, "data-kind=", "data-decoration=\""+htmlkit.Escape(*span.Decoration)+"\" data-kind=", 1)
 		}
 	}
 	if span.Extra["math"] == true {
@@ -120,24 +124,49 @@ func (p *Paper) applySpanStyle(html string, span *paperdoc.Span, color string, c
 		return html
 	}
 	style := span.Style.Map()
+	decoded, ok := stylemodel.DecodeStyle(style)
+	if !ok {
+		stagefail.Fail("Invalid observed text font")
+	}
 	font := fontmodel.ForStyle(map[string]any{"fonts": p.doc.Extra["fonts"]}, style)
-	css := stylemodel.CSS(style, p.sizeBase())
+	resolvedFamily := ""
 	if font != nil {
-		css += ";font-family:" + htmlkit.FontFamilyStyle(p.doc, span.Style) + ";font-kerning:normal"
+		resolvedFamily = htmlkit.FontFamilyStyle(p.doc, span.Style)
+	}
+	css, err := stylemodel.CompactCSSOf(decoded, p.sizeBase(), resolvedFamily, !p.inHeading)
+	if err != nil {
+		stagefail.Fail("%v", err)
+	}
+	if font != nil {
+		css = appendCSS(css, "font-kerning:normal")
 		// A linked file is one exact face; named fonts may need the browser's bold or italic.
 		if truthy(font["file"]) {
-			css += ";font-synthesis:none"
+			css = appendCSS(css, "font-synthesis:none")
 		}
 	}
 	if colored {
-		css += ";color:" + p.inkColor(color)
+		css = appendCSS(css, "color:"+p.inkColor(color))
 	}
-	css += decoration
+	css = appendCSS(css, strings.TrimPrefix(decoration, ";"))
 	encoded, err := canonjson.Marshal(style)
 	if err != nil {
 		stagefail.Fail("%v", err)
 	}
-	return strings.Replace(html, "data-kind=", "data-text-style=\""+htmlkit.Escape(string(encoded))+"\" style=\""+htmlkit.Escape(css)+"\" data-kind=", 1)
+	styleAttr := ""
+	if css != "" {
+		styleAttr = "style=\"" + htmlkit.Escape(css) + "\" "
+	}
+	return strings.Replace(html, "data-kind=", "data-text-style=\""+htmlkit.Escape(string(encoded))+"\" "+styleAttr+"data-kind=", 1)
+}
+
+func appendCSS(css, decl string) string {
+	if decl == "" {
+		return css
+	}
+	if css == "" {
+		return decl
+	}
+	return css + ";" + decl
 }
 
 // symbolSpan: a QED mark announces the end of the proof and shows what the author drew (decision 176): the glyphs
@@ -170,7 +199,7 @@ func (p *Paper) baseSpan(span *paperdoc.Span) string {
 			name = " aria-label=\"" + htmlkit.Escape(named) + "\""
 		}
 		return "<a data-kind=\"reference\" data-label=\"" + htmlkit.Escape(mustString(span.Label, "label")) + "\"" + name + " href=\"#" +
-			mustString(span.Target, "target") + "\">" + htmlkit.Escape(mustString(span.Text, "text")) + "</a>"
+			htmlkit.Escape(mustString(span.Target, "target")) + "\">" + htmlkit.Escape(mustString(span.Text, "text")) + "</a>"
 	case "math":
 		// A formula wholly inside a \hyperref text is part of its link: the link holds the MathML.
 		// Its name is the formula's characters, as an external link's around a formula.
@@ -179,10 +208,28 @@ func (p *Paper) baseSpan(span *paperdoc.Span) string {
 			return "<a data-reference-label=\"" + htmlkit.Escape(mustString(span.LinkLabel, "link_label")) + "\" href=\"#" + htmlkit.Escape(*span.LinkTarget) +
 				"\" aria-label=\"" + htmlkit.Escape(linkName(formula, "#"+*span.LinkTarget)) + "\"" + p.repeatOf(span) + " data-kind=\"math\">" + formula + "</a>"
 		}
-		return "<span" + p.repeatOf(span) + " data-kind=\"math\">" + p.renderMath(mustString(span.Node, "node")) + "</span>"
+		id := mustString(span.Node, "node")
+		formula := p.renderMath(id)
+		return "<span" + p.repeatOf(span) + " data-kind=\"math\">" + formula + p.formulaLinks(id, formula) + "</span>"
 	}
 	stagefail.Fail("Unknown HTML span")
 	return ""
+}
+
+// A math node's descendants are presentational to some readers. Keep the
+// original text in the formula and its keyboard links immediately after it.
+func (p *Paper) formulaLinks(id, formula string) string {
+	node := p.node(id)
+	if len(node.Content) == 0 {
+		return ""
+	}
+	content, _ := node.Map()["content"].([]any)
+	var links strings.Builder
+	for _, link := range mathexport.CellReferences(mathexport.ParseRaw(formula), content) {
+		links.WriteString(`<a data-math-reference="" href="#` + htmlkit.Escape(link.Target) +
+			`" aria-label="` + htmlkit.Escape(link.Box) + `">` + htmlkit.Escape(link.Text) + "</a>")
+	}
+	return links.String()
 }
 
 // repeatOf names, on a formula a repeated table row's copy shows without its id (repeatCopy), the
@@ -302,20 +349,27 @@ func (p *Paper) externalLinkSpan(html string, span *paperdoc.Span) string {
 	if span.Type != "math" || span.Node == nil {
 		return html
 	}
-	for _, link := range p.descriptors {
-		if canonjson.Equal(link["math_node"], *span.Node) {
-			href := fetchString(link, "href")
-			html = spacedLetters(html)
-			opening := "<a data-external-link=\"" + toS(fetch(link, "id")) + "\" href=\"" + htmlkit.Escape(href) +
-				"\" rel=\"noopener noreferrer\" aria-label=\"" + htmlkit.Escape(linkName(html, href)) + "\" "
-			html = strings.Replace(html, "<span ", opening, 1)
-			if trimmed, ok := strings.CutSuffix(html, "</span>"); ok {
-				html = trimmed + "</a>"
-			}
-			return html
+	if link := p.externalMathLink(*span.Node); link != nil {
+		href := fetchString(link, "href")
+		html = spacedLetters(html)
+		opening := "<a data-external-link=\"" + htmlkit.Escape(toS(fetch(link, "id"))) + "\" href=\"" + htmlkit.Escape(href) +
+			"\" rel=\"noopener noreferrer\" aria-label=\"" + htmlkit.Escape(linkName(html, href)) + "\" "
+		html = strings.Replace(html, "<span ", opening, 1)
+		if trimmed, ok := strings.CutSuffix(html, "</span>"); ok {
+			html = trimmed + "</a>"
 		}
 	}
 	return html
+}
+
+func (p *Paper) externalMathLink(id string) map[string]any {
+	p.ensureDescriptors()
+	for _, link := range p.descriptors {
+		if canonjson.Equal(link["math_node"], id) {
+			return link
+		}
+	}
+	return nil
 }
 
 func (p *Paper) textLinkSpan(span *paperdoc.Span) string {
@@ -339,7 +393,7 @@ func (p *Paper) textLinkSpan(span *paperdoc.Span) string {
 			builder.WriteString(htmlkit.Escape(linkText))
 			continue
 		}
-		builder.WriteString("<a data-external-link=\"" + toS(fetch(link, "id")) + "\" href=\"" + htmlkit.Escape(fetchString(link, "href")) +
+		builder.WriteString("<a data-external-link=\"" + htmlkit.Escape(toS(fetch(link, "id"))) + "\" href=\"" + htmlkit.Escape(fetchString(link, "href")) +
 			"\" rel=\"noopener noreferrer\">" + htmlkit.Escape(linkText) + "</a>")
 	}
 	rest := ""
@@ -358,13 +412,13 @@ func (p *Paper) textLinkSpan(span *paperdoc.Span) string {
 func (p *Paper) citationSpan(html string, span *paperdoc.Span) string {
 	attributes := []string{}
 	if span.Citation != nil {
-		attributes = append(attributes, "data-citation=\""+toS(*span.Citation)+"\"")
+		attributes = append(attributes, "data-citation=\""+htmlkit.Escape(toS(*span.Citation))+"\"")
 	}
 	if span.CitationLink != nil {
-		attributes = append(attributes, "data-citation-link=\""+toS(*span.CitationLink)+"\"")
+		attributes = append(attributes, "data-citation-link=\""+htmlkit.Escape(toS(*span.CitationLink))+"\"")
 	}
 	if span.BibliographyEntry != nil {
-		attributes = append(attributes, "data-bibliography-entry=\""+toS(*span.BibliographyEntry)+"\"")
+		attributes = append(attributes, "data-bibliography-entry=\""+htmlkit.Escape(toS(*span.BibliographyEntry))+"\"")
 	}
 	if len(attributes) == 0 {
 		return html
@@ -386,7 +440,7 @@ func (p *Paper) citationSpan(html string, span *paperdoc.Span) string {
 	if span.CitationLink != nil {
 		link := findID(fetchList(graph, "links"), *span.CitationLink)
 		entry := findID(fetchList(graph, "entries"), fetch(link, "entry"))
-		attributes = append(attributes, "href=\"#"+toS(fetchList(entry, "blocks")[0])+"\"")
+		attributes = append(attributes, "href=\"#"+htmlkit.Escape(toS(fetchList(entry, "blocks")[0]))+"\"")
 		if nameless(span) {
 			html = spacedLetters(html)
 			attributes = append(attributes, p.citationName(html, entry).attributes())
@@ -414,8 +468,15 @@ func findID(rows []any, id any) map[string]any {
 
 func (p *Paper) noteReferenceSpan(span *paperdoc.Span) string {
 	text := htmlkit.Escape(mustString(span.Text, "text"))
-	return "<a id=\"" + mustString(span.Callsite, "callsite") + "\" data-kind=\"note_reference\" href=\"#" + mustString(span.Target, "target") +
-		"\" aria-label=\"Footnote " + text + "\">" + text + "</a>"
+	target := mustString(span.Target, "target")
+	name := noteName(p.doc.Nodes[target])
+	anchor := "id"
+	if p.repeatCopy {
+		// Repeated table rows share the original marker's return link.
+		anchor = "data-repeat-of"
+	}
+	return "<a " + anchor + "=\"" + htmlkit.Escape(mustString(span.Callsite, "callsite")) + "\" data-kind=\"note_reference\" role=\"doc-noteref\" href=\"#" +
+		htmlkit.Escape(target) + "\" aria-label=\"" + name + " " + text + "\">" + text + "</a>"
 }
 
 // pixels is sp * 96.0 / (65_536 * 72.27) as format('%.6f').
@@ -432,7 +493,7 @@ func texPoints() float64 { return 72.27 }
 func (p *Paper) ruleSpan(span *paperdoc.Span) string {
 	color := ""
 	if span.Color != nil {
-		color = "data-color=\"" + *span.Color + "\" "
+		color = "data-color=\"" + htmlkit.Escape(*span.Color) + "\" "
 	}
 	if span.MarginLeftSP != nil || span.Extra["margin_left_sp"] != nil {
 		color += "data-margin-left-sp=\"" + toS(dimValue(span.MarginLeftSP, span.Extra, "margin_left_sp")) +
@@ -469,14 +530,28 @@ func (p *Paper) imageSpan(span *paperdoc.Span) string {
 		}
 		placement = "data-depth-sp=\"" + toS(dimValue(span.DepthSP, span.Extra, "depth_sp")) + "\" data-placement=\"" + htmlkit.Escape(string(encoded)) + "\" "
 	}
-	picture, inline := htmlkit.InlinePictureSpan(p.doc, span)
+	// Every print needs its own anchor and SVG fragment namespace. Only
+	// the original owns the disclosure, which all its copies reference.
+	id := mustString(span.ID, "id")
+	printed := span
+	if p.repeatCopy {
+		if p.imageCopies == nil {
+			p.imageCopies = map[string]int{}
+		}
+		p.imageCopies[id]++
+		id += "-print-" + itoa(p.imageCopies[id]+1)
+		instance := *span
+		instance.ID = &id
+		printed = &instance
+	}
+	picture, inline := htmlkit.InlinePictureSpan(p.doc, printed)
 	name := "alt=\""
 	if inline {
-		// A figure shown as inline SVG (decision 146) is an image named by its alternative.
-		name = "role=\"img\" aria-label=\""
+		// An atomic image would hide the drawing's citation links from screen readers.
+		name = `role="` + picture.Role() + `" aria-label="`
 	}
-	alternative := name + htmlkit.Escape(htmlkit.ImageAltSpan(span, htmlkit.CaptionLabelNode(p.caption, p.doc.Nodes))) + "\""
-	long, described := htmlkit.LongDescriptionSpan(span)
+	alternative := name + htmlkit.Escape(htmlkit.ImageAltSpan(span, captionLabel(p.caption, p.doc.Nodes))) + "\""
+	_, described := htmlkit.LongDescriptionSpan(span)
 	if htmlkit.UndescribedSpan(span) {
 		alternative += " " + htmlkit.UndescribedAttribute + "=\"true\""
 	}
@@ -489,18 +564,20 @@ func (p *Paper) imageSpan(span *paperdoc.Span) string {
 	case described:
 		// A long description (decisions 096, 110) is a disclosure after the image's block: the image
 		// names the disclosure with aria-details and its text with aria-describedby.
-		alternative += " aria-describedby=\"" + htmlkit.DescriptionIDSpan(span) + "\" aria-details=\"" + htmlkit.DetailsIDSpan(span) + "\""
-		p.longDescriptions = append(p.longDescriptions, htmlkit.LongDescriptionHTMLSpan(p.doc, span, long))
+		alternative += " aria-describedby=\"" + htmlkit.Escape(htmlkit.DescriptionIDSpan(span)) + "\" aria-details=\"" + htmlkit.Escape(htmlkit.DetailsIDSpan(span)) + "\""
+		if !p.repeatCopy {
+			p.longDescriptions = append(p.longDescriptions, span)
+		}
 	}
-	identity := "id=\"" + mustString(span.ID, "id") + "\" data-kind=\"image\" data-asset=\"" + mustString(span.Asset, "asset") +
+	identity := "id=\"" + htmlkit.Escape(id) + "\" data-kind=\"image\" data-asset=\"" + htmlkit.Escape(mustString(span.Asset, "asset")) +
 		"\" data-width-sp=\"" + toS(widthVal) + "\" data-height-sp=\"" + toS(heightVal) + "\" " + placement
 	style := "style=\"width:" + width + "px;height:" + height + "px" + baseline + "\" "
 	if inline {
 		// The file it shows stays in figs/ (decision 058: originals beside derived forms), named by data-src.
-		return "<svg" + picture.PictureAttributes() + " " + identity + "data-src=\"" + uri + "\" " + style + alternative + ">" +
+		return "<svg" + picture.PictureAttributes() + " " + identity + "data-src=\"" + htmlkit.Escape(uri) + "\" " + style + alternative + ">" +
 			picture.Content + "</svg>"
 	}
-	return "<img " + identity + "src=\"" + uri + "\" " + style + alternative + "/>"
+	return "<img " + identity + "src=\"" + htmlkit.Escape(uri) + "\" " + style + alternative + "/>"
 }
 
 // withLongDescriptions is a block's markup followed by the disclosures of the described images
@@ -508,9 +585,18 @@ func (p *Paper) imageSpan(span *paperdoc.Span) string {
 func (p *Paper) withLongDescriptions(render func() string) string {
 	outer := p.longDescriptions
 	p.longDescriptions = nil
-	markup := render() + strings.Join(p.longDescriptions, "")
+	markup := render()
+	descriptions := p.longDescriptions
 	p.longDescriptions = outer
-	return markup
+	if len(descriptions) == 0 {
+		return markup
+	}
+	var block strings.Builder
+	block.WriteString(markup)
+	for i, span := range descriptions {
+		block.WriteString(htmlkit.LongDescriptionHTMLSpan(p.doc, span, *span.LongDescription, i+1, len(descriptions)))
+	}
+	return block.String()
 }
 
 // sizeBase is the size text runs are expressed against: the document's body size as a ratio
@@ -525,7 +611,7 @@ func (p *Paper) sizeBase() int64 {
 // alignAttribute is the attribute of a paragraph's recorded alignment (decision 116), or nothing.
 func alignAttribute(node *paperdoc.Node) string {
 	if node != nil && node.Align != nil {
-		return " data-align=\"" + *node.Align + "\""
+		return " data-align=\"" + htmlkit.Escape(*node.Align) + "\""
 	}
 	return ""
 }

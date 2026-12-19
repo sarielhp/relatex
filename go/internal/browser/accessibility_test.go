@@ -100,3 +100,44 @@ func TestAxeSeesTheThemesApart(t *testing.T) {
 		t.Fatalf("dark theme violations %v, want [color-contrast]", ids)
 	}
 }
+
+// TestReflowViolationShape checks the axe-compatible record emitted for 320px horizontal overflow.
+func TestReflowViolationShape(t *testing.T) {
+	violation := reflowViolation(480, 320)
+	if violation["id"] != ReflowViolationID || violation["count"] != int64(1) || violation["impact"] != "serious" {
+		t.Fatalf("unexpected reflow violation: %v", violation)
+	}
+	nodes := fetchList(violation, "nodes")
+	if len(nodes) != 1 {
+		t.Fatalf("nodes = %v, want 1", nodes)
+	}
+	node := asMap(nodes[0])
+	if target := fetchList(node, "target"); len(target) != 1 || target[0] != "html" {
+		t.Fatalf("target = %v, want [html]", target)
+	}
+	if failure, _ := node["failure"].(string); failure != "Document scrollWidth (480px) exceeds viewport innerWidth (320px) at 320px reflow width" {
+		t.Fatalf("failure = %q", failure)
+	}
+}
+
+// TestReflow320pxReportsHorizontalOverflowInBothThemes verifies WCAG 1.4.10 detection in light and dark themes.
+func TestReflow320pxReportsHorizontalOverflowInBothThemes(t *testing.T) {
+	result := axePage(t, `<div id="wide" style="width:450px;height:10px"></div>`)
+	for _, theme := range []string{"light", "dark"} {
+		ids := ruleIDs(t, result, theme)
+		if len(ids) != 1 || ids[0] != ReflowViolationID {
+			t.Fatalf("%s theme violations %v, want [%s]", theme, ids, ReflowViolationID)
+		}
+	}
+}
+
+// TestReflow320pxSeesTheThemesApart verifies horizontal overflow restricted to the dark theme is reported only there.
+func TestReflow320pxSeesTheThemesApart(t *testing.T) {
+	result := axePage(t, `<style>:root:not([data-theme="light"]) #wide { width: 450px }</style><div id="wide" style="height:10px"></div>`)
+	if ids := ruleIDs(t, result, "light"); len(ids) != 0 {
+		t.Fatalf("light theme violations %v, want []", ids)
+	}
+	if ids := ruleIDs(t, result, "dark"); len(ids) != 1 || ids[0] != ReflowViolationID {
+		t.Fatalf("dark theme violations %v, want [%s]", ids, ReflowViolationID)
+	}
+}

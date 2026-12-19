@@ -22,13 +22,8 @@ func TestResumedKeysDropAcceptanceAndKeepSplit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(attempt, "run.json"), []byte(runJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	options := map[string]any{"cache": "auto"}
+	options := &convertOptions{cache: new("auto")}
 	resumedSettings(attempt, options)
-	for _, stale := range []string{"verification_profile", "authored_proof", "frozen_pdf"} {
-		if _, present := options[stale]; present {
-			t.Fatalf("resumedSettings copied stale key %q", stale)
-		}
-	}
 	if got := conversionOptions(repositoryRoot(t), options, t.TempDir(), t.TempDir(), t.TempDir(), nil); got.Split != "none" {
 		t.Fatalf("Split = %q, want none", got.Split)
 	}

@@ -23,8 +23,9 @@ import (
 
 // nativeFragment is a rich table's piece on one page as the model holds it.
 type nativeFragment struct {
-	Page   int           `json:"page"`
-	Glyphs []nativeGlyph `json:"glyphs"`
+	Page   int              `json:"page"`
+	Glyphs []nativeGlyph    `json:"glyphs"`
+	Rows   []nativePrintRow `json:"rows"`
 }
 
 // nativeGlyph is a glyph TeX painted in a rich table: its baseline in sp from TeX's reference

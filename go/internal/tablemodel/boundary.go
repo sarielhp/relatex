@@ -84,6 +84,20 @@ func ValidateGridRecord(root string, raw, nodes map[string]any) error {
 	return err
 }
 
+// ReadTypedTable validates a typed grid directly against the table model without
+// decoding through untyped JSON maps. Rich grids are checked with the typed
+// rich-table schema validator; classic grids are normalized as in ReadTable.
+func ReadTypedTable(grid *Grid, nodeTypes map[string]string) (*Table, error) {
+	if grid == nil {
+		return nil, recordError(modelError("expected a table grid"))
+	}
+	table, err := newTableChecked(grid, nodeTypes, validateTypedRichSchema)
+	if err != nil {
+		return nil, recordError(err)
+	}
+	return table, nil
+}
+
 // ReadTable validates a document grid and retains its records for serializers.
 func ReadTable(root string, raw, nodes map[string]any) (*Table, *TableRecords, error) {
 	if raw["schema_version"] != Version {
@@ -176,16 +190,16 @@ func headerTableFromRecord(root string, raw, nodes map[string]any) *Table {
 	if err != nil {
 		panic(recordError(err))
 	}
-	return dec.headerTable(grid, nodes)
+	return dec.headerTable(grid, decodeNodeTypes(nodes))
 }
 
-func (d *gridDecoder) headerTable(grid *Grid, nodes map[string]any) (table *Table) {
+func (d *gridDecoder) headerTable(grid *Grid, nodeTypes map[string]string) (table *Table) {
 	defer func() {
 		if recover() != nil {
 			table = nil
 		}
 	}()
-	table, err := newTableChecked(grid, decodeNodeTypes(nodes), d.validateSchema)
+	table, err := newTableChecked(grid, nodeTypes, d.validateSchema)
 	if err != nil {
 		return nil
 	}
@@ -212,7 +226,7 @@ func PresentationalRecord(root string, raw, nodes map[string]any) bool {
 	if !PresumedLayout(grid) {
 		return false
 	}
-	table := dec.headerTable(grid, nodes)
+	table := dec.headerTable(grid, decodeNodeTypes(nodes))
 	return table == nil || HeaderSourceOf(table) == ""
 }
 

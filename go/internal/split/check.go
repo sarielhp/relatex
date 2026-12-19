@@ -13,11 +13,10 @@ import (
 // Check proves a split faithful to the verified page it was cut from (decision 081). With the
 // navigation and the previews left out and every link into another file read as a link to its
 // id: every file has the page's head (its title aside) and what precedes main; the contents
-// page then has what follows main, less each entry's nested list that lies in the entry's own
-// file (a chapter's sections); the units' main elements, joined in order (a continued copy of
-// an element merged into the element it continues), are the page's main; and every link into
-// another file names an id that file holds. The contents page's skip link, which leads to the
-// contents, reads as the page's link to main.
+// page wraps what follows main (less each entry's nested list that lies in the entry's own
+// file) in a main element with id="main"; the units' main elements, joined in order (a continued
+// copy of an element merged into the element it continues), are the page's main; and every link
+// into another file names an id that file holds.
 //
 // Every unit's main carries the page main's attributes, and every preview a file holds is a copy
 // of its target in the page (ids left out), as the previews show it: the target, and for a heading
@@ -54,10 +53,6 @@ func verified(page string, files []File) (*checkedPage, []*pagetree.Node, error)
 		}
 		if err := p.faithfulPreviews(file.Name, ids, pageIDs, elements); err != nil {
 			return nil, nil, err
-		}
-		if index == 0 {
-			// The contents page's skip link leads to the contents: it has no main (decision 088).
-			retargetSkipLink(p.before, htmlkit.ContentsID, htmlkit.MainID)
 		}
 		if err := p.sameFrame(whole, index == 0, contents); err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", file.Name, err)
@@ -104,7 +99,7 @@ func readFiles(files []File) ([]*checkedPage, map[string]map[string]bool, error)
 }
 
 // checkedPage is a page read for the check: its head, its body, and the body's children before
-// main, main itself (nil on the contents page) and after it.
+// main, main itself (the contents wrapper on the contents page) and after it.
 type checkedPage struct {
 	html, head, body *pagetree.Node
 	before, after    []*pagetree.Node
@@ -210,7 +205,9 @@ func (p *checkedPage) sameFrame(whole *checkedPage, contents bool, outside []*pa
 		return errors.New("the body's attributes differ from the page's")
 	}
 	if contents {
-		if p.main != nil || joined(p.before) != joined(whole.before)+joined(outside) {
+		if p.main == nil || attrOf(p.main, "id") != htmlkit.MainID ||
+			joined(p.before) != joined(whole.before) ||
+			joined(p.main.Children) != joined(outside) || joined(p.after) != "" {
 			return errors.New("the contents page differs from the page outside main")
 		}
 		return nil

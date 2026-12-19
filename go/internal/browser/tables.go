@@ -65,6 +65,7 @@ func validateTables(inventory *domSnapshot, document paperView) ([]string, []shr
 	cells := []shrunkCell{}
 	count, byID := tableSpans(document)
 	names := htmlkit.TableNames(document.resourceRoot, document.nodes())
+	explicitNamed := htmlkit.ExplicitTableCaptions(document.resourceRoot, document.nodes())
 	observed := inventory.tables.list()
 	rejectIf(len(observed) != count || len(byID) != count, "Browser changed table count")
 	color := defaultTextColor
@@ -77,7 +78,7 @@ func validateTables(inventory *domSnapshot, document paperView) ([]string, []shr
 		table := readTable(value)
 		span, found := byID[toS(table.id.raw)]
 		rejectIf(!found, "Browser changed native grid markup")
-		check := &classicCheck{root: document.resourceRoot, anchors: tableCellAnchors(span.grid.object(), document.nodes()), shrunk: &cells, color: paintColor(paint, span.id, color), name: names[toS(span.id)]}
+		check := &classicCheck{root: document.resourceRoot, nodes: document.nodes(), anchors: tableCellAnchors(span.grid.object(), document.nodes()), shrunk: &cells, headerIDs: &ids, color: paintColor(paint, span.id, color), name: names[toS(span.id)], explicitNamed: explicitNamed[toS(span.id)]}
 		check.validate(table, span)
 		ids = append(ids, toS(span.id))
 	}
@@ -119,13 +120,16 @@ func paintColor(paint map[string]any, id any, fallback string) string {
 }
 
 type classicCheck struct {
-	root    string
-	anchors map[[2]int]string
-	shrunk  *[]shrunkCell
-	color   string
-	name    string // the caption id the float names the table by, "" when unnamed
-	headers []int  // the column header rows
-	columns []int  // the row header columns (decision 131)
+	root          string
+	nodes         map[string]any
+	anchors       map[[2]int]string
+	shrunk        *[]shrunkCell
+	headerIDs     *[]string
+	color         string
+	name          string // the caption id the float names the table by, "" when unnamed
+	explicitNamed bool   // true when a caption names the table via aria-label
+	headers       []int  // the column header rows
+	columns       []int  // the row header columns (decision 131)
 }
 
 func (c *classicCheck) validate(table tableObservation, span tableSpan) {
@@ -138,17 +142,30 @@ func (c *classicCheck) validate(table tableObservation, span tableSpan) {
 	}
 	if c.name != "" {
 		expected = append(expected, "aria-labelledby")
+	} else if c.explicitNamed {
+		expected = append(expected, "aria-label")
 	}
 	slices.Sort(expected)
 	attributes := canonjson.Strings(expected)
 	classic := readClassicGrid(c.root, grid)
 	if classic == nil {
-		(&richCheck{root: c.root, anchors: c.anchors, color: c.color, shrunk: c.shrunk}).validate(table, span, c.name)
+		(&richCheck{root: c.root, nodes: c.nodes, anchors: c.anchors, color: c.color, shrunk: c.shrunk, headerIDs: c.headerIDs}).validate(table, span, c.name, c.explicitNamed)
 		return
+	}
+	headEnd := 0
+	for headEnd < len(classic.Rows) && slices.Contains(c.headers, headEnd) {
+		headEnd++
+	}
+	shape := []tableShapeEntry{}
+	if headEnd > 0 {
+		shape = append(shape, tableShapeEntry{Tag: "THEAD", Attributes: []any{}})
+	}
+	if headEnd < len(classic.Rows) {
+		shape = append(shape, tableShapeEntry{Tag: "TBODY", Attributes: []any{}})
 	}
 	if !equalValues([]any{table.id.raw, table.kind.raw, table.attributes.raw, table.name.raw, table.visible.raw},
 		[]any{span.id, "table_grid", attributes, nameValue(c.name), true}) ||
-		!equalValues(table.shape.required(), []any{map[string]any{"tag": "TBODY", "attributes": []any{}}}) {
+		!equalValues(table.shape.required(), toCanon(shape)) {
 		fail("Browser changed native grid markup")
 	}
 	var text strings.Builder
@@ -231,7 +248,8 @@ func (c *classicCheck) verifyRows(observed []any, grid *tablemodel.ClassicGrid) 
 func (c *classicCheck) verifyCell(cell cellObservation, source *tablemodel.ClassicCell, grid *tablemodel.ClassicGrid, row, column int) {
 	height := number(source.HeightSP) + number(source.DepthSP)
 	scope := c.headerScope(source, row, column)
-	tag, attributes := cellMarkup(scope != "", checkCellAnchor(cell, c.anchors[[2]int{row, column}], cellAttributes))
+	anchor := c.anchors[[2]int{row, column}]
+	tag, attributes := cellMarkup(scope != "", checkCellAnchor(cell, anchor, anchor != "", cellAttributes))
 	if !equalValues([]any{cell.tag.raw, cell.attributes.raw, cell.visible.raw}, []any{tag, attributes, true}) || scope != "" && cell.scope.raw != scope {
 		fail("Browser changed table cell markup")
 	}

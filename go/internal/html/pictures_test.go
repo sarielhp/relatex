@@ -36,3 +36,16 @@ func TestPictureWithLabelsIsInlineSVG(t *testing.T) {
 		t.Errorf("a picture without labels %s", got)
 	}
 }
+
+func TestInlinePictureExposesItsCitation(t *testing.T) {
+	crop := figure("", "10")
+	svg := strings.Replace(labelledCrop, "<text ", `<a href="#entry"><text `, 1)
+	svg = strings.Replace(svg, "</text>", "</text></a>", 1)
+	fetchMap(crop.asset, "representations")["html"] = mediamodel.Encoded([]byte(svg), "image/svg+xml")
+	crop.span["source"] = "rendered/" + toS(crop.asset["sha256"]) + ".pdf"
+	got := imageHTML(figurePaper(crop))
+	if !strings.Contains(got, `role="graphics-document" aria-label="Undescribed image"`) ||
+		!strings.Contains(got, `<a href="#entry"><text`) {
+		t.Fatalf("inline picture should expose the bibliography link: %s", got)
+	}
+}

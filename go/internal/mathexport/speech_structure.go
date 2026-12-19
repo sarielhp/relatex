@@ -91,3 +91,27 @@ func mergeDecimals(row *Node) {
 	}
 	row.setElements(result)
 }
+
+// A grouped \cdots prints three centered dots. Without a literal name
+// MathCAT reads three multiplications, even between commas (sample 76).
+// Keep each operator and its spacing. Never subsume an operand or intent.
+func nameCenteredDots(row *Node) {
+	if row.Name != "mrow" || len(row.Attrs) != 0 {
+		return
+	}
+	dots := row.Elements()
+	if len(dots) != 3 {
+		return
+	}
+	for _, dot := range dots {
+		if dot.Name != "mo" || tokenString(dot) != "⋅" || len(dot.Elements()) != 0 {
+			return
+		}
+		for _, attr := range dot.Attrs {
+			if attr.Expanded() != "lspace" && attr.Expanded() != "rspace" {
+				return
+			}
+		}
+	}
+	row.SetAttribute("intent", "dot-dot-dot")
+}

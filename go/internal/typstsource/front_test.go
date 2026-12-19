@@ -3,6 +3,8 @@ package typstsource
 import (
 	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
 )
 
 func TestTitleWithInlineMathPrecedesAuthors(t *testing.T) {
@@ -32,7 +34,7 @@ func frontDocument(blocks []map[string]any, extra []map[string]any, front map[st
 	children := []any{}
 	for _, node := range blocks {
 		node["children"] = []any{}
-		nodes[jsonToS(node["id"])] = node
+		nodes[markup.JSONToS(node["id"])] = node
 		children = append(children, node["id"])
 	}
 	nodes["root"].(map[string]any)["children"] = append(children, "section")
@@ -62,7 +64,7 @@ func TestAuthorsCarryMarksAndAffiliationsOnce(t *testing.T) {
 	document := frontDocument([]map[string]any{paragraphOf("title", "A Study"), authorLine,
 		paragraphOf("aff1", "1 Engine Lab, London"), paragraphOf("aff2", "2 College, Cambridge")}, []map[string]any{markNode("m1", "1"), markNode("m2", "1,2")}, authors)
 	output, _ := renderTest(t, document)
-	for _, want := range []string{`#align(center)[Ada Lovelace#super[$1$], Alan Turing#super[$"1,2"$]]`,
+	for _, want := range []string{`#align(center)[Ada Lovelace#super[$""^(1)$], Alan Turing#super[$"1,2"$]]`,
 		"#super[1] Engine Lab, London", "#super[2] College, Cambridge"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("want %q in:\n%s", want, output)
@@ -142,7 +144,7 @@ func TestIEEEtranSharedAffiliationMarksAndEmailLabel(t *testing.T) {
 	document := frontDocument([]map[string]any{paragraphOf("title", "A Study"), names, affs},
 		[]map[string]any{markMo("s1", "∗"), markMo("s2", "∗"), markMo("s3", "∗"), markMo("b1", "•")}, authors)
 	output, _ := renderTest(t, document)
-	for _, want := range []string{`#super[$ast.op$] CoreLab, Istanbul`, `#super[$bullet$] Faculty, Ankara`,
+	for _, want := range []string{`#super[$""^(ast.op)$] CoreLab, Istanbul`, `#super[$""^(bullet)$] Faculty, Ankara`,
 		`Email: #link("mailto:ada@x.org")[ada\@x.org]`, `#link("mailto:alan@x.org")[alan\@x.org]`} {
 		if !strings.Contains(output, want) {
 			t.Errorf("want %q to survive in:\n%s", want, output)
@@ -207,8 +209,9 @@ func TestAffiliationLabelIsNotThePendingAuthorMarks(t *testing.T) {
 	}
 }
 
-// Per-author blocks stand side by side in a grid (papers3/0624, papers2/0408), three columns
-// at most, each block its name, affiliation lines and e-mail under it.
+// Per-author blocks stand side by side in a grid (papers3/0624, papers2/0408), up to four
+// columns, each block its name, affiliation lines and e-mail under it. Four short blocks
+// fit four columns when the page has room (papers3/0781).
 func TestPerAuthorBlocksStandInAGrid(t *testing.T) {
 	brk := map[string]any{"type": "line_break"}
 	authors := map[string]any{"title": "A Study", "authors": []any{
@@ -225,8 +228,8 @@ func TestPerAuthorBlocksStandInAGrid(t *testing.T) {
 	}}
 	document := frontDocument([]map[string]any{paragraphOf("title", "A Study"), block}, nil, authors)
 	output, _ := renderTest(t, document)
-	if !strings.Contains(output, "#grid(columns: (1fr, 1fr, 1fr), column-gutter: 0.5em, row-gutter: 1em, ") {
-		t.Errorf("per-author blocks must stand in a three-column grid:\n%s", output)
+	if !strings.Contains(output, "#grid(columns: (1fr, 1fr, 1fr, 1fr), column-gutter: 0.5em, row-gutter: 1em, ") {
+		t.Errorf("four per-author blocks must stand in a four-column grid:\n%s", output)
 	}
 	if strings.Contains(output, "#align(center)[Ada Lovelace \\ VRAR Lab, Darmstadt \\ #link") &&
 		strings.Contains(output, "\n\n#align(center)[Alan Turing") {
@@ -393,5 +396,56 @@ func TestEmailFieldInAnUnconsumedFrontLineStacks(t *testing.T) {
 	}
 	if !strings.Contains(output, "#strong[Dana Ryder] dana.ryder\\@example.org") {
 		t.Errorf("name and e-mail stay on their line, as LaTeX sets them:\n%s", output)
+	}
+}
+
+// Short front paragraphs standing before the title blocks (AASTeX "Draft version" and
+// "Typeset using LaTeX", papers4/0887; A&A manuscript headers, papers4/1116) print in order
+// before the title, not after the author block (M28).
+func TestPreTitleNoticesPrintBeforeTitle(t *testing.T) {
+	authors := map[string]any{"title": "A Study", "authors": []any{
+		map[string]any{"name": "Ada Lovelace", "affiliations": []any{"Engine Lab"}, "emails": []any{}},
+	}}
+	document := frontDocument([]map[string]any{
+		paragraphOf("draft", "Draft version October 28, 2026"),
+		paragraphOf("typeset", "Typeset using LaTeX manuscript style in AASTeX7"),
+		paragraphOf("title", "A Study"),
+		paragraphOf("names", "Ada Lovelace"),
+		paragraphOf("aff", "Engine Lab"),
+	}, nil, authors)
+	for name, output := range map[string]string{
+		"one-column": func() string { out, _ := renderTest(t, document); return out }(),
+		"two-column": renderTwoColumn(t, document),
+	} {
+		draft := strings.Index(output, "Draft version October 28, 2026")
+		typeset := strings.Index(output, "Typeset using LaTeX manuscript style in AASTeX7")
+		title := strings.Index(output, "A Study")
+		names := strings.Index(output, "Ada Lovelace")
+		if draft < 0 || typeset < 0 || draft > typeset || typeset > title || title > names {
+			t.Errorf("%s: want draft < typeset < title < authors (got %d, %d, %d, %d):\n%s",
+				name, draft, typeset, title, names, output)
+		}
+		if strings.Count(output, "Draft version October 28, 2026") != 1 ||
+			strings.Count(output, "Typeset using LaTeX manuscript style in AASTeX7") != 1 {
+			t.Errorf("%s: pre-title notices must print once:\n%s", name, output)
+		}
+	}
+}
+
+// A pre-title notice prints before the title even when no author block is indexed;
+// a paragraph over 40 words before the title stays out of preTitleNotices.
+func TestPreTitleNoticeWithoutAuthorsAndLongParagraphLeftAlone(t *testing.T) {
+	long := strings.Repeat("word ", 42)
+	document := frontDocument([]map[string]any{
+		paragraphOf("long", long),
+		paragraphOf("draft", "Draft version October 28, 2026"),
+		paragraphOf("title", "A Study"),
+	}, nil, map[string]any{"title": "A Study"})
+	output, _ := renderTest(t, document)
+	draft := strings.Index(output, "Draft version October 28, 2026")
+	title := strings.Index(output, "A Study")
+	longAt := strings.Index(output, "word word word")
+	if draft < 0 || draft > title || longAt < title {
+		t.Errorf("want draft < title < long (got %d, %d, %d):\n%s", draft, title, longAt, output)
 	}
 }

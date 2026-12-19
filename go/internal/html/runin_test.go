@@ -40,3 +40,44 @@ func TestRuninTitleIsAHeadingInItsParagraph(t *testing.T) {
 		t.Errorf("a title of more spans than the paragraph has is no title")
 	}
 }
+
+func TestRuninHeadingDoesNotCrossNestWithJoinRun(t *testing.T) {
+	mathNode := map[string]any{"id": "m1", "type": "math", "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>k</mi></math>`}
+	runin := func(count int64) map[string]any {
+		return map[string]any{"kind": "heading", "counter": "paragraph", "level": int64(4), "runin": true, "title_spans": count}
+	}
+	nodes := map[string]any{
+		"root": map[string]any{"id": "root", "type": "document", "children": []any{"s1"}},
+		"s1":   map[string]any{"id": "s1", "type": "section", "children": []any{"h1", "p1", "p2"}},
+		"h1":   map[string]any{"id": "h1", "type": "heading", "content": []any{map[string]any{"type": "text", "text": "1 Intro"}}},
+		"m1":   mathNode,
+		"p1": map[string]any{
+			"id": "p1", "type": "paragraph", "semantics": runin(2),
+			"content": []any{
+				map[string]any{"type": "text", "text": "Case "},
+				map[string]any{"type": "math", "node": "m1"},
+				map[string]any{"type": "text", "text": ". Body follows."},
+			},
+		},
+		"p2": map[string]any{
+			"id": "p2", "type": "paragraph", "semantics": runin(2),
+			"content": []any{
+				map[string]any{"type": "text", "text": "Case ("},
+				map[string]any{"type": "math", "node": "m1"},
+				map[string]any{"type": "text", "text": ") body."},
+			},
+		},
+	}
+	paper := testPaper(map[string]any{"root": "root", "main_block_order": []any{"h1", "p1", "p2"}}, nodes)
+	p1 := paper.RenderNode("p1")
+	if strings.Contains(p1, "data-join") {
+		t.Errorf("p1 should not open data-join across run-in boundary: %s", p1)
+	}
+	if !strings.Contains(p1, `</span><span data-kind="text">. Body follows.</span>`) {
+		t.Errorf("p1 did not close run-in heading before period: %s", p1)
+	}
+	p2 := paper.RenderNode("p2")
+	if !strings.Contains(p2, `</span></span><span data-kind="text">) body.</span>`) {
+		t.Errorf("p2 did not close data-join before run-in heading end: %s", p2)
+	}
+}

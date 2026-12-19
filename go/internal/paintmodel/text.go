@@ -99,7 +99,35 @@ func ValidateText(document map[string]any) error {
 			return refusal("Text color is not painted natively: %s", color)
 		}
 	}
-	return validateTextBinding(document, proof)
+	binding, err := readTextBinding(document, proof.pdfSHA256)
+	if err != nil {
+		return err
+	}
+	return validateTextBinding(binding, proof)
+}
+
+type textBinding struct {
+	totals []pageTotal
+}
+
+func readTextBinding(document map[string]any, pdfSHA256 string) (textBinding, error) {
+	for _, key := range []string{"fonts", "table_paint"} {
+		if other := document[key]; truthy(other) {
+			var read recordReader
+			sha := read.field(recordValue(&read, other), "pdf_sha256")
+			if read.err != nil {
+				return textBinding{}, read.err
+			}
+			if truthy(sha) && sha != pdfSHA256 {
+				return textBinding{}, refusal("Text paint belongs to another PDF")
+			}
+		}
+	}
+	totals, err := readPageTotals(document)
+	if err != nil {
+		return textBinding{}, err
+	}
+	return textBinding{totals: totals}, nil
 }
 
 func decodeTextProof(raw any, pdfMedia bool) (textProof, error) {
@@ -170,24 +198,8 @@ func readTextInks(record map[string]any) ([]string, error) {
 	return inks, nil
 }
 
-func validateTextBinding(document map[string]any, proof textProof) error {
-	for _, key := range []string{"fonts", "table_paint"} {
-		if other := document[key]; truthy(other) {
-			var read recordReader
-			sha := read.field(recordValue(&read, other), "pdf_sha256")
-			if read.err != nil {
-				return read.err
-			}
-			if truthy(sha) && sha != proof.pdfSHA256 {
-				return refusal("Text paint belongs to another PDF")
-			}
-		}
-	}
-	totals, err := readPageTotals(document)
-	if err != nil {
-		return err
-	}
-	for _, total := range totals {
+func validateTextBinding(binding textBinding, proof textProof) error {
+	for _, total := range binding.totals {
 		if total.pdfSHA256 != proof.pdfSHA256 || !total.count.equal(proof.pages) {
 			return refusal("Text paint and physical page totals differ")
 		}
@@ -251,8 +263,9 @@ func validRawBackdrops(value any) bool {
 	}
 	backdrops := make([]Backdrop, len(list))
 	for i, item := range list {
-		entry, isMap := item.(map[string]any)
-		if !isMap || len(entry) != 3 {
+		var read recordReader
+		entry := recordValue(&read, item)
+		if read.err != nil || len(entry) != 3 {
 			return false
 		}
 		ink, ok1 := entry["ink"].(string)

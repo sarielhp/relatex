@@ -31,7 +31,7 @@ func (r *contextReader) panel(block, spanID string) Panel {
 	if float == "" {
 		return Panel{}
 	}
-	groups := r.pictureGroups(float)
+	groups := r.pictureGroups(float, block)
 	result := Panel{InFigure: true}
 	for _, group := range groups {
 		result.Count += len(group.spanIDs)
@@ -53,10 +53,10 @@ func (r *contextReader) panel(block, spanID string) Panel {
 	return result
 }
 
-func (r *contextReader) pictureGroups(float string) []pictureGroup {
-	inside := r.descendants(float)
+func (r *contextReader) pictureGroups(float, block string) []pictureGroup {
+	caption, inside := r.pictureScope(float, block)
 	captioned := map[string]bool{}
-	if caption := r.firstOfType(float, "float_caption", 0); caption != "" {
+	if caption != "" {
 		captioned = r.descendants(caption)
 	}
 	groups := []pictureGroup{}
@@ -65,24 +65,34 @@ func (r *contextReader) pictureGroups(float string) []pictureGroup {
 		if !inside[id] || captioned[id] {
 			continue
 		}
-		spans, text := r.blockPictures(id)
+		if runs, ok := r.panelCells[id]; ok {
+			for _, run := range runs {
+				spans, text := r.blockPictures(run)
+				if len(spans) > 0 {
+					groups = append(groups, pictureGroup{spanIDs: spans, text: text})
+				}
+			}
+			open = false
+			continue
+		}
+		spans, text := r.blockPictures(r.nodes[id].Content)
 		if len(spans) > 0 {
 			groups = append(groups, pictureGroup{spanIDs: spans, text: text})
 			open = text == ""
 			continue
 		}
-		if open && text != "" && r.nodes[id].Type == "paragraph" {
-			groups[len(groups)-1].text = text
+		if open && r.nodes[id].Type == "paragraph" {
+			groups[len(groups)-1].text = r.text(id)
 		}
 		open = false
 	}
 	return groups
 }
 
-func (r *contextReader) blockPictures(id string) ([]string, string) {
+func (r *contextReader) blockPictures(content []DocSpan) ([]string, string) {
 	spans := []string{}
 	var text strings.Builder
-	for _, span := range r.nodes[id].Content {
+	for _, span := range content {
 		if span.Type == "image" && span.Image != nil {
 			if !span.Image.ExternalLink {
 				spans = append(spans, span.Image.ID)
@@ -90,9 +100,6 @@ func (r *contextReader) blockPictures(id string) ([]string, string) {
 			continue
 		}
 		text.WriteString(string(r.rawSpan(span)))
-	}
-	if len(spans) == 0 {
-		return nil, r.text(id)
 	}
 	return spans, strings.TrimSpace(fold.SqueezeASCIISpace(text.String(), " "))
 }

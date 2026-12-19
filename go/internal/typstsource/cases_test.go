@@ -10,6 +10,9 @@ import (
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/stagefail"
+	"github.com/sarielhp/relatex/internal/typstsource/numbering"
+	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
+	"github.com/sarielhp/relatex/internal/typstsource/typstmath"
 )
 
 // TestCases compares the helpers, the test fixtures' projects and random MathML with
@@ -39,42 +42,42 @@ func helperResult(name, input string) (result any) {
 	}()
 	switch name {
 	case "string":
-		return typstString(input)
+		return strtext.TypstString(input)
 	case "escape":
-		return escape(input)
+		return strtext.Escape(input)
 	case "escape_nobrackets":
-		return escapeBrackets(input, false)
+		return strtext.EscapeBrackets(input, false)
 	case "protect_start":
-		return protectStart(input)
+		return strtext.ProtectStart(input)
 	case "label_name":
-		return labelName(input)
+		return strtext.LabelName(input)
 	case "comparable_number":
-		return comparableNumber(input)
+		return strtext.ComparableNumber(input)
 	case "parse":
-		components, ok := parseNumber(input)
+		components, ok := numbering.ParseNumber(input)
 		if !ok {
 			return nil
 		}
 		parts := []any{}
 		for _, part := range components {
-			parts = append(parts, []any{componentValue(part.value), string(part.kind)})
+			parts = append(parts, []any{componentValue(part.Value), string(part.Kind)})
 		}
 		return parts
 	case "component":
-		part, ok := parseComponent(input)
+		part, ok := numbering.ParseComponent(input)
 		if !ok {
 			return nil
 		}
-		return []any{componentValue(part.value), string(part.kind)}
+		return []any{componentValue(part.Value), string(part.Kind)}
 	}
 	return nil
 }
 
-func componentValue(number value) any {
-	if !number.valid {
+func componentValue(number numbering.Value) any {
+	if !number.Valid {
 		return nil
 	}
-	return number.number.Int64()
+	return number.Number.Int64()
 }
 
 func compareHelpers(t *testing.T, path string) {
@@ -89,7 +92,7 @@ func compareHelpers(t *testing.T, path string) {
 			case "round":
 				got = roundText(pair[0].(int64))
 			case "length":
-				got = length(pair[0].(string))
+				got = typstmath.Length(pair[0].(string))
 			default:
 				got = helperResult(name, pair[0].(string))
 			}
@@ -110,7 +113,7 @@ func compareHelpers(t *testing.T, path string) {
 }
 
 func roundText(sp int64) string {
-	bytes, _ := canonjson.Marshal(rubyRound(geometry.SPToBP(float64(sp))))
+	bytes, _ := canonjson.Marshal(strtext.RubyRound(geometry.SPToBP(float64(sp))))
 	return string(bytes)
 }
 
@@ -139,9 +142,9 @@ func compareMath(t *testing.T, path string) {
 	failures := 0
 	for _, item := range cases {
 		entry := item.([]any)
-		converted := mathResult(func() any { return (&mathWriter{}).convert(entry[0].(string)) })
+		converted := mathResult(func() any { return (&typstmath.MathWriter{}).Convert(entry[0].(string)) })
 		rows := mathResult(func() any {
-			found, ok := (&mathWriter{}).rows(entry[2].(string))
+			found, ok := (&typstmath.MathWriter{}).Rows(entry[2].(string))
 			if !ok {
 				return nil
 			}

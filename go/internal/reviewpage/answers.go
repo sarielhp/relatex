@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/authordir"
+	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/judgefile"
 )
 
@@ -41,8 +42,14 @@ func (s *Session) Apply(answer Answer) error {
 	if card == nil {
 		return errors.New("no such card: " + answer.Card)
 	}
+	if card.Unverified {
+		return errors.New("cannot review a description without a matching exported figure view")
+	}
 	if card.Answer != "" {
 		return errors.New("card " + card.ID + " is answered already (" + card.Answer + ")")
+	}
+	if err := s.checkCurrent([]*Card{card}); err != nil {
+		return err
 	}
 	paper := s.papers[card.paper]
 	var err error
@@ -69,7 +76,7 @@ func (s *Session) answerFigure(paper *paperFiles, card *Card, answer Answer) err
 	case ActionEdit:
 		entry := *paper.sidecar.Entries[card.Key]
 		entry.Alt, entry.Long, entry.Details = answer.Alt, answer.Long, answer.Details
-		if strings.TrimSpace(entry.Alt) == "" {
+		if !figdesc.HasText(entry.Alt) {
 			return errors.New("an edited description needs its alt text")
 		}
 		if err := paper.sidecar.Adopt(entry, s.options.Today); err != nil {
@@ -122,6 +129,9 @@ func (s *Session) Bulk(kind string) (int, error) {
 	defer s.mu.Unlock()
 	if status := s.kindStatus(kind); !status.Clean {
 		return 0, fmt.Errorf("the %s sample is not clean yet: %d of %d answered, %d failed", kind, status.Answered, status.Sample, status.Failures)
+	}
+	if err := s.checkCurrent(s.pools[kind]); err != nil {
+		return 0, err
 	}
 	closed := 0
 	for _, card := range s.bulkTargets(kind) {

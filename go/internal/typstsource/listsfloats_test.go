@@ -1,10 +1,12 @@
 package typstsource
 
 import (
+	"github.com/sarielhp/relatex/internal/typstsource/core"
 	"strings"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/typstmath"
 )
 
 // An unordered item opening with a display prints one bullet (papers2/0441): the
@@ -24,8 +26,8 @@ func TestBulletAloneParagraphBeforeADisplayPrintsOneBullet(t *testing.T) {
 		"p2": headTestText("p2", "• A plain item follows."),
 	}
 	e := headTestExporter(nodes)
-	e.math = &mathWriter{}
-	got := e.renderNodeOnly("l")
+	e.ctx.Math = &typstmath.MathWriter{}
+	got := renderNodeOnly(e.ctx, core.Env{}, "l")
 	want := "#list([$ x $ <ltd-nonumber>], [A plain item follows.])"
 	if got != want {
 		t.Errorf("list = %q, want %q", got, want)

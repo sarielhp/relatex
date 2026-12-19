@@ -144,6 +144,49 @@ func fieldMap[T string | int64](values map[string]T) map[string]any {
 	return result
 }
 
+func (s *FontSource) modelRecord() *paintmodel.FontSourceRecord {
+	if s == nil {
+		return nil
+	}
+	rec := &paintmodel.FontSourceRecord{}
+	rec.FontName = s.FontName
+	rec.PostScriptName = s.PostScriptName
+	rec.Format = s.Format
+	rec.TFMPath = s.TFMPath
+	rec.TFMSHA256 = s.TFMSHA256
+	rec.FullSourcePath = s.FullSourcePath
+	rec.FullSourceSHA256 = s.FullSourceSHA256
+	rec.Dependencies = s.Dependencies
+	rec.SourceEncoding = s.SourceEncoding
+	rec.VirtualPackets = s.VirtualPackets
+	rec.SlotMap = s.SlotMap
+	return rec
+}
+
+func (b FontBinding) modelRecord() paintmodel.FontBindingRecord {
+	faces := make([]paintmodel.FontFaceRecord, len(b.Faces))
+	for i, face := range b.Faces {
+		faces[i] = paintmodel.FontFaceRecord{
+			Reference: face.Reference, PostScriptName: face.PostScriptName,
+			CMap: face.CMap, Encoding: face.Encoding,
+		}
+	}
+	return paintmodel.FontBindingRecord{
+		NativeFont: b.NativeFont, PDFFont: b.PDFFont,
+		Source: b.Source.modelRecord(), Faces: faces, Slots: b.Slots,
+	}
+}
+
+func (e *FontEvidence) modelRecord() paintmodel.FontProofRecord {
+	bindings := make(map[string]paintmodel.FontBindingRecord, len(e.Bindings))
+	for name, binding := range e.Bindings {
+		bindings[name] = binding.modelRecord()
+	}
+	return paintmodel.FontProofRecord{
+		SchemaVersion: e.version(), PDFSHA256: e.PDFSHA256, Bindings: bindings,
+	}
+}
+
 func (s *FontSource) record() any {
 	if s == nil {
 		return nil
@@ -207,7 +250,7 @@ func (e *FontEvidence) records(includeEncodings bool) (map[string]any, map[strin
 		}
 		bindings[name] = record
 		if includeEncodings {
-			slots, err := paintmodel.FontBindingEncoding(record)
+			slots, err := paintmodel.FontBindingEncodingTyped(binding.modelRecord())
 			if err != nil {
 				return nil, nil, err
 			}
@@ -218,11 +261,17 @@ func (e *FontEvidence) records(includeEncodings bool) (map[string]any, map[strin
 }
 
 func finalizeFontProof(e *FontEvidence, glyphs []paintmodel.NativeGlyphInput, path string) (*FontEvidence, paintmodel.FontProof, error) {
-	record, _, err := e.records(false)
+	if e == nil || (e.Bindings == nil && !e.bindingsNull) {
+		return nil, paintmodel.FontProof{}, stagefail.Failure{Message: `key not found: "bindings"`, Lookup: true}
+	}
+	if e.Bindings == nil {
+		return nil, paintmodel.FontProof{}, stagefail.Failure{Message: "expected an object, got <nil>"}
+	}
+	proof, err := paintmodel.ReadFontsTyped(e.modelRecord(), glyphs)
 	if err != nil {
 		return nil, paintmodel.FontProof{}, err
 	}
-	proof, err := paintmodel.ReadFonts(record, glyphs)
+	record, _, err := e.records(false)
 	if err != nil {
 		return nil, paintmodel.FontProof{}, err
 	}
@@ -231,9 +280,5 @@ func finalizeFontProof(e *FontEvidence, glyphs []paintmodel.NativeGlyphInput, pa
 }
 
 func (b FontBinding) validate() error {
-	record, err := b.record()
-	if err != nil {
-		return err
-	}
-	return paintmodel.ValidateFontBinding(record)
+	return paintmodel.ValidateFontBindingTyped(b.modelRecord())
 }

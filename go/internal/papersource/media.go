@@ -83,12 +83,6 @@ func (s *Source) degradeTablePaint(document *paperdoc.Document, err error) error
 	return nil
 }
 
-// captureSourceFontRecords reads the source-font records of the collector stream and captures them
-// (the periphery side of the reconcile, so the kernel file imports no sourcefonts).
-func (s *Source) captureSourceFontRecords(records []map[string]any, document *paperdoc.Document) error {
-	return s.captureSourceFonts(sourcefonts.ReadSources(records), document)
-}
-
 // recordInkAdjustments: a text colour too faint on the light page is shown with the smallest
 // lightness change that reads, and the document records each one (plan accessibility §7.4
 // decision 1), so the paint checks accept exactly those.
@@ -103,9 +97,9 @@ func (s *Source) recordInkAdjustments(document *paperdoc.Document) {
 		"shown with the smallest lightness change that reads (recorded in ink_adjustments)", count), count)
 }
 
-// captureSourceFonts keeps text paint when only the source fonts fail (decision 113).
-func (s *Source) captureSourceFonts(sources sourcefonts.SourceRecords, document *paperdoc.Document) error {
-	directory, err := s.readTextPaint(document)
+// captureSourceFontRecords keeps text paint when only the source fonts fail (decision 113).
+func (s *Source) captureSourceFontRecords(records []map[string]any, document *paperdoc.Document) error {
+	paint, err := s.readTextPaint(document)
 	if err != nil {
 		message, degraded := degradationMessage(err)
 		if !degraded {
@@ -118,8 +112,8 @@ func (s *Source) captureSourceFonts(sources sourcefonts.SourceRecords, document 
 		return nil
 	}
 	command.Trace("reconcile: text paint")
-	s.textPaintDir = &directory
-	fonts, err := s.readSourceFonts(sources, document)
+	s.bindWhiteFormulas(records, document, s.glyphMap(), paint.LeadingWhite)
+	fonts, err := s.readSourceFonts(sourcefonts.ReadSources(records), document)
 	if err != nil {
 		message, degraded := degradationMessage(err)
 		if !degraded {
@@ -136,17 +130,18 @@ func (s *Source) captureSourceFonts(sources sourcefonts.SourceRecords, document 
 	return nil
 }
 
-func (s *Source) readTextPaint(document *paperdoc.Document) (string, error) {
+func (s *Source) readTextPaint(document *paperdoc.Document) (pdfpaint.TextPaintProof, error) {
 	pdf, err := s.pdf()
 	if err != nil {
-		return "", err
+		return pdfpaint.TextPaintProof{}, err
 	}
 	paint, directory, err := pdfpaint.ReadTextPaint(pdf, paintmodel.PDFMedia(document.Map()))
 	if err != nil {
-		return "", err
+		return pdfpaint.TextPaintProof{}, err
 	}
+	s.textPaintDir = &directory
 	setDocumentExtra(document, "text_paint", paint.Map())
-	return directory, nil
+	return paint, nil
 }
 
 func (s *Source) readSourceFonts(sources sourcefonts.SourceRecords, document *paperdoc.Document) (sourcefonts.Evidence, error) {

@@ -226,12 +226,16 @@ func callVisionModel(client *http.Client, endpoint, key string, try describeAtte
 	return parseCompletionAnswer(body, try.maxTokens)
 }
 
+var errIncompleteAnswer = errors.New("model refused the request or returned an incomplete answer")
+
 func parseCompletionAnswer(body []byte, maxTokens int) (string, error) {
 	var parsed struct {
 		Choices []struct {
 			FinishReason string `json:"finish_reason"`
 			Message      struct {
-				Content string `json:"content"`
+				Content   string            `json:"content"`
+				Refusal   string            `json:"refusal"`
+				ToolCalls []json.RawMessage `json:"tool_calls"`
 			} `json:"message"`
 		} `json:"choices"`
 	}
@@ -248,6 +252,11 @@ func parseCompletionAnswer(body []byte, maxTokens int) (string, error) {
 			return "", fmt.Errorf("empty answer: the reasoning used all %d tokens", maxTokens)
 		}
 		return "", fmt.Errorf("answer cut at the %d-token budget", maxTokens)
+	}
+	// Some compatible endpoints omit the finish reason. A refusal or
+	// nonfinal completion can still contain apparently valid JSON.
+	if choice.FinishReason != "" && choice.FinishReason != "stop" || choice.Message.Refusal != "" || len(choice.Message.ToolCalls) != 0 {
+		return "", errIncompleteAnswer
 	}
 	return answer, nil
 }
@@ -293,14 +302,8 @@ func capLines(text string, limit int) string {
 
 func buildMessageContent(prompt, imagePath string, log io.Writer) ([]any, error) {
 	ext := strings.ToLower(filepath.Ext(imagePath))
-	var mime string
 	switch ext {
-	case ".png":
-		mime = "image/png"
-	case ".jpg", ".jpeg":
-		mime = "image/jpeg"
-	case ".pdf", ".svg":
-		mime = "image/png"
+	case ".png", ".jpg", ".jpeg", ".pdf", ".svg":
 	default:
 		return nil, fmt.Errorf("not a PNG, JPEG, PDF or SVG figure: %s", imagePath)
 	}
@@ -308,11 +311,15 @@ func buildMessageContent(prompt, imagePath string, log io.Writer) ([]any, error)
 	if err != nil {
 		return nil, err
 	}
+	return visionPixels(prompt, imgBytes)
+}
+
+func visionContent(prompt, mime string, imgBytes []byte) []any {
 	dataURL := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(imgBytes)
 	return []any{
 		map[string]any{"type": "text", "text": prompt},
 		map[string]any{"type": "image_url", "image_url": map[string]any{"url": dataURL}},
-	}, nil
+	}
 }
 
 func prepareUploadBytes(imagePath, ext string, log io.Writer) ([]byte, error) {

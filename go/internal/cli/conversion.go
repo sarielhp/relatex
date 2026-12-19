@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,38 +31,37 @@ func (f *convertFlags) run(rest []string) ojson.Object {
 	if f.refused {
 		failRuntime("%s", acceptanceRefusal)
 	}
-	if f.given["ui"] == true {
+	if f.given.ui {
 		target := "."
 		if len(rest) == 1 {
 			target = rest[0]
 		}
-		output, _ := f.given["output"].(string)
-		return launchUI(target, output, 0, false)
+		return launchUI(target, strVal(f.given.output), 0, false)
 	}
-	options := map[string]any{"engine": papersource.DefaultEngine()}
+	options := &convertOptions{engine: papersource.DefaultEngine()}
 	previous := ojson.Object{}
-	if attempt, _ := f.given["resume"].(string); attempt != "" {
+	if attempt := strVal(f.given.resume); attempt != "" {
 		previous = resumedSettings(attempt, options)
 	}
-	maps.Copy(options, f.given)
+	options.applyOverlay(f.given)
 	// A format flag selects the formats: a resumed attempt's own list gives way to it.
-	if f.given["formats"] == nil && f.given["extra_formats"] != nil {
-		delete(options, "formats")
+	if !f.given.formatsSet && len(f.given.extraFormats) > 0 {
+		options.formats, options.formatsSet = nil, false
 	}
 	input := "."
 	if len(rest) == 1 {
 		input = rest[0]
-	} else if attempt, ok := options["resume"].(string); ok {
-		input = resumedInput(attempt, previous)
+	} else if options.resume != nil {
+		input = resumedInput(*options.resume, previous)
 	}
 	input = texFileInput(input, options)
 	// rlx builds the PDF and its SyncTeX file; Markdown, HTML and JSON are asked for by naming a format.
-	options["products_only"] = Name == "rlx" && options["formats"] == nil && options["extra_formats"] == nil
+	options.productsOnly = Name == "rlx" && !options.formatsSet && len(options.extraFormats) == 0
 	applyUserConfig(options, input)
 	started := time.Now()
-	friendly := options["report"] != true && Name == "rlx"
+	friendly := !reportRequested(options) && Name == "rlx"
 	engine.Quiet = friendly
-	f.human = options["report"] != true && Name != "rlx"
+	f.human = !reportRequested(options) && Name != "rlx"
 	if f.human {
 		defer startHuman(inputLabel(input)).finish()
 	}
@@ -76,16 +74,16 @@ func (f *convertFlags) run(rest []string) ojson.Object {
 
 // texFileInput turns a .tex file given as the input into its directory with that file as the
 // main file (`relatex paper.tex`, as one would call lualatex); a ZIP or directory passes as is.
-func texFileInput(input string, options map[string]any) string {
+func texFileInput(input string, options *convertOptions) string {
 	info, err := os.Stat(input)
 	if err != nil || !info.Mode().IsRegular() || !strings.EqualFold(filepath.Ext(input), ".tex") {
 		return input
 	}
 	name := filepath.Base(input)
-	if main, _ := options["main"].(string); main != "" && main != name {
+	if main := strVal(options.main); main != "" && main != name {
 		fail(fmt.Sprintf("--main %s names another file than the input %s", main, name))
 	}
-	options["main"] = name
+	options.main = new(name)
 	return filepath.Dir(input)
 }
 
@@ -94,20 +92,26 @@ var summary string
 
 // resumedSettings merges a resumed attempt's configuration, engine and main file into the
 // options and returns its run report.
-func resumedSettings(attempt string, options map[string]any) ojson.Object {
+func resumedSettings(attempt string, options *convertOptions) ojson.Object {
 	root := realpath(attempt)
 	pipeline.ExpandAtRest(root)
 	previous, _ := readOrdered(filepath.Join(root, "run.json")).(ojson.Object)
 	saved, _ := previous.Get("configuration").(ojson.Object)
 	for _, pair := range saved {
 		if slices.Contains(resumedKeys, pair.Key()) {
-			options[pair.Key()] = pair.Value()
+			options.applyResumedKey(pair.Key(), pair.Value())
 		}
 	}
 	if previous.Has("engine") {
-		options["engine"] = previous.Get("engine")
+		if engineName, ok := previous.Get("engine").(string); ok {
+			options.engine = engineName
+		}
 	}
-	options["main"] = resumedMain(root, previous)
+	if main, ok := resumedMain(root, previous).(string); ok {
+		options.main = new(main)
+	} else {
+		options.main = nil
+	}
 	return previous
 }
 
@@ -152,40 +156,51 @@ func resumedInput(attempt string, previous ojson.Object) string {
 // applyUserConfig is ProductCLI#apply_user_config!: the user's configuration under the flags
 // and a resumed run's settings; a format flag such as --html selects the formats (the configured
 // ones apply only when the command line names none).
-func applyUserConfig(options map[string]any, input string) {
+func applyUserConfig(options *convertOptions, input string) {
 	settings, _ := loadConfig(input)
 	configureBrowser(settings)
-	formats, ok := options["formats"].([]any)
-	extra, _ := options["extra_formats"].([]any)
-	if !ok && len(extra) == 0 {
-		formats, _ = settings.Get("formats").([]any)
+	formats := options.formats
+	if !options.formatsSet && len(options.extraFormats) == 0 {
+		formats = textList(settings.Get("formats"))
 	}
-	delete(options, "extra_formats")
-	options["formats"] = union(formats, extra)
-	if options["output"] == nil && options["product"] == nil {
-		options["output"] = expandPath(requireString(settings.Get("output")))
+	extra := options.extraFormats
+	options.extraFormats = nil
+	options.formats, options.formatsSet = union(formats, extra), true
+	if options.output == nil && options.product == nil {
+		options.output = new(expandPath(requireString(settings.Get("output"))))
 	}
 	mainSettings, ok := settings.Get("main").(ojson.Object)
 	if !ok {
 		failRuntime("the configuration's \"main\" is not an object")
 	}
-	defaults := map[string]any{"jobs": settings.Get("jobs"), "work_mode": settings.Get("work"),
-		"main_ignore": mainSettings.Get("ignore")}
-	for key, value := range defaults {
-		if options[key] == nil {
-			options[key] = value
+	if options.jobs == nil {
+		if jobs, isInt := settings.Get("jobs").(int64); isInt {
+			options.jobs = new(jobs)
 		}
 	}
-	for _, key := range []string{"author_math", "source_fonts"} {
-		if _, given := options[key]; !given {
-			options[key] = settings.Get(key)
+	if options.workMode == nil {
+		if mode, isStr := settings.Get("work").(string); isStr {
+			options.workMode = new(mode)
+		}
+	}
+	if !options.mainIgnoreSet && mainSettings.Get("ignore") != nil {
+		options.mainIgnore, options.mainIgnoreSet = textList(mainSettings.Get("ignore")), true
+	}
+	if options.authorMath == nil {
+		if value, isBool := settings.Get("author_math").(bool); isBool {
+			options.authorMath = new(value)
+		}
+	}
+	if options.sourceFonts == nil {
+		if value, isBool := settings.Get("source_fonts").(bool); isBool {
+			options.sourceFonts = new(value)
 		}
 	}
 }
 
 // union is Array#|: the values of both lists in order, each once.
-func union(lists ...[]any) []any {
-	values := []any{}
+func union[T comparable](lists ...[]T) []T {
+	values := []T{}
 	for _, list := range lists {
 		for _, value := range list {
 			if !slices.Contains(values, value) {
@@ -198,15 +213,16 @@ func union(lists ...[]any) []any {
 
 // runConversion is the second half of ProductCLI#convert: the output, work and cache roots
 // (the project cache when "work" is "cache"), the conversion, and the project cache settled.
-func runConversion(resourceRoot string, options map[string]any, input string) ojson.Object {
-	productsOnly, _ := options["products_only"].(bool)
+func runConversion(resourceRoot string, options *convertOptions, input string) ojson.Object {
+	productsOnly := options.productsOnly
 	places := conversionPlaces(options, input, productsOnly)
 	if places.made {
 		// A directory the run had to make goes again when it stays empty: after a failure.
 		defer func() { _ = os.Remove(places.workspace) }()
 	}
 	cached, scratch, roots, output := places.cached, places.scratch, places.roots, places.output
-	work, chosen := options["work"].(string)
+	chosen := options.work != nil
+	work := strVal(options.work)
 	if !chosen {
 		workDir := "_work"
 		if cached {
@@ -230,7 +246,14 @@ func runConversion(resourceRoot string, options map[string]any, input string) oj
 	previousProject := papersource.FormulaTeXProjectDir
 	papersource.FormulaTeXProjectDir = projectScratch(input)
 	defer func() { papersource.FormulaTeXProjectDir = previousProject }()
-	result, err := pipeline.Convert(conversionOptions(resourceRoot, options, input, output, work, exclusions))
+	pipeOpts := conversionOptions(resourceRoot, options, input, output, work, exclusions)
+	var result ojson.Object
+	var err error
+	if shouldChainCollectExport(options) {
+		result, err = runChainedConversion(resourceRoot, boolVal(options.hermetic), input, pipeOpts, work)
+	} else {
+		result, err = pipeline.Convert(pipeOpts)
+	}
 	command.Trace("conversion ends")
 	if err != nil {
 		panic(err)
@@ -242,11 +265,18 @@ func runConversion(resourceRoot string, options map[string]any, input string) oj
 			pipeline.ReleaseAttempts()
 			retireAttempts(work, 0)
 		} else {
-			settleProject(work, requireString(options["cache"]), scratch, resourceRoot)
+			settleProject(work, requireCache(options), scratch, resourceRoot)
 		}
 	}
 	command.Trace("project settled")
 	return result
+}
+
+func requireCache(options *convertOptions) string {
+	if options.cache == nil {
+		failRuntime("expected a string, got <nil>")
+	}
+	return *options.cache
 }
 
 // runPlaces are the directories of a run: what it delivers to, its product, the directory it owns
@@ -260,9 +290,9 @@ type runPlaces struct {
 // conversionPlaces settles the run's directories and records the product in options. The workspace is
 // the output directory, or the product when nothing is delivered (the development tools); made says
 // the run created it.
-func conversionPlaces(options map[string]any, input string, productsOnly bool) runPlaces {
-	places := runPlaces{cached: options["work_mode"] == "cache"}
-	places.output, _ = options["output"].(string)
+func conversionPlaces(options *convertOptions, input string, productsOnly bool) runPlaces {
+	places := runPlaces{cached: strVal(options.workMode) == "cache"}
+	places.output = strVal(options.output)
 	if productsOnly {
 		places.output = ""
 	}
@@ -275,11 +305,11 @@ func conversionPlaces(options map[string]any, input string, productsOnly bool) r
 	if places.cached {
 		places.scratch = workspaceRoot(projectScratch(input))
 	}
-	product, _ := options["product"].(string)
+	product := strVal(options.product)
 	if product == "" && !productsOnly {
 		product = defaultProduct(places.output, places.scratch)
 	}
-	options["product"] = product
+	options.product = new(product)
 	places.workspace = places.output
 	if paper {
 		places.workspace = ""
@@ -309,26 +339,27 @@ func conversionPlaces(options map[string]any, input string, productsOnly bool) r
 
 // checkedStageCache sets the stage cache: the project's by default, off for a products-only build,
 // and a named one only inside the roots.
-func checkedStageCache(options map[string]any, scratch string, roots []string, cached, productsOnly bool) {
-	if options["cache"] == nil {
+func checkedStageCache(options *convertOptions, scratch string, roots []string, cached, productsOnly bool) {
+	if options.cache == nil {
 		cacheSubdir := "_cache/stages"
 		if cached {
 			cacheSubdir = "c"
 		}
-		options["cache"] = workspacePath(scratch, cacheSubdir)
+		cachePath := workspacePath(scratch, cacheSubdir)
 		// What rlx builds is its PDF and SyncTeX; the stage cache of a build costs more to write than it saves.
 		if productsOnly {
-			options["cache"] = "off"
+			cachePath = "off"
 		}
+		options.cache = new(cachePath)
 	}
-	if options["cache"] == "off" {
+	if *options.cache == "off" {
 		return
 	}
-	cache := expandPath(requireString(options["cache"]))
+	cache := expandPath(*options.cache)
 	if !within(cache, roots) {
 		failRuntime("--cache must be within the output root or the project cache")
 	}
-	options["cache"] = cache
+	options.cache = new(cache)
 }
 
 // retireUnsettled is the ensure of ProductCLI#convert: a failed run in the project cache
@@ -340,80 +371,82 @@ func retireUnsettled(work string, settled *bool) {
 }
 
 // formatChoices are the formats' own choices: how a book is split.
-func formatChoices(o *pipeline.Options, options map[string]any) {
-	if mode, ok := options["split"].(string); ok {
-		o.Split = mode
+func formatChoices(o *pipeline.Options, options *convertOptions) {
+	if options.split != nil {
+		o.Split = *options.split
 	}
 }
 
 // conversionOptions are GeneralConversion.new's arguments from the command's options.
-func conversionOptions(resourceRoot string, options map[string]any, input, output, work string, exclusions []string) pipeline.Options {
-	for _, key := range []string{"verification_profile", "authored_proof", "frozen_pdf"} {
-		if options[key] != nil {
-			failRuntime("%s", acceptanceRefusal)
-		}
-	}
+func conversionOptions(resourceRoot string, options *convertOptions, input, output, work string, exclusions []string) pipeline.Options {
 	o := pipeline.Defaults()
 	o.Root, o.Input, o.Output, o.Work = resourceRoot, input, output, work
 	o.Records = filepath.Join(projectScratch(input), "outputs")
-	o.Product, _ = options["product"].(string)
-	o.Main, _ = options["main"].(string)
-	o.Engine, _ = options["engine"].(string)
-	o.Formats = textList(options["formats"])
-	o.ProductsOnly, _ = options["products_only"].(bool)
-	o.Jobs, _ = options["jobs"].(int64)
-	flags := map[string]*bool{"layout": &o.Layout, "synchronize": &o.Synchronize, "source_fonts": &o.SourceFonts,
-		"compile_typst": &o.CompileTypst, "verify_browser": &o.VerifyBrowser, "layout_viewer": &o.LayoutViewer,
-		"accessible": &o.Accessible}
-	for key, target := range flags {
-		if value, ok := options[key].(bool); ok {
-			*target = value
+	o.Product, o.Main, o.Engine = strVal(options.product), strVal(options.main), options.engine
+	o.Formats = copyStrings(options.formats)
+	if o.Formats == nil {
+		o.Formats = []string{}
+	}
+	o.ProductsOnly = options.productsOnly
+	if options.jobs != nil {
+		o.Jobs = *options.jobs
+	}
+	assignBool := func(src *bool, dst *bool) {
+		if src != nil {
+			*dst = *src
 		}
 	}
+	assignBool(options.layout, &o.Layout)
+	assignBool(options.synchronize, &o.Synchronize)
+	assignBool(options.sourceFonts, &o.SourceFonts)
+	assignBool(options.compileTypst, &o.CompileTypst)
+	assignBool(options.verifyBrowser, &o.VerifyBrowser)
+	assignBool(options.layoutViewer, &o.LayoutViewer)
+	assignBool(options.accessible, &o.Accessible)
 	// The word SyncTeX comes from TeX's glyph map and the source map; the layout (mutool's traces and
 	// page SVGs, for the renderings) is not needed to write it.
 	if o.ProductsOnly {
 		o.Layout = false
 	}
-	o.AllowFallback, _ = options["allow_fallback"].(string)
-	o.WebReport, _ = options["web_report"].(string)
-	if synctex, ok := options["synctex"].(string); ok {
-		o.Synctex = synctex
+	o.AllowFallback, o.WebReport = strVal(options.allowFallback), strVal(options.webReport)
+	if options.synctex != nil {
+		o.Synctex = *options.synctex
 	}
 	// Run as rlx, relatex works like latexmk: it writes the PDF, a word-level SyncTeX file and the
 	// bibliography beside the main file. As relatex it leaves them in the output directory unless
 	// --publish says otherwise.
 	publish := Name == "rlx"
-	if value, ok := options["publish"].(bool); ok {
-		publish = value
+	if options.publish != nil {
+		publish = *options.publish
 	}
 	o.Publish = &publish
-	if _, chosen := options["synctex"].(string); !chosen && publish {
+	if options.synctex == nil && publish {
 		o.Synctex = "word"
 	}
 	// Like lualatex, relatex reads the caller's TEXINPUTS (decision 103), unless the run is hermetic.
-	if hermetic, _ := options["hermetic"].(bool); !hermetic {
+	if !boolVal(options.hermetic) {
 		o.TexInputs = os.Getenv("TEXINPUTS")
 		o.BstInputs = os.Getenv("BSTINPUTS")
 		o.BibInputs = os.Getenv("BIBINPUTS")
 	}
 	o.SnapshotExclusions = exclusions
-	o.Cache = requireString(options["cache"])
-	o.Resume, _ = options["resume"].(string)
-	if force, ok := options["force"].([]any); ok {
-		o.Force = textList(force)
+	o.Cache = requireCache(options)
+	o.Resume = strVal(options.resume)
+	if options.forceSet {
+		o.Force = copyStrings(options.force)
 	}
-	if authorMath, ok := options["author_math"].(bool); ok {
+	if options.authorMath != nil {
+		authorMath := *options.authorMath
 		o.AuthorMath = &authorMath
 	}
-	if ignore, ok := options["main_ignore"].([]any); ok {
-		o.MainIgnore = textList(ignore)
+	if options.mainIgnoreSet {
+		o.MainIgnore = copyStrings(options.mainIgnore)
 	}
 	formatChoices(&o, options)
 	o.Capabilities = capabilityReport(resourceRoot, true)
 	if conversionHuman != nil {
 		o.Started = func(directory string) { conversionHuman.attempt = directory }
-	} else if report, _ := options["report"].(bool); report || Name != "rlx" {
+	} else if reportRequested(options) || Name != "rlx" {
 		o.Started = func(directory string) { warn(messages, "Conversion attempt: "+directory) }
 	}
 	o.Published = func(paths []string) { published = paths }
@@ -603,7 +636,6 @@ func friendlySummary(paths []string, elapsed time.Duration) string {
 }
 
 // reportRequested is whether --report asked for the run report (and the attempt behind it).
-func reportRequested(options map[string]any) bool {
-	report, _ := options["report"].(bool)
-	return report
+func reportRequested(options *convertOptions) bool {
+	return options != nil && boolVal(options.report)
 }

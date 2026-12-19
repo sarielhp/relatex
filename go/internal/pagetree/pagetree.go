@@ -72,6 +72,43 @@ func (n *Node) TextContent() string {
 	return builder.String()
 }
 
+// HeadingText is a heading's wording for navigation and titles. A named
+// picture contributes its alternative once, never text from inside an SVG.
+func (n *Node) HeadingText() string {
+	switch n.Name {
+	case "":
+		return n.Text
+	case "a":
+		// This keyboard link repeats words already in the adjacent formula.
+		if _, repeated := n.Attr("data-math-reference"); repeated {
+			return ""
+		}
+	case "math":
+		if alt, ok := n.Attr("alttext"); ok && strings.TrimSpace(alt) != "" {
+			return alt
+		}
+	case "img", "svg":
+		kind, _ := n.Attr("data-kind")
+		if n.Name == "img" || kind == "image" {
+			role, _ := n.Attr("role")
+			if _, missing := n.Attr("data-undescribed"); missing || role == "presentation" || role == "none" {
+				return ""
+			}
+			name := "alt"
+			if n.Name == "svg" {
+				name = "aria-label"
+			}
+			alt, _ := n.Attr(name)
+			return alt
+		}
+	}
+	var builder strings.Builder
+	for _, child := range n.Children {
+		builder.WriteString(child.HeadingText())
+	}
+	return builder.String()
+}
+
 // parser reads the HTML relatex writes: explicit end tags, quoted or bare attributes, void
 // elements, raw text in style and script, character references. It is not a general HTML5
 // parser; an end tag closes the open element it names (and any left open inside it), and an end

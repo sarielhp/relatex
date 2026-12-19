@@ -6,8 +6,12 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/tablemodel"
 	"github.com/sarielhp/relatex/internal/tablemodel/tablefixture"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
+	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
+	"github.com/sarielhp/relatex/internal/typstsource/typstfloats"
+	"github.com/sarielhp/relatex/internal/typstsource/typsttables"
 )
 
 // renderGrid writes a document holding one paragraph with the grid, as a table.
@@ -103,109 +107,6 @@ func TestTableDoubleRuleGetsItsGapRow(t *testing.T) {
 	}
 }
 
-// A segment is the part of its cell's edge the rule covers: a \cline{2-3} segment of
-// the cell in column 1 is the rule over column 1 only, at the cell's bottom boundary.
-func TestSegmentRuleCoversItsColumns(t *testing.T) {
-	cell := paperdoc.CellFromMap(map[string]any{
-		"id": "c", "row": int64(1), "column": int64(1), "rowspan": int64(1), "colspan": int64(2),
-	})
-	segment := tablemodel.RuleSegment{
-		Axis: "horizontal", Side: "bottom", Start: 0.0, End: 0.5,
-		ThicknessSP: int64(26_214), OffsetSP: int64(0),
-	}
-	rule, ok := segmentRule(cell, segment, nil)
-	if !ok {
-		t.Fatal("segment not a rule")
-	}
-	if rule.y != 2 || rule.start != 1 || rule.end != 2 || rule.thickness != 0.4 {
-		t.Errorf("rule = %+v, want the bottom of row 1 over column 1 at 0.4pt", rule)
-	}
-	tall := paperdoc.CellFromMap(map[string]any{
-		"id": "c", "row": int64(1), "column": int64(1), "rowspan": int64(2), "colspan": int64(1),
-	})
-	vertical := tablemodel.RuleSegment{
-		Axis: "vertical", Side: "left", Start: 0.5, End: 1.0,
-		ThicknessSP: int64(26_214), OffsetSP: int64(0),
-	}
-	rule, ok = segmentRule(tall, vertical, nil)
-	if !ok || rule.y != 1 || rule.start != 2 || rule.end != 3 {
-		t.Errorf("vertical rule = %+v ok=%v, want before column 1 over rows 2..3", rule, ok)
-	}
-}
-
-// The two lines of a vertical double rule arrive as two segments offset from the cell
-// edge; they pair into one double rule with a column of the gap's width between them.
-func TestVerticalDoubleRulePairsItsLines(t *testing.T) {
-	lines := []tableRule{
-		{axis: "vertical", start: 0, end: 2, y: 0, thickness: 0.4, offset: 0},
-		{axis: "vertical", start: 0, end: 2, y: 0, thickness: 0.4, offset: 2},
-		{axis: "vertical", start: 0, end: 2, y: 1, thickness: 0.4},
-	}
-	body := typstTableBody(mergeRules(lines), 1, 2, nil, false, false, nil)
-	if body.columnsArg != "(1.6pt, auto)" {
-		t.Errorf("columns = %s, want (1.6pt, auto)", body.columnsArg)
-	}
-	joined := strings.Join(body.before[0], ", ")
-	for _, want := range []string{
-		"table.vline(x: 0, start: 0, end: 2, stroke: 0.4pt)",
-		"table.vline(x: 1, start: 0, end: 2, stroke: 0.4pt)",
-		"table.vline(x: 2, start: 0, end: 2, stroke: 0.4pt)",
-	} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("boundary lines missing %q in %q", want, joined)
-		}
-	}
-}
-
-// A breakable table's bottom double rule whose span a rowspan from above
-// crosses in one column: no ending cell can carry the first line whole, so
-// it stands as the bottom stroke of an inserted 0pt row (a table.hline piece
-// for the covered column would print on both sides of a page break there),
-// and the second line strokes the gap row. Regression: the first line
-// vanished (papers4/1090's bottom doubles printed one line).
-func TestBreakableBottomDoubleStrokesLastRow(t *testing.T) {
-	mk := func(id string, row, col, rowspan int) *paperdoc.Cell {
-		return paperdoc.CellFromMap(map[string]any{
-			"id": id, "row": int64(row), "column": int64(col),
-			"rowspan": int64(rowspan), "colspan": int64(1),
-		})
-	}
-	cells := []*paperdoc.Cell{
-		mk("m", 0, 0, 3), mk("a", 0, 1, 1), mk("b", 1, 1, 1), mk("c", 2, 1, 1),
-	}
-	rule := tableRule{axis: "horizontal", start: 0, end: 2, y: 3, thickness: 2, line: 0.4, line2: 0.8, gap: 1.2, style: "double"}
-	body := typstTableBody([]tableRule{rule}, 2, 3, cells, false, true, nil)
-	if got := body.cellStrokes["c"]; got != "" {
-		t.Errorf("last row cell bottom stroke = %q, want none (the line takes the fallback row)", got)
-	}
-	if segs := body.rowStrokes[3]; len(segs) != 1 || segs[0].start != 0 || segs[0].end != 2 || segs[0].stroke != "0.4pt" || segs[0].side != "bottom" {
-		t.Errorf("first line row strokes = %+v, want one bottom 0.4pt segment over 0..2 on the 0pt row", segs)
-	}
-	if segs := body.rowStrokes[4]; len(segs) != 1 || segs[0].stroke != "0.8pt" || segs[0].side != "bottom" {
-		t.Errorf("second line row strokes = %+v, want one bottom 0.8pt segment on the gap row", segs)
-	}
-	for at, lines := range body.before {
-		for _, line := range lines {
-			if strings.Contains(line, "table.hline") {
-				t.Errorf("scheme line kept a table.hline at %d: %q", at, line)
-			}
-		}
-	}
-}
-
-// A nested tabular keeps its recorded rules but gains none: a double rule there is
-// one coincident line pair, with no inserted row of its own.
-func TestNestedTableGainsNoInsertedRow(t *testing.T) {
-	rule := tableRule{axis: "horizontal", start: 0, end: 2, y: 1, thickness: 2.4, line: 0.4, gap: 1.6, style: "double"}
-	body := typstTableBody(mergeRules([]tableRule{rule}), 2, 2, nil, true, false, nil)
-	if body.rowsArg != "" || len(body.fakeRows) != 0 {
-		t.Errorf("nested double rule inserted tracks: rows=%q fakes=%v", body.rowsArg, body.fakeRows)
-	}
-	if got := strings.Join(body.before[1], ", "); !strings.Contains(got, "table.hline(y: 1, start: 0, end: 2, stroke: 0.4pt)") {
-		t.Errorf("nested lines = %q", got)
-	}
-}
-
 // A stacked cell (\multirowcell, a nested tabular) writes its lines without the
 // fixed top and bottom rules a lone table gets.
 func TestNestedTabularHasNoFixedRules(t *testing.T) {
@@ -236,246 +137,6 @@ func TestRulelessRichGridPrintsNoRules(t *testing.T) {
 	}
 }
 
-// Two trimmed pieces meeting at one boundary (\cmidrule(lr) fragments) are
-// drawn as lines of one 0pt row at the boundary, level, each set in from its
-// columns' edges by its trims, as LaTeX prints them: no table.hline joins
-// them and no column moves.
-func TestTrimmedJunctionPiecesPrintLevel(t *testing.T) {
-	left := tableRule{axis: "horizontal", start: 0, end: 1, y: 1, thickness: 0.4, side: "bottom", trimStart: 0, trimEnd: 2.4}
-	right := tableRule{axis: "horizontal", start: 1, end: 2, y: 1, thickness: 0.4, side: "bottom", trimStart: 2.4}
-	body := typstTableBody(mergeRules([]tableRule{left, right}), 2, 2, nil, false, false, nil)
-	if body.finalCols != 2 || len(body.hFake[1]) != 1 || body.hFake[1][0] != 0 {
-		t.Fatalf("finalCols = %d, hFake[1] = %v, want 2 columns and one 0pt row", body.finalCols, body.hFake[1])
-	}
-	if got := strings.Join(body.before[1], ", "); strings.Contains(got, "table.hline") {
-		t.Errorf("boundary lines = %q, want no hline for trimmed pieces", got)
-	}
-	pieces := body.rowLines[1]
-	if len(pieces) != 2 || pieces[0].start != 0 || pieces[0].trimEnd != 2.4 || pieces[1].start != 1 || pieces[1].trimStart != 2.4 {
-		t.Fatalf("pieces = %+v, want two level pieces with their trims", pieces)
-	}
-	if got := pieceCell(pieces[1]); !strings.Contains(got, "dx: 2.4pt") || !strings.Contains(got, "100% - 2.4pt - 0pt") {
-		t.Errorf("piece cell = %q", got)
-	}
-}
-
-// An \underline's ink stops short of its cell by the cell's padding: the
-// threshold follows the padding the model records (2pt \tabcolsep as well as
-// the default 6pt), never a fixed 6pt.
-func TestUnderlineThresholdFollowsPadding(t *testing.T) {
-	layout := &tablemodel.Layout{ColumnWidths: []any{int64(3_000_000)}} // ~45.8pt wide
-	for _, paddingSP := range []int64{131_072, 393_216} {               // 2pt, 6pt
-		pad := float64(paddingSP) / 65536
-		cell := paperdoc.CellFromMap(map[string]any{
-			"id": "c", "row": int64(0), "column": int64(0), "rowspan": int64(1), "colspan": int64(1),
-			"padding_sp": paddingSP,
-		})
-		width := 3_000_000 / 65536.0
-		ink := tablemodel.RuleSegment{
-			Axis: "horizontal", Side: "bottom", Start: pad / width, End: 1 - pad/width,
-			ThicknessSP: int64(26_214), OffsetSP: int64(-196_608),
-		}
-		if _, ok := segmentRule(cell, ink, layout); ok {
-			t.Errorf("padding %.0fpt: an \\underline became a rule", pad)
-		}
-		// A piece trimmed by less than the padding is not cell content.
-		short := ink
-		short.Start, short.End, short.OffsetSP = 0.5/width, 1-0.5/width, int64(0)
-		if _, ok := segmentRule(cell, short, layout); !ok {
-			t.Errorf("padding %.0fpt: a barely trimmed piece was dropped", pad)
-		}
-	}
-}
-
-// Two singles on one side whose lines stand 0.2pt apart (their offsets
-// differ by 0.2pt, less than either thickness: two stacked \cmidrule of
-// different weights on one boundary) are one rule to the tables model,
-// which collapses rules within 0.5pt painted twice: they print as the
-// single heavier line, never as a double with a negative gap.
-func TestCloseSinglesCollapseToHeavierLine(t *testing.T) {
-	thin := tableRule{axis: "horizontal", start: 0, end: 2, y: 1, thickness: 0.4, side: "bottom", offset: 0}
-	heavy := tableRule{axis: "horizontal", start: 0, end: 2, y: 1, thickness: 0.8, side: "bottom", offset: 0.2}
-	merged := mergeRules([]tableRule{thin, heavy})
-	if len(merged) != 1 || merged[0].style == "double" || merged[0].thickness != 0.8 {
-		t.Fatalf("merged = %+v, want one 0.8pt single", merged)
-	}
-	body := typstTableBody(merged, 2, 2, nil, false, false, nil)
-	if body.rowsArg != "" {
-		t.Errorf("rows = %q, want no inserted gap row", body.rowsArg)
-	}
-	joined := strings.Join(body.before[1], ", ")
-	if !strings.Contains(joined, "stroke: 0.8pt") || strings.Contains(joined, "0.4pt") {
-		t.Errorf("lines = %q, want only the 0.8pt line", joined)
-	}
-}
-
-// A double rule whose lines differ in thickness (papers4/1090's bottom
-// double: 0.4pt over 0.8pt) prints each line at its own weight: the second
-// line's thickness rides on the paired rule and through the gap row's stroke.
-func TestUnequalDoubleRuleKeepsBothWeights(t *testing.T) {
-	thin := tableRule{axis: "horizontal", start: 0, end: 2, y: 1, thickness: 0.4, side: "bottom", offset: 0}
-	heavy := tableRule{axis: "horizontal", start: 0, end: 2, y: 1, thickness: 0.8, side: "bottom", offset: 2.4}
-	body := typstTableBody(mergeRules([]tableRule{thin, heavy}), 2, 2, nil, false, false, nil)
-	first := strings.Join(body.before[1], ", ")
-	second := strings.Join(body.before[2], ", ")
-	if !strings.Contains(first, "stroke: 0.4pt") {
-		t.Errorf("first line = %q, want the 0.4pt line", first)
-	}
-	if !strings.Contains(second, "stroke: 0.8pt") {
-		t.Errorf("second line = %q, want the 0.8pt line", second)
-	}
-}
-
-// One native line attached to both cells over a boundary arrives as a bottom
-// double on the cell above and a top single on the cell below with the double
-// line's thickness: the top single is that line again and is dropped. At a
-// fragment join the top single is the next fragment's own first line and
-// stands (papers2/0447's joined tables).
-func TestDuplicateTopSingleDroppedOffJoin(t *testing.T) {
-	double := tableRule{axis: "horizontal", start: 0, end: 1, y: 1, thickness: 2, line: 0.4, gap: 1.6, style: "double", side: "bottom"}
-	dupe := tableRule{axis: "horizontal", start: 0, end: 1, y: 1, thickness: 0.4, side: "top"}
-	dropped := dropDuplicateTopSingles([]tableRule{double, dupe}, map[int]bool{})
-	if len(dropped) != 1 || dropped[0].style != "double" {
-		t.Errorf("off-join rules = %+v, want only the double", dropped)
-	}
-	kept := dropDuplicateTopSingles([]tableRule{double, dupe}, map[int]bool{1: true})
-	if len(kept) != 2 {
-		t.Errorf("at-join rules = %+v, want the double and the fragment's own single", kept)
-	}
-	// A top single a different thickness from the double's line is its own line.
-	other := tableRule{axis: "horizontal", start: 0, end: 1, y: 1, thickness: 0.8, side: "top"}
-	if got := dropDuplicateTopSingles([]tableRule{double, other}, map[int]bool{}); len(got) != 2 {
-		t.Errorf("other-thickness rules = %+v, want both kept", got)
-	}
-	// fragmentJoinBoundaries reads each fragment's first row, never 0.
-	grid := &paperdoc.Grid{Extra: map[string]any{
-		"native_fragments": []any{
-			map[string]any{"rows": []any{map[string]any{"row": float64(0)}}},
-			map[string]any{"rows": []any{map[string]any{"row": float64(33)}}},
-		},
-	}}
-	joins := fragmentJoinBoundaries(grid)
-	if !joins[33] || joins[0] {
-		t.Errorf("joins = %v, want {33: true, 0: false}", joins)
-	}
-}
-
-// A rule segment stopping well short of both edges of its cell is cell
-// content (an \underline), not a table rule: it drops, while a \cline piece
-// reaching the cell's edges stands.
-func TestUnderlineSegmentIsNotARule(t *testing.T) {
-	cell := paperdoc.CellFromMap(map[string]any{
-		"id": "c", "row": int64(0), "column": int64(0), "rowspan": int64(1), "colspan": int64(1),
-	})
-	layout := &tablemodel.Layout{ColumnWidths: []any{int64(3_000_000)}} // ~45.8pt wide
-	underline := tablemodel.RuleSegment{
-		Axis: "horizontal", Side: "bottom", Start: 0.3, End: 0.6,
-		ThicknessSP: int64(26_214), OffsetSP: int64(0),
-	}
-	if _, ok := segmentRule(cell, underline, layout); ok {
-		t.Error("an \\underline segment became a table rule")
-	}
-	// A short word in a wide cell: the ink starts and ends past the middle
-	// fractions (padding only), but it sits inside the cell, 3pt above its
-	// bottom edge: still cell content, not a rule.
-	wide := tablemodel.RuleSegment{
-		Axis: "horizontal", Side: "bottom", Start: 0.167, End: 0.833,
-		ThicknessSP: int64(26_214), OffsetSP: int64(-196_608),
-	}
-	if _, ok := segmentRule(cell, wide, layout); ok {
-		t.Error("a wide cell's \\underline segment became a table rule")
-	}
-	// A trimmed \cmidrule piece stops short by as much but stands on the
-	// edge: it is a rule, carrying its trims.
-	trimmed := tablemodel.RuleSegment{
-		Axis: "horizontal", Side: "bottom", Start: 0.13, End: 0.87,
-		ThicknessSP: int64(26_214), OffsetSP: int64(13_107),
-	}
-	if rule, ok := segmentRule(cell, trimmed, layout); !ok || rule.trimStart < 5.5 || rule.trimEnd < 5.5 {
-		t.Errorf("trimmed \\cmidrule segment = %+v ok=%v, want a rule with its trims", rule, ok)
-	}
-	cline := tablemodel.RuleSegment{
-		Axis: "horizontal", Side: "bottom", Start: 0.0, End: 1.0,
-		ThicknessSP: int64(26_214), OffsetSP: int64(0),
-	}
-	rule, ok := segmentRule(cell, cline, layout)
-	if !ok || rule.y != 1 || rule.start != 0 || rule.end != 1 {
-		t.Errorf("\\cline segment rule = %+v ok=%v, want the cell's bottom over its column", rule, ok)
-	}
-}
-
-// A rule segment starting inside a spanning cell rounds to an inner column
-// boundary (papers3/0719's header rule, Start 0.225 of a colspan-3 cell): its
-// trim is that boundary's distance from the ink start, not the ink start's
-// distance from the cell edge, or pieceCell shifts the drawn line a column.
-func TestSpanningSegmentTrimFromRoundedBoundary(t *testing.T) {
-	cell := paperdoc.CellFromMap(map[string]any{
-		"id": "c", "row": int64(0), "column": int64(0), "rowspan": int64(1), "colspan": int64(3),
-	})
-	col := int64(2_000_000) // ~30.5pt a column, ~91.6pt the cell
-	layout := &tablemodel.Layout{ColumnWidths: []any{col, col, col}}
-	inside := tablemodel.RuleSegment{
-		Axis: "horizontal", Side: "bottom", Start: 0.225, End: 1.0,
-		ThicknessSP: int64(26_214), OffsetSP: int64(0),
-	}
-	rule, ok := segmentRule(cell, inside, layout)
-	if !ok {
-		t.Fatal("spanning segment dropped")
-	}
-	if rule.start != 1 || rule.end != 3 {
-		t.Errorf("spanning segment covers columns %d..%d, want 1..3", rule.start, rule.end)
-	}
-	// The ink starts 0.225*91.6pt into the cell, before the column-1
-	// boundary (~30.5pt): the trim clamps to the boundary, not ~20.6pt.
-	if rule.trimStart != 0 {
-		t.Errorf("trimStart = %v, want 0 (measured from the rounded boundary)", rule.trimStart)
-	}
-	if rule.trimEnd != 0 {
-		t.Errorf("trimEnd = %v, want 0", rule.trimEnd)
-	}
-	// Ink starting past the boundary keeps the overshoot as its trim.
-	past := inside
-	past.Start = 0.4 // 0.4*91.6 = 36.6pt in; boundary at 30.5pt
-	rule, ok = segmentRule(cell, past, layout)
-	if !ok || rule.trimStart < 5.5 || rule.trimStart > 6.5 {
-		t.Errorf("past-boundary segment trimStart = %v ok=%v, want ~6.1pt", rule.trimStart, ok)
-	}
-}
-
-// tableBreakable: unrecorded heights keep the old freedom; a page-fitting
-// table (model height small, however many rows) may not split, as a LaTeX
-// tabular never does; past 350pt of row height it may.
-func TestTableBreakableThresholds(t *testing.T) {
-	mk := func(id string, row, rowspan, heightSP int64) *paperdoc.Cell {
-		return paperdoc.CellFromMap(map[string]any{
-			"id": id, "row": row, "column": int64(0), "rowspan": rowspan, "colspan": int64(1),
-			"height_sp": heightSP, "depth_sp": int64(0),
-		})
-	}
-	flat := &paperdoc.Grid{Cells: []*paperdoc.Cell{mk("a", 0, 1, 0)}}
-	if !tableBreakable(flat) {
-		t.Error("unrecorded heights: want breakable (the old freedom)")
-	}
-	it := int64(300_000) // ~4.6pt a row
-	short := &paperdoc.Grid{Cells: []*paperdoc.Cell{mk("a", 0, 1, it), mk("b", 1, 1, it)}}
-	if tableBreakable(short) {
-		t.Error("two short rows: want unbreakable")
-	}
-	// 29 rows of ~4.6pt (~133pt): many rows but page-fitting, so whole.
-	many := &paperdoc.Grid{}
-	for row := 0; row < 29; row++ {
-		many.Cells = append(many.Cells, mk("x", int64(row), 1, it))
-	}
-	if tableBreakable(many) {
-		t.Error("29 short rows: want unbreakable (height, not row count, decides)")
-	}
-	// One very tall row cell: past 350pt (~22.9M sp).
-	tall := &paperdoc.Grid{Cells: []*paperdoc.Cell{mk("a", 0, 1, 23_000_000)}}
-	if !tableBreakable(tall) {
-		t.Error("one 350pt+ row: want breakable")
-	}
-}
-
 // A breakable table inside a float beside a float spanning the columns is set
 // whole on one page, scaled to the page height when it runs taller: a page
 // break inside such a table trips Typst 0.15.1's PDF tag builder ("parent
@@ -483,6 +144,7 @@ func TestTableBreakableThresholds(t *testing.T) {
 // table keeps its breakable form, and a page-fitting table is never scaled
 // (it just draws the measure).
 func TestBreakableTableScalesToPageWithAParentFloat(t *testing.T) {
+	var env core.Env
 	rows := [][]tablefixture.Cell{{fixtureCell("a"), fixtureCell("b")}, {fixtureCell("c"), fixtureCell("d")}}
 	gmap := tablefixture.Grid(rows, nil)
 	for _, c := range gmap["cells"].([]any) {
@@ -493,21 +155,21 @@ func TestBreakableTableScalesToPageWithAParentFloat(t *testing.T) {
 	doc := testDocument([]map[string]any{{"id": "p1", "type": "paragraph",
 		"content": []any{tablefixture.Span("g1", gmap)}}}, nil, nil)
 	grid := paperdoc.FromMap(doc).Nodes["p1"].Content[0].Grid
-	if !tableBreakable(grid) {
+	if !typsttables.TableBreakable(grid) {
 		t.Fatal("the fixture grid must be breakable")
 	}
-	page := pageSetup{width: 612, height: 792, left: 49, right: 49, top: 72, bottom: 72, columns: 2, gutter: 12}
+	page := pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Top: 72, Bottom: 72, Columns: 2, Gutter: 12}
 	plain := headTestExporter(map[string]*paperdoc.Node{
 		"root":    {ID: "root", Type: "document", Children: []string{"section"}},
 		"section": {ID: "section", Type: "section"},
 	})
-	plain.page = page
-	if plain.parentFloated() {
+	plain.ctx.Page = page
+	if typstfloats.ParentFloated(plain.ctx, env) {
 		t.Fatal("no float: parentFloated must be false")
 	}
 	// The exporter the table renders through: the grid's own document is the probe's;
 	// table() reads only the grid and page state here.
-	if rendered := plain.table(grid); strings.Contains(rendered, "#layout(") || strings.Contains(rendered, "breakable: false") {
+	if rendered := typsttables.Table(plain.ctx, env, grid); strings.Contains(rendered, "#layout(") || strings.Contains(rendered, "breakable: false") {
 		t.Errorf("without a parent float the table stays breakable and plain: %s", rendered)
 	}
 	w, h := int64(40_000_000), int64(10_000_000)
@@ -519,31 +181,40 @@ func TestBreakableTableScalesToPageWithAParentFloat(t *testing.T) {
 		"fc": {ID: "fc", Type: "paragraph", Content: []*paperdoc.Span{
 			{Type: "image", WidthSP: &w, HeightSP: &h}, {Grid: emptyGrid()}}},
 	})
-	wide.page = page
+	wide.ctx.Page = page
 	// At the top level with no anchor block holding the grid in this hand-built page,
 	// the document's wide float is no neighbour: it still breaks (for the anchored
 	// far/near cases see TestTopLevelBreakableTableBreaksBesideADocumentWideFloat and
 	// TestTopLevelTableBesideANearWideFloatIsSetWhole).
-	if wide.parentFloated() {
+	if typstfloats.ParentFloated(wide.ctx, env) {
 		t.Fatal("an anchorless top-level table has no parent neighbour, however wide a float stands in the document")
 	}
-	if rendered := wide.table(grid); strings.Contains(rendered, "#layout(") || strings.Contains(rendered, "scale(") {
+	if rendered := typsttables.Table(wide.ctx, env, grid); strings.Contains(rendered, "#layout(") || strings.Contains(rendered, "scale(") {
 		t.Errorf("an anchorless top-level breakable table must not be scaled whole: %s", rendered)
 	}
 	// The same wide float beside the float holding the table does set it whole.
 	beside := headTestExporter(map[string]*paperdoc.Node{
 		"root": {ID: "root", Type: "document", Children: []string{"fig1", "tf"}},
-		"fig1": wide.nodes["fig1"],
-		"fc":   wide.nodes["fc"],
+		"fig1": wide.ctx.Doc.Nodes["fig1"],
+		"fc":   wide.ctx.Doc.Nodes["fc"],
 		"tf":   {ID: "tf", Type: "table_float", Children: []string{"tb"}},
 		"tb":   {ID: "tb", Type: "paragraph", Content: []*paperdoc.Span{{Grid: grid}}},
 	})
-	beside.page = page
-	beside.tableFloat = beside.nodes["tf"]
-	if !beside.parentFloated() {
+	beside.ctx.Page = page
+	env.TableFloat = beside.ctx.Doc.Nodes["tf"]
+	if !typstfloats.ParentFloated(beside.ctx, env) {
 		t.Fatal("a figure wider than a column beside the table's float must float across the columns")
 	}
-	rendered := beside.table(grid)
+	// Its recorded rows (610pt) fit the layout's 648pt: LaTeX printed it whole at its size,
+	// so it is set whole at its natural size, never shrunk (W1, case 20261215-table-vscale).
+	if fits := typsttables.Table(beside.ctx, env, grid); !strings.HasPrefix(fits, "#block(breakable: false)[#table(") || strings.Contains(fits, "scale(") {
+		t.Errorf("a parent-float table LaTeX fit must be set whole, unscaled:\n%s", fits)
+	}
+	// Rows recorded taller than the layout (2 x 350pt) are shrunk to it, and reported.
+	for _, cell := range grid.Cells {
+		cell.Extra["height_sp"] = int64(23_000_000)
+	}
+	rendered := typsttables.Table(beside.ctx, env, grid)
 	for _, want := range []string{
 		"#block(breakable: false)[#layout(size => { let m = measure([",
 		"]); let lim = size.height - 0.4pt; if m.height > lim { let f = lim / m.height; scale(x: f * 100%, y: f * 100%, reflow: true, [",
@@ -555,7 +226,7 @@ func TestBreakableTableScalesToPageWithAParentFloat(t *testing.T) {
 	if strings.Contains(rendered, "scale(y:") {
 		t.Errorf("a shrink must scale both axes (y-only distorts glyphs):\n%s", rendered)
 	}
-	if got := beside.tableScaleLimit(); got != 792-72-72 {
+	if got := typsttables.TableScaleLimit(beside.ctx, env); got != 792-72-72 {
 		t.Errorf("scale limit without a float caption = %v, want the layout height (648)", got)
 	}
 	// A table recorded as LaTeX broke: its rows on two pages, so it is left to break as LaTeX did.
@@ -570,11 +241,13 @@ func TestBreakableTableScalesToPageWithAParentFloat(t *testing.T) {
 	// size (here the page's 10pt normalsize on LaTeX's 12pt baseline, no measured pitch),
 	// and no parent float stands beside this hand-built float to add its lines.
 	tall := &paperdoc.Node{ID: "t1", Type: "table_float", Children: []string{"cap", "body"}}
-	stored := &exporter{tableFloat: tall, page: pageSetup{textSize: 10}, nodes: map[string]*paperdoc.Node{
+	stored := hosted(core.DocFacts{Nodes: map[string]*paperdoc.Node{
 		"cap":  {ID: "cap", Type: "float_caption"},
 		"body": {ID: "body", Type: "paragraph"},
-	}}
-	if got := stored.wholeTableReserve(); got != 12 {
+	}}, &testWriter{})
+	stored.ctx.Page = pagesetup.PageSetup{TextSize: 10}
+	env = core.Env{TableFloat: tall}
+	if got := typstfloats.WholeTableReserve(stored.ctx, env); got != 12 {
 		t.Errorf("reserve = %v, want its own caption line (12)", got)
 	}
 }
@@ -600,6 +273,7 @@ func LatexBrokeTest(grid *paperdoc.Grid) bool {
 // height runs past the page space under its float's caption reserve, and the loss names the table
 // and the ratio. A table that fits, or one set without a parent float, is not reported.
 func TestScaledWholeTableIsReported(t *testing.T) {
+	var env core.Env
 	rows := [][]tablefixture.Cell{{fixtureCell("Regression"), fixtureCell("value")}, {fixtureCell("x"), fixtureCell("1")}}
 	gmap := tablefixture.Grid(rows, nil)
 	for index, c := range gmap["cells"].([]any) {
@@ -619,10 +293,10 @@ func TestScaledWholeTableIsReported(t *testing.T) {
 		"semantics": map[string]any{"kind": "caption", "printed_head": "Figure 1"}}
 	doc["nodes"].(map[string]any)["sfl"] = map[string]any{"id": "sfl", "type": "figure_float", "children": []any{"sflb", "sflc"}}
 	grid := paperdoc.FromMap(doc).Nodes["body"].Content[0].Grid
-	if !tableBreakable(grid) || tableModelHeight(grid) <= 600 {
-		t.Fatalf("the fixture grid must be breakable and tall: %v (%d cells, heights %v)", tableModelHeight(grid), len(grid.Cells), grid.Cells[0].Extra)
+	if !typsttables.TableBreakable(grid) || typsttables.TableModelHeight(grid) <= 600 {
+		t.Fatalf("the fixture grid must be breakable and tall: %v (%d cells, heights %v)", typsttables.TableModelHeight(grid), len(grid.Cells), grid.Cells[0].Extra)
 	}
-	page := pageSetup{width: 612, height: 792, left: 49, right: 49, top: 72, bottom: 72, columns: 2, gutter: 12, derived: true, textSize: 10}
+	page := pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Top: 72, Bottom: 72, Columns: 2, Gutter: 12, Derived: true, TextSize: 10}
 	e := headTestExporter(map[string]*paperdoc.Node{
 		"root": {ID: "root", Type: "document", Children: []string{"sfl", "tf"}},
 		"sfl":  {ID: "sfl", Type: "figure_float", Children: []string{"sflb", "sflc"}},
@@ -635,19 +309,18 @@ func TestScaledWholeTableIsReported(t *testing.T) {
 		"cbody": {ID: "cbody", Type: "paragraph"},
 		"body":  {ID: "body", Type: "paragraph", Content: []*paperdoc.Span{{Grid: grid}}},
 	})
-	e.page = page
-	e.page.wideHeads = "|Figure 1|"
-	e.parentFloat, e.parentFloatIn = nil, ""
-	e.nodes["tf"] = &paperdoc.Node{ID: "tf", Type: "table_float"}
-	e.nodes["sfl"] = &paperdoc.Node{ID: "sfl", Type: "figure_float", Children: []string{"sflb", "sflc"}}
-	e.tableFloat = &paperdoc.Node{ID: "tf", Type: "table_float", Children: []string{"cbody", "caps"}}
-	e.tableDepth = 1
-	e.tableScaleReport("body")
-	if len(e.losses) != 1 {
-		t.Fatalf("losses = %v, want one scaled-table report (height %v, limit %v, parent %v)", e.losses,
-			tableModelHeight(grid), e.tableScaleLimit(), e.parentFloated())
+	e.ctx.Page = page
+	e.ctx.Page.WideHeads = "|Figure 1|"
+	installUnits(e.ctx)
+	e.ctx.Doc.Nodes["tf"] = &paperdoc.Node{ID: "tf", Type: "table_float"}
+	e.ctx.Doc.Nodes["sfl"] = &paperdoc.Node{ID: "sfl", Type: "figure_float", Children: []string{"sflb", "sflc"}}
+	env.TableFloat = &paperdoc.Node{ID: "tf", Type: "table_float", Children: []string{"cbody", "caps"}}
+	tableScaleReport(e.ctx, env, "body")
+	if len(e.ctx.Losses.All()) != 1 {
+		t.Fatalf("losses = %v, want one scaled-table report (height %v, limit %v, parent %v)", e.ctx.Losses.All(),
+			typsttables.TableModelHeight(grid), typsttables.TableScaleLimit(e.ctx, env), typstfloats.ParentFloated(e.ctx, env))
 	}
-	loss := e.losses[0]
+	loss := e.ctx.Losses.All()[0]
 	for _, want := range []string{"Regression", "scaled to", "% of its recorded height"} {
 		if !strings.Contains(loss.Reason, want) {
 			t.Errorf("loss %q misses %q", loss.Reason, want)
@@ -659,23 +332,22 @@ func TestScaledWholeTableIsReported(t *testing.T) {
 	// The reserve takes the table float's caption line and the neighbouring wide float's
 	// caption line (12pt each at the page's 10pt normalsize) off the 648pt layout: the
 	// reported ratio is the scale limit over the recorded height.
-	if got := e.tableScaleLimit(); got != 648-24 {
+	if got := typsttables.TableScaleLimit(e.ctx, env); got != 648-24 {
 		t.Errorf("scale limit = %v, want the layout height under both caption lines (624)", got)
 	}
-	if !strings.Contains(loss.Reason, strconv.FormatFloat(rubyRound(100*e.tableScaleLimit()/tableModelHeight(grid)), 'f', -1, 64)+"%") {
+	if !strings.Contains(loss.Reason, strconv.FormatFloat(strtext.RubyRound(100*typsttables.TableScaleLimit(e.ctx, env)/typsttables.TableModelHeight(grid)), 'f', -1, 64)+"%") {
 		t.Errorf("loss %q does not report the ratio under the caption reserve", loss.Reason)
 	}
 	// A table outside a float is never scaled: only a table inside a float gets the whole-table
 	// layout, and the report is made for the float's table (wholeTable requires tableDepth 1),
 	// so the report made outside a float is nothing.
-	e.losses = nil
-	e.tableFloat = nil
-	e.tableDepth = 1
-	e.page = pageSetup{}
-	e.parentFloat, e.parentFloatIn = nil, ""
-	e.tableScaleReport("body")
-	if len(e.losses) != 0 {
-		t.Errorf("a table outside a float was reported: %v", e.losses)
+	e.ctx.Losses.Reset()
+	env.TableFloat = nil
+	e.ctx.Page = pagesetup.PageSetup{}
+	installUnits(e.ctx)
+	tableScaleReport(e.ctx, env, "body")
+	if len(e.ctx.Losses.All()) != 0 {
+		t.Errorf("a table outside a float was reported: %v", e.ctx.Losses.All())
 	}
 }
 
@@ -692,6 +364,7 @@ func TestGridNameKeepsTheWholeFirstCell(t *testing.T) {
 // The reserve counts each float that can share the table's pages once, at its caption's
 // recorded size: a wide float holding the tabular is its own neighbour, not two.
 func TestWholeTableReserveCountsEachFloatOnceAtItsRecordedSize(t *testing.T) {
+	var env core.Env
 	nodes := map[string]*paperdoc.Node{
 		"root": {ID: "root", Type: "document", Children: []string{"w"}},
 		"w":    {ID: "w", Type: "figure_float", Children: []string{"wb", "wc"}, Caption: new(int64(0))},
@@ -703,11 +376,11 @@ func TestWholeTableReserveCountsEachFloatOnceAtItsRecordedSize(t *testing.T) {
 				Style: &paperdoc.Style{SizeSP: new(int64(589_824))}}}}, // a 9pt caption face
 	}
 	e := headTestExporter(nodes)
-	e.page = pageSetup{width: 612, height: 792, left: 49, right: 49, top: 72, bottom: 72, columns: 2, gutter: 12, derived: true,
-		textSize: 10, wideHeads: "|Figure 1|"}
-	e.tableFloat = nodes["w"]
+	e.ctx.Page = pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Top: 72, Bottom: 72, Columns: 2, Gutter: 12, Derived: true,
+		TextSize: 10, WideHeads: "|Figure 1|"}
+	env.TableFloat = nodes["w"]
 	// 9pt on the documented 6/5 baseline, counted once for the float itself.
-	if got := e.wholeTableReserve(); got < 10.7 || got > 10.9 {
+	if got := typstfloats.WholeTableReserve(e.ctx, env); got < 10.7 || got > 10.9 {
 		t.Errorf("reserve = %v, want one 9pt caption line (~10.8)", got)
 	}
 }
@@ -716,6 +389,7 @@ func TestWholeTableReserveCountsEachFloatOnceAtItsRecordedSize(t *testing.T) {
 // sets that table whole: the parent reach is the table's neighbouring floats within one page
 // of recorded height, not the whole document and not a count of floats.
 func TestParentFloatScopeIsTheTablesNeighbours(t *testing.T) {
+	var env core.Env
 	intervening := 5
 	wide := map[string]any{"id": "w", "type": "figure_float", "children": []any{"wi", "wc"}}
 	img := map[string]any{"id": "wi", "type": "paragraph", "content": []any{map[string]any{"type": "image",
@@ -739,7 +413,9 @@ func TestParentFloatScopeIsTheTablesNeighbours(t *testing.T) {
 	// A two-column page derived from layout, as the writer sets one: the wide figure (400pt)
 	// is over 1.25 columns.
 	parsed := paperdoc.FromMap(doc)
-	e := &exporter{document: parsed, nodes: parsed.Nodes}
+	e := &testWriter{}
+	e.ctx = core.New(core.DocFacts{Document: parsed, Nodes: parsed.Nodes}, driver{})
+	installUnits(e.ctx)
 	// The figures' captions print heads the layout set across the gutter (wideFloatOptions'
 	// wideByCaption): each figure then spans the columns too, and the neighbour relation alone
 	// decides the scope.
@@ -750,8 +426,8 @@ func TestParentFloatScopeIsTheTablesNeighbours(t *testing.T) {
 		head := "Figure " + strconv.Itoa(at+1)
 		caption := &paperdoc.Node{ID: id + "c", Type: "float_caption",
 			Semantics: &paperdoc.Semantics{PrintedHead: &head, Kind: new("figure")}}
-		e.nodes[id] = &paperdoc.Node{ID: id, Type: "figure_float", Children: []string{id + "b", id + "c"}, Caption: new(int64(at))}
-		e.nodes[id+"c"] = caption
+		e.ctx.Doc.Nodes[id] = &paperdoc.Node{ID: id, Type: "figure_float", Children: []string{id + "b", id + "c"}, Caption: new(int64(at))}
+		e.ctx.Doc.Nodes[id+"c"] = caption
 	}
 	// The figures' bodies carry a 300pt image (~313pt with its caption line), so each counts
 	// as a table-bearing float beside the table being written (floatOrder's table) and as
@@ -760,43 +436,42 @@ func TestParentFloatScopeIsTheTablesNeighbours(t *testing.T) {
 	for at := 1; at <= intervening; at++ {
 		id := "f" + strconv.Itoa(at)
 		// An empty grid marks the body table-bearing (holdsTable) and records no height.
-		e.nodes[id+"b"] = &paperdoc.Node{ID: id + "b", Type: "paragraph", Content: []*paperdoc.Span{{Type: "image",
+		e.ctx.Doc.Nodes[id+"b"] = &paperdoc.Node{ID: id + "b", Type: "paragraph", Content: []*paperdoc.Span{{Type: "image",
 			WidthSP: new(int64(4_000_000)), HeightSP: new(int64(19_660_800))}, {Grid: emptyGrid()}}}
 	}
-	e.nodes["w"] = &paperdoc.Node{ID: "w", Type: "figure_float", Children: []string{"wi", "wc"}, Caption: new(int64(0))}
-	e.nodes["wi"].Content = append(e.nodes["wi"].Content, &paperdoc.Span{Grid: emptyGrid()})
-	e.nodes["wc"] = &paperdoc.Node{ID: "wc", Type: "float_caption",
+	e.ctx.Doc.Nodes["w"] = &paperdoc.Node{ID: "w", Type: "figure_float", Children: []string{"wi", "wc"}, Caption: new(int64(0))}
+	e.ctx.Doc.Nodes["wi"].Content = append(e.ctx.Doc.Nodes["wi"].Content, &paperdoc.Span{Grid: emptyGrid()})
+	e.ctx.Doc.Nodes["wc"] = &paperdoc.Node{ID: "wc", Type: "float_caption",
 		Semantics: &paperdoc.Semantics{PrintedHead: new("Figure 1"), Kind: new("figure")}}
-	e.page = pageSetup{width: 612, height: 792, left: 49, right: 49, top: 72, bottom: 72, columns: 2, gutter: 12, derived: true,
-		wideHeads: "|Figure 1|"}
+	e.ctx.Page = pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Top: 72, Bottom: 72, Columns: 2, Gutter: 12, Derived: true,
+		WideHeads: "|Figure 1|"}
 	reset := func() {
-		e.parentFloat, e.parentFloatIn = nil, ""
-		e.parentNeighboursCache, e.parentNeighboursIn, e.parentNeighboursSet = nil, "", false
+		installUnits(e.ctx)
 	}
-	e.tableFloat = &paperdoc.Node{ID: "t", Type: "table_float"}
-	if e.parentFloated() {
+	env.TableFloat = &paperdoc.Node{ID: "t", Type: "table_float"}
+	if typstfloats.ParentFloated(e.ctx, env) {
 		t.Errorf("a wide float %d floats and a page of recorded heights away must not set the table whole", intervening)
 	}
 	reset()
-	e.tableFloat = &paperdoc.Node{ID: "f1", Type: "figure_float"}
+	env.TableFloat = &paperdoc.Node{ID: "f1", Type: "figure_float"}
 
-	if !e.parentFloated() {
+	if !typstfloats.ParentFloated(e.ctx, env) {
 		t.Errorf("a wide float beside the float being written must set its table whole")
 	}
 	// A wide float one 300pt figure away still reaches: 300pt and the wide float's own
 	// recorded height fit the 648pt text height.
 	reset()
-	e.tableFloat = &paperdoc.Node{ID: "f2", Type: "figure_float"}
+	env.TableFloat = &paperdoc.Node{ID: "f2", Type: "figure_float"}
 
-	if !e.parentFloated() {
+	if !typstfloats.ParentFloated(e.ctx, env) {
 		t.Errorf("a wide float one intervening figure away must still set the table whole")
 	}
 	// Two intervening figures put the wide float past one page of recorded height
 	// (2 x 313pt plus the wide float's own height over 648pt): outside the reach.
 	reset()
-	e.tableFloat = &paperdoc.Node{ID: "f3", Type: "figure_float"}
+	env.TableFloat = &paperdoc.Node{ID: "f3", Type: "figure_float"}
 
-	if e.parentFloated() {
+	if typstfloats.ParentFloated(e.ctx, env) {
 		t.Errorf("a wide float two intervening figures away must not set the table whole")
 	}
 }
@@ -863,27 +538,5 @@ func TestWideTableFitsTheTextWidth(t *testing.T) {
 	normal := tablefixture.Grid(rows, nil)
 	if out := renderGrid(t, normal); strings.Contains(out, "#block[#set text(size: ") || strings.Contains(out, "fr,") {
 		t.Errorf("narrow table fitted:\n%s", out)
-	}
-}
-
-// A cell without padding has no ink margin: a rule filling it (zero trims, on the cell's edge or inside
-// it) is a table rule, while an \underline that stops short of the cell by its text width still drops.
-// An underline that fills a zero-padding cell exactly cannot be told from a rule (papers5/1461 table 3).
-func TestZeroPaddingCellKeepsAFullWidthRule(t *testing.T) {
-	layout := &tablemodel.Layout{ColumnWidths: []any{int64(3_000_000)}}
-	cell := paperdoc.CellFromMap(map[string]any{
-		"id": "c", "row": int64(0), "column": int64(0), "rowspan": int64(1), "colspan": int64(1), "padding_sp": int64(0),
-	})
-	width := 3_000_000 / 65536.0
-	full := tablemodel.RuleSegment{
-		Axis: "horizontal", Side: "bottom", Start: 0.0, End: 1.0, ThicknessSP: int64(32_768), OffsetSP: int64(-160_000),
-	}
-	if _, ok := segmentRule(cell, full, layout); !ok {
-		t.Error("a full-width rule in a zero-padding cell was dropped")
-	}
-	ink := full
-	ink.Start, ink.End = 4/width, 1-4/width
-	if _, ok := segmentRule(cell, ink, layout); ok {
-		t.Error("an underline under text in a zero-padding cell became a rule")
 	}
 }

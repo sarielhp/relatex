@@ -226,3 +226,30 @@ func TestBuildSemanticReportFiltersFieldsByDestinationKind(t *testing.T) {
 	checkJSONRoundTrip(t, theorem.Map(), `{"2":{"counter":null,"entity":2,"kind":"theorem"}}`)
 	checkJSONRoundTrip(t, report.Map(), `{"1":{"counter":null,"entity":1,"environment":"lemma","kind":"theorem","title":null}}`)
 }
+
+// A proof's printed head (the proof_head fact) is a proof's semantics; an unobserved one adds none, and an entity a
+// context already describes keeps its own.
+func TestSemanticReportCarriesProofHeads(t *testing.T) {
+	records := []evidence.SemanticRecord{{Code: "equation_context", Entity: 5, Fields: evidence.SemanticFields{Environment: new("align")}}}
+	facts := []evidence.PrintedFact{
+		{Entity: "4", EntityInt: 4, HasInt: true, Role: "proof_head", Printed: evidence.RawPrinted{HasText: true, Text: "Proof sketch."}},
+		{Entity: "5", EntityInt: 5, HasInt: true, Role: "proof_head", Printed: evidence.RawPrinted{HasText: true, Text: "Proof."}},
+		{Entity: "6", EntityInt: 6, HasInt: true, Role: "proof_head", Printed: evidence.RawPrinted{Unobserved: "no probe"}},
+	}
+	checkJSONRoundTrip(t, evidence.BuildSemanticReport(true, records, facts).Map(),
+		`{"4":{"entity":4,"kind":"proof","printed_head":"Proof sketch."},"5":{"entity":5,"environment":"align","kind":"equation"}}`)
+	checkJSONRoundTrip(t, evidence.BuildSemanticReport(false, nil, facts).Map(), `{}`)
+}
+
+func TestSemanticReportJSONFloatStarred(t *testing.T) {
+	report, err := evidence.SemanticReport([]map[string]any{
+		{"kind": "header"},
+		{"kind": "float", "type": "context", "entity": int64(1), "category": "figure", "starred": true},
+		{"kind": "float", "type": "context", "entity": int64(2), "category": "table", "starred": false},
+		{"kind": "float", "type": "context", "entity": int64(3), "category": "figure"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkJSONRoundTrip(t, report.Map(), `{"1":{"category":"figure","entity":1,"kind":"float","starred":true},"2":{"category":"table","entity":2,"kind":"float","starred":false},"3":{"category":"figure","entity":3,"kind":"float"}}`)
+}

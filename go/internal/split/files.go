@@ -276,11 +276,34 @@ func (b *book) before(file string) []*pagetree.Node {
 	return copies
 }
 
+// Levelled shifts a unit's headings so its first heading is h1 and joins a chapter's number heading
+// to its title heading (used by both split books and EPUB chapter/section splits).
+func Levelled(main *pagetree.Node, printed map[string]string) *pagetree.Node {
+	return levelled(main, printed)
+}
+
+// AssignNotes assigns each note element to the group containing the first link to it, preserving
+// note order (the same rule DivideDocument applies to book chapters).
+func AssignNotes(groups [][]*pagetree.Node, notes []*pagetree.Node) [][]*pagetree.Node {
+	pieces := make([]*piece, len(groups))
+	for index, group := range groups {
+		pieces[index] = &piece{content: group}
+	}
+	return assignNotes(pieces, notes)
+}
+
+// Printed returns the numbers the collector saw headings print, by node id.
+func (d *Division) Printed() map[string]string {
+	if d == nil {
+		return nil
+	}
+	return d.printed
+}
+
 // contentsPage is index.html: what precedes main, the book's title, the link to the first unit,
-// and the page's contents with links into the files, shortened to the files (shortenContents).
+// and a main element holding the page's contents with links into the files (shortenContents).
 func (b *book) contentsPage(first Unit) string {
 	body := &pagetree.Node{Name: "body", Attrs: b.body.Attrs, Children: b.before(ContentsName)}
-	retargetSkipLink(body.Children, htmlkit.MainID, htmlkit.ContentsID)
 	// The book's title opens the page's banner (decision 095): one header, so one banner landmark.
 	title := element("h1", []pagetree.Attribute{{Name: NavigationAttribute, Value: "title"}}, text(b.title))
 	if banner := pageBanner(body.Children); banner != nil {
@@ -290,10 +313,15 @@ func (b *book) contentsPage(first Unit) string {
 	}
 	body.Children = append(body.Children, navigation(nil, nil, &first, "top"))
 	b.sections = shortenContents(b.division.After, b.owner)
+	main := element("main", []pagetree.Attribute{{Name: "id", Value: htmlkit.MainID}})
+	if focus, _ := first.Main.Attr("tabindex"); focus == "-1" {
+		main.SetAttr("tabindex", focus)
+	}
 	for _, n := range b.division.After {
 		b.relink(n, ContentsName)
-		body.Children = append(body.Children, n)
+		main.Children = append(main.Children, n)
 	}
+	body.Children = append(body.Children, main)
 	return b.page(b.fileTitle("Contents"), body)
 }
 
@@ -308,22 +336,23 @@ func pageBanner(nodes []*pagetree.Node) *pagetree.Node {
 	return nil
 }
 
-// retargetSkipLink points the skip link among nodes from one id to another: the contents page
-// has no main element, so its skip link leads to the contents (decision 088).
-func retargetSkipLink(nodes []*pagetree.Node, from, target string) {
+// hasContentsLink reports whether nodes already contain a link to the contents page, so the top
+// chapter navigation avoids emitting a duplicate consecutive "Contents" link.
+func hasContentsLink(nodes []*pagetree.Node) bool {
+	found := false
 	for _, n := range nodes {
 		n.Walk(func(element *pagetree.Node) {
-			class, _ := element.Attr("class")
+			if found || element.Name != "a" {
+				return
+			}
 			href, _ := element.Attr("href")
-			if element.Name == "a" && class == skipLinkClass && href == "#"+from {
-				element.SetAttr("href", "#"+target)
+			if href == ContentsName || href == ContentsName+"#"+htmlkit.ContentsID || href == "#"+htmlkit.ContentsID {
+				found = true
 			}
 		})
 	}
+	return found
 }
-
-// skipLinkClass is the class of the page's skip link (html.SkipLink).
-const skipLinkClass = "skip-link"
 
 // unitPage is a unit's file: what precedes main, the navigation, its sections, the unit's main, the navigation
 // again, and the previews of its links into other files.
@@ -331,7 +360,11 @@ func (b *book) unitPage(unit Unit, previous, next *Unit) string {
 	b.relink(unit.Main, unit.Name)
 	body := &pagetree.Node{Name: "body", Attrs: b.body.Attrs, Children: b.before(unit.Name)}
 	contents := &Unit{Name: ContentsName, Title: "Contents"}
-	body.Children = append(body.Children, navigation(previous, contents, next, "top"))
+	var topContents *Unit
+	if !hasContentsLink(body.Children) {
+		topContents = contents
+	}
+	body.Children = append(body.Children, navigation(previous, topContents, next, "top"))
 	if sections := b.sectionsNavigation(unit.Name); sections != nil {
 		body.Children = append(body.Children, sections)
 	}

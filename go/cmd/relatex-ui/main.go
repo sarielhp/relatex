@@ -161,6 +161,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("/a11y", a.requireAuth(a.handleA11yPage))
 	mux.HandleFunc("/api/a11y/status", a.requireAuth(a.handleA11yStatus))
 	mux.HandleFunc("/api/a11y/figures", a.requireAuth(a.handleA11yFigures))
+	mux.HandleFunc("/api/a11y/priorities", a.requireAuth(a.handlePriorities))
 	mux.HandleFunc("/api/a11y/prepare", a.requireAuth(a.handleA11yPrepare))
 	mux.HandleFunc("/api/a11y/draft", a.requireAuth(a.handleA11yDraft))
 	mux.HandleFunc("/api/a11y/save", a.requireAuth(a.handleA11ySave))

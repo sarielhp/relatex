@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/sarielhp/relatex/internal/canonjson"
+	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
@@ -63,6 +65,33 @@ func stringValue(r *recordReader, value any) string {
 	default:
 		return readValue[string](r, value, "a string")
 	}
+}
+
+func readCoordinates(record map[string]any, key string, count int) ([]float64, error) {
+	var read recordReader
+	values := readList(&read, record, key)
+	if read.err != nil {
+		return nil, read.err
+	}
+	return geometry.ReadNumbers(values, count)
+}
+
+func readOptionalNumber(read *recordReader, record map[string]any, key string) float64 {
+	if value, present := record[key]; present {
+		number, ok := canonjson.AsNumber(value)
+		if !ok && read.err == nil {
+			read.err = refusal("expected a number, got %T", value)
+		}
+		return number
+	}
+	return 0
+}
+
+func nativeFontInput(record map[string]any, rawFont any) NativeGlyphInput {
+	font, named := rawFont.(string)
+	slot, hasSlot := record["slot"]
+	number, valid := slot.(int64)
+	return NativeGlyphInput{Font: font, InvalidFont: !named, HasSlot: hasSlot, Slot: number, InvalidSlot: hasSlot && !valid}
 }
 
 func missingKey(key string) stagefail.Failure {

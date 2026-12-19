@@ -77,3 +77,16 @@ func TestBlankBeamerTitleKeepsLabelWithoutRepeat(t *testing.T) {
 		t.Errorf("blank title: %s", got)
 	}
 }
+
+func TestBeamerTitleDoesNotRepeatCitationExcerpt(t *testing.T) {
+	p := blockDocument(map[string]any{"beamer_block": "block"})
+	title := p.doc.Nodes["t"]
+	title.Content = testSpans([]any{
+		map[string]any{"type": "text", "text": "Results ["},
+		map[string]any{"type": "text", "text": "12", "citation_link": int64(5)},
+		map[string]any{"type": "text", "text": "]"},
+	})
+	if got := p.blockTitleLabel("t", title); got != ` role="group" aria-label="Results [12]" data-relatex-repeat="beamer-title"` {
+		t.Errorf("unexpected group name: %s", got)
+	}
+}

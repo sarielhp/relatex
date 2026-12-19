@@ -117,3 +117,51 @@ func TestInlinePictureIsAPictureTeXDrewWithLabels(t *testing.T) {
 		t.Error("a picture whose labels stayed outlines is inline")
 	}
 }
+
+func TestInlinePictureAccessibilityMetadataAndHelpers(t *testing.T) {
+	document, span := pictureDocument(labelledPicture, "rendered/abc.pdf")
+	span["alt"] = "Diagram of a & b"
+	picture, ok := InlinePicture(document, span)
+	if !ok {
+		t.Fatal("expected inline picture")
+	}
+	if picture.HasLinks || picture.HasTitle || picture.Role() != "img" {
+		t.Fatalf("unexpected flags: links=%v title=%v role=%q", picture.HasLinks, picture.HasTitle, picture.Role())
+	}
+	if picture.Title != "Diagram of a & b" || picture.TitleID != "n-1-title" {
+		t.Fatalf("unexpected title metadata: Title=%q TitleID=%q", picture.Title, picture.TitleID)
+	}
+	if got := picture.LabelAttributes("Diagram of a & b"); got != `role="img" aria-labelledby="n-1-title"` {
+		t.Errorf("LabelAttributes = %q", got)
+	}
+	if content := picture.AccessibleContent(""); !strings.HasPrefix(content, `<title id="n-1-title">Diagram of a &amp; b</title>`) {
+		t.Errorf("AccessibleContent missing title: %s", content)
+	}
+	if strings.Contains(picture.Content, "<title") {
+		t.Errorf("raw picture.Content must stay unchanged for browser check: %s", picture.Content)
+	}
+
+	linkedSVG := strings.Replace(labelledPicture, "<text ", "<a href='#n-bib'><text ", 1)
+	linkedSVG = strings.Replace(linkedSVG, "</text>", "</text></a>", 1)
+	linkedDoc, linkedSpan := pictureDocument(linkedSVG, "rendered/abc.pdf")
+	linkedSpan["alt"] = "Linked diagram"
+	linked, ok := InlinePicture(linkedDoc, linkedSpan)
+	if !ok || !linked.HasLinks || linked.Role() != "graphics-document" {
+		t.Fatalf("expected linked inline picture with graphics-document role, got ok=%v links=%v role=%q", ok, linked.HasLinks, linked.Role())
+	}
+	if got := linked.LabelAttributes("Linked diagram"); got != `role="graphics-document" aria-label="Linked diagram"` {
+		t.Errorf("linked LabelAttributes = %q", got)
+	}
+
+	titledSVG := strings.Replace(labelledPicture, "<g transform=", "<title>Existing</title><g transform=", 1)
+	titled, err := inlineSVG([]byte(titledSVG), "n-2-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !titled.HasTitle {
+		t.Error("expected HasTitle=true when root SVG has <title>")
+	}
+	if got := titled.AccessibleContent("Fallback"); strings.HasPrefix(got, "<title>Fallback</title>") {
+		t.Errorf("AccessibleContent duplicated existing title: %s", got)
+	}
+}

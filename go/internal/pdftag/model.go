@@ -85,10 +85,16 @@ type node struct {
 	TeX        *authorTeX       `json:"tex"`
 	FormulaTeX *formulaTeXField `json:"formula_tex"` // the TeX written from the MathML that round-trips (decision 141)
 	Semantics  struct {
-		Level      int    `json:"level"`
-		Kind       string `json:"kind"`
-		Runin      bool   `json:"runin"`
-		TitleSpans int    `json:"title_spans"` // a run-in heading's title: its paragraph's first spans
+		Level        int    `json:"level"`
+		Kind         string `json:"kind"`
+		Runin        bool   `json:"runin"`
+		TitleSpans   int    `json:"title_spans"` // a run-in heading's title: its paragraph's first spans
+		HeadingParts *struct {
+			Prefix    string `json:"prefix"`
+			Number    string `json:"number"`
+			Separator string `json:"separator"`
+			Title     string `json:"title"`
+		} `json:"heading_parts"`
 	} `json:"semantics"`
 	Alt             string      `json:"alt"`
 	LongDescription string      `json:"long_description"`

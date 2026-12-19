@@ -235,6 +235,7 @@ type DiagnosticRecord struct {
 	Owner              any
 	Slot               any
 	Color              string
+	RawColor           any
 	Language           string
 	Space              string
 	Width              any
@@ -657,28 +658,6 @@ func readFloatsTyped(r areas.FloatsReader, tree []printtree.Entity, boxes map[in
 		return areas.NoFloats{}
 	}
 	return r(tree, boxes)
-}
-
-func setIf(m map[string]any, key string, value any, ok bool) {
-	if ok {
-		m[key] = value
-	}
-}
-
-func setNonNil(m map[string]any, pairs ...any) {
-	for i := 0; i+1 < len(pairs); i += 2 {
-		if key, ok := pairs[i].(string); ok && pairs[i+1] != nil {
-			m[key] = pairs[i+1]
-		}
-	}
-}
-
-func setNonEmpty(m map[string]any, pairs ...string) {
-	for i := 0; i+1 < len(pairs); i += 2 {
-		if pairs[i+1] != "" {
-			m[pairs[i]] = pairs[i+1]
-		}
-	}
 }
 
 func sameStyle(a, b *StyleValue) bool {

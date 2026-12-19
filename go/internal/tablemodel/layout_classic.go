@@ -43,7 +43,9 @@ func classicCandidate(grid *Grid) bool {
 		return false
 	}
 	if _, hasBody := grid.RawSections["body"]; !hasBody {
-		return false
+		if _, hasTypedBody := grid.Sections["body"]; !hasTypedBody {
+			return false
+		}
 	}
 	if !ClassicPreamble.MatchString(grid.NativePreamble) {
 		return false

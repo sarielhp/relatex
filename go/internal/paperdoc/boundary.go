@@ -212,7 +212,13 @@ func docExternalLinks(document map[string]any) *Document {
 		return nil
 	}
 	links, _ := document["external_links"].(map[string]any)
-	return &Document{ExternalLinks: links}
+	if graph, valid := extlinks.GraphFromCanonical(links); valid {
+		return &Document{ExternalLinks: graph}
+	}
+	if links == nil {
+		return &Document{}
+	}
+	return &Document{Extra: map[string]any{"external_links": links}}
 }
 
 // DrawnRule reports a rule span that represents only paint, never text (job 113m).
@@ -253,6 +259,10 @@ func decodeBuildInput(inspection map[string]any, bindings func() BuildInput) Bui
 	input.MathRetention = decodeMathRetention(inspection)
 	input.Citations, input.CitationDegraded, input.HasCitationEvents = citations, citeDegraded, citeEvents
 	input.LanguageRecords = language.DecodeRecords(typedRows)
+	input.PageGeometry = decodePageGeometry(typedRows)
+	input.PageNumbers = decodePageNumbers(typedRows, diagRows)
+	input.RoleLayout = frontpage.DecodeRoleLayout(typedRows)
+	input.RoleMarkFormulas = frontpage.RoleMarkFormulas(mapRows(inspection, "math"))
 	input.DrawnTitleCount = countDrawnTitlesRaw(diagRows)
 	input.Alternatives = sourcealt.Read(diagRows)
 	var err error
@@ -267,6 +277,9 @@ func decodeFloatRecords(inspection map[string]any) ([]FloatFrameIn, []CaptionIn,
 	var frames []FloatFrameIn
 	var captions []CaptionIn
 	var equations []EquationContextIn
+	widths := map[int64]int64{}
+	heights := map[int64]int64{}
+	placements := map[int64]string{}
 	for _, value := range needListKey(inspection, "typed_records") {
 		row := needMap(value)
 		switch {
@@ -277,6 +290,8 @@ func decodeFloatRecords(inspection map[string]any) ([]FloatFrameIn, []CaptionIn,
 				Entity: needIntKey(row, "entity"), Seq: needIntKey(row, "seq"),
 				Parent: needKey(row, "parent"), Source: source, Category: cat,
 			})
+		case row["kind"] == "float" && row["type"] == "captions":
+			recordFloatCaptions(row, widths, heights, placements)
 		case row["kind"] == "caption" && row["type"] == "context":
 			source, _ := row["source"].(string)
 			captions = append(captions, CaptionIn{
@@ -288,7 +303,36 @@ func decodeFloatRecords(inspection map[string]any) ([]FloatFrameIn, []CaptionIn,
 			equations = append(equations, EquationContextIn{Entity: needIntKey(row, "entity")})
 		}
 	}
+	attachFloatDimensions(frames, widths, heights, placements)
 	return frames, captions, equations
+}
+
+func recordFloatCaptions(row map[string]any, widths, heights map[int64]int64, placements map[int64]string) {
+	floatID := needIntKey(row, "float")
+	if width := readGeomInt(row["width_sp"]); width != nil && *width > 0 {
+		widths[floatID] = *width
+	}
+	if height := readGeomInt(row["height_sp"]); height != nil && *height > 0 {
+		heights[floatID] = *height
+	}
+	if placement, ok := row["placement"].(string); ok && placement != "" {
+		placements[floatID] = placement
+	}
+}
+
+func attachFloatDimensions(frames []FloatFrameIn, widths, heights map[int64]int64, placements map[int64]string) {
+	for index := range frames {
+		entity := frames[index].Entity
+		if width, ok := widths[entity]; ok {
+			frames[index].WidthSP = new(width)
+		}
+		if height, ok := heights[entity]; ok {
+			frames[index].HeightSP = new(height)
+		}
+		if placement, ok := placements[entity]; ok {
+			frames[index].Placement = new(placement)
+		}
+	}
 }
 
 func formulaDefinitions(inspection map[string]any) map[int64][]string {
@@ -439,8 +483,11 @@ func decodeReading(reading map[string]any) *readingIn {
 		mergedTags: map[string]bool{}}
 	notes := needMapKey(reading, "notes")
 	r.notesVerified, r.notesDetail = needKey(notes, "status") == "verified", notes["diagnostics"]
+	titleNotes := titleNoteIDs(notes["diagnostics"])
 	for _, value := range needListKey(notes, "notes") {
-		r.notes = append(r.notes, decodeNote(needMap(value)))
+		decoded := decodeNote(needMap(value))
+		decoded.isTitleNote = titleNotes[decoded.id]
+		r.notes = append(r.notes, decoded)
 	}
 	for _, value := range needListKey(reading, "targets") {
 		r.targets = append(r.targets, decodeTarget(needMap(value)))
@@ -535,10 +582,31 @@ func decodeStructure(structure map[string]any) *structureIn {
 	return decoded
 }
 
+func titleNoteIDs(raw any) map[int64]bool {
+	list, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	ids := map[int64]bool{}
+	for _, item := range list {
+		row, isMap := item.(map[string]any)
+		if !isMap || row["code"] != "footnote_title_note" {
+			continue
+		}
+		if id, isInt := row["note"].(int64); isInt {
+			ids[id] = true
+		}
+	}
+	return ids
+}
+
 func decodeNote(note map[string]any) *noteIn {
 	decoded := &noteIn{id: needIntKey(note, "id"), entity: needIntKey(note, "entity"), parent: needIntKey(note, "parent"),
 		number: needStrKey(note, "number"), structure: decodeStructure(needMapKey(note, "structure")),
 		blocks: decodeBlocks(needListKey(note, "blocks"))}
+	if rawKind, ok := note["note_kind"].(string); ok && NoteKind(rawKind).Valid() {
+		decoded.noteKind = NoteKind(rawKind)
+	}
 	for _, value := range needListKey(note, "labels") {
 		label := needMap(value)
 		entry := noteLabelIn{text: needStrKey(label, "text"), block: needStrKey(label, "block")}

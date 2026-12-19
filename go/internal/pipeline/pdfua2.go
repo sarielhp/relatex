@@ -49,10 +49,7 @@ func TagOrdinary(options pdftag.Options) ojson.Object {
 			{"losses", []any{}}}
 	}
 	validation := pdfua.Validate(report.PDF)
-	status := "tagged"
-	if validation.Status == "passed" && report.Faithful() {
-		status = "conforming"
-	}
+	status := taggedStatus(validation, report)
 	data, err := json.Marshal(report)
 	if err != nil {
 		fail("tagged PDF: %v", err)
@@ -69,6 +66,15 @@ func TagOrdinary(options pdftag.Options) ojson.Object {
 		{"seconds", math.Round(time.Since(started).Seconds()*10) / 10}}
 }
 
+// A validator only sees the objects that made it into the structure
+// tree. Check the model's missing figures before earning a claim.
+func taggedStatus(validation pdfua.Validation, report pdftag.Report) string {
+	if validation.Status == "passed" && report.Faithful() && len(report.Unplaced) == 0 {
+		return "conforming"
+	}
+	return "tagged"
+}
+
 // figureFontDiagnostics are veraPDF's failures on a font an included figure brought in: the author
 // can re-export the figure, so the figure and its font are named (pdfua.figure_font).
 func figureFontDiagnostics(validation pdfua.Validation, report pdftag.Report) []pdfua.Diagnostic {
@@ -80,7 +86,7 @@ func figureFontDiagnostics(validation pdfua.Validation, report pdftag.Report) []
 	return pdfua.FigureFontDiagnostics(validation, fonts)
 }
 
-// undescribedNames names at most five undescribed graphics, counting the rest it leaves out.
+// undescribedNames names at most five affected graphics, counting the rest it leaves out.
 func undescribedNames(missing []string) string {
 	text := strings.Join(missing[:min(5, len(missing))], ", ")
 	if len(missing) > 5 {
@@ -89,13 +95,22 @@ func undescribedNames(missing []string) string {
 	return text
 }
 
-// route2Diagnostics are route 2's own findings: undescribed figures and failed checks.
+// route2Diagnostics are route 2's own findings: missing descriptions, unplaced figures and failed checks.
 func route2Diagnostics(report pdftag.Report) []pdfua.Diagnostic {
 	found := []pdfua.Diagnostic{}
 	if missing := report.Undescribed; len(missing) > 0 {
 		found = append(found, pdfua.Diagnostic{Code: "pdfua.undescribed", Message: fmt.Sprintf("%d graphics have no description "+
-			"from relatex/alt.toml and are tagged with their file name (%s)", len(missing), undescribedNames(missing)),
+			"in relatex/alt.toml and use file names as fallback text (%s)", len(missing), undescribedNames(missing)),
 			Magnitude: int64(len(missing))})
+	}
+	if missing := report.Unplaced; len(missing) > 0 {
+		what := "figure"
+		if len(missing) > 1 {
+			what = "figures"
+		}
+		found = append(found, pdfua.Diagnostic{Code: "pdfua.unplaced", Message: fmt.Sprintf(
+			"The PDF has no tagged content for %d %s (%s). Check the printed figures and their reading order.",
+			len(missing), what, undescribedNames(missing)), Magnitude: int64(len(missing))})
 	}
 	for _, alert := range report.Fonts.Alerts() {
 		found = append(found, pdfua.Diagnostic{Code: "pdfua.font_unidentified", Message: alert.Message, Magnitude: int64(alert.Glyphs)})

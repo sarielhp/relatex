@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -53,16 +54,25 @@ type PaperState struct {
 	RecommendedReason string        `json:"recommended_reason"`
 }
 
+// figureDescription is shared by the paper summary and accessibility editor.
+type figureDescription struct {
+	Alt        string `json:"alt"`
+	Long       string `json:"long"`
+	Details    string `json:"details"`
+	Provenance string `json:"provenance"`
+}
+
+func descriptionOf(entry *figdesc.Entry) figureDescription {
+	return figureDescription{Alt: entry.Alt, Long: entry.Long, Details: entry.Details, Provenance: entry.Provenance}
+}
+
 // FigureState describes one figure's alt-text status and image preview path.
 type FigureState struct {
-	Key         string `json:"key"`
-	File        string `json:"file"`
-	Caption     string `json:"caption"`
-	Alt         string `json:"alt"`
-	Long        string `json:"long"`
-	Details     string `json:"details"`
+	Key     string `json:"key"`
+	File    string `json:"file"`
+	Caption string `json:"caption"`
+	figureDescription
 	Decorative  bool   `json:"decorative"`
-	Provenance  string `json:"provenance"`
 	Model       string `json:"model"`
 	Drafted     string `json:"drafted"`
 	RestedOn    string `json:"rested_on"`
@@ -94,6 +104,15 @@ func (a *app) productDir() string {
 		root = filepath.Join(command.CacheRoot(), "p")
 	}
 	return filepath.Join(root, hex.EncodeToString(sum[:])[:8], "product")
+}
+
+// Review the same product the UI opened, including an explicit export
+// outside the project cache. A directory of output formats alone is no bundle.
+func (a *app) reviewProductArgs(args []string) []string {
+	if product := a.productDir(); fileExists(filepath.Join(product, "document.json.gz")) {
+		return append(args, "--output", product)
+	}
+	return args
 }
 
 func (a *app) effectiveOutDir() string {
@@ -138,6 +157,20 @@ func (a *app) findHTMLDir(out, prod string) string {
 		}
 	}
 	return ""
+}
+
+// A tagged-PDF conversion can have a document bundle with its pictures
+// but no HTML export. Use the same root for verification and for /figs/.
+func (a *app) figureDir(out, prod string) string {
+	if fileExists(filepath.Join(prod, "html", "index.html")) {
+		return filepath.Join(prod, "html")
+	}
+	if fileExists(filepath.Join(prod, "document.json.gz")) {
+		if info, err := os.Stat(filepath.Join(prod, "figs")); err == nil && info.IsDir() {
+			return prod
+		}
+	}
+	return a.findHTMLDir(out, prod)
 }
 
 func (a *app) findA11yPage(out, prod string) string {
@@ -193,7 +226,7 @@ func (a *app) collectFigures(prod, out string) ([]FigureState, FigureCounts) {
 	sidecar, _ := figdesc.Read(filepath.Join(a.paperDir, figdesc.FileName))
 	doc := readDocumentBundle(filepath.Join(prod, "document.json.gz"))
 	figs := safeFigures(doc)
-	htmlDir := a.findHTMLDir(out, prod)
+	htmlDir := a.figureDir(out, prod)
 
 	result := make([]FigureState, 0, len(figs))
 	seen := make(map[string]bool, len(figs))
@@ -234,15 +267,12 @@ func tallyFigure(counts *FigureCounts, fs FigureState) {
 
 func sidecarOnlyFigureState(entry *figdesc.Entry, htmlDir string) FigureState {
 	fs := FigureState{
-		Key:        entry.Key,
-		Alt:        entry.Alt,
-		Long:       entry.Long,
-		Details:    entry.Details,
-		Decorative: entry.Decorative,
-		Provenance: entry.Provenance,
-		Model:      entry.Model,
-		Drafted:    entry.Drafted,
-		RestedOn:   entry.RestedOn,
+		Key:               entry.Key,
+		figureDescription: descriptionOf(entry),
+		Decorative:        entry.Decorative,
+		Model:             entry.Model,
+		Drafted:           entry.Drafted,
+		RestedOn:          entry.RestedOn,
 	}
 	if fs.Provenance == "" {
 		fs.Provenance = figdesc.Author
@@ -269,25 +299,27 @@ func buildFigureState(f *figdesc.Figure, sidecar *figdesc.Sidecar, htmlDir strin
 		Caption: f.Caption,
 	}
 	if htmlDir != "" && f.File != "" && fileExists(filepath.Join(htmlDir, filepath.FromSlash(f.File))) {
-		fs.ImageURL = "/figs/" + strings.TrimPrefix(f.File, "figs/")
+		fs.ImageURL = (&url.URL{Path: "/figs/" + strings.TrimPrefix(f.File, "figs/")}).String()
 	}
 	var entry *figdesc.Entry
 	if sidecar != nil {
 		entry = sidecar.Entries[f.Key]
 	}
-	if f.FromSource() || (f.FromMacro() && (entry == nil || entry.Provenance == figdesc.Model || entry.Provenance == figdesc.Sampled)) {
+	if f.UsesSourceText(entry) {
 		fs.Provenance = "source"
+		fields, _, _ := f.ReviewText(entry)
+		fs.Decorative = fields.Decorative
+		if fields.Provenance == figdesc.Inferred {
+			fs.Provenance = figdesc.Inferred
+		}
 		fs.Alt = f.Alt()
 		fs.Long = f.Long()
 		fs.Details = f.Details()
 		return fs
 	}
 	if entry != nil && (strings.TrimSpace(entry.Alt) != "" || entry.Decorative) {
-		fs.Alt = entry.Alt
-		fs.Long = entry.Long
-		fs.Details = entry.Details
+		fs.figureDescription = descriptionOf(entry)
 		fs.Decorative = entry.Decorative
-		fs.Provenance = entry.Provenance
 		fs.Model = entry.Model
 		fs.Drafted = entry.Drafted
 		fs.RestedOn = entry.RestedOn
@@ -296,6 +328,11 @@ func buildFigureState(f *figdesc.Figure, sidecar *figdesc.Sidecar, htmlDir strin
 		}
 		fs.NeedsReview = fs.Provenance == figdesc.Model
 		return fs
+	}
+	// A short description and details can be saved before the alternative.
+	// Send them back as shown so strict import can detect subsequent edits.
+	if entry != nil {
+		fs.figureDescription = descriptionOf(entry)
 	}
 	fs.Provenance = "missing"
 	fs.Missing = true
@@ -357,17 +394,23 @@ func (a *app) handleFig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid figure path", http.StatusBadRequest)
 		return
 	}
-	htmlDir := a.findHTMLDir(a.effectiveOutDir(), a.productDir())
+	htmlDir := a.figureDir(a.effectiveOutDir(), a.productDir())
 	if htmlDir == "" {
 		http.NotFound(w, r)
 		return
 	}
-	full := filepath.Join(htmlDir, "figs", filepath.FromSlash(rel))
-	if !fileExists(full) {
+	file, err := os.OpenInRoot(filepath.Join(htmlDir, "figs"), filepath.FromSlash(rel))
+	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	http.ServeFile(w, r, full)
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 }
 
 func (a *app) handlePreview(w http.ResponseWriter, r *http.Request) {

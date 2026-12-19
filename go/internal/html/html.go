@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/contrast"
 	"github.com/sarielhp/relatex/internal/figures"
 	"github.com/sarielhp/relatex/internal/htmlkit"
@@ -18,7 +17,6 @@ import (
 	"github.com/sarielhp/relatex/internal/paintmodel"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/roles"
-	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/stylemodel"
 )
 
@@ -28,7 +26,7 @@ import (
 var pageStyle = `:root { ` + darkTheme + ` font-family: Georgia, serif; color: var(--ink); background: var(--bg); }
 :root[data-theme="light"] { ` + lightTheme + ` }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { ` + lightTheme + ` } }
-body { max-width: 110ch; margin: 1rem auto; padding: 0 1rem 2rem; line-height: 1.65; }
+body { max-width: 50rem; margin: 1rem auto; padding: 0 1rem 2rem; line-height: 1.65; }
 .page-links { font-family: system-ui, sans-serif; font-size: .9rem; color: var(--muted); margin: 0 0 1rem; }
 nav { font-family: system-ui, sans-serif; border-top: 1px solid var(--rule); margin-top: 2.5rem; padding-top: 1rem; }
 nav h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
@@ -39,8 +37,12 @@ dl.description_list, dl.description_list > .list_item { list-style: none; }
 dt.description-term { display: none; }
 dd.description-body { margin: 0; }
 a { color: var(--link); text-underline-offset: .2em; }
-h2, h3, h4, h5, h6 { font-size: 1.5em; line-height: 1.3; margin: 2rem 0 .83em; }
-h1.title { font-size: 1em; font-weight: normal; margin: 1rem 0; white-space: pre-wrap; }
+h1.title { font-size: 1.85rem; font-weight: 700; line-height: 1.25; margin: 1rem 0; white-space: pre-wrap; }
+h2, h3, h4, h5, h6 { line-height: 1.3; margin: 2rem 0 .83em; }
+h2 { font-size: 1.45rem; }
+h3 { font-size: 1.25rem; }
+h4 { font-size: 1.1rem; }
+h5, h6 { font-size: 1rem; }
 .title-line:not([data-align]) { text-align: center; }
 th { font-weight: inherit; }
 .skip-link { position: absolute; left: .5rem; top: -10rem; z-index: 4; font: .9rem system-ui, sans-serif; color: var(--link); background: var(--card); border: 1px solid var(--rule); border-radius: .3rem; padding: .4rem .8rem; }
@@ -55,8 +57,8 @@ p[data-toc-entry] { margin: .3rem 0; }
 .proof [data-name="qed_open_square"], .proof [data-name="qed"] { float: right; margin-left: 1rem; font-size: 1.15em; }
 [data-align="center"] { text-align: center; }
 [data-align="right"] { text-align: right; }
-[data-align="center"] > table { margin-left: auto; margin-right: auto; }
-[data-align="right"] > table { margin-left: auto; }
+[data-align="center"] > table, [data-align="center"] > .table-scroll > table { margin-left: auto; margin-right: auto; }
+[data-align="right"] > table, [data-align="right"] > .table-scroll > table { margin-left: auto; }
 [data-frame-hidden] { visibility: hidden; }
 [data-frame] { margin-block: 0; padding: 0 3pt; border: 0 solid currentColor; border-width: 0 .4pt; }
 [data-frame="first"] { border-top-width: .4pt; }
@@ -64,7 +66,14 @@ p[data-toc-entry] { margin: .3rem 0; }
 [data-frame="box"], [data-frame="shadow"] { position: relative; overflow: hidden; margin-block: .6em; border-width: .4pt; width: fit-content; max-width: 100%; box-sizing: border-box; }
 [data-frame="shadow"] { box-shadow: 4pt 4pt 0 currentColor; margin-right: 4pt; }
 [data-frame="box"] [data-frame-hidden], [data-frame="shadow"] [data-frame-hidden] { position: absolute !important; top: 0; left: 0; }
-.display_math { margin: 1.5rem 0; overflow-x: auto; padding: .25rem; }
+.table-scroll { overflow-x: auto; max-width: 100%; }
+[data-area-fill] { color: var(--area-dark); }
+:root[data-theme="light"] [data-area-fill] { color: var(--area-light); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) [data-area-fill] { color: var(--area-light); } }
+@media print { [data-area-fill] { color: var(--area-light); } }
+.display_math { margin: 1rem 0; overflow-x: auto; max-width: 100%; padding: .75rem .25rem; }
+/* Nested, lowered MathML rows can extend below their outer box. Keep the clearance inside the scroller. */
+.display_math:has(mpadded[voffset] mpadded[voffset^="-"]) { padding-bottom: max(2rem, 24pt); margin-bottom: 0; }
 .display_math:has(> [data-kind="text"]) > [data-kind="math"] { display: inline-block; width: calc(100% - 5rem); text-align: center; }
 .display_math > [data-kind="text"] { display: inline-block; width: 5rem; text-align: right; }
 .display_math:has(> [data-kind="math"] > math:not([display="block"])) { display: flex; align-items: center; }
@@ -72,13 +81,21 @@ p[data-toc-entry] { margin: .3rem 0; }
 .display_math:has(> [data-kind="math"] > math:not([display="block"])) > [data-kind="math"]:has(> math[display="block"]) { flex: 1; }
 math { font-family: ` + mathexport.MathFontFamily + `; }
 mpadded { white-space: nowrap; }
-` + joinCSS + `img, svg[data-kind="image"] { background: var(--figure-bg); }
+a[data-math-reference] { display: inline-block; margin-inline-start: .5em; padding: .125em .375em; }
+a[data-math-reference]::before { content: "↗ "; }
+@media print { a[data-math-reference] { display: none; } }
+` + joinCSS + `img, svg[data-kind="image"] { background: var(--figure-bg); max-width: 100%; }
+/* Fixed TeX cells can be narrower than their figures. The enclosing table scrolls as a unit. */
+[data-cell-content] img[data-kind="image"], [data-cell-content] svg[data-kind="image"] { max-width: none; }
+@media (max-width: 720px) { img, svg[data-kind="image"] { height: auto !important; } }
 svg[data-kind="image"] { font-style: normal; font-weight: normal; font-variant: normal; font-stretch: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-decoration: none; }
 @keyframes target-fade { 0%, 60% { background: var(--target); } 100% { background: transparent; } }
 :target { animation: target-fade 12s ease-out forwards; scroll-margin-top: 2rem; }
-.preview-card { position: absolute; z-index: 2; max-width: min(60ch, 100vw - 1rem); max-height: 45vh; overflow: auto; padding: .5rem .75rem; background: var(--card); color: var(--ink); border: 1px solid var(--rule); border-radius: .4rem; box-shadow: 0 .3rem 1rem rgba(0, 0, 0, .35); }
+.preview-card { box-sizing: border-box; position: absolute; z-index: 2; max-width: min(60ch, 100vw - 1rem); max-height: 45vh; overflow: auto; padding: .5rem .75rem; background: var(--card); color: var(--ink); border: 1px solid var(--rule); border-radius: .4rem; box-shadow: 0 .3rem 1rem rgba(0, 0, 0, .35); }
 a[data-kind="note_reference"] { vertical-align: .4rem; line-height: 0; }
 [data-note-backref] { display: inline-block; min-width: 24px; min-height: 24px; text-align: center; }
+[data-note-position]::after { content: " " attr(data-note-position); }
+[data-note-position] { margin-inline-end: .5rem; }
 .long-description { margin: .25rem 0 .75rem; font-size: .9em; }
 .long-description summary { min-height: 24px; color: var(--muted); cursor: pointer; }
 .long-description p, .figure-details { margin: .25rem 0 0; }
@@ -86,7 +103,8 @@ a[data-kind="note_reference"] { vertical-align: .4rem; line-height: 0; }
 .preview-card > :first-child { margin-top: 0; }
 .preview-card > :last-child { margin-bottom: 0; }
 .theme-toggle { display: block; margin: .5rem 0 .5rem auto; min-height: 24px; max-width: 100%; font: .8rem system-ui, sans-serif; color: var(--muted); background: var(--card); border: 1px solid var(--rule); border-radius: 1rem; padding: .2rem .7rem; cursor: pointer; }
-@media (max-width: 600px) { body { margin-top: .5rem; padding: 0 .75rem 2rem; } }
+@media (max-width: 600px) { body { margin-top: .5rem; padding: 0 .75rem 2rem; overflow-wrap: break-word; } ` + reflowCSS + ` }
+@media print { :root, :root[data-theme="dark"], :root[data-theme="light"] { ` + lightTheme + ` background: #fff; color: #000; } body { max-width: none; margin: 0; padding: 0; } .skip-link, .theme-toggle, .preview-card, .split-nav { display: none !important; } :target { animation: none; } a { color: inherit; text-decoration: none; } }
 ` + codeCSS + visualStyle
 
 // textPaintColor is PDFTextPaint::COLOR.
@@ -115,8 +133,7 @@ type Paper struct {
 	// tableNames are the captions that name the tables their float holds, by table_grid id
 	// (a11y-804).
 	tableNames map[string]string
-	// caption is the first caption of the float whose children are being written: an undescribed
-	// image's alt is its label, which the image names with aria-describedby.
+	// caption supplies a fallback label for an undescribed image in the current group.
 	caption *paperdoc.Node
 	// declaredInks are the inks the page declares as custom properties (inkColor), computed once.
 	declaredInks map[string]bool
@@ -130,7 +147,8 @@ type Paper struct {
 	// repeatCopy is set while a rich table row a later page sets again (a longtable head or foot,
 	// a display row's occurrence past the first) is written: its formulas carry no ids, so each
 	// anchor is on the page once, at the row's first print.
-	repeatCopy bool
+	repeatCopy  bool
+	imageCopies map[string]int // repeated row images, by the original anchor
 	// headerFormulaNames is set while a mixed (non-formula-only) table header cell is written so each
 	// unlinked formula carries a clipped text name in reading order for table-header announcements.
 	headerFormulaNames bool
@@ -141,11 +159,13 @@ type Paper struct {
 	indexes *indexPlan
 	// longDescriptions are the disclosures of the described images written since the block being
 	// rendered began; the block's markup is followed by them (decision 110).
-	longDescriptions []string
+	longDescriptions []*paperdoc.Span
 	// headingDepths are the sections around each heading, and title the title's paragraphs
 	// (decision 088), both read once.
 	headingDepths map[string]int
 	title         []string
+	// focusTargets are verified label destinations and linked bibliography entries.
+	focusTargets map[string]bool
 	// tocEntries are the paragraphs of a printed contents list (tocentries.go), read once.
 	tocEntries map[string]bool
 	// frameCuts are the rule spans of a rule frame's paragraphs that its border replaces (ruleframe.go).
@@ -167,9 +187,11 @@ type Paper struct {
 	previous string
 	// macros are the paper's kept math macros, read once for the formulas' intent (decision 109).
 	macros mathintent.Macros
-	// accessible is an accessibility conversion (decision 112): only its page opens with the skip link and
+	// accessible is an accessibility conversion (decision 112): only its page opens with
 	// the status notice (decision 196, item 12, amendment of 2026-12-12).
 	accessible bool
+	// inHeading is true while rendering the spans of a heading or title h1, so body defaults are kept explicit.
+	inHeading bool
 }
 
 // New is PaperHTML.new(document): the document is validated.
@@ -266,33 +288,39 @@ func (p *Paper) Render() string {
 	html := "<!DOCTYPE html>\n<html lang=\"" + htmlkit.Escape(htmlkit.DocumentLanguageOf(p.doc)) + "\"><head><meta charset=\"utf-8\"/>\n" +
 		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n" +
 		"<meta http-equiv=\"Content-Security-Policy\" content=\"" + p.contentSecurityPolicy() + "\"/>\n" +
-		"<title>Reading copy</title><style>" + p.stylesheet() + "</style>" +
+		"<title>" + htmlkit.FallbackTitle + "</title><style>" + p.stylesheet() + "</style>" +
 		previewScriptTag + "</head>\n" +
-		"<body>" + p.skipLink() + p.pageHeader() + p.contentsAtTop() + "<main id=\"" + htmlkit.MainID + "\">" + p.RenderNode(p.doc.Root) +
+		"<body>" + SkipLink + p.pageHeader() + p.contentsAtTop() + "<main id=\"" + htmlkit.MainID + "\" tabindex=\"-1\">" + p.RenderNode(p.doc.Root) +
 		p.afterMainContent() + "</main>" + p.contentsAtEnd() + "</body></html>\n"
 	front, ok := p.doc.FrontmatterRecord()
 	if !ok {
 		return html
 	}
-	authors, err := canonjson.Marshal(fetch(front, "authors"))
-	if err != nil {
-		stagefail.Fail("%v", err)
-	}
-	metadata := "<meta name=\"author\" content=\"" + htmlkit.Escape(string(authors)) + "\"/>"
+	metadata := authorMetaTags(fetch(front, "authors"))
 	if abstract, has := front["abstract"].(string); has {
 		metadata += "<meta name=\"description\" content=\"" + htmlkit.Escape(abstract) + "\"/>"
 	}
-	return strings.Replace(html, "<title>Reading copy</title>", "<title>"+htmlkit.Escape(fetchString(front, "title"))+"</title>"+metadata, 1)
+	return strings.Replace(html, "<title>"+htmlkit.FallbackTitle+"</title>", "<title>"+htmlkit.Escape(fetchString(front, "title"))+"</title>"+metadata, 1)
 }
 
 const statusNotice = htmlkit.DiagnosticNotice
 
-// skipLink is SkipLink on an accessibility conversion's page, nothing on a standard one.
-func (p *Paper) skipLink() string {
-	if !p.accessible {
-		return ""
+func authorMetaTags(raw any) string {
+	authors, _ := raw.([]any)
+	var builder strings.Builder
+	for _, author := range authors {
+		name := ""
+		switch entry := author.(type) {
+		case map[string]any:
+			name, _ = entry["name"].(string)
+		case string:
+			name = entry
+		}
+		if normalized := strings.Join(strings.Fields(name), " "); normalized != "" {
+			builder.WriteString("<meta name=\"author\" content=\"" + htmlkit.Escape(normalized) + "\"/>")
+		}
 	}
-	return SkipLink
+	return builder.String()
 }
 
 func (p *Paper) contentSecurityPolicy() string {
@@ -335,6 +363,10 @@ func (p *Paper) afterMainContent() string {
 }
 
 func (p *Paper) children(node *paperdoc.Node) string {
+	return p.captionedChildren(node, nil)
+}
+
+func (p *Paper) captionedChildren(node *paperdoc.Node, captions map[string]string) string {
 	identifier := node.ID
 	parent, first, last, run := p.bibliographyRun()
 	var builder strings.Builder
@@ -343,6 +375,9 @@ func (p *Paper) children(node *paperdoc.Node) string {
 	for index, child := range node.Children {
 		if run && parent == identifier && index == first {
 			builder.WriteString(p.bibliographyOpen())
+		}
+		if captions != nil {
+			p.caption = p.doc.Nodes[captions[child]]
 		}
 		builder.WriteString(markFrameSide(p.RenderNode(child), sides[index]))
 		if run && parent == identifier && index == last {
@@ -367,11 +402,11 @@ func (p *Paper) renderNode(identifier string) string {
 		return p.floatNode(node)
 	}
 	if kind == "description_list" {
-		return "<dl id=\"" + identifier + "\" data-structure=\"description_list\" class=\"description_list\"" +
+		return "<dl id=\"" + htmlkit.Escape(identifier) + "\" data-structure=\"description_list\" class=\"description_list\"" +
 			listStyle(node) + ">" + p.descriptionItems(node) + "</dl>"
 	}
 	if tag, ok := listTags[kind]; ok {
-		return "<" + tag + " id=\"" + identifier + "\" data-structure=\"" + kind + "\" class=\"" + kind +
+		return "<" + tag + " id=\"" + htmlkit.Escape(identifier) + "\" data-structure=\"" + kind + "\" class=\"" + kind +
 			"\"" + listStyle(node) + ">" + p.children(node) + "</" + tag + ">"
 	}
 	if kind == "document_page_total" {
@@ -380,12 +415,13 @@ func (p *Paper) renderNode(identifier string) string {
 		if len(node.Content) > 0 {
 			value = p.spans(node.Content)
 		}
-		return "<aside id=\"" + identifier + "\" data-document-page-total=\"" + count +
-			"\" data-source-label=\"TotPages\" data-pdf-sha256=\"" + mustString(node.PDFSHA256, "pdf_sha256") +
+		return "<aside id=\"" + htmlkit.Escape(identifier) + "\" data-document-page-total=\"" + count +
+			"\" data-source-label=\"TotPages\" data-pdf-sha256=\"" + htmlkit.Escape(mustString(node.PDFSHA256, "pdf_sha256")) +
 			"\" data-source-anchor=\"" + htmlkit.Escape(mustString(node.Anchor, "anchor")) + "\">Source PDF: " + value + " pages.</aside>"
 	}
 	if slices.ContainsFunc(node.Content, func(span *paperdoc.Span) bool { return span.Type == "table_grid" }) {
-		return "<div id=\"" + identifier + "\" data-block=\"" + kind + "\" class=\"paragraph\"" + alignAttribute(node) + ">" + p.spans(node.Content) + "</div>"
+		return "<div id=\"" + htmlkit.Escape(identifier) + "\" data-block=\"" + kind + "\" class=\"paragraph\"" +
+			p.blockFocus(identifier) + alignAttribute(node) + ">" + p.spans(node.Content) + "</div>"
 	}
 	if kind == "note" {
 		return p.noteNode(identifier, node)
@@ -406,7 +442,7 @@ func (p *Paper) descriptionItems(list *paperdoc.Node) string {
 			builder.WriteString(p.renderNode(child))
 			continue
 		}
-		builder.WriteString("<div id=\"" + child + "\" data-structure=\"list_item\" class=\"list_item\"" +
+		builder.WriteString("<div id=\"" + htmlkit.Escape(child) + "\" data-structure=\"list_item\" class=\"list_item\"" +
 			listStyle(item) + "><dt class=\"description-term\" aria-hidden=\"true\"></dt><dd class=\"description-body\">" +
 			p.children(item) + "</dd></div>")
 	}
@@ -428,7 +464,7 @@ func (p *Paper) plainNode(identifier string, node *paperdoc.Node, kind string) s
 		case "theorem", "proof":
 			attributes = p.groupAttributes(node, kind)
 		}
-		return "<" + tag + " id=\"" + identifier + "\" data-structure=\"" + kind + "\" class=\"" + kind + "\"" + attributes + ">" +
+		return "<" + tag + " id=\"" + htmlkit.Escape(identifier) + "\" data-structure=\"" + kind + "\" class=\"" + kind + "\"" + attributes + ">" +
 			p.children(node) + "</" + tag + ">"
 	}
 	tag, ok := blockTags[kind]
@@ -436,13 +472,24 @@ func (p *Paper) plainNode(identifier string, node *paperdoc.Node, kind string) s
 		failLookup(rubyInspect(kind))
 	}
 	class, name := kind, ""
-	if kind == "paragraph" {
+	outerHeading := p.inHeading
+	switch {
+	case kind == "heading":
+		p.inHeading = true
+	case kind == "paragraph":
 		p.runin = p.runinTitleOf(identifier, node)
+		if identifier == p.titleBlock() {
+			p.inHeading = true
+		}
 	}
 	content := p.spans(p.frameRules(identifier, node.Content))
+	p.inHeading = outerHeading
 	switch {
 	case kind == "heading":
 		tag, name = p.headingTag(identifier), headingName(node, content)
+		if name != ` aria-hidden="true"` && !p.separateNumberCandidate(identifier) {
+			name += ` tabindex="-1"`
+		}
 	case kind == "paragraph" && identifier == p.titleBlock():
 		tag, class = "h1", kind+" title"
 		if slices.ContainsFunc(node.Content, func(span *paperdoc.Span) bool { return span.LineBreak }) {
@@ -451,11 +498,14 @@ func (p *Paper) plainNode(identifier string, node *paperdoc.Node, kind string) s
 	case kind == "paragraph" && slices.Contains(p.titleBlocks(), identifier):
 		class += " title-line"
 	}
+	if kind == "paragraph" || kind == "display_math" {
+		name += p.blockFocus(identifier)
+	}
 	if kind == "paragraph" && p.contentsEntries()[identifier] {
 		name += " data-toc-entry"
 	}
 	name += alignAttribute(node)
-	return "<" + tag + " id=\"" + identifier + "\" data-block=\"" + kind + "\" class=\"" + class + "\"" + name + ">" +
+	return "<" + tag + " id=\"" + htmlkit.Escape(identifier) + "\" data-block=\"" + kind + "\" class=\"" + class + "\"" + name + ">" +
 		content + "</" + tag + ">"
 }
 
@@ -472,17 +522,26 @@ func (p *Paper) noteNode(identifier string, note *paperdoc.Node) string {
 		// A mark set as a formula prints as its mark; the label is the anchor of the formula it owns.
 		owned := ""
 		if label.Math != nil {
-			owned = " id=\"" + *label.Math + "\""
+			owned = " id=\"" + htmlkit.Escape(*label.Math) + "\""
 		}
-		labels.WriteString("<span data-note-label data-block-target=\"" + label.Block + "\"" + owned + ">" + content + "</span>")
+		labels.WriteString("<span data-note-label data-block-target=\"" + htmlkit.Escape(label.Block) + "\"" + owned + ">" + content + "</span>")
 	}
 	var links strings.Builder
-	for _, callsite := range note.Callsites {
-		links.WriteString("<a data-note-backref href=\"#" + callsite.ID +
-			"\" aria-label=\"Return to note call\">↩</a>")
+	for index, callsite := range note.Callsites {
+		label := htmlkit.Escape(noteReturnName(note, index))
+		position := ""
+		if len(note.Callsites) > 1 {
+			position = ` data-note-position="` + itoa(index+1) + `"`
+		}
+		links.WriteString("<a data-note-backref role=\"doc-backlink\" href=\"#" + htmlkit.Escape(callsite.ID) +
+			"\" aria-label=\"" + label + "\"" + position + ">↩</a>")
 	}
 	number := mustString(note.Number, "number")
-	return "<aside id=\"" + identifier + "\" data-note=\"" + htmlkit.Escape(number) + "\"" + noteRole(number) + ">" +
+	focus := ""
+	if len(note.Callsites) > 0 {
+		focus = ` tabindex="-1"`
+	}
+	return "<aside id=\"" + htmlkit.Escape(identifier) + "\" data-note=\"" + htmlkit.Escape(number) + "\"" + noteRoleFor(note) + focus + ">" +
 		"<div data-note-labels>" + labels.String() + "</div>" + p.children(note) + "<div data-note-backlinks>" + links.String() + "</div></aside>"
 }
 
@@ -492,9 +551,9 @@ func (p *Paper) floatNode(node *paperdoc.Node) string {
 	if kind == "float_caption" {
 		content := p.children(node)
 		if p.inlineCaptions[id] {
-			return "<div id=\"" + id + "\" data-structure=\"float_caption\" class=\"figcaption\">" + content + "</div>"
+			return "<div id=\"" + htmlkit.Escape(id) + "\" data-structure=\"float_caption\" class=\"figcaption\">" + content + "</div>"
 		}
-		return "<figcaption id=\"" + id + "\" data-structure=\"float_caption\">" + content + "</figcaption>"
+		return "<figcaption id=\"" + htmlkit.Escape(id) + "\" data-structure=\"float_caption\">" + content + "</figcaption>"
 	}
 	for caption, tag := range htmlkit.CaptionTagsNode(node, p.doc.Nodes) {
 		if tag == "div" {
@@ -506,22 +565,15 @@ func (p *Paper) floatNode(node *paperdoc.Node) string {
 	}
 	outerCaption := p.caption
 	p.caption = nil
-	caption := ""
-	for _, child := range node.Children {
-		if p.node(child).Type == "float_caption" {
-			p.caption = p.node(child)
-			caption = child
-			break
-		}
-	}
-	if kind == "table_float" && caption != "" {
+	captions := figures.CaptionGroups(node.Children, func(id string) bool { return p.node(id).Type == "float_caption" })
+	if kind == "table_float" && captions != nil {
 		p.nameTables(node)
 	}
-	content := p.children(node)
+	content := p.captionedChildren(node, captions)
 	p.caption = outerCaption
 	label := ""
 	if htmlkit.FigureGroupedNode(p.root, node, p.doc.Nodes) {
 		label = " role=\"group\""
 	}
-	return "<figure id=\"" + id + "\" data-structure=\"" + kind + "\" class=\"" + kind + "\" style=\"margin:0\"" + label + ">" + content + "</figure>"
+	return "<figure id=\"" + htmlkit.Escape(id) + "\" data-structure=\"" + kind + "\" class=\"" + kind + "\" style=\"margin:0\"" + label + ">" + content + "</figure>"
 }

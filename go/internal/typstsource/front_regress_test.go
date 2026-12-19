@@ -61,7 +61,7 @@ func TestMarksAreOnlyThosePrinted(t *testing.T) {
 	document := frontDocument([]map[string]any{paragraphOf("title", "A Study"), names,
 		paragraphOf("aff2", "Tel-Aviv, Israel"), paragraphOf("aff3", "Navy")}, []map[string]any{markNode("m1", "∗"), markNode("m3", "3")}, front)
 	output, _ := renderTest(t, document)
-	for _, want := range []string{`Ada Lovelace#super[$"∗"$], Alan Turing, Grace Hopper#super[$3$]`, "#align(center)[The Academic College \\ Tel-Aviv, Israel \\ Navy]"} {
+	for _, want := range []string{`Ada Lovelace#super[$"∗"$], Alan Turing, Grace Hopper#super[$""^(3)$]`, "#align(center)[The Academic College \\ Tel-Aviv, Israel \\ Navy]"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("want %q in:\n%s", want, output)
 		}
@@ -129,7 +129,7 @@ func TestAffiliationLabelsComeFromTheirOwnMarks(t *testing.T) {
 	document := frontDocument(blocks, []map[string]any{mark("m1", "1,2,3"), mark("n1", "1"), mark("n2", "2")}, front)
 	output, _ := renderTest(t, document)
 	want := `#align(center)[Warsaw University \ IDEAS Institute \ Gdansk University]`
-	for _, label := range []string{`#super[$1$] IDEAS Institute`, `#super[$2$] Warsaw University`} {
+	for _, label := range []string{`#super[$""^(1)$] IDEAS Institute`, `#super[$""^(2)$] Warsaw University`} {
 		if !strings.Contains(output, label) {
 			t.Errorf("want %q in:\n%s", label, output)
 		}
@@ -163,7 +163,7 @@ func TestAffiliationMarksDoNotCarryAcrossGridRows(t *testing.T) {
 	}}}}}
 	marks := []map[string]any{markNode("m1", "*,1,2"), markNode("n1", "1"), markNode("n2", "2"), markNode("n3", "3"), markNode("n4", "4")}
 	output, _ := renderTest(t, frontDocument([]map[string]any{paragraphOf("title", "A Study"), names}, marks, front))
-	for _, want := range []string{`#super[$1$] Institute of Science`, `#super[$2$] Center for Studies`, `#super[$3$,$4$] Lab of Engines`} {
+	for _, want := range []string{`#super[$""^(1)$] Institute of Science`, `#super[$""^(2)$] Center for Studies`, `#super[$""^(3)$,$""^(4)$] Lab of Engines`} {
 		if !strings.Contains(output, want) {
 			t.Errorf("want %q in:\n%s", want, output)
 		}

@@ -40,10 +40,10 @@ func TestPageMarkersAndPageList(t *testing.T) {
 		return `<span id="page-` + page + `" epub:type="pagebreak" role="doc-pagebreak" aria-label="` + label + `"></span>`
 	}
 	for _, want := range []string{
-		marker("1", "i") + `<p id="front">`,         // a paragraph of the document element
-		marker("2", "1") + `<h2 id="h1">`,           // before a heading, never inside it
-		`<li>` + marker("3", "2") + `<p id="item">`, // inside a list item, not between list items
-		marker("4", "3") + `<div id="d1"`,           // before a display
+		marker("1", "i") + `<p id="front">`,                     // a paragraph of the document element
+		marker("2", "1") + `<h1 id="h1" data-split-levels="1">`, // before a heading, never inside it
+		`<li>` + marker("3", "2") + `<p id="item">`,             // inside a list item, not between list items
+		marker("4", "3") + `<div id="d1"`,                       // before a display
 		`<td>` + marker("5", "4") + `<p id="cell">`,
 		marker("6", "5") + marker("7", "6") + marker("8", "8") + `<figure id="f">`, // before the figure, whose caption stays first
 		`</figure>` + marker("9", "7") + `</section>`,                              // after the text

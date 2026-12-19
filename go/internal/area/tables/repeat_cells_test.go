@@ -44,3 +44,30 @@ func TestRepeatedCellCopiesThatDifferFail(t *testing.T) {
 	e.cellContent(spans)
 	t.Fatal("copies of another formula were accepted")
 }
+
+func TestRepeatedImageKeepsTheOriginalGraphicUse(t *testing.T) {
+	record := func(id string) map[string]any {
+		return map[string]any{"type": "image", "id": id, "graphic_use": int64(7), "width_sp": int64(900),
+			"height_sp": int64(600), "placement": map[string]any{"page": int64(1)}, "sha256": "same"}
+	}
+	match := func(a, b map[string]any) bool {
+		return sameSpansWithoutOccurrences([]*Span{{Type: "image", Raw: a}}, []*Span{{Type: "image", Raw: b}})
+	}
+	a, b := record("g1"), record("g2")
+	if !match(a, b) || a["id"] != "g1" || b["id"] != "g2" {
+		t.Error("one graphic use printed twice should keep its first content without modifying either span")
+	}
+	for key, value := range map[string]any{"id": "unrelated", "graphic_use": int64(8), "width_sp": int64(801),
+		"placement": map[string]any{"page": int64(2)}, "sha256": "different", "external_link": "other"} {
+		changed := record("g2")
+		changed[key] = value
+		if match(a, changed) {
+			t.Errorf("accepted a different %s", key)
+		}
+	}
+	delete(a, "graphic_use")
+	delete(b, "graphic_use")
+	if match(a, b) {
+		t.Error("accepted two occurrences without a shared graphic use")
+	}
+}

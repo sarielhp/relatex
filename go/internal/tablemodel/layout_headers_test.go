@@ -229,3 +229,40 @@ func TestStackedLabelIsHeaderText(t *testing.T) {
 		t.Fatal("a stack beside text is not a stacked cell")
 	}
 }
+
+func TestNamedPictureRequiresDeclaredHeaders(t *testing.T) {
+	for _, test := range []struct {
+		name, key, alt, provenance, want string
+		decorative                       bool
+	}{
+		{"author rows", AuthorHeaderRows, "Sales", "author", ScopeColumn, false},
+		{"author columns", AuthorHeaderColumns, "Sales", "reviewed", ScopeRow, false},
+		{"tagged", "declared_header_rows", "Sales", "source", ScopeColumn, false},
+		{"rule alone", "", "Sales", "source", "", false},
+		{"decorative", AuthorHeaderRows, "Sales", "author", "", true},
+		{"unlabelled", AuthorHeaderRows, " \u00a0", "source", "", false},
+		{"draft", AuthorHeaderRows, "Sales", "model", "", false},
+		{"unknown", AuthorHeaderRows, "Sales", "", "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			grid := tableFixture(t, "ruled-table.json")["grid"].(map[string]any)
+			if test.key != "" {
+				grid[test.key] = []any{int64(0)}
+			}
+			cell := grid["cells"].([]any)[0].(map[string]any)
+			cell["content"] = []any{map[string]any{
+				"type": "image", "alt": test.alt, "alt_provenance": test.provenance, "decorative": test.decorative,
+			}}
+			if test.key == AuthorHeaderColumns {
+				grid[AuthorHeaderRows] = []any{}
+			}
+			layout := testLayout(t, grid)
+			if got := layout.CellScope(layout.Model.Data.Cells[0]); got != test.want {
+				t.Fatalf("picture scope %q, want %q", got, test.want)
+			}
+			if test.want == "" && layout.HeaderSource() != "" {
+				t.Fatal("accepted an unverified image in a header row")
+			}
+		})
+	}
+}

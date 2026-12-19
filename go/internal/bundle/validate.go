@@ -37,7 +37,7 @@ func Validate(root string, payload map[string]any) map[string]any {
 	document := record.document.required()
 	paperdoc.Validate(document, root)
 	doc := paperdoc.FromMap(document)
-	images, _ := readField[object](doc.Assets, "items").typed()
+	images, _ := readField[object](doc.AssetsRecord(), "items").typed()
 	for _, sha := range sortedKeys(images) {
 		image := asMap(images[sha])
 		mediamodel.NewMediaAsset(image)

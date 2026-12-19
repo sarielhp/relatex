@@ -1,6 +1,7 @@
 package epub
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -13,6 +14,7 @@ type page struct {
 	html        *pagetree.Node
 	head        *pagetree.Node
 	body        *pagetree.Node
+	contents    *pagetree.Node // cloned <ol> from <nav id="contents">, captured before spine stripping
 	style       string
 	adjustments Adjustments
 }
@@ -42,14 +44,148 @@ func preparePage(source string) *page {
 	if p.head == nil || p.body == nil {
 		fail("EPUB: the page has no <head> or <body>")
 	}
-	p.style = p.takeStyle()
+	p.style = epubStylesheet(p.takeStyle())
 	removeScripts(p.html)
 	p.adjustments = conform(p.html)
-	// The package opens in the light palette: reading systems provide their own night mode, and the
-	// source colours were chosen for white paper (the author, 2026-10-29).
-	p.html.SetAttr("data-theme", "light")
 	declareNamespaces(p.html)
+	p.contents = clonePageContents(p.body)
 	return p
+}
+
+// clonePageContents captures the <ol> inside <nav id="contents"> before splitting strips the
+// redundant navigation block from the spine documents (nav.xhtml owns the single TOC).
+func clonePageContents(body *pagetree.Node) *pagetree.Node {
+	var found *pagetree.Node
+	body.Walk(func(n *pagetree.Node) {
+		if id, _ := n.Attr("id"); n.Name == "nav" && id == "contents" && found == nil {
+			if _, list := childNamed(n, "ol"); list != nil {
+				found = pagetree.Clone(list)
+			}
+		}
+	})
+	return found
+}
+
+var (
+	rootRulePattern       = regexp.MustCompile(`(?s):root\s*\{([^}]*)\}`)
+	lightThemeRulePattern = regexp.MustCompile(`(?s):root\[data-theme="light"\]\s*\{([^}]*)\}\s*`)
+	lightMediaRulePattern = regexp.MustCompile(`(?s)@media\s*\(prefers-color-scheme:\s*light\)\s*\{\s*:root:not\(\[data-theme="dark"\]\)\s*\{[^}]*\}\s*\}\s*`)
+	bodyRulePattern       = regexp.MustCompile(`(?s)(^|[\n}])(\s*body\s*\{)([^}]*)(\})`)
+)
+
+// epubStylesheet keeps reading systems in charge of the canvas, text color, and page measure so
+// content chapters and nav.xhtml both respect light, dark, and sepia modes consistently.
+func epubStylesheet(css string) string {
+	css = rewriteRootTheme(css)
+	css = bodyRulePattern.ReplaceAllStringFunc(css, func(match string) string {
+		parts := bodyRulePattern.FindStringSubmatch(match)
+		return parts[1] + parts[2] + readerBodyDecls(parts[3]) + parts[4]
+	})
+	return css
+}
+
+func rewriteRootTheme(css string) string {
+	lightMatch := lightThemeRulePattern.FindStringSubmatch(css)
+	rootMatch := rootRulePattern.FindStringSubmatch(css)
+	if rootMatch == nil {
+		return css
+	}
+	if lightMatch == nil {
+		return rootRulePattern.ReplaceAllString(css, ":root {"+inheritCanvas(rootMatch[1])+"}")
+	}
+	darkVars, otherDecls := splitThemeDecls(rootMatch[1])
+	lightVars, _ := splitThemeDecls(lightMatch[1])
+	base := " color-scheme: light dark;" + inheritCanvasVars(lightVars) + otherDecls
+	base = inheritCanvas(base)
+	darkMedia := "\n@media (prefers-color-scheme: dark) { :root { color-scheme: dark;" + inheritCanvasVars(darkVars) + " } }"
+	css = rootRulePattern.ReplaceAllString(css, ":root {"+base+"}"+darkMedia)
+	css = lightThemeRulePattern.ReplaceAllString(css, "")
+	css = lightMediaRulePattern.ReplaceAllString(css, "")
+	return css
+}
+
+func splitThemeDecls(decls string) (vars, other string) {
+	var varParts, otherParts []string
+	for raw := range strings.SplitSeq(decls, ";") {
+		decl := strings.TrimSpace(raw)
+		if decl == "" {
+			continue
+		}
+		name, _, ok := strings.Cut(decl, ":")
+		if !ok {
+			continue
+		}
+		key := strings.TrimSpace(name)
+		switch {
+		case key == "color-scheme":
+		case strings.HasPrefix(key, "--"):
+			varParts = append(varParts, " "+decl+";")
+		default:
+			otherParts = append(otherParts, " "+decl+";")
+		}
+	}
+	return strings.Join(varParts, ""), strings.Join(otherParts, "")
+}
+
+func inheritCanvasVars(decls string) string {
+	return replaceDecls(decls, map[string]string{"--bg": "transparent", "--ink": "inherit"})
+}
+
+func inheritCanvas(decls string) string {
+	return replaceDecls(decls, map[string]string{"background": "transparent", "color": "inherit"})
+}
+
+func replaceDecls(decls string, overrides map[string]string) string {
+	var out []string
+	for raw := range strings.SplitSeq(decls, ";") {
+		decl := strings.TrimSpace(raw)
+		if decl == "" {
+			continue
+		}
+		name, _, ok := strings.Cut(decl, ":")
+		if !ok {
+			out = append(out, " "+decl+";")
+			continue
+		}
+		key := strings.TrimSpace(name)
+		if val, override := overrides[key]; override {
+			out = append(out, " "+key+": "+val+";")
+		} else {
+			out = append(out, " "+decl+";")
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return strings.Join(out, "") + " "
+}
+
+func readerBodyDecls(decls string) string {
+	var out []string
+	for raw := range strings.SplitSeq(decls, ";") {
+		decl := strings.TrimSpace(raw)
+		if decl == "" {
+			continue
+		}
+		name, val, ok := strings.Cut(decl, ":")
+		if !ok {
+			out = append(out, " "+decl+";")
+			continue
+		}
+		key := strings.TrimSpace(name)
+		if key == "max-width" {
+			continue
+		}
+		if key == "margin" && strings.Contains(val, "auto") {
+			out = append(out, " margin: 0;")
+			continue
+		}
+		out = append(out, " "+decl+";")
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return strings.Join(out, "") + " "
 }
 
 // takeStyle removes the head's style elements and the page's security policy (a browser
@@ -88,12 +224,9 @@ func removeScripts(n *pagetree.Node) {
 
 // declareNamespaces gives the root its XHTML namespaces and each formula and drawing its own.
 func declareNamespaces(root *pagetree.Node) {
-	lang, _ := root.Attr("lang")
 	root.SetAttr("xmlns", xhtmlNamespace)
 	root.SetAttr("xmlns:epub", opsNamespace)
-	if lang != "" {
-		root.SetAttr("xml:lang", lang)
-	}
+	mirrorLanguage(root)
 	root.Walk(func(n *pagetree.Node) {
 		switch n.Name {
 		case "math":
@@ -105,6 +238,20 @@ func declareNamespaces(root *pagetree.Node) {
 			}
 		}
 	})
+}
+
+// XML readers inherit xml:lang across chapter content. Mirror every
+// explicit XHTML language change, leaving embedded vocabularies alone.
+func mirrorLanguage(n *pagetree.Node) {
+	if n.Name == "" || n.Name == "math" || n.Name == "svg" {
+		return
+	}
+	if lang, ok := n.Attr("lang"); ok {
+		n.SetAttr("xml:lang", lang)
+	}
+	for _, child := range n.Children {
+		mirrorLanguage(child)
+	}
 }
 
 func usesXlink(root *pagetree.Node) bool {
@@ -127,13 +274,29 @@ func (p *page) title() string {
 	return ""
 }
 
-// contentDocument is one XHTML file of the package: the body's children it holds.
+// contentDocument is one XHTML file of the package: its name, own title, and the body's children it holds.
 type contentDocument struct {
-	name string
-	body []*pagetree.Node
+	name  string
+	title string
+	body  []*pagetree.Node
 }
 
-// xhtml is the document as a file: the page's head and the document's part of the body.
+// documentTitle returns the spine document's title: "<section title> — <book title>" when both
+// exist and differ, matching split/files.go.
+func (p *page) documentTitle(own string) string {
+	book := p.title()
+	own = strings.Join(strings.Fields(own), " ")
+	if own == "" || own == book {
+		return book
+	}
+	if book == "" {
+		return own
+	}
+	return own + " — " + book
+}
+
+// xhtml is the document as a file: the page's head (with the document's own title) and the
+// document's part of the body.
 func (p *page) xhtml(document contentDocument) string {
 	var builder strings.Builder
 	builder.WriteString(xmlDeclaration + xhtmlDocType + "<html")
@@ -141,7 +304,7 @@ func (p *page) xhtml(document contentDocument) string {
 		builder.WriteString(" " + a.Name + `="` + attributeEscaper.Replace(a.Value) + `"`)
 	}
 	builder.WriteString(">")
-	serialize(&builder, p.head)
+	p.serializeHead(&builder, p.documentTitle(document.title))
 	builder.WriteString("<body")
 	for _, a := range p.body.Attrs {
 		builder.WriteString(" " + a.Name + `="` + attributeEscaper.Replace(a.Value) + `"`)
@@ -152,6 +315,22 @@ func (p *page) xhtml(document contentDocument) string {
 	}
 	builder.WriteString("</body></html>\n")
 	return builder.String()
+}
+
+func (p *page) serializeHead(builder *strings.Builder, title string) {
+	builder.WriteString("<head")
+	for _, a := range p.head.Attrs {
+		builder.WriteString(" " + a.Name + `="` + attributeEscaper.Replace(stripControls(a.Value)) + `"`)
+	}
+	builder.WriteString(">")
+	for _, child := range p.head.Children {
+		if child.Name == "title" {
+			builder.WriteString("<title>" + textEscaper.Replace(stripControls(title)) + "</title>")
+			continue
+		}
+		serialize(builder, child)
+	}
+	builder.WriteString("</head>")
 }
 
 // properties are the manifest properties of a content document: mathml when it holds a formula,

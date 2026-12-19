@@ -5,11 +5,13 @@ package htmlkit
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/figures"
+	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/stagefail"
@@ -19,6 +21,19 @@ import (
 const LinkCSS = `table[data-schema="table-2"] a{color:inherit}`
 
 var escaper = strings.NewReplacer("'", "&#39;", "&", "&amp;", `"`, "&quot;", "<", "&lt;", ">", "&gt;")
+
+var cssStringEscaper = strings.NewReplacer("\\", "\\\\", `"`, `\"`, "\n", " ", "\r", " ", "<", `\3c `, ">", `\3e `)
+
+// EscapeCSSString escapes a value placed inside a double-quoted CSS string within a <style> element.
+func EscapeCSSString(text string) string { return cssStringEscaper.Replace(text) }
+
+func escapeFontURLPath(name string) string {
+	parts := strings.Split(name, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return cssStringEscaper.Replace(strings.Join(parts, "/"))
+}
 
 // fontFormats is SourceFonts::FORMATS.
 var fontFormats = map[string]string{"truetype": "truetype", "opentype": "opentype"}
@@ -67,7 +82,10 @@ func docAssets(document map[string]any) *paperdoc.Document {
 		return nil
 	}
 	assets, _ := document["assets"].(map[string]any)
-	return &paperdoc.Document{Assets: assets}
+	if assets == nil {
+		return &paperdoc.Document{}
+	}
+	return &paperdoc.Document{Assets: &mediamodel.Inventory{Raw: assets}}
 }
 
 // FontItems are the document's font records (fonts.items), none when it has no fonts.
@@ -112,7 +130,7 @@ func SourceFontsCSSOf(doc *paperdoc.Document) string {
 		if !hasName {
 			stagefail.LookupFail("name")
 		}
-		builder.WriteString("@font-face{font-family:\"" + ojson.ToS(family) + "\";src:url(\"fonts/" + ojson.ToS(fileName) +
+		builder.WriteString("@font-face{font-family:\"" + EscapeCSSString(ojson.ToS(family)) + "\";src:url(\"fonts/" + escapeFontURLPath(ojson.ToS(fileName)) +
 			"\") format(\"" + format + "\");font-display:swap;}")
 	}
 	return builder.String()
@@ -280,7 +298,7 @@ func DetailsID(span map[string]any) string { return DetailsIDSpan(paperdoc.SpanF
 
 // LongDescriptionHTML is LongDescriptionHTMLSpan on raw document and span maps.
 func LongDescriptionHTML(document, span map[string]any, long string) string {
-	return LongDescriptionHTMLSpan(docLanguage(document), paperdoc.SpanFromMap(span), long)
+	return LongDescriptionHTMLSpan(docLanguage(document), paperdoc.SpanFromMap(span), long, 1, 1)
 }
 
 // ImageSource is ImageSourceSpan on raw document and span maps.
@@ -331,6 +349,22 @@ func TableNames(root string, nodes map[string]any) map[string]string {
 		}
 	}
 	return names
+}
+
+// ExplicitTableCaptions marks tables named by a caption with formula or picture alternatives.
+func ExplicitTableCaptions(root string, nodes map[string]any) map[string]bool {
+	named := map[string]bool{}
+	for _, value := range nodes {
+		m, ok := value.(map[string]any)
+		if !ok || m["type"] != "table_float" {
+			continue
+		}
+		typed := paperdoc.NodeFromMap(m)
+		if table, _, ok := ExplicitTableCaptionNode(root, typed, subtreeNodes(typed, nodes)); ok {
+			named[table] = true
+		}
+	}
+	return named
 }
 
 // FigureGrouped is FigureGroupedNode on raw float and nodes maps.

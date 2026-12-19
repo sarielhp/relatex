@@ -59,5 +59,72 @@
         \directlua{ltd_external_notes.body_end()}}}{}%
     \fi\fi
   }
+% revtex4* frontmatter notes (\email, \thanks, \altaffiliation):
+% - Under nobibnotes (\frontmatter@footnote@produce@footnote), \frontmatter@footnotemark{#1} sets
+%   the call mark and \present@FM@footnote{#1}{#2} sets the body via \frontmatter@footnotetext{#2},
+%   bypassing \@footnotemark and \@footnotetext.
+% - Under bibnotes (\frontmatter@footnote@produce@endnote, e.g. prl, prb), \frontmatter@footnotemark{#1}
+%   still sets the call mark and \@FMN@list prints as bibliography items via \present@bibnote{#1}{#2}.
+% All receive the note number #1 and define \@thefnmark as \frontmatter@thefootnote (unexpanded),
+% so key pending/body by fm-#1 while probing \@makefnmark/\@thefnmark in a group (keeping LuaTeX
+% attribute assignments outside the group).
+\AddToHook{begindocument/end}[relatex-revtex-frontmatter-notes]
+  {%
+    \ifdefined\frontmatter@footnotemark
+      \ltd@ifhookable\frontmatter@footnotemark{1}{%
+        \let\ltd@revtex@fmmark\frontmatter@footnotemark
+        \def\frontmatter@footnotemark#1{%
+          \ltd@revtex@ifnoteproduce{%
+            \begingroup
+              \csname c@\@mpfn\endcsname#1\relax
+              \def\@thefnmark{\frontmatter@thefootnote}%
+              \ltd@probe@mark
+            \endgroup
+            \directlua{ltd_external_notes.mark_begin('fm-\luaescapestring{\detokenize{#1}}')}%
+            \ltd@revtex@fmmark{#1}%
+            \directlua{ltd_external_notes.mark_end()}%
+          }{\ltd@revtex@fmmark{#1}}}}{}%
+    \fi
+    \ifdefined\present@FM@footnote
+      \ltd@ifhookable\present@FM@footnote{12}{%
+        \let\ltd@revtex@fmfoot\present@FM@footnote
+        \long\def\present@FM@footnote#1#2{%
+          \begingroup
+            \csname c@\@mpfn\endcsname#1\relax
+            \def\@thefnmark{\frontmatter@thefootnote}%
+            \ltd@probe@body
+          \endgroup
+          \directlua{ltd_external_notes.copy_body_begin('fm-\luaescapestring{\detokenize{#1}}')}%
+          \ltd@revtex@fmfoot{#1}{#2}%
+          \directlua{ltd_external_notes.body_end()}}}{}%
+    \fi
+    \ifdefined\present@bibnote
+      \ltd@ifhookable\present@bibnote{12}{%
+        \let\ltd@revtex@bibnote\present@bibnote
+        \long\def\present@bibnote#1#2{%
+          \begingroup
+            \csname c@\@mpfn\endcsname#1\relax
+            \def\@thefnmark{\frontmatter@thefootnote}%
+            \ltd@probe@body
+          \endgroup
+          \directlua{ltd_external_notes.copy_body_begin('fm-\luaescapestring{\detokenize{#1}}')}%
+          \ltd@revtex@bibnote{#1}{#2}%
+          \directlua{ltd_external_notes.body_end()}}}{}%
+    \fi
+  }
+\newif\ifltd@revtex@fmnote
+\def\ltd@revtex@ifnoteproduce#1#2{%
+  \ltd@revtex@fmnotefalse
+  \ifdefined\frontmatter@footnote@produce@footnote
+    \ifx\frontmatter@footnote@produce\frontmatter@footnote@produce@footnote
+      \ltd@revtex@fmnotetrue
+    \fi
+  \fi
+  \ifdefined\frontmatter@footnote@produce@endnote
+    \ifx\frontmatter@footnote@produce\frontmatter@footnote@produce@endnote
+      \ltd@revtex@fmnotetrue
+    \fi
+  \fi
+  \ifltd@revtex@fmnote\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi{#1}{#2}}
 \PopDefaultHookLabel
 \endinput

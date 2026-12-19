@@ -16,9 +16,10 @@ const artifactKey = "\x00artifact"
 type pageTags struct {
 	number    int
 	leafOf    func(ordinal int) string
-	spans     []span         // formulas and labels: paths painted inside them are theirs
-	objects   map[int]string // item index → leaf, for images and forms
-	rules     map[int]string // item index → leaf, for the rules that are the leaf's underscores (underscore.go)
+	spans     []span          // formulas and labels: paths painted inside them are theirs
+	objects   map[int]string  // item index → leaf, for images and forms
+	artifacts map[string]bool // placed decorations still reserve their own image objects
+	rules     map[int]string  // item index → leaf, for the rules that are the leaf's underscores (underscore.go)
 	roleOf    func(leaf string) string
 	moved     map[string]map[int]float64          // width changes to undo, by font (internal/pdffonts Moved)
 	drawn     map[string]bool                     // drawing fonts, by reference (internal/pdffonts Drawn)
@@ -219,7 +220,7 @@ func (e *emitter) object(index int, entry item) {
 	if !ok {
 		key = e.tags.paintKey(entry)
 	}
-	if key == "" {
+	if key == "" || e.tags.artifacts[key] {
 		key = artifactKey
 	}
 	e.begin(key, entry.first)

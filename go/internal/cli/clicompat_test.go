@@ -25,7 +25,71 @@ func parsedConvert(t *testing.T, arguments ...string) (map[string]any, []string)
 	if err != nil {
 		t.Fatalf("relatex convert %v: %v", arguments, err)
 	}
-	return current.convert.given, current.words
+	return optionsMap(current.convert.given), current.words
+}
+
+func optionsMap(o *convertOptions) map[string]any {
+	m := map[string]any{}
+	if o == nil {
+		return m
+	}
+	addStr := func(key string, p *string) {
+		if p != nil {
+			m[key] = *p
+		}
+	}
+	addBool := func(key string, p *bool) {
+		if p != nil {
+			m[key] = *p
+		}
+	}
+	if o.engine != "" {
+		m["engine"] = o.engine
+	}
+	addStr("output", o.output)
+	addStr("product", o.product)
+	addStr("work", o.work)
+	addStr("main", o.main)
+	addStr("cache", o.cache)
+	addStr("resume", o.resume)
+	addStr("allow_fallback", o.allowFallback)
+	addStr("web_report", o.webReport)
+	addStr("synctex", o.synctex)
+	addStr("split", o.split)
+	addStr("work_mode", o.workMode)
+	if o.jobs != nil {
+		m["jobs"] = *o.jobs
+	}
+	addBool("layout", o.layout)
+	addBool("synchronize", o.synchronize)
+	addBool("source_fonts", o.sourceFonts)
+	addBool("compile_typst", o.compileTypst)
+	addBool("verify_browser", o.verifyBrowser)
+	addBool("layout_viewer", o.layoutViewer)
+	addBool("accessible", o.accessible)
+	addBool("author_math", o.authorMath)
+	addBool("publish", o.publish)
+	addBool("hermetic", o.hermetic)
+	addBool("report", o.report)
+	if o.productsOnly {
+		m["products_only"] = true
+	}
+	if o.ui {
+		m["ui"] = true
+	}
+	if o.formatsSet {
+		m["formats"] = formatList(o.formats...)
+	}
+	if len(o.extraFormats) > 0 {
+		m["extra_formats"] = formatList(o.extraFormats...)
+	}
+	if o.forceSet {
+		m["force"] = formatList(o.force...)
+	}
+	if o.mainIgnoreSet {
+		m["main_ignore"] = formatList(o.mainIgnore...)
+	}
+	return m
 }
 
 func formatList(names ...string) []any {

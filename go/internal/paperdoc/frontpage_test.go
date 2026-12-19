@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/sarielhp/relatex/internal/extlinks"
 	"github.com/sarielhp/relatex/internal/frontpage"
 	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/stylemodel"
@@ -146,7 +147,7 @@ func TestTypedFrontpageLinksMatchRecordProjection(t *testing.T) {
 		if native {
 			id := "native"
 			doc.Nodes["p"].Content[0].ExternalLink = &id
-			doc.ExternalLinks = map[string]any{"items": map[string]any{id: map[string]any{"href": declarations[0].Href}}}
+			doc.ExternalLinks = &extlinks.Graph{Items: map[string]extlinks.LinkItem{id: {Href: declarations[0].Href}}}
 		}
 		links, err := doc.ProjectFrontpageLinks(root, declarations)
 		if err != nil {
@@ -180,7 +181,7 @@ func TestTypedFrontpageProjectionKeepsRefusalOrder(t *testing.T) {
 	doc.Nodes["p"].Content[1].Grid = nil
 	id := "missing"
 	doc.Nodes["p"].Content[0].ExternalLink = &id
-	doc.ExternalLinks = map[string]any{"items": map[string]any{}}
+	doc.ExternalLinks = &extlinks.Graph{Items: map[string]extlinks.LinkItem{}}
 	decls := []frontpage.LinkDeclaration{{Href: "javascript:alert(1)", Text: "a"}}
 
 	doc.BlockOrder = append(doc.BlockOrder, "absent\x00node")
@@ -191,7 +192,8 @@ func TestTypedFrontpageProjectionKeepsRefusalOrder(t *testing.T) {
 	_, err = doc.ProjectFrontpageLinks(root, decls)
 	assertFrontpageProjectionFailure(t, root, doc, decls, err, "key not found: \"missing\"")
 
-	doc.ExternalLinks["items"] = map[string]any{id: map[string]any{}}
+	doc.ExternalLinks = nil
+	doc.Extra = map[string]any{"external_links": map[string]any{"items": map[string]any{id: map[string]any{}}}}
 	_, err = doc.ProjectFrontpageLinks(root, decls)
 	assertFrontpageProjectionFailure(t, root, doc, decls, err, "key not found: \"href\"")
 }
@@ -201,7 +203,7 @@ func assertFrontpageProjectionFailure(t *testing.T, root string, doc *Document, 
 	if want := (stagefail.Failure{Message: message, Lookup: true}); !errors.Is(err, want) {
 		t.Fatalf("got %#v, want %#v", err, want)
 	}
-	_, wireErr := frontpage.ProjectLinkRecords(root, decls, doc.Map(), doc.ExternalLinks == nil)
+	_, wireErr := frontpage.ProjectLinkRecords(root, decls, doc.Map(), !doc.HasExternalLinks())
 	if !errors.Is(wireErr, err) {
 		t.Fatalf("record projection returned %#v instead of %#v", wireErr, err)
 	}

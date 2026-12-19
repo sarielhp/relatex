@@ -175,3 +175,15 @@ func TestPageIsReadableWithoutScripts(t *testing.T) {
 		t.Error("the lint's absence is not explained")
 	}
 }
+
+func TestDocumentTitleOpenItemRendered(t *testing.T) {
+	web := map[string]any{"status": "measured", "claim": nil, "open_items": []any{
+		map[string]any{"source": "structural", "id": "document_title", "criterion": "2.4.2", "count": int64(1)},
+	}}
+	page := Page(Inputs{Document: reportDocument(), Web: web, Accessible: true})
+	for _, want := range []string{"Descriptive document title (WCAG 2.4.2)", "Give the document a real title", "frontmatter.unsupported"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q:\n%s", want, page)
+		}
+	}
+}

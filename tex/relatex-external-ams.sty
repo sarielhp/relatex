@@ -34,12 +34,46 @@
 \def\ltd@directend#1#2{%
   \def\ltd@tempa{#1}\def\ltd@tempb{#1*}%
   \ifx\@currenvir\ltd@tempa\else\ifx\@currenvir\ltd@tempb\else\directlua{#2;ltd.equation_end()}\fi\fi}
+% With tagged math the display commands become protected body collectors
+% during \begin{document}. A kernel cmd hook on those collectors can fail
+% while parsing their prefixes, even on pages without math. Observe the
+% completed entry and exit commands without rescanning their bodies.
+\ifcsname math_register_env:n\endcsname
+\ExplSyntaxOn
+\cs_new_protected:Npn \__ltd_direct_display:nnn #1#2#3
+  {
+    \cs_if_exist:cT {#1}
+      {
+        \exp_args:Nc \ltd@ifhookable {#1} { }
+          {
+            \exp_args:Nc \ltd@ifhookable {end#1} { }
+              {
+                \cs_new_eq:cc { __ltd_begin_#1: } {#1}
+                \cs_new_eq:cc { __ltd_end_#1: } {end#1}
+                \cs_set_protected:cpn {#1}
+                  { \ltd@directbegin{#1}{#2} \use:c { __ltd_begin_#1: } }
+                \cs_set_protected:cpn {end#1}
+                  { \use:c { __ltd_end_#1: } \ltd@directend{#1}{#3} }
+              } { }
+          } { }
+      }
+  }
+\AddToHook{begindocument/end}[relatex-external-ams]
+  {
+    \clist_map_inline:nn { equation,equation* }
+      { \__ltd_direct_display:nnn {#1} { } { } }
+    \clist_map_inline:nn { multline,multline* }
+      { \__ltd_direct_display:nnn {#1} {ltd.external_equations.begin('#1')} {ltd.external_equations.finish()} }
+  }
+\ExplSyntaxOff
+\else
 \@for\ltd@env:=equation,equation*\do{%
   \expanded{\noexpand\AddToHook{cmd/\ltd@env/before}{\noexpand\ltd@directbegin{\ltd@env}{}}}%
   \expanded{\noexpand\AddToHook{cmd/end\ltd@env/after}{\noexpand\ltd@directend{\ltd@env}{}}}}
 \@for\ltd@env:=multline,multline*\do{%
   \expanded{\noexpand\AddToHook{cmd/\ltd@env/before}{\noexpand\ltd@directbegin{\ltd@env}{ltd.external_equations.begin('\ltd@env')}}}%
   \expanded{\noexpand\AddToHook{cmd/end\ltd@env/after}{\noexpand\ltd@directend{\ltd@env}{ltd.external_equations.finish()}}}}
+\fi
 \ExplSyntaxOn
 % amsthm's \@thm takes #1#2#3. cleveref replaces it with an argument-free dispatcher and
 % keeps the original as \cref@thmnoarg; a #2 hook on the dispatcher would stop the paper.

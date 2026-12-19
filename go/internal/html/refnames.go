@@ -5,6 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
@@ -68,6 +69,9 @@ func (p *Paper) referenceKind(target string) (kind string, fixed bool) {
 		if word, ok := fixedWords[node.Type]; ok {
 			return word, true
 		}
+		if node.Type == "note" {
+			return noteName(node), true
+		}
 		if node.Type == "theorem" {
 			title := ""
 			if node.Semantics != nil && node.Semantics.Title != nil {
@@ -121,14 +125,7 @@ func hasWordSuffix(text, word string) bool {
 
 // english is whether the document's language is English, or says none (the fixed kind words are
 // English; a theorem's title works in any language).
-func (p *Paper) english() bool {
-	if p.doc == nil {
-		return true
-	}
-	tag, _ := p.doc.Language["tag"].(string)
-	tag = strings.ToLower(tag)
-	return tag == "" || strings.HasPrefix(tag, "en")
-}
+func (p *Paper) english() bool { return htmlkit.EnglishOf(p.doc) }
 
 // parentMap is the document's child -> parent map, read once.
 func (p *Paper) parentMap() map[string]string {
@@ -146,4 +143,34 @@ func (p *Paper) parentMap() map[string]string {
 	}
 	p.parents = parents
 	return parents
+}
+
+// A fragment navigation can scroll a block into view without moving
+// keyboard focus there. Verified labels and linked bibliography entries
+// supply exact destinations, including when a link crosses chapter files.
+func (p *Paper) blockFocus(id string) string {
+	if p.focusTargets == nil {
+		p.focusTargets = map[string]bool{}
+		for _, label := range p.doc.Labels {
+			if label != nil && label.Status == "verified" {
+				p.focusTargets[label.Target] = true
+			}
+		}
+		linked := map[int64]bool{}
+		for _, link := range listOf(p.doc.Citations["links"]) {
+			linked[fetchInt(asMap(link), "entry")] = true
+		}
+		if len(linked) > 0 {
+			for _, item := range fetchList(p.doc.Citations, "entries") {
+				entry := asMap(item)
+				if linked[fetchInt(entry, "id")] {
+					p.focusTargets[toS(fetchList(entry, "blocks")[0])] = true
+				}
+			}
+		}
+	}
+	if p.focusTargets[id] {
+		return ` tabindex="-1"`
+	}
+	return ""
 }

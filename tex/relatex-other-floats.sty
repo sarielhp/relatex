@@ -11,10 +11,10 @@
 % A class may set a figure or table through the kernel's \@float itself, outside a figure or table
 % environment (aastex 5's deluxetable: \startdata runs \@float{table}, papers5/1245): it is a float of that
 % type all the same, as the source scan counts it; an environment's own float is opened by its hooks.
-\cs_new_protected:Npn \__ltd_class_float:n #1
+\cs_new_protected:Npn \__ltd_class_float:nn #1#2
   {
     \clist_if_in:noF { figure,figure*,table,table*,wrapfigure,wraptable } { \@currenvir }
-      { \directlua{ltd.class_float_begin('\luaescapestring{#1}')} }
+      { \directlua{ltd.class_float_begin('\luaescapestring{#1}',#2)} }
   }
 \cs_new_protected:Npn \__ltd_wrap_fs_capt:n #1
   {
@@ -28,11 +28,11 @@
         \directlua{ltd.style_caption_end()}
       }
   }
-\cs_new_protected:Npn \__ltd_float:n #1
+\cs_new_protected:Npn \__ltd_float:nn #1#2
   {
     \clist_if_in:nnTF { figure,table } { #1 }
       {
-        \__ltd_class_float:n {#1}
+        \__ltd_class_float:nn {#1}{#2}
         % A figure or table the float package restyled (\restylefloat{table}, papers2/0430) has its caption set by
         % \float@caption, which calls \@fs@capt, never \@makecaption: observe that one.
         \cs_if_exist:cT { @float@c@ #1 }
@@ -42,7 +42,7 @@
           }
       }
       {
-        \directlua{ltd.other_float_begin('\luaescapestring{#1}')}
+        \directlua{ltd.other_float_begin('\luaescapestring{#1}',#2)}
         % The float package (\newfloat, algorithm) has already selected this float's style:
         % its caption is typeset by \@fs@capt, not \@makecaption. Observe it, inside the float.
         % A kernel float (algorithm2e's algocf) has no such style: its box is read once
@@ -52,22 +52,30 @@
       }
   }
 % Guarded (step B): a class float opener the kernel cannot patch is hook_unattached.
-\ltd@ifhookable\@xfloat{*}{\AddToHookWithArguments{cmd/@xfloat/before}[relatex-other-floats]{\__ltd_float:n {#1}}}{}
-\ltd@ifhookable\@xdblfloat{*}{\AddToHookWithArguments{cmd/@xdblfloat/before}[relatex-other-floats]{\__ltd_float:n {#1}}}{}
+\ltd@ifhookable\@xfloat{*}{\AddToHookWithArguments{cmd/@xfloat/before}[relatex-other-floats]{\__ltd_float:nn {#1}{false}}}{}
+\ltd@ifhookable\@xdblfloat{*}{\AddToHookWithArguments{cmd/@xdblfloat/before}[relatex-other-floats]{\__ltd_float:nn {#1}{true}}}{}
 % A float opened in inner mode (a textpos textblock) has no \@currbox and \@floatpenalty 0; the kernel ends it
 % without a box, so the hooks read none.
 % A complete float box (float.sty has made its style around the body) is read in its own context.
-\AddToHook{cmd/end@float/before}[relatex-other-floats]{\ifnum\@floatpenalty<\z@\directlua{ltd.float_box(\number\@currbox)}\fi}
-\AddToHook{cmd/end@dblfloat/before}[relatex-other-floats]{\ifnum\@floatpenalty<\z@\directlua{ltd.float_box(\number\@currbox)}\fi}
+\AddToHook{cmd/end@float/before}[relatex-other-floats]{\ifnum\@floatpenalty<\z@\directlua{ltd.float_width(\number\@currbox);ltd.float_box(\number\@currbox)}\fi}
+\AddToHook{cmd/end@dblfloat/before}[relatex-other-floats]{\ifnum\@floatpenalty<\z@\directlua{ltd.float_width(\number\@currbox);ltd.float_box(\number\@currbox)}\fi}
 % The kernel's \end@float completes the box itself, after the hook above: algorithm2e's ruled
 % style sets its rules in a \vtop that the output routine would otherwise read in whatever
 % context is open then (fourth cohort 1086: an algorithm's rules ahead of the floats before it).
 \AddToHook{cmd/@endfloatbox/after}[relatex-other-floats]
-  {\cs_if_exist:NT \ltd@kernelfloatbox {\directlua{ltd.float_box(\number\@currbox)}}}
+  {\cs_if_exist:NT \ltd@kernelfloatbox {\directlua{ltd.float_width(\number\@currbox);ltd.float_box(\number\@currbox)}}}
 \AddToHook{cmd/end@float/after}[relatex-other-floats]{\directlua{ltd.other_float_end()}}
 \AddToHook{cmd/end@dblfloat/after}[relatex-other-floats]{\directlua{ltd.other_float_end()}}
 % float.sty's [H] placement sets the box in the text with \float@endH, not \end@float.
-\AddToHook{cmd/float@endH/after}[relatex-other-floats]{\directlua{ltd.other_float_end()}}
+% Its styled box (\float@makebox: the ruled style's \@fs@pre/\@fs@post rules around the body) is made inside
+% \float@endH, after the hooks above, and set in the text at once: it is read as \float@makebox ends, only there (the flag is global: \@endfloatbox closes the group it is set in)
+% (papers/0094: an algorithm in [H] lost its three rules).
+\ltd@ifhookable\float@endH{+}
+  {\AddToHook{cmd/float@endH/before}[relatex-other-floats]{\cs_gset:Npn \ltd@inendH { }\directlua{ltd.float_placement('H')}}%
+   \AddToHook{cmd/float@endH/after}[relatex-other-floats]{\cs_undefine:N \ltd@inendH \directlua{ltd.other_float_end()}}}{}
+\ltd@ifhookable\float@makebox{*}
+  {\AddToHook{cmd/float@makebox/after}[relatex-other-floats]
+     {\cs_if_exist:NT \ltd@inendH {\directlua{ltd.float_width(\number\@currbox);ltd.float_box(\number\@currbox)}}}}{}
 \ExplSyntaxOff
 % \ltd@formattercaption{\cmd}: a caption formatter a class or package sets as \@makecaption at run time bypasses the hooks on
 % \@makecaption itself; the formatter is observed under its own name, once inside an open caption.

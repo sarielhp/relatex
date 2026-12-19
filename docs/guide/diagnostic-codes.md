@@ -18,7 +18,7 @@ you; they appear in the registry only.
 | Code | Level | Meaning |
 |---|---|---|
 | `alt.invalid` | alert | relatex/alt.toml could not be read (the message names the line); no figure description from it is used until it is fixed. |
-| `alt.stale` | warning | An entry in relatex/alt.toml was written for other figure bytes than the paper has now: an author's or reviewed text is still used and should be checked; a model draft is left out until drafted again. |
+| `alt.stale` | warning | The file, page or crop for a description in relatex/alt.toml could not be verified. Run relatex alt review to check the current figure. Author, reviewed and sampled descriptions remain in use. Model drafts with an uncertain match are withheld. |
 | `alt.unreviewed` | warning | Figure descriptions from relatex/alt.toml are model drafts nobody has reviewed; the page uses them as the figures' text alternatives, and the accessibility report counts them under image_drafts_reviewed until accepted. |
 | `alt.too_long` | warning | A figure description drafted by relatex alt draft is over the length limits (alternative 200 characters, long description 100 words) even after the describer was asked once to shorten it; the draft is kept whole, never cut, for the author to shorten in review. |
 | `alt.unmatched` | whatever | relatex/alt.toml has entries for figure names the paper does not have (a figure removed or renamed); they are kept and unused. |
@@ -207,6 +207,7 @@ you; they appear in the registry only.
 | `pdfua.claimed` | alert | The tagged PDF still has unearned PDF/UA-2 identification because reLaTeX could not remove it. This can happen when the PDF passes validation but lacks the web claim. Read `pdf-ua/export.json` for the verdict. |
 | `pdfua.font_cmap_added` | warning | An included figure embedded a non-symbolic TrueType font whose program has only the Unicode platform's cmap subtable, which PDF/UA-2 (8.4.5.7) does not accept; the tagged PDF's copy names that same subtable as Microsoft Unicode (3,1) as well (glyphs, widths and outlines unchanged, the figure file untouched). The message names the figure and the font so the author can re-export. |
 | `pdfua.font_unwrapped` | warning | An included figure embedded a font as a whole TrueType collection, which PDF does not allow; the tagged PDF embeds the one face the font names instead (glyphs and their data unchanged, the figure file untouched). The message names the figure and the font so the author can re-export. |
+| `pdfua.unplaced` | warning | A figure has no tagged content. Check that it appears on the page and in the reading order. Report a missing visible figure with its page and file name. |
 | `pdfua.undescribed` | warning | One or more graphics lack a usable text alternative. The tagger uses the file name as a placeholder. Supply a meaningful description in the source or the sidecar. |
 | `pdfua.unfaithful` | warning | Route 2's own checks fail for the tagged PDF: a page could not be bound to the layout and is all artifact, the structure does not read back as the document, or a page does not look as the ordinary PDF's; it is not called conforming. |
 | `pdfua.unverified` | whatever | The tagged PDF was not validated: veraPDF is not installed (tools.verapdf in the global configuration, RELATEX_VERAPDF, or verapdf on PATH) or gave no report. |

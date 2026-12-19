@@ -3,6 +3,8 @@ package html
 import (
 	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 func referencePaper(language string) *Paper {
@@ -20,6 +22,10 @@ func referencePaper(language string) *Paper {
 		"head":   map[string]any{"type": "heading"},
 		"item":   map[string]any{"type": "list_item", "children": []any{"itemp"}},
 		"itemp":  map[string]any{"type": "paragraph", "children": []any{}},
+		"foot":   map[string]any{"type": "note", "number": "2", "children": []any{"fp"}},
+		"fp":     map[string]any{"type": "paragraph"},
+		"end":    map[string]any{"type": "note", "number": "3", "children": []any{"ep"}, "semantics": map[string]any{"note_kind": "endnote"}},
+		"ep":     map[string]any{"type": "paragraph"},
 		"orphan": map[string]any{"type": "paragraph", "children": []any{}},
 	}
 	document := map[string]any{}
@@ -55,6 +61,10 @@ func TestReferenceNames(t *testing.T) {
 		{"en", "head", "2", "", "Section 2"},
 		{"en", "item", "1", "", "Item 1"},
 		{"en", "orphan", "1", "", ""},
+		{"en", "fp", "2", "Compare ", "Footnote 2"},
+		{"en", "fp", "2", "Footnote ", ""},
+		{"en", "ep", "3", "", "Endnote 3"},
+		{"de", "ep", "3", "", ""},
 		{"en", "blankp", "1", "", ""},
 		{"de", "math", "16", "see ", ""},
 		{"de", "head", "2", "", ""},
@@ -81,5 +91,35 @@ func TestReferenceMarkup(t *testing.T) {
 	want := `<a data-kind="reference" data-label="l" href="#math">16</a>`
 	if plain != want {
 		t.Errorf("unnamed reference %q, want %q", plain, want)
+	}
+}
+
+func TestLinkedParagraphFocus(t *testing.T) {
+	p := landmarkPaper()
+	p.doc.Labels = map[string]*paperdoc.Label{"result": {Target: "thp", Status: "verified"}}
+	p.doc.Citations = map[string]any{
+		"links": []any{map[string]any{"entry": int64(1)}},
+		"entries": []any{
+			map[string]any{"id": int64(1), "blocks": []any{"e1", "pfp"}},
+			map[string]any{"id": int64(2), "blocks": []any{"e2"}},
+		},
+	}
+	for _, id := range []string{"thp", "pfp", "e1", "e2"} {
+		got := p.RenderNode(id)
+		want := id == "thp" || id == "e1"
+		if strings.Contains(got, `tabindex="-1"`) != want || strings.Contains(got, `tabindex="0"`) {
+			t.Errorf("unexpected keyboard target: %s", got)
+		}
+	}
+}
+
+func TestEquationFocusNeedsVerifiedDestination(t *testing.T) {
+	for _, status := range []string{"verified", "unresolved"} {
+		p := referencePaper("en")
+		p.doc.Labels = map[string]*paperdoc.Label{"eq:sum": {Target: "math", Status: status}}
+		got := p.RenderNode("math")
+		if strings.Contains(got, `tabindex="-1"`) != (status == "verified") || strings.Contains(got, `tabindex="0"`) {
+			t.Errorf("%s equation destination: %s", status, got)
+		}
 	}
 }

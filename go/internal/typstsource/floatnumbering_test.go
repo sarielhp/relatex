@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
 )
 
 // In papers6/0519, X is the tenth table in the Roman series IX, X, XI.
@@ -36,7 +38,7 @@ func checkTableX(t *testing.T, numbers [4]string, ordinal string) {
 			map[string]any{"id": id + "-text", "type": "paragraph", "content": []any{text("Table " + numbers[i] + ": " + id + ".")}})
 	}
 	source, placed := renderTest(t, testDocument(top, extra, map[string][2]string{"tab14": {"target", "X"}}))
-	wantPlaced(t, placed, map[string]string{"tab14": element})
+	wantPlaced(t, placed, map[string]string{"tab14": markup.Element})
 	if !strings.Contains(source, "@tab14") {
 		t.Fatalf("missing native reference to tab14:\n%s", source)
 	}
@@ -49,7 +51,7 @@ func checkTableX(t *testing.T, numbers [4]string, ordinal string) {
 	dir := t.TempDir()
 	main := filepath.Join(dir, "main.typ")
 	writeSupportTest(t, dir)
-	writeFile(main, source+"\nOrdinal #context counter(figure.where(kind: table)).at(<tab14>).first().\n")
+	markup.WriteFile(main, source+"\nOrdinal #context counter(figure.where(kind: table)).at(<tab14>).first().\n")
 	if output, err := exec.Command(typst, "compile", "--ignore-system-fonts", main).CombinedOutput(); err != nil {
 		t.Fatalf("typst compile: %v\n%s", err, output)
 	}

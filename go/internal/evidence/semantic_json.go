@@ -136,6 +136,7 @@ func decodeSemanticFields(kind string, row map[string]any) SemanticFields {
 		fields.Environment = semanticValue[string](row, "environment", wire)
 	case "float":
 		fields.Category = semanticValue[string](row, "category", wire)
+		fields.Starred = semanticValue[bool](row, "starred", wire)
 	}
 	return fields
 }
@@ -195,6 +196,7 @@ func (fields SemanticFields) writeRecord(row map[string]any, kind string) {
 		setSemanticValue(row, other, "environment", fields.Environment)
 	case "float":
 		setSemanticValue(row, other, "category", fields.Category)
+		setSemanticValue(row, other, "starred", fields.Starred)
 	}
 }
 

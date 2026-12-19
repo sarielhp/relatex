@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
 )
 
 func setTestRoots(t *testing.T) string {
@@ -40,15 +42,11 @@ func TestPaperWithoutChaptersIsUnchangedByteForByte(t *testing.T) {
 		t.Fatalf("unexpected files for non-chapter paper: %v", names)
 	}
 
-	preamble, readErr := os.ReadFile(filepath.Join(root, "lib", "relatex", "typst_source_preamble.typ"))
-	if readErr != nil {
-		t.Fatal(readErr)
-	}
 	typedDoc := paperdoc.FromMap(doc)
-	e := &exporter{document: typedDoc, rawDoc: doc, nodes: typedDoc.Nodes, directory: t.TempDir(), root: root,
-		math: &mathWriter{}, preamble: string(preamble)}
-	e.index()
-	single := e.render()
+	e := &testWriter{}
+	hosted(core.DocFacts{Document: typedDoc, Nodes: typedDoc.Nodes, Directory: t.TempDir(), Root: root}, e)
+	indexDocument(e.ctx)
+	single := render(e.ctx)
 	got, gotErr := os.ReadFile(filepath.Join(outDir, "main.typ"))
 	if gotErr != nil {
 		t.Fatal(gotErr)
@@ -136,12 +134,12 @@ func sampleBookDocument(t *testing.T, root string) map[string]any {
 	var collectBlocks func(id string)
 	collectBlocks = func(id string) {
 		nodeMap := nodes[id].(map[string]any)
-		kind := jsonToS(nodeMap["type"])
+		kind := markup.JSONToS(nodeMap["type"])
 		if kind == "heading" || kind == "paragraph" || kind == "display_math" {
 			blockOrder = append(blockOrder, id)
 		}
 		for _, child := range nodeMap["children"].([]any) {
-			collectBlocks(jsonToS(child))
+			collectBlocks(markup.JSONToS(child))
 		}
 	}
 	collectBlocks(nid(1))
@@ -178,15 +176,11 @@ func TestBookSplitsIntoMainAndChapterFiles(t *testing.T) {
 		t.Fatalf("chapter files = %v, want %v", gotChapters, wantChapters)
 	}
 
-	preamble, preambleErr := os.ReadFile(filepath.Join(root, "lib", "relatex", "typst_source_preamble.typ"))
-	if preambleErr != nil {
-		t.Fatal(preambleErr)
-	}
 	typedDoc := paperdoc.FromMap(doc)
-	e := &exporter{document: typedDoc, rawDoc: doc, nodes: typedDoc.Nodes, directory: t.TempDir(), root: root,
-		math: &mathWriter{}, preamble: string(preamble)}
-	e.index()
-	single := e.render()
+	e := &testWriter{}
+	hosted(core.DocFacts{Document: typedDoc, Nodes: typedDoc.Nodes, Directory: t.TempDir(), Root: root}, e)
+	indexDocument(e.ctx)
+	single := render(e.ctx)
 	mainBytes, mainErr := os.ReadFile(filepath.Join(outDir, "main.typ"))
 	if mainErr != nil {
 		t.Fatal(mainErr)
@@ -269,6 +263,10 @@ func TestChapterImportsDefinesResetState(t *testing.T) {
 	if !strings.Contains(got, "#let ltd-reset = state(\"ltd-reset\", ())") {
 		t.Errorf("chapter with reset update lacks the state: %q", got)
 	}
+	gotGet := chapterImports(head, "#context { for c in ltd-reset.get() { c.update(0) } }")
+	if !strings.Contains(gotGet, "#let ltd-reset = state(\"ltd-reset\", ())") {
+		t.Errorf("chapter with reset get lacks the state: %q", gotGet)
+	}
 }
 
 // A chapter printing a merged display defines the aligned-tags helper and its state: chapters import only the
@@ -292,5 +290,5 @@ func writeSupportTest(t *testing.T, directory string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(filepath.Join(directory, preambleFile), string(preamble))
+	markup.WriteFile(filepath.Join(directory, preambleFile), string(preamble))
 }

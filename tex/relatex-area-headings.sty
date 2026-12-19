@@ -1,0 +1,143 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-area-headings}[2026/12/18 Sectioning and chapter heading hooks]
+% Always-loaded area module extracted from relatex.sty (kernel slimdown, Step 5).
+% Its hooks keep the label they had in the kernel file (relatex), so their order is the kernel's.
+\PushDefaultHookLabel{relatex}
+% Chapters and parts (book, report, memoir, amsbook) never reach \@startsection: a chapter's
+% heading is what \@makechapterhead or \@makeschapterhead typesets, a part's runs from \@part
+% or \@spart to \@endpart. The matter commands close every open part and chapter.
+\newcommand{\ltd@chapterheadings}{%
+  \@ifundefined{@makechapterhead}{}{%
+    \directlua{ltd.chapter_levels()}%
+    \ltd@chapterhead{@makechapterhead}\ltd@chapterhead{@makeschapterhead}%
+    \@ifundefined{@endpart}{}{%
+      \@ifundefined{@part}{}{\ltd@ifhookable\@part{+}{\AddToHook{cmd/@part/before}{\directlua{ltd.heading('part',false,false)}}}{}}%
+      \@ifundefined{@spart}{}{\ltd@ifhookable\@spart{+}{\AddToHook{cmd/@spart/before}{\directlua{ltd.heading('part',false,false)}}}{}}%
+      \ltd@ifhookable\@endpart{+}{\AddToHook{cmd/@endpart/before}{\directlua{ltd.heading('part',true,false)}}}{}}%
+    \ltd@matterhook{frontmatter}\ltd@matterhook{mainmatter}\ltd@matterhook{backmatter}%
+    \ltd@titlesec@chapters}}
+% A chapter head is wrapped around its one argument, not given command hooks: titlesec defines
+% \@makechapterhead and \@makeschapterhead without parameters, ending in \ttl@startargs, which
+% reads the title from the call site (an after-hook there lands among its arguments and is
+% read as the title, or breaks it: "Argument of \hook_use:nnw has an extra }").
+\newcommand{\ltd@chapterhead}[1]{\@ifundefined{#1}{}{\ltd@chapterhead@wrap{#1}}}
+\newcommand{\ltd@chapterhead@wrap}[1]{%
+  \expandafter\DeclareCommandCopy\csname ltd@orig@#1\expandafter\endcsname\csname #1\endcsname
+  \expandafter\long\expandafter\def\csname #1\endcsname##1{%
+    \ltd@flushpar
+    \directlua{ltd.heading('chapter',false,false)}%
+    \csname ltd@orig@#1\endcsname{##1}%
+    \directlua{ltd.heading('chapter',true,false)}}}
+\newcommand{\ltd@matterhook}[1]{%
+  \@ifundefined{#1}{}{\AddToHook{cmd/#1/after}{\directlua{ltd.matter()}}}}
+% AASTeX 5 (aastex.cls) typesets the title page from the first \@startsection when the paper
+% never calls \maketitle (\@startsection@hook is \maketitle@trigger until \maketitle disarms it).
+% It runs before the heading is observed, so the title and authors are not read as the heading.
+\def\ltd@aastex@trigger{\maketitle@trigger}
+\newcommand{\ltd@pendingtitle}{\ifx\@startsection@hook\ltd@aastex@trigger\maketitle@trigger\fi}
+% A paragraph still open when a heading starts (a tabular ends in horizontal mode: array.sty \leavevmode)
+% ends before the heading is observed, so it belongs to the section that was open, not to the new one.
+\newcommand{\ltd@flushpar}{\ifhmode\par\fi}
+% The PDF string hyperref makes of a heading's title for its bookmark (\texorpdfstring's second argument, papers2/1182).
+\newcommand{\ltd@pdfstring}[4]{\IfBooleanF{#1}{\ltd@ifhookon{pdfstring}{\ltd@pdfstring@read{#2}{#3}{#4}}{}}}
+\newcommand{\ltd@pdfstring@read}[3]{%
+  \ifdefined\pdfstringdef
+    \ifnum\ltd@bookmarklevel{#1}>\Hy@bookmarksdepth\relax\else
+      \begingroup
+      \IfNoValueTF{#2}{\pdfstringdef\ltd@pdftitle{#3}}{\pdfstringdef\ltd@pdftitle{#2}}%
+      \directlua{ltd.heading_pdf_string('\luaescapestring{\ltd@pdftitle}')}%
+      \endgroup
+    \fi
+  \fi}
+% The outline level hyperref writes a heading of this name at (\toclevel@NAME), 0 when it has none.
+\newcommand{\ltd@bookmarklevel}[1]{\ifcsname toclevel@#1\endcsname\csname toclevel@#1\endcsname\else0\fi}
+\newcommand{\ltd@sectionheadings}{%
+  \DeclareCommandCopy\ltd@section\section
+  \RenewDocumentCommand\section{s o m}{%
+    \ltd@pendingtitle
+    \ltd@flushpar
+    \directlua{ltd.section_begin()}%
+    \ltd@pdfstring{##1}{section}{##2}{##3}%
+    \IfBooleanTF{##1}
+      {\ltd@section*{##3}}
+      {\IfNoValueTF{##2}{\ltd@section{##3}}{\ltd@section[##2]{##3}}}%
+    \directlua{ltd.section_end()}}%
+  \let\ltd@section@wrapped\section
+  \ifdefined\appendix\ifdefined\ltd@appendix@hooked\else
+    \let\ltd@appendix@hooked\@empty
+    \AddToHook{cmd/appendix/after}[relatex-appendix-section]{%
+      \ifx\section\ltd@section@wrapped\else\ltd@sectionheadings\fi}%
+  \fi
+  \fi}
+\ExplSyntaxOn
+\cs_new_protected:Npn \ltd@amsheadings
+  {
+    \cs_if_exist:NT \section
+      {
+        \exp_args:Nee \tl_if_in:nnTF { \cs_replacement_spec:N \section } { \token_to_str:N \@startsection }
+          { \ltd@legacyacmheadings }
+          { \__ltd_section_levels: }
+      }
+  }
+\cs_new_protected:Npn \__ltd_section_levels:
+  {
+    \exp_args:Nee \tl_if_in:nnTF { \cs_replacement_spec:N \section } { \token_to_str:N \ttl@straightclass }
+      { \ltd@titlesecheadings }
+      { \ltd@sectionheadings \ltd@subheadings }
+  }
+\cs_new_protected:Npn \ltd@genericheadings
+  { \cs_if_exist:NT \section { \__ltd_generic_headings: } }
+\cs_new_protected:Npn \__ltd_generic_headings:
+  {
+    \str_if_eq:eeTF { \directlua{tex.sprint(os.getenv('RELATEX_STRATEGY')~or~'')} } { external }
+      {
+        \exp_args:Nee \tl_if_in:nnTF { \cs_replacement_spec:N \section } { \token_to_str:N \@startsection }
+          { \ltd@legacyacmheadings }
+          { \__ltd_section_levels: }
+      }
+      { \ltd@sectionheadings }
+  }
+\ExplSyntaxOff
+\newcommand{\ltd@afterskip@sign}[1]{%
+  \begingroup
+  \@tempskipa#1\relax
+  \xdef\ltd@afterskip@runin{\ifdim\@tempskipa>\z@ false\else true\fi}%
+  \xdef\ltd@afterskip@negative{\ifdim\@tempskipa<\z@ true\else false\fi}%
+  \endgroup}
+\newcommand{\ltd@legacyacmheadings}{%
+  \NewCommandCopy\ltd@startsection\@startsection
+  \RenewDocumentCommand\@startsection{mmmmmm s o m}{%
+    \ltd@pendingtitle
+    \ltd@flushpar
+    \ltd@afterskip@sign{##5}%
+    \directlua{ltd.heading('\luaescapestring{##1}-@startsection',false,\ltd@afterskip@runin)}%
+    \ltd@pdfstring{##7}{##1}{##8}{##9}%
+    \IfBooleanTF{##7}
+      {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}*{##9}}
+      {\IfNoValueTF{##8}
+        {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}{##9}}
+        {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}[##8]{##9}}}%
+    \ltd@afterskip@sign{##5}%
+    \directlua{ltd.heading('\luaescapestring{##1}-@startsection',true,\ltd@afterskip@runin)}}}
+\newcommand{\ltd@subheadings}{%
+  \@ifundefined{@startsection}{}{%
+    \NewCommandCopy\ltd@startsection\@startsection
+    \RenewDocumentCommand\@startsection{mmmmmm s o m}{%
+      \ltd@pendingtitle
+      \ltd@flushpar
+      \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',false,
+        \ltd@afterskip@runin)}\ltd@pdfstring{##7}{##1}{##8}{##9}\fi
+      \IfBooleanTF{##7}
+        {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}*{##9}}
+        {\IfNoValueTF{##8}
+          {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}{##9}}
+          {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}[##8]{##9}}}%
+      \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',true,
+        \ltd@afterskip@runin)}\fi}}%
+  \@ifundefined{scr@startsection}{}{\ltd@komaheadings}}
+\PopDefaultHookLabel
+\endinput

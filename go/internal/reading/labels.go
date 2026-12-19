@@ -77,7 +77,7 @@ func (e *Evidence) boxedCaptionBlocks(label *LabelRecord) []*Block {
 }
 
 func (e *Evidence) unownedLabelBlocks(label *LabelRecord) []*Block {
-	for _, find := range []func(*LabelRecord) []*Block{e.richCaptionBlocks, e.followingCaptionBlocks, e.printedTagBlocks, e.precedingFormulaBlocks,
+	for _, find := range []func(*LabelRecord) []*Block{e.countedCellBlocks, e.richCaptionBlocks, e.followingCaptionBlocks, e.printedTagBlocks, e.precedingFormulaBlocks,
 		e.ownSubfigureBlocks, e.ownCaptionLineBlocks, e.unobservedItemBlocks, e.algorithmicLineBlocks,
 		e.pageAnchorBlocks} {
 		if blocks := find(label); len(blocks) > 0 {

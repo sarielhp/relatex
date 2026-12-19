@@ -135,3 +135,41 @@ func TestStyleErrorPrintsItsMessage(t *testing.T) {
 		t.Fatalf("validate empty style = %v", err)
 	}
 }
+
+func TestCompactCSSOfOmitsDefaultsAndDuplicateFamily(t *testing.T) {
+	style, ok := DecodeStyle(validMap())
+	if !ok {
+		t.Fatal("DecodeStyle failed")
+	}
+	got, err := CompactCSSOf(style, 655_360, `"TeX Gyre Termes", serif`, true)
+	if err != nil {
+		t.Fatalf("CompactCSSOf error = %v", err)
+	}
+	if got != `font-family:"TeX Gyre Termes", serif` {
+		t.Fatalf("CompactCSSOf body default = %q", got)
+	}
+	bold := style
+	bold.Series = "bx"
+	bold.SizeSP = 786_432
+	got, err = CompactCSSOf(bold, 655_360, `"TeX Gyre Termes", serif`, true)
+	if err != nil {
+		t.Fatalf("CompactCSSOf bold error = %v", err)
+	}
+	if got != `font-weight:700;font-size:1.200000rem;font-family:"TeX Gyre Termes", serif` {
+		t.Fatalf("CompactCSSOf bold = %q", got)
+	}
+	got, err = CompactCSSOf(style, 655_360, `"TeX Gyre Termes", serif`, false)
+	if err != nil {
+		t.Fatalf("CompactCSSOf keep defaults error = %v", err)
+	}
+	if got != `font-weight:400;font-style:normal;font-variant-caps:normal;font-size:1.000000rem;font-family:"TeX Gyre Termes", serif` {
+		t.Fatalf("CompactCSSOf keep defaults = %q", got)
+	}
+	got, err = CompactCSSOf(style, 0, "", true)
+	if err != nil {
+		t.Fatalf("CompactCSSOf pixel base error = %v", err)
+	}
+	if got != `font-weight:400;font-style:normal;font-variant-caps:normal;font-size:13.283520px;font-family:serif` {
+		t.Fatalf("CompactCSSOf pixel base = %q", got)
+	}
+}

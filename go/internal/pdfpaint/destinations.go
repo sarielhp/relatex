@@ -1,14 +1,14 @@
 package pdfpaint
 
 import (
-	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
 )
 
@@ -16,6 +16,43 @@ import (
 type Destination struct {
 	Page int
 	X, Y float64
+}
+
+type qpdfDocumentJSON struct {
+	Pages []qpdfPageEntry   `json:"pages"`
+	QPDF  []json.RawMessage `json:"qpdf"`
+}
+
+type qpdfPageEntry struct {
+	Object string `json:"object"`
+}
+
+type qpdfObjectEntry struct {
+	Value json.RawMessage `json:"value"`
+}
+
+type qpdfTrailerValue struct {
+	Root string `json:"/Root"`
+}
+
+type qpdfCatalogValue struct {
+	Names struct {
+		Dests json.RawMessage `json:"/Dests"`
+	} `json:"/Names"`
+}
+
+type qpdfNameTreeNode struct {
+	Names json.RawMessage `json:"/Names"`
+	Kids  json.RawMessage `json:"/Kids"`
+}
+
+type qpdfDestDict struct {
+	D json.RawMessage `json:"/D"`
+}
+
+type qpdfPageDict struct {
+	MediaBox json.RawMessage `json:"/MediaBox"`
+	Parent   string          `json:"/Parent"`
 }
 
 // NamedDestinations reads the requested hyperref names from the PDF name tree. Names with
@@ -32,49 +69,79 @@ func NamedDestinations(pdf string, names map[string]bool) map[string]Destination
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 3) {
 		return nil
 	}
-	raw, err := canonjson.Decode(bytes.NewReader(data))
-	if err != nil {
+	var doc qpdfDocumentJSON
+	if err := json.Unmarshal(data, &doc); err != nil || len(doc.QPDF) != 2 {
 		return nil
 	}
-	document, _ := raw.(map[string]any)
-	inventory, _ := document["qpdf"].([]any)
-	if len(inventory) != 2 {
+	var objects map[string]json.RawMessage
+	if err := json.Unmarshal(doc.QPDF[1], &objects); err != nil {
 		return nil
 	}
-	objects, _ := inventory[1].(map[string]any)
-	pages, _ := document["pages"].([]any)
-	return destinationObjects(objects).named(pages, names)
+	return destinationObjects(objects).named(doc.Pages, names)
 }
 
-type destinationObjects map[string]any
+type destinationObjects map[string]json.RawMessage
 
-func (o destinationObjects) resolve(value any) any {
-	ref, _ := value.(string)
-	entry, _ := o["obj:"+ref].(map[string]any)
-	if entry != nil {
-		return entry["value"]
+func (o destinationObjects) resolve(raw json.RawMessage) json.RawMessage {
+	var ref string
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		return raw
 	}
-	return value
+	rawEntry, ok := o["obj:"+ref]
+	if !ok {
+		return raw
+	}
+	var entry qpdfObjectEntry
+	if err := json.Unmarshal(rawEntry, &entry); err != nil {
+		return raw
+	}
+	return entry.Value
 }
 
-func (o destinationObjects) dict(value any) map[string]any {
-	dict, _ := o.resolve(value).(map[string]any)
-	return dict
+func (o destinationObjects) decodeRef(ref string, dst any) bool {
+	if ref == "" {
+		return false
+	}
+	rawEntry, ok := o["obj:"+ref]
+	if !ok {
+		return false
+	}
+	var entry qpdfObjectEntry
+	if err := json.Unmarshal(rawEntry, &entry); err != nil || len(entry.Value) == 0 {
+		return false
+	}
+	return json.Unmarshal(entry.Value, dst) == nil
 }
 
-func (o destinationObjects) named(pages []any, names map[string]bool) map[string]Destination {
-	pageNumbers := make(map[any]int, len(pages))
-	for index, raw := range pages {
-		row, _ := raw.(map[string]any)
-		if ref, ok := row["object"].(string); ok {
-			pageNumbers[ref] = index + 1
+func (o destinationObjects) decode(raw json.RawMessage, dst any) bool {
+	resolved := o.resolve(raw)
+	if len(resolved) == 0 {
+		return false
+	}
+	return json.Unmarshal(resolved, dst) == nil
+}
+
+func (o destinationObjects) named(pages []qpdfPageEntry, names map[string]bool) map[string]Destination {
+	pageNumbers := make(map[string]int, len(pages))
+	for index, row := range pages {
+		if row.Object != "" {
+			pageNumbers[row.Object] = index + 1
 		}
 	}
-	trailer, _ := o["trailer"].(map[string]any)
-	catalog := o.dict(o.dict(trailer["value"])["/Root"])
-	tree := o.dict(catalog["/Names"])["/Dests"]
-	found := map[string]any{}
-	o.collectNames(tree, names, found, 0)
+	var trailerEntry qpdfObjectEntry
+	if err := json.Unmarshal(o["trailer"], &trailerEntry); err != nil {
+		return map[string]Destination{}
+	}
+	var trailer qpdfTrailerValue
+	if err := json.Unmarshal(trailerEntry.Value, &trailer); err != nil {
+		return map[string]Destination{}
+	}
+	var catalog qpdfCatalogValue
+	if !o.decodeRef(trailer.Root, &catalog) {
+		return map[string]Destination{}
+	}
+	found := map[string]json.RawMessage{}
+	o.collectNames(catalog.Names.Dests, names, found, 0)
 	result := map[string]Destination{}
 	for name, value := range found {
 		if dest, ok := o.point(value, pageNumbers); ok {
@@ -84,39 +151,57 @@ func (o destinationObjects) named(pages []any, names map[string]bool) map[string
 	return result
 }
 
-func (o destinationObjects) collectNames(node any, wanted map[string]bool, found map[string]any, depth int) {
+func (o destinationObjects) collectNames(node json.RawMessage, wanted map[string]bool, found map[string]json.RawMessage, depth int) {
 	if depth > 32 {
 		return
 	}
-	dict := o.dict(node)
-	items, _ := o.resolve(dict["/Names"]).([]any)
-	for index := 0; index+1 < len(items); index += 2 {
-		key, _ := items[index].(string)
-		name, unicode := strings.CutPrefix(key, "u:")
-		if !unicode || !wanted[name] {
-			continue
-		}
-		value := items[index+1]
-		if _, duplicate := found[name]; duplicate {
-			value = nil
-		}
-		found[name] = value
+	var tree qpdfNameTreeNode
+	if !o.decode(node, &tree) {
+		return
 	}
-	kids, _ := o.resolve(dict["/Kids"]).([]any)
-	for _, child := range kids {
-		o.collectNames(child, wanted, found, depth+1)
+	var items []json.RawMessage
+	if o.decode(tree.Names, &items) {
+		for index := 0; index+1 < len(items); index += 2 {
+			var key string
+			if err := json.Unmarshal(items[index], &key); err != nil {
+				continue
+			}
+			name, unicode := strings.CutPrefix(key, "u:")
+			if !unicode || !wanted[name] {
+				continue
+			}
+			value := items[index+1]
+			if _, duplicate := found[name]; duplicate {
+				value = nil
+			}
+			found[name] = value
+		}
+	}
+	var kids []json.RawMessage
+	if o.decode(tree.Kids, &kids) {
+		for _, child := range kids {
+			o.collectNames(child, wanted, found, depth+1)
+		}
 	}
 }
 
-func (o destinationObjects) point(value any, pages map[any]int) (Destination, bool) {
-	if dict := o.dict(value); dict != nil {
-		value = dict["/D"]
+func (o destinationObjects) point(value json.RawMessage, pages map[string]int) (Destination, bool) {
+	var dict qpdfDestDict
+	if o.decode(value, &dict) && len(dict.D) > 0 {
+		value = dict.D
 	}
-	point, _ := o.resolve(value).([]any)
-	if len(point) != 5 || point[1] != "/XYZ" {
+	var point []json.RawMessage
+	if !o.decode(value, &point) || len(point) != 5 {
 		return Destination{}, false
 	}
-	ref, _ := point[0].(string)
+	var mode string
+	if err := json.Unmarshal(point[1], &mode); err != nil || mode != "/XYZ" {
+		return Destination{}, false
+	}
+	var ref string
+	if err := json.Unmarshal(point[0], &ref); err != nil {
+		return Destination{}, false
+	}
 	page := pages[ref]
 	if page == 0 {
 		return Destination{}, false
@@ -125,23 +210,38 @@ func (o destinationObjects) point(value any, pages map[any]int) (Destination, bo
 	if len(box) != 4 {
 		return Destination{}, false
 	}
-	x, hasX := canonjson.AsNumber(point[2])
-	y, hasY := canonjson.AsNumber(point[3])
-	left, hasLeft := canonjson.AsNumber(box[0])
-	top, hasTop := canonjson.AsNumber(box[3])
+	x, hasX := parseJSONNumber(point[2])
+	y, hasY := parseJSONNumber(point[3])
+	left, hasLeft := parseJSONNumber(box[0])
+	top, hasTop := parseJSONNumber(box[3])
 	return Destination{Page: page, X: x - left, Y: top - y}, hasX && hasY && hasLeft && hasTop
 }
 
-func (o destinationObjects) mediaBox(ref string) []any {
+func (o destinationObjects) mediaBox(ref string) []json.RawMessage {
 	seen := map[string]bool{}
 	for ref != "" && !seen[ref] {
 		seen[ref] = true
-		page := o.dict(ref)
-		if value := page["/MediaBox"]; value != nil {
-			box, _ := o.resolve(value).([]any)
-			return box
+		var page qpdfPageDict
+		if !o.decodeRef(ref, &page) {
+			return nil
 		}
-		ref, _ = page["/Parent"].(string)
+		if len(page.MediaBox) > 0 && string(page.MediaBox) != "null" {
+			var box []json.RawMessage
+			if o.decode(page.MediaBox, &box) {
+				return box
+			}
+			return nil
+		}
+		ref = page.Parent
 	}
 	return nil
+}
+
+func parseJSONNumber(raw json.RawMessage) (float64, bool) {
+	var num json.Number
+	if err := json.Unmarshal(raw, &num); err != nil || num == "" {
+		return 0, false
+	}
+	value, err := strconv.ParseFloat(string(num), 64)
+	return value, err == nil
 }

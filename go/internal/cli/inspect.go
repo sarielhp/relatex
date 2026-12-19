@@ -14,7 +14,6 @@ import (
 	"github.com/sarielhp/relatex/internal/bundle"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/mathexport"
-	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/tablemodel"
@@ -170,14 +169,9 @@ func (i *inspection) summary() ojson.Object {
 		count, _ := types.Get(kind).(int64)
 		types = types.Set(kind, count+1)
 	}
-	items, _ := i.doc.Assets["items"].(map[string]any)
-	assetIDs := []string{}
-	for id := range items {
-		assetIDs = append(assetIDs, id)
-	}
-	sort.Strings(assetIDs)
-	layout, _ := i.payload["layout"].(map[string]any)
-	sourceMap, _ := i.payload["source_map"].(map[string]any)
+	assetIDs := i.doc.AssetIDs()
+	layout := asOptionalMap(i.payload["layout"])
+	sourceMap := asOptionalMap(i.payload["source_map"])
 	var pages, wordCount any
 	if layout != nil {
 		pages = int64(bundle.LayoutPageCount(layout))
@@ -198,8 +192,8 @@ func (i *inspection) summary() ojson.Object {
 
 func (i *inspection) inspectNode(id, projection string) (ojson.Object, error) {
 	node, ok := i.doc.Nodes[id]
-	rawNode, rawOK := i.rawNodes[id].(map[string]any)
-	if !ok || !rawOK {
+	rawNode := asOptionalMap(i.rawNodes[id])
+	if !ok || rawNode == nil {
 		failRuntime("Unknown node: %s", id)
 	}
 	result := ojson.Object{{"node", rawNode}, {"owners", i.nodeOwners(id)}}
@@ -222,12 +216,11 @@ func (i *inspection) inspectNode(id, projection string) (ojson.Object, error) {
 }
 
 func (i *inspection) inspectAsset(id string) ojson.Object {
-	items, _ := i.doc.Assets["items"].(map[string]any)
-	asset, ok := items[id].(map[string]any)
+	asset, ok := i.doc.LookupAsset(id)
 	if !ok {
 		failRuntime("Unknown asset: %s", id)
 	}
-	data := mediamodel.NewMediaAsset(asset).Data
+	data := asset.Data
 	if !i.raw {
 		data = withoutDataURIs(data)
 	}
@@ -245,13 +238,7 @@ func withoutDataURIs(data map[string]any) map[string]any {
 	copied := maps.Clone(data)
 	representations := map[string]any{}
 	for name, item := range fetchMap(data, "representations") {
-		entry := map[string]any{}
-		for key, value := range requireMap(item) {
-			if key != "data_uri" {
-				entry[key] = value
-			}
-		}
-		representations[name] = entry
+		representations[name] = without(requireMap(item), "data_uri")
 	}
 	copied["representations"] = representations
 	return copied
@@ -306,8 +293,8 @@ func occupancyRecord(rows [][]string) []any {
 const glyphSourceSchema = "source-map-2.0"
 
 func (i *inspection) inspectWord(id string) ojson.Object {
-	sourceMap, ok := i.payload["source_map"].(map[string]any)
-	if !ok {
+	sourceMap := asOptionalMap(i.payload["source_map"])
+	if sourceMap == nil {
 		failRuntime("Bundle has no source map")
 	}
 	candidates := append(append([]any{}, fetchList(sourceMap, "words")...), listOr(sourceMap, "logical_words")...)
@@ -322,10 +309,10 @@ func (i *inspection) inspectWord(id string) ojson.Object {
 		failRuntime("Unknown word: %s", id)
 	}
 	sources := ojson.Object{}
-	catalog, _ := sourceMap["sources"].(map[string]any)
+	catalog := asOptionalMap(sourceMap["sources"])
 	for _, value := range fetchList(word, "origins") {
 		file := fetchString(requireMap(value), "file")
-		data, _ := catalog[file].(map[string]any)
+		data := asOptionalMap(catalog[file])
 		var entry any
 		if data != nil {
 			entry = data
@@ -347,6 +334,11 @@ func (i *inspection) inspectWord(id string) ojson.Object {
 	}
 	return ojson.Object{{"word", word}, {"fragments", fragments}, {"glyphs", i.wordGlyphs(sourceMap, fragments)}, {"sources", sources},
 		{"coordinates", fetchValue(sourceMap, "coordinates")}, {"pdf_sha256", fetchValue(sourceMap, "pdf_sha256")}}
+}
+
+func asOptionalMap(value any) map[string]any {
+	m, _ := value.(map[string]any)
+	return m
 }
 
 // wordGlyphs: source map 2 words come from TeX's glyph map, not from the PDF layout's glyphs.
@@ -434,7 +426,7 @@ func (i *inspection) inlineUses() []inlineUse {
 			for index, cell := range table.Data.Cells {
 				for _, inline := range fetchList(records.CellRecordAt(index), "content") {
 					var typed *paperdoc.Span
-					if inlineMap, ok := inline.(map[string]any); ok {
+					if inlineMap := asOptionalMap(inline); inlineMap != nil {
 						typed = paperdoc.SpanFromMap(inlineMap)
 					}
 					uses = append(uses, inlineUse{owner: ownerID, table: fetchValue(spanMap, "id"),

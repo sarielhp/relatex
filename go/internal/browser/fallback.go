@@ -35,7 +35,7 @@ type Fallback struct {
 type capturedImage struct{ path, digest string }
 
 func (i capturedImage) record() map[string]any {
-	return map[string]any{"path": i.path, "sha256": i.digest, "source": "sanitized retained MathML in sandboxed Chromium", "resolution_scale": int64(2)}
+	return toCanonMap(capturedImageWire{Path: i.path, SHA256: i.digest, Source: "sanitized retained MathML in sandboxed Chromium", ResolutionScale: 2})
 }
 
 // NewFallback snapshots the document used to render the reading page. resourceRoot is the

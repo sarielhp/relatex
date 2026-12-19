@@ -28,6 +28,10 @@ func (g *RichGrid) bindRecord(c *recordCodec) {
 	field(c, "source_version", &g.SourceVersion, g.SourceVersion != "")
 	bindFlagged(c, "sections", &g.Sections, g.HasSections, sectionsType())
 	fieldFlagged(c, "native_preamble", &g.NativePreamble, g.HasNativePreamble)
+	bindField(c, "vrules", &g.VRules, len(g.VRules) > 0, int64SliceType())
+	bindField(c, "rule_width_sp", &g.RuleWidthSP, g.RuleWidthSP != nil, pointerType(scalarType[int64]()))
+	bindField(c, "double_rule_sep_sp", &g.DoubleRuleSepSP, g.DoubleRuleSepSP != nil, pointerType(scalarType[int64]()))
+	bindField(c, "booktabs_rules", &g.BooktabsRules, g.BooktabsRules != nil, booktabsRulesType())
 	bindField(c, "body_rows", &g.BodyRows, g.BodyRows != nil, integerArrayType())
 	bindField(c, "header_rows", &g.HeaderRows, g.HeaderRows != nil, integerArrayType())
 	bindField(c, "footer_rows", &g.FooterRows, g.FooterRows != nil, integerArrayType())
@@ -106,6 +110,54 @@ func (b *CellBlock) bindRecord(c *recordCodec) {
 	if c.read {
 		b.Start, b.End, b.HasCaption = extent[0], extent[1], c.hasField("caption")
 	}
+}
+
+func int64SliceType() wireType[[]int64] {
+	return wireType[[]int64]{
+		decode: func(raw any) []int64 {
+			list := asList(raw)
+			out := make([]int64, len(list))
+			for i, item := range list {
+				out[i] = asInt(item)
+			}
+			return out
+		},
+		encode: func(values []int64) any {
+			out := make([]any, len(values))
+			for i, value := range values {
+				out[i] = value
+			}
+			return out
+		},
+	}
+}
+
+func booktabsRulesType() wireType[*tablemodel.BooktabsRules] {
+	return wireType[*tablemodel.BooktabsRules]{
+		decode: func(raw any) *tablemodel.BooktabsRules {
+			if raw == nil {
+				return nil
+			}
+			return tablemodel.DecodeBooktabsRules(asMap(raw))
+		},
+		encode: func(rules *tablemodel.BooktabsRules) any {
+			if rules == nil {
+				return nil
+			}
+			out := map[string]any{}
+			setIf(out, "heavy_rule_width_sp", *ptrOrZero(rules.HeavyRuleWidthSP), rules.HeavyRuleWidthSP != nil)
+			setIf(out, "light_rule_width_sp", *ptrOrZero(rules.LightRuleWidthSP), rules.LightRuleWidthSP != nil)
+			setIf(out, "cmidrule_width_sp", *ptrOrZero(rules.CmidRuleWidthSP), rules.CmidRuleWidthSP != nil)
+			return out
+		},
+	}
+}
+
+func ptrOrZero(p *int64) *int64 {
+	if p == nil {
+		return new(int64(0))
+	}
+	return p
 }
 
 func sectionsType() wireType[map[string][]any] {

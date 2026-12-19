@@ -43,14 +43,14 @@ sudo dnf install bubblewrap mupdf poppler-utils qpdf
 sudo pacman -S --needed bubblewrap mupdf-tools poppler qpdf
 ```
 
-MuPDF supplies `mutool`. Use **1.28.x**. If your distribution ships another series, install a matching MuPDF release separately and point the global `tools.mutool` setting at its executable. Poppler supplies `pdfinfo`, `pdftotext`, `pdftoppm` and `pdftocairo`. Bubblewrap must be allowed to create a sandbox as your regular user.
+MuPDF supplies `mutool`. Use **1.28.x**. Some distributions ship an older series (Debian and Ubuntu ship 1.23.10). If your distribution ships another series, download a 1.28.x source release from [mupdf.com/releases](https://mupdf.com/releases), build and install it separately with `make` and a C compiler (into `/usr/local` or a prefix of your own), and point the global `tools.mutool` setting (or `RELATEX_MUTOOL`) at its `mutool` executable. Poppler supplies `pdfinfo`, `pdftotext`, `pdftoppm` and `pdftocairo`. Bubblewrap must be allowed to create a sandbox as your regular user.
 
 Install the optional packages for the features you use.
 
 - **Browser measurement.** Install Chromium for `--verify-browser` or `--accessible`. On Linux, relatex tries `/usr/bin/chromium` and then `/usr/bin/google-chrome`. For an executable elsewhere, set `tools.browser`, for example to `/snap/bin/chromium` on Ubuntu.
 - **Typst compilation.** Install the `typst` package on Arch. On Debian, Ubuntu, Linux Mint and Fedora, unpack the upstream Typst binary release for your architecture and put `typst` on PATH. Ubuntu’s confined Typst snap cannot read the build files under `~/.cache/relatex`. You can write editable Typst source without the compiler. [Typst releases](https://github.com/typst/typst/releases)
 - **OCR.** Tesseract can read labels in figure images for drafting descriptions. Install its language data as well. OCR does not explain what a figure means.
-- **Tagged PDF validation.** Install the veraPDF CLI with Java for the PDF/UA-2 check. Put its launcher on PATH or set `tools.verapdf` to its path.
+- **Tagged PDF validation.** Install the veraPDF CLI with Java for the PDF/UA-2 check: download and unpack the installer from <https://verapdf.org/software/>, then run `./vera-install`. Put its launcher on PATH or set `tools.verapdf` (or `RELATEX_VERAPDF`) to its path.
 - **Bibliographies, indexes and EPS.** Depending on your sources, TeX may also need BibTeX or Biber, makeindex and epstopdf with Ghostscript. The paper check in step 3 can identify the bibliography program.
 
 ## 2. Install the Linux binaries
@@ -98,7 +98,7 @@ Native conversion is unsupported. The Unix build requires Linux bubblewrap. Use 
 relatex doctor
 ```
 
-Each program has a path and source when found. `MISSING` means required. `optional` is followed by what you lose without it. Also read the MuPDF version note, the missing TeX files, the selected TeX tree and the sandbox line. `Ready.` and exit status 0 mean the required executables and TeX files were found. A MuPDF version warning can still appear. Status 1 means something required is missing. [Installation checks](doctor.md) explains the rest of the report.
+Each program has a path and source when found. `MISSING` means required. `optional` is followed by what you lose without it. Also read the MuPDF version note, the missing TeX files, the selected TeX tree, the `Temporary` directory and the sandbox line. If `/tmp` is short of space on Linux, set `TMPDIR` to another directory (not `/tmp` or `/var/tmp`) or `RELATEX_TMP_ROOT` before running `relatex`. `Ready.` and exit status 0 mean the required executables and TeX files were found. A MuPDF version warning can still appear. Status 1 means something required is missing. [Installation checks](doctor.md) explains the rest of the report.
 
 In the paper directory, substitute your main file's name for `paper.tex`. For a complete example you can type yourself, use [Making your document accessible](accessible-document.md).
 

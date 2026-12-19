@@ -54,8 +54,12 @@ func TestWriteSplitsABookByChapter(t *testing.T) {
 			t.Errorf("chapter 2 lacks %s", expected)
 		}
 	}
-	if !strings.Contains(files[4].HTML, `<aside id="n1"`) || strings.Contains(files[0].HTML, "<main") {
-		t.Errorf("the note belongs with its chapter, and the contents page has no main")
+	if !strings.Contains(files[4].HTML, `<aside id="n1"`) || !strings.Contains(files[0].HTML, `<main id="main"><nav id="contents"`) {
+		t.Errorf("the note belongs with its chapter, and the contents page wraps its contents in main:\n%s", files[0].HTML)
+	}
+	if strings.Count(files[4].HTML, `>Contents</a>`) != 2 {
+		t.Errorf("expected one Contents link at top (page-links) and one at bottom (split-nav), got %d:\n%s",
+			strings.Count(files[4].HTML, `>Contents</a>`), files[4].HTML)
 	}
 	if !strings.Contains(files[0].HTML, `<a href="chapter-01.html#h2a">`) {
 		t.Errorf("contents links point into the files")
@@ -63,11 +67,8 @@ func TestWriteSplitsABookByChapter(t *testing.T) {
 	if !strings.Contains(files[0].HTML, `nav > ol { margin: 0 }`) {
 		t.Errorf("the stylesheet keeps its text")
 	}
-	// The skip link leads to each file's own main; the contents page has none, so to the contents.
-	if !strings.Contains(files[0].HTML, `<a class="skip-link" href="#contents">`) {
-		t.Errorf("the contents page's skip link leads to the contents")
-	}
-	for _, file := range files[1:] {
+	// Every file including the contents page has a main element, so the skip link always targets #main.
+	for _, file := range files {
 		if !strings.Contains(file.HTML, `<a class="skip-link" href="#main">`) || !strings.Contains(file.HTML, `<main id="main">`) {
 			t.Errorf("%s: the skip link leads to the file's main", file.Name)
 		}
@@ -95,11 +96,11 @@ func TestContentsPageTitleJoinsTheBanner(t *testing.T) {
 	}
 }
 
-func TestCheckRefusesAStraySkipLink(t *testing.T) {
+func TestCheckRefusesMissingMainOnContentsPage(t *testing.T) {
 	files, _ := Write(bookDocument(bookCounters), bookPage)
-	files[0].HTML = strings.Replace(files[0].HTML, `class="skip-link" href="#contents"`, `class="skip-link" href="#h0"`, 1)
+	files[0].HTML = strings.Replace(strings.Replace(files[0].HTML, `<main id="main">`, "", 1), `</main>`, "", 1)
 	if err := Check(bookPage, files); err == nil {
-		t.Fatalf("a contents page skip link elsewhere passed")
+		t.Fatalf("a contents page without main passed")
 	}
 }
 
@@ -150,6 +151,19 @@ func TestNames(t *testing.T) {
 		"Index": "book-index", "∑": "section"} {
 		if got := slug(title); got != want {
 			t.Errorf("slug(%q) = %q, want %q", title, got, want)
+		}
+	}
+}
+
+func TestSkipLinkFocusSurvivesContentsAndChapterSplit(t *testing.T) {
+	page := strings.Replace(bookPage, `<main id="main">`, `<main id="main" tabindex="-1">`, 1)
+	files, reason := Write(bookDocument(bookCounters), page)
+	if files == nil {
+		t.Fatal(reason)
+	}
+	for _, file := range files {
+		if strings.Count(file.HTML, `<main id="main" tabindex="-1">`) != 1 {
+			t.Errorf("%s lost the skip link's focus target", file.Name)
 		}
 	}
 }

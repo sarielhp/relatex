@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
+	"github.com/sarielhp/relatex/internal/pagetree"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
@@ -31,19 +32,44 @@ func (p *Paper) headingTag(identifier string) string {
 	return "h" + strconv.Itoa(level)
 }
 
+// The split can hide a separate number and put its text in the next
+// heading's name. Keep that first line free of focus attributes.
+func (p *Paper) separateNumberCandidate(id string) bool {
+	parent := p.doc.Nodes[p.parentMap()[id]]
+	if parent == nil || len(parent.Children) < 2 || parent.Children[0] != id {
+		return false
+	}
+	next := p.doc.Nodes[parent.Children[1]]
+	return next != nil && next.Type == "heading"
+}
+
 // headingName is the accessible name a heading without text needs (axe and Ace's empty-heading):
 // a heading of formulas only is named by the text its formulas show (as its contents entry is),
 // and a heading of rules only (titlesec's rule after a title, a box before an appendix's title)
 // is decoration, hidden from assistive technology. A heading with text needs nothing.
 func headingName(node *paperdoc.Node, content string) string {
-	decoration := true
+	decoration, picture, formula := true, false, false
 	for _, span := range node.Content {
 		if span.Text != nil && strings.TrimSpace(*span.Text) != "" {
 			return ""
 		}
 		decoration = decoration && (span.Type == "rule" || span.Type == "text")
+		picture = picture || span.Type == "image"
+		formula = formula || span.Type == "math"
 	}
-	if name := visibleText(content); name != "" {
+	if picture && !formula {
+		// The image already has a name. Its SVG may contain unrelated labels.
+		return ""
+	}
+	name := mathHeadingName(content)
+	if picture {
+		var parts []string
+		for _, child := range pagetree.Parse(content).Children {
+			parts = append(parts, strings.Fields(child.HeadingText())...)
+		}
+		name = strings.Join(parts, " ")
+	}
+	if name != "" {
 		return " aria-label=\"" + htmlkit.Escape(name) + "\""
 	}
 	if decoration {

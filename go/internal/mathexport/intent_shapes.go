@@ -287,11 +287,24 @@ var transposeSigns = []string{"⊤", "⊺", "𝖳"}
 func transposes(root *Node, italic bool) []placement {
 	found := []placement{}
 	for _, node := range withSelf(root) {
-		if node.Name != "msup" || len(node.Elements()) != 2 {
+		if node.Name != "msup" && node.Name != "msubsup" {
 			continue
 		}
-		base, script := node.Elements()[0], scriptSign(node.Elements()[1])
+		parts := node.Elements()
+		if node.Name == "msup" && len(parts) != 2 || node.Name == "msubsup" && len(parts) != 3 {
+			continue
+		}
+		base, script := parts[0], scriptSign(parts[len(parts)-1])
 		if script == nil || !transposeSign(script, italic) {
+			continue
+		}
+		if node.Name == "msubsup" {
+			// Count all plausible signs together. Skipping an unsupported one
+			// could put its intent on a different, ambiguous italic T.
+			if base.Name != "mi" || tokenString(base) == "" || strings.TrimSpace(strings.Join(textsOf(parts[1]), "")) == "" {
+				return nil
+			}
+			found = append(found, indexedTranspose(node, base, parts[1]))
 			continue
 		}
 		msup := node
@@ -306,6 +319,15 @@ func transposes(root *Node, italic bool) []placement {
 		}
 	}
 	return found
+}
+
+// indexedTranspose names the complete subscripted identifier without moving
+// either script. Giving an existing subscript row an arg adds a removable wrapper.
+func indexedTranspose(node, base, index *Node) placement {
+	return func(names *argNames) {
+		indexed := "indexed-by($" + names.of(base) + ",$" + names.of(index) + ")"
+		setIntent(node, call(mathintent.Transpose, indexed))
+	}
 }
 
 // scriptSign is the token a script shows, spaces left out (\mkern before the T of a macro).

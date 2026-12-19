@@ -120,7 +120,7 @@ func TestPaintKeepsTheExistingDegradation(t *testing.T) {
 	if err := source.captureTablePaint(reading.ReportRecord{}, doc); err != nil {
 		t.Fatal(err)
 	}
-	if err := source.captureSourceFonts(nil, doc); err != nil {
+	if err := source.captureSourceFontRecords(nil, doc); err != nil {
 		t.Fatal(err)
 	}
 	if len(doc.Extra) != 0 || len(source.diagnostics.Entries()) != 2 {
@@ -158,9 +158,9 @@ func TestAuthorAndDerivedMathReturnRefusedEvidence(t *testing.T) {
 	exactRefusal(t, err, `key not found: "occurrences"`, true)
 	blockScratch(t)
 	doc := &paperdoc.Document{}
-	err = (&Source{}).formulaTeX(doc)
+	err = (&Source{engine: "lualatex"}).formulaTeX(doc)
 	mustHavePrefix(t, err, "mkdir ")
-	err = (&Source{}).authorMathSource(inspectionRecord{}, doc)
+	err = (&Source{engine: "lualatex"}).authorMathSource(inspectionRecord{}, doc)
 	mustHavePrefix(t, err, "mkdir ")
 }
 
@@ -170,7 +170,8 @@ func TestFrontMatterAdaptersReturnRefusals(t *testing.T) {
 	if _, err := titleNoteMark(nil, doc, "b"); err == nil {
 		t.Fatal("invalid MathML was accepted")
 	}
-	doc.ExternalLinks = map[string]any{"items": []any{}}
+	doc.ExternalLinks = nil
+	doc.Extra = map[string]any{"external_links": map[string]any{"items": []any{}}}
 	_, err := frontMailtos(doc, nil)
 	exactRefusal(t, err, "expected an object, got []interface {}", false)
 	record := &frontRecord{frontpage.Frontmatter{Authors: []frontpage.Author{{Emails: []string{"invalid"}}}}}

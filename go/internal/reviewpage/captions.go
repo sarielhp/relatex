@@ -1,7 +1,6 @@
 package reviewpage
 
 import (
-	"path/filepath"
 	"slices"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
@@ -44,7 +43,7 @@ func (x *floatIndex) floatOf(block string) string {
 // caption's block, the block's innermost figure float is looked up in the document, and the figures are those with
 // a place in that float (an outer caption also shows the pictures of its sub-floats). Nothing is matched by text:
 // the report's caption text drops the math the document keeps. When no figure file is found, why says so for the card.
-func captionImages(paper Paper, index *floatIndex, figures []*figdesc.Figure, item map[string]any) (files []string, why string) {
+func captionImages(paper Paper, index *floatIndex, figures []*figdesc.Figure, item map[string]any) (files []*figdesc.Figure, why string) {
 	block := text(item["block"])
 	switch {
 	case paper.Doc == nil || index == nil:
@@ -59,7 +58,7 @@ func captionImages(paper Paper, index *floatIndex, figures []*figdesc.Figure, it
 	}
 	for _, figure := range figures {
 		if slices.Contains(figure.Floats, float) {
-			files = append(files, filepath.Join(paper.Output, filepath.FromSlash(figure.File)))
+			files = append(files, figure)
 		}
 	}
 	if len(files) == 0 {

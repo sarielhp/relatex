@@ -1,6 +1,8 @@
 package htmlkit
 
 import (
+	"strings"
+
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/tablemodel"
 )
@@ -17,11 +19,8 @@ func MustTableLayout(table *tablemodel.Table, records *tablemodel.TableRecords, 
 	return layout, records
 }
 
-// TableNameNode is the table_grid a table_float names with its first caption (a11y-804): the ids of
-// the table and of its caption. A float of several top-level tables (subtables with their own
-// captions) names none, a presumed layout keeps role="presentation" (an aria-labelledby would
-// override it, a11y-802), and nested tables are never reached: they sit in a grid's cells.
-func TableNameNode(root string, float *paperdoc.Node, nodes map[string]*paperdoc.Node) (table, caption string, named bool) {
+// singleCaptionTable finds a table_float's first float_caption and sole non-presentational table_grid span.
+func singleCaptionTable(root string, float *paperdoc.Node, nodes map[string]*paperdoc.Node) (table, caption string, ok bool) {
 	if float == nil || float.Type != "table_float" {
 		return "", "", false
 	}
@@ -34,9 +33,6 @@ func TableNameNode(root string, float *paperdoc.Node, nodes map[string]*paperdoc
 	if caption == "" {
 		return "", "", false
 	}
-	if CaptionHasMathNode(float, nodes) {
-		return "", "", false // a caption with formulas is read where it stands, never copied as a name (decision 196, item 14)
-	}
 	spans := topLevelTableSpans(float, nodes)
 	if len(spans) != 1 || spans[0].Grid == nil || tablemodel.PresentationalRecord(root, spans[0].Grid.Map(), gridNodeTypes(spans[0].Grid, nodes)) {
 		return "", "", false
@@ -45,6 +41,64 @@ func TableNameNode(root string, float *paperdoc.Node, nodes map[string]*paperdoc
 		failLookup("id")
 	}
 	return *spans[0].ID, caption, true
+}
+
+// TableNameNode is the table_grid a table_float names with its first caption (a11y-804): the ids of
+// the table and of its caption. A float of several top-level tables (subtables with their own
+// captions) names none, a presumed layout keeps role="presentation" (an aria-labelledby would
+// override it, a11y-802), and nested tables are never reached: they sit in a grid's cells.
+func TableNameNode(root string, float *paperdoc.Node, nodes map[string]*paperdoc.Node) (table, caption string, named bool) {
+	if explicitCaptionName(float, nodes) {
+		return "", "", false
+	}
+	return singleCaptionTable(root, float, nodes)
+}
+
+// ExplicitTableCaptionNode returns a table_float's sole non-presentational table_grid and its caption id
+// when a formula or picture needs its alternative in a plain text name.
+func ExplicitTableCaptionNode(root string, float *paperdoc.Node, nodes map[string]*paperdoc.Node) (table, caption string, ok bool) {
+	if !explicitCaptionName(float, nodes) {
+		return "", "", false
+	}
+	return singleCaptionTable(root, float, nodes)
+}
+
+// CaptionPlainText flattens a caption node to normalized plain text, calling mathText for each math node.
+func CaptionPlainText(caption *paperdoc.Node, nodes map[string]*paperdoc.Node, mathText func(*paperdoc.Node) string) string {
+	var builder strings.Builder
+	appendCaptionText(&builder, caption, nodes, mathText)
+	return strings.Join(strings.Fields(builder.String()), " ")
+}
+
+func appendCaptionText(builder *strings.Builder, node *paperdoc.Node, nodes map[string]*paperdoc.Node, mathText func(*paperdoc.Node) string) {
+	if node == nil {
+		return
+	}
+	for _, span := range node.Content {
+		if span == nil {
+			continue
+		}
+		switch span.Type {
+		case "image":
+			if namedPicture(span) {
+				builder.WriteString(*span.Alt)
+			}
+		case "math":
+			if span.Node != nil && mathText != nil {
+				builder.WriteString(mathText(nodes[*span.Node]))
+			}
+		default:
+			if span.Text != nil {
+				builder.WriteString(*span.Text)
+			}
+		}
+	}
+	for _, child := range node.Children {
+		if block := nodes[child]; block != nil && block.Type != "math" {
+			builder.WriteByte(' ')
+			appendCaptionText(builder, block, nodes, mathText)
+		}
+	}
 }
 
 // TableNamesOf are the tables every table_float in a document's nodes names, by table_grid id.
@@ -64,8 +118,18 @@ func TableNamesOf(root string, nodes map[string]*paperdoc.Node) map[string]strin
 // carries an aria-labelledby. A table_float whose table the caption names (TableNameNode) names the
 // caption once, at the table: its figure is role="group".
 func FigureGroupedNode(root string, float *paperdoc.Node, nodes map[string]*paperdoc.Node) bool {
-	_, _, named := TableNameNode(root, float, nodes)
+	_, _, named := singleCaptionTable(root, float, nodes)
 	return named || CaptionHasMathNode(float, nodes)
+}
+
+func namedPicture(span *paperdoc.Span) bool {
+	return span.Type == "image" && span.ExternalLink == nil && (span.Decorative == nil || !*span.Decorative) && !UndescribedSpan(span)
+}
+
+// A reference to a whole caption also reads the picture's disclosure
+// controls. Name the table from its printed words and alternatives instead.
+func explicitCaptionName(float *paperdoc.Node, nodes map[string]*paperdoc.Node) bool {
+	return captionContains(float, nodes, true)
 }
 
 // CaptionHasMathNode says whether a float's first caption holds a formula. Browsers flatten MathML in an
@@ -73,28 +137,32 @@ func FigureGroupedNode(root string, float *paperdoc.Node, nodes map[string]*pape
 // neither its table nor its figure: the float is a plain group and the caption, MathML intact, is read
 // where it stands.
 func CaptionHasMathNode(float *paperdoc.Node, nodes map[string]*paperdoc.Node) bool {
+	return captionContains(float, nodes, false)
+}
+
+func captionContains(float *paperdoc.Node, nodes map[string]*paperdoc.Node, pictures bool) bool {
 	if float == nil {
 		return false
 	}
 	for _, child := range float.Children {
 		if node := nodes[child]; node != nil && node.Type == "float_caption" {
-			return holdsMath(node, nodes)
+			return holdsAlternative(node, nodes, pictures)
 		}
 	}
 	return false
 }
 
-func holdsMath(node *paperdoc.Node, nodes map[string]*paperdoc.Node) bool {
+func holdsAlternative(node *paperdoc.Node, nodes map[string]*paperdoc.Node, pictures bool) bool {
 	if node == nil {
 		return false
 	}
 	for _, span := range node.Content {
-		if span != nil && span.Type == "math" {
+		if span != nil && (span.Type == "math" || pictures && namedPicture(span)) {
 			return true
 		}
 	}
 	for _, child := range node.Children {
-		if holdsMath(nodes[child], nodes) {
+		if holdsAlternative(nodes[child], nodes, pictures) {
 			return true
 		}
 	}

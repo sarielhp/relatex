@@ -119,6 +119,7 @@ func assemble(p *page, documents []contentDocument, staging string, left map[str
 	files, items, spine := packageFiles(p, documents, pages, staging, left)
 	metadata.Identifier = identifier(options.Source, files)
 	metadata.Access.Pages = len(pages)
+	metadata.Access.HasPrintSource = options.PrintSource != ""
 	if len(pages) > 0 {
 		metadata.Source = options.PrintSource
 		metadata.PageBreakSource = pageBreakSource(options.PrintSource, metadata.Title)
@@ -158,6 +159,7 @@ func packageFiles(p *page, documents []contentDocument, pages []pageEntry, stagi
 		items = append(items, item{itemID(document.name, taken), document.name, mediaType(document.name), properties(document)})
 		spine = append(spine, document.name)
 	}
+	spine = append(spine, NavigationName)
 	owners := idOwners(documents)
 	for _, relative := range resourceFiles(staging) {
 		if left[relative] {
@@ -227,12 +229,16 @@ func publicationMetadata(doc *paperdoc.Document, p *page, options Options) Metad
 	metadata := Metadata{Title: p.title(), Language: htmlkit.DocumentLanguageOf(doc), Modified: options.Modified,
 		Access: evidence(p)}
 	metadata.Access.Claim = options.Claim
+	metadata.Access.FallbackTitle = !htmlkit.HasRealTitle(doc, metadata.Title)
 	metadata.Access.Drafts = imagesWithProvenance(doc, "model")
 	metadata.Access.Sampled = imagesWithProvenance(doc, "sampled")
 	if metadata.Modified == "" {
 		metadata.Modified = ModifiedDate("")
 	}
 	if front, ok := doc.FrontmatterRecord(); ok {
+		if abstract, has := front["abstract"].(string); has {
+			metadata.Description = strings.Join(strings.Fields(abstract), " ")
+		}
 		authors, _ := front["authors"].([]any)
 		for _, author := range authors {
 			entry, isMap := author.(map[string]any)

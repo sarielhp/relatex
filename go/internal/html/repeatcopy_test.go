@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sarielhp/relatex/internal/figures"
+	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/tablemodel/tablefixture"
 )
 
@@ -57,5 +59,61 @@ func TestUnrepeatedRowFormulaKeepsItsAnchor(t *testing.T) {
 	page := testPaper(nil, repeatedHeadNodes()).richTableSpan(testSpan(tableSpan("t", repeatedHeadGrid([]int{0, 1, 2}))))
 	if strings.Count(page, "<math") != 1 || strings.Count(page, "id='n-fixture-0-0'") != 1 || strings.Contains(page, "data-repeat-of") {
 		t.Errorf("a single print lost its formula's anchor")
+	}
+}
+
+func TestRepeatedRowNoteHasOneReturnTarget(t *testing.T) {
+	for _, pages := range [][][]int{{{0, 1, 2}}, {{0, 1}, {0, 2}}} {
+		grid := repeatedHeadGrid(pages...)
+		cell := asMap(listOf(grid["cells"])[1])
+		cell["content"] = append(listOf(cell["content"]), map[string]any{
+			"type": "note_reference", "callsite": "c1", "target": "n1", "text": "1",
+		})
+		paper := testPaper(nil, repeatedHeadNodes())
+		page := paper.richTableSpan(testSpan(tableSpan("t", grid)))
+		note := testNode(map[string]any{"type": "note", "number": "1", "labels": []any{}, "callsites": []any{map[string]any{"id": "c1"}}})
+		page += paper.noteNode("n1", note)
+		for part, want := range map[string]int{
+			`id="c1"`: 1, `href="#c1"`: 1, `href="#n1"`: len(pages),
+			`role="doc-noteref"`: len(pages), `data-repeat-of="c1"`: len(pages) - 1,
+		} {
+			if got := strings.Count(page, part); got != want {
+				t.Errorf("%d pages: %s occurs %d times, want %d", len(pages), part, got, want)
+			}
+		}
+		if len(pages) > 1 && strings.Index(page, `id="c1"`) > strings.Index(page, `data-occurrence="1"`) {
+			t.Error("footnote link should return to the first print")
+		}
+	}
+}
+
+func TestRepeatedPictureSharesOnlyTheDescription(t *testing.T) {
+	for _, inline := range []bool{false, true} {
+		img := figure("plot.pdf", "10")
+		if inline {
+			img.span["source"] = "rendered/plot.pdf"
+			fetchMap(img.asset, "representations")["html"] = mediamodel.Encoded([]byte(labelledCrop), "image/svg+xml")
+		}
+		img.span["alt"], img.span["long_description"], img.span["description_details"] = "Trend", "Falls", "One step"
+		doc := figurePaper(img)
+		grid := repeatedHeadGrid([]int{0, 1}, []int{0, 2}, []int{0})
+		asMap(listOf(grid["cells"])[1])["content"] = fetchList(fetchMap(fetchMap(doc, "nodes"), "n-0"), "content")
+		p := testPaper(doc, repeatedHeadNodes())
+		p.figures, _ = figures.Plan("../../..", doc)
+		page := p.withLongDescriptions(func() string { return p.richTableSpan(testSpan(tableSpan("t", grid))) })
+		for part, count := range map[string]int{
+			`id="n-0-image"`: 1, `id="n-0-image-print-2"`: 1, `id="n-0-image-print-3"`: 1,
+			`id="n-0-image-summary"`: 1, `id="n-0-image-more"`: 1,
+			`id="n-0-image-description"`: 1, `id="n-0-image-details"`: 1,
+			`aria-describedby="n-0-image-description" aria-details="n-0-image-details"`: 3,
+		} {
+			if got := strings.Count(page, part); got != count {
+				t.Errorf("inline %t: %s occurs %d times, want %d", inline, part, got, count)
+			}
+		}
+		if inline && (strings.Count(page, `id="n-0-image-font_1_1"`) != 1 ||
+			!strings.Contains(page, `xlink:href="#n-0-image-print-3-font_1_1"`)) {
+			t.Error("a printed SVG reused the first one's fragment IDs")
+		}
 	}
 }

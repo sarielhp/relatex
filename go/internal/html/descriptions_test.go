@@ -47,12 +47,12 @@ func TestImageSpanWritesDecorativeAndLongDescriptions(t *testing.T) {
 		t.Errorf("described image %s", got)
 	}
 	disclosure := `</p><details id="n-0-image-details" data-kind="long-description" class="long-description">` +
-		`<summary>Description of the figure</summary><p id="n-0-image-description">The error falls &lt;fast&gt;.</p></details>`
+		`<summary id="n-0-image-summary" aria-labelledby="n-0-image-summary n-0-image">Description of the figure</summary><p id="n-0-image-description">The error falls &lt;fast&gt;.</p></details>`
 	if page := paragraphHTML(document); !strings.HasSuffix(page, disclosure) {
 		t.Errorf("described paragraph %s", page)
 	}
 	document["language"] = map[string]any{"tag": "de"}
-	if german := paragraphHTML(document); !strings.Contains(german, `<summary lang="en">`) {
+	if german := paragraphHTML(document); !strings.Contains(german, `<summary lang="en" id="n-0-image-summary" aria-labelledby="n-0-image-summary n-0-image">`) {
 		t.Errorf("a German page's disclosure label %s", german)
 	}
 }
@@ -67,8 +67,8 @@ func TestImageDetailsAreADisclosureInsideTheDescription(t *testing.T) {
 	described.span["description_details"] = "Step 1 halves it; step 2 <again>."
 	document := figurePaper(described)
 	want := `</p><details id="n-0-image-details" data-kind="long-description" class="long-description">` +
-		`<summary>Description of the figure</summary><p id="n-0-image-description">The error falls.</p>` +
-		`<details class="figure-details"><summary>More about this figure</summary><p>Step 1 halves it; step 2 &lt;again&gt;.</p></details></details>`
+		`<summary id="n-0-image-summary" aria-labelledby="n-0-image-summary n-0-image">Description of the figure</summary><p id="n-0-image-description">The error falls.</p>` +
+		`<details class="figure-details"><summary id="n-0-image-more" aria-labelledby="n-0-image-more n-0-image">More about this figure</summary><p>Step 1 halves it; step 2 &lt;again&gt;.</p></details></details>`
 	if page := paragraphHTML(document); !strings.HasSuffix(page, want) {
 		t.Errorf("paragraph with details %s", page)
 	}
@@ -76,7 +76,8 @@ func TestImageDetailsAreADisclosureInsideTheDescription(t *testing.T) {
 		t.Errorf("image %s", got)
 	}
 	document["language"] = map[string]any{"tag": "de"}
-	if german := paragraphHTML(document); strings.Count(german, `<summary lang="en">`) != 2 {
+	if german := paragraphHTML(document); !strings.Contains(german, `<summary lang="en" id="n-0-image-summary" aria-labelledby="n-0-image-summary n-0-image">`) ||
+		!strings.Contains(german, `<summary lang="en" id="n-0-image-more" aria-labelledby="n-0-image-more n-0-image">`) {
 		t.Errorf("a German page's labels %s", german)
 	}
 }
@@ -98,7 +99,7 @@ func TestRelatexAltWritesTheSameDisclosures(t *testing.T) {
 	if image != sidecarImage || page != sidecarPage {
 		t.Errorf("source_macro differs from the sidecar's markup:\n%s\n%s", page, sidecarPage)
 	}
-	if !strings.Contains(page, `<details class="figure-details"><summary>More about this figure</summary><p>Step 1 halves it.</p></details></details>`) {
+	if !strings.Contains(page, `<details class="figure-details"><summary id="n-0-image-more" aria-labelledby="n-0-image-more n-0-image">More about this figure</summary><p>Step 1 halves it.</p></details></details>`) {
 		t.Errorf("details %s", page)
 	}
 }
@@ -128,6 +129,61 @@ func TestImageInACaptionedFloatIsNamedByItsCaption(t *testing.T) {
 	for _, unwanted := range []string{"aria-describedby", "aria-labelledby"} {
 		if strings.Contains(page, unwanted) {
 			t.Errorf("%s repeats the caption: %s", unwanted, page)
+		}
+	}
+}
+
+func TestAdjacentDescriptionsIdentifyBothPictures(t *testing.T) {
+	a, b := figure("figs/one.pdf", "10"), figure("figs/two.pdf", "11")
+	a.span["alt"], a.span["long_description"], a.span["description_details"] = "Plot", "Falls", "One step"
+	b.span["alt"], b.span["long_description"], b.span["description_details"] = "Plot", "Rises", "Two steps"
+	doc := figurePaper(a, b)
+	nodes := fetchMap(doc, "nodes")
+	first := asMap(nodes["n-0"])
+	first["content"] = append(fetchList(first, "content"), fetchList(asMap(nodes["n-1"]), "content")[0])
+	delete(nodes, "n-1")
+	doc["block_order"] = []any{"n-0"}
+	page := paragraphHTML(doc)
+	for _, want := range []string{
+		`aria-labelledby="n-0-image-summary n-0-image">Description of the figure (1 of 2)</summary><p id="n-0-image-description">Falls`,
+		`aria-labelledby="n-0-image-more n-0-image">More about this figure (1 of 2)</summary><p>One step`,
+		`aria-labelledby="n-1-image-summary n-1-image">Description of the figure (2 of 2)</summary><p id="n-1-image-description">Rises`,
+		`aria-labelledby="n-1-image-more n-1-image">More about this figure (2 of 2)</summary><p>Two steps`,
+	} {
+		if strings.Count(page, want) != 1 {
+			t.Errorf("expected one %q in %s", want, page)
+		}
+	}
+}
+
+func TestMultipleCaptionsNameOnlyTheirPictures(t *testing.T) {
+	for _, order := range [][]any{
+		{"ca", "n-0", "cb", "n-1"}, {"n-0", "ca", "n-1", "cb"}, {"n-0", "n-1", "ca", "cb"},
+	} {
+		doc := figurePaper(figure("a.pdf", "10"), figure("b.pdf", "11"))
+		nodes := fetchMap(doc, "nodes")
+		for _, id := range []string{"n-0", "n-1"} {
+			asMap(nodes[id])["type"] = "paragraph"
+		}
+		for id, name := range map[string]string{"ca": "Figure 3", "cb": "Figure 4"} {
+			nodes[id] = map[string]any{"type": "float_caption", "id": id, "children": []any{id + "-text"}}
+			nodes[id+"-text"] = map[string]any{"type": "paragraph", "id": id + "-text", "children": []any{},
+				"content": []any{map[string]any{"type": "text", "text": name + ": A comparison."}}}
+		}
+		nodes["f"] = map[string]any{"id": "f", "type": "figure_float", "children": order}
+		p := testPaper(doc, nodes)
+		p.figures, _ = figures.Plan("../../..", doc)
+		page := p.RenderNode("f")
+		if strings.Count(page, `data-undescribed="true"`) != 2 {
+			t.Errorf("a caption cannot replace a description: %s", page)
+		}
+		if order[1] == "n-1" {
+			if strings.Count(page, `alt="Undescribed image"`) != 2 {
+				t.Errorf("assumed caption pairing: %s", page)
+			}
+		} else if strings.Count(page, `alt="Figure 3"`) != 1 || strings.Count(page, `alt="Figure 4"`) != 1 ||
+			strings.Index(page, `alt="Figure 3"`) > strings.Index(page, `alt="Figure 4"`) {
+			t.Errorf("wrong names for %v: %s", order, page)
 		}
 	}
 }

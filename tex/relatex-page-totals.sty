@@ -40,7 +40,16 @@
           \addtocounter{page}{1}%
         }
 \def\ltd@pages@cached{\@ifundefined{r@TotPages}{0}{\expandafter\expandafter\expandafter\@firstoftwo\csname r@TotPages\endcsname}}
+\AddToHook{shipout/before}[relatex-page-geometry]{%
+ \directlua{ltd.page_totals.observe_geometry_delta(%
+   \ifcsname if@twocolumn\endcsname\if@twocolumn true\else false\fi\else nil\fi)}}
 \AddToHook{begindocument/end}{%
+ \directlua{ltd.page_totals.observe_geometry(%
+   \@ifundefined{if@twocolumn}{nil}{\if@twocolumn true\else false\fi},%
+   \@ifundefined{if@twoside}{nil}{\if@twoside true\else false\fi},%
+   \@ifundefined{if@leqno}{nil}{\if@leqno true\else false\fi},%
+   \@ifundefined{iftagsleft@}{nil}{\iftagsleft@ true\else false\fi},%
+   \@ifclassloaded{beamer}{true}{false})}%
  \@ifpackageloaded{totpages}{%
   \ifx\TotPages@putlabel\ltd@pages@plain
    \directlua{if ltd.page_totals.supported() then token.set_macro('ltd@pages@known','yes','global') end}%

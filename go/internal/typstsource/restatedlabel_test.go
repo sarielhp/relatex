@@ -3,6 +3,8 @@ package typstsource
 import (
 	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
 )
 
 func lemma(id, paragraph string) (map[string]any, map[string]any) {
@@ -32,7 +34,7 @@ func TestRestatedTheoremWithALabelIsReferable(t *testing.T) {
 func TestFormulaLessDisplayPlacesItsLabel(t *testing.T) {
 	display := map[string]any{"id": "d", "type": "display_math", "content": []any{text("(3)")}}
 	output, placed := renderTest(t, testDocument([]map[string]any{display}, nil, map[string][2]string{"ineq:1": {"d", "3"}}))
-	if placed["ineq:1"] != anchor || !strings.Contains(output, "<ineq:1>") {
+	if placed["ineq:1"] != markup.Anchor || !strings.Contains(output, "<ineq:1>") {
 		t.Errorf("label not placed (%v):\n%s", placed, output)
 	}
 }
@@ -76,5 +78,56 @@ func TestEmptyLabelIsPlaced(t *testing.T) {
 	output, placed := renderTest(t, document)
 	if placed[unnamedLabel] == "" || !strings.Contains(output, "<l->") {
 		t.Errorf("empty label not placed (%v):\n%s", placed, output)
+	}
+}
+
+func TestUnnumberedDocumentRestatedTheoremNoDuplicateNumberArg(t *testing.T) {
+	semantics := map[string]any{"kind": "theorem", "title": "Claim", "environment": "document"}
+	thm := map[string]any{"id": "t1", "type": "theorem", "semantics": semantics, "children": []any{"p1"}}
+	p1 := map[string]any{"id": "p1", "type": "paragraph", "content": []any{text("Claim. True.")}}
+	output, _ := renderTest(t, testDocument([]map[string]any{thm}, []map[string]any{p1}, nil))
+	if !strings.Contains(output, "#claim(number: none, restated: true)[True.]") {
+		t.Errorf("unexpected number arguments in restated document theorem:\n%s", output)
+	}
+}
+
+func TestRootLevelTheoremHoistsScopeRules(t *testing.T) {
+	semantics := map[string]any{"kind": "theorem", "title": "Lemma", "printed_head": "Lemma 1."}
+	thm := map[string]any{"id": "t1", "type": "theorem", "semantics": semantics, "children": []any{"p1"}}
+	p1 := map[string]any{"id": "p1", "type": "paragraph", "content": []any{text("Lemma 1. Holds.")}}
+	doc := map[string]any{
+		"root": "root",
+		"nodes": map[string]any{
+			"root": map[string]any{"id": "root", "type": "document", "children": []any{"t1"}},
+			"t1":   thm,
+			"p1":   p1,
+		},
+		"labels": map[string]any{},
+	}
+	output, _ := renderTest(t, doc)
+	if !strings.Contains(output, "#let lemma = ltd-theorem(") {
+		t.Errorf("root-level theorem did not hoist its helper:\n%s", output)
+	}
+}
+
+func TestTabbingMergesDoNotDuplicateConsecutiveLabels(t *testing.T) {
+	nodes := map[string]any{
+		"root": map[string]any{"id": "root", "type": "document", "children": []any{"sec"}},
+		"sec":  map[string]any{"id": "sec", "type": "section", "children": []any{"l1", "l2", "b1", "l3", "b2"}},
+		"l1":   map[string]any{"id": "l1", "type": "paragraph", "content": []any{text("1.")}},
+		"l2":   map[string]any{"id": "l2", "type": "paragraph", "content": []any{text("1a.")}},
+		"b1":   map[string]any{"id": "b1", "type": "paragraph", "content": []any{text("First entry")}},
+		"l3":   map[string]any{"id": "l3", "type": "paragraph", "content": []any{text("2.")}},
+		"b2":   map[string]any{"id": "b2", "type": "paragraph", "content": []any{text("Second entry")}},
+	}
+	doc := map[string]any{"root": "root", "nodes": nodes, "labels": map[string]any{
+		"tab:a": map[string]any{"target": "l2", "number": "1a"},
+	}}
+	output, _ := renderTest(t, doc)
+	if strings.Count(output, "1a.") != 1 {
+		t.Errorf("tabbing label duplicated:\n%s", output)
+	}
+	if !strings.Contains(output, "<tab:a>") {
+		t.Errorf("consumed tabbing label anchor dropped:\n%s", output)
 	}
 }

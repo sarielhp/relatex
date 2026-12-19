@@ -23,6 +23,9 @@ func (s *Sidecar) PutDraft(entry Entry) error {
 	if existing, ok := s.Entries[entry.Key]; ok && existing.Provenance != Model {
 		return fmt.Errorf("figure %s has an entry by the author (%s); it is kept", entry.Key, existing.Provenance)
 	}
+	if !HasText(entry.Alt) {
+		return fmt.Errorf("figure %s needs visible alt text", entry.Key)
+	}
 	entry.Provenance = Model
 	rendered := renderEntry(entry)
 	if table := s.table(figuresTable, entry.Key); table != nil {
@@ -43,7 +46,7 @@ func (s *Sidecar) Accept(key, date string) (accepted bool, err error) {
 	if entry.Provenance != Model {
 		return false, nil
 	}
-	if strings.TrimSpace(entry.Alt) == "" {
+	if !HasText(entry.Alt) {
 		return false, fmt.Errorf("figure %s has no alt text to accept", key)
 	}
 	return true, s.mark(key, Reviewed, date)
@@ -71,6 +74,10 @@ func (s *Sidecar) mark(key, provenance, date string) error {
 	return s.reparse()
 }
 
+func invisible(text string) bool {
+	return strings.TrimSpace(text) != "" && !HasText(text)
+}
+
 // Set writes the text of one field of key's entry, alt, long (decision 110) or details (decision
 // 125), keeping the rest of the entry, its comments and its provenance (a model draft stays a draft
 // until accepted); an empty text removes a long description or details. A figure without an entry
@@ -78,6 +85,9 @@ func (s *Sidecar) mark(key, provenance, date string) error {
 func (s *Sidecar) Set(key, field, text string) error {
 	if !slices.Contains([]string{"alt", "long", "details"}, field) {
 		return fmt.Errorf("an entry's text is alt, long or details, not %s", field)
+	}
+	if invisible(text) {
+		return fmt.Errorf("figure %s needs visible text in %s or an empty string to clear it", key, field)
 	}
 	text = Normalize(text)
 	if err := s.checkSet(key, field, text); err != nil {
@@ -96,16 +106,24 @@ func (s *Sidecar) Set(key, field, text string) error {
 		}
 		s.appendLines(renderEntry(entry))
 	default:
-		line := []string{field + " = " + quoteString(text)}
-		if text == "" {
-			line = nil
-		}
-		if existing, has := table.fields[field]; has {
-			s.replace(existing.start, existing.end, line)
-		} else {
-			end := fieldsEnd(table)
-			s.replace(end, end, line)
-		}
+		return s.setField(table, field, text)
+	}
+	return s.reparse()
+}
+
+// setField updates a single string setting, keeping unrelated lines in place.
+func (s *Sidecar) setField(table *section, field, text string) error {
+	var line []string
+	if text != "" {
+		line = []string{field + " = " + quoteString(text)}
+	}
+	if existing, has := table.fields[field]; has {
+		s.replace(existing.start, existing.end, line)
+	} else if text != "" {
+		end := fieldsEnd(table)
+		s.replace(end, end, line)
+	} else {
+		return nil
 	}
 	return s.reparse()
 }
@@ -248,8 +266,11 @@ func (s *Sidecar) MarkSampled(key, date, judges, sample string) (marked bool, er
 	if !ok {
 		return false, fmt.Errorf("no entry for figure %s in %s", key, FileName)
 	}
-	if entry.Provenance != Model || strings.TrimSpace(entry.Alt) == "" {
+	if entry.Provenance != Model {
 		return false, nil
+	}
+	if !HasText(entry.Alt) {
+		return false, fmt.Errorf("figure %s has no alt text to sample", key)
 	}
 	if strings.TrimSpace(judges) == "" || strings.TrimSpace(sample) == "" {
 		return false, fmt.Errorf("figure %s: a sampled entry names its judges and its sample", key)

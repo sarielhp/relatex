@@ -4,6 +4,9 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
+	"github.com/sarielhp/relatex/internal/typstsource/theorems"
 )
 
 // theoremWith is a theorem node named title whose semantics carry printed as printed_head (none when printed is nil),
@@ -15,7 +18,7 @@ func theoremWith(title string, printed any, spans ...string) (map[string]any, ma
 	}
 	content := []any{}
 	for _, text := range spans {
-		if text == marker {
+		if text == markup.Marker {
 			// A formula: LIPIcs sets its "▶" ornament as one.
 			content = append(content, map[string]any{"type": "math", "node": "m"})
 			continue
@@ -29,23 +32,23 @@ func theoremWith(title string, printed any, spans ...string) (map[string]any, ma
 // formula in the text, so the head is the printed span with its full stop dropped, and the theorem stays a theorem.
 func TestUnnumberedTheoremNameWithMath(t *testing.T) {
 	node, first := theoremWith("Well ordering property of $N$", "Well ordering property of N.",
-		"Well ordering property of ", marker, ". Every set")
+		"Well ordering property of ", markup.Marker, ". Every set")
 	node["semantics"].(map[string]any)["numbered"] = false
-	e := &exporter{}
-	head, ok := e.theoremHead(paperdoc.NodeFromMap(node), paperdoc.NodeFromMap(first))
-	if !ok || head.supplement != "Well ordering property of N" || head.number != nil {
+	e := hosted(core.DocFacts{}, &testWriter{})
+	head, ok := theorems.TheoremHead(e.ctx, core.Env{}, paperdoc.NodeFromMap(node), paperdoc.NodeFromMap(first))
+	if !ok || head.Supplement() != "Well ordering property of N" || head.Number() != nil {
 		t.Errorf("head = %+v, %v, want the printed name as an unnumbered supplement", head, ok)
 	}
 }
 
-func headSummary(head theoremHead, ok bool) (supplement, number string, noted bool, skip int) {
+func headSummary(head theorems.Head, ok bool) (supplement, number string, noted bool, skip int) {
 	if !ok {
 		return "-", "-", false, -1
 	}
-	if head.number != nil {
-		number = *head.number
+	if numbered := head.Number(); numbered != nil {
+		number = *numbered
 	}
-	return head.supplement, number, head.title != nil, head.skip
+	return head.Supplement(), number, head.Title() != nil, head.Skip()
 }
 
 // The theorem-head switch: where the paragraph opens with the head the collector saw print, the Typst head is read in
@@ -74,12 +77,12 @@ func TestPrintedTheoremHead(t *testing.T) {
 		{"not where the text opens", "Lemma", "Lemma 4.", []string{"Lemma 3. Let"}, "Lemma", "3", false, 9},
 		{"untitled", "", "Claim 5.", []string{"Claim 5. Let"}, "Claim", "5", false, 9},
 		{"untitled number only", "", "2.1.", []string{"2.1. Let"}, "", "", false, 0},
-		{"ornament as a formula", "Lemma", "▶ Lemma 2.1.", []string{marker, " Lemma 2.1. Let X"}, "Lemma", "2.1", false, 13},
-		{"legacy misses the formula ornament", "Lemma", nil, []string{marker, " Lemma 2.1. Let X"}, "-", "-", false, -1}} {
+		{"ornament as a formula", "Lemma", "▶ Lemma 2.1.", []string{markup.Marker, " Lemma 2.1. Let X"}, "Lemma", "2.1", false, 13},
+		{"legacy misses the formula ornament", "Lemma", nil, []string{markup.Marker, " Lemma 2.1. Let X"}, "-", "-", false, -1}} {
 		t.Run(test.name, func(t *testing.T) {
-			e := &exporter{}
+			e := hosted(core.DocFacts{}, &testWriter{})
 			node, first := theoremWith(test.title, test.printed, test.spans...)
-			supplement, number, noted, skip := headSummary(e.theoremHead(paperdoc.NodeFromMap(node), paperdoc.NodeFromMap(first)))
+			supplement, number, noted, skip := headSummary(theorems.TheoremHead(e.ctx, core.Env{}, paperdoc.NodeFromMap(node), paperdoc.NodeFromMap(first)))
 			if supplement != test.supplement || number != test.number || noted != test.noted || skip != test.skip {
 				t.Errorf("head %q %q noted %v skip %d, want %q %q %v %d", supplement, number, noted, skip,
 					test.supplement, test.number, test.noted, test.skip)
@@ -91,11 +94,11 @@ func TestPrintedTheoremHead(t *testing.T) {
 // A restated theorem printed as its name and a reference to the labelled theorem ("Definition" and a reference
 // printing "1.1"): the reference's own full stop does not end the head early, so the head is the printed name.
 func TestRestatedHeadWithReference(t *testing.T) {
-	node, first := theoremWith("Definition SetDef", "Definition 1.1.", "Definition", marker, ".", " Let x")
+	node, first := theoremWith("Definition SetDef", "Definition 1.1.", "Definition", markup.Marker, ".", " Let x")
 	node["semantics"].(map[string]any)["numbered"] = false
-	e := &exporter{}
-	head, ok := e.theoremHead(paperdoc.NodeFromMap(node), paperdoc.NodeFromMap(first))
-	if !ok || head.supplement != "Definition 1.1" || head.number != nil || head.skip != 13 {
+	e := hosted(core.DocFacts{}, &testWriter{})
+	head, ok := theorems.TheoremHead(e.ctx, core.Env{}, paperdoc.NodeFromMap(node), paperdoc.NodeFromMap(first))
+	if !ok || head.Supplement() != "Definition 1.1" || head.Number() != nil || head.Skip() != 13 {
 		t.Errorf("head = %+v, %v, want the printed name as an unnumbered supplement", head, ok)
 	}
 }
@@ -115,8 +118,8 @@ func TestTranslatedTheoremHead(t *testing.T) {
 		{"Una proposizione.", "-", false, false},
 	} {
 		node, first := theoremWith("Example", nil, test.text)
-		e := &exporter{}
-		head, ok := e.theoremHead(paperdoc.NodeFromMap(node), paperdoc.NodeFromMap(first))
+		e := hosted(core.DocFacts{}, &testWriter{})
+		head, ok := theorems.TheoremHead(e.ctx, core.Env{}, paperdoc.NodeFromMap(node), paperdoc.NodeFromMap(first))
 		supplement, _, noted, _ := headSummary(head, ok)
 		if ok != test.ok || supplement != test.supplement || noted != test.noted {
 			t.Errorf("%q: head = %q noted %v ok %v", test.text, supplement, noted, ok)

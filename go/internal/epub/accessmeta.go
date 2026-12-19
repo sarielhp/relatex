@@ -19,6 +19,9 @@ type Accessibility struct {
 	Formulas int // formulas, written as MathML
 	Headings int // headings, the structure a reader navigates
 	Pages    int // page-break markers of the print edition, listed in the page list
+	// HasPrintSource is whether a print edition (dc:source) exists; EPUB Accessibility 1.1 requires
+	// pageNavigation only when a print source exists.
+	HasPrintSource bool
 	// Claim is the WCAG conformance the accessibility report establishes (WCAGClaim); "" claims none.
 	Claim string
 	// Diagnostic is whether the report makes no claim or the page still carries the diagnostic notice
@@ -26,6 +29,9 @@ type Accessibility struct {
 	// decision (decision 196, item 12), so a diagnostic package claims no conformance, whatever the report
 	// established.
 	Diagnostic bool
+	// FallbackTitle is whether the package's title is empty or a generic placeholder
+	// (htmlkit.IsPlaceholderTitle) rather than a title from the document (WCAG 2.4.2).
+	FallbackTitle bool
 }
 
 // conformanceProfile prefixes the claim of the package (EPUB Accessibility 1.1, section 2.1).
@@ -35,10 +41,10 @@ const conformanceProfile = "EPUB Accessibility 1.1 - "
 const certifier = "relatex accessibility checks (axe-core and structural checks of the export)"
 
 // conformance is the package's dcterms:conformsTo, or "" when it claims none: the report's claim,
-// on a package that also offers the print edition's pages (a publication with a print source
-// gives its page navigation), and never beside the diagnostic notice.
+// on a package that offers page navigation when a print source exists (EPUB Accessibility 1.1
+// requires pageNavigation only with a print source), and never beside the diagnostic notice.
 func conformance(access Accessibility) string {
-	if access.Diagnostic || access.Claim != htmlkit.WCAGClaim || access.Pages == 0 || access.Drafts > 0 {
+	if access.Diagnostic || access.Claim != htmlkit.WCAGClaim || (access.HasPrintSource && access.Pages == 0) || access.Drafts > 0 || access.FallbackTitle {
 		return ""
 	}
 	return conformanceProfile + access.Claim
@@ -107,7 +113,9 @@ func summary(access Accessibility) string {
 		parts = append(parts, "The publication conforms to "+claim+", as established by the export's accessibility checks.")
 	case access.Diagnostic:
 		parts = append(parts, "Conformance to EPUB Accessibility 1.1 and WCAG is not claimed: full conversion verification is incomplete.")
-	case access.Claim == htmlkit.WCAGClaim && access.Pages == 0:
+	case access.FallbackTitle:
+		parts = append(parts, "Conformance to EPUB Accessibility 1.1 is not claimed: the publication has no descriptive title.")
+	case access.Claim == htmlkit.WCAGClaim && access.HasPrintSource && access.Pages == 0:
 		parts = append(parts, "Conformance to EPUB Accessibility 1.1 is not claimed: the publication has no page list of its print edition.")
 	default:
 		parts = append(parts, "Conformance to EPUB Accessibility 1.1 and WCAG is not claimed: the accessibility checks have not established it.")

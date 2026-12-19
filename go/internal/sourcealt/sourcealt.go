@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sarielhp/relatex/internal/fold"
+	"github.com/sarielhp/relatex/internal/figdesc"
 )
 
 // ShortLimit is the longest text, in characters, used whole as an alternative; a longer
@@ -234,7 +234,7 @@ func (e *Evidence) describeRecord(row AltRecord, descriptions bool) (Description
 	if Placeholder(alt) {
 		return Description{}, false
 	}
-	if row.Artifact || (row.HasAlt && alt == "") {
+	if row.Artifact || (row.HasAlt && strings.TrimSpace(row.Alt) == "") {
 		return Description{Decorative: true}, true
 	}
 	if alt != "" {
@@ -317,5 +317,5 @@ func Placeholder(alt string) bool {
 
 // Normalize is a text as one line: runs of white space as one space.
 func Normalize(value string) string {
-	return strings.TrimSpace(fold.SqueezeASCIISpace(value, " "))
+	return figdesc.Normalize(value)
 }

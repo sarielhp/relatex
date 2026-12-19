@@ -130,8 +130,7 @@ func (r *destResolver) retarget(dict pdfDict) bool {
 	return true
 }
 
-// element is the structure destination for a destination: [element /XYZ left top zoom] or
-// [element /Fit].
+// element replaces only the page reference with the element at the visual target.
 func (r *destResolver) element(dest pdfValue) pdfArray {
 	explicit := r.explicit(dest, 0)
 	if len(explicit) < 2 {
@@ -142,14 +141,50 @@ func (r *destResolver) element(dest pdfValue) pdfArray {
 	if !ok {
 		return nil
 	}
-	top := 0.0
-	if textOf(explicit[1]) == "/XYZ" && len(explicit) > 3 {
-		if value := numberOf(explicit[3]); value != 0 {
-			_, top = r.w.file.frameOf(r.w.pages[index]).layout(numberOf(explicit[2]), value)
+	frame := r.w.file.frameOf(r.w.pages[index])
+	target := r.at(index+1, r.destinationTop(frame, explicit))
+	return append(pdfArray{pdfStringValue(target)}, explicit[1:]...)
+}
+
+// destinationTop is the first displayed row of the target. A null coordinate
+// retains the viewer's position, which we cannot know. Numeric zero is a real
+// coordinate. On quarter turns, user-space x determines the displayed row.
+func (r *destResolver) destinationTop(frame pageFrame, dest pdfArray) float64 {
+	quarter := frame.rotate == 90 || frame.rotate == 270
+	row := func(x, y int) float64 {
+		index := y
+		if quarter {
+			index = x
+		}
+		if index < 2 || index >= len(dest) {
+			return 0
+		}
+		number, ok := r.w.file.resolve(dest[index]).(pdfNumber)
+		if !ok {
+			return 0
+		}
+		var ux, uy float64
+		if quarter {
+			ux = numberOf(number)
+		} else {
+			uy = numberOf(number)
+		}
+		_, top := frame.layout(ux, uy)
+		return top
+	}
+	switch textOf(dest[1]) {
+	case "/XYZ":
+		return row(2, 3)
+	case "/FitH", "/FitBH":
+		return row(0, 2)
+	case "/FitV", "/FitBV":
+		return row(2, 0)
+	case "/FitR":
+		if len(dest) >= 6 {
+			return min(row(2, 3), row(4, 5))
 		}
 	}
-	target := r.at(index+1, top)
-	return append(pdfArray{pdfStringValue(target)}, explicit[1:]...)
+	return 0
 }
 
 // at is the first element whose content begins at or below top on the page, else the page's last,

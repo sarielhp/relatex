@@ -109,3 +109,47 @@ func (n *Node) setElements(elements []*Node) {
 		child.Parent = n
 	}
 }
+
+// MathCAT can treat a parenthesized expression before an upright letter
+// in a table as chemistry, reading (1−λ)C as just "1 C" (sample 82).
+// Ask for a literal reading of the simple arithmetic group only.
+func protectCellArithmetic(row *Node) {
+	children := row.Elements()
+	for index, next := range children {
+		if index == 0 || next.Name != "mi" || next.Get("mathvariant") != "normal" {
+			continue
+		}
+		word := tokenString(next)
+		if len(word) != 1 || word[0] < 'A' || word[0] > 'Z' {
+			continue
+		}
+		group := children[index-1]
+		if !simpleArithmetic(group) {
+			continue
+		}
+		for ancestor := row; ancestor != nil; ancestor = ancestor.Parent {
+			if ancestor.Name == "mtd" {
+				group.SetAttribute("intent", ":literal")
+				break
+			}
+		}
+	}
+}
+
+func simpleArithmetic(group *Node) bool {
+	if group.Name != "mrow" || len(group.Attrs) != 0 {
+		return false
+	}
+	parts := group.Elements()
+	if len(parts) != 5 || parts[0].Name != "mo" || tokenString(parts[0]) != "(" || parts[4].Name != "mo" || tokenString(parts[4]) != ")" {
+		return false
+	}
+	for _, part := range parts {
+		if part.Has("intent") || part.Has("arg") || len(part.Elements()) != 0 {
+			return false
+		}
+	}
+	operand := func(n *Node) bool { return digits(n) || oneCharacter(n) }
+	return operand(parts[1]) && operand(parts[3]) && parts[2].Name == "mo" &&
+		slices.Contains([]string{"+", "−", "×", "="}, tokenString(parts[2]))
+}

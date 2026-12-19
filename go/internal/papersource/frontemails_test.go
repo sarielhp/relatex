@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/diagnostics"
+	"github.com/sarielhp/relatex/internal/extlinks"
 	"github.com/sarielhp/relatex/internal/frontmatter"
 	"github.com/sarielhp/relatex/internal/frontpage"
 	"github.com/sarielhp/relatex/internal/paperdoc"
@@ -109,7 +110,7 @@ func TestFrontMailtoNamesTheUnderscoreAsPrinted(t *testing.T) {
 		Nodes: map[string]*paperdoc.Node{
 			"p1": {Type: "paragraph", Content: []*paperdoc.Span{{Type: "text", Text: &txt, ExternalLink: &link}}},
 		},
-		ExternalLinks: map[string]any{"items": map[string]any{"l1": map[string]any{"href": "mailto:judy99xxxx$_$sample@example.org"}}},
+		ExternalLinks: &extlinks.Graph{Items: map[string]extlinks.LinkItem{"l1": {Href: "mailto:judy99xxxx$_$sample@example.org"}}},
 	}
 	if got, err := frontMailtos(document, frontNodes(document)); err != nil || !slices.Equal(got, []string{"judy99xxxx_sample@example.org"}) {
 		t.Errorf("%q", got)
@@ -166,9 +167,9 @@ func TestFrontMailtosAreTheLinksBeforeTheFirstHeading(t *testing.T) {
 			"h1": {Type: "heading"},
 			"p2": {Type: "paragraph", Content: []*paperdoc.Span{{Type: "text", Text: &txt, ExternalLink: &l2}}},
 		},
-		ExternalLinks: map[string]any{"items": map[string]any{
-			"l1": map[string]any{"href": "mailto:alice100xxx@example.org"},
-			"l2": map[string]any{"href": "mailto:body@x.org"},
+		ExternalLinks: &extlinks.Graph{Items: map[string]extlinks.LinkItem{
+			"l1": {Href: "mailto:alice100xxx@example.org"},
+			"l2": {Href: "mailto:body@x.org"},
 		}},
 	}
 	if got, err := frontMailtos(document, frontNodes(document)); err != nil || !slices.Equal(got, []string{"alice100xxx@example.org"}) {

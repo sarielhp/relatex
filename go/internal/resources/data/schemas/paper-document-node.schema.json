@@ -96,6 +96,10 @@
     "mathml": {
       "type": "string"
     },
+    "role_mark": {
+      "const": true,
+      "description": "True when the collector observed this inline script math node inside an authors, address, or email role (outside footnotes and page decorations)."
+    },
     "tex": {
       "type": "object",
       "required": [
@@ -280,7 +284,9 @@
             "theorem",
             "equation",
             "float",
-            "caption"
+            "caption",
+            "proof",
+            "note"
           ]
         },
         "printed_number": {
@@ -289,7 +295,70 @@
         },
         "printed_head": {
           "type": "string",
-          "description": "A theorem's or a float caption's head as the collector saw it print (collector step 7), as folded text: a theorem's name, number, note and punctuation, an ornament included; a caption's kind and number. Empty for a head observed empty. Absent where the probe did not observe it: readers then derive the head from the first paragraph's or the caption's text."
+          "description": "A theorem's or a float caption's head as the collector saw it print (collector step 7), as folded text: a theorem's name, number, note and punctuation, an ornament included; a caption's kind and number; a proof's head (the proof name or the optional argument of the proof environment, with its punctuation). Empty for a head observed empty. Absent where the probe did not observe it: readers then derive the head from the first paragraph's or the caption's text."
+        },
+        "starred": {
+          "type": "boolean",
+          "description": "Whether the float environment spans both columns (figure*, table*, \\@xdblfloat)."
+        },
+        "width_sp": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The float container's compiled TeX width (\\linewidth or float box width) in scaled points."
+        },
+        "height_sp": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The float box's compiled TeX height plus depth in scaled points."
+        },
+        "placement": {
+          "type": "string",
+          "description": "The float's placement specifier (\"H\", \"t\", \"b\", \"p\", \"htbp\", etc.)."
+        },
+        "note_kind": {
+          "enum": [
+            "footnote",
+            "endnote",
+            "marginpar",
+            "title_note",
+            "bibnote"
+          ],
+          "description": "A note node's semantic kind (footnote, endnote, marginpar, title_note, bibnote)."
+        },
+        "heading_parts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "prefix": {
+              "type": "string"
+            },
+            "number": {
+              "type": "string"
+            },
+            "separator": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "description": "A heading's pre-split prefix, number, separator and title."
+        },
+        "caption_parts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "head": {
+              "type": "string"
+            },
+            "separator": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            }
+          },
+          "description": "A float caption's pre-split head, separator and body."
         }
       }
     }

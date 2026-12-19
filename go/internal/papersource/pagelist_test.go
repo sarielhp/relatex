@@ -6,6 +6,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/diagnostics"
+	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/reading"
 )
@@ -101,6 +102,58 @@ func TestPrintedNumberDisagreementIsADiagnostic(t *testing.T) {
 	}
 	if source.pageLabels[2] != "2" {
 		t.Errorf("page 2 is labelled %q", source.pageLabels[2])
+	}
+}
+
+func TestPaperdocPageNumbersMatchesPrintedLabels(t *testing.T) {
+	header := map[string]any{"kind": "header", "protocol": "0.6", "adapter": "external", "extensions": []any{"printed-0.1"}}
+	records := []map[string]any{header,
+		{"kind": "page", "type": "number", "page": int64(1), "printed": "i"},
+		{"kind": "page", "type": "number", "page": int64(2), "printed": "1"},
+		{"kind": "page", "type": "number", "page": int64(3), "printed": `\textbf{2}`},
+		{"kind": "diagnostic", "code": "printed_fact", "role": "page_number", "entity": int64(3), "printed": map[string]any{"text": "2"}},
+	}
+	input := testReadingStream(t, records)
+	want := printedLabels(input.PrintedPages())
+	inspection := map[string]any{
+		"reading": map[string]any{
+			"status": "verified", "blocks": []any{},
+			"structure": map[string]any{"status": "verified", "nodes": []any{
+				map[string]any{"id": int64(0), "role": "document", "content": []any{}},
+			}},
+			"targets":     []any{},
+			"math_rows":   []any{},
+			"notes":       map[string]any{"status": "verified", "notes": []any{}, "diagnostics": []any{}},
+			"diagnostics": []any{},
+		},
+		"math":          []any{},
+		"semantics":     map[string]any{},
+		"diagnostics":   filterRecordKind(records, "diagnostic"),
+		"typed_records": filterTypedRecords(records),
+		"math_retention": map[string]any{
+			"status": "verified", "occurrences": []any{}, "diagnostics": []any{},
+		},
+	}
+	diags, err := newStageDiagnostics("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := paperdoc.BuildFromInspection(inspection, paperdoc.BuildInput{
+		Root:        "../../..",
+		Identity:    paperdoc.Identity{ID: new("test"), InputSHA256: strings.Repeat("a", 64)},
+		Assets:      &mediamodel.Inventory{Status: "unverified"},
+		Diagnostics: diags,
+	})
+	if err != nil {
+		t.Fatalf("BuildFromInspection failed: %v", err)
+	}
+	if len(doc.PageNumbers) != len(want) {
+		t.Fatalf("doc.PageNumbers = %v, want %v", doc.PageNumbers, want)
+	}
+	for page, label := range want {
+		if doc.PageNumbers[page] != label {
+			t.Errorf("doc.PageNumbers[%d] = %q, want %q", page, doc.PageNumbers[page], label)
+		}
 	}
 }
 

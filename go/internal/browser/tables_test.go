@@ -3,9 +3,11 @@ package browser
 import (
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/stagefail"
 )
@@ -150,5 +152,30 @@ func expectPanicValue(t *testing.T, want any) {
 	got := recover()
 	if got != want {
 		t.Fatalf("recovered %#v, want original panic %#v", got, want)
+	}
+}
+
+func TestRichTableRequiresExactHeaders(t *testing.T) {
+	check := richCheck{headerMap: &htmlkit.TableHeaderMap{Headers: map[string]string{"s": "label-b group-b"}}}
+	check.verifyHeaders(readCell(map[string]any{"headers": "label-b group-b"}), "s")
+	check.verifyHeaders(readCell(map[string]any{}), "label-b")
+	for _, observed := range []map[string]any{{}, {"headers": nil}, {"headers": "label-b group-a"}, {"headers": "label-b"}, {"headers": "group-b label-b"}} {
+		msg := failure(func() { check.verifyHeaders(readCell(observed), "s") })
+		if !strings.Contains(msg, "header associations for cell s") {
+			t.Errorf("accepted wrong headers %v: %s", observed, msg)
+		}
+	}
+}
+
+func TestBrowserMeasuresHeaderTargets(t *testing.T) {
+	table := `<table><thead><tr><th id="col" scope="col">Label B</th></tr></thead><tbody><tr><td headers="col">s</td></tr></tbody></table>`
+	inventory := script(repositoryRoot(t), "table_inventory.js")
+	values := longPage(t, table, inventory, `(document.querySelector('td').setAttribute('headers','other'),`+inventory+`)`)
+	for i, want := range []string{"col", "other"} {
+		rows := asListVal(asMap(asListVal(values[i])[0])["rows"])
+		cell := readCell(asListVal(asMap(rows[1])["cells"])[0])
+		if cell.headers.raw != want {
+			t.Errorf("headers %v, want %q", cell.headers.raw, want)
+		}
 	}
 }

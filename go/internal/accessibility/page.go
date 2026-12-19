@@ -2,11 +2,13 @@ package accessibility
 
 import (
 	"errors"
+	stdhtml "html"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/gaplocate"
+	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
@@ -19,7 +21,26 @@ var (
 	mathID      = regexp.MustCompile(`\bid=(?:"([^"]*)"|'([^']*)')`)
 	// headingOpener: a heading element, or a run-in title's span with role heading (decision 088 amendment 1).
 	headingOpener = regexp.MustCompile(`<h([1-6])\b[^>]*>|<span class="runin-heading" role="heading" aria-level="([1-6])">`)
+	titleElement  = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title>`)
 )
+
+// titleItems checks WCAG 2.4.2 (Page Titled) unconditionally on every HTML page: a page whose
+// <title> is missing, empty, or one of relatex's generic fallback strings ("Reading copy",
+// "Untitled document") when frontmatter does not record that title is a gap.
+func titleItems(doc *paperdoc.Document, page []byte) []Item {
+	match := titleElement.FindSubmatch(page)
+	if match == nil {
+		return []Item{{Kind: ItemTitle, Problem: "missing"}}
+	}
+	title := strings.Join(strings.Fields(stdhtml.UnescapeString(string(match[1]))), " ")
+	if title == "" {
+		return []Item{{Kind: ItemTitle, Problem: "empty"}}
+	}
+	if !htmlkit.HasRealTitle(doc, title) {
+		return []Item{{Kind: ItemTitle, Problem: "fallback", Text: title}}
+	}
+	return []Item{}
+}
 
 // formulaItems: the page's <math> elements without a text alternative (alttext).
 func formulaItems(page []byte) []Item {

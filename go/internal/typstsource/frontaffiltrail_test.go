@@ -27,7 +27,7 @@ func trailingDocument(lastAffiliation []any) map[string]any {
 // prints after that affiliation, as the formula the model set it in.
 func TestTrailingAffiliationMarkPrints(t *testing.T) {
 	output, _ := renderTest(t, trailingDocument([]any{text("2 College, Cambridge"), mathSpan("m1")}))
-	if !strings.Contains(output, "College, Cambridge#super[$ast.op$]") {
+	if !strings.Contains(output, `College, Cambridge#super[$""^(ast.op)$]`) {
 		t.Errorf("want the trailing mark after the affiliation in:\n%s", output)
 	}
 	if strings.Contains(output, "Engine Lab, London#super[") {
@@ -50,7 +50,7 @@ func TestDigitOnlyMathIsNoTrailingMark(t *testing.T) {
 	}{
 		"$2$":       {digitNode("dm", "2"), ""},
 		"$100$":     {digitNode("dm", "100"), ""},
-		"$^{*}$":    {starNode("dm", "∗"), "#super[$ast.op$]"},
+		"$^{*}$":    {starNode("dm", "∗"), `#super[$""^(ast.op)$]`},
 		`$\dagger$`: {daggerNode("dm"), "#super[$\"\"^(dagger)$]"},
 	} {
 		document := trailingDocument([]any{text("2 College, Cambridge"), mathSpan("dm")})
@@ -62,6 +62,20 @@ func TestDigitOnlyMathIsNoTrailingMark(t *testing.T) {
 		if tc.want == "" && strings.Contains(output, "Cambridge#super[") {
 			t.Errorf("%s: no trailing mark wanted in:\n%s", name, output)
 		}
+	}
+}
+
+// A text span carrying line_break starts a new line: a mark after the break trails no
+// affiliation from the line above, while a mark before the break still trails its line's end.
+func TestTrailingAffiliationMarkStopsAtALineBreak(t *testing.T) {
+	brk := map[string]any{"type": "text", "text": " ", "line_break": true}
+	marked, _ := renderTest(t, trailingDocument([]any{text("2 College, Cambridge"), mathSpan("m1"), brk}))
+	if !strings.Contains(marked, `College, Cambridge#super[$""^(ast.op)$]`) {
+		t.Errorf("a mark before the line break must trail the affiliation:\n%s", marked)
+	}
+	unmarked, _ := renderTest(t, trailingDocument([]any{text("2 College, Cambridge"), brk, mathSpan("m1")}))
+	if strings.Contains(unmarked, "Cambridge#super[") {
+		t.Errorf("a mark after the line break must not trail the line above:\n%s", unmarked)
 	}
 }
 

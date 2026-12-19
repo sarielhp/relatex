@@ -12,11 +12,7 @@ import (
 	"github.com/sarielhp/relatex/internal/rubynum"
 )
 
-// Column header rows (decision 088). A table's header rows are a longtable's declared head, or
-// the rows above the first full-width rule when that rule sets them apart from the body; a cell
-// of those rows holding text renders as <th scope="col">. A table the source does not mark this
-// way has no header cells: a layout is never guessed into a data table. The acceptance reads the
-// rule on its own (lib/relatex/table_header_rows.rb).
+// Column header rows (decision 088): longtable's head or rows above the first full-width rule.
 const (
 	// headerCoverage is the share of the table's width a full-width rule covers.
 	headerCoverage = 0.98
@@ -37,11 +33,7 @@ type boundaryRule struct {
 	thickness float64
 }
 
-// How a table's header rows are known (HeaderSource): the author's hint (decision 131), the
-// tagging project's header-rows setting, longtable's declared head, booktabs' \midrule under a
-// heavier \toprule (decision 131), a rule that sets them apart, \multicolumn group headings over a
-// row of column labels (decision 131), or a bold first row over a body that is not bold (decision
-// 111, inferred).
+// How a table's header rows are known (HeaderSource), ordered in rowReaders.
 const (
 	HeaderAuthor    = "author"
 	HeaderTagging   = "tagging"
@@ -94,7 +86,7 @@ func (l *Layout) inferredRows() ([]int, string) {
 	return nil, ""
 }
 
-// HeaderRows are the table's column header rows, in order; none when the source marks none.
+// HeaderRows are the table's column header rows in order, or none.
 func (l *Layout) HeaderRows() []int {
 	if l.headers != nil {
 		return *l.headers
@@ -103,7 +95,7 @@ func (l *Layout) HeaderRows() []int {
 	if rows == nil {
 		rows, source = l.inferredRows()
 	}
-	if !l.textualRows(rows) {
+	if !l.textualRows(rows, source) {
 		rows, source = []int{}, ""
 	}
 	l.headers, l.headerSource = &rows, source
@@ -132,8 +124,7 @@ func intsFromInt64(values []int64) []int {
 	return result
 }
 
-// HeaderSource is how the header rows are known (one of the Header* sources); "" when the table
-// has none.
+// HeaderSource is how header rows are known, or "" when none.
 func (l *Layout) HeaderSource() string {
 	l.HeaderRows()
 	return l.headerSource
@@ -182,8 +173,7 @@ func HeaderScopes(table *Table) (scopes map[string]string) {
 	return scopes
 }
 
-// PresumedLayout reports whether the typed grid has one row or one column (a grid that does not
-// count them is not), or is a panel layout of figures (panelGrid).
+// PresumedLayout reports whether the grid has <2 rows/cols or arranges figures.
 func PresumedLayout(grid *Grid) bool {
 	if grid == nil {
 		return false
@@ -433,16 +423,16 @@ func panelCell(content []InlineSpan) int {
 	return panelEmpty
 }
 
-// The scope of a header cell: a column header (<th scope="col">, PDF /Scope /Column) or a row
-// header (<th scope="row">, /Scope /Row).
+// HTML and PDF scope values for header cells.
 const (
-	ScopeColumn = "col"
-	ScopeRow    = "row"
+	ScopeColumn   = "col"
+	ScopeRow      = "row"
+	ScopeColgroup = "colgroup"
 )
 
 // CellScope is a cell's header scope, "" for a data cell.
 func (l *Layout) CellScope(cell *Cell) string {
-	if !textCell(cell) && !FormulaCell(cell) && !stackedCell(cell) {
+	if !textCell(cell) && !FormulaCell(cell) && !stackedCell(cell) && !slices.ContainsFunc(cell.Content, imageLabel) {
 		return ""
 	}
 	if withinBounds(l.HeaderRows(), int(cell.Row), int(cell.Rowspan)) {
@@ -457,6 +447,16 @@ func (l *Layout) CellScope(cell *Cell) string {
 // HeaderCell tells whether a cell renders as <th>: a column or a row header (CellScope).
 func (l *Layout) HeaderCell(cell *Cell) bool {
 	return l.CellScope(cell) != ""
+}
+
+// HTMLCellScope keeps row headers local. A rowspan can cover only part of
+// the shared tbody. Explicit headers identify its rows in that case.
+func (l *Layout) HTMLCellScope(cell *Cell) string {
+	scope := l.CellScope(cell)
+	if scope == ScopeColumn && cell.Colspan > 1 {
+		return ScopeColgroup
+	}
+	return scope
 }
 
 // withinBounds: the cell's first and last row (or column) are both among indices.
@@ -691,20 +691,35 @@ func boundaryLines(rule RuleSegment, low, high float64) []boundaryRule {
 	return []boundaryRule{first, second}
 }
 
-// textualRows: the rows hold text only (no image or nested table), and some text at all.
-func (l *Layout) textualRows(rows []int) bool {
-	return len(rows) > 0 && l.textual(func(cell *Cell) bool { return slices.Contains(rows, int(cell.Row)) })
+// A source or accepted alternative can name a declared header. A caption
+// fallback, inferred label or pending model draft cannot.
+func namedImage(alt, provenance string) bool {
+	switch provenance {
+	case "source", "source_macro", "author", "reviewed", "sampled":
+		return strings.TrimSpace(alt) != ""
+	}
+	return false
 }
 
-// textual: the cells member selects hold text only (no image or nested table), and some text at all.
-func (l *Layout) textual(member func(*Cell) bool) bool {
+func imageLabel(span InlineSpan) bool {
+	return span.Type == "image" && span.ImageLabel
+}
+
+func (l *Layout) textualRows(rows []int, source string) bool {
+	return len(rows) > 0 && l.textual(source, func(cell *Cell) bool { return slices.Contains(rows, int(cell.Row)) })
+}
+
+// Only declared headers can include a named image. Keep a picture from
+// turning a layout grid into a data table on the strength of a rule or font.
+func (l *Layout) textual(source string, member func(*Cell) bool) bool {
+	declared := source == HeaderAuthor || source == HeaderTagging || source == HeaderLongtable
 	written := false
 	for _, cell := range l.Model.Data.Cells {
 		if !member(cell) {
 			continue
 		}
 		for _, span := range cell.Content {
-			if !slices.Contains(headerTextTypes, span.Type) && !stackedSpan(span) {
+			if !slices.Contains(headerTextTypes, span.Type) && !stackedSpan(span) && !(declared && imageLabel(span)) {
 				return false
 			}
 		}

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/theorems"
 )
 
 // IEEEtran prints its section heading in Roman numerals and the section prefix of an
@@ -59,10 +61,9 @@ func TestBodyTextTheoremHead(t *testing.T) {
 		{"no punctuation", "Theorem 1 holds for every set", "", "", false},
 	} {
 		node, first := theoremWith("Theorem", "", test.text)
-		e := &exporter{labelsByTarget: map[string][]string{"t": {"k"}},
-			nodes:    map[string]*paperdoc.Node{"t": paperdoc.NodeFromMap(node), "p": paperdoc.NodeFromMap(first)},
-			document: &paperdoc.Document{Labels: map[string]*paperdoc.Label{"k": {Number: new("1")}}}}
-		head, ok := e.theoremHead(e.nodes["t"], e.nodes["p"])
+		e := hosted(core.DocFacts{Document: &paperdoc.Document{Labels: map[string]*paperdoc.Label{"k": {Number: new("1")}}}, Nodes: map[string]*paperdoc.Node{"t": paperdoc.NodeFromMap(node), "p": paperdoc.NodeFromMap(first)}},
+			seeded(&testWriter{}, core.LabelState{ByTarget: map[string][]string{"t": {"k"}}}))
+		head, ok := theorems.TheoremHead(e.ctx, core.Env{}, e.ctx.Doc.Nodes["t"], e.ctx.Doc.Nodes["p"])
 		supplement, number, _, _ := headSummary(head, ok)
 		if ok != test.ok || (ok && (supplement != test.supplement || number != test.number)) {
 			t.Errorf("%s: head = %q %q %v, want %q %q %v", test.name, supplement, number, ok, test.supplement, test.number, test.ok)

@@ -10,6 +10,10 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
+	"github.com/sarielhp/relatex/internal/typstsource/typstinline"
+	"github.com/sarielhp/relatex/internal/typstsource/typsttables"
 )
 
 // Line-start markup (slides/0018): a text run that opens a line -- a paragraph, a table
@@ -51,7 +55,7 @@ func TestProtectStartLineMarkers(t *testing.T) {
 		{`\= RHS`, `\= RHS`},
 	}
 	for _, c := range cases {
-		if got := protectStart(c.in); got != c.want {
+		if got := strtext.ProtectStart(c.in); got != c.want {
 			t.Errorf("protectStart(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
@@ -79,7 +83,7 @@ func TestProtectMarkupAfterBreaks(t *testing.T) {
 		{`\$5 \ - y`, `\$5 \ \- y`},
 	}
 	for _, c := range cases {
-		if got := protectMarkup(c.in); got != c.want {
+		if got := strtext.ProtectMarkup(c.in); got != c.want {
 			t.Errorf("protectMarkup(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
@@ -87,15 +91,15 @@ func TestProtectMarkupAfterBreaks(t *testing.T) {
 
 // The writer paths themselves: a plain text run in a cell, and a styled run.
 func TestInlineAndCellLineStartMarkers(t *testing.T) {
-	e := &exporter{}
+	e := hosted(core.DocFacts{}, &testWriter{})
 	for _, text := range []string{"= RHS", "- x", "+ x", "/ Term: d", "1. y", "== RHS"} {
 		spans := []*paperdoc.Span{{Type: "text", Text: new(text)}}
-		if got := e.inline(spans, "p", 0); !strings.HasPrefix(got, `\`) && !strings.Contains(got, `\.`) {
+		if got := typstinline.Inline(e.ctx, core.Env{}, spans, "p", 0); !strings.HasPrefix(got, `\`) && !strings.Contains(got, `\.`) {
 			t.Errorf("inline(%q) = %q: the marker stands bare at the block start", text, got)
 		}
 		one := int64(1)
 		cell := &paperdoc.Cell{Content: spans, Row: &one, Column: &one, Colspan: &one, Rowspan: &one}
-		if got := (&exporter{}).tableCell(cell); !strings.HasPrefix(got, "[\\") && !strings.Contains(got, `\.`) {
+		if got := typsttables.TableCell(e.ctx, core.Env{}, cell); !strings.HasPrefix(got, "[\\") && !strings.Contains(got, `\.`) {
 			t.Errorf("tableCell(%q) = %q: the marker stands bare at the cell start", text, got)
 		}
 	}
@@ -105,14 +109,14 @@ func TestInlineAndCellLineStartMarkers(t *testing.T) {
 		{Type: "text", Text: new(" "), LineBreak: true},
 		{Type: "text", Text: new("= RHS")},
 	}
-	if got, want := e.inline(spans, "p", 0), `before \ \= RHS`; got != want {
+	if got, want := typstinline.Inline(e.ctx, core.Env{}, spans, "p", 0), `before \ \= RHS`; got != want {
 		t.Errorf("inline after a break = %q, want %q", got, want)
 	}
 	// A minus glued to its number is escaped by escapeBrackets already (its printed
 	// "-2.5" is the hyphen, not Typst's minus sign) and must not become a list
 	// (papers6/1507, case 20261124-cell-minus-number).
 	spans = []*paperdoc.Span{{Type: "text", Text: new("-2.5")}}
-	if got := e.inline(spans, "p", 0); got != `\-2.5` {
+	if got := typstinline.Inline(e.ctx, core.Env{}, spans, "p", 0); got != `\-2.5` {
 		t.Errorf("inline(-2.5) = %q, want the escaped minus sign", got)
 	}
 }
@@ -151,22 +155,22 @@ func TestLineStartMarkersCompile(t *testing.T) {
 	if errTypst != nil || errText != nil {
 		t.Skip("typst or pdftotext is not installed")
 	}
-	e := &exporter{}
+	e := hosted(core.DocFacts{}, &testWriter{})
 	type frag struct{ source, want, context string }
 	frags := []frag{}
 	for _, input := range lineStartInputs {
 		spans := []*paperdoc.Span{{Type: "text", Text: new(input)}}
-		body := e.inline(spans, "p", 0)
+		body := typstinline.Inline(e.ctx, core.Env{}, spans, "p", 0)
 		one := int64(1)
 		cell := &paperdoc.Cell{Content: spans, Row: &one, Column: &one, Colspan: &one, Rowspan: &one}
 		bold := &paperdoc.Span{Type: "text", Text: new(input), Style: &paperdoc.Style{Series: new("bx")}}
 		contexts := []struct{ name, source, want string }{
 			{"paragraph", body, input},
-			{"table cell", e.tableCell(cell), input},
-			{"list item", "#list([" + protectStart(body) + "])", "• " + input},
-			{"enum item", "#enum([" + protectStart(body) + "])", "1. " + input},
-			{"styled block", e.inline([]*paperdoc.Span{bold}, "p", 0), input},
-			{"caption", "#figure(rect([]), caption: [" + protectStart(body) + "])", input},
+			{"table cell", typsttables.TableCell(e.ctx, core.Env{}, cell), input},
+			{"list item", "#list([" + strtext.ProtectStart(body) + "])", "• " + input},
+			{"enum item", "#enum([" + strtext.ProtectStart(body) + "])", "1. " + input},
+			{"styled block", typstinline.Inline(e.ctx, core.Env{}, []*paperdoc.Span{bold}, "p", 0), input},
+			{"caption", "#figure(rect([]), caption: [" + strtext.ProtectStart(body) + "])", input},
 		}
 		for _, c := range contexts {
 			frags = append(frags, frag{c.source, c.want, c.name + " of " + fmt.Sprintf("%q", input)})

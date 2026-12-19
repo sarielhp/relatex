@@ -162,7 +162,7 @@ func (t *gridValidator) validateContent(cell *Cell) error {
 			return modelError("Cell text is not a string")
 		}
 		if span.HasStyle {
-			stylemodel.Validate(span.Style)
+			validateSpanStyle(span)
 		}
 		if span.Type == "math" && t.nodes != nil {
 			if err := t.validateMath(cell, span); err != nil {
@@ -232,17 +232,53 @@ func (t *gridValidator) validateColumnWidths() error {
 	return nil
 }
 
+func validateSpanStyle(span InlineSpan) {
+	if span.HasTypedStyle {
+		if err := stylemodel.ValidateStyle(span.TypedStyle); err != nil {
+			failModel("%s", err.Error())
+		}
+		return
+	}
+	if span.TypedStyleInvalid {
+		failModel("Invalid observed text font")
+	}
+	stylemodel.Validate(span.Style)
+}
+
+func rawOrInt64s(raw []any, ints []int64) []any {
+	if raw != nil {
+		return raw
+	}
+	if ints == nil {
+		return nil
+	}
+	return headerIndexRecord(ints)
+}
+
+func sectionsForValidation(grid *Grid) map[string][]any {
+	if grid.RawSections != nil {
+		return grid.RawSections
+	}
+	out := make(map[string][]any, len(grid.Sections))
+	for name, indices := range grid.Sections {
+		out[name] = headerIndexRecord(indices)
+	}
+	return out
+}
+
 func (t *gridValidator) validateIndexLists() error {
 	rowCount, columnCount := t.Data.RowCount, t.Data.ColumnCount
+	headerRows := rawOrInt64s(t.Data.RawHeaderRows, t.Data.HeaderRows)
+	footerRows := rawOrInt64s(t.Data.RawFooterRows, t.Data.FooterRows)
 	lists := []struct {
 		values []any
 		limit  int64
 	}{
-		{t.Data.RawHeaderRows, rowCount},
-		{t.Data.RawFooterRows, rowCount},
-		{t.Data.RawDeclaredHeaderRows, rowCount},
-		{t.Data.RawAuthorHeaderRows, rowCount},
-		{t.Data.RawAuthorHeaderColumns, columnCount},
+		{headerRows, rowCount},
+		{footerRows, rowCount},
+		{rawOrInt64s(t.Data.RawDeclaredHeaderRows, t.Data.DeclaredHeaderRows), rowCount},
+		{rawOrInt64s(t.Data.RawAuthorHeaderRows, t.Data.AuthorHeaderRows), rowCount},
+		{rawOrInt64s(t.Data.RawAuthorHeaderColumns, t.Data.AuthorHeaderColumns), columnCount},
 	}
 	for _, item := range lists {
 		if len(item.values) == 0 {
@@ -256,8 +292,8 @@ func (t *gridValidator) validateIndexLists() error {
 			return modelError("Invalid rich table header/footer rows")
 		}
 	}
-	for _, index := range t.Data.RawFooterRows {
-		if containsEql(t.Data.RawHeaderRows, index) {
+	for _, index := range footerRows {
+		if containsEql(headerRows, index) {
 			return modelError("Rich table header and footer rows overlap")
 		}
 	}
@@ -308,8 +344,9 @@ func (t *gridValidator) validateSections() error {
 	if !t.Data.HasSections {
 		return nil
 	}
+	sections := sectionsForValidation(t.Data)
 	all := []any{}
-	for name, indices := range t.Data.RawSections {
+	for name, indices := range sections {
 		if !slices.Contains(SectionRoles, name) {
 			return modelError("Unknown rich table section")
 		}
@@ -322,16 +359,16 @@ func (t *gridValidator) validateSections() error {
 	if !valuesEqual(SortValues(all), expected) {
 		return modelError("Rich table sections overlap or omit rows")
 	}
-	for _, indices := range t.Data.RawSections {
+	for _, indices := range sections {
 		if !valuesEqual(uniqueValues(SortValues(indices)), indices) {
 			return modelError("Unordered rich table section rows")
 		}
 	}
-	body := t.Data.RawSections["body"]
+	body := sections["body"]
 	if body == nil {
 		body = []any{}
 	}
-	if !t.Data.HasBodyRows || !valuesEqual(t.Data.RawBodyRows, body) {
+	if !t.Data.HasBodyRows || !valuesEqual(rawOrInt64s(t.Data.RawBodyRows, t.Data.BodyRows), body) {
 		return modelError("Rich table body index differs")
 	}
 	if len(t.Data.NativeFragments) == 0 {

@@ -18,10 +18,19 @@ func TestFormulaHeaderCellIsNamed(t *testing.T) {
 	nodes := map[string]any{"m1": map[string]any{"id": "m1", "type": "math",
 		"mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>x</mi><mn>2</mn></msup></math>`, "children": []any{}}}
 	page := testPaper(nil, nodes).richTableSpan(testSpan(tableSpan("t", grid)))
-	for _, want := range []string{`<th scope="col" data-rich-cell="c0-0"`, `<span data-header-name`, `</div><span data-header-name`} {
+	for _, want := range []string{
+		`<th scope="col" data-rich-cell="c0-0"`,
+		`<div data-cell-content aria-hidden="true"`,
+		`<span data-header-name`,
+		`clip-path:inset(50%)`,
+		`</div><span data-header-name`,
+	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
+	}
+	if strings.Contains(page, "clip:rect") {
+		t.Errorf("formulaNameSpan still uses deprecated clip:rect: %s", page)
 	}
 	if strings.Count(page, "<th ") != 2 {
 		t.Errorf("th cells = %d, want 2", strings.Count(page, "<th "))
@@ -97,5 +106,50 @@ func TestStackedFormulas(t *testing.T) {
 	}
 	if formulas, written = stackedFormulas(testSpans([]any{stack(math("r")), stack(map[string]any{"type": "text", "text": "s"})}), 0); !written {
 		t.Errorf("text in a nested grid: formulas %d, want written", len(formulas))
+	}
+}
+
+func TestFormulaHeaderKeepsNamedLinksVisible(t *testing.T) {
+	for _, kind := range []string{"equation", "cell", "nested", "external"} {
+		t.Run(kind, func(t *testing.T) {
+			grid := testGrid(2, 2, []any{int64(0)}, nil)
+			first := asMap(fetchList(grid, "cells")[0])
+			span := map[string]any{"type": "math", "node": "m"}
+			const box = "Inequality 3"
+			node := map[string]any{"id": "m", "type": "math", "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>` + box + `</mtext></math>`}
+			target := "#sec1"
+			switch kind {
+			case "cell":
+				node["content"] = []any{map[string]any{"type": "reference", "label": "ineq", "text": "3", "mtext": box, "target": "sec1"}}
+			case "external":
+				target = "https://example.org/ineq"
+			default:
+				span["link_label"], span["link_target"] = "eq:1", "sec1"
+			}
+			first["content"] = []any{span, map[string]any{"type": "math", "node": "z"}}
+			if kind == "nested" {
+				stack := testGrid(1, 1, nil, nil)
+				asMap(fetchList(stack, "cells")[0])["content"] = first["content"]
+				first["content"] = []any{tableSpan("stack", stack)}
+			}
+			p := testPaper(nil, map[string]any{"m": node, "z": map[string]any{"id": "z", "type": "math",
+				"mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>z</mi></math>`}})
+			if kind == "external" {
+				p.described = true
+				p.descriptors = []map[string]any{{"math_node": "m", "href": target, "id": "ext"}}
+			}
+			page := p.richTableSpan(testSpan(tableSpan("t", grid)))
+			if !strings.Contains(page, `<th scope="col" data-rich-cell="c0-0"`) {
+				t.Fatal("test did not produce a column header")
+			}
+			if strings.Contains(page, `data-cell-content aria-hidden="true"`) {
+				t.Error("named link hidden inside a header")
+			}
+			for _, token := range []string{`href="` + target + `"`, `aria-label="Inequality 3"`, `<mtext>Inequality 3</mtext>`, "data-header-name", ">z</span></span>"} {
+				if strings.Count(page, token) != 1 {
+					t.Errorf("expected exactly one %q", token)
+				}
+			}
+		})
 	}
 }

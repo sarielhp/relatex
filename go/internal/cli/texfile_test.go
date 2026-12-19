@@ -14,12 +14,12 @@ func TestTexFileInputIsItsDirectoryAndMain(t *testing.T) {
 	if err := os.WriteFile(file, []byte("\\documentclass{article}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	options := map[string]any{}
+	options := &convertOptions{}
 	if got := texFileInput(file, options); got != directory {
 		t.Fatalf("input = %q, want %q", got, directory)
 	}
-	if options["main"] != "quick_dog.tex" {
-		t.Fatalf("main = %v, want quick_dog.tex", options["main"])
+	if strVal(options.main) != "quick_dog.tex" {
+		t.Fatalf("main = %v, want quick_dog.tex", options.main)
 	}
 }
 
@@ -30,9 +30,9 @@ func TestTexFileInputKeepsDirectoriesAndArchives(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, input := range []string{directory, archive} {
-		options := map[string]any{}
-		if got := texFileInput(input, options); got != input || options["main"] != nil {
-			t.Fatalf("%s changed to %q (main %v)", input, got, options["main"])
+		options := &convertOptions{}
+		if got := texFileInput(input, options); got != input || options.main != nil {
+			t.Fatalf("%s changed to %q (main %v)", input, got, options.main)
 		}
 	}
 }
@@ -48,5 +48,5 @@ func TestTexFileInputRefusesAnotherMain(t *testing.T) {
 			t.Fatal("a different --main was accepted")
 		}
 	}()
-	texFileInput(file, map[string]any{"main": "b.tex"})
+	texFileInput(file, &convertOptions{main: new("b.tex")})
 }

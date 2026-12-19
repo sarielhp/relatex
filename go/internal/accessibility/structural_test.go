@@ -130,24 +130,35 @@ func TestLandmarkGroupAndVisualRows(t *testing.T) {
 	}
 }
 
-// A standard conversion's page has no skip link and no status notice (decision 196, item 12, amendment of
-// 2026-12-12): its banner is the contents link alone, required only when the page has contents; such a page is
-// no accessibility conversion's page.
+// Every page opens with the skip link (always-on WCAG 2.4.1 Bypass Blocks). A standard conversion
+// omits the status notice, so its banner is the contents link alone and is required only when the
+// page has contents; an accessibility conversion also requires the status notice in the banner.
 func TestStandardPageBannerIsTheContentsLink(t *testing.T) {
-	linked := `<body><header><p class="page-links"><a href="#contents">Contents</a></p></header><main id="main"></main><nav id="contents"></nav>`
+	skip := `<a class="skip-link" href="#main">Skip to main content</a>`
+	linked := `<body>` + skip + `<header><p class="page-links"><a href="#contents">Contents</a></p></header><main id="main"></main><nav id="contents"></nav>`
 	if items := bannerItems(linked, false); len(items) != 0 {
-		t.Errorf("standard banner: %v", items)
+		t.Errorf("standard banner with skip link: %v", items)
 	}
-	if items := bannerItems(linked, true); len(items) != 1 || items[0].Missing != "" {
-		t.Errorf("a page without the skip link passed as accessible: %v", items)
+	if items := bannerItems(linked, true); len(items) != 1 || items[0].Missing != "status" {
+		t.Errorf("a page without the status notice passed as accessible: %v", items)
 	}
-	if items := bannerItems(`<body><main id="main"></main>`, false); len(items) != 0 {
-		t.Errorf("a page without contents needs no banner: %v", items)
+	noSkip := `<body><header><p class="page-links"><a href="#contents">Contents</a></p></header><main id="main"></main><nav id="contents"></nav>`
+	if items := bannerItems(noSkip, false); len(items) != 1 || items[0].Missing != "" {
+		t.Errorf("a standard page without the skip link passed: %v", items)
 	}
-	if items := bannerItems(`<body><main id="main"></main><nav id="contents"></nav>`, false); len(items) != 1 {
+	if items := bannerItems(noSkip, true); len(items) != 1 || items[0].Missing != "" {
+		t.Errorf("an accessible page without the skip link passed: %v", items)
+	}
+	if items := bannerItems(`<body>`+skip+`<main id="main"></main>`, false); len(items) != 0 {
+		t.Errorf("a page with skip link and no contents needs no banner: %v", items)
+	}
+	if items := bannerItems(`<body><main id="main"></main>`, false); len(items) != 1 {
+		t.Errorf("a page without skip link passed: %v", items)
+	}
+	if items := bannerItems(`<body>`+skip+`<main id="main"></main><nav id="contents"></nav>`, false); len(items) != 1 {
 		t.Errorf("contents without a banner passed: %v", items)
 	}
-	unlinked := `<body><header><p>N</p></header><main id="main"></main><nav id="contents"></nav>`
+	unlinked := `<body>` + skip + `<header><p>N</p></header><main id="main"></main><nav id="contents"></nav>`
 	if items := bannerItems(unlinked, false); len(items) != 1 || items[0].Missing != "contents" {
 		t.Errorf("banner without the contents link: %v", items)
 	}
@@ -256,4 +267,23 @@ func fixtureWalk(t *testing.T, document, sourceMap map[string]any) *walk {
 		t.Fatal(err)
 	}
 	return w
+}
+
+func TestSkipTargetIsTheMainLandmark(t *testing.T) {
+	const lead = `<body><a class="skip-link" href="#main">Skip</a><header><p role="status">Notice</p></header>`
+	for _, start := range []string{`<main id="main">`, `<main id="main" tabindex="-1">`} {
+		if got := rowsByCheck(t, lead+start+"</main></body>")["landmarks"]; got["status"] != "pass" {
+			t.Errorf("valid destination %s: %+v", start, got)
+		}
+	}
+	for _, start := range []string{`<main id="other">`, `<main id="main" hidden>`, `<main id="main" tabindex="0">`} {
+		if got := rowsByCheck(t, lead+start+"</main></body>")["landmarks"]; got["status"] != "gap" {
+			t.Errorf("accepted invalid destination %s: %+v", start, got)
+		}
+	}
+	for _, href := range []string{"", "#other", "elsewhere.html#main"} {
+		if len(bannerItems(`<body><a class="skip-link" href="`+href+`">Skip</a><main id="main"></main></body>`, false)) == 0 {
+			t.Errorf("accepted a skip link to %q", href)
+		}
+	}
 }

@@ -333,11 +333,16 @@ func splitContents(contents *selem, kept map[*selem]bool) []*selem {
 func (b *builder) headingTexts() map[string][]string {
 	texts := map[string][]string{}
 	for _, id := range b.doc.BlockOrder {
-		if b.doc.Nodes[id].Type != "heading" {
+		h := b.doc.Nodes[id]
+		if h.Type != "heading" {
 			continue
 		}
 		text := b.leafText(id)
-		full, bare := letters(text), letters(sectionNumber.ReplaceAllString(text, ""))
+		bareText := sectionNumber.ReplaceAllString(text, "")
+		if h.Semantics.HeadingParts != nil && h.Semantics.HeadingParts.Title != "" {
+			bareText = h.Semantics.HeadingParts.Title
+		}
+		full, bare := letters(text), letters(bareText)
 		for _, form := range []string{full, bare} {
 			if form != "" && (form == full || bare != full) {
 				texts[form] = append(texts[form], id)

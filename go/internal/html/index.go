@@ -32,7 +32,11 @@ func newIndexPlan(doc *paperdoc.Document, raw map[string]any) *indexPlan {
 				failLookup(rubyInspect(block))
 			}
 			for _, item := range items {
-				span := node.Content[fetchInt(item, "span")]
+				pos := int(fetchInt(item, "span"))
+				if pos < 0 || pos >= len(node.Content) {
+					continue
+				}
+				span := node.Content[pos]
 				target[span] = append(target[span], item)
 			}
 		}
@@ -78,10 +82,20 @@ func (p *Paper) indexLinkSpan(span *paperdoc.Span) (string, bool) {
 	var builder strings.Builder
 	for _, link := range sorted {
 		start := int(fetchInt(link, "start"))
+		if start < cursor || start > len(text) {
+			continue
+		}
 		printed := fetchString(link, "text")
+		end := start + len([]rune(printed))
+		if end > len(text) {
+			continue
+		}
 		builder.WriteString(htmlkit.Escape(string(text[cursor:start])))
 		builder.WriteString("<a data-kind=\"index-page\" href=\"#" + htmlkit.Escape(fetchString(link, "anchor")) + "\">" + htmlkit.Escape(printed) + "</a>")
-		cursor = start + len([]rune(printed))
+		cursor = end
+	}
+	if cursor > len(text) {
+		cursor = len(text)
 	}
 	return "<span data-kind=\"text\">" + builder.String() + htmlkit.Escape(string(text[cursor:])) + "</span>", true
 }

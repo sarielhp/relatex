@@ -376,6 +376,11 @@ func TestTransposeByMacroBody(t *testing.T) {
 			fixed("(") + `<mi>A</mi><mi>B</mi><msup>` + fixed(")") + script("<mi>𝖳</mi>") + `</msup>`,
 			"<mrow intent='transpose($a1)'><mo lspace='0' rspace='0' stretchy='false'>(</mo><mrow arg='a1'><mi>A</mi><mo>\u2062</mo><mi>B</mi></mrow>" +
 				"<msup><mo lspace='0' rspace='0' stretchy='false'>)</mo>"},
+		{"macro on an indexed identifier", `F_{4j+3}\tran`,
+			`<msubsup><mi>F</mi><mrow><mn>4</mn><mi>j</mi><mo>+</mo><mn>3</mn></mrow>` + script("<mi>𝖳</mi>") + `</msubsup>`,
+			"<msubsup intent='transpose(indexed-by($a1,$a2))'><mi arg='a1'>F</mi><mrow arg='a2'><mrow><mn>4</mn><mi>j</mi><mo>+</mo><mn>3</mn></mrow></mrow>"},
+		{"ordinary and indexed", `A\tran B_i\trans`, `<msup><mi>A</mi><mi>𝖳</mi></msup><msubsup><mi>B</mi><mi>i</mi><mi>𝑇</mi></msubsup>`,
+			"<msubsup intent='transpose(indexed-by($a2,$a3))'><mi arg='a2'>B</mi><mi arg='a3'>i</mi>"},
 		{"macro on a letter", `A\tran`, `<msup><mi>A</mi>` + script("<mi>𝖳</mi>") + `</msup>`, "<msup intent='transpose($a1)'><mi arg='a1'>A</mi>"},
 		{"macro of an italic T", `(v)\trans`, fixed("(") + `<mi>v</mi><msup>` + fixed(")") + `<mi>𝑇</mi></msup>`, "<mrow intent='transpose($a1)'>"},
 		{"a nested group", `((A)\tran B)\tran`,
@@ -389,6 +394,10 @@ func TestTransposeByMacroBody(t *testing.T) {
 		}
 	}
 	none := []struct{ name, tex, body string }{
+		{"indexed bare exponent", `F_i^T`, `<msubsup><mi>F</mi><mi>i</mi><mi>𝑇</mi></msubsup>`},
+		{"indexed ambiguous exponent", `F_i^T A\trans`, `<msubsup><mi>F</mi><mi>i</mi><mi>𝑇</mi></msubsup><msup><mi>A</mi><mi>𝑇</mi></msup>`},
+		{"indexed closer", `(F)_i\tran`, fixed("(") + `<mi>F</mi><msubsup>` + fixed(")") + `<mi>i</mi><mi>𝖳</mi></msubsup>`},
+		{"empty index", `F_{}\tran`, `<msubsup><mi>F</mi><mrow/><mi>𝖳</mi></msubsup>`},
 		{"an italic T the source wrote itself", `A^T`, `<msup><mi>A</mi><mi>𝑇</mi></msup>`},
 		{"a macro with more than a script in its body", `A\name`, `<msup><mi>A</mi><mi>𝑇</mi></msup><mi>x</mi>`},
 		{"an italic T beside a macro one", `A^T B\trans`, `<msup><mi>A</mi><mi>𝑇</mi></msup><msup><mi>B</mi><mi>𝑇</mi></msup>`},

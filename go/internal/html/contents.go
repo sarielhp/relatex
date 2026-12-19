@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
+	"github.com/sarielhp/relatex/internal/mathexport"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
@@ -57,27 +58,44 @@ func (p *Paper) headings() (levels []int, links []string) {
 	return levels, links
 }
 
-// headingText is the text a contents entry shows for a heading: its words and, where the heading
-// holds a formula, the characters the formula shows (the text a reader sees in the page).
+// headingText is the text a contents entry shows for a heading: its words, image alternatives and, where the heading
+// holds a formula, the formula's clean linear AltText (plain letters instead of raw math italic
+// Unicode glyphs, with scripts and accents preserved).
 func (p *Paper) headingText(node *paperdoc.Node) string {
 	var text strings.Builder
 	for _, span := range node.Content {
-		if span.Text != nil {
+		switch {
+		case span.Type == "image":
+			if span.ExternalLink == nil && (span.Decorative == nil || !*span.Decorative) && !htmlkit.UndescribedSpan(span) {
+				text.WriteString(*span.Alt)
+			}
+		case span.Text != nil:
 			text.WriteString(*span.Text)
-		} else if span.Type == "math" {
-			text.WriteString(visibleText(p.renderMath(mustString(span.Node, "node"))))
+		case span.Type == "math":
+			text.WriteString(p.mathAltText(mustString(span.Node, "node")))
 		}
 	}
 	return text.String()
 }
 
+func (p *Paper) mathAltText(id string) string {
+	node := p.node(id)
+	if node != nil && node.MathML != nil {
+		if alt := mathexport.AltText(mathexport.ParsePaper(*node.MathML)); alt != "" {
+			return alt
+		}
+	}
+	return visibleText(p.renderMath(id))
+}
+
 // contentsName is the aria-label of a contents entry whose heading has no text, only a formula
-// (WCAG 2.4.4): the text the heading's formula shows. An entry with text needs none.
+// (WCAG 2.4.4): the formula's clean AltText (falling back to visible text). An entry with text
+// needs none.
 func (p *Paper) contentsName(text string, id string) string {
 	if strings.TrimSpace(text) != "" {
 		return ""
 	}
-	name := visibleText(p.spans(p.node(id).Content))
+	name := mathHeadingName(p.spans(p.node(id).Content))
 	if name == "" {
 		name = "Heading"
 	}
@@ -171,5 +189,5 @@ func (p *Paper) contents() string {
 		list.WriteString("</li></ol>")
 		depth--
 	}
-	return `<nav id="` + htmlkit.ContentsID + `" aria-label="Contents"><h2>Contents</h2>` + list.String() + "</nav>"
+	return `<nav id="` + htmlkit.ContentsID + `" aria-label="Contents" tabindex="-1"><h2>Contents</h2>` + list.String() + "</nav>"
 }

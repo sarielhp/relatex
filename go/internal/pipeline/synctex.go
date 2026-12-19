@@ -16,12 +16,16 @@ func (c *conversion) publishSynctex(root string) {
 	prefixes := c.prefixMap()
 	files := synctexSourceFiles(c.builtSourceFiles())
 	layout, sourceMap := c.synctexInputs()
+	original := c.inputDirectory()
+	if c.fromBundle {
+		original = c.bundleSourceDir
+	}
 	synctexout.Publish(synctexout.Options{PDF: c.pdf, SourceDirectory: filepath.Join(c.probe, "external/working"),
 		SourceFiles: files, Layout: layout, SourceMap: sourceMap,
 		Sources: func(root string, files map[string]string) synctexout.Sources {
 			return synctexSources{artifacts.New(root, files, prefixes)}
 		},
-		Directory: root, Mode: c.options.Synctex, OriginalDirectory: c.inputDirectory()})
+		Directory: root, Mode: c.options.Synctex, OriginalDirectory: original})
 }
 
 // synctexSources is the artifact resolver as the SyncTeX output reads the sources.

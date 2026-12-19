@@ -5,6 +5,10 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
+	"github.com/sarielhp/relatex/internal/typstsource/theorems"
+	"github.com/sarielhp/relatex/internal/typstsource/typstmath"
 )
 
 // A proof whose head is its own span with no full stop (papers/0089: a bold "Proof" span
@@ -20,13 +24,13 @@ func TestProofHeadSpanIsNotPrintedTwice(t *testing.T) {
 		"t":     textNode("t", span("Proof"), span(" Take an epsilon and"), span(" find a K."), span(" □")),
 		"other": textNode("other", span("Body words are not a head.")),
 	}
-	e := &exporter{document: &paperdoc.Document{Root: "root", Nodes: nodes}, nodes: nodes, labelsByTarget: map[string][]string{},
-		placed: map[string]string{}, consumed: map[string]bool{}}
-	if got, want := e.renderNodeOnly("p"), "#proof[Take an epsilon and find a K.]"; got != want {
+	e := hosted(core.DocFacts{Document: &paperdoc.Document{Root: "root", Nodes: nodes}, Nodes: nodes},
+		seeded(&testWriter{}, core.LabelState{ByTarget: map[string][]string{}, Placed: map[string]string{}}))
+	if got, want := renderNodeOnly(e.ctx, core.Env{}, "p"), "#proof[Take an epsilon and find a K.]"; got != want {
 		t.Errorf("proof = %q, want %q", got, want)
 	}
 	// A body paragraph opening with the word Proof in one span with its text keeps its text.
-	if skip, _, ok := proofHeadSpan(nodes["other"]); ok {
+	if skip, _, ok := theorems.ProofHeadSpan(nodes["other"]); ok {
 		t.Errorf("proofHeadSpan(body) = %d, true; want no head span", skip)
 	}
 }
@@ -42,11 +46,11 @@ func TestProofEndMarkInsideAWrapperIsDropped(t *testing.T) {
 		"The square □ is drawn. □":     "The square □ is drawn.",
 		"#text(lang: \"en\")[□]":       "#text(lang: \"en\")[]",
 	} {
-		if got := withoutEndMark(body, nil); got != want {
+		if got := theorems.WithoutEndMark(body, nil); got != want {
 			t.Errorf("withoutEndMark(%q) = %q, want %q", body, got, want)
 		}
 	}
-	if got := withoutEndMark("Step one. □", []string{"qed: false"}); got != "Step one. □" {
+	if got := theorems.WithoutEndMark("Step one. □", []string{"qed: false"}); got != "Step one. □" {
 		t.Errorf("middle part keeps its own mark: %q", got)
 	}
 }
@@ -68,7 +72,7 @@ func TestExplicitListLabelsPrintInsteadOfABullet(t *testing.T) {
 		"i1p": paragraph("i1p", "(i) The first case holds."),
 		"i2p": paragraph("i2p", "(ii) The second case follows."),
 	}
-	got := headTestExporter(nodes).renderNodeOnly("l")
+	got := renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "l")
 	want := `#enum(numbering: "(i)", start: 1, [The first case holds.], [The second case follows.])`
 	if got != want {
 		t.Errorf("list = %q, want %q", got, want)
@@ -94,8 +98,8 @@ func TestMathBulletSpanIsTheListsBullet(t *testing.T) {
 		"m": {ID: "m", Type: "math", MathML: new(`<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>•</mi></math>`)},
 	}
 	e := headTestExporter(nodes)
-	e.math = &mathWriter{}
-	got := e.renderNodeOnly("l")
+	e.ctx.Math = &typstmath.MathWriter{}
+	got := renderNodeOnly(e.ctx, core.Env{}, "l")
 	want := "#list(marker: none, [$bullet$ Oracle. All labels are available.], [• A test of the oracle follows.])"
 	if got != want {
 		t.Errorf("mixed list = %q, want %q", got, want)
@@ -105,7 +109,7 @@ func TestMathBulletSpanIsTheListsBullet(t *testing.T) {
 		{Type: "math", Node: new("m")},
 		{Type: "text", Text: new(" A test of the oracle follows.")},
 	}
-	got = headTestExporter(nodes).renderNodeOnly("l")
+	got = renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "l")
 	want = "#list(marker: $bullet$, [Oracle. All labels are available.], [A test of the oracle follows.])"
 	if got != want {
 		t.Errorf("uniform math-bullet list = %q, want %q", got, want)
@@ -126,8 +130,8 @@ func TestCodeLinesKeepTheirCharactersAndIndentation(t *testing.T) {
 		"l3": line("l3", ""),
 		"l4": line("l4", "    1. ‘text‘ (str)"),
 	}
-	e := &exporter{nodes: nodes, labelsByTarget: map[string][]string{}, placed: map[string]string{}, consumed: map[string]bool{}}
-	got := e.renderNodeOnly("c")
+	e := hosted(core.DocFacts{Nodes: nodes}, seeded(&testWriter{}, core.LabelState{ByTarget: map[string][]string{}, Placed: map[string]string{}}))
+	got := renderNodeOnly(e.ctx, core.Env{}, "c")
 	want := "#raw(block: true, \"− role: system\\n  content: |−\\n\\n    1. ‘text‘ (str)\")"
 	if got != want {
 		t.Errorf("code = %q, want %q", got, want)
@@ -149,8 +153,8 @@ func TestDisplayInATheoremStaysADisplay(t *testing.T) {
 		"m":    {ID: "m", Type: "math", MathML: new(blockX)},
 	}
 	e := headTestExporter(nodes)
-	e.math = &mathWriter{}
-	got := e.renderNodeOnly("t")
+	e.ctx.Math = &typstmath.MathWriter{}
+	got := renderNodeOnly(e.ctx, core.Env{}, "t")
 	if !strings.Contains(got, "#math.equation(block: true, numbering: none, $x$)") {
 		t.Errorf("theorem display not an explicit block equation:\n%s", got)
 	}
@@ -195,7 +199,7 @@ func TestOrderedListKindComesFromTheRun(t *testing.T) {
 			nodes[para] = &paperdoc.Node{ID: para, Type: "paragraph", Children: []string{},
 				Content: []*paperdoc.Span{{Type: "text", Text: new(label + " Case holds here.")}}}
 		}
-		return headTestExporter(nodes).renderNodeOnly("l")
+		return renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "l")
 	}
 	if got, want := build([]string{"(i)", "(ii)", "(iii)"}),
 		`#enum(numbering: "(i)", start: 1, [Case holds here.], [Case holds here.], [Case holds here.])`; got != want {
@@ -218,7 +222,7 @@ func TestProofOpeningWithAListPrintsItsHeadOnce(t *testing.T) {
 		"p1":   {ID: "p1", Type: "paragraph", Children: []string{}, Content: []*paperdoc.Span{{Type: "text", Text: new(" Proof. (a) This follows.")}}},
 		"p2":   {ID: "p2", Type: "paragraph", Children: []string{}, Content: []*paperdoc.Span{{Type: "text", Text: new("(b) Use the bound.")}}},
 	}
-	got := headTestExporter(nodes).renderNodeOnly("pr")
+	got := renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "pr")
 	want := `#proof[#enum(numbering: "(a)", start: 1, [This follows.], [Use the bound.])]`
 	if got != want {
 		t.Errorf("proof = %q, want %q", got, want)
@@ -238,7 +242,7 @@ func TestOptionalProofHeadReplacesProof(t *testing.T) {
 		}},
 	}
 	e := headTestExporter(nodes)
-	if got, want := e.renderNodeOnly("pr"), "#proof(title: [Safety])[We proved it safe.]"; got != want {
+	if got, want := renderNodeOnly(e.ctx, core.Env{}, "pr"), "#proof(title: [Safety])[We proved it safe.]"; got != want {
 		t.Errorf("proof = %q, want %q", got, want)
 	}
 }
@@ -257,8 +261,8 @@ func TestQedhereMarkSitsOnTheDisplaysLine(t *testing.T) {
 		}},
 	}
 	e := headTestExporter(nodes)
-	e.math = &mathWriter{}
-	got := e.renderNodeOnly("pr")
+	e.ctx.Math = &typstmath.MathWriter{}
+	got := renderNodeOnly(e.ctx, core.Env{}, "pr")
 	for _, want := range []string{
 		"#proof(qed: false)[We have a bound.",
 		"#block(width: 100%)[#place(right + horizon)[#sym.square.stroked]\n#math.equation(block: true, numbering: none, $x$) <ltd-nonumber>]",
@@ -289,7 +293,7 @@ func TestMixedItemizePlainItemsKeepTheirBullet(t *testing.T) {
 		"p2":   para("p2", "Plain two follows."),
 		"p3":   para("p3", "(iii) Labelled three."),
 	}
-	got := headTestExporter(nodes).renderNodeOnly("l")
+	got := renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "l")
 	want := "#list(marker: none, [(i) Labelled one.], [• Plain two follows.], [(iii) Labelled three.])"
 	if got != want {
 		t.Errorf("list = %q, want %q", got, want)
@@ -321,8 +325,8 @@ func TestMathLabelledItemsPrintNoBullet(t *testing.T) {
 		"m2": {ID: "m2", Type: "math", MathML: new(`<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>i=2</mi></math>`)},
 	}
 	e := headTestExporter(nodes)
-	e.math = &mathWriter{}
-	got := e.renderNodeOnly("l")
+	e.ctx.Math = &typstmath.MathWriter{}
+	got := renderNodeOnly(e.ctx, core.Env{}, "l")
 	if !strings.Contains(got, "#list(marker: none, [$") {
 		t.Errorf("list = %q, want a marker-less list opening with the math label", got)
 	}
@@ -351,7 +355,7 @@ func TestDescriptionItemsPrintNoBullet(t *testing.T) {
 			{Type: "text", Text: new(" it is a split graph.")},
 		}},
 	}
-	got := headTestExporter(nodes).renderNodeOnly("l")
+	got := renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "l")
 	if !strings.HasPrefix(got, "#list(marker: none, ") {
 		t.Errorf("list = %q, want a marker-less list", got)
 	}
@@ -375,8 +379,8 @@ func TestCodeLineWithMathKeepsItsCharacters(t *testing.T) {
 		}},
 		"m": {ID: "m", Type: "math", MathML: new(`<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>`)},
 	}
-	e := &exporter{nodes: nodes, labelsByTarget: map[string][]string{}, placed: map[string]string{}, consumed: map[string]bool{}, math: &mathWriter{}}
-	got := e.renderNodeOnly("c")
+	e := hosted(core.DocFacts{Nodes: nodes}, seeded(&testWriter{}, core.LabelState{ByTarget: map[string][]string{}, Placed: map[string]string{}}))
+	got := renderNodeOnly(e.ctx, core.Env{}, "c")
 	for _, want := range []string{`#raw("ECAI'24 *star* − done")`, `#raw("value − ")`, `$x$`, `#raw(" qubit")`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("code = %q, want it to contain %q", got, want)
@@ -399,7 +403,7 @@ func TestProofBodyHeadWithColonReplacesTemplateHead(t *testing.T) {
 			{Type: "text", Text: new(" The problem splits.")},
 		}},
 	}
-	got := headTestExporter(nodes).renderNodeOnly("pr")
+	got := renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "pr")
 	if !strings.HasPrefix(got, "#proof(head: false)[") || strings.Count(got, "Proof") != 1 {
 		t.Errorf("proof = %q, want one own head and head: false", got)
 	}
@@ -419,12 +423,12 @@ func TestProofOfReferenceHeadPrintedOnce(t *testing.T) {
 			"pr":   {ID: "pr", Type: "proof", Children: []string{"t"}},
 			"t":    head,
 		}
-		return headTestExporter(nodes).renderNodeOnly("pr"), head
+		return renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "pr"), head
 	}
 	text := func(value string) *paperdoc.Span { return &paperdoc.Span{Type: "text", Text: new(value)} }
 
 	got, lead := build(text(" Proof of"), reference, text("."), text(" Take a bound."))
-	if skip, title, colon := proofHeadOf(lead); colon || title != "Proof of\x00" || skip != 12 {
+	if skip, title, colon := theorems.ProofHeadOf(lead); colon || title != "Proof of\x00" || skip != 12 {
 		t.Errorf("dot head = (%d, %q, %v), want the head through its full stop", skip, title, colon)
 	}
 	if !strings.HasPrefix(got, "#proof(title: [") || strings.Count(got, "Proof of") != 1 || !strings.Contains(got, "Take a bound.") {
@@ -445,15 +449,15 @@ func TestProofOfReferenceHeadPrintedOnce(t *testing.T) {
 	// is never the stop ("Proof of Theorem 1.12 shows" has no head).
 	formula := &paperdoc.Span{Type: "reference", Text: new("Lemma 2")}
 	_, lead = build(text("Proof."), formula, text(" is small."))
-	if skip, title, colon := proofHeadOf(lead); skip != 6 || title != "Proof" || colon {
+	if skip, title, colon := theorems.ProofHeadOf(lead); skip != 6 || title != "Proof" || colon {
 		t.Errorf("glued head = (%d, %q, %v), want the plain head through its stop", skip, title, colon)
 	}
 	_, lead = build(text("Proof of Theorem 1.12 shows it"))
-	if skip, title, _ := proofHeadOf(lead); skip != 0 || title != "" {
+	if skip, title, _ := theorems.ProofHeadOf(lead); skip != 0 || title != "" {
 		t.Errorf("unstopped head = (%d, %q), want no head cut at the number's dot", skip, title)
 	}
 	_, lead = build(text("Proof: it is small."))
-	if _, _, colon := proofHeadOf(lead); colon {
+	if _, _, colon := theorems.ProofHeadOf(lead); colon {
 		t.Errorf("a bare colon head is no reference head")
 	}
 }
@@ -467,7 +471,7 @@ func TestLetterNumberLabelsPrintNoBullet(t *testing.T) {
 		nodes[id+"p"] = &paperdoc.Node{ID: id + "p", Type: "paragraph", Children: []string{},
 			Content: []*paperdoc.Span{{Type: "text", Text: new("(A" + id[1:] + ") holds.")}}}
 	}
-	got := headTestExporter(nodes).renderNodeOnly("l")
+	got := renderNodeOnly(headTestExporter(nodes).ctx, core.Env{}, "l")
 	if strings.Contains(got, "•") || !strings.Contains(got, "(A1) holds.") || !strings.Contains(got, "(A2) holds.") {
 		t.Errorf("list = %q, want labels without bullets", got)
 	}
@@ -502,21 +506,21 @@ func TestDisplayKeepsItsLeadInAndShortRowsTogether(t *testing.T) {
 		"m1": {ID: "m1", Type: "math", MathML: new(aligned(2))},
 		"p2": para("p2", "A tall system follows"),
 		"d2": disp("d2", "m2"),
-		"m2": {ID: "m2", Type: "math", MathML: new(aligned(maxKeptRows + 1))},
+		"m2": {ID: "m2", Type: "math", MathML: new(aligned(markup.MaxKeptRows + 1))},
 		"p3": para("p3", "One line also follows"),
 		"d3": disp("d3", "m3"),
 		"m3": {ID: "m3", Type: "math", MathML: new(blockX)},
 		"p4": para("p4", "Closing words stand alone."),
 	}
 	e := headTestExporter(nodes)
-	e.math = &mathWriter{}
+	e.ctx.Math = &typstmath.MathWriter{}
 	sequence := []string{"p1", "d1", "p2", "d2", "p3", "d3", "p4"}
 	nodes["sec"] = &paperdoc.Node{ID: "sec", Type: "section", Children: sequence}
-	e.parents = map[string]string{}
+	e.ctx.Parents = core.NewParents(map[string]string{})
 	for _, id := range sequence {
-		e.parents[id] = "sec"
+		e.ctx.Parents.Set(id, "sec")
 	}
-	got := e.renderNodeSlice(sequence)
+	got := renderNodeSlice(e.ctx, core.Env{}, sequence)
 	if strings.Count(got, "#block(breakable: false, width: 100%)[") != 1 {
 		t.Errorf("output = %q, want exactly the short display unbreakable", got)
 	}
@@ -537,9 +541,9 @@ func TestDisplayKeepsItsLeadInAndShortRowsTogether(t *testing.T) {
 		"m":    {ID: "m", Type: "math", MathML: new(blockX)},
 	}
 	pe := headTestExporter(proofNodes)
-	pe.math = &mathWriter{}
-	pe.parents = map[string]string{"hp": "pr", "p2": "pr", "d": "pr", "pr": "root"}
-	got = pe.renderNodeOnly("pr")
+	pe.ctx.Math = &typstmath.MathWriter{}
+	pe.ctx.Parents = core.NewParents(map[string]string{"hp": "pr", "p2": "pr", "d": "pr", "pr": "root"})
+	got = renderNodeOnly(pe.ctx, core.Env{}, "pr")
 	if !strings.Contains(got, "#block(sticky: true)[Then the estimate follows]") {
 		t.Errorf("proof = %q, want its second paragraph sticky before the display", got)
 	}
@@ -574,13 +578,13 @@ func TestProofWithTallDisplaySplitsAtTheDisplay(t *testing.T) {
 		"hp":   para("hp", "Proof. We have a bound."),
 		"p2":   para("p2", "Then the estimate follows"),
 		"d":    {ID: "d", Type: "display_math", Content: []*paperdoc.Span{{Type: "math", Node: new("m")}}},
-		"m":    {ID: "m", Type: "math", MathML: new(aligned(maxKeptRows + 1))},
+		"m":    {ID: "m", Type: "math", MathML: new(aligned(markup.MaxKeptRows + 1))},
 		"p3":   para("p3", "Closing words after the display."),
 	}
 	e := headTestExporter(nodes)
-	e.math = &mathWriter{}
-	e.parents = map[string]string{"hp": "pr", "p2": "pr", "d": "pr", "p3": "pr", "pr": "root"}
-	got := e.renderNodeOnly("pr")
+	e.ctx.Math = &typstmath.MathWriter{}
+	e.ctx.Parents = core.NewParents(map[string]string{"hp": "pr", "p2": "pr", "d": "pr", "p3": "pr", "pr": "root"})
+	got := renderNodeOnly(e.ctx, core.Env{}, "pr")
 	if !strings.HasPrefix(got, "#proof(qed: false)[We have a bound.") {
 		t.Errorf("proof = %q, want the first part head-full and markless", got)
 	}
@@ -604,7 +608,7 @@ func TestProofWithTallDisplaySplitsAtTheDisplay(t *testing.T) {
 	}
 	children := []string{"hp"}
 	parents := map[string]string{"hp": "pr", "pr": "root", "p3": "pr"}
-	for i := 0; i < maxKeptRows+1; i++ {
+	for i := 0; i < markup.MaxKeptRows+1; i++ {
 		did := "d" + string(rune('a'+i))
 		mid := "m" + string(rune('a'+i))
 		children = append(children, did)
@@ -618,9 +622,9 @@ func TestProofWithTallDisplaySplitsAtTheDisplay(t *testing.T) {
 	children = append(children, "p3")
 	group["pr"].Children = children
 	ge := headTestExporter(group)
-	ge.math = &mathWriter{}
-	ge.parents = parents
-	got = ge.renderNodeOnly("pr")
+	ge.ctx.Math = &typstmath.MathWriter{}
+	ge.ctx.Parents = core.NewParents(parents)
+	got = renderNodeOnly(ge.ctx, core.Env{}, "pr")
 	if strings.Count(got, "#proof(") != 2 || !strings.Contains(got, "#proof(head: false)[") {
 		t.Errorf("grouped tall display = %q, want the proof split at the display run", got)
 	}
@@ -651,13 +655,13 @@ func TestContinuedProofWithTallDisplaySplitsAtTheDisplay(t *testing.T) {
 		"pr2":  {ID: "pr2", Type: "proof", Continues: new("pr"), Children: []string{"p2", "d", "p3"}},
 		"p2":   para("p2", "Then the estimate follows"),
 		"d":    {ID: "d", Type: "display_math", Content: []*paperdoc.Span{{Type: "math", Node: new("m")}}},
-		"m":    {ID: "m", Type: "math", MathML: new(aligned(maxKeptRows + 1))},
+		"m":    {ID: "m", Type: "math", MathML: new(aligned(markup.MaxKeptRows + 1))},
 		"p3":   para("p3", "Closing words after the display."),
 	}
 	e := headTestExporter(nodes)
-	e.math = &mathWriter{}
-	e.parents = map[string]string{"hp": "pr", "p2": "pr2", "d": "pr2", "p3": "pr2", "pr": "root", "pr2": "root"}
-	got := e.renderNodeOnly("pr2")
+	e.ctx.Math = &typstmath.MathWriter{}
+	e.ctx.Parents = core.NewParents(map[string]string{"hp": "pr", "p2": "pr2", "d": "pr2", "p3": "pr2", "pr": "root", "pr2": "root"})
+	got := renderNodeOnly(e.ctx, core.Env{}, "pr2")
 	if !strings.HasPrefix(got, "#proof(head: false, qed: false)[Then the estimate follows") {
 		t.Errorf("continued proof = %q, want a headless markless first part", got)
 	}

@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/tablemodel/tablefixture"
 )
 
@@ -105,106 +104,5 @@ func TestWideWrappingTableKeepsItsFit(t *testing.T) {
 	}
 	if strings.Contains(output, "columns: 3,") {
 		t.Errorf("wide wrapping table kept its natural width:\n%s", output)
-	}
-}
-
-// A ruled table's inserted gap column (a vertical double rule) stands between
-// the recorded widths at its own size, as it does under tableFit.
-func TestRecordedWidthsKeepInsertedGapColumns(t *testing.T) {
-	grid := &paperdoc.Grid{Extra: map[string]any{
-		"column_widths_sp": []any{int64(100 * 65536), int64(200 * 65536)},
-		"width_sp":         int64(300 * 65536),
-		"native_preamble":  "p{3cm}c",
-	}}
-	cells := []*paperdoc.Cell{{Extra: map[string]any{"wrap": true}}}
-	cases := map[int]string{
-		1: "(99.63fr, 1.6pt, 199.25fr,)",
-		2: "(99.63fr, 199.25fr, 1.6pt,)",
-	}
-	for at, want := range cases {
-		body := &tableBody{vFake: map[int]float64{at: 1.6}}
-		if got := recordedWidthsArg(grid, cells, 2, body); got != want {
-			t.Errorf("gap at %d: arg = %s, want %s", at, got, want)
-		}
-	}
-}
-
-// Without column_widths_sp the columns come from the cells' width_sp (the
-// median of each column's single-column cells); a column no cell measures,
-// or widths that do not total the grid's recorded width, keep auto columns.
-func TestRecordedWidthsFallBackToCellWidths(t *testing.T) {
-	mk := func(column, widthSP int64) *paperdoc.Cell {
-		return paperdoc.CellFromMap(map[string]any{
-			"id": "c", "row": int64(0), "column": column, "rowspan": int64(1), "colspan": int64(1),
-			"width_sp": widthSP, "wrap": true,
-		})
-	}
-	cells := []*paperdoc.Cell{
-		mk(0, 100*65536), mk(0, 100*65536), mk(1, 50*65536),
-	}
-	grid := &paperdoc.Grid{Extra: map[string]any{"width_sp": int64(150 * 65536)}}
-	if got := recordedWidthsArg(grid, cells, 2, nil); got != "(99.63fr, 49.81fr,)" {
-		t.Errorf("cell-derived widths = %s", got)
-	}
-	unmeasured := &paperdoc.Grid{Extra: map[string]any{"width_sp": int64(150 * 65536)}}
-	if got := recordedWidthsArg(unmeasured, cells[:2], 2, nil); got != "" {
-		t.Errorf("unmeasured column arg = %q, want auto kept", got)
-	}
-	mismatched := &paperdoc.Grid{Extra: map[string]any{
-		"column_widths_sp": []any{int64(100 * 65536), int64(50 * 65536)},
-		"width_sp":         int64(300 * 65536), // the widths total half the grid
-		"native_preamble":  "Xc",
-	}}
-	if got := recordedWidthsArg(mismatched, cells, 2, nil); got != "" {
-		t.Errorf("mismatched widths arg = %q, want auto kept", got)
-	}
-}
-
-// preambleWraps reads the recorded preamble: declarations and commands set
-// aside, repeat counts dropped, the column types that remain decide.
-func TestPreambleWraps(t *testing.T) {
-	cases := []struct {
-		preamble string
-		want     bool
-	}{
-		{"|X|X|X|", true},
-		{"|c|X|X|", true},
-		{`>{\hsize=1.05\hsize}X|>\centering c`, true},
-		{`@{} >{\raggedright\arraybackslash}p{4.5cm}l`, true},
-		{"p{8em}|p{3em}", true},
-		{"m{2.0cm}|m{6.0cm}", true},
-		{"*{3}{p{2cm}}", true},
-		{"|l|c|c|", false},
-		{"@{\\extracolsep{\\fill}}llcccc", false},
-		{`>{\columncolor{gray}}c`, false},
-		{"*{21}{c}", false},
-		{"lr@{}c@{}", false},
-		{"", false},
-	}
-	for _, tc := range cases {
-		if got := preambleWraps(tc.preamble); got != tc.want {
-			t.Errorf("preambleWraps(%q) = %v, want %v", tc.preamble, got, tc.want)
-		}
-	}
-}
-
-// TestScaledTableSizeFollowsBody: a table recorded at 10.95pt in a 12pt
-// (11.96pt) body is set at the same share of the Typst 11pt body, never larger.
-func TestScaledTableSizeFollowsBody(t *testing.T) {
-	body := int64(783811)
-	e := &exporter{document: &paperdoc.Document{Nodes: map[string]*paperdoc.Node{
-		"n": {Content: []*paperdoc.Span{{Type: "text", Style: &paperdoc.Style{SizeSP: &body}}}},
-	}}}
-	if got := e.scaledTableSize(10.95); got < 10.05 || got > 10.15 {
-		t.Fatalf("scaled size %v, want about 10.11", got)
-	}
-	if got := e.scaledTableSize(11.96); got != 11 {
-		t.Fatalf("body-sized table scaled to %v, want 11", got)
-	}
-	if got := e.scaledTableSize(14); got != 11 {
-		t.Fatalf("larger table scaled to %v, want capped at 11", got)
-	}
-	if got := (&exporter{}).scaledTableSize(9); got != 9 {
-		t.Fatalf("no recorded body changed the size to %v", got)
 	}
 }

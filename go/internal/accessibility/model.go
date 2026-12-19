@@ -58,6 +58,7 @@ const (
 	ItemFormula
 	ItemTable
 	ItemHeading
+	ItemTitle
 	ItemTextImage
 	ItemLandmark
 	ItemStyle

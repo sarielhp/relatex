@@ -16,7 +16,7 @@ import (
 // convertDescription and convertLong are the convert command's help (ProductCLI::CONVERT_BANNER).
 const convertDescription = "Convert a paper (a ZIP, a directory or a .tex file) into Markdown, HTML and the other formats"
 
-const convertLong = "Defaults: input '.', Markdown and HTML, each written under the current directory (markdown/, html/; -o DIR changes that) and nothing else; the full product is kept in the project cache\n" +
+const convertLong = "Defaults: input '.', HTML, EPUB and Markdown in the current directory (html/, NAME.epub, markdown/; -o DIR changes that) and nothing else; the full product is kept in the project cache\n" +
 	"Main file: --main, else the only top-level .tex besides prefix.tex and prelim.tex, else the only .tex that begins a document;\n" +
 	"among several documents: arXiv's 00README top-level file, one the others input, one in the root directory\n" +
 	"TeX search path: your TEXINPUTS, read from the main file's directory as lualatex reads it (--hermetic, or an archive input: the paper's own files and the TeX tree only)"
@@ -25,28 +25,24 @@ const convertLong = "Defaults: input '.', Markdown and HTML, each written under 
 // them (only the ones given), and whether it named an option of the archived acceptance suite.
 type convertFlags struct {
 	root    string
-	given   map[string]any
+	given   *convertOptions
 	refused bool
 	// human is a conversion that prints for a person (the JSON run report is --report).
 	human bool
 }
 
 func newConvertFlags(root string) *convertFlags {
-	return &convertFlags{root: root, given: map[string]any{}}
+	return &convertFlags{root: root, given: &convertOptions{}}
 }
 
 // set returns the handler of an option that stores one string under key.
 func (f *convertFlags) set(key string) func(string) error {
-	return func(value string) error { f.given[key] = value; return nil }
+	return func(value string) error { f.given.setByKey(key, value); return nil }
 }
 
 // addFormats appends formats to the extra formats, in the order the options come.
 func (f *convertFlags) addFormats(formats ...string) {
-	extra, _ := f.given["extra_formats"].([]any)
-	for _, format := range formats {
-		extra = append(extra, format)
-	}
-	f.given["extra_formats"] = extra
+	f.given.extraFormats = append(f.given.extraFormats, formats...)
 }
 
 // spec is the convert command; the root program has the same options and work.
@@ -64,7 +60,7 @@ func (f *convertFlags) replaySpec() commandSpec {
 			"Options as for convert.",
 		usage: Name + " replay ATTEMPT [--force STAGES] [options]", options: f.options(true), args: clihelp.ExactArgs(1),
 		run: func(words []string) ojson.Object {
-			f.given["resume"] = words[0]
+			f.given.resume = new(words[0])
 			return f.run(nil)
 		}}
 }
@@ -80,13 +76,13 @@ func (f *convertFlags) options(replay bool) []clihelp.Option {
 		valueFlag("--main <file>", "The main .tex file, a path inside the paper", f.set("main")),
 		valueFlag("--engine <path>", "The lualatex to run (default RELATEX_ENGINE, else ~/.texlive's, else lualatex on PATH)",
 			f.set("engine")),
-		integerFlag("--jobs <n>", "Parallel LaTeX builds, 1 to 8 (default 2)", func(value int64) { f.given["jobs"] = value }),
+		integerFlag("--jobs <n>", "Parallel LaTeX builds, 1 to 8 (default 2)", func(value int64) { f.given.jobs = new(value) }),
 		valueFlag("--cache <dir>", "Stage cache, inside the output directory or the project cache, or off", f.set("cache")),
-		switchFlag("--no-cache", "Run every stage afresh and write no stage cache", func() { f.given["cache"] = "off" }),
+		switchFlag("--no-cache", "Run every stage afresh and write no stage cache", func() { f.given.cache = new("off") }),
 		listFlag("--force <stages>", "Rerun these stages and the ones after them: input, engine, reconcile, layout, synchronize, "+
-			"export, publish, or export.FORMAT", func(list []string) { f.given["force"] = names(list) }),
+			"export, publish, or export.FORMAT", func(list []string) { f.given.force, f.given.forceSet = slices.Clone(list), true }),
 		listFlag("--format <formats>", "Write these formats (comma-separated) instead of the configured ones",
-			func(list []string) { f.given["formats"] = names(list) }),
+			func(list []string) { f.given.formats, f.given.formatsSet = slices.Clone(list), true }),
 	}
 	if !replay {
 		list = append(list, valueFlag("--resume <attempt>", "Continue an earlier attempt directory with its settings and finished stages",
@@ -115,9 +111,9 @@ func (f *convertFlags) formatSwitches() []clihelp.Option {
 func (f *convertFlags) synctexOptions() []clihelp.Option {
 	return []clihelp.Option{
 		toggleFlag("--[no-]synctex", "SyncTeX file beside the PDF from the word map, the most precise; --no-synctex writes none (default)",
-			func(value bool) { f.given["synctex"] = map[bool]string{true: "word", false: "none"}[value] }),
+			func(value bool) { f.given.synctex = new(map[bool]string{true: "word", false: "none"}[value]) }),
 		switchFlag("--synctex-native", "SyncTeX file as TeX recorded it, retargeted to the packaged sources",
-			func() { f.given["synctex"] = "native" }),
+			func() { f.given.synctex = new("native") }),
 	}
 }
 
@@ -125,11 +121,11 @@ func (f *convertFlags) synctexOptions() []clihelp.Option {
 func (f *convertFlags) outputOptions() []clihelp.Option {
 	return []clihelp.Option{
 		toggleFlag("--[no-]publish", "Copy the PDF, .synctex.gz and .bbl beside the main file, as latexmk does (the default when run as rlx)",
-			func(value bool) { f.given["publish"] = value }),
+			func(value bool) { f.given.publish = new(value) }),
 		switchFlag("--hermetic", "Build without the caller's TEXINPUTS: only the paper's own files and the TeX tree "+
-			"(an archive always builds so)", func() { f.given["hermetic"] = true }),
+			"(an archive always builds so)", func() { f.given.hermetic = new(true) }),
 		toggleFlag("--[no-]report", "Print the JSON run report on stdout, as tools read it, instead of the one-line result",
-			func(value bool) { f.given["report"] = value }),
+			func(value bool) { f.given.report = new(value) }),
 		optionalFlag("--pdf-ua [route]", "Also build the tagged PDF (PDF/UA-2), validated by veraPDF when installed: "+
 			"the ordinary PDF tagged from relatex's model (route, auto or route2, names that one route)", "auto",
 			func(route string) error {
@@ -143,36 +139,36 @@ func (f *convertFlags) outputOptions() []clihelp.Option {
 			"in a browser (--verify-browser), and accessibility.html, the report to keep: the claim each output reaches or why not, "+
 			"the open items with their source lines, where the descriptions came from", func() {
 			f.addFormats("html", "epub", "pdf-ua")
-			f.given["verify_browser"], f.given["accessible"] = true, true
+			f.given.verifyBrowser, f.given.accessible = new(true), new(true)
 		}),
 		valueFlag("--web-report <file>", "accessibility.json of the same document, from an earlier conversion: the web claim "+
 			"the tagged PDF's PDF/UA-2 identification is judged against when this conversion builds no html", f.set("web_report")),
 		switchFlag("--all", "Generate every format but the separate builds: "+strings.Join(everyFormatName(), ", "),
-			func() { f.given["formats"] = everyFormat() }),
+			func() { f.given.formats, f.given.formatsSet = everyFormatName(), true }),
 		switchFlag("-u, --ui", "Open the local guided web workspace (relatex-ui) for this paper instead of converting directly",
-			func() { f.given["ui"] = true }),
+			func() { f.given.ui = true }),
 		switchFlag("--layout-viewer", "Also write layout.html, the page graphics with a button per word (for development)",
-			func() { f.given["layout_viewer"] = true }),
+			func() { f.given.layoutViewer = new(true) }),
 		choiceFlag("--split <mode>", "A book (a document with \\chapter) as a contents page and one file per chapter (chapters, the default) "+
-			"or one page (none)", split.Modes, func(value string) { f.given["split"] = value }),
+			"or one page (none)", split.Modes, func(value string) { f.given.split = new(value) }),
 		switchFlag("--no-layout", "Skip the page graphics; also skips the word-to-source map",
-			func() { f.given["layout"], f.given["synchronize"] = false, false }),
-		switchFlag("--no-sync", "Skip the word-to-source map", func() { f.given["synchronize"] = false }),
+			func() { f.given.layout, f.given.synchronize = new(false), new(false) }),
+		switchFlag("--no-sync", "Skip the word-to-source map", func() { f.given.synchronize = new(false) }),
 	}
 }
 
 func (f *convertFlags) contentOptions() []clihelp.Option {
 	return []clihelp.Option{
 		toggleFlag("--[no-]source-fonts", "Link the paper's own fonts in HTML and Markdown (default); --no-source-fonts uses browser fonts",
-			func(value bool) { f.given["source_fonts"] = value }),
+			func(value bool) { f.given.sourceFonts = new(value) }),
 		// Decision 064: on by default when Markdown, HTML or EPUB is written.
-		toggleFlag("--[no-]author-math", "The author's TeX in Markdown math", func(value bool) { f.given["author_math"] = value }),
+		toggleFlag("--[no-]author-math", "The author's TeX in Markdown math", func(value bool) { f.given.authorMath = new(value) }),
 		choiceFlag("--allow-fallback <mode>", "image: Markdown and Typst show a formula they cannot express as a picture "+
-			"(not accessible) instead of failing", []string{"image"}, func(value string) { f.given["allow_fallback"] = value }),
+			"(not accessible) instead of failing", []string{"image"}, func(value string) { f.given.allowFallback = new(value) }),
 		switchFlag("--compile-typst", "Compile the Typst exports with typst; the conversion fails if that fails",
-			func() { f.given["compile_typst"] = true }),
+			func() { f.given.compileTypst = new(true) }),
 		switchFlag("--verify-browser", "Check the finished page in a browser and measure its accessibility",
-			func() { f.given["verify_browser"] = true }),
+			func() { f.given.verifyBrowser = new(true) }),
 	}
 }
 
@@ -218,11 +214,6 @@ func legacySynctex(arguments []string) []string {
 		result = append(result, argument)
 	}
 	return result
-}
-
-// everyFormat is the --all selection: every export format but the separate builds.
-func everyFormat() []any {
-	return names(everyFormatName())
 }
 
 func everyFormatName() []string {

@@ -134,14 +134,28 @@ func Originals(document map[string]any) []Original {
 	return sources
 }
 
-// Displayed is PaperImages.displayed: the bytes and MIME type the HTML shows.
-func Displayed(document, span map[string]any) ([]byte, string) {
-	asset := lookupAsset(document, span)
+// IdentityMedia returns the content digest and extension of the form HTML shows for an occurrence
+// in a typed media inventory. No bytes are decoded.
+func IdentityMedia(inv *mediamodel.Inventory, assetID string, placement map[string]any) (string, string) {
+	asset := lookupInventoryAsset(inv, assetID)
+	rep := mediamodel.NewMediaAsset(asset).RepresentationFor("html", placement)
+	extension, ok := mediamodel.Extensions[rep.MIMEType]
+	if !ok {
+		panic(stagefail.Failure{Message: "key not found: " + rubyInspect(rep.MIMEType), Lookup: true})
+	}
+	return rep.SHA256, extension
+}
+
+// DisplayedMedia returns the bytes and MIME type HTML shows for an occurrence in a typed media inventory.
+func DisplayedMedia(inv *mediamodel.Inventory, assetID string, placement map[string]any) ([]byte, string) {
+	return displayedFromAsset(lookupInventoryAsset(inv, assetID), placement)
+}
+
+func displayedFromAsset(asset, placement map[string]any) ([]byte, string) {
 	if asset["schema_version"] == "media-1" {
 		media := mediamodel.NewMediaAsset(asset)
-		placement, _ := span["placement"].(map[string]any)
-		item := media.Representation("html", placement)
-		return media.Bytes(item), strVal(item, "mime_type")
+		rep := media.RepresentationFor("html", placement)
+		return media.BytesTyped(rep), rep.MIMEType
 	}
 	mediamodel.ValidatePNGDescriptor(asset)
 	bytes, err := base64.StdEncoding.Strict().DecodeString(strings.TrimPrefix(strVal(asset, "data_uri"), "data:image/png;base64,"))
@@ -149,6 +163,27 @@ func Displayed(document, span map[string]any) ([]byte, string) {
 		panic(err)
 	}
 	return bytes, "image/png"
+}
+
+func lookupInventoryAsset(inv *mediamodel.Inventory, assetID string) map[string]any {
+	if inv == nil {
+		stagefail.LookupFail("assets")
+	}
+	if !inv.HasItems() {
+		stagefail.LookupFail("items")
+	}
+	asset, ok := inv.Item(assetID)
+	if !ok {
+		panic(stagefail.Failure{Message: "key not found: " + rubyInspect(assetID), Lookup: true})
+	}
+	return asset
+}
+
+// Displayed is PaperImages.displayed: the bytes and MIME type the HTML shows.
+func Displayed(document, span map[string]any) ([]byte, string) {
+	asset := lookupAsset(document, span)
+	placement, _ := span["placement"].(map[string]any)
+	return displayedFromAsset(asset, placement)
 }
 
 // CaseTwins are the author files of the document whose figure names differ only in case.

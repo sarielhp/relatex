@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" xml:lang="en">
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" prefix="a11y: http://www.idpf.org/epub/vocab/package/a11y/#" xml:lang="en">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="pub-id">urn:uuid:a8cde882-22ab-5d5e-a46e-56b8d147ae06</dc:identifier>
 <dc:title>A small package</dc:title>
@@ -39,5 +39,6 @@
 <itemref idref="i-index.xhtml"/>
 <itemref idref="i-section-1.xhtml"/>
 <itemref idref="i-section-2.xhtml"/>
+<itemref idref="i-nav.xhtml" linear="no"/>
 </spine>
 </package>

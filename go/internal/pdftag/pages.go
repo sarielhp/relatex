@@ -19,10 +19,17 @@ type pageResult struct {
 	failure string // why the page was left all artifact
 }
 
+func (p page) attribute(key string) pdfValue {
+	if own := p.dict[key]; own != nil {
+		return own
+	}
+	return p.inherited[key]
+}
+
 // pageBox is the page's crop box (else its media box), the layout's frame.
 func (f *pdfFile) pageBox(p page) [4]float64 {
 	for _, key := range []string{"/CropBox", "/MediaBox"} {
-		if box := f.array(p.dict[key]); len(box) == 4 {
+		if box := f.array(p.attribute(key)); len(box) == 4 {
 			return [4]float64{numberOf(box[0]), numberOf(box[1]), numberOf(box[2]), numberOf(box[3])}
 		}
 	}
@@ -38,7 +45,7 @@ type pageFrame struct {
 
 // frameOf is a page's frame; a /Rotate that is not a right angle is taken as none.
 func (f *pdfFile) frameOf(p page) pageFrame {
-	rotate := (int(numberOf(f.resolve(p.dict["/Rotate"])))%360 + 360) % 360
+	rotate := (int(numberOf(f.resolve(p.attribute("/Rotate"))))%360 + 360) % 360
 	if rotate%90 != 0 {
 		rotate = 0
 	}

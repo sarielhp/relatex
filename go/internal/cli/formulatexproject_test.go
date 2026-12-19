@@ -31,7 +31,7 @@ func TestRunConversionSetsTheFormulaTeXProjectDir(t *testing.T) {
 		adjustConversion = nil
 		papersource.FormulaTeXProjectDir = saved
 	}()
-	options := map[string]any{"output": filepath.Join(t.TempDir(), "out"), "cache": "off"}
+	options := &convertOptions{output: new(filepath.Join(t.TempDir(), "out")), cache: new("off")}
 	// An empty input directory fails the conversion fast, after the options (and the
 	// directory) are in place; runConversion panics on that failure, hence the recover.
 	func() {

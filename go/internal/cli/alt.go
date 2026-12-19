@@ -17,6 +17,7 @@ import (
 // altLong is the alt command's help (decision 086).
 const altLong = "Figure descriptions in DIRECTORY/" + figdesc.FileName + ", read by the next conversion:\n" +
 	"  relatex alt draft [DIRECTORY]     draft the missing ones with the configured command (alt_text.command)\n" +
+	"  relatex alt rank [DIRECTORY]      prioritize figures to fix, optionally using a vision model\n" +
 	"  relatex alt review [DIRECTORY]    write " + alttext.ReviewName + " in the output directory: each figure with its description\n" +
 	"  relatex alt accept NAME...|--all [DIRECTORY]  mark drafts reviewed: their text becomes yours and is never replaced\n" +
 	"  relatex alt import FILE [DIRECTORY]  apply the review page's saved decisions: accepted drafts reviewed, edits yours\n" +
@@ -27,8 +28,8 @@ const altLong = "Figure descriptions in DIRECTORY/" + figdesc.FileName + ", read
 // altSpec is relatex alt: drafting, reviewing and accepting figure descriptions.
 func altSpec(root string) commandSpec {
 	return commandSpec{name: "alt", description: "Draft, review and accept the descriptions of figures", long: altLong,
-		usage:       Name + " alt draft|review|accept|import|set|describe|geometry ...",
-		subcommands: []commandSpec{altDraftSpec(root), altReviewSpec(root), altAcceptSpec(), altImportSpec(), altSetSpec(), altDescribeSpec(), altGeometrySpec(root)}}
+		usage:       Name + " alt draft|rank|review|accept|import|set|describe|geometry ...",
+		subcommands: []commandSpec{altDraftSpec(root), altRankSpec(root), altReviewSpec(root), altAcceptSpec(root), altImportSpec(root), altSetSpec(), altDescribeSpec(), altGeometrySpec(root)}}
 }
 
 // paperArg resolves a positional paper argument, as convert and doctor take it: a .tex file is its
@@ -179,35 +180,76 @@ func approve(sidecar *figdesc.Sidecar, settings altSettings, allowUpload bool) {
 }
 
 func altReviewSpec(root string) commandSpec {
-	output := ""
-	options := []clihelp.Option{textFlag("-o, --output <dir>", "The conversion's product directory (default: the project cache's)", &output)}
+	output, confirmation, model := "", "", ""
+	var priorities bool
+	options := []clihelp.Option{
+		textFlag("-o, --output <dir>", "The conversion's product directory (default: the project cache's)", &output),
+		switchFlag("--priorities", "Link local findings and cached AI reviews to the matching forms without uploading anything", func() { priorities = true }),
+		textFlag("--model <name>", "Choose whose cached assessments to show with --priorities", &model),
+		textFlag("--confirm-view <token>", "Confirm one stale description after checking its exact picture and text on the review page", &confirmation),
+	}
 	return commandSpec{name: "review", description: "Write the page of every figure with its description, for review",
 		long:  "Writes " + alttext.ReviewName + " in the output directory (the current directory unless the output setting says otherwise): each figure with its caption, the text citing it and its description",
-		usage: Name + " alt review [DIRECTORY] [--output DIR]", options: options, args: clihelp.MaximumNArgs(1),
-		human: altHuman("review"), run: func(rest []string) ojson.Object { return altReview(root, rest, output) }}
+		usage: Name + " alt review [DIRECTORY] [--output DIR] [--priorities [--model NAME] | --confirm-view TOKEN]", options: options, args: clihelp.MaximumNArgs(1),
+		human: altHuman("review"), run: func(rest []string) ojson.Object {
+			if priorities && confirmation != "" {
+				fail("choose either --priorities or --confirm-view")
+			}
+			if !priorities && model != "" {
+				fail("--model needs --priorities")
+			}
+			return altReview(root, rest, output, confirmation, priorities, model)
+		}}
 }
 
-func altReview(root string, rest []string, output string) ojson.Object {
+func altReview(root string, rest []string, output, confirmation string, priorities bool, model string) ojson.Object {
 	place := newAltPlace(root, rest, output)
 	document := place.document()
 	sidecar := place.sidecar()
-	figures := figdesc.Figures(root, document)
+	occurrences := figdesc.Occurrences(root, document)
+	figures := figdesc.GroupFigures(occurrences)
+	if confirmation != "" {
+		key, err := sidecar.ConfirmView(figures, place.output, confirmation, today())
+		if err != nil {
+			failRuntime("%v", err)
+		}
+		if err := sidecar.Write(); err != nil {
+			panic(systemCall(err))
+		}
+		return ojson.Object{{"status", "success"}, {"sidecar", sidecar.Path}, {"confirmed", key},
+			{"next", "convert again to use the confirmed description"}}
+	}
 	// The page is what the command was asked for: it goes to the output directory, not the product.
 	directory := expandPath(requireString(place.settings.Get("output")))
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		panic(systemCall(err))
 	}
 	page := filepath.Join(directory, alttext.ReviewName)
-	if err := os.WriteFile(page, []byte(alttext.ReviewPage(figures, sidecar)), 0o644); err != nil {
+	var ranking *alttext.Ranking
+	if priorities {
+		review := rankReviewer(altTextSettings(place.settings), rankRequest{model: model})
+		review.Product, review.Cache = place.output, filepath.Join(projectScratch(place.directory), "alt-rank")
+		result := review.Rank(occurrences, sidecar)
+		ranking = &result
+	}
+	content, unavailable := alttext.ReviewWithPriorities(figures, sidecar, place.output, directory, ranking)
+	for _, key := range unavailable {
+		warn(messages, "Figure "+key+" has a missing or changed display file. Convert again before reviewing it.")
+	}
+	if err := os.WriteFile(page, []byte(content), 0o644); err != nil {
 		panic(systemCall(err))
 	}
 	counts := map[string][]any{}
 	for _, state := range alttext.States(figures, sidecar) {
 		counts[state.Class] = append(counts[state.Class], state.Key)
 	}
-	return ojson.Object{{"status", "success"}, {"page", page}, {"sidecar", sidecar.Path}, {"figures", int64(len(figures))},
+	report := ojson.Object{{"status", "success"}, {"page", page}, {"sidecar", sidecar.Path}, {"figures", int64(len(figures))},
 		{"drafts", nonNil(counts["draft"])}, {"missing", nonNil(counts["missing"])}, {"stale", nonNil(counts["stale"])},
 		{"done", nonNil(counts["done"])}}
+	if ranking != nil {
+		report = report.Set("priorities", ojson.Object{{"ranked", ranking.Ranked}, {"cached", ranking.Cached}, {"model", ranking.Model}})
+	}
+	return report
 }
 
 // splitDirectory takes the paper directory out of the positional arguments, as alt draft and alt review
@@ -228,20 +270,21 @@ func isDirectory(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-func altAcceptSpec() commandSpec {
-	directory, all := ".", false
+func altAcceptSpec(root string) commandSpec {
+	directory, output, all := ".", "", false
 	options := []clihelp.Option{
 		textFlag("--paper <directory>", "The paper directory holding "+figdesc.FileName+" (default .)", &directory),
-		switchFlag("--all", "Accept every draft", func() { all = true }),
+		textFlag("-o, --output <dir>", "The product directory used for review", &output),
+		switchFlag("--all", "Accept visible current drafts and report skipped ones", func() { all = true }),
 	}
 	return altSubSpec("accept",
 		"Mark model drafts reviewed: their text becomes yours",
 		"Marks model drafts reviewed (provenance = \"reviewed\"): their text becomes yours",
-		"accept NAME... | --all [DIRECTORY] [--paper DIRECTORY]", options, clihelp.MinimumNArgs(0),
-		func(rest []string) ojson.Object { return altAccept(rest, directory, all) })
+		"accept NAME... | --all [DIRECTORY] [--paper DIRECTORY] [--output DIR]", options, clihelp.MinimumNArgs(0),
+		func(rest []string) ojson.Object { return altAccept(root, rest, directory, output, all) })
 }
 
-func altAccept(rest []string, directory string, all bool) ojson.Object {
+func altAccept(root string, rest []string, directory, output string, all bool) ojson.Object {
 	rest, directory = splitDirectory(rest, directory, all)
 	if all == (len(rest) > 0) {
 		fail("name the figures to accept, or give --all and no names")
@@ -252,8 +295,19 @@ func altAccept(rest []string, directory string, all bool) ojson.Object {
 	if all {
 		rest = sidecar.Keys()
 	}
+	product := altReviewProduct{root: root, directory: directory, output: output}
 	accepted, unchanged := []any{}, []any{}
+	refused := ojson.Object{}
 	for _, key := range rest {
+		if entry := sidecar.Entries[key]; entry != nil && entry.Provenance == figdesc.Model {
+			if reason := product.acceptRefusal(key, entry, all); reason != "" {
+				if !all {
+					failRuntime("figure %s: %s", key, reason)
+				}
+				refused = append(refused, ojson.Pair{key, reason})
+				continue
+			}
+		}
 		done, err := sidecar.Accept(key, today())
 		if err != nil {
 			failRuntime("%v", err)
@@ -269,23 +323,32 @@ func altAccept(rest []string, directory string, all bool) ojson.Object {
 			panic(systemCall(err))
 		}
 	}
-	return ojson.Object{{"status", "success"}, {"sidecar", sidecar.Path}, {"accepted", accepted}, {"unchanged", unchanged}}
+	result := ojson.Object{{"status", "success"}, {"sidecar", sidecar.Path}, {"accepted", accepted}, {"unchanged", unchanged}}
+	if len(refused) > 0 {
+		result = append(result, ojson.Pair{"refused", refused})
+	}
+	return result
 }
 
 // altImport is relatex alt import: the decisions saved from the review page (decision 112) applied to
 // the sidecar. Only the figures the author ticked are in the file; a decision about a text that
 // changed since the page was written is refused.
-func altImportSpec() commandSpec {
-	directory := "."
-	options := []clihelp.Option{textFlag("--paper <directory>", "The paper directory holding "+figdesc.FileName+" (default .)", &directory)}
+func altImportSpec(root string) commandSpec {
+	directory, output := ".", ""
+	strict := false
+	options := []clihelp.Option{
+		switchFlag("--strict", "If any decision is refused, leave all entries unchanged and exit with status 1", func() { strict = true }),
+		textFlag("--paper <directory>", "The paper directory holding "+figdesc.FileName+" (default .)", &directory),
+		textFlag("-o, --output <dir>", "The product directory used for review", &output),
+	}
 	return commandSpec{name: "import", description: "Take the decisions saved from the review page into the sidecar",
 		long: "Takes the decisions saved from " + alttext.ReviewName + " (" + alttext.ReviewFile + ") into " + figdesc.FileName + ":\n" +
 			"a draft accepted as shown becomes reviewed, a text you edited or wrote becomes yours; nothing else changes",
-		usage: Name + " alt import FILE [DIRECTORY] [--paper DIRECTORY]", options: options, args: clihelp.RangeArgs(1, 2),
-		human: altHuman("import"), run: func(rest []string) ojson.Object { return altImport(rest, directory) }}
+		usage: Name + " alt import FILE [DIRECTORY] [--paper DIRECTORY] [--output DIR] [--strict]", options: options, args: clihelp.RangeArgs(1, 2),
+		human: altHuman("import"), run: func(rest []string) ojson.Object { return altImport(root, rest, directory, output, strict) }}
 }
 
-func altImport(rest []string, directory string) ojson.Object {
+func altImport(root string, rest []string, directory, output string, strict bool) ojson.Object {
 	if len(rest) == 2 {
 		directory = rest[1]
 	}
@@ -295,19 +358,25 @@ func altImport(rest []string, directory string) ojson.Object {
 		failRuntime("%v", err)
 	}
 	sidecar := altPlace{directory: expandPath(directory)}.sidecar()
-	outcome, err := sidecar.Import(decisions, today())
+	product := altReviewProduct{root: root, directory: directory, output: output}
+	outcome, err := product.importDecisions(sidecar, decisions)
 	if err != nil {
 		failRuntime("%v", err)
-	}
-	if len(outcome.Accepted)+len(outcome.Edited) > 0 {
-		if err := sidecar.Write(); err != nil {
-			panic(systemCall(err))
-		}
 	}
 	refused := ojson.Object{}
 	for _, decision := range decisions {
 		if reason, ok := outcome.Refused[decision.Key]; ok {
 			refused = append(refused, ojson.Pair{decision.Key, reason})
+		}
+	}
+	// Import works on a newly read sidecar in memory. A strict import
+	// publishes it only when all the decisions are still current.
+	if strict && len(refused) > 0 {
+		return ojson.Object{{"status", "failed"}, {"sidecar", sidecar.Path}, {"reason", "No descriptions saved. Check the refused decisions and review again."}, {"refused", refused}}
+	}
+	if len(outcome.Accepted)+len(outcome.Edited) > 0 {
+		if err := sidecar.Write(); err != nil {
+			panic(systemCall(err))
 		}
 	}
 	return ojson.Object{{"status", "success"}, {"sidecar", sidecar.Path}, {"accepted", names(outcome.Accepted)},
@@ -354,6 +423,10 @@ func altSet(rest []string, directory string, fields map[string]string) ojson.Obj
 	result := ojson.Object{{"status", "success"}, {"sidecar", sidecar.Path}, {"figure", rest[0]}}
 	if entry != nil {
 		result = append(result, ojson.Object{{"alt", entry.Alt}, {"long", entry.Long}, {"details", entry.Details}, {"provenance", entry.Provenance}}...)
+		if entry.Decorative {
+			result = append(result, ojson.Pair{"decorative", true}, ojson.Pair{"warning",
+				"Saved text stays hidden while decorative = true. Check " + figdesc.EntryHeader(rest[0]) + " before converting again."})
+		}
 	}
 	return result
 }

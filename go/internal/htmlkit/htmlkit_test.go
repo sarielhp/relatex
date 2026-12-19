@@ -1,6 +1,7 @@
 package htmlkit
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -37,5 +38,37 @@ func TestSourceFontsCSSLinksEachFamilyOnce(t *testing.T) {
 	}
 	if got := SourceFontsCSS(map[string]any{}); got != "" {
 		t.Fatalf("SourceFontsCSS without fonts = %q", got)
+	}
+}
+
+func TestSourceFontsCSSEscapesFamilyAndFileName(t *testing.T) {
+	file := map[string]any{"name": `bad"font&name</style>.otf`, "format": "opentype"}
+	document := map[string]any{"fonts": map[string]any{"items": []any{
+		map[string]any{"css_family": `Evil"</style>`, "file": file},
+	}}}
+	got := SourceFontsCSS(document)
+	if strings.Contains(got, "</style>") || strings.Contains(got, `bad"font`) {
+		t.Fatalf("SourceFontsCSS failed to escape: %s", got)
+	}
+}
+
+func TestContrastGapsChecksInkAndTargetWithRGB(t *testing.T) {
+	css := `:root { --bg: #1b1d22; --ink: #e9e6df; --muted: #a8a59e; --link: #8ab4f8; --rule: #767b85; --card: #262a31; --target: #5a4f1a; --theorem: #5b8def; --theorem-bg: #202836; --proof: #6fae5c; --proof-bg: #1f2a21; --focus: #8ab4f8; --alert: #e06c5f; }
+:root[data-theme="light"] { --bg: #faf9f6; --ink: rgb(0, 0, 0); --muted: #5c5f66; --link: #174f86; --rule: #858585; --card: #fff; --target: #fff1bd; --theorem: #2f6fd6; --theorem-bg: #eef3fb; --proof: #4f9a3c; --proof-bg: #eef7ea; --focus: #174f86; --alert: #c0392b; }`
+	gaps := ContrastGaps(css)
+	foundLinkTarget, foundMutedTarget := false, false
+	for _, g := range gaps {
+		if g.Theme == "light" {
+			t.Errorf("unexpected light gap: %+v", g)
+		}
+		if g.Theme == "dark" && g.Foreground == "--link" && g.Background == "--target" {
+			foundLinkTarget = true
+		}
+		if g.Theme == "dark" && g.Foreground == "--muted" && g.Background == "--target" {
+			foundMutedTarget = true
+		}
+	}
+	if !foundLinkTarget || !foundMutedTarget {
+		t.Fatalf("expected dark --link/--muted on --target gaps, got %+v", gaps)
 	}
 }

@@ -81,7 +81,7 @@ Start at **Claims**. This run requested HTML only. The other two rows say why th
 - Expect an undescribed route figure and a caption that names blue and red.
 - The table passes with inferred headers. This short paper falls back to English and leaves the language check open. A confidently detected language can pass in a longer paper.
 
-The measurements are in `accessibility.json` at the root of the full product, normally `~/.cache/relatex/projects/NAME-HASH/product/` on Linux. The terminal prints the `run.json` path; `jq -r .product run.json` prints the product directory, where `accessibility.json`, `pdf-ua/export.json` and `html/` live. The structural IDs correspond to these labels on the report page; the IDs themselves appear only in `accessibility.json`, not on the page. Where available, the page adds the WCAG criterion in parentheses. An open row describes something to investigate.
+The measurements are in `accessibility.json` at the root of the full product, normally `$XDG_CACHE_HOME/relatex/p/HASH/product/` (or `~/.cache/relatex/p/HASH/product/` when `XDG_CACHE_HOME` is unset) on Linux, where `HASH` is an 8-character prefix derived from the input's path. The terminal prints the `run.json` path; `jq -r .product run.json` prints the product directory, where `accessibility.json`, `pdf-ua/export.json` and `html/` live. The structural IDs correspond to these labels on the report page; the IDs themselves appear only in `accessibility.json`, not on the page. Where available, the page adds the WCAG criterion in parentheses. An open row describes something to investigate.
 
 The report counts figure placements, so a figure used twice is listed twice. `relatex lint` groups repeated uses by key or stem (`… (also at …)`), and one alt-text entry covers every placement.
 
@@ -94,6 +94,7 @@ The report counts figure placements, so a figure used twice is listed twice. `re
 | `formula_alternatives` | Formulas with a text alternative | An exported MathML formula lacks its text alternative. |
 | `table_headers` | Data tables with header cells | A data table has no recognised headers. Check its structure and mark its labels. |
 | `heading_levels` | Heading levels continuous | The page skips a heading level. Check the outline. |
+| `document_title` | Descriptive document title | On an accessible conversion, `<title>` is missing, empty, or uses a fallback title (`Reading copy` or `Untitled document`) that does not match the front-matter title (WCAG 2.4.2). Give the document a real `\title{…}` (or inspect `frontmatter.unsupported`). |
 | `images_of_text` | No text as a picture | A picture appears to stand in for math, a table or prose. Supply the content as readable text or cells. |
 | `landmarks` | Page landmarks | An expected navigation landmark is missing from the page. |
 | `named_groups` | Theorems and proofs as named groups | A theorem or proof lacks its accessible group name or role. |
@@ -103,7 +104,14 @@ The report counts figure placements, so a figure used twice is listed twice. `re
 | `non_text_contrast` | Contrast of rules and graphics | A checked non-text foreground (rule, icon or graphic) lacks the required 3:1 contrast. |
 | `use_of_color` | Colour not the only signal | A caption names a colour. Check whether the figure communicates the same distinction without colour. |
 
-The summary line counts errors and warnings (alerts count as warnings); error-level lines also print on the terminal, up to ten, then `and N more in run.json`. Warnings and alerts are counted there and listed in full in `run.json` under `diagnostic_lines`, not printed on the terminal. Two warnings there have no row in this table. `language.detected` means no language was declared but the text reads as one; declare it anyway. `color.low_contrast` means a source colour was below 4.5:1; the export adjusts its ink (the `ink_adjustments` record) so the page can still pass, but the source colour and the PDF may differ. Fix the source if the PDF must match.
+The summary line counts errors and warnings (alerts count as warnings); error-level lines also print on the terminal, up to ten, then `and N more in run.json`. Warnings and alerts are counted there and listed in full in `run.json` under `diagnostic_lines`, not printed on the terminal. Common diagnostics listed there with no row in this table include:
+
+- `language.detected` (warning): no language was declared, but the text reads as one; declare it anyway.
+- `color.low_contrast` (warning): a source colour was below 4.5:1; the export adjusts its ink (the `ink_adjustments` record) so the page can still pass, but the source colour and the PDF may differ. Fix the source if the PDF must match.
+- `frontmatter.unsupported` (alert): the title, authors or abstract could not be typed as front matter and stay as ordinary body text (so HTML or EPUB metadata may fall back to a generic title).
+- `frontmatter.email_unbound` (warning): an e-mail printed in the front matter could not be assigned unambiguously to an author.
+
+See [Diagnostic codes](diagnostic-codes.md#frontmatter) for the full list of front-matter diagnostics.
 
 An item labelled **axe-core rule** uses axe's own rule ID. Its count is the larger number of affected elements in either theme. The JSON lists the affected themes. If the action says the problem is relatex's to fix, keep the report and a small source that reproduces it.
 
@@ -119,10 +127,12 @@ With a single main `.tex` file, you can run `relatex lint --accessibility` from 
 
 Lint reads the current source and uses the product in the project cache when available. After a failed conversion, earlier outputs may have moved to `_stale/`. Without a product bundle, lint scans the source alone. If an older product is still present, its measurements describe the earlier conversion. Convert successfully again to check your edits.
 
-The command above prints suggestions with locations and writes a unified diff. Open `access.patch` in an editor. Check that any proposed language and header really fit. The diff can be empty when the remaining items need your own words or review (the command prints `0 edits in 0 files` and writes a 0-byte file; `patch` then does nothing). If you agree with the changes, apply it once from the paper folder.
+The command above prints suggestions with locations and writes a unified diff. Open `access.patch` in an editor. Check that any proposed language and header really fit. The diff can be empty when the remaining items need your own words or review (the command prints `0 edits in 0 files` and writes a 0-byte file; `patch` then does nothing). If you agree with the changes, apply it once from the paper folder (or pass `-d DIR` as `relatex lint` prints when run from elsewhere).
 
 ```sh
 patch -p1 < access.patch
+# or, from another directory (matching the command relatex lint prints):
+patch -p1 -d DIR < DIR/access.patch
 ```
 
 For this paper the declaration is `\documentclass[english]{article}`. Add it yourself if the diff did not. If you already use babel, select the language there. With polyglossia, use `\setdefaultlanguage{english}`. An existing `\DocumentMetadata` can carry `lang=en`. Mark passages in another language too. A confidently detected language can satisfy the export check, but an explicit declaration tells readers how you intend the text to be pronounced.
@@ -168,6 +178,10 @@ relatex alt draft . --allow-upload
 relatex review .
 ```
 
+Use **Previous card** and **Next card** to move through the queue. Choose **Edit** to focus the first field, then **Save edit** or **Cancel edit**. Escape cancels and returns focus to Edit. To use letter keys outside the editor, turn on **Enable single-letter shortcuts**. J and K move forward and back, A accepts, E edits and R rejects.
+
+A description without a verified match to the exported figure is read-only here. It stays out of the sample and bulk acceptance. Check that you opened the right export with `relatex review . --output DIR`. If the file, page or crop has changed or the original view is unknown, follow the [figure review instructions](alt-review.md#confirming-one-figure) before restarting the local review.
+
 Compare each draft with the actual figure. Check the direction, labels and endpoints. Even without AI verdicts, your drafts appear as cards labelled **not judged**. The buttons save immediately: an accepted figure draft is written to `relatex/alt.toml` (as with `relatex alt accept`), an accepted colour caption writes its attestation to `relatex/hints.json`, an edit saves your own text, and a rejection is recorded in `relatex/judge.toml`.
 
 | Answer | Figure description | Colour caption |
@@ -211,6 +225,8 @@ The passing table needs no repair. To mark its header explicitly, you can put `\
 Here the first row names the columns and the first column names each route. Omit a field to leave that direction to the usual inference. A zero explicitly declares no headers in that direction. For a table inside a figure, append its position to the float label, for example `fig:routes#1` for the first table. Use that form only for a float that contains a table.
 
 `\midrule` needs `booktabs`; `\hline` is built in. Lint flags three cases: rows ruled alike, no rule under the first row, and header rows above the first rule. Add `\midrule` or `\hline` under the header row, or a second `\hline` so an existing rule sets the header apart. The rule (or the comment above) applies to HTML, EPUB and the tagged PDF automatically: you do not need `\tagpdfsetup{table/header-rows={1}}` or `\DocumentMetadata{tagging=on}` for relatex to read the header row in any of them.
+
+If a picture labels a row or column, give it a short alternative that makes sense beside each data value. Declare the header with a table hint, a LaTeX header setting or a `longtable` head. An accepted or source description can supply the name. A decorative mark or a pending draft cannot. A head printed on several pages needs one description.
 
 For a header spanning several rows, `header_rows=N` counts all leading header rows. For example, a column-density table with group headings, quantity names and units has three. If molecule names label the rows in column one, declare both directions. A visible rule separating header and data belongs below the units.
 

@@ -3,7 +3,6 @@ package tables
 import (
 	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/stylemodel"
-	"github.com/sarielhp/relatex/internal/textstyle"
 )
 
 type classicStylesAdapter struct {
@@ -12,15 +11,15 @@ type classicStylesAdapter struct {
 }
 
 func newClassicStylesAdapter(records []map[string]any) *classicStylesAdapter {
-	catalog, err := textstyle.DecodeCatalog(records)
+	catalog, err := stylemodel.DecodeCatalog(records)
 	if err != nil {
 		panic(err)
 	}
-	events, err := textstyle.DecodeOwnerEvents(records)
+	events, err := stylemodel.DecodeOwnerEvents(records)
 	if err != nil {
 		panic(err)
 	}
-	fallback := textstyle.ResolveUnobservedOwners(events, catalog)
+	fallback := stylemodel.ResolveUnobservedOwners(events, catalog)
 	for _, style := range fallback {
 		catalog[style.FontID] = style
 	}
@@ -36,11 +35,11 @@ func (a *classicStylesAdapter) OwnerFallbackFontID(owner any) (any, bool) {
 }
 
 func (a *classicStylesAdapter) TextRuns(items []FlowItem, trim bool) []*Span {
-	runs, err := textstyle.MergeTextRuns(mapArray(items, styleFlowItem), a.catalog, trim)
+	runs, err := stylemodel.MergeTextRuns(mapArray(items, styleFlowItem), a.catalog, trim)
 	if err != nil {
 		fail("%s", err.Error())
 	}
-	return mapArray(runs, func(run textstyle.TextRun) *Span {
+	return mapArray(runs, func(run stylemodel.TextRun) *Span {
 		span := &Span{Type: "text", Text: run.Text, HasText: true, style: run.Style}
 		if run.Style != nil {
 			span.HasStyle, span.StyleSizeSP = true, float64(run.Style.SizeSP)
@@ -49,8 +48,8 @@ func (a *classicStylesAdapter) TextRuns(items []FlowItem, trim bool) []*Span {
 	})
 }
 
-func styleFlowItem(item FlowItem) textstyle.FlowItem {
-	flow := textstyle.FlowItem{
+func styleFlowItem(item FlowItem) stylemodel.FlowItem {
+	flow := stylemodel.FlowItem{
 		Space: textField(item.Space, item.HasSpace, item.spaceInput, "space"),
 		Text:  textField(item.Text, item.HasText, item.textInput, "text"),
 	}

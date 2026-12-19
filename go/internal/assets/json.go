@@ -490,40 +490,110 @@ func checkExpectedMedia(data []byte, expected map[string]any) (string, any) {
 	return fieldStr(expected, "mime_type"), mustField(expected, "sha256")
 }
 
-func newAssetRecord(sha any, metadata map[string]any, data []byte, mime string) map[string]any {
-	return map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": sha, "metadata": metadata,
-		"placements": map[string]any{}, "representations": map[string]any{"original": mediamodel.Encoded(data, mime)}}
+type assetMetadata struct {
+	hasPixelSize  bool
+	pixelWidth    any
+	pixelHeight   any
+	hasTrailing   bool
+	trailingBytes any
 }
 
-func pngMetadataMap(png *mediamodel.PNG) map[string]any {
-	return map[string]any{"pixel_width": png.Metadata["pixel_width"], "pixel_height": png.Metadata["pixel_height"],
-		"trailing_bytes": png.Metadata["trailing_bytes"]}
+func (m assetMetadata) record() map[string]any {
+	out := map[string]any{}
+	if m.hasPixelSize {
+		out["pixel_width"] = m.pixelWidth
+		out["pixel_height"] = m.pixelHeight
+	}
+	if m.hasTrailing {
+		out["trailing_bytes"] = m.trailingBytes
+	}
+	return out
 }
 
-func jpegMetadataMap(width, height int64) map[string]any {
-	return map[string]any{"pixel_width": width, "pixel_height": height}
+type assetRecord struct {
+	schemaVersion   string
+	sha256          any
+	metadata        assetMetadata
+	placements      map[string]map[string]any
+	representations map[string]mediamodel.Representation
 }
 
-func emptyMetadataMap() map[string]any { return map[string]any{} }
+func newAssetRecord(sha any, metadata assetMetadata, data []byte, mime string) *assetRecord {
+	return &assetRecord{
+		schemaVersion: mediamodel.MediaVersion,
+		sha256:        sha,
+		metadata:      metadata,
+		placements:    map[string]map[string]any{},
+		representations: map[string]mediamodel.Representation{
+			"original": mediamodel.EncodedTyped(data, mime),
+		},
+	}
+}
 
-func assetHasPlacement(asset map[string]any, id string) bool {
-	_, ok := fieldObj(asset, "placements")[id]
+func pngAssetMetadata(png *mediamodel.PNG) assetMetadata {
+	return assetMetadata{
+		hasPixelSize:  true,
+		pixelWidth:    png.Metadata["pixel_width"],
+		pixelHeight:   png.Metadata["pixel_height"],
+		hasTrailing:   true,
+		trailingBytes: png.Metadata["trailing_bytes"],
+	}
+}
+
+func jpegAssetMetadata(width, height int64) assetMetadata {
+	return assetMetadata{
+		hasPixelSize: true,
+		pixelWidth:   width,
+		pixelHeight:  height,
+	}
+}
+
+func (a *assetRecord) hasPlacement(id string) bool {
+	_, ok := a.placements[id]
 	return ok
 }
 
-func assetAddDisplay(asset map[string]any, id string, placement map[string]any, svg []byte) {
-	fieldObj(asset, "placements")[id] = placement
-	representation := mediamodel.Encoded(svg, "image/svg+xml")
-	representation["placement"] = id
-	fieldObj(asset, "representations")["display:"+id] = representation
+func (a *assetRecord) addDisplay(id string, placement map[string]any, svg []byte) {
+	a.placements[id] = placement
+	rep := mediamodel.EncodedTyped(svg, "image/svg+xml")
+	rep.Placement = id
+	rep.HasPlacement = true
+	a.representations["display:"+id] = rep
 }
 
-func assetOriginalURI(asset map[string]any, png *mediamodel.PNG, mime string) string {
-	item := fieldObj(fieldObj(asset, "representations"), "original")
+func (a *assetRecord) originalURI(png *mediamodel.PNG, mime string) string {
+	item := a.representations["original"]
 	if png != nil {
-		item = mediamodel.Encoded(mediamodel.DataURIBytes(fieldStr(png.Descriptor(), "data_uri")), mime)
+		item = mediamodel.EncodedTyped(mediamodel.DataURIBytes(fieldStr(png.Descriptor(), "data_uri")), mime)
 	}
-	return fieldStr(item, "data_uri")
+	return item.DataURI
+}
+
+func (a *assetRecord) record() map[string]any {
+	placements := make(map[string]any, len(a.placements))
+	for id, placement := range a.placements {
+		placements[id] = placement
+	}
+	reps := make(map[string]any, len(a.representations))
+	for key, rep := range a.representations {
+		entry := map[string]any{
+			"mime_type": rep.MIMEType,
+			"sha256":    rep.SHA256,
+			"bytes":     rep.Bytes,
+			"data_uri":  rep.DataURI,
+		}
+		if rep.HasPlacement {
+			entry["placement"] = rep.Placement
+		}
+		reps[key] = entry
+	}
+	return map[string]any{
+		"schema_version":  a.schemaVersion,
+		"sha256":          a.sha256,
+		"metadata":        a.metadata.record(),
+		"placements":      placements,
+		"representations": reps,
+	}
 }
 
 func pngBytesFromRaster(data []byte) int64 {

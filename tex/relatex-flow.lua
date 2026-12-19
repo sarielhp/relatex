@@ -37,12 +37,30 @@ local emit, math, character, owner, reference = nil, nil, nil, 0, 0
 local layout_discretionary
 local notes, graphics
 local reference_stack = {}
-local symbol_stack, symbol = {}, 0
+local symbol_stack, symbol, qed_ids = {}, 0, {}
 local pending_diagnostics = {}
 local owner_contexts = {}
 -- The owners that are a footnote call's own box (one text item with a note mark).
 local call_boxes = {}
 local math_max = _G.math.max
+
+M.qed_api = {
+  symbol_attr = symbol_attr,
+  symbol_stack = symbol_stack,
+  qed_ids = qed_ids,
+  owner_attr = owner_attr,
+  slot_attr = slot_attr,
+  emit = function() return emit end,
+  math = function() return math end,
+  character = function() return character end,
+  graphics = function() return graphics end,
+  queue_qed = function(code) pending_diagnostics[#pending_diagnostics + 1] = code end,
+  emit_qed = function(code)
+    if emit then emit('diagnostic', {code = code})
+    else pending_diagnostics[#pending_diagnostics + 1] = code end
+  end,
+  next_symbol = function() symbol = symbol + 1; return symbol end,
+}
 
 function M.start(writer, bridge, decoder, discretionary_reader, note_reader, graphic_reader)
   emit, math, character = writer, bridge, decoder
@@ -106,189 +124,7 @@ function M.reference_end()
   if saved ~= false then tex.setattribute(reference_attr, saved) end
 end
 
--- relatex-proof.sty reports a \qedsymbol it does not pin; once it is wrapped as a QED mark (decision 176) that
--- definition is supported.
-local qed_symbol_wrapped = false
-function M.qed_symbol_wrapped() qed_symbol_wrapped = true end
-
-function M.unsupported_qed(code)
-  code = code or 'unsupported_qed_definition'
-  if code == 'unsupported_qed_definition' and qed_symbol_wrapped then return end
-  if emit then emit('diagnostic', {code = code})
-  else pending_diagnostics[#pending_diagnostics + 1] = code end
-end
-
-function M.symbol_begin(supported)
-  if not emit then return end
-  symbol_stack[#symbol_stack + 1] = tex.getattribute(symbol_attr) or -2147483647
-  if not supported or math.current_formula() then
-    M.unsupported_qed(supported and 'unsupported_qed_context' or 'unsupported_qed_definition')
-    tex.setattribute(symbol_attr, -2147483647)
-    return
-  end
-  symbol = symbol + 1
-  tex.setattribute(symbol_attr, symbol)
-  emit('symbol_candidate', {symbol = symbol, name = 'qed_open_square'})
-end
-
-function M.symbol_end()
-  if not emit then return end
-  assert(#symbol_stack > 0, 'Unbalanced symbol context')
-  tex.setattribute(symbol_attr, table.remove(symbol_stack))
-end
-
-function M.is_symbol_box(n)
-  return n.id == hlist and node.has_attribute(n, symbol_attr) ~= nil
-end
-
--- QED marks by command (decision 176): a command that typesets a proof's end mark (\qedsymbol, the command it
--- aliases, \IEEEQED, ntheorem's \proofSymbol, a mark macro a proof's end code calls) is set in text mode inside
--- one box carrying the symbol attribute, so the mark reads as one symbol whatever it draws: glyphs, an image
--- (the author's duck) or rules. Called in math mode it is left alone. A formula inside the box is the mark's
--- drawing, not a formula (relatex-external-math). The box is a QED only when it holds one small item: at most
--- three glyphs none of which is a letter or digit, an image or rules, no larger than three ems; otherwise it is
--- ordinary content again, with a diagnostic.
-local qed_frames, qed_depth, qed_ids = {}, 0, {}
-local math_modes = {}
-for value, name in pairs(tex.getmodevalues and tex.getmodevalues() or {}) do
-  if name == 'math' then math_modes[value], math_modes[-value] = true, true end
-end
-
-function M.in_qed()
-  return qed_depth > 0
-end
-
-function M.qed_before()
-  local wrap = emit ~= nil and qed_depth == 0 and not math_modes[tex.nest.top.mode]
-  qed_frames[#qed_frames + 1] = wrap
-  if wrap then tex.sprint('\\leavevmode\\directlua{ltd.flow.qed_start()}\\hbox\\bgroup') end
-end
-
-function M.qed_start()
-  symbol_stack[#symbol_stack + 1] = tex.getattribute(symbol_attr) or -2147483647
-  symbol = symbol + 1
-  qed_depth = qed_depth + 1
-  tex.setattribute(symbol_attr, symbol)
-end
-
-function M.qed_after()
-  local wrapped = table.remove(qed_frames)
-  assert(wrapped ~= nil, 'Unbalanced QED mark')
-  if wrapped then tex.sprint('\\egroup\\directlua{ltd.flow.qed_finish()}') end
-end
-
-local function unmark_symbol(n)
-  node.unset_attribute(n, symbol_attr)
-  if (n.id == hlist or n.id == vlist) and n.head then
-    for inner in node.traverse(n.head) do unmark_symbol(inner) end
-  end
-end
-
-local qed_spacing = {}
-for _, name in ipairs({'glue', 'kern', 'penalty', 'whatsit', 'math', 'dir', 'local_par', 'boundary', 'margin_kern'}) do
-  local id = node.id(name)
-  if id then qed_spacing[id] = true end
-end
-
--- What the box holds: glyph count, letters or digits among them, images, rules and anything else.
-local function qed_content(head, found)
-  for n in node.traverse(head) do
-    if n.id == glyph then
-      found.glyphs = found.glyphs + 1
-      local text = character(n)
-      if type(text) ~= 'string' or text:find('[%w]') then found.letters = true end
-    elseif n.id == rule and graphics and graphics.identity(n) then
-      found.images = found.images + 1
-    elseif n.id == rule then
-      found.rules = found.rules + 1
-    elseif (n.id == hlist or n.id == vlist) and n.head then
-      if M.graphic_of(n) then found.other = true else qed_content(n.head, found) end
-    elseif not qed_spacing[n.id] then
-      found.other = true
-    end
-  end
-  return found
-end
-
--- The box is the QED symbol id when it holds one small item; otherwise it is ordinary content again.
-local function qed_accept(box, id)
-  local found = qed_content(box.head, {glyphs = 0, images = 0, rules = 0})
-  local f = font.getfont(font.current())
-  local quad = f and f.parameters and f.parameters.quad or tex.sp('10pt')
-  local small = box.width <= 3 * quad and box.height + box.depth <= 3 * quad
-  local one = (found.glyphs > 0 and found.glyphs <= 3 and not found.letters and found.images == 0)
-    or (found.glyphs == 0 and found.images == 1) or (found.glyphs == 0 and found.images == 0 and found.rules > 0)
-  if small and one and not found.other then
-    qed_ids[id] = true
-    emit('symbol_candidate', {symbol = id, name = 'qed'})
-  else
-    unmark_symbol(box)
-    emit('diagnostic', {code = 'unsupported_qed_definition'})
-  end
-end
-
-function M.qed_finish()
-  qed_depth = qed_depth - 1
-  local id = tex.getattribute(symbol_attr)
-  tex.setattribute(symbol_attr, table.remove(symbol_stack))
-  local box = tex.nest.top.tail
-  if not (box and box.id == hlist and node.has_attribute(box, symbol_attr) == id) then
-    emit('diagnostic', {code = 'unsupported_qed_definition'})
-    return
-  end
-  qed_accept(box, id)
-end
-
--- QED marks by position (decision 176): what a proof environment's end code typesets, between its env/X/end
--- and env/X/after hooks. A one-symbol inline formula there (\hfill$\blacksquare$, \qquad$\Box$) is the mark,
--- set in one symbol box like a mark command's.
-local ending = 0
-function M.proof_ending(on)
-  ending = math_max(0, ending + (on and 1 or -1))
-end
-
-function M.ending_mark(head)
-  if not emit or ending == 0 or qed_depth > 0 or not head or head.next then return false end
-  -- A page shipped while the end code runs (a page break inside it) sets its running head in the output
-  -- routine: that head's formula is not the proof's mark (papers5/1258: the "k" of a running title).
-  if status.output_active then return false end
-  if head.id ~= node.id('noad') or head.sub or head.sup then return false end
-  local nucleus = head.nucleus
-  return nucleus ~= nil and nucleus.id == node.id('math_char')
-end
-
-function M.wrap_ending_mark(head)
-  symbol = symbol + 1
-  local box = node.hpack(head)
-  node.set_attribute(box, symbol_attr, symbol)
-  qed_accept(box, symbol)
-  return box
-end
-
--- The QED box's own content as the symbol's: its glyphs' text, or its one image (decision 176). A glyph of a
--- font with one fixed layout (msam, lasy) is the character amssymb or latexsym names in that slot: msam's
--- \lozenge is named "diamond", which the text decoder reads as the suit ♦ (papers/0201: ◊).
-local function qed_character(n)
-  local f = font.getfont(n.font)
-  local layout = f and require('relatex-math-remap').font_layout(f.name)
-  local code = layout and layout[n.char]
-  if code then return utf8.char(code) end
-  return character(n)
-end
-
-function M.qed_item(n, item)
-  local text, image = {}, nil
-  local function walk(head)
-    for inner in node.traverse(head) do
-      if inner.id == glyph then text[#text + 1] = qed_character(inner) or ''
-      elseif inner.id == rule and graphics and graphics.identity(inner) then image = graphics.identity(inner)
-      elseif (inner.id == hlist or inner.id == vlist) and inner.head then walk(inner.head) end
-    end
-  end
-  walk(n.head)
-  if #text > 0 then item.text = table.concat(text) end
-  if image then item.image = image end
-end
+-- QED marks and symbol-box handling live in relatex-flow-qed.lua (slot lua).
 
 -- A graphic without an inspectable source (a TikZ picture) is one item, like a symbol box:
 -- its labels are part of the figure, not prose. The attribute exists once graphics load.
@@ -789,6 +625,7 @@ end
 -- relatex-external-math's math-mode underline), 3 on struck-out glyphs (soul's \st; relatex-external.sty).
 -- soul's \ul marks its words 1; soul draws its lines as leaders, read as word spaces (leader_word_space).
 local text_decorations = {[1] = 'underline', [3] = 'strike'}
+local text_scripts = {[1] = 'super', [2] = 'sub'}
 
 -- More than a point above the line: a raised glyph (a citation's superscript number, M.collect's state.raise).
 local script_raise = 65536
@@ -807,6 +644,11 @@ end
 -- X with 1, so X's glyphs read as underlined text and the rule as their decoration.
 function M.text_underline(value)
   local attribute = luatexbase.attributes['relatex.decoration'] or luatexbase.new_attribute('relatex.decoration')
+  tex.setattribute(attribute, value)
+end
+
+function M.text_script(value)
+  local attribute = luatexbase.attributes['relatex.text_script'] or luatexbase.new_attribute('relatex.text_script')
   tex.setattribute(attribute, value)
 end
 
@@ -925,7 +767,7 @@ local function collect(head, state, overwrite, box)
       note_role(state, n)
       node.set_attribute(n, owner_attr, owner)
       node.set_attribute(n, slot_attr, #state.items)
-    elseif M.is_symbol_box(n) then
+    elseif M.is_symbol_box and M.is_symbol_box(n) then
       local item = {type = 'symbol', symbol = node.has_attribute(n, symbol_attr), space = state.space,
         width = n.width, height = n.height, depth = n.depth, rules = count_rules(n.head)}
       if qed_ids[item.symbol] then M.qed_item(n, item) end
@@ -1001,6 +843,11 @@ local function collect(head, state, overwrite, box)
         if item.citation and item.type == 'text' and (state.raise or 0) > script_raise then item.script = 'super' end
         if M.external_links then M.external_links.identify(n, item) end
         if notes then notes.identify(n, item) end
+        if item.type == 'text' and not item.note_mark and not item.note_number and not item.reference and not item.script then
+          local sa = luatexbase.attributes['relatex.text_script']
+          local sv = sa and node.has_attribute(n, sa)
+          if sv and text_scripts[sv] then item.script = text_scripts[sv] end
+        end
         if M.rich_tables then
           item.table_cell = M.rich_tables.identity(n)
           item.table = M.rich_tables.table_identity(n)
@@ -1307,45 +1154,7 @@ function M.audit_text_color(n, page)
   if color then emit('slot_fact', {type = 'text_paint', page = page, owner = id, slot = slot, color = color}) end
 end
 
--- Document language (decision 080, plan A1). Every babel or polyglossia language switch sets this
--- attribute to the language's number (\languagename, numbered in order of first use); the
--- document's language is the one current at the end of \begin{document}. A collected glyph set
--- in another language records that language's name at shipout by its flow slot; the product maps
--- names to BCP 47 tags, so this side keeps no language table.
-local language_attr = luatexbase.new_attribute('relatex.language')
-local language_ids, language_names, main_language = {}, {}, nil
-
-function M.language_sync(name)
-  if name == '' then return end
-  local id = language_ids[name]
-  if not id then
-    id = #language_names + 1
-    language_ids[name], language_names[id] = id, name
-  end
-  tex.setattribute(language_attr, id)
-end
-
--- source: babel, polyglossia or none (neither package; the class options may still name one).
--- metadata: \DocumentMetadata's lang (the tagging project's document/lang property), or ''.
-function M.language_main(name, source, options, metadata)
-  if not emit then return end
-  if source ~= 'none' then
-    M.language_sync(name)
-    main_language = language_ids[name]
-  end
-  emit('language', {type = 'document', source = source,
-    language = source ~= 'none' and name or nil, class_options = options,
-    metadata_language = metadata ~= '' and metadata or nil})
-end
-
-function M.audit_text_language(n, page)
-  if n.id ~= glyph or not main_language then return end
-  local language = node.has_attribute(n, language_attr)
-  if not language or language == main_language then return end
-  local id, slot = node.has_attribute(n, owner_attr), node.has_attribute(n, slot_attr)
-  if not id or not slot then return end
-  emit('slot_fact', {type = 'text_language', page = page, owner = id, slot = slot, language = language_names[language]})
-end
+-- Document language tracking and shipout audit live in relatex-flow-lang.lua (slot lua).
 
 -- A collected rule records its running size (its box's), its fill color and its overlay
 -- margins at shipout.
@@ -1382,7 +1191,7 @@ end
 
 function M.retained(n, runs, page)
   local visible_rule = n.id == rule and n.width ~= 0 and n.height + n.depth > 0 or running_rule(n)
-  if n.id ~= glyph and not visible_rule and not M.is_symbol_box(n) and not M.graphic_of(n) then return false end
+  if n.id ~= glyph and not visible_rule and not (M.is_symbol_box and M.is_symbol_box(n)) and not M.graphic_of(n) then return false end
   local id = node.has_attribute(n, owner_attr)
   if not id then return false end
   if n.id == glyph and page then

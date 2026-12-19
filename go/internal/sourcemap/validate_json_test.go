@@ -324,17 +324,17 @@ func TestLegacyGroupAndIndexRefusals(t *testing.T) {
 }
 
 func TestLinkedChainEnforcesMaxFragments(t *testing.T) {
-	words := make([]map[string]any, maxFragments+1)
+	words := make([]wireWord, maxFragments+1)
 	ids := make([]any, maxFragments+1)
 	positions := make(map[any]int, maxFragments+1)
 	for i := range words {
 		id := "w" + string(rune('a'+(i%26))) + string(rune('0'+(i/26)))
 		ids[i] = id
 		positions[id] = i
-		words[i] = map[string]any{"id": id}
+		words[i] = wireWord{id: wireField{value: id, present: true}}
 	}
 	for i := 0; i < maxFragments; i++ {
-		words[i]["continues"] = ids[i+1]
+		words[i].continues = wireField{value: ids[i+1], present: true}
 	}
 	reader := &jsonReader{}
 	if _, ok := reader.linkedChain(ids, words, positions); ok {

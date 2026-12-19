@@ -99,3 +99,18 @@ func TestOriginOfIsWhereTheSourceIncludesTheGraphic(t *testing.T) {
 		}
 	}
 }
+
+func TestInvisibleSourceTextDoesNotHideAnImage(t *testing.T) {
+	const invisible = "\u200b\u200e"
+	record := AltRecord{HasAlt: true, Alt: invisible}
+	if d, ok := evidence().describeRecord(record, false); ok || d.Decorative {
+		t.Errorf("invisible alt described or hid the graphic: %+v", d)
+	}
+	record.ActualText, record.HasActualText = "ب\u200cب", true
+	if d, ok := evidence().describeRecord(record, false); !ok || d.Alt != record.ActualText {
+		t.Errorf("lost actualtext fallback: %+v", d)
+	}
+	if d, ok := MacroFromRecord(FigureAltRecord{Alt: invisible}); ok {
+		t.Errorf("accepted invisible macro: %+v", d)
+	}
+}

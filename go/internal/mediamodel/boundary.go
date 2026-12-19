@@ -75,6 +75,11 @@ func (a *MediaAsset) representationMap(format string, placement map[string]any) 
 	return original
 }
 
+// RepresentationFor validates placement (when non-nil) and returns the typed representation for format.
+func (a *MediaAsset) RepresentationFor(format string, placement map[string]any) Representation {
+	return decodeRepresentation(a.Representation(format, placement))
+}
+
 // Bytes is MediaAsset#bytes: the verified bytes of one representation.
 func (a *MediaAsset) Bytes(item map[string]any) []byte {
 	return decodeMedia(decodeRepresentation(item))

@@ -5,6 +5,14 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/bibliography"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/front"
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
+	"github.com/sarielhp/relatex/internal/typstsource/slides"
+	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
+	"github.com/sarielhp/relatex/internal/typstsource/theorems"
+	"github.com/sarielhp/relatex/internal/typstsource/typstinline"
 )
 
 type bookFile struct {
@@ -25,69 +33,69 @@ type renderedUnit struct {
 
 var ruleKeys = []string{"heading", "equation", "figure:image", "figure:table"}
 
-func (e *exporter) hasChapters() bool {
-	for id := range e.nodes {
-		node := e.node(id)
-		if node.Type == "section" && node.Semantics != nil && ptrText(node.Semantics.Counter) == "chapter" {
+func hasChapters(ctx *core.Ctx) bool {
+	for id := range ctx.Doc.Nodes {
+		node := ctx.Node(id)
+		if node.Type == "section" && node.Semantics != nil && strtext.PtrText(node.Semantics.Counter) == "chapter" {
 			return true
 		}
 	}
 	return false
 }
 
-func (e *exporter) renderBook() (string, []bookFile) {
-	e.labelNumbers = map[string]string{}
-	e.labelsMerged = map[string]bool{}
-	e.placed = map[string]string{}
-	e.writtenImages = map[string]string{}
+func renderBook(ctx *core.Ctx) (string, []bookFile) {
+	ctx.Labels.BeginRender()
+	ctx.Assets.Reset()
 	var main string
 	var files []bookFile
 	for range 2 {
-		e.placedBefore = e.placed
-		e.placed = map[string]string{}
-		main, files = e.renderBookPass()
+		ctx.Labels.BeginPass()
+		main, files = renderBookPass(ctx)
 	}
-	e.report = e.buildReport()
 	return main, files
 }
 
-func (e *exporter) renderBookPass() (string, []bookFile) {
-	e.resetState()
-	e.activeRules = map[string]string{}
-	e.imagePrefix = "../"
+func renderBookPass(ctx *core.Ctx) (string, []bookFile) {
+	ctx.BeginPass()
+	ctx.Scope.BeginBook()
+	ctx.Assets.SetPrefix("../")
 	defer func() {
-		e.activeRules = nil
-		e.imagePrefix = ""
+		ctx.Scope.EndBook()
+		ctx.Assets.SetPrefix("")
 	}()
 	emitted := map[string]string{}
-	units := e.bookUnits()
+	units := bookUnits(ctx)
 	rendered := make([]renderedUnit, 0, len(units)+1)
 	for _, unit := range units {
-		e.resetUnitTheorems()
-		prefix := e.mainRulePrefix(emitted)
-		body := joinPresent("\n\n", e.renderNodeSlice(unit.nodes), e.closeAbstract())
+		theorems.ResetUnitTheorems(ctx)
+		prefix := mainRulePrefix(ctx, emitted)
+		body := typstinline.ReleaseFloatNotes(markup.JoinPresent("\n\n", renderNodeSlice(ctx, core.Env{}, unit.nodes), closeAbstract(ctx)))
 		if body == "" && !unit.front {
 			continue
 		}
 		rendered = append(rendered, renderedUnit{prefix: prefix, body: body, isFront: unit.front})
 	}
-	settings := e.settings()
-	front := e.frontMatter()
-	return e.assembleBook(settings, front, rendered)
+	settings := documentSettings(ctx)
+	frontMatter := frontMatterBlock(ctx)
+	if trailing := front.TrailingNotes(ctx, core.Env{}); trailing != "" {
+		if len(rendered) > 0 {
+			rendered[len(rendered)-1].body = markup.JoinPresent("\n\n", rendered[len(rendered)-1].body, trailing)
+		} else {
+			rendered = append(rendered, renderedUnit{body: trailing})
+		}
+	}
+	return assembleBook(ctx, settings, frontMatter, rendered)
 }
 
-func (e *exporter) assembleBook(settings, front string, rendered []renderedUnit) (string, []bookFile) {
-	if front != "" && e.page.columns > 1 {
-		front = "#place(top, float: true, scope: \"parent\")[\n" + front + "\n]"
-	}
-	if front != "" {
+func assembleBook(ctx *core.Ctx, settings, frontMatter string, rendered []renderedUnit) (string, []bookFile) {
+	if frontMatter != "" {
 		if len(rendered) > 0 && rendered[0].isFront {
-			rendered[0].body = joinPresent("\n\n", front, e.licenceBlock(), rendered[0].body)
+			rendered[0].body = markup.JoinPresent("\n\n", frontMatter, front.LicenceBlock(ctx), rendered[0].body)
 		} else {
-			rendered = append([]renderedUnit{{body: joinPresent("\n\n", front, e.licenceBlock()), isFront: true}}, rendered...)
+			rendered = append([]renderedUnit{{body: markup.JoinPresent("\n\n", frontMatter, front.LicenceBlock(ctx)), isFront: true}}, rendered...)
 		}
-	} else if licence := e.licenceBlock(); licence != "" && len(rendered) > 0 {
-		rendered[0].body = joinPresent("\n\n", licence, rendered[0].body)
+	} else if licence := front.LicenceBlock(ctx); licence != "" && len(rendered) > 0 {
+		rendered[0].body = markup.JoinPresent("\n\n", licence, rendered[0].body)
 	}
 	chapters := make([]renderedUnit, 0, len(rendered))
 	for _, unit := range rendered {
@@ -99,15 +107,15 @@ func (e *exporter) assembleBook(settings, front string, rendered []renderedUnit)
 	if len(chapters) >= 100 {
 		width = 3
 	}
-	sections := joinNonEmpty(header, settings, e.bibliographySetup())
+	sections := joinNonEmpty(header, settings, bibliography.Setup(ctx))
 	head := "#import \"../" + preambleFile + "\": *\n"
-	if e.styledBib != nil {
-		head += "#import \"../" + SupportDirectory + "/" + bibliographyFile + "\": pergamon\n"
+	if ctx.Bibliography.Styled() {
+		head += "#import \"../" + markup.SupportDirectory + "/" + bibliography.BibliographyFile + "\": pergamon, ltd-bibliography\n"
 	}
 	files := make([]bookFile, 0, len(chapters))
 	for index, unit := range chapters {
 		relPath := fmt.Sprintf("chapters/%0*d.typ", width, index+1)
-		include := "#include " + typstString(relPath)
+		include := "#include " + strtext.TypstString(relPath)
 		if unit.prefix != "" {
 			include = unit.prefix + "\n" + include
 		}
@@ -123,14 +131,14 @@ func (e *exporter) assembleBook(settings, front string, rendered []renderedUnit)
 // chapterImports adds to a chapter's imports the reset state main.typ defines: a state is global by its
 // key, so the chapter's own definition is the same state its updates reach.
 func chapterImports(head, body string) string {
-	if strings.Contains(body, resetStateName+".update(") {
+	if strings.Contains(body, resetStateName+".update(") || strings.Contains(body, resetStateName+".get()") {
 		head += "#let " + resetStateName + " = state(\"" + resetStateName + "\", ())\n"
 	}
 	if strings.Contains(body, "ltd-aligned-tags(") {
 		head += tagBelowState + "\n" + alignedTagsHelper + "\n"
 	}
 	if strings.Contains(body, "ltd-slide-fit(") {
-		head += slideFitHelper + "\n"
+		head += slides.SlideFitHelper + "\n"
 	}
 	return head
 }
@@ -145,13 +153,13 @@ func joinNonEmpty(items ...string) []string {
 	return out
 }
 
-func (e *exporter) bookUnits() []unitSpec {
-	kids := e.node(e.document.Root).Children
+func bookUnits(ctx *core.Ctx) []unitSpec {
+	kids := ctx.Node(ctx.Doc.Document.Root).Children
 	units := []unitSpec{}
 	pending := []string{}
 	sawSection := false
 	for _, id := range kids {
-		node := e.node(id)
+		node := ctx.Node(id)
 		if node.Type != "section" {
 			pending = append(pending, id)
 			continue
@@ -164,8 +172,8 @@ func (e *exporter) bookUnits() []unitSpec {
 			units = append(units, unitSpec{nodes: pending})
 			pending = nil
 		}
-		if e.isPartSection(node) {
-			units = append(units, e.partUnits(node)...)
+		if isPartSection(ctx, node) {
+			units = append(units, partUnits(ctx, node)...)
 		} else {
 			units = append(units, unitSpec{nodes: []string{id}})
 		}
@@ -178,24 +186,24 @@ func (e *exporter) bookUnits() []unitSpec {
 	return units
 }
 
-func (e *exporter) isPartSection(node *paperdoc.Node) bool {
-	if node.Semantics != nil && ptrText(node.Semantics.Counter) == "part" {
+func isPartSection(ctx *core.Ctx, node *paperdoc.Node) bool {
+	if node.Semantics != nil && strtext.PtrText(node.Semantics.Counter) == "part" {
 		return true
 	}
 	for _, cid := range node.Children {
-		child := e.node(cid)
-		if child.Type == "section" && child.Semantics != nil && ptrText(child.Semantics.Counter) == "chapter" {
+		child := ctx.Node(cid)
+		if child.Type == "section" && child.Semantics != nil && strtext.PtrText(child.Semantics.Counter) == "chapter" {
 			return true
 		}
 	}
 	return false
 }
 
-func (e *exporter) partUnits(section *paperdoc.Node) []unitSpec {
+func partUnits(ctx *core.Ctx, section *paperdoc.Node) []unitSpec {
 	units := []unitSpec{}
 	pending := []string{}
 	for _, cid := range section.Children {
-		if e.node(cid).Type != "section" {
+		if ctx.Node(cid).Type != "section" {
 			pending = append(pending, cid)
 			continue
 		}
@@ -211,33 +219,10 @@ func (e *exporter) partUnits(section *paperdoc.Node) []unitSpec {
 	return units
 }
 
-func (e *exporter) resetUnitTheorems() {
-	for _, existing := range e.theoremKinds {
-		existing.defined = false
-		existing.used = false
-	}
-}
-
-func (e *exporter) trackRule(line string) {
-	if e.activeRules == nil {
-		return
-	}
-	switch {
-	case strings.HasPrefix(line, "#set heading("):
-		e.activeRules["heading"] = line
-	case strings.HasPrefix(line, "#set math.equation("):
-		e.activeRules["equation"] = line
-	case strings.HasPrefix(line, "#show figure.where(kind: image):"):
-		e.activeRules["figure:image"] = line
-	case strings.HasPrefix(line, "#show figure.where(kind: table):"):
-		e.activeRules["figure:table"] = line
-	}
-}
-
-func (e *exporter) mainRulePrefix(emitted map[string]string) string {
+func mainRulePrefix(ctx *core.Ctx, emitted map[string]string) string {
 	lines := []string{}
 	for _, key := range ruleKeys {
-		active := e.activeRules[key]
+		active := ctx.Scope.ActiveRule(key)
 		if active != "" && emitted[key] != active {
 			lines = append(lines, active)
 			emitted[key] = active

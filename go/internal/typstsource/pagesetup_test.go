@@ -1,10 +1,14 @@
 package typstsource
 
 import (
+	"math"
 	"strings"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
+	"github.com/sarielhp/relatex/internal/typstsource/typstfloats"
 )
 
 // wordBoxes lays word boxes on lines between x0 and x1, ys apart, each word 38pt wide
@@ -31,80 +35,80 @@ func wordBoxes(x0, x1, y0, yStep float64, lines int) [][4]float64 {
 
 // twoColumnPage is papers3/0624's IEEE letter page as its layout record measures it:
 // 612x792, text block 49..563.5, two columns with a 12.24pt gutter between them.
-func twoColumnPage() layoutPage {
+func twoColumnPage() pagesetup.LayoutPage {
 	boxes := [][4]float64{}
 	boxes = append(boxes, wordBoxes(49.1, 300, 80, 12, 55)...)
 	boxes = append(boxes, wordBoxes(312.3, 563.5, 80, 12, 55)...)
-	return layoutPage{Width: 612, Height: 792, Boxes: boxes}
+	return pagesetup.LayoutPage{Width: 612, Height: 792, Boxes: boxes}
 }
 
 // oneColumnPage is papers/0089's letter page: 612x792, text block 90..522, one column.
-func oneColumnPage() layoutPage {
-	return layoutPage{Width: 612, Height: 792, Boxes: wordBoxes(90.2, 522.6, 100, 13, 45)}
+func oneColumnPage() pagesetup.LayoutPage {
+	return pagesetup.LayoutPage{Width: 612, Height: 792, Boxes: wordBoxes(90.2, 522.6, 100, 13, 45)}
 }
 
 func TestPageSetupFromTwoColumnPages(t *testing.T) {
 	// A title page first (full width), then body pages: the derivation skips page 1.
-	title := layoutPage{Width: 612, Height: 792, Boxes: wordBoxes(49.1, 563.5, 120, 20, 3)}
-	setup, ok := pageSetupFromPages([]layoutPage{title, twoColumnPage(), twoColumnPage()})
+	title := pagesetup.LayoutPage{Width: 612, Height: 792, Boxes: wordBoxes(49.1, 563.5, 120, 20, 3)}
+	setup, ok := pagesetup.SetupFromPages([]pagesetup.LayoutPage{title, twoColumnPage(), twoColumnPage()})
 	if !ok {
 		t.Fatal("no setup derived")
 	}
-	if setup.width != 612 || setup.height != 792 {
-		t.Errorf("page = %v x %v, want the letter page", setup.width, setup.height)
+	if setup.Width != 612 || setup.Height != 792 {
+		t.Errorf("page = %v x %v, want the letter page", setup.Width, setup.Height)
 	}
-	if setup.columns != 2 {
-		t.Errorf("columns = %d, want 2 (left %.1f right %.1f gutter %.1f)", setup.columns, setup.left, setup.right, setup.gutter)
+	if setup.Columns != 2 {
+		t.Errorf("columns = %d, want 2 (left %.1f right %.1f gutter %.1f)", setup.Columns, setup.Left, setup.Right, setup.Gutter)
 	}
-	if setup.gutter < 10 || setup.gutter > 20 {
-		t.Errorf("gutter = %.1f, want about the recorded 12.24pt columnsep", setup.gutter)
+	if setup.Gutter < 10 || setup.Gutter > 20 {
+		t.Errorf("gutter = %.1f, want about the recorded 12.24pt columnsep", setup.Gutter)
 	}
-	if got := setup.textWidthPt(); got < 510 || got > 519 {
+	if got := setup.TextWidthPt(); got < 510 || got > 519 {
 		t.Errorf("text width = %.1f, want about 514.4pt", got)
 	}
-	if lines := setup.pageLines(); !strings.Contains(lines[0], "columns: 2") || !strings.Contains(lines[1], "#set columns(gutter:") {
+	if lines := setup.PageLines(); !strings.Contains(lines[0], "columns: 2") || !strings.Contains(lines[1], "#set columns(gutter:") {
 		t.Errorf("page lines = %v", lines)
 	}
 }
 
 func TestPageSetupFromOneColumnPages(t *testing.T) {
-	setup, ok := pageSetupFromPages([]layoutPage{oneColumnPage(), oneColumnPage()})
+	setup, ok := pagesetup.SetupFromPages([]pagesetup.LayoutPage{oneColumnPage(), oneColumnPage()})
 	if !ok {
 		t.Fatal("no setup derived")
 	}
 	// Only two pages: both are read (there is no body page to skip to).
-	if setup.columns != 1 {
-		t.Errorf("columns = %d, want 1", setup.columns)
+	if setup.Columns != 1 {
+		t.Errorf("columns = %d, want 1", setup.Columns)
 	}
-	if setup.left < 85 || setup.left > 95 {
-		t.Errorf("left margin = %.1f, want about 90.2pt", setup.left)
+	if setup.Left < 85 || setup.Left > 95 {
+		t.Errorf("left margin = %.1f, want about 90.2pt", setup.Left)
 	}
 }
 
 // A sparse last page (a short paper's ending) must not pull the extent in: only full
 // pages are read.
 func TestPageSetupIgnoresSparsePages(t *testing.T) {
-	sparse := layoutPage{Width: 612, Height: 792, Boxes: wordBoxes(300, 380, 300, 12, 3)}
-	setup, ok := pageSetupFromPages([]layoutPage{twoColumnPage(), twoColumnPage(), sparse})
-	if !ok || setup.columns != 2 {
+	sparse := pagesetup.LayoutPage{Width: 612, Height: 792, Boxes: wordBoxes(300, 380, 300, 12, 3)}
+	setup, ok := pagesetup.SetupFromPages([]pagesetup.LayoutPage{twoColumnPage(), twoColumnPage(), sparse})
+	if !ok || setup.Columns != 2 {
 		t.Fatalf("setup = %+v ok=%v, want the two-column derivation", setup, ok)
 	}
-	if setup.left < 40 || setup.left > 60 {
-		t.Errorf("left margin = %.1f, want about 49.1pt (the sparse page's 300pt must not count)", setup.left)
+	if setup.Left < 40 || setup.Left > 60 {
+		t.Errorf("left margin = %.1f, want about 49.1pt (the sparse page's 300pt must not count)", setup.Left)
 	}
 }
 
 func TestPageSetupDefaultsWithoutLayout(t *testing.T) {
-	setup := derivePageSetup(nil, layoutData{})
-	if setup.width != defaultPageWidthPt || setup.left != defaultMarginPt || setup.columns != 1 {
+	setup := pagesetup.DerivePageSetup(nil, pagesetup.LayoutData{})
+	if setup.Width != pagesetup.DefaultPageWidthPt || setup.Left != pagesetup.DefaultMarginPt || setup.Columns != 1 {
 		t.Errorf("default setup = %+v", setup)
 	}
-	if setup.textSize != defaultTextSizePt {
-		t.Errorf("default text size = %v, want Typst's 11pt", setup.textSize)
+	if setup.TextSize != pagesetup.DefaultTextSizePt {
+		t.Errorf("default text size = %v, want Typst's 11pt", setup.TextSize)
 	}
 }
 
-// documentTextSize: the normalsize is the size most characters are set in, as recorded
+// pagesetup.DocumentTextSize: the normalsize is the size most characters are set in, as recorded
 // in style size_sp (papers/0089's 11pt class sets its body at 10.95 TeX pt).
 func TestDocumentTextSize(t *testing.T) {
 	text := strings.Repeat("word ", 40)
@@ -119,11 +123,11 @@ func TestDocumentTextSize(t *testing.T) {
 		"body":  node(mkSpan(big, text), mkSpan(big, text), mkSpan(small, "a footnote word")),
 		"title": node(mkSpan(title, "A Title")),
 	}}
-	if got := documentTextSize(doc); got != 10.91 {
+	if got := pagesetup.DocumentTextSize(doc); got != 10.91 {
 		t.Errorf("text size = %v, want 10.91pt (10.95 TeX pt in bp)", got)
 	}
-	setup := derivePageSetup(doc, layoutData{})
-	if line := setup.textLine(false, "", ""); line != "#set text(size: 10.91pt)" {
+	setup := pagesetup.DerivePageSetup(doc, pagesetup.LayoutData{})
+	if line := setup.TextLine(false, "", ""); line != "#set text(size: 10.91pt)" {
 		t.Errorf("text line = %q", line)
 	}
 }
@@ -136,13 +140,13 @@ func TestLayoutPagesInline(t *testing.T) {
 	}
 	layout := map[string]any{"pages": []any{map[string]any{
 		"width": 612.0, "height": 792.0, "words": words}}}
-	data := layoutPages(layout)
-	if len(data.first) != 1 || len(data.first[0].Boxes) != len(page.Boxes) {
-		t.Fatalf("inline pages = %d pages, %d boxes", len(data.first), len(data.first[0].Boxes))
+	data := pagesetup.LayoutPages(layout)
+	if len(data.First) != 1 || len(data.First[0].Boxes) != len(page.Boxes) {
+		t.Fatalf("inline pages = %d pages, %d boxes", len(data.First), len(data.First[0].Boxes))
 	}
-	setup := derivePageSetup(nil, data)
-	if setup.columns != 2 {
-		t.Errorf("columns from inline layout = %d, want 2", setup.columns)
+	setup := pagesetup.DerivePageSetup(nil, data)
+	if setup.Columns != 2 {
+		t.Errorf("columns from inline layout = %d, want 2", setup.Columns)
 	}
 }
 
@@ -151,19 +155,19 @@ func TestWideFloatOptions(t *testing.T) {
 	image := &paperdoc.Span{Type: "image", WidthSP: &widthSP}
 	node := &paperdoc.Node{ID: "f1", Type: "figure_float", Children: []string{"p1"}}
 	para := &paperdoc.Node{ID: "p1", Type: "paragraph", Content: []*paperdoc.Span{image}}
-	e := &exporter{nodes: map[string]*paperdoc.Node{"f1": node, "p1": para},
-		page: pageSetup{width: 612, height: 792, left: 49, right: 49, columns: 2, gutter: 12}}
-	if got := e.wideFloatOptions(node); !strings.Contains(got, `scope: "parent"`) {
+	e := hosted(core.DocFacts{Nodes: map[string]*paperdoc.Node{"f1": node, "p1": para}}, &testWriter{})
+	e.ctx.Page = pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Columns: 2, Gutter: 12}
+	if got := typstfloats.WideFloatOptions(e.ctx, node); !strings.Contains(got, `scope: "parent"`) {
 		t.Errorf("wide float options = %q, want a parent-scope placement", got)
 	}
 	narrowSP := int64(200 * 65536)
 	image.WidthSP = &narrowSP
-	if got := e.wideFloatOptions(node); got != "" {
+	if got := typstfloats.WideFloatOptions(e.ctx, node); got != "" {
 		t.Errorf("column float options = %q, want none", got)
 	}
-	e.page.columns = 1
+	e.ctx.Page.Columns = 1
 	image.WidthSP = &widthSP
-	if got := e.wideFloatOptions(node); got != "" {
+	if got := typstfloats.WideFloatOptions(e.ctx, node); got != "" {
 		t.Errorf("one-column float options = %q, want none", got)
 	}
 }
@@ -172,41 +176,42 @@ func TestWideFloatOptions(t *testing.T) {
 // gutter (papers5/1187, papers6/0740, papers/0209); the lower quartile of per-page dips
 // finds it.
 func TestTwoColumnsWithWideFloatPages(t *testing.T) {
-	wide := layoutPage{Width: 612, Height: 792, Boxes: wordBoxes(49.1, 563.5, 80, 12, 55)}
-	setup, ok := pageSetupFromPages([]layoutPage{twoColumnPage(), wide, wide, twoColumnPage()})
-	if !ok || setup.columns != 2 {
+	wide := pagesetup.LayoutPage{Width: 612, Height: 792, Boxes: wordBoxes(49.1, 563.5, 80, 12, 55)}
+	setup, ok := pagesetup.SetupFromPages([]pagesetup.LayoutPage{twoColumnPage(), wide, wide, twoColumnPage()})
+	if !ok || setup.Columns != 2 {
 		t.Fatalf("setup = %+v ok=%v, want two columns", setup, ok)
 	}
 }
 
-// A slide holds a few dozen words: never two columns, symmetric margins, and no A4-style
-// fallback on its small page.
+// A slide holds a few dozen words: never two columns, its recorded side margins, and no
+// A4-style fallback on its small page.
 func TestSlideIsOneColumn(t *testing.T) {
-	slide := layoutPage{Width: 362.8, Height: 272.1, Boxes: wordBoxes(9.8, 226.8, 40, 20, 5)}
-	setup, ok := pageSetupFromPages([]layoutPage{slide, slide, slide})
-	if !ok || setup.columns != 1 || setup.left != setup.right || setup.fallback {
-		t.Fatalf("setup = %+v ok=%v, want one column and symmetric margins", setup, ok)
+	slide := pagesetup.LayoutPage{Width: 362.8, Height: 272.1, Boxes: wordBoxes(9.8, 226.8, 40, 20, 5)}
+	setup, ok := pagesetup.SetupFromPages([]pagesetup.LayoutPage{slide, slide, slide})
+	if !ok || setup.Columns != 1 || setup.TwoSided || setup.Fallback ||
+		math.Abs(setup.Left-9.8) > 0.01 || math.Abs(setup.Right-136.0) > 0.01 {
+		t.Fatalf("setup = %+v ok=%v, want one column with recorded margins 9.8/136", setup, ok)
 	}
 }
 
 func TestSanityGuard(t *testing.T) {
-	good := pageSetup{width: 612, height: 792, left: 54, right: 54, top: 72, bottom: 72, columns: 2, gutter: 12}
-	if got := sanePageSetup(good); got != good {
+	good := pagesetup.PageSetup{Width: 612, Height: 792, Left: 54, Right: 54, Top: 72, Bottom: 72, Columns: 2, Gutter: 12}
+	if got := pagesetup.SanePageSetup(good); got != good {
 		t.Errorf("a sane setup changed: %+v", got)
 	}
 	narrow := good
-	narrow.left, narrow.right = 200, 200 // text width 0.35 of the page
-	if got := sanePageSetup(narrow); !got.fallback || got.left != defaultMarginPt || got.columns != 2 {
+	narrow.Left, narrow.Right = 200, 200 // text width 0.35 of the page
+	if got := pagesetup.SanePageSetup(narrow); !got.Fallback || got.Left != pagesetup.DefaultMarginPt || got.Columns != 2 {
 		t.Errorf("narrow block = %+v, want default margins, columns kept", got)
 	}
 	lopsided := good
-	lopsided.left, lopsided.right = 40, 100
-	if got := sanePageSetup(lopsided); !got.fallback || got.right != defaultMarginPt {
+	lopsided.Left, lopsided.Right = 40, 100
+	if got := pagesetup.SanePageSetup(lopsided); !got.Fallback || got.Right != pagesetup.DefaultMarginPt {
 		t.Errorf("lopsided block = %+v, want the default margins", got)
 	}
 	thin := good
-	thin.right = 29
-	if got := sanePageSetup(thin); !got.fallback || got.right != defaultMarginPt || got.left != 54 {
+	thin.Right = 29
+	if got := pagesetup.SanePageSetup(thin); !got.Fallback || got.Right != pagesetup.DefaultMarginPt || got.Left != 54 {
 		t.Errorf("thin right margin = %+v, want only that side replaced", got)
 	}
 }
@@ -214,15 +219,15 @@ func TestSanityGuard(t *testing.T) {
 // The body pitch and the paragraph indent are read off the word boxes.
 func TestLineMetrics(t *testing.T) {
 	page := twoColumnPage()
-	body := []layoutPage{page, page}
-	if pitch := linePitch(body, 9.96); pitch < 11.8 || pitch > 12.2 {
+	body := []pagesetup.LayoutPage{page, page}
+	if pitch := pagesetup.LinePitch(body, 9.96); pitch < 11.8 || pitch > 12.2 {
 		t.Errorf("pitch = %v, want about 12", pitch)
 	}
-	setup := pageSetup{width: 612, height: 792, left: 49.1, right: 48.5, columns: 2, gutter: 12, textSize: 9.96, pitch: 12, indent: 10}
-	if line := setup.parLine(); !strings.HasPrefix(line, "#set par(leading: 5.45pt, spacing: 5.45pt, first-line-indent: 10pt") {
+	setup := pagesetup.PageSetup{Width: 612, Height: 792, Left: 49.1, Right: 48.5, Columns: 2, Gutter: 12, TextSize: 9.96, Pitch: 12, Indent: 10}
+	if line := setup.ParLine(); !strings.HasPrefix(line, "#set par(leading: 5.45pt, spacing: 5.45pt, first-line-indent: 10pt") {
 		t.Errorf("par line = %q", line)
 	}
-	if line := (pageSetup{textSize: 10}).parLine(); line != "" {
+	if line := (pagesetup.PageSetup{TextSize: 10}).ParLine(); line != "" {
 		t.Errorf("unmeasured setup par line = %q, want none", line)
 	}
 }

@@ -110,24 +110,7 @@ func applyFlowProvenance(document *paperdoc.Document, computed map[string]NodeFl
 }
 
 func externalLinkHrefs(document *paperdoc.Document) (map[string]string, error) {
-	out := map[string]string{}
-	if document == nil || document.ExternalLinks == nil {
-		return out, nil
-	}
-	items, err := readObject(document.ExternalLinks["items"])
-	if err != nil {
-		return nil, err
-	}
-	for id, val := range items {
-		item, err := readObject(val)
-		if err != nil {
-			return nil, err
-		}
-		if href, ok := item["href"].(string); ok {
-			out[id] = href
-		}
-	}
-	return out, nil
+	return document.ExternalLinkHrefsStrict()
 }
 
 func setDocumentExtra(document *paperdoc.Document, key string, value any) {

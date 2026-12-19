@@ -39,9 +39,13 @@ func CapturePageCount(pdf, output string) map[string]any {
 	}
 	log := filepath.Join(output, "pdfinfo.log")
 	engine := command.TeXLiveProgram("lualatex")
-	environment := map[string]string{"PATH": command.ToolPath(engine), "TEXMFVAR": filepath.Join(output, "var"),
+	environment := map[string]string{"PATH": command.ToolPath(helper.path), "TEXMFVAR": filepath.Join(output, "var"),
 		"TEXMFCACHE": filepath.Join(output, "cache")}
-	wrapped := texsandbox.Current(engine).WrapHelper([]string{helper.path, input}, output, output, environment)
+	wrapped := []string{helper.path, input}
+	if command.Executable(engine) != "" {
+		environment["PATH"] = command.ToolPath(engine)
+		wrapped = texsandbox.Current(engine).WrapHelper(wrapped, output, output, environment)
+	}
 	stage := decodeStage(command.Run(wrapped, output, log, 30*time.Second, environment))
 	if !stage.exited(0) || stage.timeout {
 		fail("Independent PDF page counting failed")

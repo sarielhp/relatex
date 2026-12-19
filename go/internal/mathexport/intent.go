@@ -18,31 +18,83 @@ import (
 
 // ProjectFormulaTyped is ProjectFormula for callers holding typed author and annotation TeX strings.
 func ProjectFormulaTyped(root *Node, authorTeX, annotationTeX string, macros mathintent.Macros, speech ...mathintent.Speech) string {
-	return projectFormulaTyped(root, authorTeX, annotationTeX, macros, speech).String()
+	projected, _ := projectFormulaTyped(root, authorTeX, annotationTeX, macros, speech)
+	return projected.String()
 }
 
 // ProjectPageTyped is ProjectPage for callers holding typed author and annotation TeX strings.
 func ProjectPageTyped(root *Node, authorTeX, annotationTeX string, macros mathintent.Macros) string {
-	projected := projectFormulaTyped(root, authorTeX, annotationTeX, macros, nil)
+	projected, _ := projectFormulaTyped(root, authorTeX, annotationTeX, macros, nil)
 	softFences(projected)
 	labelsRight(projected)
 	return projected.String()
 }
 
-func projectFormulaTyped(root *Node, authorTeX, annotationTeX string, macros mathintent.Macros, speech []mathintent.Speech) *Node {
+// AppliedSpeechHints lists the author's keys that produced an intent
+// in this formula. Lint uses the projection itself, including its checks
+// for ambiguous glyphs and fixed operands.
+func AppliedSpeechHints(root *Node, authorTeX string, macros mathintent.Macros) []string {
+	_, keys := projectFormulaTyped(root, authorTeX, authorTeX, macros, nil)
+	return keys
+}
+
+func projectFormulaTyped(root *Node, authorTeX, annotationTeX string, macros mathintent.Macros, speech []mathintent.Speech) (*Node, []string) {
 	copied := root.Clone()
 	applyVariant(copied, "", false)
-	cleanSpeech(copied)
+	var reading mathintent.Reading
+	if authorTeX != "" {
+		reading = mathintent.Read(authorTeX, macros, speech...)
+	}
+	symbols := hintedSymbols(copied, reading)
+	cleanSpeechRows(copied, &accentNames{}, symbols)
 	if annotationTeX != "" {
 		annotate(copied, annotationTeX)
 	}
 	// Intent reads the author's own TeX only: the formula TeX is the MathML again and states
 	// no meaning the MathML does not. After the annotation, so new rows go inside its
 	// presentation and never become it.
+	var keys []string
 	if authorTeX != "" {
-		ApplyIntent(copied, mathintent.Read(authorTeX, macros, speech...))
+		keys = ApplyIntent(copied, reading)
+		for i, key := range keys {
+			if command, ok := symbols[key]; ok {
+				keys[i] = command
+			}
+		}
 	}
-	return copied
+	return copied, keys
+}
+
+// The collector can print the standard operators in script or fraktur.
+// Add an alias only when every matching symbol is accounted for. At
+// those symbols avoid inserting a product before applying the hint.
+func hintedSymbols(math *Node, reading mathintent.Reading) map[string]string {
+	if len(reading.StandardOperators) == 0 {
+		return nil
+	}
+	symbols := map[string]string{}
+	printed := map[string]int{}
+	for _, node := range math.Descendants() {
+		if node.Name == "mi" {
+			printed[tokenString(node)]++
+		}
+	}
+	for name, count := range reading.StandardOperators {
+		pair := []string{"ℐ", "ℑ"}
+		if name == "Re" {
+			pair = []string{"ℛ", "ℜ"}
+		}
+		if printed[pair[0]]+printed[pair[1]] != count {
+			continue
+		}
+		for _, key := range pair {
+			if _, explicit := reading.Speech[key]; !explicit && printed[key] > 0 {
+				reading.Speech[key] = reading.Speech[name]
+				symbols[key] = name
+			}
+		}
+	}
+	return symbols
 }
 
 // intentRule finds the constructs of one concept; each placement gives one its intent.
@@ -73,8 +125,9 @@ var intentRules = []intentRule{
 	{mathintent.Bra, bras},
 }
 
-// ApplyIntent gives the formula's constructs the intent its source reading states.
-func ApplyIntent(math *Node, reading mathintent.Reading) {
+// ApplyIntent gives the formula's constructs the intent its source reading
+// states and returns the printed names of operators that took speech hints.
+func ApplyIntent(math *Node, reading mathintent.Reading) []string {
 	names := &argNames{}
 	for _, rule := range intentRules {
 		count := reading.Count(rule.concept)
@@ -98,34 +151,61 @@ func ApplyIntent(math *Node, reading mathintent.Reading) {
 			}
 		}
 	}
-	applySpeechHints(math, reading.Speech, names)
+	return applySpeechHints(math, reading.Speech, names)
 }
 
 // applySpeechHints gives a macro the author named (decision 122) the intent of an operator applied
 // to its argument, so MathCAT says "image of f" where the source reads \Im f.
-func applySpeechHints(math *Node, speech mathintent.Speech, names *argNames) {
-	for key, name := range speech {
-		for _, operator := range speechOperators(math, key) {
-			speechIntent(operator, name, names)
+func applySpeechHints(math *Node, speech mathintent.Speech, names *argNames) []string {
+	if len(speech) == 0 {
+		return nil
+	}
+	var keys []string
+	// Allocate argument names in reading order, regardless of map order.
+	for _, operator := range math.Descendants() {
+		if operator.Name != "mi" && !boxedFunction(operator) {
+			continue
+		}
+		key := tokenString(operator)
+		if name, ok := speech[key]; ok && visibleOperator(operator) && speechIntent(operator, name, speech, names) {
+			keys = append(keys, key)
 		}
 	}
+	return keys
 }
 
-// speechOperators are the identifiers the hinted macro shows as, each with an argument after it.
-func speechOperators(root *Node, key string) []*Node {
-	found := []*Node{}
-	for _, node := range root.Descendants() {
-		if node.Name == "mi" && tokenString(node) == key && speechArgument(operatorUnit(node)) != nil {
-			found = append(found, node)
+// Boxed text is eligible only when it is the entire operator box
+// and the speech pass has marked an actual function application.
+func boxedFunction(node *Node) bool {
+	if !operatorText(node) || len(node.Parent.Elements()) != 1 || !functionName(node) {
+		return false
+	}
+	unit := operatorUnit(node)
+	if unit.Parent == nil {
+		return false
+	}
+	children := unit.Parent.Elements()
+	i := slices.Index(children, unit) + 1
+	return i > 0 && i < len(children) && children[i].Name == "mo" && tokenString(children[i]) == functionApplication
+}
+
+// An operator in a phantom reserves space but is never heard. In
+// particular, it cannot count as a successful hint for the author.
+func visibleOperator(operator *Node) bool {
+	for parent := operator.Parent; parent != nil; parent = parent.Parent {
+		if parent.Name == "mphantom" || annotation(parent) {
+			return false
 		}
 	}
-	return found
+	return true
 }
 
-// operatorUnit is the node the operator shows as: the identifier, or the row or script wrapping
+// operatorUnit is the node the operator shows as: the identifier, or the row wrapping
 // only it (the collector writes \mathrm{Im} as an mrow of one mi).
 func operatorUnit(node *Node) *Node {
-	for node.Parent != nil && baseWrapper(node.Parent) {
+	// A script belongs to the operator. An intent naming only its
+	// argument would hide that exponent, accent or index.
+	for node.Parent != nil && slices.Contains(speechWrappers, node.Parent.Name) && len(node.Parent.Elements()) == 1 {
 		node = node.Parent
 	}
 	return node
@@ -136,19 +216,24 @@ func annotation(node *Node) bool {
 	return node.Name == "annotation" || node.Name == "annotation-xml"
 }
 
-// speechArgument is the element a hinted operator applies to: the next non-space sibling, an
-// invisible operator or an annotation aside, when an argument may follow.
+// Only a row can supply an argument. In a fraction, root or script the
+// next child has a fixed role and must remain a separate operand.
 func speechArgument(operator *Node) *Node {
+	if operator.Parent == nil || !slices.Contains(speechRows, operator.Parent.Name) {
+		return nil
+	}
 	children := operator.Parent.Elements()
 	index := slices.Index(children, operator)
 	if index < 0 {
 		return nil
 	}
 	for _, sibling := range children[index+1:] {
-		if sibling.Name == "mspace" || invisibleOperator(sibling) || annotation(sibling) {
+		if sibling.Name == "mspace" || sibling.Name == "mo" && tokenString(sibling) == functionApplication {
 			continue
 		}
-		if appliesTo(sibling) {
+		// A complete fenced expression is already grouped by cleanSpeech.
+		// Taking just its opening fence would change both meaning and layout.
+		if speechOperand(sibling) && appliesTo(sibling) {
 			return sibling
 		}
 		return nil
@@ -156,18 +241,39 @@ func speechArgument(operator *Node) *Node {
 	return nil
 }
 
+// A space, phantom or empty wrapper has no operand to pronounce.
+func speechOperand(node *Node) bool {
+	if annotation(node) || node.Name == "mo" || node.Name == "mspace" || node.Name == "mphantom" {
+		return false
+	}
+	if slices.Contains(speechWrappers, node.Name) {
+		return slices.ContainsFunc(node.Elements(), speechOperand)
+	}
+	return len(node.Children) > 0
+}
+
 // speechIntent wraps the operator and its argument in a new row carrying name($a1), the argument
-// named. The operator's own literal intent, if the speech pass gave one, gives way to the author's.
-func speechIntent(operator *Node, name string, names *argNames) {
+// named. The enclosing row supplies the author's reading. Keep a token's
+// default pronunciation intact when that row is unwrapped.
+func speechIntent(operator *Node, name string, speech mathintent.Speech, names *argNames) bool {
 	unit := operatorUnit(operator)
 	argument := speechArgument(unit)
 	concept, ok := mathintent.IntentName(name)
 	if argument == nil || !ok {
-		return
+		return false
 	}
-	operator.RemoveAttribute("intent")
+	// In a chain, never consume a second operator as a bare argument.
+	// Its own hint can still apply to the operand that follows.
+	base := argument
+	for baseWrapper(base) {
+		base = base.Elements()[0]
+	}
+	if base.Name == "mi" && speech[tokenString(base)] != "" {
+		return false
+	}
 	row := wrap(unit.Parent, unit, argument)
 	row.SetAttribute("intent", concept+"($"+names.of(argument)+")")
+	return true
 }
 
 // argNames hands out the formula's argument names: a1, a2...

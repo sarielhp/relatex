@@ -54,9 +54,9 @@ const (
     range.setStart(e.parentElement,0); range.setEndBefore(e);
     return [...range.toString()].length;
   };
-  const front = document.querySelector('meta[name="author"]');
+  const authors = [...document.querySelectorAll('meta[name="author"]')].map(m => m.content);
   return {
-    metadata: front ? {title:document.title,authors:JSON.parse(front.content),
+    metadata: authors.length ? {title:document.title,authors,
       ...(document.querySelector('meta[name="description"]') ?
         {abstract:document.querySelector('meta[name="description"]').content} : {})} : null,
     decorations:[...document.querySelectorAll('main [data-page-decoration]')].map(e => ({
@@ -83,7 +83,7 @@ func rubySpaceOrBOM(character rune) bool { return unicode.IsSpace(character) || 
 // styled is an expected text run style; table marks the pixel-exact table projection, whose
 // runs keep their TeX pixel size while the others are relative to the reader text size.
 type styled struct {
-	style map[string]any
+	style stylemodel.Style
 	table bool
 }
 
@@ -96,7 +96,7 @@ func expectedStyles(document paperView) []styled {
 			panic(err)
 		}
 		for _, span := range labels {
-			result = append(result, styled{style: fetchMap(span, "style")})
+			result = append(result, styled{style: decodeExpectedStyle(fetchMap(span, "style"))})
 		}
 		for _, value := range fetchList(nodeByID(nodes, id), "content") {
 			result = append(result, spanStyles(document.resourceRoot, asMap(value))...)
@@ -105,9 +105,15 @@ func expectedStyles(document paperView) []styled {
 	return result
 }
 
+func decodeExpectedStyle(raw map[string]any) stylemodel.Style {
+	style, ok := stylemodel.DecodeStyle(raw)
+	rejectIf(!ok, "Invalid observed text font")
+	return style
+}
+
 func spanStyles(root string, span map[string]any) []styled {
 	if style, ok := span["style"]; ok {
-		return []styled{{style: asMap(style)}}
+		return []styled{{style: decodeExpectedStyle(asMap(style))}}
 	}
 	if span["type"] != "table_grid" {
 		return nil
@@ -118,7 +124,7 @@ func spanStyles(root string, span map[string]any) []styled {
 		classic := readClassicGrid(root, grid) != nil
 		for _, inner := range inline.Flat(root, []any{span}, true) {
 			if style, ok := inner["style"]; ok {
-				result = append(result, styled{style: asMap(style), table: classic})
+				result = append(result, styled{style: decodeExpectedStyle(asMap(style)), table: classic})
 			}
 		}
 		return result
@@ -128,7 +134,7 @@ func spanStyles(root string, span map[string]any) []styled {
 			runs, _ := asMap(cell)["runs"].([]any)
 			for _, run := range runs {
 				if style, ok := asMap(run)["style"]; ok {
-					result = append(result, styled{style: asMap(style), table: true})
+					result = append(result, styled{style: decodeExpectedStyle(asMap(style)), table: true})
 				}
 			}
 		}
@@ -143,17 +149,20 @@ func verifyTextStyles(inventory *domSnapshot, document paperView) {
 	base := stylemodel.BaseSize(document.record)
 	for index, want := range expected {
 		observed := fieldsOf(actual[index])
-		expectEqual(observed("style").required(), want.style, "Browser changed observed text font identity")
-		style, ok := stylemodel.DecodeStyle(want.style)
-		rejectIf(!ok, "Invalid observed text font")
-		properties := checked(stylemodel.PropertiesOf(style))
+		styleMap := stylemodel.StyleToMap(want.style)
+		expectEqual(observed("style").required(), styleMap, "Browser changed observed text font identity")
+		properties := checked(stylemodel.PropertiesOf(want.style))
 		if !want.table {
 			// Reading text is sized against the body size, at the browser root text size.
 			root, _ := numberOf(observed("root").required())
-			properties.FontSize = float64(style.SizeSP) / float64(base) * root
+			properties.FontSize = float64(want.style.SizeSP) / float64(base) * root
 		}
-		if lookupFont(document.record, want.style) != nil {
-			properties.FontFamily = htmlkit.FontFamily(document.record, want.style)
+		font, err := fontmodel.LookupFont(document.record, styleMap)
+		if err != nil {
+			panic(err)
+		}
+		if font != nil {
+			properties.FontFamily = htmlkit.FontFamily(document.record, styleMap)
 		}
 		verifyStyleProperties(observed, properties, want.style)
 	}
@@ -161,14 +170,14 @@ func verifyTextStyles(inventory *domSnapshot, document paperView) {
 
 var styleKeys = []string{"fontWeight", "fontStyle", "fontVariantCaps"}
 
-func verifyStyleProperties(observed func(string) field, properties stylemodel.CSSProperties, style map[string]any) {
+func verifyStyleProperties(observed func(string) field, properties stylemodel.CSSProperties, style stylemodel.Style) {
 	expected := []any{properties.FontWeight, properties.FontStyle, properties.FontVariantCaps}
 	for i, key := range styleKeys {
 		if equalValues(observed(key).required(), expected[i]) {
 			continue
 		}
 		fail("Browser changed visible text styling: %s for %s (%s)", inspectKeys([]any{observed(styleKeys[0]).raw, observed(styleKeys[1]).raw, observed(styleKeys[2]).raw}), inspectKeys(expected),
-			inspectValue(pickKeys(style, "family", "series", "shape")))
+			inspectValue(toCanon(styleSummary{Family: style.Family, Series: style.Series, Shape: style.Shape})))
 	}
 	size, _ := numberOf(observed("fontSize").required())
 	rejectIf(math.Abs(size-properties.FontSize) >= 1.0/64, "Browser changed text font size")
@@ -189,13 +198,7 @@ func inspectKeys(values []any) string {
 // verifyPlatformFonts is SourceFonts.verify_platform!: a linked font must be the face the
 // browser used; named fonts may resolve to any face.
 func verifyPlatformFonts(inventory *domSnapshot, document paperView) {
-	fonts, _ := document.fonts.raw.(map[string]any)
-	items, _ := fonts["items"].([]any)
-	linked := false
-	for _, font := range items {
-		linked = linked || truthy(asMap(font)["file"])
-	}
-	if !linked {
+	if !readFontCatalog(document.fonts.raw).hasLinkedFile() {
 		return
 	}
 	expected, err := fontmodel.PresentationSpans(document.resourceRoot, document.record)
@@ -212,19 +215,11 @@ func verifyPlatformFonts(inventory *domSnapshot, document paperView) {
 		if font == nil || !truthy(font["file"]) {
 			continue
 		}
-		verifyFaces(asListVal(actual[index]), span, font)
+		verifyFaces(asListVal(actual[index]), span, fontCatalogItem{PostScriptName: font["postscript_name"]})
 	}
 }
 
-func lookupFont(document, style map[string]any) map[string]any {
-	font, err := fontmodel.LookupFont(document, style)
-	if err != nil {
-		panic(err)
-	}
-	return font
-}
-
-func verifyFaces(faces []any, span fontmodel.PresentationSpan, font map[string]any) {
+func verifyFaces(faces []any, span fontmodel.PresentationSpan, font fontCatalogItem) {
 	if span.TextError != nil {
 		panic(span.TextError)
 	}
@@ -234,11 +229,11 @@ func verifyFaces(faces []any, span fontmodel.PresentationSpan, font map[string]a
 	all := true
 	for _, value := range faces {
 		face := asMap(value)
-		all = all && truthy(fetch(face, "isCustomFont")) && equalValues(fetch(face, "postScriptName"), font["postscript_name"])
+		all = all && truthy(fetch(face, "isCustomFont")) && equalValues(fetch(face, "postScriptName"), font.PostScriptName)
 		used = append(used, toS(face["postScriptName"])+":"+toS(face["glyphCount"]))
 	}
 	if !all {
-		fail("Browser substituted a linked font %s in %s: %s", toS(fetch(font, "postscript_name")),
+		fail("Browser substituted a linked font %s in %s: %s", toS(font.PostScriptName),
 			inspectString(text), strings.Join(used, " "))
 	}
 }
@@ -293,7 +288,7 @@ func verifyCitations(inventory *domSnapshot, document paperView) {
 				link = field{"href", paperdoc.ExternalHref(document.record, span), true}
 			}
 			if row := expectedCitation(span, id, int64(index), catalogs, link); row != nil {
-				expected = append(expected, row)
+				expected = append(expected, toCanon(row))
 			}
 		}
 	}
@@ -308,7 +303,7 @@ func hasKey(m map[string]any, key string) bool {
 type citationRecord struct{ keys, targets, entry, blocks field }
 type citationCatalogs struct{ calls, links, entries map[any]citationRecord }
 
-func expectedCitation(span map[string]any, block any, index int64, catalogs citationCatalogs, external field) map[string]any {
+func expectedCitation(span map[string]any, block any, index int64, catalogs citationCatalogs, external field) *expectedCitationRow {
 	fields := pickKeys(span, citationFields...)
 	if len(fields) == 0 {
 		return nil
@@ -340,7 +335,7 @@ func expectedCitation(span map[string]any, block any, index int64, catalogs cita
 	if call != nil {
 		keys, targets = call.keys.required(), call.targets.required()
 	}
-	return map[string]any{"block": block, "index": index, "identities": fields, "tag": tag, "href": href, "keys": keys, "targets": targets}
+	return &expectedCitationRow{Block: block, Index: index, Identities: fields, Tag: tag, Href: href, Keys: keys, Targets: targets}
 }
 
 func fetchCatalog(catalog map[any]citationRecord, id any) *citationRecord {
@@ -356,7 +351,24 @@ func verifyFrontmatter(inventory *domSnapshot, document paperView) {
 	front, _ := document.frontmatter.raw.(map[string]any)
 	var metadata any
 	if front != nil {
-		metadata = pickKeys(front, "title", "authors", "abstract")
+		meta := pickKeys(front, "title", "authors", "abstract")
+		if rawAuthors, ok := front["authors"].([]any); ok {
+			names := make([]any, 0, len(rawAuthors))
+			for _, author := range rawAuthors {
+				name := ""
+				switch entry := author.(type) {
+				case map[string]any:
+					name, _ = entry["name"].(string)
+				case string:
+					name = entry
+				}
+				if normalized := strings.Join(strings.Fields(name), " "); normalized != "" {
+					names = append(names, normalized)
+				}
+			}
+			meta["authors"] = names
+		}
+		metadata = meta
 	}
 	expectEqual(fetch(observed, "metadata"), metadata, "Browser changed structured front matter")
 	// The reading page shows no source page notices (decision 016, amendment 2026-11-17): the
@@ -371,7 +383,7 @@ func verifyFrontmatter(inventory *domSnapshot, document paperView) {
 	// A blank text link is plain text on the page (decision 135): no anchor may show it.
 	links := []any{}
 	for _, row := range must(extlinks.AnchoredRecords(document.record, descriptors)) {
-		links = append(links, mergeMaps(row, map[string]any{"rel": "noopener noreferrer", "visible": true}))
+		links = append(links, anchoredLinkExpect{raw: row}.canon())
 	}
 	// Each link names its block and position; the listing order (amsart prints addresses at
 	// the end) carries nothing.

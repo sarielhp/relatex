@@ -37,7 +37,7 @@ func (l *Layout) HeaderColumns() []int {
 	if len(columns) == 0 && source != HeaderAuthor {
 		columns, source = l.inferredHeaderColumns(), HeaderFirstColumnInferred
 	}
-	if len(columns) == 0 || !l.textual(l.headerColumnCell(columns)) {
+	if len(columns) == 0 || !l.textual(source, l.headerColumnCell(columns)) {
 		columns, source = []int{}, ""
 	}
 	l.columns, l.columnSource = &columns, source

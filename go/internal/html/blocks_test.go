@@ -44,3 +44,28 @@ func TestUntitledUnknownAndOrdinaryTheorems(t *testing.T) {
 		t.Error("a page without blocks carries the block stylesheet")
 	}
 }
+
+func TestBlockTitleWithMathUsesAltTextAriaLabel(t *testing.T) {
+	nodes := map[string]any{
+		"b": map[string]any{"id": "b", "type": "theorem", "children": []any{"t", "p"}, "semantics": map[string]any{"kind": "theorem", "beamer_block": "block"}},
+		"t": map[string]any{
+			"id": "t", "type": "paragraph", "children": []any{},
+			"content": []any{
+				map[string]any{"type": "text", "text": "Let "},
+				map[string]any{"type": "math", "node": "m"},
+				map[string]any{"type": "text", "text": " hold"},
+			},
+		},
+		"m": map[string]any{"id": "m", "type": "math", "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi><mo>=</mo><mn>1</mn></math>`},
+		"p": map[string]any{"id": "p", "type": "paragraph", "children": []any{}, "content": []any{map[string]any{"type": "text", "text": "Body"}}},
+	}
+	got := testPaper(nil, nodes).RenderNode("b")
+	if strings.Contains(got, "aria-labelledby") {
+		t.Errorf("math block title should not use aria-labelledby: %s", got)
+	}
+	for _, want := range []string{`role="group" aria-label="Let x = 1 hold"`, `data-relatex-repeat="beamer-title"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("math block title lacks %s: %s", want, got)
+		}
+	}
+}

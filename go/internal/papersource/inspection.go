@@ -257,7 +257,7 @@ func filterRecordKind(records []map[string]any, kind string) []any {
 	return result
 }
 
-var typedRecordKinds = []string{"caption", "float", "equation", "language", "slot_fact", "page", "external_link", "formula", "graphic", "index", "note", "role", "glyph", "alignment"}
+var typedRecordKinds = []string{"caption", "float", "equation", "language", "slot_fact", "page", "external_link", "formula", "graphic", "index", "note", "role", "role_layout", "glyph", "alignment", "frame"}
 
 func filterTypedRecords(records []map[string]any) []any {
 	result := []any{}

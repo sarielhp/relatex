@@ -74,7 +74,7 @@ func Index(m map[string]any) (map[string]any, error) {
 	for _, word := range selected {
 		id := r.field(word, "id")
 		for _, value := range r.array(r.field(word, "origins")) {
-			entry := r.indexEntry(id, r.object(value))
+			entry := r.indexEntry(id, r.wireOriginAt(value))
 			if r.err != nil {
 				return nil, r.err
 			}
@@ -90,12 +90,12 @@ func Index(m map[string]any) (map[string]any, error) {
 	return indexJSON(index), nil
 }
 
-func (r *jsonReader) indexEntry(id any, origin map[string]any) indexEntry[any] {
-	file := r.string(r.field(origin, "file"))
-	first := r.integer(r.field(origin, "line"))
+func (r *jsonReader) indexEntry(id any, origin wireOrigin) indexEntry[any] {
+	file := r.string(r.take(origin.file, "file"))
+	first := r.integer(r.take(origin.line, "line"))
 	last := first
-	if end, present := origin["end_line"]; present {
-		last = r.integer(end)
+	if origin.endLine.present {
+		last = r.integer(origin.endLine.value)
 	}
 	return indexEntry[any]{id, file, first, last}
 }

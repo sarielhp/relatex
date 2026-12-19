@@ -66,7 +66,7 @@ type builder struct {
 	labels     map[string]bool      // math nodes that are list labels
 	undescribe []string             // images without a description
 	grids      []*tableGrid         // the tables, as their cells were built
-	artifacts  map[string]bool      // the cells of repeated longtable rows (repeats.go)
+	artifacts  map[string]bool      // repeated longtable cells and images excluded from the reading order
 	sources    map[string]string    // each image leaf's file in the source (FigureFonts)
 	cutBlock   map[string]string    // the leaves of a block cut at its tables (runs, cells, their formulas): the block
 	parents    map[string]string    // each node's parent
@@ -311,7 +311,7 @@ func runID(n node, count, index int) string {
 	return fmt.Sprintf("%s#r%d", n.ID, index)
 }
 
-// inline adds an element's inline formulas and figures as its kids.
+// inline adds an element's formulas, figures and nested grids as its kids.
 func (b *builder) inline(element *selem, items []contentItem) *selem {
 	for index, item := range items {
 		item = markImage(item)
@@ -321,6 +321,10 @@ func (b *builder) inline(element *selem, items []contentItem) *selem {
 				continue
 			}
 			element.kids = append(element.kids, b.formula(item.Node))
+		case "table_grid":
+			if item.Grid != nil {
+				element.kids = append(element.kids, b.nestedTable(item.Grid))
+			}
 		case "image":
 			if figure := b.figure(element.leaf, index, item); figure != nil {
 				element.kids = append(element.kids, figure)
@@ -393,6 +397,7 @@ func imageLeaf(block string, index int, item contentItem) string {
 // which the link names (the ORCID logo; the HTML gives it alt="").
 func (b *builder) figure(block string, index int, item contentItem) *selem {
 	if item.Decorative || (item.ExternalLink != "" && strings.TrimSpace(item.Alt+item.LongDescription) == "") {
+		b.artifacts[imageLeaf(block, index, item)] = true
 		return nil
 	}
 	element := b.leaf("Figure", imageLeaf(block, index, item))
@@ -410,6 +415,20 @@ func (b *builder) figure(block string, index int, item contentItem) *selem {
 
 // headerScopes are the PDF /Scope names of the page's header scopes.
 var headerScopes = map[string]string{tablemodel.ScopeColumn: "/Column", tablemodel.ScopeRow: "/Row"}
+
+// A single nested data cell often wraps a picture or a stack of words.
+// Keep its leaf for placement without announcing an extra one-cell table.
+func (b *builder) nestedTable(grid *tableGrid) *selem {
+	table := b.table(grid)
+	if len(table.kids) == 1 && len(table.kids[0].kids) == 1 {
+		cell := table.kids[0].kids[0]
+		if cell.role == "TD" && cell.span[0] <= 1 && cell.span[1] <= 1 {
+			cell.role = "Div"
+			return cell
+		}
+	}
+	return table
+}
 
 // table is a table grid as Table, TR and TH/TD.
 func (b *builder) table(grid *tableGrid) *selem {
@@ -602,6 +621,10 @@ func (b *builder) itemPieces(leaf string, items []contentItem) []piece {
 			}
 		case "math":
 			pieces = append(pieces, piece{leaf: item.Node, kind: pieceMath, chars: mathChars(b.doc.Nodes[item.Node].MathML)})
+		case "table_grid":
+			if item.Grid != nil {
+				pieces = append(pieces, b.gridPieces(item.Grid)...)
+			}
 		case "image":
 			id := imageLeaf(leaf, index, item)
 			if item.Source != "" {

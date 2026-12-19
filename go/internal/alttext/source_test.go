@@ -139,3 +139,15 @@ func TestRelatexAltYieldsToTheAuthorsEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewInferredIcons(t *testing.T) {
+	for _, text := range []string{"ORCID iD", "Email", "URL"} {
+		document := figureDocument()
+		sourcealt.Apply(span(document, "p2"), sourcealt.Description{Alt: text, Inferred: true})
+		figures := figdesc.Figures("../../..", document)
+		state := States(figures, &figdesc.Sidecar{})[0]
+		if state.Class != "done" || strings.Contains(state.Label, "chess") || !strings.Contains(state.Label, "inferred") {
+			t.Errorf("misidentified %s: %s", text, state.Label)
+		}
+	}
+}

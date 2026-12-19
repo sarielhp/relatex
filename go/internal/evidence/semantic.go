@@ -24,6 +24,7 @@ type SemanticFields struct {
 	BeamerBlock     *string
 	Untitled        *bool
 	Category        *string
+	Starred         *bool
 	wire            semanticJSON
 }
 
@@ -47,6 +48,7 @@ func (f SemanticFields) cloneForKind(kind string) SemanticFields {
 		fields.Environment = cloneSemanticField(f.Environment, "environment", f.wire, wire)
 	case "float":
 		fields.Category = cloneSemanticField(f.Category, "category", f.wire, wire)
+		fields.Starred = cloneSemanticField(f.Starred, "starred", f.wire, wire)
 	}
 	return fields
 }
@@ -115,7 +117,25 @@ func BuildSemanticReport(printedEnabled bool, records []SemanticRecord, facts []
 		found[key] = entry
 	}
 	addCaptionHeadsTyped(found, printedEnabled, facts)
+	addProofHeadsTyped(found, printedEnabled, facts)
 	return found
+}
+
+// addProofHeadsTyped: a proof's printed head (the \item label amsthm's \proof sets: \proofname or the optional
+// argument, with its punctuation) as a proof's semantics; a proof has no context record of its own here.
+func addProofHeadsTyped(found SemanticReportResult, printedEnabled bool, facts []PrintedFact) {
+	heads := ObservedFactsTyped(printedEnabled, facts, "proof_head")
+	for _, fact := range facts {
+		if fact.Role != "proof_head" || !fact.HasInt {
+			continue
+		}
+		key := strconv.FormatInt(fact.EntityInt, 10)
+		printed, observed := heads[key]
+		if _, seen := found[key]; !observed || seen {
+			continue
+		}
+		found[key] = SemanticEntry{Kind: "proof", Entity: fact.EntityInt, PrintedHead: printed.Text, HasPrintedHead: true}
+	}
 }
 
 func headingNumberOf(counter, text string) string {

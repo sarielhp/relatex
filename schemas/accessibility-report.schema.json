@@ -48,7 +48,7 @@
         "properties": {
           "criterion": {"type": "string"},
           "check": {"enum": ["language_declared", "language_parts", "image_alternatives", "image_drafts_reviewed", "formula_alternatives", "table_headers",
-                             "heading_levels", "images_of_text", "landmarks", "named_groups", "focus_visible",
+                             "heading_levels", "document_title", "images_of_text", "landmarks", "named_groups", "focus_visible",
                              "reduced_motion", "forced_colors", "non_text_contrast", "use_of_color"]},
           "status": {"description": "attested (use_of_color only, decision 188): every caption naming a colour is one the author attested, bound to its text; listed in attested, no gap.", "enum": ["pass", "gap", "attested"]},
           "count": {"type": "integer", "minimum": 0},

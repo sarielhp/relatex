@@ -15,7 +15,7 @@ const lightTheme = `color-scheme: light; --bg: #faf9f6; --ink: rgb(0, 0, 0); --m
 // Rules, borders and the focus ring reach 3:1 on every background they sit on (WCAG 1.4.11,
 // visualContrastPairs), text 4.5:1.
 const darkTheme = `color-scheme: dark; --bg: #1b1d22; --ink: #e9e6df; --muted: #a8a59e; --link: #8ab4f8; --rule: #767b85; ` +
-	`--card: #262a31; --target: #5a4f1a; --theorem: #5b8def; --theorem-bg: #202836; --proof: #6fae5c; --proof-bg: #1f2a21; ` +
+	`--card: #262a31; --target: #3b3310; --theorem: #5b8def; --theorem-bg: #202836; --proof: #6fae5c; --proof-bg: #1f2a21; ` +
 	`--figure-bg: #fff; --focus: #8ab4f8; --alert: #e06c5f;`
 
 // visualStyle is the stylesheet's part for focus, motion and forced colours.
@@ -28,7 +28,7 @@ const darkTheme = `color-scheme: dark; --bg: #1b1d22; --ink: #e9e6df; --muted: #
 //     the text colour (TeX rules without a colour of their own, table rules), which are painted
 //     backgrounds the forced palette would drop, become CanvasText; structure borders
 //     CanvasText; figures keep their own colours on white; text the author hid stays hidden.
-const visualStyle = `main [aria-hidden="true"][data-kind="text"] { visibility: hidden; }
+const visualStyle = `main [aria-hidden="true"][data-kind="math"], main [aria-hidden="true"][data-kind="text"] { visibility: hidden; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { :target { animation: none; outline: 2px dashed var(--muted); outline-offset: 4px; } html { scroll-behavior: auto; } }
@@ -37,5 +37,5 @@ a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px s
 	`[data-kind="rule"]:not([data-color]), [data-rule], [data-rich-rule] { forced-color-adjust: none; background: CanvasText !important; } ` +
 	`[data-rich-rule][data-rule-style] { background: var(--rule-image) !important; color: CanvasText; } ` +
 	`img, svg[data-kind="image"] { forced-color-adjust: none; background: #fff; } ` +
-	`main [aria-hidden="true"][data-kind="text"] { forced-color-adjust: none; color: transparent !important; } }
+	`main [aria-hidden="true"][data-kind="math"], main [aria-hidden="true"][data-kind="text"] { forced-color-adjust: none; color: transparent !important; } }
 `

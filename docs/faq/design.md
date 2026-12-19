@@ -18,6 +18,7 @@ program does and how to run it, see the [FAQ](index.md) and the [user guide](../
 - D13 [What is the tagged PDF route?](#tagged-pdf)
 - D14 [Why Go, and what is Ruby for?](#go-and-ruby)
 - D15 [What does reLaTeX not do?](#not-supported)
+- D16 [How are Typst layouts checked?](#typst-layout-checks)
 
 <a id="how-built"></a>
 ## D1 How was reLaTeX built?
@@ -114,6 +115,10 @@ files where the licence allows, never converted or embedded as data; text is set
 reLaTeX writes only the formats you asked for, replaces only what it wrote before, and never overwrites a
 file or folder it does not own.
 
+To make another format from the same TeX run, use `relatex collect` to save a bundle and
+`relatex export` to read it. A bundle can be a directory or a single `.rlx` archive. It holds the
+records and files needed for export, so you can repeat that step without running TeX again.
+
 <a id="math-model"></a>
 ## D9 How is math represented?
 
@@ -140,23 +145,25 @@ a mark on each occurrence is not.
 <a id="accessibility-claim"></a>
 ## D11 What does reLaTeX claim about accessibility?
 
-reLaTeX already holds what accessibility needs and plain LaTeX output lacks: verified structure, a reading
-order proven against the PDF, and MathML for every formula. It aims at WCAG 2.2 Level AA, PDF/UA-2 and EPUB
-Accessibility 1.1, and measures the result with a browser, automated rule engines and a reading check that
-linearizes what a screen reader would speak.
+Use `--accessible` to request an accessibility assessment. reLaTeX checks structure, reading order,
+math and navigation. It aims at WCAG 2.2 Level AA, PDF/UA-2 and EPUB Accessibility 1.1. The report
+identifies open questions such as whether a diagram conveys its main result or a chart relies on colour.
 
-The claim is conservative. It is stated only when the checks support it, and withdrawn when something only you
-know is open (a figure description, a language, whether a colour carries meaning). Automated rules cannot
-prove accessibility, and the report says so.
+A browser check can tell you whether a keyboard user can reach a table. It cannot tell you whether
+a reader understands the column headings. Test the result with readers and their assistive technology.
 
 <a id="figure-descriptions"></a>
 ## D12 Who writes figure descriptions?
 
-Only the author knows what a figure is for. reLaTeX takes descriptions in a fixed order: the source's own keys
-first (graphicx `alt`, an `\Description`), then a reviewed entry in a file beside the paper, then, if you ask, a
-drafted one. A draft comes from a vision model given the picture, the caption and the citing text, is recorded
-as a draft with the model that wrote it, and never counts as reviewed until a person accepts or edits it. The
-review happens on a page or in an annotated copy of the LaTeX, never in your original source.
+You can describe figures in LaTeX or in a file beside the paper. To decide where to start, run
+`relatex alt rank --html` after conversion. It lists missing or outdated descriptions and reuses
+matching assessments locally. An optional AI review can flag a misleading statement or an omission.
+It requires explicit upload permission and may incur charges. [Review the findings](../guide/alt-review.md#which-figures-need-attention-first)
+against the picture and the point you want readers to take from it.
+
+A ranking never approves a draft. You can accept or edit a draft yourself. A separate review process
+lets you check a sample of AI judgments before approving a group. The report distinguishes that
+sampled group from descriptions you reviewed individually.
 
 <a id="tagged-pdf"></a>
 ## D13 What is the tagged PDF route?
@@ -186,6 +193,8 @@ Chromium) are used as they are.
 
 - **No pdfLaTeX or XeLaTeX emulation.** A source must build under LuaLaTeX. A small compatibility layer covers
   common pdfTeX and XeTeX idioms, but a document that only works with another engine is out of scope.
+- **No conversion of a document made entirely of included PDF pages.** TeX supplies no text structure
+  for those pages. A paper can still contain PDF figures or an included appendix.
 - **No repair of silent TeX failures.** A build that ends with an unbalanced group, or skips a missing
   `\include`, produces a PDF that does not show what the author wrote, so it is excluded rather than converted.
 - **No pixel-faithful reproduction of the PDF.** The reading is verified against the PDF; fonts and layout come
@@ -193,3 +202,15 @@ Chromium) are used as they are.
 - **No certification.** Accessibility claims are conservative and automated; they do not replace a review
   with real screen readers.
 - **No untrusted input** (see [D6](#trusted-sources)).
+
+<a id="typst-layout-checks"></a>
+## D16 How are Typst layouts checked?
+
+Typst reflows a document to its own page geometry, so two valid typesettings of the same paper at different
+line widths naturally shift line wraps, column counts and page breaks. Comparing Typst's layout coordinates
+for exact equality with LuaLaTeX's would reject those harmless reflows.
+
+Instead, the Typst checks enforce intrinsic structural properties that stay invariant across widths:
+side-by-side figure panels are not collapsed into a single column or flattened into one over-wide row, author
+groups keep their exact membership and reading order without stacking or flattening, and table rule checks
+distinguish genuine extra rules from repeated header and closing-frame copies across page breaks.

@@ -1,0 +1,21 @@
+\documentclass[bigger]{beamer}
+\setbeamertemplate{navigation symbols}{}
+\begin{document}
+\begin{frame}{Nested table fit}
+\begin{tabular}{@{}p{12em}@{}p{10em}}
+We prove the conjunction by cases and discharge the assumptions. &
+\begin{tabular}{|p{0pt}@{}p{5em}@{}l}
+& $A \land B$ & assumption \\
+& $A \land (B \lor C)$ & $\land$Elim 1 \\
+& $(A \land B) \lor C$ & $\lor$Intro 3 \\
+& $A \lor (B \land C)$ & $\land$Intro 2, 4 \\
+& $(A \lor B) \to C$ & $\to$Intro 2--6 \\
+& $\neg A \lor \neg B$ & $\neg$Intro 2--6 \\
+& $A \land \neg B$ & $\land$Elim 1 \\
+& $(A \to B) \lor C$ & $\lor$Elim 1, 2--6, 7--11 \\
+& $\neg(A \land B)$ & $\neg$Intro 2--6 \\
+& $(A \land B) \lor (A \land C)$ & $\mathit{dischargedAssumption}$ \\
+\end{tabular}
+\end{tabular}
+\end{frame}
+\end{document}

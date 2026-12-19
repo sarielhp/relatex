@@ -112,12 +112,13 @@ func scriptedCharacter(node *Node) bool {
 // letter likewise. A d (italic or upright) is left joined to what follows: it is a differential as
 // often as a factor, and Speech Rule Engine reads "f times d t" when U+2062 stands after it, while
 // a pair of letters is never a word MathCAT garbles.
-func separateIdentifiers(row *Node) {
+func separateIdentifiers(row *Node, symbols map[string]string) {
 	children := row.Elements()
 	result := []*Node{}
 	for index, child := range children {
 		result = append(result, child)
-		if index+1 < len(children) && oneCharacter(child) && !differential(child) && scriptedCharacter(children[index+1]) {
+		if index+1 < len(children) && oneCharacter(child) && !differential(child) && scriptedCharacter(children[index+1]) &&
+			(len(symbols) == 0 || symbols[tokenString(child)] == "") {
 			result = append(result, newToken(row, "mo", invisibleTimes))
 		}
 	}

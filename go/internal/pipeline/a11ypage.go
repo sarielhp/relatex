@@ -42,6 +42,9 @@ func (c *conversion) writeAccessibilityPage(root string, results ojson.Object) {
 // The paper is returned with it, for the summary of what the export still lacks (a11ylint.ExportSummary).
 func (c *conversion) sourceLint(main string, web map[string]any) ([]a11ylint.Item, string, a11ylint.Paper) {
 	directory := c.inputDirectory()
+	if c.fromBundle {
+		directory = c.bundleSourceDir
+	}
 	if directory == "" {
 		return nil, "The input was an archive: run relatex lint --accessibility in the source directory for the items with their lines.", a11ylint.Paper{}
 	}

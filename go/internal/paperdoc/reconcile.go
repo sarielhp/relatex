@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/sarielhp/relatex/internal/extlinks"
+	"github.com/sarielhp/relatex/internal/frontpage"
 	"github.com/sarielhp/relatex/internal/schema"
 	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/tablemodel"
@@ -24,7 +25,13 @@ func buildFromInspection(inspection map[string]any, bindings func() BuildInput) 
 			return doc.projectedLinkUses(input.Root)
 		})
 	}
-	return buildTyped(input)
+	doc := buildTyped(input)
+	doc.PageGeometry = input.PageGeometry
+	doc.PageNumbers = clonePageNumbers(input.PageNumbers)
+	doc.RoleLayout = frontpage.CloneRoleLayout(input.RoleLayout)
+	applyRoleMarks(doc, input.MathOccurrences, input.RoleMarkFormulas)
+	applySemanticsParts(doc)
+	return doc
 }
 
 // Validate raises a stage failure for legacy record consumers. root names the repository root where
@@ -84,7 +91,13 @@ func buildFailure(err *error) {
 // BuildTyped builds and validates the document, returning any construction refusal.
 func BuildTyped(input BuildInput) (_ *Document, err error) {
 	defer returnFailure(&err)
-	return buildTyped(input), nil
+	doc := buildTyped(input)
+	doc.PageGeometry = input.PageGeometry
+	doc.PageNumbers = clonePageNumbers(input.PageNumbers)
+	doc.RoleLayout = frontpage.CloneRoleLayout(input.RoleLayout)
+	applyRoleMarks(doc, input.MathOccurrences, input.RoleMarkFormulas)
+	applySemanticsParts(doc)
+	return doc, nil
 }
 
 // ValidateTyped checks the typed model and returns the original validation error.

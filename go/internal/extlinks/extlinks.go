@@ -8,6 +8,7 @@ package extlinks
 
 import (
 	"errors"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -33,6 +34,37 @@ type LinkItem struct {
 type Graph struct {
 	SchemaVersion string
 	Items         map[string]LinkItem
+}
+
+// Clone returns a copy of g so callers cannot mutate the owner's map.
+func (g *Graph) Clone() *Graph {
+	if g == nil {
+		return nil
+	}
+	return &Graph{SchemaVersion: g.SchemaVersion, Items: maps.Clone(g.Items)}
+}
+
+// Href returns the recorded href for id, if present.
+func (g *Graph) Href(id string) (string, bool) {
+	if g == nil || g.Items == nil {
+		return "", false
+	}
+	item, ok := g.Items[id]
+	return item.Href, ok
+}
+
+// Hrefs returns a map from each external link id to its non-empty href.
+func (g *Graph) Hrefs() map[string]string {
+	out := map[string]string{}
+	if g == nil {
+		return out
+	}
+	for id, item := range g.Items {
+		if item.Href != "" {
+			out[id] = item.Href
+		}
+	}
+	return out
 }
 
 // LinkedSpan is one inline span that carries an external link, for typed validation.

@@ -95,3 +95,24 @@ var testAreas = Areas{Floats: areas.FloatsHook(floats.New), Notes: notes.NewType
 func pluggedFloats(records []map[string]any, entities []printtree.Entity) areas.Floats {
 	return testAreas.ReadFloats(entities, testInput(records).ContextBoxes)
 }
+
+func TestFloatContextAcceptsOptionalBooleanStarred(t *testing.T) {
+	for _, starred := range []bool{true, false} {
+		records := []map[string]any{
+			{"kind": "context", "entity": int64(1), "parent": int64(0), "role": "paragraph", "seq": int64(6)},
+			{"kind": "float", "type": "context", "seq": int64(7), "source": "latex-float-environment-hooks",
+				"entity": int64(1), "parent": int64(0), "category": "figure", "starred": starred},
+		}
+		if _, err := newScopes(testInput(records), nil); err != nil {
+			t.Fatalf("starred=%v unexpectedly rejected: %v", starred, err)
+		}
+	}
+	badRecords := []map[string]any{
+		{"kind": "context", "entity": int64(1), "parent": int64(0), "role": "paragraph", "seq": int64(6)},
+		{"kind": "float", "type": "context", "seq": int64(7), "source": "latex-float-environment-hooks",
+			"entity": int64(1), "parent": int64(0), "category": "figure", "starred": "true"},
+	}
+	if _, err := newScopes(testInput(badRecords), nil); err == nil {
+		t.Fatal("non-boolean starred unexpectedly accepted")
+	}
+}

@@ -19,7 +19,7 @@ import (
 )
 
 // lintLong is the lint command's help (decision 096).
-const lintLong = "Lists what only the author can supply for an accessible export, read from the source without converting it: figures without a description, the document's language, tables without a marked header row, link texts that name nothing, notes on complex figures (plots, rich diagrams of the last conversion) with a short description only, and with --math a document-level note on bars no macro gives a meaning. Each item's note (FILE:LINE: note:) is the exact text to add there: the language line for the language the text reads as, the figure's alt key or sidecar entry (or its long description), the rule under the row that looks like a table's header. Exit status 0, or 1 with --strict when anything but advice on complex figures is listed. --annotate DIR also writes a copy of the source tree with each place marked (% relatex-a11y: comments, alt={TODO: …} placeholders, model drafts as alt={DRAFT: …}) and DIR/REVIEW.md listing them; the original is never changed. --review-page DIR writes an HTML page of every open item, with the source around it, the figures the product can show and each place's excerpt of the PDF page, copied to DIR/figs and DIR/crops. --patch FILE writes the suggestions as a unified diff; --accept REVIEW.toml keeps only the items a review page's saved decisions tick (one the current lint no longer has, or whose source line changed since the page was built, is refused and the exit status 1)"
+const lintLong = "Lists what only the author can supply for an accessible export, read from the source without converting it: figures without a description, the document's language, tables without a marked header row, link texts that name nothing, notes on complex figures (plots, rich diagrams of the last conversion) with a short description only, and with --math advice about ambiguous bars and speech hints that match no verified formula in the last conversion. Each item's note (FILE:LINE: note:) is the exact text to add there: the language line for the language the text reads as, the figure's alt key or sidecar entry (or its long description), the rule under the row that looks like a table's header. Exit status 0, or 1 with --strict when anything beyond advisory items is listed. --annotate DIR also writes a copy of the source tree with each place marked (% relatex-a11y: comments, alt={TODO: …} placeholders, model drafts as alt={DRAFT: …}) and DIR/REVIEW.md listing them; the original is never changed. --review-page DIR writes an HTML page of every open item, with the source around it, the figures the product can show and each place's excerpt of the PDF page, copied to DIR/figs and DIR/crops. --patch FILE writes the suggestions as a unified diff; --accept REVIEW.toml keeps only the items a review page's saved decisions tick (one the current lint no longer has, or whose source line changed since the page was built, is refused and the exit status 1)"
 
 // lintRequest is what a lint command line asked for.
 type lintRequest struct {
@@ -34,9 +34,8 @@ func lintSpec(root string) commandSpec {
 		clihelp.Required(switchFlag("--accessibility", "The accessibility lint (the only lint so far)", func() { request.accessibility = true })),
 		textFlag("--main <file>", "The main .tex file, a path inside the paper", &request.main),
 		textFlag("-o, --output <dir>", "The last conversion's product directory, to name drawn figures (default: the project cache's)", &request.output),
-		switchFlag("--math", "Also report bars in formulas without a macro saying what they mean (\\abs, \\card, \\norm), once"+
-			" for the document (opt-in)", func() { request.math = true }),
-		switchFlag("--strict", "Exit with status 1 when anything is listed", func() { request.strict = true }),
+		switchFlag("--math", "Report ambiguous bars and check for unused speech hints in a current conversion", func() { request.math = true }),
+		switchFlag("--strict", "Exit with status 1 for any non-advisory item", func() { request.strict = true }),
 		switchFlag("--json", "Print the items as JSON", func() { request.asJSON = true }),
 		textFlag("--annotate <dir>", "Write the annotated review copy of the source to DIR", &request.annotate),
 		textFlag("--patch <file>", "Write the source suggestions as a unified diff to FILE (apply with patch -p1)", &request.patch),
@@ -321,14 +320,16 @@ func lintPaper(place altPlace, requested string) a11ylint.Paper {
 	return paper
 }
 
+type lintJSONReport struct {
+	Items  []a11ylint.Item `json:"items"`
+	Count  int             `json:"count"`
+	Export string          `json:"export,omitempty"`
+}
+
 // lintReport is the items as compiler-style lines with a count by kind, or as JSON.
 func lintReport(items []a11ylint.Item, summary string, asJSON bool) string {
 	if asJSON {
-		result := map[string]any{"items": items, "count": len(items)}
-		if summary != "" {
-			result["export"] = summary
-		}
-		data, err := json.MarshalIndent(result, "", "  ")
+		data, err := json.MarshalIndent(lintJSONReport{Items: items, Count: len(items), Export: summary}, "", "  ")
 		if err != nil {
 			failRuntime("%v", err)
 		}

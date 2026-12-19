@@ -104,6 +104,9 @@ local function reason(tap, name)
   if tap.items == 0 then return 'no glyphs' end
 end
 
+local LEAN = os.getenv('RELATEX_LEAN') ~= nil
+local layout_pages, page_boxes, page_order = {}, {}, {}
+
 function M.finish()
   if not emit then return end
   for _, name in ipairs(TAPS) do
@@ -114,6 +117,9 @@ function M.finish()
     emit('role', record)
   end
   M.finish_entries()
+  if not LEAN then
+    for _, layout in ipairs(layout_pages) do emit('role_layout', layout) end
+  end
 end
 
 -- ---------------------------------------------------------------------------------------------------------------
@@ -150,11 +156,31 @@ end
 
 -- The most specific profile whose macros are all defined: the one listing the most of them.
 -- One rule holds when one of its macros has a body that holds every listed name.
+-- A hyperref snapshot (HyOrg@<X>) is inspected only while live <X> delegates to it:
+-- a derived class that redefines <X> without calling \HyOrg@<X> leaves a stale copy.
+local function invokes_macro(body, target)
+  local needle, pos = '\\' .. target, 1
+  while true do
+    local at, last = body:find(needle, pos, true)
+    if not at then return false end
+    if not body:sub(last + 1, last + 1):match('[%a@]') then return true end
+    pos = last + 1
+  end
+end
+
+local function active_macro(macro)
+  local base = macro:match('^HyOrg@(.+)$')
+  if not base then return true end
+  return invokes_macro(token.get_macro(base) or '', macro)
+end
+
 local function rule_holds(rule)
   for _, macro in ipairs(rule.macros) do
-    local body, all = token.get_macro(macro) or '', true
-    for _, name in ipairs(rule.contains) do all = all and body:find(name, 1, true) ~= nil end
-    if all then return true end
+    if active_macro(macro) then
+      local body, all = token.get_macro(macro) or '', true
+      for _, name in ipairs(rule.contains) do all = all and body:find(name, 1, true) ~= nil end
+      if all then return true end
+    end
   end
   return false
 end
@@ -195,15 +221,17 @@ end
 -- \MakeUppercase{\authors}): while the setter runs, that command first types its argument as the author gave it
 -- (\ltd@role@typed, in the setter's own fonts), and the argument's text is the entry's typed text.
 local function install_setter(entry, macro)
+  local hooks = {}
   if entry.typed_by then
-    tex_run(string.format('\\AddToHook{cmd/%s/before}{\\ltd@role@typedby{%d}{\\%s}}\\AddToHook{cmd/%s/after}{\\ltd@role@typedrestore{\\%s}}',
-      macro, entry.index, entry.typed_by, macro, entry.typed_by))
+    hooks[#hooks + 1] = string.format('\\AddToHook{cmd/%s/before}{\\ltd@role@typedby{%d}{\\%s}}\\AddToHook{cmd/%s/after}{\\ltd@role@typedrestore{\\%s}}',
+      macro, entry.index, entry.typed_by, macro, entry.typed_by)
   end
-  tex_run(string.format('\\AddToHook{cmd/%s/before}{\\ltd@role@enter{%d}}\\AddToHook{cmd/%s/after}{\\ltd@role@leave}',
-    macro, entry.index, macro))
+  hooks[#hooks + 1] = string.format('\\AddToHook{cmd/%s/before}{\\ltd@role@enter{%d}}\\AddToHook{cmd/%s/after}{\\ltd@role@leave}',
+    macro, entry.index, macro)
   if entry.split and entry.split.macro then
-    tex_run(string.format('\\AddToHook{cmd/%s/before}{\\ltd@role@split{\\%s}{\\%s}}', macro, entry.split.macro, entry.split.token))
+    hooks[#hooks + 1] = string.format('\\AddToHook{cmd/%s/before}{\\ltd@role@split{\\%s}{\\%s}}', macro, entry.split.macro, entry.split.token)
   end
+  tex_run(string.format('\\ltd@ifhookable\\%s{+}{%s}{}', macro, table.concat(hooks)))
 end
 
 -- A setter may name several macros (`macros`: revtex prints its authors through one of two, by option); it is undefined
@@ -224,8 +252,8 @@ local function install_entry(entry)
     -- \title@fmt{\@title}{…} sets the article type and a \vphantom{Aye!} first). The value is set just before the macro
     -- runs, so it need not be defined at \begin{document}.
     if defined(entry.during) then
-      tex_run(string.format('\\AddToHook{cmd/%s/before}{\\ltd@role@wrapslot{%d}{\\%s}}\\AddToHook{cmd/%s/after}{\\ltd@role@unwrapslot{%d}{\\%s}}',
-        entry.during, entry.index, macro, entry.during, entry.index, macro))
+      tex_run(string.format('\\ltd@ifhookable\\%s{+}{\\AddToHook{cmd/%s/before}{\\ltd@role@wrapslot{%d}{\\%s}}\\AddToHook{cmd/%s/after}{\\ltd@role@unwrapslot{%d}{\\%s}}}{}',
+        entry.during, entry.during, entry.index, macro, entry.during, entry.index, macro))
     else
       entry.undefined = entry.during
     end
@@ -240,8 +268,8 @@ local function install_entry(entry)
     if not installed then entry.undefined = table.concat(entry.macros or {macro}, ' ') end
   elseif entry.how == 'between' then
     if defined(entry.after) and defined(entry.before) then
-      tex_run(string.format('\\AddToHook{cmd/%s/after}{\\ltd@role@enter{%d}}\\AddToHook{cmd/%s/before}{\\ltd@role@leave}',
-        entry.after, entry.index, entry.before))
+      tex_run(string.format('\\ltd@ifhookable\\%s{+}{\\ltd@ifhookable\\%s{+}{\\AddToHook{cmd/%s/after}{\\ltd@role@enter{%d}}\\AddToHook{cmd/%s/before}{\\ltd@role@leave}}{}}{}',
+        entry.after, entry.before, entry.after, entry.index, entry.before))
     else
       entry.undefined = entry.after .. ' ' .. entry.before
     end
@@ -259,7 +287,7 @@ local function install_entry(entry)
   local steps = entry.split and (entry.split.before or entry.split.at)
   for _, name in ipairs(type(steps) == 'table' and steps or {steps}) do
     if not entry.undefined and defined(name) then
-      tex_run(string.format('\\AddToHook{cmd/%s/before}{\\ltd@role@step}', name))
+      tex_run(string.format('\\ltd@ifhookable\\%s{+}{\\AddToHook{cmd/%s/before}{\\ltd@role@step}}{}', name, name))
     end
   end
   -- `unwrap_before` and `unwrap_after`: a slot the class reads again inside its own \maketitle, after printing it (aa
@@ -269,7 +297,8 @@ local function install_entry(entry)
     local unwrap = entry.how == 'slot' and entry['unwrap_' .. when] or nil
     for _, name in ipairs(type(unwrap) == 'table' and unwrap or {unwrap}) do
       if not entry.undefined and defined(name) then
-        tex_run(string.format('\\AddToHook{cmd/%s/%s}{\\ltd@role@gunwrapslot{%d}{\\%s}}', name, when, entry.index, macro))
+        tex_run(string.format('\\ltd@ifhookable\\%s{+}{\\AddToHook{cmd/%s/%s}{\\ltd@role@gunwrapslot{%d}{\\%s}}}{}',
+          name, name, when, entry.index, macro))
       end
     end
   end
@@ -327,8 +356,8 @@ function M.profile()
     end
     calls[#calls + 1] = string.format('\\ltd@role@liststep{%s}', list.step)
     if not silent then
-      tex_run(string.format('\\AddToHook{cmd/%s/before}{\\directlua{ltd.roles.list_begin()}\\ltd@role@rewrite{\\%s}{%s}}',
-        list.before, list.macro, table.concat(calls)))
+      tex_run(string.format('\\ltd@ifhookable\\%s{+}{\\AddToHook{cmd/%s/before}{\\directlua{ltd.roles.list_begin()}\\ltd@role@rewrite{\\%s}{%s}}}{}',
+        list.before, list.before, list.macro, table.concat(calls)))
     end
   end
 end
@@ -473,6 +502,74 @@ function M.step()
 end
 
 function M.list_begin() group = 1 end
+
+local MARK_ROLES = {authors = true, address = true, email = true}
+function M.entry_role(index)
+  local entry = profile and profile.entries[index]
+  return entry and entry.role
+end
+-- Passive check for inline math created inside authors/address/email.
+function M.in_mark_role(n)
+  if not profile then return false end
+  decoration = decoration or luatexbase.attributes['relatex.page_decoration']
+  if decoration and ((n and node.has_attribute(n, decoration)) or (tex.getattribute(decoration) or UNSET) ~= UNSET) then
+    return false
+  end
+  local index = n and node.has_attribute(n, entry_attribute)
+  if not index or index == UNSET then index = tex.getattribute(entry_attribute) end
+  local entry = index and index ~= UNSET and profile.entries[index]
+  return entry and MARK_ROLES[entry.role] == true or false
+end
+
+-- Passive shipout role_layout accumulator (called from relatex-glyph-map.lua; buffered until M.finish()).
+local direct = node.direct
+function M.note_shipout_glyph(n, x, y, px, py, page_height, matrix, adv, formula)
+  if LEAN or not profile then return end
+  decoration = decoration or luatexbase.attributes['relatex.page_decoration']
+  if decoration and direct.has_attribute(n, decoration) then return end
+  local entry_idx = direct.has_attribute(n, entry_attribute)
+  local role_name = entry_idx and entry_idx ~= UNSET and M.entry_role(entry_idx)
+  if not role_name then return end
+  local inst = direct.has_attribute(n, inst_attribute)
+  if not inst or inst == UNSET then inst = 1 end
+  local call = direct.has_attribute(n, call_attribute)
+  if call == UNSET then call = nil end
+  adv = math.floor(adv + 0.5)
+  local gh, gd = math.floor(direct.getheight(n) + 0.5), math.floor(direct.getdepth(n) + 0.5)
+  local gx, gy = math.floor(px + 0.5), math.floor(page_height - py + 0.5)
+  local x0, y0, x1, y1 = gx, gy - gh, gx + adv, gy + gd
+  if matrix then
+    x0, y0, x1, y1 = nil, nil, nil, nil
+    for _, c in ipairs({{x, y - gd}, {x + adv, y - gd}, {x, y + gh}, {x + adv, y + gh}}) do
+      local cx = matrix[1]*c[1] + matrix[3]*c[2] + matrix[5]
+      local cy = page_height - (matrix[2]*c[1] + matrix[4]*c[2] + matrix[6])
+      x0, x1 = math.min(x0 or cx, cx), math.max(x1 or cx, cx)
+      y0, y1 = math.min(y0 or cy, cy), math.max(y1 or cy, cy)
+    end
+    x0, y0, x1, y1 = math.floor(x0 + 0.5), math.floor(y0 + 0.5), math.floor(x1 + 0.5), math.floor(y1 + 0.5)
+  end
+  local key = entry_idx .. ':' .. inst .. ':' .. (call or '')
+  local b = page_boxes[key]
+  if not b then
+    b = {role = role_name, inst = inst, call = call, x0 = x0, y0 = y0, x1 = x1, y1 = y1,
+         baseline_y = gy, has_text = formula == 0}
+    page_boxes[key], page_order[#page_order + 1] = b, b
+  else
+    if x0 < b.x0 then b.x0 = x0 end
+    if y0 < b.y0 then b.y0 = y0 end
+    if x1 > b.x1 then b.x1 = x1 end
+    if y1 > b.y1 then b.y1 = y1 end
+    if not b.has_text and formula == 0 then b.baseline_y, b.has_text = gy, true end
+  end
+end
+
+function M.end_shipout_page(page_number)
+  if not LEAN and #page_order > 0 then
+    for _, b in ipairs(page_order) do b.has_text = nil end
+    layout_pages[#layout_pages + 1] = {page = page_number, boxes = page_order}
+  end
+  page_boxes, page_order = {}, {}
+end
 
 -- The entry and author a glyph's role marks name (the page decoration never carries one).
 function M.entry_of(n)

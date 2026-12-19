@@ -45,9 +45,10 @@ type Paper struct {
 	QEDKeys map[string]bool
 	// Export is the open structural items of the export's accessibility.json (decision 184), nil
 	// without one.
-	Export  *Export
-	images  map[string]exportImage // conversion image span ID to its published identity
-	epsKeys map[graphicPlace]string
+	Export         *Export
+	images         map[string]exportImage // conversion image span ID to its published identity
+	epsKeys        map[graphicPlace]string
+	speechDocument *paperdoc.Document // only for conversions carrying author speech hints
 }
 
 // WithExportFile reads the export's accessibility.json, when path holds one, and places its open

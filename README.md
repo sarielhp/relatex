@@ -12,8 +12,8 @@ reLaTeX turns your unchanged LaTeX source into accessible web pages and other fo
 - Click-to-source: a click on a word in the PDF finds that word in your LaTeX, and back.
 - A report of what is still open for you to fix, such as a missing figure description.
 
-<!-- TODO screenshot -->
-![A converted paper](docs/img/example.png)
+After conversion, run `relatex alt rank --html` to find the figures that need attention.
+See [reviewing figure descriptions](docs/guide/alt-review.md#which-figures-need-attention-first).
 
 Try the [live click-to-source demo](https://sarielhp.github.io/relatex/demo/sync/).
 

@@ -54,3 +54,32 @@ func TestRepeatedRowFormulaExpectedWithoutAnchor(t *testing.T) {
 		}
 	}
 }
+
+func TestRepeatedFormulaKeepsTheReferenceAndOriginalAnchor(t *testing.T) {
+	node := map[string]any{"id": "m", "type": "math", "children": []any{},
+		"mathml":  `<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>Using Inequality 3</mtext></math>`,
+		"content": []any{map[string]any{"type": "reference", "mtext": "Using Inequality 3", "text": "3", "target": "cell"}}}
+	original := mathInventory(node, nil, 0)
+	repeated := shownMath(original, true)
+	want := []any{map[string]any{"href": "#cell", "text": "3", "label": "Using Inequality 3", "focusable": true}}
+	if original.Get("id") != "m" || repeated.Get("id") != "" || !equalValues(repeated.Plain()["cellLinks"], want) {
+		t.Fatalf("formula identity or cell link changed: original %v, repeated %v", original, repeated)
+	}
+}
+
+func TestRepeatedPictureAnchors(t *testing.T) {
+	blocks, nodes := repeatedHeadBlocks()
+	nodes["n-p"] = blocks[0].record()
+	grid := fetchMap(asMap(blocks[0].body.list()[0]), "grid")
+	picture := map[string]any{"type": "image", "id": "disk", "long_description": "A disk."}
+	asMap(fetchList(grid, "cells")[1])["content"] = []any{picture}
+	order := []any{"n-p"}
+	view := readPaper("../../..", map[string]any{"nodes": nodes, "block_order": order, "main_block_order": order})
+	spans := imageSpans(view)
+	if len(spans) != 2 || spans[0].id.raw != "disk" || spans[1].id.raw != "disk-print-2" || picture["id"] != "disk" {
+		t.Errorf("image prints: %v", spans)
+	}
+	if got := strings.Join(pageAnchors(view), ","); got != "main,disk-description,disk-details,disk-summary" {
+		t.Errorf("disclosures: %s", got)
+	}
+}

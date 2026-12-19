@@ -50,6 +50,7 @@ TeX Live, beside the engine, a platform default browser install (`default`), or 
 On Linux, compare the reported engine path with `command -v lualatex` if a standalone build gives different results. Run the reported executable for the standalone build, or select the shell engine with `RELATEX_ENGINE`. For a remote browser, text and JSON show `remote browser` and its source.
 `RELATEX_BROWSER_ENDPOINT` takes precedence over the global `browser.endpoint` setting (shown as `config`).
 The endpoint address stays private.
+On Linux, the `Temporary` line defaults to `/tmp/<user>/relatex`. If `/tmp` is tight, set `TMPDIR` to another directory (not `/tmp` or `/var/tmp`, which reLaTeX replaces at start-up), or set `RELATEX_TMP_ROOT`, and reLaTeX uses that location instead.
 
 ## Required programs
 

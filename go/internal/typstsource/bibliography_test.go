@@ -9,6 +9,9 @@ import (
 
 	"github.com/sarielhp/relatex/internal/bibstyle"
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/bibliography"
+	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
 )
 
 // Tests of the styled bibliography (decision 172): the entries Pergamon prints with sariel_biblatex.typ
@@ -55,7 +58,7 @@ func threeDocument(year string) map[string]any {
 	return document
 }
 
-func threeBibliography(t *testing.T) *Bibliography {
+func threeBibliography(t *testing.T) *bibliography.Bibliography {
 	t.Helper()
 	typst, err := exec.LookPath("typst")
 	if err != nil {
@@ -66,23 +69,23 @@ func threeBibliography(t *testing.T) *Bibliography {
 	if !ok {
 		t.Fatal("the library has no sariel_biblatex.typ")
 	}
-	return &Bibliography{Processor: bibstyle.Biber, Names: []string{"sariel_biblatex"}, Style: &style, Path: path,
+	return &bibliography.Bibliography{Processor: bibstyle.Biber, Names: []string{"sariel_biblatex"}, Style: &style, Path: path,
 		Databases: []string{filepath.Join("testdata", "four.bib")}, Typst: typst, Root: root}
 }
 
-func styledExport(t *testing.T, document map[string]any, b *Bibliography) (*exporter, string) {
+func styledExport(t *testing.T, document map[string]any, b *bibliography.Bibliography) (*testWriter, *bibliography.BibReport, string) {
 	t.Helper()
 	doc := paperdoc.FromMap(document)
-	e := &exporter{document: doc, rawDoc: document, nodes: doc.Nodes, directory: t.TempDir(), root: testRoot, math: &mathWriter{}}
-	e.index()
-	e.styleBibliography(b)
-	return e, e.render()
+	e := hosted(core.DocFacts{Document: doc, Nodes: doc.Nodes, Directory: t.TempDir(), Root: testRoot}, &testWriter{})
+	indexDocument(e.ctx)
+	report := bibliography.StyleBibliography(e.ctx, b)
+	return e, report, render(e.ctx)
 }
 
 func TestMatchingEntriesShipAStyledBibliography(t *testing.T) {
-	e, output := styledExport(t, threeDocument("1987"), threeBibliography(t))
-	if e.bibReport.Status != statusStyled {
-		t.Fatalf("report %+v", e.bibReport)
+	e, report, output := styledExport(t, threeDocument("1987"), threeBibliography(t))
+	if report.Status != bibliography.StatusStyled {
+		t.Fatalf("report %+v", report)
 	}
 	for _, want := range []string{`#ltd-bibliography()`, `#pergamon.citen("a1");`, `#pergamon.citen("c3");`,
 		`#show: pergamon.refsection.with(style: ltd-bib-style)`} {
@@ -93,35 +96,35 @@ func TestMatchingEntriesShipAStyledBibliography(t *testing.T) {
 	if strings.Contains(output, "#bibitem(") {
 		t.Errorf("literal entries in a styled export:\n%s", output)
 	}
-	references, err := os.ReadFile(filepath.Join(e.directory, referencesFile))
+	references, err := os.ReadFile(filepath.Join(e.ctx.Doc.Directory, bibliography.ReferencesFile))
 	if err != nil || !strings.Contains(string(references), "Planar $k$-Sets") {
 		t.Errorf("references.bib does not hold the model's formula: %s %v", references, err)
 	}
-	for _, file := range []string{"support/" + styleFile, "support/" + bibliographyFile, "support/vendor/pergamon/lib.typ"} {
-		if _, err := os.Stat(filepath.Join(e.directory, file)); err != nil {
+	for _, file := range []string{"support/" + bibliography.StyleFile, "support/" + bibliography.BibliographyFile, "support/vendor/pergamon/lib.typ"} {
+		if _, err := os.Stat(filepath.Join(e.ctx.Doc.Directory, file)); err != nil {
 			t.Errorf("missing %s", file)
 		}
 	}
 	if strings.Contains(string(references), `\varepsilon`) {
 		t.Errorf("references.bib keeps the TeX formula: %s", references)
 	}
-	wantPlaced(t, e.placed, map[string]string{"cite:d4": element, "cite:a1": element, "cite:b2": element, "cite:c3": element})
+	wantPlaced(t, e.ctx.Labels.Placements(), map[string]string{"cite:d4": markup.Element, "cite:a1": markup.Element, "cite:b2": markup.Element, "cite:c3": markup.Element})
 }
 
 func TestDifferingEntryKeepsLiteralEntries(t *testing.T) {
-	e, output := styledExport(t, threeDocument("1988"), threeBibliography(t))
-	if e.bibReport.Status != statusLiteral || !strings.Contains(e.bibReport.Reason, "1 of 4 entries differ") {
-		t.Fatalf("report %+v", e.bibReport)
+	e, report, output := styledExport(t, threeDocument("1988"), threeBibliography(t))
+	if report.Status != bibliography.StatusLiteral || !strings.Contains(report.Reason, "1 of 4 entries differ") {
+		t.Fatalf("report %+v", report)
 	}
-	differing := e.bibReport.Differing[0]
+	differing := report.Differing[0]
 	if differing.Key != "b2" || differing.Field != "text" {
 		t.Errorf("differing %+v", differing)
 	}
 	if !strings.Contains(output, `#bibitem("Ede87")`) || strings.Contains(output, "pergamon") {
 		t.Errorf("literal export:\n%s", output)
 	}
-	for _, file := range []string{styleFile, bibliographyFile, referencesFile, "vendor"} {
-		if _, err := os.Stat(filepath.Join(e.directory, file)); err == nil {
+	for _, file := range []string{bibliography.StyleFile, bibliography.BibliographyFile, bibliography.ReferencesFile, "vendor"} {
+		if _, err := os.Stat(filepath.Join(e.ctx.Doc.Directory, file)); err == nil {
 			t.Errorf("a literal export keeps %s", file)
 		}
 	}
@@ -140,21 +143,21 @@ func TestDocumentMacroSurvivesBibliographyMathSubstitution(t *testing.T) {
 	if err = os.WriteFile(b.Databases[0], []byte(strings.Replace(string(data), "Planar $k$", `\Topic{} $k$`, 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	e, _ := styledExport(t, threeDocument("1987"), b)
-	if e.bibReport.Status != statusStyled {
-		t.Fatalf("bibliography stayed literal: %s", e.bibReport.Reason)
+	e, report, _ := styledExport(t, threeDocument("1987"), b)
+	if report.Status != bibliography.StatusStyled {
+		t.Fatalf("bibliography stayed literal: %s", report.Reason)
 	}
-	bib, err := os.ReadFile(filepath.Join(e.directory, referencesFile))
+	bib, err := os.ReadFile(filepath.Join(e.ctx.Doc.Directory, bibliography.ReferencesFile))
 	if err != nil || !strings.Contains(string(bib), "Planar $k$-Sets") {
 		t.Errorf("cleaned bibliography = %s, error = %v", bib, err)
 	}
 }
 
 func TestMissingStyleIsLiteralWithItsReason(t *testing.T) {
-	b := &Bibliography{Processor: bibstyle.BibTeX, Names: []string{"plain"}, Path: ".:texmf"}
-	e, _ := styledExport(t, threeDocument("1987"), b)
-	if e.bibReport.Status != statusLiteral || !strings.Contains(e.bibReport.Reason, "no Typst style plain.typ") {
-		t.Errorf("report %+v", e.bibReport)
+	b := &bibliography.Bibliography{Processor: bibstyle.BibTeX, Names: []string{"plain"}, Path: ".:texmf"}
+	_, report, _ := styledExport(t, threeDocument("1987"), b)
+	if report.Status != bibliography.StatusLiteral || !strings.Contains(report.Reason, "no Typst style plain.typ") {
+		t.Errorf("report %+v", report)
 	}
 }
 
@@ -163,51 +166,10 @@ func TestEntriesMustBeOneRun(t *testing.T) {
 	section := document["nodes"].(map[string]any)["section"].(map[string]any)
 	section["children"] = []any{"e1", "p1", "e2", "e3"}
 	doc := paperdoc.FromMap(document)
-	e := &exporter{document: doc, rawDoc: document, nodes: doc.Nodes, directory: t.TempDir(), math: &mathWriter{}}
-	e.index()
-	if _, reason := e.bibliographyEntries(); !strings.Contains(reason, "one run") {
-		t.Errorf("reason %q", reason)
-	}
-}
-
-func TestNormalizedTextAndRuns(t *testing.T) {
-	segments := []segment{{text: "[A]  \u201cOﬃce\u00A0"}, {text: "work", italic: true}, {text: " "}, {text: "plan", italic: true},
-		{text: "\uE000x\uE000 it\uE001s "}, {text: foldMath("𝑘 − 1"), math: true}}
-	runes := normalize(segments)
-	if got := plainText(runes); got != "[A] “Office work plan”x” it’s -1k" {
-		t.Errorf("text %q", got)
-	}
-	if got := runs(runes, italic); len(got) != 1 || got[0] != "work plan" {
-		t.Errorf("italic runs %q", got)
-	}
-}
-
-func TestPrintedEntrySegmentsAndPlaceholders(t *testing.T) {
-	entry := printedEntry{Key: "k", Cells: [][][3]any{{{"[K]", false, false}},
-		{{"A " + placeholder(1) + " and \uE002x\u2212y\uE003 " + placeholder(0), true, false}}}}
-	if got := entry.placeholders(); len(got) != 2 || got[0] != 1 || got[1] != 0 {
-		t.Errorf("placeholders %v", got)
-	}
-	segments := entry.segments()
-	if !segments[len(segments)-2].math || segments[len(segments)-2].text != "-xy" {
-		t.Errorf("segments %+v", segments)
-	}
-}
-
-// A file in the sources is recorded by its path there, not by the run's work directory; a library
-// style by its resource path.
-func TestRecordedPathsNameTheSources(t *testing.T) {
-	sources := t.TempDir()
-	b := &Bibliography{Sources: sources, Databases: []string{filepath.Join(sources, "sub", "refs.bib")},
-		Style: &bibstyle.Style{Name: "house", Path: "/elsewhere/house.typ", Origin: bibstyle.OriginLibrary}}
-	if path := b.databaseRecords()[0].Path; path != "sub/refs.bib" {
-		t.Errorf("database recorded as %v", path)
-	}
-	if path := b.styleRecord().Path; path != bibstyle.Library+"/house.typ" {
-		t.Errorf("style recorded as %v", path)
-	}
-	if path := b.recorded("/outside/refs.bib"); path != "/outside/refs.bib" {
-		t.Errorf("outside file recorded as %v", path)
+	e := hosted(core.DocFacts{Document: doc, Nodes: doc.Nodes, Directory: t.TempDir()}, &testWriter{})
+	indexDocument(e.ctx)
+	if report := bibliography.StyleBibliography(e.ctx, &bibliography.Bibliography{}); !strings.Contains(report.Reason, "one run") {
+		t.Errorf("reason %q", report.Reason)
 	}
 }
 
@@ -226,13 +188,12 @@ func TestURLSetInMathIsText(t *testing.T) {
 	document["external_links"] = map[string]any{"items": map[string]any{"l1": map[string]any{"href": "https://doi.org/10.1/k"},
 		"l2": map[string]any{"href": "https://arxiv.org/abs/2001.00001"}}}
 	doc := paperdoc.FromMap(document)
-	e := &exporter{document: doc, rawDoc: document, nodes: doc.Nodes, math: &mathWriter{}}
+	e := hosted(core.DocFacts{Document: doc, Nodes: doc.Nodes}, &testWriter{})
 	entryNode := doc.Nodes["e0"]
-	if formulas := e.entryFormulas(entryNode); len(formulas) != 1 || formulas[0].ID != "m1" {
+	if formulas := bibliography.EntryFormulas(e.ctx, entryNode); len(formulas) != 1 || formulas[0].ID != "m1" {
 		t.Errorf("formulas %v", formulas)
 	}
-	texts := e.modelTexts([]bibEntry{{key: "g20", node: entryNode}})
-	if got := plainText(texts[0].text); got != "[GSW20] A. Gee. On k-sets. arXiv: 2001.00001. http://a.org/x." {
+	if got := bibliography.ModelText(e.ctx, "g20", entryNode); got != "[GSW20] A. Gee. On k-sets. arXiv: 2001.00001. http://a.org/x." {
 		t.Errorf("model text %q", got)
 	}
 }

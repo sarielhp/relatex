@@ -192,12 +192,14 @@ function P.install(M, K)
       return
     end
     M.enter('proof')
+    M.proof_head_expect()
     proof_frames[#proof_frames + 1] = {id = K.context_id(), total = K.context_total()}
   end
 
   function M.proof_end()
     local frame = assert(table.remove(proof_frames), 'Unbalanced proof context')
     if not frame.alias then M.leave('proof') end
+    M.proof_head_clear()
     if M.flow then M.flow.proof_ending(false) end
   end
 end

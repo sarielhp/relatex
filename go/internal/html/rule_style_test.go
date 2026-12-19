@@ -65,3 +65,20 @@ func TestRuleKeepsItsOwnInk(t *testing.T) {
 		t.Errorf("plain rule: %s", plain)
 	}
 }
+
+func TestAreaRulesUseFillPaletteWithoutChangingBorders(t *testing.T) {
+	rule := styledRule("horizontal", map[string]any{"color": "#e6ffe6"})
+	fill := richTableRule(rule, "#e6ffe6", true)
+	for _, want := range []string{`data-area-fill=""`, "background:currentColor", "--area-light:#e6ffe6", "--area-dark:#152816"} {
+		if !strings.Contains(fill, want) {
+			t.Errorf("missing %s in area fill: %s", want, fill)
+		}
+	}
+	if strings.Contains(fill, ";color:") {
+		t.Errorf("inline ink overrides the fill palette: %s", fill)
+	}
+	border := richTableRule(rule, "#e6ffe6", false)
+	if !strings.Contains(border, ";color:#e6ffe6") || strings.Contains(border, "data-area-fill") {
+		t.Errorf("border must keep its ink: %s", border)
+	}
+}

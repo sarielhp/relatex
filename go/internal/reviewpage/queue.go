@@ -8,8 +8,6 @@
 package reviewpage
 
 import (
-	"path/filepath"
-
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/judgefile"
 )
@@ -42,33 +40,35 @@ type Paper struct {
 
 // Card is one item the page shows.
 type Card struct {
-	ID       string            `json:"id"`
-	Paper    string            `json:"paper"`
-	Kind     string            `json:"kind"`
-	Key      string            `json:"key"`
-	Group    string            `json:"group"`
-	Verdict  string            `json:"verdict"`
-	Reason   string            `json:"reason"`
-	Proposed map[string]string `json:"proposed,omitempty"`
-	Alt      string            `json:"alt,omitempty"`
-	Long     string            `json:"long,omitempty"`
-	Details  string            `json:"details,omitempty"`
-	Caption  string            `json:"caption,omitempty"`
-	Images   []string          `json:"images"` // addresses on the page; files holds what they serve
-	Answer   string            `json:"answer,omitempty"`
-	Pool     string            `json:"pool"`               // the sample pool: the kind and the judge pair (poolName)
-	NoImage  string            `json:"no_image,omitempty"` // why a caption card shows no figure
+	ID         string            `json:"id"`
+	Paper      string            `json:"paper"`
+	Kind       string            `json:"kind"`
+	Key        string            `json:"key"`
+	Group      string            `json:"group"`
+	Verdict    string            `json:"verdict"`
+	Reason     string            `json:"reason"`
+	Proposed   map[string]string `json:"proposed,omitempty"`
+	Alt        string            `json:"alt,omitempty"`
+	Long       string            `json:"long,omitempty"`
+	Details    string            `json:"details,omitempty"`
+	Caption    string            `json:"caption,omitempty"`
+	Images     []string          `json:"images"` // addresses on the page; files holds what they serve
+	Answer     string            `json:"answer,omitempty"`
+	Pool       string            `json:"pool"`                 // the sample pool: the kind and the judge pair (poolName)
+	NoImage    string            `json:"no_image,omitempty"`   // why a card shows no figure
+	NeedsText  bool              `json:"needs_text,omitempty"` // editable, but there is no text to accept
+	Unverified bool              `json:"unverified,omitempty"` // no proven match between the draft and this export
 
 	paper  int
-	files  []string // the figure files shown, in the export directory
-	sha    string   // the figure's or caption's sha256
-	accept bool     // a current judge accept: a member of the pool the sample is drawn from
+	files  []reviewImage // the figure files shown, in the export directory
+	sha    string        // the figure's or caption's sha256
+	accept bool          // a current judge accept: a member of the pool the sample is drawn from
 }
 
 // figureCards are a paper's figure cards: every model draft, and the drafts answered on this page
 // before (judge.toml author), each with its current verdict.
 func figureCards(index int, paper Paper, sidecar *figdesc.Sidecar, judged *judgefile.File) []*Card {
-	images := figureImages(paper)
+	views := figureViews(paper)
 	cards := []*Card{}
 	for _, key := range sidecar.Keys() {
 		entry := sidecar.Entries[key]
@@ -78,7 +78,8 @@ func figureCards(index int, paper Paper, sidecar *figdesc.Sidecar, judged *judge
 			continue
 		}
 		card := &Card{ID: cardID(index, FigureCard, key), Paper: paper.Name, Kind: FigureCard, Key: key, Alt: entry.Alt,
-			Long: entry.Long, Details: entry.Details, files: images[key], paper: index, sha: entry.SHA256}
+			Long: entry.Long, Details: entry.Details, paper: index, sha: entry.SHA256}
+		card.checkView(paper.Output, entry, views[key])
 		current := verdict != nil && verdict.SHA256 == entry.SHA256 &&
 			(answered || verdict.TextSHA256 == judgefile.TextSHA(entry.Alt, entry.Long, entry.Details))
 		judge(card, verdict, current)
@@ -92,8 +93,25 @@ func figureCards(index int, paper Paper, sidecar *figdesc.Sidecar, judged *judge
 // older figure, draft or caption is "stale": both are plain review cards that show no verdict (a stale verdict is never
 // presented as the judges' word on this text) and sit outside every sample pool, so no bulk accept reaches them.
 func judge(card *Card, verdict *judgefile.Verdict, current bool) {
+	if card.Unverified {
+		card.Group = GroupStale
+		card.Reason = "This description has no verified match to the exported figure view. Check the export and update the description for this view before reviewing it."
+		if card.NoImage != "" {
+			card.Reason = "Review is unavailable until the exported picture can be verified."
+		}
+		if verdict == nil {
+			card.Group = GroupUnjudged
+			card.Reason = "The judges have not seen this item. " + card.Reason
+		}
+		return
+	}
 	if verdict != nil {
 		card.Answer = verdict.Author
+	}
+	if card.Kind == FigureCard && card.Answer == "" && !figdesc.HasText(card.Alt) {
+		card.Group, card.NeedsText = GroupEscalate, true
+		card.Reason = "No visible alternative. Edit the description or reject the draft."
+		return
 	}
 	switch {
 	case verdict == nil:
@@ -137,7 +155,9 @@ func captionCards(index int, paper Paper, judged *judgefile.File) []*Card {
 		}
 		card := &Card{ID: cardID(index, CaptionCard, key), Paper: paper.Name, Kind: CaptionCard, Key: key, Caption: caption,
 			paper: index, sha: sha}
-		card.files, card.NoImage = captionImages(paper, floats, figures, item)
+		images, why := captionImages(paper, floats, figures, item)
+		card.NoImage = why
+		card.attachImages(paper.Output, images)
 		verdict := judged.Captions[key]
 		judge(card, verdict, verdict != nil && verdict.SHA256 == sha)
 		card.Pool = poolName(CaptionCard, verdict, judged)
@@ -166,16 +186,41 @@ func colourGaps(report map[string]any) []map[string]any {
 	return nil
 }
 
-// figureImages are the figures of the export by their sidecar name.
-func figureImages(paper Paper) map[string][]string {
-	images := map[string][]string{}
+// figureViews groups the exported views by sidecar key.
+func figureViews(paper Paper) map[string][]*figdesc.Figure {
+	images := map[string][]*figdesc.Figure{}
 	if paper.Doc == nil {
 		return images
 	}
 	for _, figure := range figdesc.Figures(paper.Root, paper.Doc) {
-		images[figure.Key] = append(images[figure.Key], filepath.Join(paper.Output, filepath.FromSlash(figure.File)))
+		images[figure.Key] = append(images[figure.Key], figure)
 	}
 	return images
+}
+
+// The judge and draft can agree even when both refer to an older crop.
+// Require the same placement evidence as the exporter before offering review.
+func (c *Card) checkView(output string, entry *figdesc.Entry, views []*figdesc.Figure) {
+	c.Unverified = len(views) == 0
+	for _, view := range views {
+		if view.MixedViews() || view.SHA256 == "" || !entry.Matches(view.Identity()) {
+			c.Unverified = true
+		}
+	}
+	c.attachImages(output, views)
+}
+
+func (c *Card) attachImages(output string, views []*figdesc.Figure) {
+	for _, view := range views {
+		file, ok := view.VerifiedDisplay(output)
+		if !ok {
+			c.Unverified = true
+			c.files = nil
+			c.NoImage = "A picture is missing or differs from the export. Convert again before reviewing it."
+			return
+		}
+		c.files = append(c.files, reviewImage{path: file, digest: view.DisplaySHA256})
+	}
 }
 
 func text(value any) string {

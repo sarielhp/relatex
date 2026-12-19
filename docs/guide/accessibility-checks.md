@@ -50,6 +50,8 @@ text, tables as cells and formulas as MathML. The report flags pictures used in 
   carry the formula's text alternative as its accessible name.
 - **Skip link**, **landmarks** (banner, `main`, contents, a bibliography section as `doc-bibliography`),
   every theorem-like environment and proof as a named group, footnotes as `doc-footnote`.
+  If a saved document identifies a note as an endnote, its reference, body and return link
+  say “Endnote” and the EPUB marks it as an endnote.
 - **Keyboard focus** (a 2 px outline at 3:1 on every background), **reduced motion**, **forced colours**
   and 3:1 **rules and borders**, in both themes; the page follows the system colour scheme.
 - **Colour contrast**: a text colour below 4.5:1 is darkened (light theme) or lightened (dark) by the
@@ -58,8 +60,10 @@ text, tables as cells and formulas as MathML. The report flags pictures used in 
 - **Math** is MathML written for speech (named operators, invisible function application, grouped
   brackets) with an `alttext` for software without MathML, and the author's TeX as an annotation when
   proved. A display formula wider than the screen scrolls in a named, keyboard-reachable box.
+  When available, keyboard focus announces the equation number or the table caption.
 - **Language** from babel, polyglossia, `\DocumentMetadata{lang=…}` or a class option; passages in
-  another language (`\foreignlanguage`, `otherlanguage`) carry their own tags when known. With no
+  another language (`\foreignlanguage`, `otherlanguage`) carry their own tags when known.
+  EPUB includes both `lang` and `xml:lang` for these passages. With no
   declaration, reLaTeX uses a confident detection or falls back to English with
   `language.undeclared`. It reports unknown language names as `language.unknown`.
 - **Link names**: a link with no readable text gets one (the formula's text, the target, "Reference: …");

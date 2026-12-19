@@ -13,7 +13,7 @@ c3-1 td
 c3-2 td 
 # multicolumn_groups
 c0-0 th scope="col"
-c0-1 th scope="col"
+c0-1 th scope="colgroup"
 c0-3 th scope="col"
 c1-1 th scope="col"
 c1-2 th scope="col"

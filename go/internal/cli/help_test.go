@@ -108,7 +108,7 @@ func TestHelpListsEveryCommandAndOption(t *testing.T) {
 // stale "output/" directory.
 func TestHelpStatesTheConvertDefaults(t *testing.T) {
 	_, root, _ := run(t, "--help")
-	for _, want := range []string{"Markdown and HTML", "markdown/", "html/", "current directory", "project cache"} {
+	for _, want := range []string{"HTML, EPUB and Markdown", "html/", "NAME.epub", "markdown/", "current directory", "project cache"} {
 		if !strings.Contains(root, want) {
 			t.Errorf("the help's convert defaults lack %q", want)
 		}

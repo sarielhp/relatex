@@ -17,33 +17,21 @@ type textKerns struct {
 	widths map[int64]map[int64]int64 // owner -> preceding slot -> kern width (sp)
 }
 
-func (k *textKerns) observe(row map[string]any) {
-	switch {
-	case row["kind"] == "font" && row["type"] == "source":
-		font, ok := row["font"].(int64)
-		params, _ := row["parameters"].(map[string]any)
-		quad, measured := params["quad"].(int64)
-		if ok && measured {
-			if prev, seen := k.quads[font]; seen && prev != quad {
-				quad = 0 // conflicting observations
-			}
-			k.quads[font] = quad
-		}
-	case row["kind"] == "slot_fact" && row["type"] == "kern":
-		owner, hasOwner := row["owner"].(int64)
-		slot, hasSlot := row["slot"].(int64)
-		if !hasOwner || !hasSlot {
-			return
-		}
-		width, _ := row["width"].(int64)
-		if k.widths[owner] == nil {
-			k.widths[owner] = map[int64]int64{}
-		}
-		if _, seen := k.widths[owner][slot]; seen {
-			width = 0 // several kerns do not identify a single thin space
-		}
-		k.widths[owner][slot] = width
+func (k *textKerns) observeFont(font, quad int64) {
+	if prev, seen := k.quads[font]; seen && prev != quad {
+		quad = 0 // conflicting observations
 	}
+	k.quads[font] = quad
+}
+
+func (k *textKerns) observeKern(owner, slot, width int64) {
+	if k.widths[owner] == nil {
+		k.widths[owner] = map[int64]int64{}
+	}
+	if _, seen := k.widths[owner][slot]; seen {
+		width = 0 // several kerns do not identify a single thin space
+	}
+	k.widths[owner][slot] = width
 }
 
 // KernSlot identifies the text item immediately before a recorded user kern.
