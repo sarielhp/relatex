@@ -16,7 +16,7 @@ func TestAuthorYearCitationMathSpanPrintsAsMath(t *testing.T) {
 	text := func(s string) *string { return &s }
 	exp := seeded(hosted(core.DocFacts{Nodes: map[string]*paperdoc.Node{
 		"m1": {ID: "m1", MathML: text(`<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mrow/><mo lspace="0" rspace="0">+</mo></msup></math>`)},
-	}}, &testWriter{}), core.LabelState{Names: map[string]string{"cite:k1": "k1"}, Merged: map[string]bool{}, Before: map[string]string{"cite:k1": markup.Anchor}})
+	}}, &testWriter{}), core.LabelState{Names: map[string]string{"\x00cite:k1": "k1"}, Merged: map[string]bool{}, Before: map[string]string{"\x00cite:k1": markup.Anchor}})
 	exp.ctx.Citations = core.NewCitations(map[string]core.CitationCall{"c1": {ID: "c1", Keys: []string{"k1"}}}, nil)
 	spans := []*paperdoc.Span{
 		{Type: "text", Text: text("ABC")},

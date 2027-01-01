@@ -21,6 +21,7 @@ import (
 	"github.com/sarielhp/relatex/internal/html"
 	"github.com/sarielhp/relatex/internal/mathexport"
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/semantic"
 	// The recorded kernel crossing stays until the protected architecture ratchet shrinks it; the
 	// resource root travels through the writer's resourceRoot.
@@ -130,7 +131,7 @@ func (w *Writer) render(format, directory string) ojson.Object {
 		writeText(filepath.Join(directory, "index.html"), epub.MarkWebPages(html.RenderAccessible(document, w.Root, w.Accessible), w.Pages))
 		html.WriteImageFiles(w.Root, document, directory)
 		check(fontmodel.WriteFiles(document, directory))
-		mathexport.WriteAccentFont(document, directory, w.Root)
+		mathexport.WritePageFonts(document, directory, w.Root)
 		html.WritePreviewScript(directory, w.Root)
 		return ojson.Object{{"status", "success"}, {"file", "index.html"}, {"losses", []any{}}}
 	case "json", "json.gz":
@@ -155,13 +156,30 @@ func (w *Writer) render(format, directory string) ojson.Object {
 		writer, losses := typstsource.WriteWithLayout(document, layout, w.GlyphOwners, directory, w.Root, w.Bibliography)
 		bibliography, styled := writer["bibliography"]
 		delete(writer, "bibliography")
+		oneColumn, narrowed := writer["one_column"]
+		delete(writer, "one_column")
+		heads, left := writer["heads_left_out"]
+		delete(writer, "heads_left_out")
+		system, systemFont := writer["system_font"]
+		delete(writer, "system_font")
 		result := ojson.Object{{"status", status(losses)}, {"file", "main.typ"}, {"losses", orderedLosses(losses)},
 			{"writer", Ordered(writer, "labels", "frozen_references", "unexpressed_citations", "losses", "collapsed_displays")}}
+		if narrowed {
+			result = append(result, ojson.Pair{"one_column", Ordered(asMap(oneColumn), "displays", "widest_pt", "needed_pt", "column_pt", "width_pt", "reason")})
+		}
+		if left {
+			result = append(result, ojson.Pair{"heads_left_out", Ordered(asMap(heads), "pages", "reason")})
+		}
+		flags := []string{"--ignore-system-fonts"}
+		if systemFont {
+			result = append(result, ojson.Pair{"system_font", Ordered(asMap(system), "characters", "reason")})
+			flags = nil
+		}
 		if styled {
 			result = append(result, ojson.Pair{"bibliography", Ordered(asMap(bibliography), "status", "reason", "processor", "names", "path", "style", "databases", "entries", "differing")})
 		}
 		if w.CompileTypst {
-			result = append(result, ojson.Pair{"compilation", compileTypst(directory, "main.typ", "main.pdf", "--ignore-system-fonts")})
+			result = append(result, ojson.Pair{"compilation", compileTypst(directory, "main.typ", "main.pdf", flags...)})
 		}
 		return result
 	}
@@ -244,8 +262,8 @@ func (w *Writer) borrowed() semantic.Borrowed {
 				return html.Render(doc, w.Root)
 			}).Capture
 		},
-		TableHTML: func(document map[string]any) func(map[string]any) string {
-			return html.New(w.Root, document).TableGridSpan
+		TableHTML: func(document map[string]any, file func(*paperdoc.Span) string) func(map[string]any) string {
+			return html.New(w.Root, document).PixelTables().FigureFiles(file).TableGridSpan
 		},
 	}
 }
@@ -275,6 +293,6 @@ func compileTypst(directory, name, output string, flags ...string) ojson.Object 
 func (w *Writer) readingPage(document map[string]any, directory string) string {
 	html.WriteImageFiles(w.Root, document, directory)
 	check(fontmodel.WriteFiles(document, directory))
-	mathexport.WriteAccentFont(document, directory, w.Root)
+	mathexport.WritePageFonts(document, directory, w.Root)
 	return html.RenderAccessible(document, w.Root, w.Accessible)
 }

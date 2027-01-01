@@ -1,0 +1,47 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-describers}[2026/12/31 Descriptions in arguments of the author's own macros]
+% A document's own macro may take the description of a picture as an argument that it does not print:
+% \newcommand{\mypicture}[2]{\includegraphics{#1}}, "#2" for a web version made by another program. The setting
+% description_macros of relatex/config.jsonc names such macros (decision 277); the build's wrapper loads this package only
+% then, behind the collector, and calls \ltd@describer{NAME}{ARGUMENT} for each. LaTeX's hooks of the command hand the
+% argument over before the macro runs; the graphics placed until it ends are described by it. Nothing is typeset.
+\directlua{require('relatex-describers')}
+\ExplSyntaxOn
+\cs_new_eq:NN \ltd@describer@purify \text_purify:n
+\ExplSyntaxOff
+% The commands of a macro's name that may take its arguments: itself, behind an optional argument (\\NAME, of a robust
+% one "\\NAME "), of \DeclareRobustCommand ("NAME "), of \NewDocumentCommand ("NAME code"). Lua follows them.
+\newcommand\ltd@describer@meanings[1]{%
+  \ltd@describer@meaning{#1}\ltd@describer@meaning{\@backslashchar#1}\ltd@describer@meaning{#1 }%
+  \ltd@describer@meaning{\@backslashchar#1 }\ltd@describer@meaning{#1 code}}
+\newcommand\ltd@describer@meaning[1]{\ifcsname #1\endcsname\expandafter\meaning\csname #1\endcsname\fi^^J}
+\newcommand\ltd@describer[2]{%
+  \directlua{ltd.describers.declare('\luaescapestring{#1}',#2,'\luaescapestring{\ltd@describer@meanings{#1}}')}%
+  \ifcase\ltd@describer@inner\or
+    \expandafter\ltd@describer@attach\csname #1\endcsname{#1}{#2}\or
+    \expandafter\ltd@describer@attach\csname\@backslashchar#1\endcsname{#1}{#2}\or
+    \expandafter\ltd@describer@attach\csname #1 \endcsname{#1}{#2}\or
+    \expandafter\ltd@describer@attach\csname\@backslashchar#1 \endcsname{#1}{#2}\or
+    \expandafter\ltd@describer@attach\csname #1 code\endcsname{#1}{#2}\fi}
+% A command LaTeX's hooks cannot be put on (relatex.sty, shape *) is told like one without the argument. An error while
+% the macro runs names the class, and the build runs again without these hooks: a macro whose last command takes its
+% argument from behind the macro would read the hook in its place.
+\newcommand\ltd@describer@attach[3]{%
+  \ltd@ifhookableas{describers}#1{*}{%
+    \def\ltd@describer@hook##1{%
+      \AddToHookWithArguments{cmd/#2/before}[relatex-describers]{\ltd@describer@begin{##1}}%
+      \AddToHook{cmd/#2/after}[relatex-describers]{\ltd@describer@finish}}%
+    \ifcase#3\or\ltd@describer@hook{##1}\or\ltd@describer@hook{##2}\or\ltd@describer@hook{##3}\or\ltd@describer@hook{##4}\or
+      \ltd@describer@hook{##5}\or\ltd@describer@hook{##6}\or\ltd@describer@hook{##7}\or\ltd@describer@hook{##8}\or
+      \ltd@describer@hook{##9}\fi}%
+    {\directlua{ltd.describers.unhookable('\luaescapestring{#2}',#3)}}}
+% Both expand to nothing at once, so that a macro may begin with \multicolumn; neither does anything where the macro is
+% written or expanded (a contents file, \edef) and not typeset.
+\long\def\ltd@describer@begin#1{\ifx\protect\@typeset@protect
+  \directlua{ltd.describers.begin('\luaescapestring{\ltd@describer@purify{#1}}')}\fi}
+\def\ltd@describer@finish{\ifx\protect\@typeset@protect\directlua{ltd.describers.finish()}\fi}
+\endinput

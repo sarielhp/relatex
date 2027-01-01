@@ -74,6 +74,17 @@ func TestSubfloatLabelBeforeItsCaptionNamesItsMark(t *testing.T) {
 	}
 }
 
+// The mark of a subfigure is the letter at the end of its number, whatever part of a section or an appendix stands before it.
+func TestSubfloatOpening(t *testing.T) {
+	cases := map[string]string{"1b": "(b)", "1(b)": "(b)", "IIIc": "(c)", "1.1b": "(b)", "A.1b": "(b)", "S1b": "(b)", "A1(b)": "(b)",
+		"2.3.4d": "(d)", "1B": "(B)", "1": "", "1.1": "", "A.1": "", "IV": "", "A": "", "Ab": "", "12ab": ""}
+	for number, want := range cases {
+		if got := subfloatOpening(number); got != want {
+			t.Errorf("%s: %q, want %q", number, got, want)
+		}
+	}
+}
+
 // A longtable's \label records the previous float's caption as its target; its own caption row
 // carries the label's anchor, and the block holding that cell prints the number.
 func TestLongtableLabelNamesItsCaptionRow(t *testing.T) {

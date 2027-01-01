@@ -219,12 +219,12 @@ func (s *traceSubpath) curve(p0 Point, c []Point) {
 
 // cubicRange includes the endpoints and the extrema where the derivative vanishes.
 func cubicRange(p, q, r, s float64) (float64, float64) {
-	a, b, c := s-3*r+3*q-p, 2*(r-2*q+p), q-p
+	a, b, c := s-float64(3*r)+float64(3*q)-p, float64(2*(r-float64(2*q)+p)), q-p
 	low, high := min(p, s), max(p, s)
 	include := func(t float64) {
 		if t > 0 && t < 1 {
 			u := 1 - t
-			v := u*u*u*p + 3*u*t*(u*q+t*r) + t*t*t*s
+			v := float64(u*u*u*p) + float64(3*u*t*(float64(u*q)+float64(t*r))) + float64(t*t*t*s)
 			low, high = min(low, v), max(high, v)
 		}
 	}
@@ -232,7 +232,7 @@ func cubicRange(p, q, r, s float64) (float64, float64) {
 		if b != 0 {
 			include(-c / b)
 		}
-	} else if disc := b*b - 4*a*c; disc >= 0 {
+	} else if disc := float64(b*b) - float64(4*a*c); disc >= 0 {
 		// The larger numerator avoids cancellation; the roots' product is c/a.
 		root := -0.5 * (b + math.Copysign(math.Sqrt(disc), b))
 		include(root / a)

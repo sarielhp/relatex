@@ -32,7 +32,8 @@ func (e *rich) gridCell(entry *NativeRowCell, logical []any, content map[string]
 	kind := declaration.Kind
 	id := declaration.ID
 	vertical := declaration.VerticalAlign
-	if alignment, ok := paragraphAlignments[kind]; ok {
+	// A \multirow in a paragraph column says itself where it stands in its rows.
+	if alignment, ok := paragraphAlignments[kind]; ok && asInt(declaration.Rowspan) == 1 {
 		vertical = alignment
 	}
 	var rowIndex int64
@@ -59,7 +60,7 @@ func (e *rich) gridCell(entry *NativeRowCell, logical []any, content map[string]
 		DepthSP:       wholeSP(entry.Depth),
 		SourceCell:    id,
 		HasSourceCell: true,
-		Wrap:          kind == "p" || kind == "m" || kind == "b" || e.wrapsInTeX(declaration),
+		Wrap:          paragraphKind(kind) || e.wrapsInTeX(declaration),
 		PaddingSP:     declaration.PaddingSP,
 		Role:          e.role(id),
 		Content:       cellContent,
@@ -320,8 +321,9 @@ func paintedColor(rule *NativeRule) string {
 	return rule.Color
 }
 
-// ruleInks is the ink of each rule the collector painted in a colour (rule_paint: its fill, #rrggbb; black is not
-// recorded), by its flow owner and slot. A rule whose records name two inks has none (it stays unbound).
+// ruleInks is the ink of each rule the collector painted in a colour (rule_paint: its fill, #rrggbb), by its flow owner
+// and slot; black is recorded only for the ground of a black box. A rule whose records name two inks has none (it stays
+// unbound).
 func (e *rich) ruleInks() map[string]string {
 	if e.ruleColors != nil {
 		return e.ruleColors

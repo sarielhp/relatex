@@ -15,12 +15,13 @@ const (
 
 // cornerHeaderRows: the top-left cell is empty, every other cell of the first row is written, and
 // at least half of the cells below it in the first column are written: the empty corner sits where
-// row labels meet column labels, so the first row labels the columns.
+// row labels meet column labels, so the first row labels the columns. A table of two columns has one label beside the
+// corner; its second column must hold numbers.
 func (l *Layout) cornerHeaderRows() []int {
-	if l.Model.Data.RowCount < 2 || l.Model.Data.ColumnCount < 3 {
+	if l.Model.Data.RowCount < 2 || l.Model.Data.ColumnCount < 2 {
 		return nil
 	}
-	corner, labelled, below, named := false, 0, 0, 0
+	corner, labelled, below, named, numbers := false, 0, 0, 0, 0
 	for _, cell := range l.Model.Data.Cells {
 		switch {
 		case cell.Row == 0 && cell.Column == 0:
@@ -32,9 +33,11 @@ func (l *Layout) cornerHeaderRows() []int {
 		case cell.Column == 0:
 			below++
 			named += boolCount(!blankCell(cell))
+		default:
+			numbers += boolCount(numberCell(cell))
 		}
 	}
-	if !corner || labelled < 2 || named*2 < below {
+	if !corner || named*2 < below || labelled < 2 && (numbers < 2 || numbers*2 <= below) {
 		return nil
 	}
 	return []int{0}
@@ -78,7 +81,7 @@ func cellText(cell *Cell) (text string, ok bool) {
 
 var (
 	letterPattern = regexp.MustCompile(`\p{L}`)
-	numberPattern = regexp.MustCompile(`^[+\-−–±∓]?\s*[$€£]?\s*\d[\d.,\s]*(\s*[±∓]\s*\d[\d.,\s]*)?\s*%?[*†‡]*$`)
+	numberPattern = regexp.MustCompile(`^[+\-−–±∓]?[\s\p{Zs}]*[$€£]?[\s\p{Zs}]*\d[\d.,\s\p{Zs}]*([\s\p{Zs}]*[±∓][\s\p{Zs}]*\d[\d.,\s\p{Zs}]*)?[\s\p{Zs}]*%?[*†‡]*$`)
 )
 
 // wordsCell: the cell is text with a letter in it and is no number.

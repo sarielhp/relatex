@@ -24,7 +24,7 @@ func (e *rich) rowLines(cell any, content []*Span) []*Span {
 	if !marked {
 		return content
 	}
-	if slices.Contains([]string{"p", "m", "b"}, e.cell(cell).Kind) {
+	if paragraphKind(e.cell(cell).Kind) {
 		return e.unbroken(content)
 	}
 	size := fontSize(content)

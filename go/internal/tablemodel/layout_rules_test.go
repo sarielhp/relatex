@@ -175,6 +175,31 @@ func groupedHead() [][]cell {
 	}
 }
 
+// otherGroups is the same head again, over another group.
+func otherGroups() [][]cell {
+	rows := groupedHead()
+	rows[0][1].Text = "Recall"
+	return rows
+}
+
+func relabelled(rows [][]cell) [][]cell {
+	rows[1][1].Text = "validation"
+	return rows
+}
+
+// stackedUnderGroups is a head whose labels stand on two rows, the upper one over some of the columns (papers4/0919).
+func stackedUnderGroups(value string) [][]cell {
+	rows := [][]cell{
+		{{}, {Text: "First", Colspan: 2}, {Text: "Second", Colspan: 2}},
+		{{}, {Text: "Est."}, {}, {Text: "Est."}, {}},
+		{{Text: "K"}, {Text: "price"}, {Text: "s.e."}, {Text: "price"}, {Text: "s.e."}},
+	}
+	for range 3 {
+		rows = append(rows, []cell{{Text: "80"}, {Text: value}, {Text: value}, {Text: value}, {Text: value}})
+	}
+	return rows
+}
+
 // spacedGroups is a group heading over two columns, a blank spacer row (\cline{2-3} \\) and the row of labels.
 func spacedGroups() [][]cell {
 	return [][]cell{
@@ -246,7 +271,7 @@ func headerCases() []headerCase {
 	bodyGroup := append(groupedHead(), []cell{{Text: "sum"}, {Text: "176", Colspan: 2}, {Text: "7"}})
 	title := plain(3, 3)
 	title[0] = []cell{{Text: "Results", Colspan: 3}}
-	return []headerCase{
+	return append(printedHeaderCases(), []headerCase{
 		{name: "booktabs_head", rows: plain(3, 3), rules: booktabs, headerRows: []int{0}, rowSource: HeaderBooktabs},
 		{name: "booktabs_stacked_head_cell", rows: stackedHead(plain(3, 3)), rules: booktabs, headerRows: []int{0}, rowSource: HeaderBooktabs},
 		{name: "bold_stacked_head_cell", rows: stackedHead(emboldenRow(plain(3, 3), 0)), headerRows: []int{0}, rowSource: HeaderBold},
@@ -265,7 +290,7 @@ func headerCases() []headerCase {
 		{name: "double_rule_under_three_row_head", rows: threeRowHead(), rules: append(double(3), horizontal(tablefixture.Array, 0, 6)...),
 			headerRows: []int{0, 1, 2}, rowSource: HeaderRule},
 		{name: "double_rule_over_spaced_stargazer_head", rows: stargazerHead(), rules: append(double(1), horizontal(tablefixture.Array, 7, 10)...),
-			headerRows: []int{0, 1, 2, 3, 4, 5, 6}, rowSource: HeaderRule},
+			headerRows: []int{0, 1, 2, 3, 4, 5, 6}, rowSource: HeaderRule, headerColumns: []int{0}, columnSource: HeaderFirstColumnCorner},
 		{name: "hline_over_three_row_head", rows: threeRowHead(), rules: horizontal(tablefixture.Array, 0, 3, 6)},
 		{name: "double_rule_under_head_one_body_row", rows: plain(1, 3), rules: append(double(1), horizontal(tablefixture.Array, 0, 2)...),
 			headerRows: []int{0}, rowSource: HeaderRule},
@@ -292,7 +317,8 @@ func headerCases() []headerCase {
 			headerRows: []int{0}, rowSource: HeaderNumeric,
 			headerColumns: []int{0}, columnSource: HeaderFirstColumnInferred},
 		{name: "numeric_first_row_is_data", rows: numericFirstRow()},
-		{name: "corner_over_labelled_columns", rows: corner(plain(3, 3)), headerRows: []int{0}, rowSource: HeaderCorner},
+		{name: "corner_over_labelled_columns", rows: corner(plain(3, 3)), headerRows: []int{0}, rowSource: HeaderCorner,
+			headerColumns: []int{0}, columnSource: HeaderFirstColumnCorner},
 		{name: "corner_with_a_blank_label", rows: blankLabel(corner(plain(3, 3)))},
 		{name: "corner_without_row_labels", rows: unnamedRows(corner(plain(3, 3)))},
 		{name: "booktabs_group_head_label_row", rows: labelledGroups("train", "test"),
@@ -327,10 +353,22 @@ func headerCases() []headerCase {
 			{{Text: "3"}, {Text: "14"}, {Text: "4"}}}, headerRows: []int{0}, rowSource: HeaderNumeric},
 		{name: "multicolumn_groups", rows: groupedHead(), headerRows: []int{0, 1}, rowSource: HeaderSpan,
 			headerColumns: []int{0}, columnSource: HeaderFirstColumnInferred},
-		{name: "multicolumn_groups_over_spacer", rows: spacedGroups(), headerRows: []int{0, 1, 2}, rowSource: HeaderSpan,
+		{name: "head_repeated_under_other_groups", rows: append(groupedHead(), otherGroups()...), headerRows: []int{0, 1, 4, 5}, rowSource: HeaderSpan,
+			headerColumns: []int{0}, columnSource: HeaderFirstColumnSpan},
+		{name: "head_repeated_with_other_labels", rows: append(groupedHead(), relabelled(otherGroups())...), headerColumns: []int{0}, columnSource: HeaderFirstColumnSpan},
+		{name: "head_repeated_in_the_body", rows: append(numeric(3, 3), numeric(3, 3)...), headerRows: []int{0, 4}, rowSource: HeaderNumeric,
+			headerColumns: []int{0}, columnSource: HeaderFirstColumnInferred},
+		{name: "head_repeated_at_the_end", rows: append(numeric(3, 3), labels(3)), headerRows: []int{0}, rowSource: HeaderInferred,
+			headerColumns: []int{0}, columnSource: HeaderFirstColumnInferred},
+		{name: "labels_on_two_rows_under_groups", rows: stackedUnderGroups("1.5"), headerRows: []int{0, 1, 2}, rowSource: HeaderSpan},
+		{name: "labels_on_two_rows_over_words", rows: stackedUnderGroups("yes"), headerRows: []int{0}, rowSource: HeaderCorner},
+		{name: "words_over_formulas_and_quantities", rows: [][]cell{labels(3), {{Math: true}, {Math: true}, {Text: "a"}}, {{Text: "B"}, {Text: "5.11 MeV"}, {Text: "b"}}},
+			headerRows: []int{0}, rowSource: HeaderInferred}, {name: "multicolumn_groups_over_spacer", rows: spacedGroups(), headerRows: []int{0, 1, 2}, rowSource: HeaderSpan,
 			headerColumns: []int{0}, columnSource: HeaderFirstColumnInferred},
 		{name: "multicolumn_without_labels", rows: noBodyColumn},
-		{name: "multicolumn_in_body", rows: bodyGroup},
+		{name: "multicolumn_in_body", rows: append(groupedHead(), []cell{{Text: "sum"}, {Text: "of both", Colspan: 2}, {Text: "7"}})},
+		{name: "multicolumn_number_in_body", rows: bodyGroup, headerRows: []int{0, 1}, rowSource: HeaderSpan,
+			headerColumns: []int{0}, columnSource: HeaderFirstColumnInferred},
 		{name: "multicolumn_title_row", rows: title},
 		{name: "bold_first_row", rows: emboldenRow(plain(3, 3), 0), headerRows: []int{0}, rowSource: HeaderBold},
 		{name: "bold_first_column", rows: emboldenFirstColumn(plain(3, 3)), rules: booktabs, headerRows: []int{0}, rowSource: HeaderBooktabs,
@@ -360,7 +398,7 @@ func headerCases() []headerCase {
 		{name: "author_no_rows_over_booktabs", rows: plain(3, 3), rules: booktabs, author: map[string]any{AuthorHeaderRows: []any{}}},
 		{name: "author_columns", rows: plain(3, 3), author: map[string]any{AuthorHeaderColumns: []any{int64(0)}},
 			headerColumns: []int{0}, columnSource: HeaderAuthor},
-	}
+	}...)
 }
 
 // fixtureDirectory holds each case's grid and expected reading for the acceptance's own reading

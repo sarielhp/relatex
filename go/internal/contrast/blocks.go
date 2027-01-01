@@ -17,8 +17,8 @@ func blockInks(doc *paperdoc.Document) map[string]bool {
 			return
 		}
 		for _, span := range deepSpans(node.Content) {
-			if span.Color != nil {
-				found[*span.Color] = true
+			for _, color := range spanInks(doc, span) {
+				found[color] = true
 			}
 		}
 		for _, child := range node.Children {

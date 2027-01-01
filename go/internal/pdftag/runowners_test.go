@@ -186,3 +186,33 @@ func TestShareRunsRuninMismatchedTitleGlyph(t *testing.T) {
 		t.Fatal("the mismatching glyph was decided to a run")
 	}
 }
+
+// A small capital's glyph names the capital: it continues the run's lower-case word (papers6 0369, papers5 1246).
+func TestShareRunsSmallCapitals(t *testing.T) {
+	cursor := &runCursor{runs: []string{"p"}, texts: [][]rune{[]rune("(enemies)but")},
+		caps: [][]bool{{false, true, true, true, true, true, true, true, false, false, false, false}}}
+	for _, glyph := range "(ENEMIES)but" {
+		if leaf := cursor.take([]rune{glyph}); leaf != "p" {
+			t.Fatalf("glyph %c at %d left open", glyph, cursor.at)
+		}
+	}
+	if cursor.take([]rune("B")) != "" {
+		t.Fatal("a capital matched outside small capitals")
+	}
+}
+
+// times paints "ń" as the accent and then the letter; the run holds the one letter (papers6 1491).
+func TestTakeAccented(t *testing.T) {
+	painted := []paintedGlyph{
+		{text: "\u00b4", baseline: [2]float64{10, 100}, advance: 3.7},
+		{text: "n", baseline: [2]float64{9.1, 100}, advance: 5.6},
+		{text: "s", baseline: [2]float64{14.7, 100}, advance: 4.3},
+	}
+	cursor := &runCursor{runs: []string{"r"}, texts: [][]rune{[]rune("ci\u0144ski")}, caps: [][]bool{nil}, at: 2}
+	if leaf := cursor.takeAccented(painted, 0); leaf != "r" || cursor.at != 3 {
+		t.Fatalf("took %q to %d", leaf, cursor.at)
+	}
+	if leaf := cursor.takeAccented(painted, 2); leaf != "" {
+		t.Fatalf("a letter alone is no accent: %q", leaf)
+	}
+}

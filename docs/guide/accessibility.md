@@ -25,10 +25,9 @@ cd ~/papers/sums
 relatex convert . --main M.tex --accessible --output output
 ```
 
-`--accessible` makes the HTML page, the EPUB and the tagged PDF (as `--html --epub --pdf-ua`),
-measures the page in a browser in both colour schemes (`--verify-browser`) and writes
-`html/accessibility.html`, the report to keep with the material. The tagged PDF is opt-in. Use
-`--accessible`, `--pdf-ua`, or the `pdf-ua` format. Use `--main` if automatic selection is ambiguous.
+`--accessible` makes the HTML page, the EPUB and the tagged PDF, measures the page in a browser in both colour schemes (`--verify-browser`) and writes
+`html/accessibility.html`, the report to keep with the material. Only this option lets the outputs claim a standard: the same
+formats asked for one by one (`--html --epub --pdf-ua --verify-browser`) are measured, but claim nothing. Use `--main` if automatic selection is ambiguous.
 Run `relatex --help` for other inputs and options.
 
 - **veraPDF** validates the tagged PDF. Name its launcher once in the global configuration
@@ -111,7 +110,7 @@ After converting, run `relatex lint --accessibility --math`. If you chose a
 product directory, pass the same `--output DIR`. The lint points to a hint
 that matches no formula in the current conversion. It checks the saved
 formulas without running TeX. If you have changed the source or the hints,
-convert again before checking. This advice does not affect `--strict`.
+convert again before checking. With `--strict`, formulas this check lists also end the command with status 1.
 A hint can work in one formula and be skipped in another, so check the
 individual readings as well.
 
@@ -121,8 +120,8 @@ use the default pronunciation. EPUB preserves the hint as `data-intent` and
 
 ## 3. Describe the figures
 
-A figure's text alternative comes from your LaTeX (`alt={…}`, `\Description`, `\relatexalt`) or from
-`relatex/alt.toml`. The lint lists every figure that has neither, and every unreviewed draft. The file
+A figure's text alternative comes from your LaTeX (`alt={…}`, `\Description`, `\relatexalt`, or an argument
+of [a macro of your own](configuration.md#description_macros)) or from `relatex/alt.toml`. The lint lists every figure that has neither, and every unreviewed draft. The file
 format, the drafting command and what makes a good description: [Figure descriptions](figure-descriptions.md).
 
 ```sh
@@ -155,6 +154,12 @@ relatex alt accept NAME              # replace NAME with a figure you checked
 You can skip the model: write `alt={…}` in the source, or the entries in `relatex/alt.toml`
 (`relatex alt set NAME --alt "…"`).
 
+Formulas with more than one possible meaning can carry drafted meanings too
+([Math meanings](figure-descriptions.md#math-meanings)). When `relatex/math-meanings.toml` has entries, the
+conversion report (`run.json`, and the output of `--report`) counts them under `math_meanings`: `drafted`
+(exported, not yet confirmed), `confirmed`, `corrected`, `rejected`, `held`, `dropped`, `stale` (the formula
+changed since the draft) and `skipped` (not exported: below high confidence, or the node already has an intent).
+
 ## 4. Reconvert and read the claims
 
 Apply the patch, fix the other items ([items and fixes](accessibility-items.md)), and convert again with the command of section 1;
@@ -167,7 +172,7 @@ unchanged stages are reused. Then read:
   `alt.toml`, reviewed or sampled drafts, open drafts, inferred or detected, and none), and the reLaTeX version. It has no
   scripts and reads well with a screen reader.
 - **`accessibility.json`** (in the full product when browser verification is requested). `claim` is
-  `null` unless both axe-core measurements and the structural checks pass. It is then
+  `null` unless the conversion was run with `--accessible` and both axe-core measurements and the structural checks pass. It is then
   `"WCAG 2.2 Level AA"`. `open_items` lists what is left, counted
   per check ([the checks](accessibility-checks.md#the-checks)).
 - **`pdf-ua/export.json`** (the tagged PDF is `pdf-ua/JOB.pdf`): `status` is `conforming` only

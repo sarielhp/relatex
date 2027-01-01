@@ -96,6 +96,8 @@ type Block struct {
 	Pages     []any
 	HasPages  bool
 	Content   []*Span
+	// Display is a block of one displayed formula.
+	Display bool
 }
 
 // Target is one resolved label target whose block may be rewritten when a rich table merges blocks.

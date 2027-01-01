@@ -66,12 +66,6 @@ func WriteFile(path, text string) {
 	}
 }
 
-// IsTagText is a display's own text span holding its tag: "(54)" parenthesised, or a bare
-// tag a \tag* printed without parentheses. A lone word or number is prose, not a tag.
-func IsTagText(text string) bool {
-	return TagPattern.MatchString(text) || BareTagText(text)
-}
-
 // BareTagText is a tag's printed text with no parentheses around it: one symbol, or letters
 // and digits that are no numeral a counter pattern could print (4NLS_bare aside, a word
 // like "and" is prose). Parentheses only when the recorded text carries them.

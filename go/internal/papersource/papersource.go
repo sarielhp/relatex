@@ -32,6 +32,7 @@ type Source struct {
 	report        ProbeReport
 	adapter       string
 	main          string
+	declaredTitle string // the title role's words, set even when no front matter is typed
 	job           string
 	hints         authorhints.Reader
 	areas         reading.Areas
@@ -48,8 +49,12 @@ type Source struct {
 	// blockPages is the first page of each reading block, by inspection key (chapterpages.go).
 	blockPages map[string]int64
 	// pageSets are the pages of each reading block and pageLabels the printed page numbers (pagelist.go).
-	pageSets   map[string][]int64
-	pageLabels map[int64]string
+	pageSets     map[string][]int64
+	pageLabels   map[int64]string
+	tabbingLines map[reading.SlotKey]bool // the flow items that start a tabbing line (tabbing.go)
+	minipages    map[int64]int64          // the innermost minipage of each flow owner (lateframes.go)
+	frameStarts  map[string]frameStart    // where frames begin, by the paragraph with their last rules (framestarts.go)
+	itemLabels   map[int64]string         // the labels of the list items (itemlabels.go)
 	// slotBlocks and retention bind the glyph map to the document (glyphowners.go).
 	slotBlocks map[reading.SlotKey]string
 	// flowBlocks: the same after joins, for the document provenance (flowprovenance.go).
@@ -126,7 +131,7 @@ func (s *Source) readDocument() (_ *paperdoc.Document, err error) {
 	if err != nil {
 		return nil, err
 	}
-	document, err := s.assembleDocument(inspect, tree)
+	document, err := s.assembleDocument(inspect, inspect.Tree)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +170,11 @@ func (s *Source) assembleDocument(inspect *StreamInspection, tree []printtree.En
 	if err != nil {
 		return nil, err
 	}
+	places := trimLineStarts(document) // before the links, which count the letters of a text from its start
 	s.addFlowProvenance(document, inspect.Reading, tree)
+	if err := s.alignParagraphs(document); err != nil { // before the links too: it sets line breaks
+		return nil, err
+	}
 	command.Trace("reconcile: document built")
 	if s.adapter == "external" {
 		if err := s.projectFrontmatter(inspect, document); err != nil {
@@ -184,9 +193,9 @@ func (s *Source) assembleDocument(inspect *StreamInspection, tree []printtree.En
 	command.Trace("reconcile: formula TeX")
 	s.addSpeechHints(document, hints)
 	s.addColourAttestations(document, hints)
-	if err := s.alignParagraphs(document); err != nil {
-		return nil, err
-	}
+	s.frameTabbing(document)
+	s.frameLists(document)
+	s.quoteBlocks(document)
 	if err := s.captureTablePaint(inspect.record.reading, document); err != nil {
 		return nil, err
 	}
@@ -202,7 +211,13 @@ func (s *Source) assembleDocument(inspect *StreamInspection, tree []printtree.En
 		return nil, err
 	}
 	command.Trace("reconcile: picture text")
+	// Without a typed title, the page names itself from the ordinary PDF's own title (author, 2026-12-20).
+	s.recordPDFTitle(document)
+	s.recordInferred(document)
+	command.Trace("reconcile: page title")
 	s.recordInkAdjustments(document)
+	followSpans(document, places)
+	s.recordItemLabels(document)
 	if err := paperdoc.Check(document, s.Root); err != nil {
 		return nil, err
 	}

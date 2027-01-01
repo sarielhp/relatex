@@ -10,7 +10,7 @@ func TestTagTextShapes(t *testing.T) {
 		"†": true, "‡‡": true, "4NLS": true,
 		"and": false, "12": false, "": false, "x + y": false, "(x": false,
 	} {
-		if got := IsTagText(text); got != want {
+		if got := TagPattern.MatchString(text) || BareTagText(text); got != want {
 			t.Errorf("isTagText(%q) = %v, want %v", text, got, want)
 		}
 	}

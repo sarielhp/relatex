@@ -1,6 +1,7 @@
 package code
 
 import (
+	"github.com/sarielhp/relatex/internal/contrast"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/typstsource/core"
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
@@ -24,9 +25,10 @@ import (
 // frameRuleMinWidthSP: a frame rule spans its column, never a few points.
 const frameRuleMinWidthSP = 2 * 72 * 65536
 
-// flatRule: a drawn rule wider than its thickness (an opener bar is tall, not flat).
+// flatRule: a drawn rule wider than its thickness (an opener bar is tall, not flat). The colour behind the text of a box is no rule:
+// as a line it covered the box's title (slides/0027).
 func flatRule(span *paperdoc.Span) bool {
-	return markup.DrawnRule(span) && *span.WidthSP > *span.HeightSP+*span.DepthSP
+	return markup.DrawnRule(span) && *span.WidthSP > *span.HeightSP+*span.DepthSP && contrast.FillOfSpan(span) == ""
 }
 
 // significantSpan: a span that carries a line (not a rule, not blank text).
@@ -140,6 +142,39 @@ func FrameAroundText(env core.Env, spans []*paperdoc.Span, text string) string {
 	return text
 }
 
+// WithoutFrame is the spans without the frame rules FrameAroundText draws as lines and the bars that stand with them:
+// set in the line too, the bar and the rule of a journal's manuscript box pushed the last word of its line out of the
+// page (papers/0015).
+func WithoutFrame(env core.Env, spans []*paperdoc.Span) []*paperdoc.Span {
+	if env.AlgorithmFloat > 0 || env.FloatDepth > 0 || env.TableDepth > 0 {
+		return spans
+	}
+	leading, trailing, _ := frameSpans(spans)
+	width := frameWidthOf(append(slices.Clone(leading), trailing...))
+	if width == 0 {
+		return spans
+	}
+	atWidth := func(span *paperdoc.Span) bool { return *span.WidthSP == width }
+	drawnBefore, drawnAfter := slices.ContainsFunc(leading, atWidth), slices.ContainsFunc(trailing, atWidth)
+	last := len(spans) - 1
+	for !significantSpan(spans[last]) {
+		last--
+	}
+	kept := []*paperdoc.Span{}
+	before := true
+	for index, span := range spans {
+		before = before && !significantSpan(span)
+		if before && drawnBefore && span.LineBreak {
+			continue // the end of the rule's own line (papers6/0302)
+		}
+		drawn := before && drawnBefore || index > last && drawnAfter
+		if !drawn || !markup.DrawnRule(span) || flatRule(span) && !atWidth(span) {
+			kept = append(kept, span)
+		}
+	}
+	return kept
+}
+
 // SoleFrameRules is a paragraph holding only frame rules, outside any float or table, as its
 // lines (the top rule of a ruled [H] algorithm, papers6/0302; "" elsewhere).
 func SoleFrameRules(env core.Env, node *paperdoc.Node) string {
@@ -167,6 +202,7 @@ func SoleFrameRules(env core.Env, node *paperdoc.Node) string {
 // a body part to render, or the caption (rendered in place only when it stands between rules).
 type Segment struct {
 	Rule    *paperdoc.Span
+	Holder  string // the paragraph that is nothing but this rule: a link to the algorithm may lead to it
 	Part    *paperdoc.Node
 	Caption bool
 }
@@ -242,7 +278,11 @@ func captionSegments(ctx *core.Ctx, caption *paperdoc.Node, width int64) []Segme
 func paragraphSegments(part *paperdoc.Node, width int64) []Segment {
 	leading, trailing, sole := frameSpans(part.Content)
 	if sole {
-		return ruleSegmentsAt(flatSpans(part.Content), width)
+		segments := ruleSegmentsAt(flatSpans(part.Content), width)
+		if len(segments) > 0 {
+			segments[0].Holder = part.ID
+		}
+		return segments
 	}
 	segments := ruleSegmentsAt(leading, width)
 	segments = append(segments, Segment{Part: part})
@@ -301,8 +341,9 @@ func AlgorithmSegmentsBody(ctx *core.Ctx, env core.Env, segments []Segment, capt
 	env.FloatDepth++
 	env.AlgorithmFloat++
 	env.ColorText = true
-	blocks := AlgorithmBlocks(ctx, segments)
+	blocks := algorithmBlocks(ctx, segments)
 	env.AlgorithmNesting = blocks != nil
+	env.AlgorithmFrame = slices.ContainsFunc(segments, func(segment Segment) bool { return segment.Rule != nil })
 	depths := blockDepths(len(segments), blocks)
 	body := ctx.ScopeNester().Nested(func() string {
 		outputs := make([]string, len(segments))
@@ -314,6 +355,10 @@ func AlgorithmSegmentsBody(ctx *core.Ctx, env core.Env, segments []Segment, capt
 	if body == "" {
 		return "[]"
 	}
+	// The lines of an algorithm have no room between them where paragraphs have some.
+	if leading := ctx.Page.Leading(); leading > 0 && ctx.Page.ParSkip != nil && *ctx.Page.ParSkip > 0 {
+		body = "#set par(spacing: " + strtext.FormatPoints(leading) + ")\n" + body
+	}
 	return "align(left)[" + body + "]"
 }
 
@@ -321,6 +366,9 @@ func AlgorithmSegmentsBody(ctx *core.Ctx, env core.Env, segments []Segment, capt
 // in place only when captionInBody, a body part as its rendered lines (a nested line
 // indented by its opening blanks); "" where a segment writes nothing.
 func algorithmSegmentLine(ctx *core.Ctx, env core.Env, segment Segment, blockDepth int, captionInBody bool, fullCaption func() string) string {
+	if segment.Rule != nil && segment.Holder != "" {
+		return markup.JoinPresent(" ", ctx.AnchorPlacer().Anchors(segment.Holder), algoRuleLine(segment.Rule))
+	}
 	if segment.Rule != nil {
 		return algoRuleLine(segment.Rule)
 	}
@@ -337,7 +385,7 @@ func algorithmSegmentLine(ctx *core.Ctx, env core.Env, segment Segment, blockDep
 	}
 	// The blocks around the line (blockDepth) indent it already; its opening blanks indent it
 	// further only beyond them (\Indp, a noline sub-block).
-	if part.Type == "paragraph" {
+	if part.Type == "paragraph" && !PlacedLine(env, part) {
 		if depth := leadingIndent(part) - blockDepth; depth > 0 {
 			output = strings.Repeat("#h(1em) ", depth) + output
 		}

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/roles"
@@ -30,8 +31,13 @@ func Paragraph(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	if ctx.Front.EmailLine(node.ID) {
 		return ""
 	}
+	if code.PlacedLine(env, node) {
+		return code.PlacedLineText(ctx, env, node, ctx.AnchorPlacer().Anchors(node.ID))
+	}
 	content := node.Content
-	if slices.Contains(ctx.Front.FrontBlocks(), node.ID) {
+	titleLine := onTitlePage(ctx, node)
+	if titleLine {
+		// Fields set apart by glue: not running text, whose spans may part a word (papers3/0781, papers6/1230).
 		content = front.StackedEmailSpans(ctx, node, front.SpacedFrontSpans(content))
 	}
 	// A paragraph holding only a frame rule (a ruled [H] algorithm's top rule): the rule
@@ -42,8 +48,10 @@ func Paragraph(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	} else if code.AlgorithmParagraph(env, node) {
 		// An algorithm body set as running text (defect 6) is rebuilt as its lines.
 		text = code.AlgorithmText(ctx, env, node)
+	} else if line := lineOfEquation(ctx, env, node); line != "" {
+		text = line
 	} else {
-		abstract := abstractText(ctx, node, strtext.ProtectStart(trimTrailingBreak(strtext.Strip(Inline(ctx, env, content, node.ID, ctx.Theorems.HeadSkip(node.ID))))))
+		abstract := abstractText(ctx, node, strtext.ProtectStart(trimTrailingBreak(strtext.Strip(Inline(ctx, env, code.WithoutFrame(env, content), node.ID, ctx.Theorems.HeadSkip(node.ID))))))
 		text = code.FrameAroundText(env, content, abstract)
 	}
 	if text == "" {
@@ -55,11 +63,19 @@ func Paragraph(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	if node.Align != nil {
 		return "#align(" + *node.Align + ")[" + text + "]"
 	}
-	// Title-page lines are centered; a long paragraph before the first section is body text.
-	if slices.Contains(ctx.Front.FrontBlocks(), node.ID) && !slices.Contains(ctx.Front.AbstractBlocks(), node.ID) && len(strtext.Fields(markup.Plain(node))) <= 40 {
-		return "#align(center)[" + text + "]"
+	if titleLine && (front.BlockSide(ctx) == "left" || front.InMiddle(ctx, node.ID)) {
+		return front.InTitleBlock(ctx, text)
 	}
 	return text
+}
+
+// onTitlePage: a line of the title page; a long paragraph before the first section is body text, and so is what stands
+// behind the abstract: keywords, PACS numbers, contact lines (20 of 45 papers).
+func onTitlePage(ctx *core.Ctx, node *paperdoc.Node) bool {
+	blocks := ctx.Front.FrontBlocks()
+	place := slices.Index(blocks, node.ID)
+	abstract := slices.IndexFunc(blocks, func(id string) bool { return slices.Contains(ctx.Front.AbstractBlocks(), id) })
+	return place >= 0 && (abstract < 0 || place < abstract) && len(strtext.Fields(markup.Plain(node))) <= front.LongestTitleLine
 }
 
 // trimTrailingBreak drops a line break that ends a paragraph: before a closing bracket it
@@ -76,7 +92,7 @@ func abstractText(ctx *core.Ctx, node *paperdoc.Node, text string) string {
 		return text
 	}
 	if firstAbstractBlock(ctx) == node.ID && !ctx.Front.AbstractRunIn() {
-		text = dropAbstractWord(text)
+		text = dropAbstractWord(text, ctx.Front.AbstractHeadingBlock() != "")
 	}
 	return text
 }
@@ -93,8 +109,9 @@ func firstAbstractBlock(ctx *core.Ctx) string {
 	return ""
 }
 
-// dropAbstractWord is sub(/\A(?:\\?\s)*(?:Abstract|ABSTRACT)[.:—–]?\s*/, ”).
-func dropAbstractWord(text string) string {
+// dropAbstractWord is sub(/\A(?:\\?\s)*(?:Abstract|ABSTRACT)(?!\p{L})[.:—–]?\s*/, ”).
+// Under a heading of its own (headed) the word is a second title only with its stop: "Abstract interpretation" begins the text.
+func dropAbstractWord(text string, headed bool) string {
 	runes := []rune(text)
 	at := 0
 loop:
@@ -120,6 +137,12 @@ loop:
 		return text
 	}
 	after := []rune(rest[len(word):])
+	if len(after) > 0 && unicode.IsLetter(after[0]) {
+		return text // "Abstraction"
+	}
+	if headed && (len(after) == 0 || !strings.ContainsRune(".:—–", after[0])) {
+		return text
+	}
 	index := 0
 	if index < len(after) && strings.ContainsRune(".:—–", after[index]) {
 		index++
@@ -130,15 +153,26 @@ loop:
 	return string(after[index:])
 }
 
+// labelPlace is where the label an entry begins with stands in its text, with the space behind it, nil without one, and
+// the marks round it as arguments of the preamble's bibitem, "" for brackets: WSPC prints "12.", LIPIcs a bare "12"
+// (papers/0124, papers4/1021).
+func labelPlace(text, printed string) (place []int, marks string) {
+	const space = `[ \t\n\v\f\r]`
+	label := regexp.QuoteMeta(printed)
+	if found := regexp.MustCompile(`\A` + space + `*(\(?)` + label + `([.):]?)` + space + `+`).FindStringSubmatchIndex(text); found != nil {
+		return found[:2], ", open: " + strtext.TypstString(text[found[2]:found[3]]) + ", close: " + strtext.TypstString(text[found[4]:found[5]])
+	}
+	return regexp.MustCompile(`\A` + space + `*\[?` + label + `\]?` + space + `*`).FindStringIndex(text), ""
+}
+
 // bibliographyItem: an entry printed with its label ([12] ...), or an author-year entry,
 // which has none.
 func bibliographyItem(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	entries := ctx.Citations.InBlock(node.ID)
 	entry, merged := entries[0], entries[1:]
 	printed := entry.Number
-	pattern := regexp.MustCompile(`\A[ \t\n\v\f\r]*\[?` + regexp.QuoteMeta(printed) + `\]?[ \t\n\v\f\r]*`)
 	text := markup.Marked(node)
-	location := pattern.FindStringIndex(text)
+	location, marks := labelPlace(text, printed)
 	skip := 0
 	// An author-year item's number is "" (it printed none): the empty pattern finds no label.
 	numbered := location != nil && printed != ""
@@ -151,9 +185,9 @@ func bibliographyItem(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 		if !ctx.Citations.Cited(other) {
 			continue
 		}
-		ctx.Labels.Place("cite:"+other.Key, markup.Anchor)
+		ctx.Labels.Place(core.CitationLabel(other.Key), markup.Anchor)
 		ctx.Labels.Merge(other.Key)
-		anchors.WriteString(" #metadata(none) <" + ctx.LabelReader().Typst("cite:"+other.Key) + ">")
+		anchors.WriteString(" #metadata(none) <" + ctx.LabelReader().Typst(core.CitationLabel(other.Key)) + ">")
 	}
 	// A \label in the entry (\label{LastBibItem}) is a link target there.
 	if own := ctx.AnchorPlacer().Anchors(node.ID); own != "" {
@@ -161,13 +195,13 @@ func bibliographyItem(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	}
 	label := "none"
 	if numbered {
-		label = strtext.TypstString(printed)
+		label = strtext.TypstString(printed) + marks
 	}
 	item := "#bibitem(" + label + ")[" + body + anchors.String() + "]"
 	if !ctx.Citations.Cited(entry) {
 		return item
 	}
-	name := "cite:" + entry.Key
+	name := core.CitationLabel(entry.Key)
 	ctx.Labels.Place(name, markup.Anchor)
 	if numbered {
 		ctx.Labels.Place(name, markup.Element)

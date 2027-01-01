@@ -21,6 +21,9 @@ import (
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
+// mostPasses is how many LaTeX passes a build may take to settle.
+const mostPasses = 5
+
 var (
 	// rerunRequest is LaTeX asking for another pass: a build that still asks after its last pass did
 	// not converge. undefinedReferences is a reference or citation left undefined, which a draft keeps
@@ -129,7 +132,7 @@ func (p *Probe) wrapper(strategy string) string {
 		// relatex-preamble keeps the paragraphs the preamble sets in inserts (footnote text) for the
 		// collector to read once it starts.
 		prefix = p.hookOffLine() + "\\directlua{ltd_preamble = require('relatex-preamble')}\n" +
-			"\\AddToHook{begindocument/before}{\\RequirePackage{relatex-external}}\n"
+			"\\AddToHook{begindocument/before}{\\RequirePackage{relatex-external}}\n" + describersLine(p.options.DescriptionMacros)
 		if os.Getenv("RELATEX_LUAPROF") != "" {
 			prefix = "\\directlua{dofile(\"_relatex_probe/relatex-prof.lua\"); relatex_prof_mark(\"start\")}\n" +
 				"\\AddToHook{begindocument/before}{\\directlua{relatex_prof_mark(\"begindocument/before\")}}\n" +
@@ -137,7 +140,7 @@ func (p *Probe) wrapper(strategy string) string {
 				"\\AddToHook{shipout/before}{\\directlua{relatex_prof_mark(\"shipout\")}}\n" + prefix
 		}
 	}
-	return p.compatibilityLine() + p.slidePrefix() + pstexRule + prefix + "\\input{" + filepath.Base(p.main) + "}\n"
+	return tagOffLine(p.options.TagOff) + p.compatibilityLine() + p.slidePrefix() + pstexRule + prefix + "\\input{" + filepath.Base(p.main) + "}\n"
 }
 
 func (p *Probe) minimumPasses() int {
@@ -150,6 +153,7 @@ func (p *Probe) minimumPasses() int {
 // compileVariant is SourceProbe#compile_variant: passes until the cross-reference files stop
 // changing and the log asks for no rerun, the bibliography rerun whenever its request changes.
 func (p *Probe) compileVariant(b build) []Stage {
+	p.startAfresh(b)
 	stages := []Stage{}
 	fonts := texsandbox.NewFontGenerator(p.doctor.Engine)
 	defer func() {
@@ -164,9 +168,11 @@ func (p *Probe) compileVariant(b build) []Stage {
 		writeJSON(filepath.Join(b.output, "pass-0-state.json"), canonjson.StringMap(previous))
 		bibliography = p.seed.bibliographySignature(b.job)
 	}
-	for pass := 1; pass <= 5; pass++ {
-		read, readIndex := bibliographyDigest(b), indexDigest(b)
+	for pass := 1; pass <= mostPasses; pass++ {
+		read, readIndex, readLists := bibliographyDigest(b), indexDigest(b), writtenLists(b)
+		limit := p.remaining()
 		stage := p.texPass(b, pass, fonts)
+		p.outOfTime(b, stage, pass, limit)
 		stages = append(stages, stage)
 		state := saveState(b, pass)
 		if !passed(stage) {
@@ -175,18 +181,37 @@ func (p *Probe) compileVariant(b build) []Stage {
 		log := readLog(filepath.Join(b.output, fmt.Sprintf("pass-%d.log", pass)))
 		bibliography = p.updateBibliography(b, bibliography, log)
 		indexed = p.updateIndex(b, indexed)
-		// A bibliography or index the pass did not read (the processor rewrote it) needs another pass.
-		changed := bibliographyDigest(b) != read || indexDigest(b) != readIndex
+		// A bibliography or index the pass did not read (the processor rewrote it) needs another pass, and so does a list.
+		changed := bibliographyDigest(b) != read || indexDigest(b) != readIndex || !maps.Equal(writtenLists(b), readLists)
 		asked := rerunLines(log)
-		if pass >= p.minimumPasses() && previous != nil && maps.Equal(state, previous) && !changed && settledRequest(asked, requested) {
+		if pass >= p.minimumPasses() && previous != nil && p.repeats(pass, state, previous) && !changed && settledRequest(asked, requested) {
 			if len(asked) > 0 {
 				stages[len(stages)-1].PersistentRerun = true
 			}
 			break
 		}
+		if pass == mostPasses {
+			p.reportUnsettled(b, previous, state)
+		}
 		previous, requested = state, asked
 	}
 	return stages
+}
+
+// repeats reports whether a pass left the convergence files as it found them. The first pass over a partial seed writes the
+// requests to the bibliography processor (JOB.bcf, JOB.run.xml) that keptSeed took out of the seed. They do not count then:
+// the processor reads them, not TeX, and a processor that answers otherwise changes JOB.bbl, which is compared by itself.
+// Counted, no biblatex paper with an edited source could settle in one pass.
+func (p *Probe) repeats(pass int, state, previous map[string]string) bool {
+	if pass > 1 || p.seed == nil || !p.seed.retryPlain {
+		return maps.Equal(state, previous)
+	}
+	read := maps.Clone(state)
+	maps.DeleteFunc(read, func(name, _ string) bool {
+		_, seeded := previous[name]
+		return !seeded && processorFile(name)
+	})
+	return maps.Equal(read, previous)
 }
 
 // rerunLines are the lines of a log that ask for another run.

@@ -1,6 +1,7 @@
 package reading
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -136,4 +137,151 @@ func (e *Evidence) isMarkedEquationNumber(block *Block) bool {
 		return isEquationNumber(block)
 	}
 	return marked && block.Type == "paragraph" && block.Entity != nil
+}
+
+// attachBarredNumbers gives an equation the number that stands in one paragraph with a bar of the box around it: \hbox{\vrule\vbox{…}\vrule}
+// sets the bars and the lines of its box in one row (the table of displays of amsldoc, books/0001). The bar stays where it is.
+func (e *Evidence) attachBarredNumbers() {
+	for index, block := range e.blocks {
+		if block.Type != "paragraph" {
+			continue
+		}
+		bars := 0
+		for bars < len(block.Content) && block.Content[bars].Type == "rule" {
+			bars++
+		}
+		if bars > 0 && index+1 < len(e.blocks) && e.givesNumber(block, e.blocks[index+1], block.Content[bars:], true) {
+			block.Content = block.Content[:bars:bars]
+			continue
+		}
+		bars = len(block.Content)
+		for bars > 0 && block.Content[bars-1].Type == "rule" {
+			bars--
+		}
+		if bars < len(block.Content) && index > 0 && e.givesNumber(block, e.blocks[index-1], block.Content[:bars], false) {
+			block.Content = slices.Clone(block.Content[bars:])
+		}
+	}
+}
+
+// givesNumber moves the spans of a block to the display beside it when the collector marked all of them as its tag.
+func (e *Evidence) givesNumber(block, display *Block, spans []*Span, before bool) bool {
+	if marked, _ := e.markedTag(spans); !marked || !numbers(display, block) {
+		return false
+	}
+	join(display, &Block{Content: spans, Pages: block.Pages}, before)
+	return true
+}
+
+// attachQEDTagNumbers splits an equation's tag from a proof's QED mark when TeX set both in one
+// paragraph of the display's entity (amsmath loaded before amsthm):
+//   - after a display, [tag, qed] moves the tag onto the display and keeps [qed] after it;
+//   - before a display (leqno), [qed, tag] moves the tag before the display and [qed] after it.
+//
+// A trailing [qed, tag] (amsthm loaded before amsmath, printed together on one line) stays intact.
+func (e *Evidence) attachQEDTagNumbers() {
+	result := make([]*Block, 0, len(e.blocks))
+	for index := 0; index < len(e.blocks); index++ {
+		block := e.blocks[index]
+		if last := len(result) - 1; last >= 0 && numbers(result[last], block) {
+			if tag, qed, ok := e.splitTagAndQED(block.Content, true); ok {
+				e.moveTagSlots(block, result[last])
+				join(result[last], &Block{Content: tag, Pages: block.Pages}, false)
+				block.Content = qed
+				result = append(result, block)
+				continue
+			}
+		}
+		if index+1 < len(e.blocks) && numbers(e.blocks[index+1], block) {
+			if tag, qed, ok := e.splitTagAndQED(block.Content, false); ok {
+				display := e.blocks[index+1]
+				e.moveTagSlots(block, display)
+				join(display, &Block{Content: tag, Pages: block.Pages}, true)
+				block.Content = qed
+				result = append(result, display, block)
+				index++
+				continue
+			}
+		}
+		result = append(result, block)
+	}
+	e.blocks = result
+}
+
+func isQEDSymbolSpan(span *Span) bool {
+	return span.Type == "symbol" && (equalValues(span.Name, "qed_open_square") || equalValues(span.Name, "qed"))
+}
+
+// splitTagAndQED separates a sole QED symbol from tag-marked spans in a paragraph:
+// when tagFirst is true it matches [tag..., space?, qed]; otherwise [qed, space?, tag...].
+func (e *Evidence) splitTagAndQED(spans []*Span, tagFirst bool) (tag, qed []*Span, ok bool) {
+	qedAt := -1
+	for i, span := range spans {
+		if !isQEDSymbolSpan(span) {
+			continue
+		}
+		if qedAt >= 0 {
+			return nil, nil, false
+		}
+		qedAt = i
+	}
+	if qedAt < 0 {
+		return nil, nil, false
+	}
+	rest := spans[qedAt+1:]
+	tag = spans[:qedAt]
+	if !tagFirst {
+		tag, rest = rest, tag
+	}
+	if !onlyBlankSpans(rest) {
+		return nil, nil, false
+	}
+	tag = trimBlankSpans(tag)
+	if marked, decided := e.markedTag(tag); !decided || !marked {
+		return nil, nil, false
+	}
+	return tag, []*Span{spans[qedAt]}, true
+}
+
+func isBlankSpan(span *Span) bool {
+	return span.Type == "text" && strings.TrimSpace(span.Text) == ""
+}
+
+func onlyBlankSpans(spans []*Span) bool {
+	for _, span := range spans {
+		if !isBlankSpan(span) {
+			return false
+		}
+	}
+	return true
+}
+
+func trimBlankSpans(spans []*Span) []*Span {
+	for len(spans) > 0 && isBlankSpan(spans[0]) {
+		spans = spans[1:]
+	}
+	for len(spans) > 0 && isBlankSpan(spans[len(spans)-1]) {
+		spans = spans[:len(spans)-1]
+	}
+	return spans
+}
+
+// moveTagSlots rebinds tag-marked flow item slots from a split QED paragraph to its display block
+// so glyph ownership and native PDF checks follow the moved equation number.
+func (e *Evidence) moveTagSlots(from, to *Block) {
+	if e.owners == nil {
+		return
+	}
+	for key, holder := range e.slotBlocks {
+		if holder != from {
+			continue
+		}
+		row, found := e.owners.Get(key.Owner)
+		if !found || key.Slot < 1 || int(key.Slot) > len(row.Items) {
+			continue
+		}
+		if row.Items[key.Slot-1].Tag {
+			e.slotBlocks[key] = to
+		}
+	}
 }

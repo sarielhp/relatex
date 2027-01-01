@@ -8,12 +8,12 @@ What reLaTeX does for accessibility, each with where it is described:
   in a browser, reLaTeX's structural checks and, for the PDF, veraPDF ([section 4](accessibility.md#4-reconvert-and-read-the-claims)).
 - **Structure from what TeX typeset**: headings that never skip a level, table headers where the typesetting
   marks them, landmarks, a skip link, theorems and proofs as named groups, footnotes and the bibliography in their
-  roles ([below](#what-relatex-does-without-you)).
+  roles ([what reLaTeX does without you](#what-relatex-does-without-you)).
 - **Math readers can speak**: MathML written for speech, with a text alternative and the author's TeX
-  ([below](#what-relatex-does-without-you)).
+  ([what reLaTeX does without you](#what-relatex-does-without-you)).
 - **Language** of the document and of passages in other languages, from babel, polyglossia or the class.
 - **Reading comfort**: colour contrast repaired with each change recorded, keyboard focus, reduced motion,
-  forced colours, light and dark themes ([below](#what-relatex-does-without-you)).
+  forced colours, light and dark themes ([what reLaTeX does without you](#what-relatex-does-without-you)).
 - **Figure descriptions**: drafted for your review and kept in `alt.toml`, never invented silently
   ([Figure descriptions](figure-descriptions.md)).
 - **A lint of what only you can supply** (a language, a figure's meaning, a table's header row), each at its
@@ -30,7 +30,7 @@ ones with an author's fix are marked.
 | `image_alternatives` | 1.1.1 | every image has a text alternative or is marked decorative (yours) |
 | `image_drafts_reviewed` | 1.1.1 | no alternative is an unreviewed model draft (yours) |
 | `formula_alternatives` | 1.1.1 | every `<math>` has a text alternative (reLaTeX writes it) |
-| `table_headers` | 1.3.1 | every data table has header cells (yours: rule or hint) |
+| `table_headers` | 1.3.1 | every data table has header cells (from a rule, a hint of yours, or recognised from the typesetting) |
 | `use_of_color` | 1.4.1 | no caption names colours, or you attested it (yours) |
 | `heading_levels`, `images_of_text` | 2.4.6, 1.4.5 | levels do not skip; no text is a picture |
 | `landmarks`, `named_groups` | 1.3.1 | banner, `main`, bibliography landmark; theorems and proofs named |

@@ -175,6 +175,24 @@ func TestBibliographyEntryLabelIsALinkTarget(t *testing.T) {
 	wantPlaced(t, placed, map[string]string{"LastBibItem": markup.Anchor})
 }
 
+// The marks round a label are the paper's: WSPC prints "1." (papers/0124), LIPIcs a bare "1" (papers4/1021).
+func TestTheMarksRoundAnEntrysLabelAreThePapers(t *testing.T) {
+	for printed, want := range map[string]string{
+		"[1] A. Author.": `#bibitem("1")[A. Author.]`,
+		"1. A. Author.":  `#bibitem("1", open: "", close: ".")[A. Author.]`,
+		"1 A. Author.":   `#bibitem("1", open: "", close: "")[A. Author.]`,
+		"(1) A. Author.": `#bibitem("1", open: "(", close: ")")[A. Author.]`,
+	} {
+		entry := map[string]any{"id": "b1", "type": "paragraph", "content": []any{text(printed)}}
+		document := testDocument([]map[string]any{entry}, nil, nil)
+		document["citations"] = map[string]any{"entries": []any{map[string]any{"id": "e1", "key": "a", "number": "1", "blocks": []any{"b1"}}},
+			"calls": []any{}}
+		if output, _ := renderTest(t, document); !strings.Contains(output, want) {
+			t.Errorf("%s: want %s in\n%s", printed, want, output)
+		}
+	}
+}
+
 // An author-year item prints no label, so its entry's number is "" (decision 196, citations rule 2;
 // papers3:0599): the item is written without one, its text whole.
 func TestAnAuthorYearItemHasNoLabel(t *testing.T) {

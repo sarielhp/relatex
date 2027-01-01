@@ -283,13 +283,13 @@ func Levelled(main *pagetree.Node, printed map[string]string) *pagetree.Node {
 }
 
 // AssignNotes assigns each note element to the group containing the first link to it, preserving
-// note order (the same rule DivideDocument applies to book chapters).
-func AssignNotes(groups [][]*pagetree.Node, notes []*pagetree.Node) [][]*pagetree.Node {
+// note order (the same rule DivideDocument applies to book chapters); a margin note goes to that of its section (NoteSections).
+func AssignNotes(groups [][]*pagetree.Node, notes []*pagetree.Node, sections map[string]string) [][]*pagetree.Node {
 	pieces := make([]*piece, len(groups))
 	for index, group := range groups {
 		pieces[index] = &piece{content: group}
 	}
-	return assignNotes(pieces, notes)
+	return assignNotes(pieces, notes, sections)
 }
 
 // Printed returns the numbers the collector saw headings print, by node id.
@@ -307,11 +307,14 @@ func (b *book) contentsPage(first Unit) string {
 	// The book's title opens the page's banner (decision 095): one header, so one banner landmark.
 	title := element("h1", []pagetree.Attribute{{Name: NavigationAttribute, Value: "title"}}, text(b.title))
 	if banner := pageBanner(body.Children); banner != nil {
+		if lang := b.rootLanguage(); lang != "" && b.title != htmlkit.FallbackTitle {
+			title.SetAttr("lang", lang)
+		}
 		banner.Children = append([]*pagetree.Node{title}, banner.Children...)
 	} else {
 		body.Children = append(body.Children, element("header", []pagetree.Attribute{{Name: NavigationAttribute, Value: "title"}}, title))
 	}
-	body.Children = append(body.Children, navigation(nil, nil, &first, "top"))
+	body.Children = append(body.Children, b.navigation(nil, nil, &first, "top"))
 	b.sections = shortenContents(b.division.After, b.owner)
 	main := element("main", []pagetree.Attribute{{Name: "id", Value: htmlkit.MainID}})
 	if focus, _ := first.Main.Attr("tabindex"); focus == "-1" {
@@ -364,25 +367,40 @@ func (b *book) unitPage(unit Unit, previous, next *Unit) string {
 	if !hasContentsLink(body.Children) {
 		topContents = contents
 	}
-	body.Children = append(body.Children, navigation(previous, topContents, next, "top"))
+	body.Children = append(body.Children, b.navigation(previous, topContents, next, "top"))
 	if sections := b.sectionsNavigation(unit.Name); sections != nil {
 		body.Children = append(body.Children, sections)
 	}
-	body.Children = append(body.Children, levelled(unit.Main, b.division.printed), navigation(previous, contents, next, "bottom"))
+	body.Children = append(body.Children, levelled(unit.Main, b.division.printed), b.navigation(previous, contents, next, "bottom"))
 	if previews := b.previews(unit); previews != nil {
 		body.Children = append(body.Children, previews)
 	}
 	return b.page(b.fileTitle(unit.Title), body)
 }
 
+// rootLanguage is the book's root language when it is not English: book titles are written
+// in it while the navigation around them is English.
+func (b *book) rootLanguage() string {
+	lang, _ := b.html.Attr("lang")
+	if lang == "" || strings.EqualFold(lang, "en") || strings.HasPrefix(strings.ToLower(lang), "en-") {
+		return ""
+	}
+	return lang
+}
+
 // navigation is the previous, contents and next links of a file.
-func navigation(previous, contents, next *Unit, position string) *pagetree.Node {
+func (b *book) navigation(previous, contents, next *Unit, position string) *pagetree.Node {
 	label := "Chapter navigation"
 	if position == "bottom" {
 		label = "Chapter navigation, end of page"
 	}
-	nav := element("nav", []pagetree.Attribute{{Name: "class", Value: "split-nav"}, {Name: NavigationAttribute, Value: position},
-		{Name: "aria-label", Value: label}})
+	attrs := []pagetree.Attribute{{Name: "class", Value: "split-nav"}, {Name: NavigationAttribute, Value: position},
+		{Name: "aria-label", Value: label}}
+	lang := b.rootLanguage()
+	if lang != "" {
+		attrs = append(attrs, pagetree.Attribute{Name: "lang", Value: "en"})
+	}
+	nav := element("nav", attrs)
 	add := func(unit *Unit, rel, prefix string) {
 		if unit == nil {
 			return
@@ -390,6 +408,11 @@ func navigation(previous, contents, next *Unit, position string) *pagetree.Node 
 		attrs := []pagetree.Attribute{{Name: "href", Value: unit.Name}}
 		if rel != "" {
 			attrs = append(attrs, pagetree.Attribute{Name: "rel", Value: rel})
+		}
+		if lang != "" && unit.Name != ContentsName && unit.Kind != "front" && unit.Title != "" {
+			name := element("span", []pagetree.Attribute{{Name: "lang", Value: lang}}, text(unit.Title))
+			nav.Children = append(nav.Children, element("a", attrs, text(prefix), name))
+			return
 		}
 		nav.Children = append(nav.Children, element("a", attrs, text(prefix+unit.Title)))
 	}
@@ -400,14 +423,16 @@ func navigation(previous, contents, next *Unit, position string) *pagetree.Node 
 }
 
 // previews is the template of copies of the targets in other files of the unit's previewed
-// links (main's links, back references from notes aside), or nil when it has none. A heading's
-// copy also holds the two elements after it, as the previews of the page show them.
+// links (main's links, back references from notes and citations aside), or nil when it has none.
+// A heading's copy also holds the two elements after it, as the previews of the page show them.
 func (b *book) previews(unit Unit) *pagetree.Node {
 	template := element("template", []pagetree.Attribute{{Name: PreviewsAttribute, Value: ""}})
 	seen := map[string]bool{}
 	unit.Main.Walk(func(link *pagetree.Node) {
 		href, ok := link.Attr("href")
-		if _, back := link.Attr("data-note-backref"); link.Name != "a" || !ok || back || strings.HasPrefix(href, "#") {
+		_, noteBack := link.Attr("data-note-backref")
+		_, citationBack := link.Attr("data-citation-backref")
+		if link.Name != "a" || !ok || noteBack || citationBack || strings.HasPrefix(href, "#") {
 			return
 		}
 		id, inside := b.linkTarget(href)

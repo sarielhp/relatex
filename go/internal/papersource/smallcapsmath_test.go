@@ -25,3 +25,16 @@ func TestAnnotateSmallCapsMathMLWithoutMatchingRunIsUnchanged(t *testing.T) {
 		t.Errorf("annotateSmallCapsMathML = %q, %v, want the source unchanged", got, changed)
 	}
 }
+
+// A word TeX could hyphenate is in two pieces: both are marked, and a run that is only the beginning of the pieces marks none.
+func TestAnnotateSmallCapsMathMLMarksAWordInPieces(t *testing.T) {
+	source := `<math xmlns="http://www.w3.org/1998/Math/MathML"><mtext>ApplyRota</mtext><mtext>tions</mtext></math>`
+	if got, _ := annotateSmallCapsMathML(source, []smallCapsRun{{text: "ApplyRotations", fontID: 70}}); strings.Count(got, `class="smallcaps"`) != 2 {
+		t.Errorf("annotated MathML = %s, want both pieces marked", got)
+	}
+	for _, other := range []string{"ApplyRotat", "ApplyRotationsX", "Rotations"} {
+		if got, changed := annotateSmallCapsMathML(source, []smallCapsRun{{text: other, fontID: 70}}); changed {
+			t.Errorf("%s marked %s", other, got)
+		}
+	}
+}

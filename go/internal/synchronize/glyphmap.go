@@ -71,8 +71,8 @@ func (g *glyph) box() [4]float64 {
 	xs, ys := make([]float64, 4), make([]float64, 4)
 	for index, offset := range offsets {
 		dx, dy := offset[0], offset[1]
-		xs[index] = x + a*dx + c*dy
-		ys[index] = y - (b*dx + e*dy)
+		xs[index] = x + float64(a*dx) + float64(c*dy)
+		ys[index] = y - (float64(b*dx) + float64(e*dy))
 	}
 	return [4]float64{scaled(minimum(xs)), scaled(minimum(ys)), scaled(maximum(xs)), scaled(maximum(ys))}
 }

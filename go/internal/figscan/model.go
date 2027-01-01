@@ -9,7 +9,7 @@ package figscan
 import "math"
 
 // Version names the scanner's output; caches key on it.
-const Version = "figscan-6"
+const Version = "figscan-7"
 
 // Sources of a figure's geometry.
 const (

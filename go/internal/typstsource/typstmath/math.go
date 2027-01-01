@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/sarielhp/relatex/internal/mathexport"
+	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/mathtokens"
 	"github.com/sarielhp/relatex/internal/stagefail"
 	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
@@ -46,8 +48,8 @@ var mathNames = map[string]string{
 const mathEscaped = "\\#$\"_^&/@';~"
 
 var (
-	accents      = map[string]string{"^": "hat", "ˆ": "hat", "˜": "tilde", "~": "tilde", "¯": "macron", "‾": "overline", "→": "arrow", "˙": "dot", "¨": "dot.double", "˘": "breve", "ˇ": "caron", "⏞": "overbrace", "˚": "circle", "´": "acute", "`": "grave", "←": "arrow.l", "↔": "arrow.l.r"}
-	underAccents = map[string]string{"_": "underline", "‾": "underline", "⏟": "underbrace"}
+	accents      = map[string]string{"^": "hat", "ˆ": "hat", "˜": "tilde", "~": "tilde", "¯": "macron", "‾": "overline", "→": "arrow", "˙": "dot", "¨": "dot.double", "˘": "breve", "ˇ": "caron", "⏞": "overbrace", "⎴": "overbracket", "⏜": "overparen", "˚": "circle", "´": "acute", "`": "grave", "←": "arrow.l", "↔": "arrow.l.r"}
+	underAccents = map[string]string{"_": "underline", "‾": "underline", "⏟": "underbrace", "⎵": "underbracket", "⏝": "underparen"}
 	operators    = []string{"arccos", "arcsin", "arctan", "arg", "cos", "cosh", "cot", "coth", "csc", "deg", "det", "dim", "exp",
 		"gcd", "hom", "inf", "ker", "lg", "lim", "liminf", "limsup", "ln", "log", "max", "min", "mod", "sec", "sin", "sinh",
 		"sup", "tan", "tanh", "tr"}
@@ -90,40 +92,76 @@ var (
 // would type: `cal(C) subset RR^(n+1)`, not a layout reproduction. Unsupported markup is a
 // failure; the caller degrades.
 type MathWriter struct {
-	display      bool
+	// size is the size Typst sets the part in that is being written.
+	size mathSize
+	// whole is the size Typst sets the whole formula in.
+	whole        mathSize
 	displayCount int
 	// TextWidth is the container width for a recorded display width; zero uses the
 	// writer's default text width.
 	TextWidth float64
+	// Pictures are the drawings the display formulas hold.
+	Pictures Pictures
+	// lost is what the last conversion left out though it wrote the formula, "" for nothing (TakeLost).
+	lost string
+	// noRun are the spaces of runs that hold a negative one: such a run is measured once.
+	noRun map[*xmltree.Node]bool
+}
+
+// TakeLost is what the last conversion left out of the formula it wrote, "" for nothing; it is told once.
+func (m *MathWriter) TakeLost() string {
+	lost := m.lost
+	m.lost = ""
+	return lost
 }
 
 func parseMath(mathml string) *xmltree.Node {
-	root, err := xmltree.Parse(mathml)
+	root, err := xmltree.Parse(mathexport.StretchedArrows(mathml))
 	if err != nil {
 		return nil
 	}
 	return root
 }
 
-// Convert is TypstSourceMath#convert.
+// Convert is TypstSourceMath#convert: a formula set as its MathML says, a display or a formula in a line.
 func (m *MathWriter) Convert(mathml string) string {
+	return m.convert(mathml, false)
+}
+
+// ConvertInLine is Convert for a formula Typst sets in a line of text; a display there (one TeX set in a cell of a
+// table, papers5/1263) keeps its size.
+func (m *MathWriter) ConvertInLine(mathml string) string {
+	return m.convert(mathml, true)
+}
+
+func (m *MathWriter) convert(mathml string, inLine bool) string {
+	m.lost = ""
 	root := parseMath(mathml)
 	if root == nil || root.Name != "math" {
 		stagefail.Fail("Unsupported MathML root")
 	}
-	m.display = root.Attrs["display"] == "block"
 	children := root.Elements()
-	if !m.display && len(children) == 1 && children[0].Name == "mstyle" && children[0].Attrs["displaystyle"] == "true" {
+	display := root.Attrs["display"] == "block"
+	m.whole = textSize
+	if display && !inLine {
+		m.whole = displaySize
+	}
+	m.size = m.whole
+	if display {
+		return m.inSize(displaySize, children)
+	}
+	if len(children) == 1 && children[0].Name == "mstyle" && children[0].Attrs["displaystyle"] == "true" {
 		if text, ok := m.breakableDisplay(children[0].Elements()); ok {
 			return text
 		}
 	}
-	return m.sequence(children)
+	return m.grownFences(root, m.sequence(children))
 }
 
 // Rows is TypstSourceMath#rows: an alignment's rows, each row's cells without its tag;
 // false when the MathML is no single table.
 func (m *MathWriter) Rows(mathml string) ([][]string, bool) {
+	m.lost = ""
 	root := parseMath(mathml)
 	if root == nil {
 		return nil, false
@@ -133,17 +171,10 @@ func (m *MathWriter) Rows(mathml string) ([][]string, bool) {
 	if len(children) != 1 || index < 0 {
 		return nil, false
 	}
-	m.display = true
+	m.size, m.whole = displaySize, displaySize
 	result := [][]string{}
 	for _, row := range children[index].Elements() {
-		cells := []string{}
-		for _, cell := range row.Elements() {
-			if intent, ok := cell.Attrs["intent"]; ok && intent == ":equation-label" {
-				continue
-			}
-			cells = append(cells, m.sequence(cell.Elements()))
-		}
-		result = append(result, cells)
+		result = append(result, m.rowCells(row))
 	}
 	return result, true
 }
@@ -186,65 +217,88 @@ func (m *MathWriter) LabelTags(mathml string) []string {
 }
 
 func (m *MathWriter) sequence(nodes []*xmltree.Node) string {
-	return strings.Join(m.sequenceTokens(nodes), " ")
+	return joinTokens(m.sequenceTokens(nodes), slices.ContainsFunc(nodes, boxedWords))
+}
+
+// spacedRows puts what a plain row that ends in a space holds in the place of the row, for the space at the end of a
+// sequence is dropped and this one has something after it: x \mathrel{\mathcal R} y (decision 220).
+func spacedRows(nodes []*xmltree.Node) []*xmltree.Node {
+	var spread []*xmltree.Node
+	for index, node := range nodes {
+		inner := node.Elements()
+		if node.Name != "mrow" || len(node.Attrs) > 0 || len(inner) < 2 || inner[len(inner)-1].Name != "mspace" || index == len(nodes)-1 {
+			spread = append(spread, node)
+			continue
+		}
+		spread = append(spread, unpackedRow(node, inner)...)
+	}
+	return spread
 }
 
 // sequenceTokens renders a sequence to its Typst math tokens before joining.
 func (m *MathWriter) sequenceTokens(nodes []*xmltree.Node) []string {
+	if text, ok := dotStack(nodes); ok {
+		return []string{text}
+	}
 	if text, ok := m.stackedAlignment(nodes); ok {
 		return []string{text}
 	}
+	nodes = spacedRows(nodes)
 	tokens := []string{}
 	chunk := []bool{}
+	bare := map[int]bool{} // the texts without a box
 	for index := 0; index < len(nodes); {
-		if text, consumed, ok := m.groupAt(nodes, index); ok {
+		if size, ok := sizeSwitch(nodes[index]); ok {
+			tokens = append(tokens, m.inSize(size, nodes[index+1:]))
+			chunk = append(chunk, false)
+			break
+		}
+		if text, consumed, ok := m.compositeAt(nodes, index); ok {
 			tokens = append(tokens, text)
 			chunk = append(chunk, false)
 			index += consumed
 			continue
 		}
-		if text, consumed, ok := m.binomAt(nodes, index); ok {
-			tokens = append(tokens, text)
-			chunk = append(chunk, false)
-			index += consumed
-			continue
+		text := m.nodeAt(nodes, index)
+		if index > 0 && wordsToken.MatchString(text) && spacedBracket(nodes[index-1]) {
+			tokens, chunk = append(tokens, "thin"), append(chunk, false)
 		}
-		if text, consumed, ok := m.casesStackAt(nodes, index); ok {
-			tokens = append(tokens, text)
-			chunk = append(chunk, false)
-			index += consumed
-			continue
+		if index+1 < len(nodes) {
+			text = spaceBeforeWords(nodes[index], nodes[index+1], text)
 		}
-		if consumed, text := m.delimitedTable(nodes, index); consumed > 0 {
-			tokens = append(tokens, text)
-			chunk = append(chunk, false)
-			index += consumed
-			continue
-		}
-		if text, consumed, ok := m.spaceRunAt(nodes, index); ok {
-			tokens = append(tokens, text)
-			chunk = append(chunk, false)
-			index += consumed
-			continue
-		}
-		tokens = append(tokens, m.node(nodes[index]))
+		tokens = append(tokens, text)
 		chunk = append(chunk, positionedChunk(nodes[index]))
+		bare[len(tokens)-1] = nodes[index].Name == "mtext"
 		index++
 	}
-	present := []string{}
-	positioned := []bool{}
-	for index, token := range tokens {
-		if token != "" {
-			present = append(present, token)
-			positioned = append(positioned, chunk[index])
-		}
-	}
+	present, positioned := joinWords(tokens, chunk, bare)
 	present = mergeEmptyScripts(present, positioned)
 	merged := mergeWords(present)
 	for index, token := range merged {
 		merged[index] = operatorWord(token)
 	}
 	return dropTrailingSpaceTokens(merged)
+}
+
+// compositeAt returns the token of a construct of several nodes that starts at an index (a group, a binomial, a grid, a cases stack,
+// a delimited table or a run of spaces), and how many nodes it takes.
+func (m *MathWriter) compositeAt(nodes []*xmltree.Node, index int) (string, int, bool) {
+	if text, consumed, ok := m.groupAt(nodes, index); ok {
+		return text, consumed, true
+	}
+	if text, consumed, ok := m.binomAt(nodes, index); ok {
+		return text, consumed, true
+	}
+	if text, consumed, ok := m.gridAt(nodes, index); ok {
+		return text, consumed, true
+	}
+	if text, consumed, ok := m.casesStackAt(nodes, index); ok {
+		return text, consumed, true
+	}
+	if consumed, text := m.delimitedTable(nodes, index); consumed > 0 {
+		return text, consumed, true
+	}
+	return m.spaceRunAt(nodes, index)
 }
 
 // operatorWord: an operator name set letter by letter (\log in some fonts) is the operator.
@@ -256,12 +310,17 @@ func operatorWord(token string) string {
 }
 
 // mergeWords: \mathrm{if} or a URL arrives letter by letter: adjacent upright letters and
-// quoted pieces are one word.
+// quoted pieces are one word. So is its last letter, which carries the word's exponent or index (cm², papers2/0271):
+// written by itself it stood apart from the word, as Typst sets space around a word.
 func mergeWords(tokens []string) []string {
 	merged := []string{}
 	for _, token := range tokens {
 		match := wordToken.FindStringSubmatch(token)
 		if match == nil {
+			if word, ok := scriptedWord(merged, token); ok {
+				merged[len(merged)-1] = word
+				continue
+			}
 			merged = append(merged, token)
 			continue
 		}
@@ -290,20 +349,53 @@ func attachableToken(token string) bool {
 }
 
 // matchingClose: the fence a delimited table's closing operator must be.
+// matDelimiters are Typst's names of a matrix's fences: a delimiter is one character, so ‖ is itself.
+var matDelimiters = map[string]string{"(": `"("`, "[": `"["`, "|": `"|"`, "‖": `"‖"`, "{": `"{"`}
+
 var matchingClose = map[string]string{"(": ")", "[": "]", "{": "}", "|": "|", "‖": "‖"}
+
+// tableBetweenSpaces is a node that is a table, or the table of a row that holds nothing else but the printed spaces at its sides (an
+// array with column distances of its own); nil for any other.
+func tableBetweenSpaces(node *xmltree.Node) *xmltree.Node {
+	if node.Name == "mtable" {
+		return node
+	}
+	if node.Name != "mrow" {
+		return nil
+	}
+	var table *xmltree.Node
+	for _, child := range node.Elements() {
+		switch {
+		case child.Name == "mtable" && table == nil:
+			table = child
+		case child.Name != "mspace":
+			return nil
+		}
+	}
+	return table
+}
 
 // delimitedTable: (matrix), [matrix], {cases written as a brace and an array.
 func (m *MathWriter) delimitedTable(nodes []*xmltree.Node, index int) (int, string) {
-	if index+1 >= len(nodes) || nodes[index].Name != "mo" || nodes[index+1].Name != "mtable" {
+	if index+1 >= len(nodes) || nodes[index].Name != "mo" {
 		return 0, ""
 	}
-	open, table := nodes[index], nodes[index+1]
+	open, table := nodes[index], tableBetweenSpaces(nodes[index+1])
+	if table == nil {
+		return 0, ""
+	}
+	if frame := table.Attrs["frame"]; frame != "" && frame != "none" {
+		return 0, "" // Typst's mat has no line at its sides: the table is written between the plain fences
+	}
 	var closing *xmltree.Node
 	if index+2 < len(nodes) {
 		closing = nodes[index+2]
 	}
 	if open.Content() == "{" && (closing == nil || closing.Name != "mo" || closing.Content() != "}") {
-		return 2, "cases(" + m.tableRows(table, " & ", ", ") + ")"
+		if ruled, ok := m.linedTable(table, openBrace); ok {
+			return 2, ruled
+		}
+		return 2, m.matrixSize(tableCells(table)).written("cases(" + m.tableRows(table, casesGap(table), ", ") + ")")
 	}
 	if closing == nil || closing.Name != "mo" || closing.Content() != matchingClose[open.Content()] {
 		// The node after the table is no close of this fence: a ";" between two
@@ -311,23 +403,52 @@ func (m *MathWriter) delimitedTable(nodes []*xmltree.Node, index int) (int, stri
 		// sequence, its stacks plain mats between the plain fences.
 		return 0, ""
 	}
-	delimiter, ok := map[string]string{"(": `"("`, "[": `"["`, "|": `"|"`, "‖": `"||"`, "{": `"{"`}[open.Content()]
+	delimiter, ok := matDelimiters[open.Content()]
 	if !ok {
 		return 0, ""
 	}
-	return 3, "mat(delim: " + delimiter + ", " + m.tableRows(table, ", ", "; ") + ")"
+	if ruled, ok := m.linedTable(table, delimiter); ok {
+		return 3, ruled
+	}
+	return 3, m.matrixSize(tableCells(table)).written("mat(delim: " + delimiter + ", " + m.tableRows(table, ", ", "; ") + ")")
 }
 
 func (m *MathWriter) tableRows(table *xmltree.Node, cellSeparator, rowSeparator string) string {
-	rows := []string{}
+	rows, size := []string{}, m.matrixSize(tableCells(table))
 	for _, row := range table.Elements() {
 		cells := []string{}
 		for _, cell := range row.Elements() {
-			cells = append(cells, argument(m.sequence(cell.Elements())))
+			cells = append(cells, argument(m.cell(size, cell.Elements())))
 		}
 		rows = append(rows, strings.Join(cells, cellSeparator))
 	}
 	return strings.Join(rows, rowSeparator)
+}
+
+// padded writes an mpadded: a frame, a drawing, underlined words, an array of placed entries, or what it holds.
+func (m *MathWriter) padded(element *xmltree.Node) string {
+	if frame, ok := m.framed(element); ok {
+		return frame
+	}
+	if lines, ok := m.linesFromTop(element); ok {
+		return lines
+	}
+	if drawing, ok := m.ruleDrawing(element); ok {
+		return drawing
+	}
+	if words, ok := m.linedWords(element); ok {
+		return words
+	}
+	if grid, ok := m.ruledGrid(element); ok {
+		return grid
+	}
+	if grid, ok := m.arrayOf(element); ok && grid.apart() {
+		return grid.mat("#none")
+	}
+	if stroke := (&drawing{}); Length(element.Attrs["width"]) == 0 && stroke.collect(element, 0, 0) && len(stroke.rules) > 0 && len(stroke.entries) == 0 {
+		return ""
+	}
+	return m.sequence(rowOf(element))
 }
 
 func (m *MathWriter) node(element *xmltree.Node) string {
@@ -337,21 +458,29 @@ func (m *MathWriter) node(element *xmltree.Node) string {
 	case "mn":
 		return m.number(element)
 	case "mo":
-		return operator(element.Content())
+		return drawnSign(element)
 	case "mtext":
-		text := mathText(element.Content())
-		if text != "" && element.Attrs["mathvariant"] == "bold" {
-			return "bold(" + text + ")"
+		return styledWords(element, mathText(element.Content()))
+	case "mpadded":
+		if lines, ok := m.wordLines(element); ok {
+			return lines
 		}
-		return text
-	case "mrow", "mpadded":
-		return m.sequence(element.Elements())
+		return m.padded(element)
+	case "mrow":
+		if sign, ok := bigSign(element); ok {
+			return sign
+		}
+		return m.grownFences(element, m.sequence(element.Elements()))
 	case "mstyle":
 		return m.style(element)
 	case "mspace":
 		return space(element)
+	case "mphantom":
+		return "#hide($" + m.sequence(element.Elements()) + "$)" // white on the bare page (decision 208): its room is printed
 	case "none":
 		return ""
+	case pictureElement:
+		return element.Content()
 	case "msub", "msup", "msubsup":
 		return m.scripts(element)
 	case "munder", "mover", "munderover":
@@ -359,17 +488,22 @@ func (m *MathWriter) node(element *xmltree.Node) string {
 	case "mfrac":
 		if isBinom(element) {
 			// Without the fences a zero-thickness fraction is a rule-less stack.
-			return "mat(delim: #none, " + argument(m.child(element, 0)) + "; " + argument(m.child(element, 1)) + ")"
+			return "mat(delim: #none, " + argument(m.partOf(element, 0)) + "; " + argument(m.partOf(element, 1)) + ")"
 		}
-		return "frac(" + argument(m.child(element, 0)) + ", " + argument(m.child(element, 1)) + ")"
+		return "frac(" + argument(m.partOf(element, 0)) + ", " + argument(m.partOf(element, 1)) + ")"
 	case "msqrt":
 		return "sqrt(" + argument(m.sequence(element.Elements())) + ")"
 	case "mroot":
 		// \sqrt[n]{x}: Typst's root(index, radicand) prints the index, the radical and x.
-		return "root(" + argument(m.child(element, 1)) + ", " + argument(m.child(element, 0)) + ")"
+		return "root(" + argument(m.sized(smallestSize, func() string { return m.child(element, 1) })) + ", " + argument(m.child(element, 0)) + ")"
+	case mathml.StrikeElement:
+		return m.struck(element)
 	case "mmultiscripts":
 		return m.multiScripts(element)
 	case "mtable":
+		if ruled, ok := m.linedTable(element, "#none"); ok {
+			return ruled
+		}
 		if name, content, label, labelled, ok := m.braceTable(element); ok {
 			if labelled {
 				return name + "(" + argument(content) + ", " + argument(label) + ")"
@@ -379,10 +513,18 @@ func (m *MathWriter) node(element *xmltree.Node) string {
 		if isAlignmentClass(element.Attrs["class"]) || isAlignedColumns(element.Attrs["columnalign"]) {
 			return m.alignmentRows(element)
 		}
-		return "mat(delim: #none, " + m.tableRows(element, ", ", "; ") + ")"
+		if cell := soleCell(element); cell != nil {
+			return m.alignedCell(cell)
+		}
+		return m.matrixSize(tableCells(element)).written("mat(delim: #none, " + m.tableRows(element, ", ", "; ") + ")")
 	}
 	stagefail.Fail("Unsupported MathML element %s", element.Name)
 	return ""
+}
+
+// partOf writes a part of a fraction.
+func (m *MathWriter) partOf(element *xmltree.Node, index int) string {
+	return m.sized(m.size.part(), func() string { return m.child(element, index) })
 }
 
 func (m *MathWriter) child(element *xmltree.Node, index int) string {
@@ -391,18 +533,6 @@ func (m *MathWriter) child(element *xmltree.Node, index int) string {
 		stagefail.Fail("Incomplete MathML %s", element.Name)
 	}
 	return m.node(children[index])
-}
-
-func (m *MathWriter) style(element *xmltree.Node) string {
-	inner := m.sequence(element.Elements())
-	style, ok := element.Attrs["displaystyle"]
-	if !ok || (style == "true") == m.display {
-		return inner
-	}
-	if style == "true" {
-		return "display(" + argument(inner) + ")"
-	}
-	return "inline(" + argument(inner) + ")"
 }
 
 func (m *MathWriter) identifier(element *xmltree.Node) string {

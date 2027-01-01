@@ -41,10 +41,10 @@
     \fi
   \fi}
 \let\ltd@probe@size\@empty
-% \ltd@probe{typeset}{read}: typeset in the scratch box, restore the math-font state, then read the box.
+% \ltd@probe{typeset}{read}: typeset in the scratch box (untagged), restore the math-font state, read the box.
 \def\ltd@probe#1#2{%
   \let\ltd@probe@size\glb@currsize
-  \begingroup
+  \begingroup\ifcsname tag_stop:\endcsname\csname tag_stop:\endcsname\fi
   \directlua{ltd.probe.begin()}%
   \setbox\ltd@probebox\hbox{#1}%
   \ltd@restore@size
@@ -81,6 +81,8 @@
         \str_set:Ne \l_tmpa_str { \cs_to_str:N #1 }
         \str_if_eq:eeT { \str_range:Nnn \l_tmpa_str { 1 } { 4 } } { math }
           { \bool_set_true:N \l__ltd_mathonly_bool }
+        % \( is a robust command: its own token is "( ".
+        \str_if_eq:eeT { \str_head:N \l_tmpa_str } { ( } { \bool_set_true:N \l__ltd_toggle_bool }
       }
   }
 \cs_new_protected:Npn \ltd@probe@show

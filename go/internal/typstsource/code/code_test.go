@@ -140,8 +140,8 @@ func TestCodeMarksNonPlainAndPreservesDefaultStylePlain(t *testing.T) {
 	}
 	for _, id := range []string{"math", "bold", "color", "brk", "lang", "script", "deco"} {
 		got := Code(ctx, core.Env{}, ctx.Node(id))
-		if !strings.HasPrefix(got, "#[") || !strings.HasSuffix(got, "] <ltd-code>") {
-			t.Errorf("%s code = %q, want #[...] <ltd-code>", id, got)
+		if !strings.HasPrefix(got, "#align(left)[#par(first-line-indent: 0pt)[") || !strings.HasSuffix(got, "] <ltd-code>]") {
+			t.Errorf("%s code = %q, want #align(left)[#par(first-line-indent: 0pt)[...] <ltd-code>]", id, got)
 		}
 	}
 	if got := Code(ctx, core.Env{}, ctx.Node("empty")); got != "" {
@@ -161,7 +161,7 @@ func TestCodeSeparatesInterleavedFloatsAndMarksFallback(t *testing.T) {
 	}}, codeTestHost{})
 
 	got := Code(ctx, core.Env{}, ctx.Node("c1"))
-	want := "#[#strong[#raw(\"int\")] \\\n#raw(\"return 0;\")] <ltd-code>\n\nNODE:figure_float"
+	want := "#align(left)[#par(first-line-indent: 0pt)[#strong[#raw(\"int\")] \\\n#raw(\"return 0;\")] <ltd-code>]\n\nNODE:figure_float"
 	if got != want {
 		t.Errorf("interleaved float code = %q, want %q", got, want)
 	}

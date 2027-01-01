@@ -25,6 +25,7 @@ const (
 	pieceText pieceKind = iota
 	pieceMath
 	pieceImage
+	pieceSign // a drawn sign at a proof's end, only until pieces has placed it (proofmarks.go)
 )
 
 // piece is a part of a block bound to glyphs (or, for an image, to a placement).
@@ -34,8 +35,14 @@ type piece struct {
 	text  string
 	chars []rune     // a formula's characters as its MathML spells them
 	first bool       // the first text of its block
+	note  string     // the note a call calls
+	leads string     // the node a reference leads to
+	cites int        // the citation link the text is a piece of, 0 for none
+	label string     // the label a reference names
+	page  bool       // whether a reference prints a page
 	caps  bool       // text set in small capitals, whose glyphs may name the other case
 	size  [2]float64 // an image's width and height in bp
+	whole [2]float64 // an unclipped graphic's painted width and height in bp (imagePiece.whole)
 }
 
 // glyphStream is the document's painted glyphs as one character sequence.
@@ -60,6 +67,9 @@ type imagePiece struct {
 	leaf string
 	page int
 	size [2]float64
+	// whole is the painted size of a graphic TeX set unclipped: its whole source box (zero: unknown).
+	whole [2]float64
+	key   string // which picture it is (picturesource.go), "" when not known
 }
 
 // Search windows, in characters of the glyph stream.
@@ -294,7 +304,7 @@ func (a *aligner) image(p piece) {
 	if len(a.stream.at) > 0 {
 		number = a.stream.at[min(a.cursor, len(a.stream.at)-1)].page
 	}
-	a.result.images = append(a.result.images, imagePiece{leaf: p.leaf, page: number, size: p.size})
+	a.result.images = append(a.result.images, imagePiece{leaf: p.leaf, page: number, size: p.size, whole: p.whole})
 }
 
 // bind aligns the pieces with the glyph stream.

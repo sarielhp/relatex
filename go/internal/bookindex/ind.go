@@ -2,7 +2,6 @@ package bookindex
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/fold"
@@ -14,6 +13,9 @@ type Entry struct {
 	Level    int
 	Term     string
 	Locators []Locator
+
+	parts []string // its text at ", "; those from first on are locators
+	first int
 }
 
 // Locator is one page or range the entry prints ("12", "12–15"), or a cross-reference
@@ -52,34 +54,28 @@ func ParseInd(text string) (entries []Entry, ok bool) {
 		if index+1 < len(matches) {
 			end = matches[index+1][0]
 		}
-		term, locators := splitLocators(Normalize(text[match[1]:end]))
-		if term == "" {
+		entry := splitLocators(Normalize(text[match[1]:end]))
+		entry.Level = level
+		if entry.Term == "" {
 			return entries, false
 		}
-		entries = append(entries, Entry{Level: level, Term: term, Locators: locators})
+		entries = append(entries, entry)
 	}
 	return entries, true
 }
 
 // splitLocators parts an entry's text at its top-level ", " (makeindex's delim_0 and delim_n)
 // and reads locators from the end; what precedes the first part that is no locator is the term.
-func splitLocators(text string) (string, []Locator) {
+func splitLocators(text string) Entry {
 	parts := topLevelParts(text)
 	first := len(parts)
-	var reversed [][]Locator
 	for first > 1 {
-		locators, ok := parseLocator(parts[first-1])
-		if !ok {
+		if _, ok := parseLocator(parts[first-1]); !ok {
 			break
 		}
-		reversed = append(reversed, locators)
 		first--
 	}
-	locators := []Locator{}
-	for _, item := range slices.Backward(reversed) {
-		locators = append(locators, item...)
-	}
-	return strings.Join(parts[:first], ", "), locators
+	return Entry{parts: parts}.split(first)
 }
 
 // topLevelParts splits text at ", " outside braces.

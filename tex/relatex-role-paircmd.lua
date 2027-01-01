@@ -114,6 +114,21 @@ local function flush_pending()
   pending = {}
 end
 
+-- Whether the code of an environment ends in \ignorespaces, or in an environment it opens last that does so, whatever its arguments (SIAM's
+-- \begin{@abssec}{\abstractname}, papers2/0476): an after hook ends that scan, and the line end behind \begin{abstract} prints as a space.
+local function ends_in_ignorespaces(text, hops)
+  text = text:gsub('%s+$', '')
+  while text:find('\\fi$') do text = text:sub(1, -4):gsub('%s+$', '') end
+  if text:find('\\ignorespaces$') then return true end
+  local group = hops > 0 and text:match('(%b{})$')
+  while group do
+    text = text:sub(1, -#group - 1):gsub('%s+$', '')
+    if text:find('\\begin$') then return ends_in_ignorespaces(token.get_macro(group:sub(2, -2)) or '', hops - 1) end
+    group = text:match('(%b{})$')
+  end
+  return false
+end
+
 -- Hook installation for one env entry (called from the kernel's install_entry): the environment hooks and
 -- the paired-command hooks. A begin code ending in a lead gobble (IEEEtran's \@IEEEgobbleleadPARNLSP, or
 -- delegating in one token to a macro that ends in it, ieeecolor's \IEEEkeywords -> \keywords) peeks
@@ -157,7 +172,7 @@ function P.install_entry(e)
       local inner = text:match('^\\([%a@]+)%s*$')
       return inner ~= nil and lead_gobble(token.get_macro(inner) or '', hops - 1)
     end
-    e.gobblelead = lead_gobble(body, 4)
+    e.gobblelead = lead_gobble(body, 4) or ends_in_ignorespaces(body, 4)
     tex_run(string.format('\\AddToHook{cmd/%s/before}{\\directlua{ltd.role_paircmd.cmd_before(%d)}}%s\\AddToHook{cmd/end%s/after}{\\ltd@role@leaveonce{%d}}',
       e.env, e.index,
       e.gobblelead and '' or string.format('\\AddToHook{cmd/%s/after}{\\ltd@role@cmdafter{%d}}', e.env, e.index),

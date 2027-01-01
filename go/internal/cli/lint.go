@@ -4,17 +4,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/sarielhp/clihelp"
 
 	"github.com/sarielhp/relatex/internal/a11ylint"
+	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
 )
 
@@ -143,6 +146,9 @@ const reviewFigureLimit = 300
 // lintReviewPage writes the review page and copies its figures; DIR must be new, empty or an
 // earlier review page (decision 098).
 func lintReviewPage(place altPlace, paper a11ylint.Paper, items []a11ylint.Item, destination string) string {
+	if _, err := a11ylint.Destination(destination); err != nil {
+		failRuntime("%v", err)
+	}
 	if sameDirectory(destination, place.directory) {
 		failRuntime("the review page %s cannot be the paper directory; name a new directory", destination)
 	}
@@ -176,7 +182,11 @@ func lintReviewCrops(paper a11ylint.Paper, items []a11ylint.Item, product, desti
 		_, err = a11ylint.RenderCrops(crops, filepath.Join(destination, "crops"), a11ylint.Poppler{})
 	}
 	if err != nil {
-		_ = os.RemoveAll(filepath.Join(destination, "crops"))
+		names := make([]string, len(crops))
+		for index, crop := range crops {
+			names[index] = crop.PNG
+		}
+		_ = removeReviewFiles(filepath.Join(destination, "crops"), names)
 		return nil, fmt.Sprintf("warning: no crops of the PDF pages: %v\n", err)
 	}
 	if len(crops) == 0 {
@@ -189,8 +199,11 @@ func lintReviewCrops(paper a11ylint.Paper, items []a11ylint.Item, product, desti
 	return crops, note + "\n"
 }
 
-// prepareReviewPage creates DIR, or replaces an earlier review page; any other non-empty directory
-// is refused.
+// reviewPicture is a picture that a review page shows from its own directory.
+var reviewPicture = regexp.MustCompile(`<img src="(figs|crops)/([^"]*)"`)
+
+// prepareReviewPage creates DIR, or replaces an earlier review page: the page and the pictures it shows, and no file that
+// somebody put beside them. Any other non-empty directory is refused.
 func prepareReviewPage(directory string) error {
 	entries, err := os.ReadDir(directory)
 	switch {
@@ -205,13 +218,27 @@ func prepareReviewPage(directory string) error {
 	if err != nil || !strings.Contains(string(index), `<meta name="generator" content="`+a11ylint.ReviewPageGenerator+`">`) {
 		return fmt.Errorf("%s exists and is not an earlier review page; name a new directory", directory)
 	}
-	if err := os.RemoveAll(filepath.Join(directory, "figs")); err != nil {
-		return err
+	shown := map[string][]string{}
+	for _, match := range reviewPicture.FindAllStringSubmatch(string(index), -1) {
+		shown[match[1]] = append(shown[match[1]], html.UnescapeString(match[2]))
 	}
-	if err := os.RemoveAll(filepath.Join(directory, "crops")); err != nil {
-		return err
+	for _, folder := range []string{"figs", "crops"} {
+		if err := removeReviewFiles(filepath.Join(directory, folder), shown[folder]); err != nil {
+			return err
+		}
 	}
 	return os.Remove(filepath.Join(directory, "index.html"))
+}
+
+// removeReviewFiles removes the named files of a directory, and the directory when nothing else is in it.
+func removeReviewFiles(directory string, names []string) error {
+	for _, name := range names {
+		if err := os.Remove(filepath.Join(directory, filepath.Base(name))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	_ = os.Remove(directory)
+	return nil
 }
 
 // copyReviewFigures copies the page's figures under DIR/figs, at most reviewFigureLimit of them.
@@ -224,6 +251,11 @@ func copyReviewFigures(figures map[string]string, destination string) (copied, s
 	for _, name := range names {
 		if copied == reviewFigureLimit {
 			return copied, len(names) - copied
+		}
+		if target := filepath.Join(directory, filepath.Base(name)); !slices.Contains(names[:copied], filepath.Base(name)) {
+			if _, err := os.Lstat(target); err == nil {
+				failRuntime("%s is not a file of the earlier review page; move it away or name a new directory", target)
+			}
 		}
 		if err := copyReviewFigure(figures[name], filepath.Join(directory, filepath.Base(name))); err != nil {
 			failRuntime("%v", err)
@@ -250,7 +282,7 @@ func copyReviewFigure(source, destination string) error {
 	return out.Close()
 }
 
-// sameDirectory reports whether two paths name the same directory.
+// sameDirectory reports whether two paths name the same directory, through symbolic links too.
 func sameDirectory(left, right string) bool {
 	first, err := filepath.Abs(left)
 	if err != nil {
@@ -260,7 +292,7 @@ func sameDirectory(left, right string) bool {
 	if err != nil {
 		return false
 	}
-	return filepath.Clean(first) == filepath.Clean(second)
+	return fspath.Equal(a11ylint.Resolved(first), a11ylint.Resolved(second))
 }
 
 // patchStats counts Patch's suggestions and files from its diff: an added line is an edit unless it

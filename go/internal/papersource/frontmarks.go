@@ -3,6 +3,7 @@ package papersource
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -20,6 +21,16 @@ import (
 // observed, and the e-mails' links bound to the text that prints them. What the marks cannot give is declared
 // (frontmatter.unsupported), never read from the source.
 func (s *Source) projectFrontmatter(stream *StreamInspection, document *paperdoc.Document) error {
+	if err := s.typeFrontmatter(stream, document); err != nil {
+		return err
+	}
+	joinBrokenNames(document)
+	return s.attachNoticeMedia(stream.records, document)
+}
+
+// typeFrontmatter types the front matter from the role marks, else declares why it stays body text.
+func (s *Source) typeFrontmatter(
+	stream *StreamInspection, document *paperdoc.Document) error {
 	roles := frontmatter.DecodeStreamData(stream.records)
 	shadow, ok := frontmatter.RoleShadowTyped(roles)
 	if !ok {
@@ -45,6 +56,7 @@ func (s *Source) projectMarkedFrontmatter(stream *StreamInspection, document *pa
 	roles frontmatter.StreamData, shadow frontmatter.RoleFront) (err error) {
 	defer stagefail.Recover(&err) // Diagnostics may refuse the degradation in strict mode.
 	typed := shadow.Record()
+	s.declaredTitle = typed.Title
 	front, err := s.markedRecord(stream, document, roles, shadow, typed)
 	if err != nil {
 		return err
@@ -61,27 +73,64 @@ func (s *Source) projectMarkedFrontmatter(stream *StreamInspection, document *pa
 	if err := s.typeNoteEmails(roles, document, front); err != nil {
 		return err
 	}
-	if err := s.declareUntypedEmails(roles, document, front.summary(), typed.UnboundEmails); err != nil {
-		return err
+	untyped := s.declareUntypedEmails(roles, document, front, typed.UnboundEmails)
+	if refused := s.lostAlone(untyped, "frontmatter.email_unbound", "not every e-mail of the front matter is a link"); refused != nil {
+		return refused
 	}
 	s.declareAddressBlocks(document, front.summary())
-	s.declareFrontBlocks(document, front)
+	titled := reading.RoleBlocksTyped(stream.Header.HasRoles, stream.RoleTitle, s.slotBlocks)
+	s.declareFrontBlocks(document, front, titled, s.blocksWithoutRole(roles.RoleFacts))
 	return nil
+}
+
+// blocksWithoutRole are the reading blocks (by id) that \maketitle printed and no role of the class's profile: each of their
+// items lies in the maketitle tap and in no role's span (amsldoc.tex sets a framed table of its maintainer in \@thanks).
+func (s *Source) blocksWithoutRole(facts []frontmatter.RoleFact) map[string]bool {
+	printed, typed := map[[2]int64]bool{}, map[[2]int64]bool{}
+	for _, fact := range facts {
+		marked := typed
+		switch {
+		case fact.Tap == "maketitle" && !fact.HasProfile:
+			marked = printed
+		case !fact.HasProfile:
+			continue
+		}
+		for _, span := range fact.Spans {
+			for slot := span.First; slot <= span.Last; slot++ {
+				marked[[2]int64{span.Owner, slot}] = true
+			}
+		}
+	}
+	blocks, others := map[string]bool{}, map[string]bool{}
+	for key, id := range s.slotBlocks {
+		if item := [2]int64{key.Owner, key.Slot}; printed[item] && !typed[item] {
+			blocks[id] = true
+		} else {
+			others[id] = true
+		}
+	}
+	maps.DeleteFunc(blocks, func(id string, _ bool) bool { return others[id] })
+	return blocks
 }
 
 // untypedFrontmatter: no front matter is typed, so the title, authors and abstract stay body text; the export says
 // why, and the page decorations are kept on their own. An empty reason (role marks that typed no title or no author
-// and named nothing unobserved, or a failure without a message) still declares the loss, with a reason of its own.
+// and named nothing unobserved, or a failure without a message) still declares the loss, with a reason of its own. A title set by hand in large
+// letters is recorded, as inferred.
 func (s *Source) untypedFrontmatter(stream *StreamInspection, document *paperdoc.Document, reason string) {
 	// Standalone decorations are optional when their binding fails.
 	_ = keepPageDecorations(stream.records, document)
+	untyped := "title, authors and abstract stay"
+	if s.inferTitle(stream, document) {
+		untyped = "authors and abstract stay"
+	}
 	if s.diagnostics == nil {
 		return
 	}
 	if reason == "" {
 		reason = "the role marks typed no title or no author"
 	}
-	s.diagnostics.Add("frontmatter.unsupported", "title, authors and abstract stay untyped body text ("+reason+")", nil)
+	s.diagnostics.Add("frontmatter.unsupported", untyped+" untyped body text ("+reason+")", nil)
 	s.declareEmailParagraphs(document)
 }
 
@@ -92,7 +141,14 @@ func (s *Source) declareUnobserved(reasons []string) {
 	}
 }
 
-// markedRecord is the record of the role reading: nil when it has no title or no author (the record needs both).
+// recordable reports whether the role reading types a record: a title, and authors, none by the paper's own word
+// (\author{}) or the declared loss of every author.
+func recordable(title string, typed frontmatter.RoleRecord) bool {
+	return title != "" && (len(typed.Authors) > 0 || typed.NoAuthors || authorsDeclared(typed.Unobserved))
+}
+
+// markedRecord is the record of the role reading: nil without a title, or without authors
+// unless the paper names none or every author is declared lost (the title is then typed alone).
 func (s *Source) markedRecord(stream *StreamInspection, document *paperdoc.Document,
 	roles frontmatter.StreamData, shadow frontmatter.RoleFront, typed frontmatter.RoleRecord) (*frontRecord, error) {
 	title := typed.Title
@@ -105,10 +161,10 @@ func (s *Source) markedRecord(stream *StreamInspection, document *paperdoc.Docum
 			typed.Unobserved = append(typed.Unobserved, "title: it holds a formula and no block TeX set in the title role prints it")
 		}
 	}
-	if title == "" || len(typed.Authors) == 0 {
+	if !recordable(title, typed) {
 		return nil, nil
 	}
-	front, unowned, err := buildMarkedFrontRecord(stream.records, document.Identity.InputSHA256, title, s.main, typed.Authors)
+	front, unowned, err := s.frontRecordOf(stream.records, document.Identity.InputSHA256, title, typed.Authors)
 	if err != nil {
 		return nil, err
 	}
@@ -116,10 +172,14 @@ func (s *Source) markedRecord(stream *StreamInspection, document *paperdoc.Docum
 		s.diagnostics.Add("frontmatter.decoration_unowned",
 			fmt.Sprintf("%d header or footer glyphs have no reading owner and are not kept", unowned), nil)
 	}
+	front.TitleBlocks = s.titleBlocks(stream, document)
+	if lines := titleOfLines(document, front.TitleBlocks, frontmatter.RoleTextsTyped(roles, "title")); front.Title != "" && strings.Contains(lines, front.Title) {
+		front.Title = lines
+	}
 	fields := typed.Fields
 	summary, blocks, err := s.observedAbstract(stream, document, roles)
-	if err != nil {
-		return nil, err
+	if refused := s.lostAlone(err, "frontmatter.abstract_missing", "the abstract is not typed"); refused != nil {
+		return nil, refused
 	}
 	if summary != "" {
 		front.Abstract, front.HasAbstract = summary, true
@@ -150,12 +210,79 @@ func (s *Source) markedRecord(stream *StreamInspection, document *paperdoc.Docum
 	return front, nil
 }
 
+// frontRecordOf is the record of a title and its authors with the heads and feet of the pages, without them when they cannot be bound.
+func (s *Source) frontRecordOf(records []map[string]any, sha, title string, authors []frontmatter.FrontAuthor) (*frontRecord, int, error) {
+	front, unowned, err := buildMarkedFrontRecord(records, sha, title, s.main, authors)
+	if err == nil {
+		return front, unowned, nil
+	}
+	if refused := s.lostAlone(err, "frontmatter.decoration_unowned", "the heads and feet of the pages are not kept"); refused != nil {
+		return nil, 0, refused
+	}
+	return buildMarkedFrontRecord(nil, sha, title, s.main, authors)
+}
+
+// lostAlone declares a part of the front matter that failed and is left out: the title and the authors do not go with it. A broken record of the
+// collector is no loss of a part, and is given back.
+func (s *Source) lostAlone(err error, code, what string) error {
+	if err == nil {
+		return nil
+	}
+	if _, contract := errors.AsType[schema.ContractError](err); contract {
+		return err
+	}
+	s.diagnostics.Add(code, what+" ("+err.Error()+")", nil)
+	return nil
+}
+
+// titleBlocks are the blocks that print the title alone, the page's title heading (decision 213): none when TeX set the title
+// among other text or in a table.
+func (s *Source) titleBlocks(stream *StreamInspection, document *paperdoc.Document) []string {
+	if !stream.Header.HasRoles {
+		return nil
+	}
+	ids, order := map[string]string{}, []string{}
+	for _, id := range document.MainBlockOrder {
+		if key := nodeInspectionKey(document.Nodes[id]); key != "" {
+			ids[key], order = id, append(order, key)
+		}
+	}
+	blocks := reading.TitleBlocks(stream.RoleTitle, s.slotBlocks, order)
+	for index, key := range blocks {
+		blocks[index] = ids[key]
+	}
+	if len(blocks) == 0 || document.Nodes[blocks[0]].Type != "paragraph" {
+		return nil
+	}
+	title := titleText(document.Nodes[blocks[0]])
+	for index, id := range blocks {
+		if slices.ContainsFunc(document.Nodes[id].Content, func(span *paperdoc.Span) bool { return span.Type == "table_grid" }) {
+			return nil
+		}
+		if index > 0 && reading.RepeatsTitle(title, titleText(document.Nodes[id])) {
+			return blocks[:index] // the title once more, as on a half title and a title page
+		}
+	}
+	return blocks
+}
+
+func titleText(node *paperdoc.Node) string {
+	var text strings.Builder
+	for _, span := range node.Content {
+		if span.Text != nil {
+			text.WriteString(*span.Text)
+		}
+	}
+	return text.String()
+}
+
 // titleFromBlocks is the text of the blocks TeX set in the title role, their formulas as text ("" when none).
 func (s *Source) titleFromBlocks(stream *StreamInspection, document *paperdoc.Document) string {
 	marked := reading.RoleBlocksTyped(stream.Header.HasRoles, stream.RoleTitle, s.slotBlocks)
-	var blocks []string
+	blocks := s.titleBlocks(stream, document)
+	named := len(blocks) > 0
 	for _, id := range document.BlockOrder {
-		if marked[nodeInspectionKey(document.Nodes[id])] {
+		if !named && marked[nodeInspectionKey(document.Nodes[id])] {
 			blocks = append(blocks, id)
 		}
 	}
@@ -175,6 +302,16 @@ func (s *Source) titleFromBlocks(stream *StreamInspection, document *paperdoc.Do
 		title = strings.TrimSpace(strings.TrimSuffix(title, "^"+mark))
 	}
 	return title
+}
+
+// titleOfLines is the text of the title's blocks where it is the lines TeX set in the title's role, one after the other, "" for another. The
+// role reading takes a line whose words come again in another line ("Search" over "Beyond Search") for a second capture of the same words.
+func titleOfLines(document *paperdoc.Document, blocks, lines []string) string {
+	text, err := frontpage.BlocksTextTyped(toFrontpageView(document), blocks)
+	if err != nil || len(lines) < 2 || strings.Join(strings.Fields(text), "") != strings.Join(lines, "") {
+		return ""
+	}
+	return text
 }
 
 // titleNoteMark is the note mark a title's last block ends with, "" when none: a formula that raises a mark over nothing

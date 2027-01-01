@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/sarielhp/relatex/internal/mathml"
 )
 
 // fences is MathExport::FENCES.
@@ -27,6 +29,7 @@ type dialect interface {
 	scripts(node *Node) string
 	squareRoot(node *Node) string
 	root(node *Node) string
+	struck(node *Node) string
 	limit(node *Node, over bool) string
 	underOver(node *Node) string
 	matrix(node *Node) string
@@ -79,7 +82,7 @@ func (c *converter) handle(node *Node) string {
 	handlers := map[string]func(*Node) string{
 		"math": d.group, "mrow": d.group, "mtd": d.group, "mi": c.identifier, "mn": d.number, "mo": d.operator,
 		"mtext": d.literal, "ms": d.literal, "mfrac": d.fraction, "msub": d.subscript, "msup": d.superscript,
-		"msubsup": d.scripts, "msqrt": d.squareRoot, "mroot": d.root,
+		"msubsup": d.scripts, "msqrt": d.squareRoot, "mroot": d.root, mathml.StrikeElement: d.struck,
 		"mover":  func(n *Node) string { return d.limit(n, true) },
 		"munder": func(n *Node) string { return d.limit(n, false) }, "munderover": d.underOver, "mtable": d.matrix,
 		"mspace": d.space, "mphantom": d.phantom, "mpadded": d.padded, "mmultiscripts": d.multiscripts,

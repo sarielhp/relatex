@@ -512,9 +512,11 @@ install_relatex() {
     (cd "$WORK" && grep -F "  $archive" SHA256SUMS | sha256sum -c -) || die "checksum mismatch; nothing was installed"
     mkdir "$WORK/unpacked"
     tar -xzf "$WORK/$archive" -C "$WORK/unpacked"
-    say "Installing relatex, try_arxiv and the rlx alias into $PREFIX"
+    say "Installing relatex, relatex-ui, try_arxiv and the rlx alias into $PREFIX"
     mkdir -p "$PREFIX"
     install -m 755 "$WORK/unpacked/relatex" "$WORK/unpacked/try_arxiv" "$PREFIX/"
+    # relatex-ui, the guide in a browser window, is in the archives since 0.3.129.
+    [ ! -f "$WORK/unpacked/relatex-ui" ] || install -m 755 "$WORK/unpacked/relatex-ui" "$PREFIX/"
     ln -sfn relatex "$PREFIX/rlx"
     warn_path
 }

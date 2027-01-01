@@ -31,6 +31,9 @@ func (s *Source) loadAndInspectStream(stage PassStage, pass int, tree []printtre
 	if err = s.refuseIncludedPDFOnly(loaded.Records); err != nil {
 		return nil, err
 	}
+	if err = s.writeSlashes(loaded.Records); err != nil {
+		return nil, err
+	}
 	header := loaded.Header()
 	if header["adapter"] != s.adapter || header["input"] != s.inputSHA || !canonjson.Equal(header["pass"], int64(pass)) {
 		return nil, failuref("Paper stream identity mismatch")
@@ -59,13 +62,14 @@ func (s *Source) loadAndInspectStream(stage PassStage, pass int, tree []printtre
 	if err != nil {
 		return nil, err
 	}
-	owners, err := decodeOwnerStreamRecords(loaded.Records)
+	shown := withWordsBehind(withoutCodeNumbers(loaded.Records, read.input), read.behind)
+	owners, err := decodeOwnerStreamRecords(shown)
 	if err != nil {
 		return nil, err
 	}
 	return &StreamInspection{
 		Header:        decodeStreamHeader(header),
-		Tree:          tree,
+		Tree:          read.tree,
 		Reading:       view,
 		SlotBlocks:    read.slots,
 		FlowBlocks:    read.flows,
@@ -78,7 +82,7 @@ func (s *Source) loadAndInspectStream(stage PassStage, pass int, tree []printtre
 		RoleAbstract:  read.input.RoleFacts("abstract"),
 		InspectionSHA: sha,
 		record:        read.record,
-		records:       loaded.Records,
+		records:       shown,
 		contextBoxes:  read.input.ContextBoxes,
 	}, nil
 }
@@ -130,10 +134,12 @@ func verifyPageProof(saved, proof map[string]any) (*PageCountProof, error) {
 
 type streamReading struct {
 	input     *reading.StreamInput
+	tree      []printtree.Entity // with the listings the reading adds (numberedcode.go)
 	published reading.ReportRecord
 	record    inspectionRecord
 	slots     map[reading.SlotKey]string
 	flows     map[reading.SlotKey]string
+	behind    map[reading.SlotKey]bool // the words printed behind code (behindcode.go)
 }
 
 func (s *Source) readStream(records []map[string]any, tree []printtree.Entity, glyphs printtree.Glyphs,
@@ -144,6 +150,7 @@ func (s *Source) readStream(records []map[string]any, tree []printtree.Entity, g
 	var citations *evidence.CitationReportResult
 	var semantics evidence.SemanticReportResult
 	var citationFailure string
+	var behind map[reading.SlotKey]bool
 	err := runStreamInspectors(
 		func() error {
 			var err error
@@ -167,11 +174,33 @@ func (s *Source) readStream(records []map[string]any, tree []printtree.Entity, g
 				return err
 			}
 			input.Root = s.Root
+			if overlayErr := s.overlayPictures(input); overlayErr != nil {
+				return overlayErr
+			}
 			if thinErr := s.bindThinSpaces(input.ThinSpaces); thinErr != nil {
 				return thinErr
 			}
+			if fillErr := s.closeFills(input.FlowCandidates); fillErr != nil {
+				return fillErr
+			}
 			if anchorErr := s.loadTableAnchors(input); anchorErr != nil {
 				return anchorErr
+			}
+			s.loadAnchorPages(input)
+			if tabErr := s.bindTabbingLines(input, records, tree); tabErr != nil {
+				return tabErr
+			}
+			s.bindItemLabels(input)
+			typed := bindTypedLines(input, records)
+			if behind, err = s.bindWordsBehindCode(input, records, tree); err != nil {
+				return err
+			}
+			if codeErr := s.bindCodeIndents(input, records, tree, behind); codeErr != nil {
+				return codeErr
+			}
+			indentTypedLines(input, typed, records, tree)
+			if tree, err = s.bindNumberedCode(input, records, tree); err != nil {
+				return err
 			}
 			observed, err = reading.New(input, tree, proof, s.areas)
 			return err
@@ -197,7 +226,7 @@ func (s *Source) readStream(records []map[string]any, tree []printtree.Entity, g
 	if err := observed.AdoptNoteCalls(slots, published); err != nil {
 		return nil, err
 	}
-	return &streamReading{input: input, published: published, record: result, slots: slots, flows: observed.FlowBlocks(typedReport)}, nil
+	return &streamReading{input: input, tree: tree, published: published, record: result, slots: slots, flows: observed.FlowBlocks(typedReport), behind: behind}, nil
 }
 
 func readCitationEvidence(records []map[string]any) (*evidence.CitationReportResult, string, error) {
@@ -390,9 +419,29 @@ func viewMathOccurrences(occurrences []evidence.MathOccurrenceResult) []MathOccu
 
 func decodeOwnerStreamRecords(records []map[string]any) ([]OwnerStreamRecord, error) {
 	out := make([]OwnerStreamRecord, 0, len(records))
+	places := formulaPlaces(records)
 	for _, record := range records {
 		code, _ := record["code"].(string)
 		kind, _ := record["kind"].(string)
+		if formula, ok := record["formula"].(int64); ok && kind == "math" {
+			out = append(out, OwnerStreamRecord{Kind: kind, Formula: formula, Place: places[formula]})
+			continue
+		}
+		if opened, ok := openedContext(record); ok {
+			out = append(out, opened)
+			continue
+		}
+		if own, ok := glyphRecord(record); ok {
+			out = append(out, own)
+			continue
+		}
+		if kind == "range" {
+			id, _ := record["id"].(int64)
+			end, _ := record["type"].(string)
+			name, _ := record["range"].(string)
+			out = append(out, OwnerStreamRecord{Kind: kind, Type: end, Name: name, Owner: id, Behind: record["behind_paragraph"] == true})
+			continue
+		}
 		if code != "excluded_page_decoration" && !(kind == "symbol_candidate" && record["name"] == "qed") && kind != "flow_candidate" {
 			continue
 		}
@@ -414,6 +463,7 @@ func decodeOneOwnerRecord(record map[string]any, code, kind string) (OwnerStream
 	page, hasPage := record["page"].(int64)
 	symbol, hasSymbol := record["symbol"].(int64)
 	boxEntity, _ := record["box_entity"].(int64)
+	context, _ := record["entity"].(int64)
 	rawItems := rawSlice(record["items"])
 	items := make([]OwnerFlowItem, len(rawItems))
 	for i, val := range rawItems {
@@ -425,12 +475,22 @@ func decodeOneOwnerRecord(record map[string]any, code, kind string) (OwnerStream
 		txt, _ := im["text"].(string)
 		sym, hasSym := im["symbol"].(int64)
 		mark, hasMark := im["note_mark"].(int64)
-		items[i] = OwnerFlowItem{Type: it, Text: txt, Symbol: sym, HasSymbol: hasSym, Tag: im["tag"] == true,
-			NoteMark: mark, HasNoteMark: hasMark}
+		formula, _ := im["formula"].(int64)
+		position, _ := im["position"].(int64)
+		item := OwnerFlowItem{Type: it, Text: txt, Symbol: sym, HasSymbol: hasSym, Tag: im["tag"] == true,
+			Formula: formula, Position: position, NoteMark: mark, HasNoteMark: hasMark}
+		width, hasWidth := im["width"].(int64)
+		height, hasHeight := im["height"].(int64)
+		rules, hasRules := im["rules"].(int64)
+		if hasWidth && hasHeight && hasRules {
+			depth, _ := im["depth"].(int64)
+			item.Box = &ownerSymbolBox{Width: width, Height: height, Depth: depth, Rules: rules}
+		}
+		items[i] = item
 	}
 	return OwnerStreamRecord{
 		Code: code, Kind: kind, Type: recType, Name: name, Group: group,
 		Owner: owner, Slot: slot, Page: page, HasOwner: hasOwner, HasSlot: hasSlot, HasPage: hasPage,
-		Symbol: symbol, HasSymbol: hasSymbol, BoxEntity: boxEntity, Items: items,
+		Symbol: symbol, HasSymbol: hasSymbol, BoxEntity: boxEntity, Context: context, Items: items,
 	}, nil
 }

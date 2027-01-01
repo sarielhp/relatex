@@ -30,7 +30,9 @@ func (c *conversion) verifyBrowser(root string, results ojson.Object) {
 		raiseReconcileError(fatal.Cause)
 	}
 	var report map[string]any
-	if err != nil {
+	if differs, ok := errors.AsType[*browser.Differs](err); ok {
+		report = c.reportDifference(differs)
+	} else if err != nil {
 		// A browser that timed out or could not be reached on every attempt leaves the export
 		// unverified, not failed: a diagnostic says so. A page too large for the browser is never sent
 		// to it, and says so too.
@@ -49,6 +51,16 @@ func (c *conversion) verifyBrowser(root string, results ojson.Object) {
 	writeOrdered(filepath.Join(root, "browser-verification.json"), report)
 	c.writeAccessibility(root, measured, err)
 	c.followClaim(root)
+}
+
+// reportDifference keeps a safe page that is not the document's in some way, and says so (decision 254). The report of the
+// check says "differs", which our own acceptance refuses.
+func (c *conversion) reportDifference(differs *browser.Differs) map[string]any {
+	c.degradations = append(c.degradations, ojson.Object{{"layer", "browser"}, {"level", "error"}, {"reason", differs.Error()},
+		{"effect", "the page is delivered with a difference from the document"}})
+	c.diagnostics.Add("browser.page_differs", differs.Error(), nil)
+	fmt.Fprintf(os.Stderr, "The page differs from the document: %v\n", differs)
+	return map[string]any{"status": "differs", "reason": differs.Error()}
 }
 
 // followClaim ties the page's status notice to accessibility.json's claim (decision 196, item 12): only an

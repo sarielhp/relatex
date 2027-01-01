@@ -224,6 +224,14 @@ function M.begin_use(filename, cache, width, height, clip, viewport)
 end
 -- What the author says about the graphic just bound (decision 096): its alt, actualtext and
 -- artifact keys, and the figure environment that holds it (0 outside one), for \Description.
+-- The subfigure that holds what is being recorded (0 outside subfigures): sub=M on its records.
+local function subfigure()
+  return tonumber(token.get_macro('ltd@graphics@sub') or '') or 0
+end
+-- The description in an argument of the author's macro that places the graphic (relatex-describers.lua, which sets it), and
+-- a macro named for it that has no such argument.
+function M.author_words() return nil end
+function M.description_macro(fields) emit('description_macro', fields) end
 function M.alternative(alt, given, actual, artifact, figure)
   if not bindings[uses] then return end
   local fields = {use = uses}
@@ -231,7 +239,9 @@ function M.alternative(alt, given, actual, artifact, figure)
   if actual ~= '' then fields.actualtext = actual end
   if artifact then fields.artifact = true end
   if figure > 0 then fields.figure = figure end
-  if given or actual ~= '' or artifact or figure > 0 then emit('graphic_alternative', fields) end
+  if figure > 0 and subfigure() > 0 then fields.sub = subfigure() end
+  fields.described = M.author_words()
+  if given or actual ~= '' or artifact or figure > 0 or fields.described then emit('graphic_alternative', fields) end
 end
 -- The tagging project's alt, actualtext or artifact key given to the PGF picture being drawn
 -- (decision 111; pgf accepts them and ignores them without tagging), with the figure environment
@@ -242,14 +252,19 @@ function M.picture_alternative(key, value, figure)
   local fields = {graphic = graphic}
   if key == 'artifact' then fields.artifact = true else fields[key] = value end
   if figure > 0 then fields.figure = figure end
+  if figure > 0 and subfigure() > 0 then fields.sub = subfigure() end
   emit('picture_alternative', fields)
 end
 -- The figure environment that holds the PGF picture being drawn, for its \relatexalt (decision 125,
 -- amendment 2): a picture_alternative record with no key, merged with the picture's others.
 function M.picture_figure(figure)
   local graphic = M.limits.current()
-  if not graphic or figure <= 0 then return end
-  emit('picture_alternative', {graphic = graphic, figure = figure})
+  local described = M.author_words()
+  if not graphic or (figure <= 0 and not described) then return end
+  local fields = {graphic = graphic, described = described}
+  if figure > 0 then fields.figure = figure end
+  if figure > 0 and subfigure() > 0 then fields.sub = subfigure() end
+  emit('picture_alternative', fields)
 end
 -- A chess diagram (package chessboard, decision 163) is a drawing: one picture context around
 -- \chessboard, bound to its figure like a PGF picture. What the source gives about it is its
@@ -312,10 +327,11 @@ function M.chess_end()
   M.limits.finish_picture()
   if board.graphic then M.limits.chess_board(board.graphic) end
 end
--- acmart's \Description[short]{long} of figure environment figure.
+-- acmart's \Description[short]{long} of figure environment figure, or of the subfigure that holds it.
 function M.description(figure, short, long)
   if figure <= 0 or (short == '' and long == '') then return end
   local fields = {figure = figure, description = long}
+  if subfigure() > 0 then fields.sub = subfigure() end
   if short ~= '' then fields.short = short end
   emit('figure_description', fields)
 end
@@ -324,6 +340,7 @@ end
 function M.relatex_alt(figure, alt, short, details)
   if figure <= 0 or alt == '' then return end
   local fields = {figure = figure, alt = alt}
+  if subfigure() > 0 then fields.sub = subfigure() end
   if short ~= '' then fields.short = short end
   if details ~= '' then fields.details = details end
   emit('figure_alt', fields)
@@ -352,6 +369,11 @@ function M.clip_form(index)
   node.set_attribute(form, attribute, use)
   binding.form = {index = index, width = form.width, height = form.height, depth = form.depth}
 end
+-- A scale factor as the author wrote it (\scalebox{+2}{X}): spaces and plus signs mean nothing to the driver, and it takes two minus signs
+-- for none. One that is no number, such as 1,5, gives a drawing the PDF's readers do not agree on, so what it scales is unknown.
+function M.number(text)
+  return tonumber((text:gsub('[%s+]', ''):gsub('%-%-', '')))
+end
 function M.transform(kind, box, values)
   -- graphicx's internal scale is already represented by requested dimensions.
   if bindings[tex.getattribute(attribute)] and kind == 'scale' then return end
@@ -361,6 +383,9 @@ function M.transform(kind, box, values)
   for id in pairs(found) do use, count = id, count + 1 end
   if count == 0 then return end
   if count ~= 1 then emit('unsupported_graphic_transform', {transform = kind, reason = 'multiple graphic group'}); return end
+  if kind == 'scale' and not (values.x and values.y) then
+    emit('unsupported_graphic_transform', {transform = kind, reason = 'unreadable scale factor'}); return
+  end
   values.kind = kind
   values.input_width, values.input_height, values.input_depth = box.width, box.height, box.depth
   local transforms = bindings[use].transforms
@@ -466,7 +491,14 @@ function M.pgf_begin_use(id)
   end
   -- The figure environment that holds it, for its \relatexalt/\Description (decision 096).
   local figure = tonumber(token.get_macro('ltd@graphics@figure') or '') or 0
-  if figure > 0 then emit('graphic_alternative', {use = uses, figure = figure}) end
+  local described = M.author_words()
+  if figure > 0 or described then
+    local fields = {use = uses, described = described}
+    if figure > 0 then fields.figure = figure end
+    local sub = tonumber(token.get_macro('ltd@graphics@sub') or '') or 0
+    if figure > 0 and sub > 0 then fields.sub = sub end
+    emit('graphic_alternative', fields)
+  end
 end
 function M.pgf_end_use()
   M.end_use()

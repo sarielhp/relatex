@@ -5,9 +5,9 @@
 ```sh
 cd ~/papers/sums          # holds sums.tex
 relatex sums.tex --accessible   # HTML, EPUB and tagged PDF, checked, with accessibility.html
-relatex                         # Markdown and HTML into ./markdown/ and ./html/
+relatex                         # HTML, EPUB and Markdown: ./html/, ./sums.epub and ./markdown/
 relatex --epub                  # only sums.epub (a format flag selects the formats)
-relatex --all                   # all formats except the tagged PDF
+relatex --all                   # all formats except the tagged PDF and the layout view of Typst
 ```
 
 `relatex` with no command means `relatex convert`. An unchanged paper can reuse cached stages.
@@ -57,7 +57,7 @@ The main file's name is the job name: `sums.tex` gives `sums.pdf` and `sums.epub
 
 ## Formats
 
-The default formats are Markdown and HTML. A format flag (`--html`, `--markdown`, `--epub`, `--typst`,
+The default formats are HTML, EPUB and Markdown. A format flag (`--html`, `--markdown`, `--epub`, `--typst`,
 `--pdf-ua` and so on) or `--format` (a comma-separated list) selects exactly the formats named: the
 defaults apply only when you name none.
 
@@ -91,7 +91,7 @@ nothing). At the end it prints one line on stdout, with the place of what you as
 Conversion succeeded: /home/you/sums/typst (0 errors, 1 warning; report ~/.cache/relatex/p/db2189c1/w/c-1fyecb/run.json)
 ```
 
-A conversion that stops reads `Conversion failed: <the first error> (report …)`. Diagnostics of level
+A conversion that stops reads `Conversion failed in <step>: <the first error>`, and names the folder with its logs. Diagnostics of level
 `error` and above are listed first on stderr, at most ten, then `and N more in <report>`; the
 report holds them all, warnings included.
 

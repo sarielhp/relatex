@@ -23,8 +23,10 @@ func (e *Evidence) observeItems(owner *FlowCandidate, first, last int64, record 
 		e.activeOwner = owner.Owner
 		e.activeCopy = e.ownerUses[owner.Owner]
 		e.placeInTable(record.Page)
-		e.breakRow(owner, e.activeSlot)
-		if e.paragraphStarts[ruleKey{owner.Owner, e.activeSlot}] {
+		if err := e.openLine(owner, item, record.Page); err != nil {
+			return err
+		}
+		if e.paragraphStarts[ruleKey{owner.Owner, e.activeSlot}] == paragraphLine {
 			e.paragraphStart = true
 			// The paragraph that starts is the next owner's: a numbered caption when that owner's context is one.
 			if next, found := e.owners.Get(e.paragraphNext[ruleKey{owner.Owner, e.activeSlot}]); found && e.captionEntities[next.Entity] {
@@ -36,12 +38,17 @@ func (e *Evidence) observeItems(owner *FlowCandidate, first, last int64, record 
 		if first+int64(index) == 1 && item.TableCell != nil && e.captionEntities[owner.Entity] {
 			e.paragraphStart, e.captionStart = true, owner.Entity
 		}
+		mark := e.lineMark(owner)
 		if err := e.observeTitled(item, owner, record.Page); err != nil {
 			return err
 		}
+		e.indentLine(owner, e.activeSlot, mark)
 		e.recordSlot(owner, record.Page)
 		e.paragraphStart = false
 		e.captionStart = nil
+		if err := e.closeCodeRows(owner, record.Page); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -54,29 +61,19 @@ func (e *Evidence) observeItems(owner *FlowCandidate, first, last int64, record 
 // The rules are flow items of the block they painted into: their slots are recorded there, or the
 // block names no flow item and the native checks fail closed.
 func (e *Evidence) paintedIntoBlock(owner *FlowCandidate, first, last int64, page any) (bool, error) {
+	sizes := e.ruleSizes(owner, first, last)
+	if sizes == nil {
+		return false, nil
+	}
+	if handled, err := e.interleavedRule(owner, first, last, page, sizes); handled || err != nil {
+		return handled, err
+	}
 	block := e.lastBlocks[e.readingPartition(owner)]
 	if block == nil || (owner.Group == "paragraph" && !e.interruptedAt(owner, first)) {
 		return false, nil
 	}
-	sizes := [][]any{}
-	all := true
-	for slot := first; slot <= last; slot++ {
-		item := owner.Items[slot-1]
-		e.activeTable = item.Table
-		e.activeSlot = slot
-		size := e.ruleSize(item, owner)
-		sizes = append(sizes, size)
-		all = all && size != nil
-	}
-	if !all {
-		return false, nil
-	}
-	for index, size := range sizes {
-		if err := e.appendRule(block, owner.Items[int(first)+index-1], size); err != nil {
-			return false, err
-		}
-		e.activeSlot = first + int64(index)
-		e.recordSlot(owner, page)
+	if err := e.recordRuleSlots(owner, first, sizes, page, block); err != nil {
+		return false, err
 	}
 	if owner.Group == "paragraph" {
 		e.ownerProgress.Set(owner.Owner, last)
@@ -121,7 +118,15 @@ func (e *Evidence) readingPartition(owner *FlowCandidate) partition {
 			return partition{"note", note}
 		}
 	}
-	scope, _ := e.scopes.partition(owner)
+	scope, scoped := e.scopes.partition(owner)
+	if !scoped {
+		if e.scopes.beside == nil {
+			e.scopes.beside = e.besideText()
+		}
+		if e.scopes.beside[owner.Owner] {
+			return partition{"beside", owner.Owner}
+		}
+	}
 	return scope
 }
 

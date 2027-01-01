@@ -15,5 +15,27 @@
       \directlua{ltd.heading('\luaescapestring{##1}',false,\csname __ltd_acm_runin:n\endcsname{##1})}}%
     \AddToHookWithArguments{cmd/ParseLaTeXeHeading/after}[relatex-section]{%
       \directlua{ltd.heading('\luaescapestring{##1}',true,\csname __ltd_acm_runin:n\endcsname{##1})}}}}
+% acmart sets the notes of \maketitle (\titlenote, \subtitlenote, \authornote) and their calls with copies of LaTeX's two
+% commands that it took before hyperref, and so before the hooks of the notes (relatex-area-notes.sty): observed here.
+\ExplSyntaxOn
+\AddToHook{begindocument/before}[relatex-acmart-notes]
+  {
+    \cs_if_exist:NT \@footnotemark@nolink
+      {
+        \AddToHook{cmd/@footnotemark@nolink/before}
+          {\ltd@probe@mark\directlua{ltd_external_notes.mark_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
+        \AddToHook{cmd/@footnotemark@nolink/after}{\directlua{ltd_external_notes.mark_end()}}
+      }
+    \cs_if_exist:NT \@footnotetext@nolink
+      {
+        \str_if_eq:eeT { \cs_argument_spec:N \@footnotetext@nolink } { \c_hash_str 1 }
+          {
+            \AddToHook{cmd/@footnotetext@nolink/before}
+              {\ltd@probe@body\directlua{ltd_external_notes.body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
+            \AddToHook{cmd/@footnotetext@nolink/after}{\directlua{ltd_external_notes.body_end()}}
+          }
+      }
+  }
+\ExplSyntaxOff
 \PopDefaultHookLabel
 \endinput

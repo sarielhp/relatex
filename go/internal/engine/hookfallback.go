@@ -24,6 +24,7 @@ var hookClass = regexp.MustCompile(`(?m)^relatex-hook-class: ([A-Za-z@:_-]+)\s*$
 var hookRecords = map[string][]string{
 	"pdfstring":    {"heading PDF strings (heading records, type pdf_string)"},
 	"caption-head": {"printed caption heads (printed_fact caption head)"},
+	"describers":   {"descriptions in arguments of the author's own macros"},
 	"@lbibitem":    {"bibliography entries"},
 	"@makecaption": {"caption contexts", "printed caption heads"},
 }

@@ -29,7 +29,7 @@ paper: warning[language.undeclared]: the source declares no language with a know
 page 1: warning[figure.source_unsupported]: a picture the converter cannot read is not reproduced (...) (×2)
 ```
 
-The part before the level says where: a page, a label, a node, or `paper` for the whole document.
+The part before the level says where: a page, a label, a reference, a node, or `paper` for the whole document.
 On a colour terminal only the level word is coloured; set `NO_COLOR` to turn colour off.
 
 The JSON run report on stdout repeats the counts per level (`"diagnostics"`) and these lines
@@ -59,6 +59,16 @@ tables built from boxes cause it.
 it prints as the replacement character (U+FFFD). Find the symbol from the location in the
 message, and set it with a font or package that gives it a Unicode mapping.
 
+**`math.negation_lost`** (error). The PDF prints a slash through a sign of the formula (`\not`, `\slashed`), and the export
+could not put it on the same sign, so the formula may say the opposite of the paper. The message names the formula
+and its source line. Write the negation with a command of its own there (`\nleq`, `\nvDash`, `\neq`), and a slashed letter
+as `\slashed{p}` (the `slashed` package).
+
+**`math.letter_style_lost`** (alert). The PDF prints letters of a formula in bold or in another alphabet, and the export has them
+plain, so a bold vector may look like a number. The message names the letters and the first such formula. Unicode may have no
+such letter (a small Greek letter in a blackboard font), or one word is half bold: write the letter with a command of a usual
+package (`\mathbf`, `\mathbb`, `\bm`), or the word in one style.
+
 **`text.paragraph_incomplete`** (error). Text is missing from the output. Report it with the
 source; it is a converter limitation.
 
@@ -82,7 +92,7 @@ accepted yet. Run `relatex alt review`, then `relatex alt accept`
 ([Figure descriptions](figure-descriptions.md)).
 
 **`layout.absent`, `synchronization.absent`** (alert). The page layout or the source map could not be proven, so
-the export ships without the layout view or without click-to-source. The reason is in the attempt's evidence; see
+the export ships without the layout view or without click-to-source. The reason is in the folder that the run report names; see
 [Troubleshooting](troubleshooting.md).
 
 **`citation.undefined`** (alert). A cited key has no bibliography item: TeX printed `?` for it, and the export keeps

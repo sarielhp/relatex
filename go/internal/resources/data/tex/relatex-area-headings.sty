@@ -11,6 +11,9 @@
 % heading is what \@makechapterhead or \@makeschapterhead typesets, a part's runs from \@part
 % or \@spart to \@endpart. The matter commands close every open part and chapter.
 \newcommand{\ltd@chapterheadings}{%
+  % A chapter is numbered when \@chapter stepped its counter: its value as \chapter begins is kept (ltd.chapter_command);
+  % the headings records and labels use it, so it does not depend on the printed-area probe.
+  \@ifundefined{chapter}{}{\ltd@ifhookable\chapter{+}{\AddToHook{cmd/chapter/before}[relatex-chapter-number]{\directlua{ltd.chapter_command()}}}{}}%
   \@ifundefined{@makechapterhead}{}{%
     \directlua{ltd.chapter_levels()}%
     \ltd@chapterhead{@makechapterhead}\ltd@chapterhead{@makeschapterhead}%
@@ -42,6 +45,47 @@
 % A paragraph still open when a heading starts (a tabular ends in horizontal mode: array.sty \leavevmode)
 % ends before the heading is observed, so it belongs to the section that was open, not to the new one.
 \newcommand{\ltd@flushpar}{\ifhmode\par\fi}
+% \ltd@heading@read{CODE}: a heading's star, its short title in brackets and its title, given to CODE as {star}{short}{title}, a short
+% title that is not there as -NoValue-. They are read as LaTeX's own commands read them, the short title up to the first ] outside braces:
+% ltcmd's optional argument counts the brackets, and \section[On $[0,1)$]{Intervals} ran on to the end of the file (decision 264).
+% After a star the kernel reads no short title, the AMS classes and those made from them do: \ltd@heading@starred is what the document's
+% own \@startsection does, looked up by \ltd@heading@style before it is wrapped. memoir's reads a third title, for the running head, after
+% the short one: \ltd@heading@second.
+\ExplSyntaxOn
+\cs_new_protected:Npe \ltd@heading@read #1
+  {
+    \exp_not:N \@ifstar
+      { \exp_not:N \ltd@heading@starred {#1} }
+      {
+        \exp_not:N \kernel@ifnextchar [
+          { \exp_not:N \ltd@heading@short {#1} \exp_not:N \BooleanFalse }
+          { #1 { \exp_not:N \BooleanFalse } { \c_novalue_tl } }
+      }
+  }
+\cs_new_protected:Npe \ltd@heading@starplain #1 { #1 { \exp_not:N \BooleanTrue } { \c_novalue_tl } }
+\cs_new_protected:Npn \ltd@heading@starshort #1
+  { \kernel@ifnextchar [ { \ltd@heading@short {#1} \BooleanTrue } { \ltd@heading@starplain {#1} } }
+\cs_new_eq:NN \ltd@heading@starred \ltd@heading@starplain
+\cs_new_protected:Npn \ltd@heading@style
+  {
+    \cs_if_exist:NT \@startsection
+      {
+        \exp_args:Nee \str_if_in:nnT { \cs_replacement_spec:N \@startsection }
+          { \token_to_str:N \@ifstar \c_space_tl \c_left_brace_str \token_to_str:N \@dblarg }
+          { \cs_set_eq:NN \ltd@heading@starred \ltd@heading@starshort }
+        \exp_args:Nee \str_if_in:nnT { \cs_replacement_spec:N \@startsection } { \token_to_str:N \@trplargoom }
+          { \cs_set_eq:NN \ltd@heading@more \ltd@heading@running }
+      }
+  }
+\ExplSyntaxOff
+\def\ltd@heading@short#1#2[#3]{\let\ltd@heading@second\@empty\ltd@heading@more{#1{#2}{#3}}}
+\let\ltd@heading@more\@firstofone
+\def\ltd@heading@running#1{\kernel@ifnextchar[{\ltd@heading@running@{#1}}{#1}}
+\def\ltd@heading@running@#1[#2]{\def\ltd@heading@second{[{#2}]}#1}
+% \ltd@heading@again{COMMAND}{star}{short}{title}: the document's own command with what was read.
+\newcommand{\ltd@heading@again}[4]{\IfBooleanTF{#2}{\ltd@heading@set{#1*}}{\ltd@heading@set{#1}}{#3}{#4}}
+\newcommand{\ltd@heading@set}[3]{\IfNoValueTF{#2}{#1{#3}}{\expandafter\ltd@heading@put\expandafter{\ltd@heading@second}{#1[{#2}]}{#3}}}
+\newcommand{\ltd@heading@put}[3]{#2#1{#3}}
 % The PDF string hyperref makes of a heading's title for its bookmark (\texorpdfstring's second argument, papers2/1182).
 \newcommand{\ltd@pdfstring}[4]{\IfBooleanF{#1}{\ltd@ifhookon{pdfstring}{\ltd@pdfstring@read{#2}{#3}{#4}}{}}}
 \newcommand{\ltd@pdfstring@read}[3]{%
@@ -56,15 +100,15 @@
 % The outline level hyperref writes a heading of this name at (\toclevel@NAME), 0 when it has none.
 \newcommand{\ltd@bookmarklevel}[1]{\ifcsname toclevel@#1\endcsname\csname toclevel@#1\endcsname\else0\fi}
 \newcommand{\ltd@sectionheadings}{%
+  \ltd@heading@style
   \DeclareCommandCopy\ltd@section\section
-  \RenewDocumentCommand\section{s o m}{%
+  \protected\def\section{\ltd@heading@read\ltd@section@run}%
+  \def\ltd@section@run##1##2##3{%
     \ltd@pendingtitle
     \ltd@flushpar
     \directlua{ltd.section_begin()}%
     \ltd@pdfstring{##1}{section}{##2}{##3}%
-    \IfBooleanTF{##1}
-      {\ltd@section*{##3}}
-      {\IfNoValueTF{##2}{\ltd@section{##3}}{\ltd@section[##2]{##3}}}%
+    \ltd@heading@again{\ltd@section}{##1}{##2}{##3}%
     \directlua{ltd.section_end()}}%
   \let\ltd@section@wrapped\section
   \ifdefined\appendix\ifdefined\ltd@appendix@hooked\else
@@ -109,35 +153,57 @@
   \xdef\ltd@afterskip@negative{\ifdim\@tempskipa<\z@ true\else false\fi}%
   \endgroup}
 \newcommand{\ltd@legacyacmheadings}{%
+  \ltd@heading@style
   \NewCommandCopy\ltd@startsection\@startsection
-  \RenewDocumentCommand\@startsection{mmmmmm s o m}{%
+  \protected\def\@startsection##1##2##3##4##5##6{\ltd@heading@read{\ltd@startsection@run{##1}{##2}{##3}{##4}{##5}{##6}}}%
+  \def\ltd@startsection@run##1##2##3##4##5##6##7##8##9{%
     \ltd@pendingtitle
     \ltd@flushpar
     \ltd@afterskip@sign{##5}%
     \directlua{ltd.heading('\luaescapestring{##1}-@startsection',false,\ltd@afterskip@runin)}%
     \ltd@pdfstring{##7}{##1}{##8}{##9}%
-    \IfBooleanTF{##7}
-      {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}*{##9}}
-      {\IfNoValueTF{##8}
-        {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}{##9}}
-        {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}[##8]{##9}}}%
+    \ltd@heading@again{\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}}{##7}{##8}{##9}%
     \ltd@afterskip@sign{##5}%
     \directlua{ltd.heading('\luaescapestring{##1}-@startsection',true,\ltd@afterskip@runin)}}}
 \newcommand{\ltd@subheadings}{%
   \@ifundefined{@startsection}{}{%
+    \ltd@heading@style
     \NewCommandCopy\ltd@startsection\@startsection
-    \RenewDocumentCommand\@startsection{mmmmmm s o m}{%
+    \protected\def\@startsection##1##2##3##4##5##6{\ltd@heading@read{\ltd@startsection@run{##1}{##2}{##3}{##4}{##5}{##6}}}%
+    \def\ltd@startsection@run##1##2##3##4##5##6##7##8##9{%
       \ltd@pendingtitle
       \ltd@flushpar
       \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',false,
         \ltd@afterskip@runin)}\ltd@pdfstring{##7}{##1}{##8}{##9}\fi
-      \IfBooleanTF{##7}
-        {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}*{##9}}
-        {\IfNoValueTF{##8}
-          {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}{##9}}
-          {\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}[##8]{##9}}}%
+      \ltd@heading@again{\ltd@startsection{##1}{##2}{##3}{##4}{##5}{##6}}{##7}{##8}{##9}%
       \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',true,
         \ltd@afterskip@runin)}\fi}}%
   \@ifundefined{scr@startsection}{}{\ltd@komaheadings}}
+% A document LaTeX tags itself (\DocumentMetadata{tagging=on}) sets its headings with latex-lab's templates, never through
+% \@startsection or \@makechapterhead: every heading command calls \ParseLaTeXeHeading{NAME}{STAR}{KEYS}{TITLE}, observed
+% in place of the wrappers above. \@svsec, which latex-lab leaves alone, gets the number for the probe, and the bookmark
+% is the text latex-lab made of the title and its keys.
+\ExplSyntaxOn
+\cs_if_exist:NT \ParseLaTeXeHeading
+  {
+    \cs_set_eq:NN \ltd@genericheadings \prg_do_nothing:
+    \cs_set_eq:NN \ltd@amsheadings \prg_do_nothing:
+    \AddToHookWithArguments{cmd/ParseLaTeXeHeading/before}[relatex-section]
+      {
+        \ltd@flushpar
+        \cs_set_eq:NN \@svsec \scan_stop:
+        \directlua{ltd.lab_heading('\luaescapestring{\tl_to_str:n{#1}}',
+          '\luaescapestring{\cs_replacement_spec:c { template~instance~>~heading/#1 }}')}
+      }
+    \AddToHook{cmd/ParseLaTeXeHeading/after}[relatex-section]
+      {
+        % amsart sets the heading of its contents as a section of no counter: \theheading is then \the itself.
+        \tl_if_empty:NF \l__head_name_tl { \protected@edef \@svsec { \theheading } }
+        \tl_if_empty:NF \l__head_bookmark_tl
+          { \ltd@ifhookon{pdfstring}{ \exp_args:Nno \ltd@pdfstring@read { \l__head_name_tl } { \c_novalue_tl } { \l__head_bookmark_tl } }{} }
+        \directlua{ltd.lab_heading()}
+      }
+  }
+\ExplSyntaxOff
 \PopDefaultHookLabel
 \endinput

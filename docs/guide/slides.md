@@ -1,6 +1,6 @@
 # Slides (Beamer)
 
-reLaTeX converts a Beamer deck into a reading page with one section per frame. It is meant for
+reLaTeX converts a Beamer deck into a reading page with one section per titled frame. It is meant for
 lecture slides that students read, search and listen to, not for presenting: the result has no
 slide layout and no overlays.
 

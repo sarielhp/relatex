@@ -50,6 +50,8 @@ type RoleFact struct {
 	Profile, Role, Tap, Case, Lines, Label, Unobserved string
 	HasProfile, HasUnobserved                          bool
 	Spans                                              []RoleSpanRef
+	Beside                                             []int64 // the author groups whose addresses stand side by side
+	Behind                                             []int64 // the author groups begun by what stands behind an e-mail
 	Typed                                              TypedProbe
 }
 
@@ -118,19 +120,31 @@ type RoleFront struct { //nolint:recvcheck // Mutating methods use *RoleFront; r
 	TitleTyped, NamesTyped string
 	// TitleMark: the title's typed text ends with raised note symbols (amsart's \thanks mark, a formula): no title text.
 	TitleMark bool
+	// TitleSign: the title ends with a note symbol printed at the size of its words ("Pathfinding with A*"): title text.
+	TitleSign bool
 	// AddressStyle is the case of the addresses ("smallcaps" prints every letter as a capital).
 	AddressStyle string
 	// NamesUnproven: the profile prints one name per author entry (lines "one": beamer steps the entry at each \and),
 	// and an entry read as several names; the names are not typed (Authors is empty).
 	NamesUnproven bool
+	// NamesHandset: the author block is rows set by hand (lines "handset": a conference style prints \author in a table), where
+	// neither the space between two names nor a row tells what is a name; the names are not typed (Authors is empty).
+	NamesHandset bool
 	// NamesRunIn is the printed names text when italic text is set among the names (an affiliation run in: papers6/1147); the
 	// names are not typed (Authors is empty).
 	NamesRunIn string
+	// unnamed are the entries read where no name is typed (NamesUnproven, NamesHandset, NamesRunIn): their address lines and e-mails are
+	// declared with the loss.
+	unnamed []RoleAuthor
+	// authorLines are the lines of the authors role as the reading has them, marks delimited (declareAuthorLines).
+	authorLines []string
 	// roles holds, by role, whether the profile taps it and what the tap observed.
 	roles map[string]roleState
 	// printed holds, by role, the text of each span TeX marked (raw items, folded as rolemerge.go compares): what a typed
 	// value must be made of.
 	printed map[string][]string
+	// listed are the addresses the brace lists of the e-mail role mean.
+	listed map[string]bool
 	// upper holds the roles whose printed text is compared in capitals (the class prints them in capitals or small capitals).
 	upper map[string]bool
 }
@@ -148,6 +162,8 @@ type RoleAuthor struct {
 	// Unclaimed are the address lines of the author's entry that no name of it claims (llncs's \institute{A \and B} under
 	// authors with no \inst): printed, bound to nobody. Set on the entry's first author.
 	Unclaimed []string
+	// Unowned are e-mails printed with the author's entry that are not the author's (disownMisplaced) or nobody's (deal).
+	Unowned []string
 }
 
 // roleState is a role's tap: whether the profile has one, and whether it observed (an observed absence, a tap that
@@ -162,8 +178,8 @@ const formulaMark = "￼"
 
 // roleSpan is the printed text of one span of marked flow items.
 type roleSpan struct {
-	owner, first int64
-	inst         int64
+	owner, first, last int64
+	inst               int64
 	// call is the call of a between entry the span lies in (one acmart \affiliation), 0 for none: its lines are one value.
 	call int64
 	// size is the font size of the span's first glyph (sp), 0 when it has none; footnote: the span is a footnote's text.
@@ -193,7 +209,7 @@ func factSpans(fact RoleFact, owners map[int64][]FlowItem, sizes printing, marke
 		text := spanText(owners[span.Owner], span.First, span.Last, sizes, marked)
 		if text != "" && !sizes.inFormula(span.Owner, text, formulas) {
 			spans = append(spans, roleSpan{
-				owner: span.Owner, first: span.First,
+				owner: span.Owner, first: span.First, last: span.Last,
 				inst: max(span.Inst, 1), call: span.Call, text: text, joins: span.Joins,
 				size:     sizes.firstSize(owners[span.Owner], span.First, span.Last),
 				footnote: sizes.footnotes[span.Owner],
@@ -204,7 +220,7 @@ func factSpans(fact RoleFact, owners map[int64][]FlowItem, sizes printing, marke
 		return cmp.Or(cmp.Compare(a.owner, b.owner), cmp.Compare(a.first, b.first))
 	})
 	spans = slices.DeleteFunc(spans, func(span roleSpan) bool { return accentBase(span, spans, sizes) })
-	return joinLines(spans)
+	return joinLines(sizes.withoutHoledCopies(spans))
 }
 
 func drawnLinks(fact RoleFact, owners map[int64][]FlowItem) map[int64]bool {
@@ -268,7 +284,12 @@ func joinLines(spans []roleSpan) []roleSpan {
 	for _, span := range spans {
 		key := [2]int64{span.owner, span.inst}
 		if at, ok := last[key]; ok && span.joins {
+			// An e-mail inside an address (jmlr.cls's \Email) leaves the commas on both sides of it.
+			if rest, found := strings.CutPrefix(span.text, ","); found && strings.HasSuffix(kept[at].text, ",") {
+				span.text = strings.TrimSpace(rest)
+			}
 			kept[at].text += " " + span.text
+			kept[at].last = max(kept[at].last, span.last)
 			continue
 		}
 		last[key] = len(kept)
@@ -344,6 +365,9 @@ func roleFactsTyped(list []RoleFact) (profile string, facts map[string]RoleFact)
 // RoleNoProfileTyped reports whether the stream says no profile matched the paper's class.
 func RoleNoProfileTyped(data StreamData) bool { return data.HasNoProfile }
 
+// emptyValue is what TeX records of a role whose value was empty when \maketitle ran (\author{}): it prints nothing.
+const emptyValue = "empty value"
+
 // RoleShadowTyped reads the role-marked front matter from typed StreamData.
 func RoleShadowTyped(data StreamData) (RoleFront, bool) {
 	profile, facts := roleFactsTyped(data.RoleFacts)
@@ -351,12 +375,13 @@ func RoleShadowTyped(data StreamData) (RoleFront, bool) {
 		return RoleFront{}, false
 	}
 	owners, sizes := flowItemsTyped(data.Flows), printingOfTyped(data)
-	shadow := RoleFront{Profile: profile, roles: map[string]roleState{}, printed: rolePrinted(facts, owners), upper: upperRoles(facts)}
+	shadow := RoleFront{Profile: profile, roles: map[string]roleState{}, printed: sizes.rolePrinted(facts, owners), upper: upperRoles(facts)}
 	spans := map[string][]roleSpan{}
 	for role, fact := range facts {
-		shadow.roles[role] = roleState{observed: !fact.HasUnobserved || fact.Unobserved == "tap not executed", why: fact.Unobserved}
+		shadow.roles[role] = roleState{observed: !fact.HasUnobserved || fact.Unobserved == "tap not executed" || fact.Unobserved == emptyValue, why: fact.Unobserved}
 		spans[role] = labelled(factSpans(fact, owners, sizes, markedRoles[role]), fact)
 	}
+	ofNamedAuthors(spans, owners)
 	for _, role := range []string{"title", "abstract", "keywords"} {
 		if slices.ContainsFunc(spans[role], func(span roleSpan) bool { return !span.footnote }) {
 			spans[role] = slices.DeleteFunc(spans[role], func(span roleSpan) bool { return span.footnote })
@@ -373,6 +398,9 @@ func RoleShadowTyped(data StreamData) (RoleFront, bool) {
 	if facts["authors"].Lines == "sized" {
 		spans["authors"] = sizeGroups(spans["authors"])
 	}
+	if facedAuthors[profile] {
+		spans["authors"], spans["address"] = sizes.byFace(spans["authors"], spans["address"], owners)
+	}
 	shadow.Title = roleText(facts["title"], spans["title"])
 	shadow.Abstract = roleText(facts["abstract"], spans["abstract"])
 	shadow.Abstract.Text = trimAbstractLabel(shadow.Abstract.Text)
@@ -380,24 +408,33 @@ func RoleShadowTyped(data StreamData) (RoleFront, bool) {
 	shadow.Keywords.Text = keywordsLabel.ReplaceAllString(shadow.Keywords.Text, "")
 	shadow.PACS = roleText(facts["pacs"], spans["pacs"])
 	for _, span := range dedupe(spans["date"]) {
-		shadow.DateLines = append(shadow.DateLines, span.text)
+		shadow.DateLines = append(shadow.DateLines, sizes.withEpsilon(span.text))
 	}
 	for _, span := range dedupe(spans["urladdr"]) {
 		label := spanItemsText(owners[span.owner], 1, span.first-1)
 		shadow.WebLines = append(shadow.WebLines, strings.TrimSpace(label+" "+span.text))
 	}
-	shadow.Authors = roleAuthors(spans, facts["authors"].Lines == "names")
+	shadow.Authors, shadow.listed = roleAuthors(spans, facts["authors"].Lines == "names", facts["address"]), listedEmails(spans["email"])
+	for _, span := range spans["authors"] {
+		shadow.authorLines = append(shadow.authorLines, span.text)
+	}
 	if facts["authors"].Lines == "one" && len(shadow.Authors) > len(byInstance(spans["authors"])) {
-		shadow.Authors, shadow.NamesUnproven = nil, true
+		shadow.Authors, shadow.unnamed, shadow.NamesUnproven = nil, shadow.Authors, true
+	}
+	if facts["authors"].Lines == "handset" && len(shadow.Authors) > 0 {
+		shadow.Authors, shadow.unnamed, shadow.NamesHandset = nil, shadow.Authors, true
 	}
 	if profile == "IEEEtran" && sizes.italicRunIn(facts["authors"], owners) && len(shadow.Authors) > 0 {
-		shadow.Authors, shadow.NamesRunIn = nil, roleText(facts["authors"], spans["authors"]).Text
+		shadow.NamesRunIn = roleText(facts["authors"], spans["authors"]).Text
+		shadow.Authors, shadow.unnamed = nil, shadow.Authors
 	}
 	bindNoteEmails(shadow.Authors, allInstances(spans["thanks"]), noteAddresses[profile])
 	shadow.dropStrayWebAddresses()
+	shadow.disownMisplaced()
 	shadow.NamesStyle = roleText(facts["authors"], spans["authors"]).Style
 	shadow.TitleTyped, shadow.NamesTyped = typedText(facts["title"]), typedText(facts["authors"])
 	shadow.TitleMark = raisedNoteMark(facts["title"])
+	shadow.TitleSign = !shadow.TitleMark && endsInSign(factSpans(facts["title"], owners, sizes, true))
 	shadow.AddressStyle = roleText(facts["address"], nil).Style
 	shadow.bindContactEmails(roleText(facts["contact"], spans["contact"]).Text)
 	return shadow, true
@@ -502,13 +539,24 @@ func trimAbstractLabel(text string) string {
 	return text
 }
 
+// AbstractHeading reports whether a paragraph is the abstract's own heading alone, which the typed abstract leaves out.
+func AbstractHeading(text string) bool {
+	text = strings.TrimSpace(text)
+	return text != "" && trimAbstractLabel(text) == ""
+}
+
 // roleAuthors binds, per author number, the names (the first line of the authors role, split where the page prints a
 // separator), the further lines of it (an e-mail or an address, as the class's block set them) and the lines of the
 // list roles (roleauthors.go). With namesLines (acmart: the addresses are a role of their own) every line of the authors
 // role that is not an e-mail prints names.
-func roleAuthors(spans map[string][]roleSpan, namesLines bool) []RoleAuthor {
+func roleAuthors(spans map[string][]roleSpan, namesLines bool, address RoleFact) []RoleAuthor {
+	switched := address.Tap == switchedTap
+	nobodys := joinBehind(spans, &address)
 	names := byInstance(spans["authors"])
 	count := int64(0)
+	for inst := range nobodys {
+		count = max(count, inst)
+	}
 	for inst := range names {
 		count = max(count, inst)
 	}
@@ -523,6 +571,11 @@ func roleAuthors(spans map[string][]roleSpan, namesLines bool) []RoleAuthor {
 	var notes []foreignNotes
 	for inst := int64(1); inst <= count; inst++ {
 		extra := slices.Concat(lists["address"][inst], lists["curraddr"][inst], lists["email"][inst])
+		if switched && len(names[inst]) == 0 && len(lists["email"][inst]) == 0 && (len(authors) > 0 || len(extra) == 0) {
+			notes = append(notes, foreignNotes{from: len(authors), to: len(authors)}) // bindMarksAcross counts the groups
+			authors = leaveUnclaimed(authors, slices.Concat(nobodys[inst], extra))
+			continue
+		}
 		lines := namesFirst(names[inst])
 		if namesLines {
 			lines = joinNameLines(lines)
@@ -531,8 +584,17 @@ func roleAuthors(spans map[string][]roleSpan, namesLines bool) []RoleAuthor {
 		if namesLines {
 			emailsInOrder(bound)
 		}
+		emails := ofInstance(spans["email"], inst)
+		dealListed(bound, emails)
+		dealAddresses(bound, ofInstance(spans["address"], inst), emails)
+		if slices.Contains(address.Beside, inst) {
+			disownBeside(bound)
+		}
 		notes = append(notes, foreignNotes{notes: apart, from: len(authors), to: len(authors) + len(bound)})
 		authors = append(authors, bound...)
+	}
+	if switched {
+		bindMarksAcross(authors, notes, lists["address"])
 	}
 	bindForeignNotes(authors, notes)
 	return authors

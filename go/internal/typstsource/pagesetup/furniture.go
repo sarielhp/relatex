@@ -67,7 +67,19 @@ type furnSegment struct {
 	// total prints as recorded (a deck total, furnframes.go).
 	frames int
 	fixed  bool
+	// untitled is the number of the deck's frames before the first recorded frame number (furnframes.go).
+	untitled int
+	// counted is 1 + the index of the word whose number counts the pages while the rest of the segment
+	// stays (furncounted.go; 0: none), lead the text joined before that number.
+	counted int
+	lead    string
+	// joined is the distance to the next segment when the two are one part of the line (furnspread.go; 0: none).
+	joined float64
 	x0, x1 float64 // its recorded extent (furnplace.go), 0 for a segment the writer built
+	// calls: the stand-ins of the names of headings in its words, each with its Typst; grown: the width it may take
+	// with the longest of the names (furnheads.go).
+	calls []string
+	grown float64
 }
 
 // furnLine is one recorded head or foot line.
@@ -75,6 +87,7 @@ type furnLine struct {
 	segments []furnSegment
 	size     float64   // the line's recorded font size in points, 0 when not recorded
 	style    furnStyle // the recorded run's family, series and size
+	base     float64   // the recorded baseline's y, 0 when a glyph records none
 	scripted bool      // a glyph is set as a script (a formula): the line's text is not printed
 }
 
@@ -88,6 +101,7 @@ type furnPattern struct {
 	offset  int        // the folio sequence's offset from the page index (a volume starting at page 215: 214)
 	body    float64    // the document's body size in points (a line set apart from it prints at its own size)
 	place   *furnPlace // a recorded slide deck's lines print at their recorded places (furnplace.go); nil otherwise
+	block   furnPlace  // the text block's sides on an odd page, which every page's segments are recorded against
 }
 
 // furnWord is one layout word as furniture sees it: text and its first box.
@@ -96,6 +110,7 @@ type furnWord struct {
 	x0, y0, x1, y1 float64
 	size, minSize  float64
 	index          int               // the word's index in its LayoutPage.Words
+	folioRow       bool              // a folio the record holds as a row of its own (furnfoliorow.go)
 	kerned         bool              // set apart from the previous word by a kern, not a space (furnMarkKerned)
 	style          furnStyle         // the matched decoration row's recorded text style
 	glyphs         []layoutGlyphLink // the word's recorded glyphs (furnsmallcaps.go reads their sizes and baselines)
@@ -109,16 +124,19 @@ type furnWord struct {
 // Every page of the part is read (up to furnSampleLimit). A class prints a band only
 // when at least two of its pages agree on it (a strict majority of the class): one
 // page cannot tell a running head from a title or a body line set apart. The first
-// page prints only its folio and the lines a body class prints. Fewer than three pages
+// page prints only its folio and the lines a body class prints, or the lines of its record. Fewer than three pages
 // in the part read no pattern unless a decoration record is present, whose rows (the
 // output routine's own) are authoritative. When unsure nothing prints: missing furniture
 // is a lesser defect than wrong furniture. With a decoration record (furnrecord.go) the
 // head and foot lines are the recorded ones; without one, the gates below find them.
 func furnitureFromPages(pages []LayoutPage, setup PageSetup, recorded furnRecorded, lastPage int) furnPattern {
-	return furnitureFromPagesWithNumbers(pages, setup, recorded, lastPage, nil)
+	return furnitureFromPagesWithNumbers(pages, setup, recorded, lastPage, nil, nil)
 }
 
-func furnitureFromPagesWithNumbers(pages []LayoutPage, setup PageSetup, recorded furnRecorded, lastPage int, pageNumbers map[int64]string) furnPattern {
+// furnitureFromPagesWithNumbers is furnitureFromPages with the printed page numbers and, when mark is given, the names of
+// headings marked in the pages' lines (furnheads.go) before their folios are read.
+func furnitureFromPagesWithNumbers(pages []LayoutPage, setup PageSetup, recorded furnRecorded, lastPage int, pageNumbers map[int64]string,
+	mark func([]LayoutPage, []map[string][]furnLine)) furnPattern {
 	if len(pages) == 0 || (recorded == nil && (len(pages) < 3 || SlideSized(setup.Width, setup.Height))) {
 		return furnPattern{}
 	}
@@ -127,6 +145,47 @@ func furnitureFromPagesWithNumbers(pages []LayoutPage, setup PageSetup, recorded
 		return furnPattern{}
 	}
 	sampled := pages[:min(len(pages), furnSampleLimit)]
+	perPage := furnPageLines(sampled, setup, recorded)
+	deck := recorded != nil && SlideSized(setup.Width, setup.Height)
+	if mark != nil {
+		mark(sampled, perPage)
+	}
+	offset := furnMarkNumbers(perPage, lastPage, deck, pageNumbers)
+	first := map[string][]furnLine{}
+	if recorded != nil {
+		first = furnFirstPage(perPage[0])
+	}
+	furnReduceUnsure(perPage)
+	pattern := furnPattern{byClass: map[string]map[string][]furnLine{}, offset: offset, body: setup.TextSize,
+		block: furnPlace{left: left, right: right, top: setup.Top}}
+	if deck {
+		pattern.place = &furnPlace{left: left, right: right}
+	}
+	for _, class := range furnBodyClasses(perPage) {
+		pattern.byClass[class] = map[string][]furnLine{}
+		for _, band := range []string{"head", "foot"} {
+			if lines, ok := furnClassPattern(perPage, class, band, offset, recorded != nil); ok {
+				pattern.byClass[class][band] = lines
+			}
+		}
+	}
+	pattern.byClass["first"] = first
+	if recorded == nil {
+		pattern.byClass["first"] = pattern.firstPageLines(perPage[0])
+	}
+	for _, bands := range pattern.byClass {
+		for _, lines := range bands {
+			if len(lines) > 0 {
+				return pattern
+			}
+		}
+	}
+	return furnPattern{}
+}
+
+// furnPageLines is each sampled page's head and foot lines, read from the record or by the gates, their
+// segments placed as on an odd page.
+func furnPageLines(sampled []LayoutPage, setup PageSetup, recorded furnRecorded) []map[string][]furnLine {
 	// The block's edges are the derived setup's margins: the top margin's lower edge is
 	// where the block starts, so a head line's top stands above it and a foot line's
 	// bottom below the bottom margin's upper edge. A second gate from the pages' own word
@@ -138,40 +197,39 @@ func furnitureFromPagesWithNumbers(pages []LayoutPage, setup PageSetup, recorded
 	headPct, footPct := furniturePctGates(sampled)
 	perPage := make([]map[string][]furnLine, len(sampled))
 	for index, page := range sampled {
+		left, right, shift := setup.furnBlock(pageNumberOf(page, index))
 		if recorded != nil {
 			head, foot := recorded[index].furnSplit(setup.Top)
 			perPage[index] = map[string][]furnLine{"head": furnLinesOf(head, left, right), "foot": furnLinesOf(foot, left, right)}
+			furnShift(perPage[index], shift)
+			perPage[index][furnUnplaced] = furnUnplacedRow(recorded[index])
 			continue
 		}
 		perPage[index] = map[string][]furnLine{
 			"head": furnitureLines(page, "head", left, right, headGate, headPct, setup.Pitch),
 			"foot": furnitureLines(page, "foot", left, right, footGate, footPct, setup.Pitch),
 		}
+		furnShift(perPage[index], shift)
 	}
-	deck := recorded != nil && SlideSized(setup.Width, setup.Height)
-	offset := furnMarkNumbers(perPage, lastPage, deck, pageNumbers)
-	furnReduceUnsure(perPage)
-	pattern := furnPattern{byClass: map[string]map[string][]furnLine{}, offset: offset, body: setup.TextSize}
-	if deck {
-		pattern.place = &furnPlace{left: left, right: right}
-	}
-	for _, class := range []string{"odd", "even"} {
-		pattern.byClass[class] = map[string][]furnLine{}
-		for _, band := range []string{"head", "foot"} {
-			if lines, ok := furnClassPattern(perPage, class, band, offset, recorded != nil); ok {
-				pattern.byClass[class][band] = lines
+	return perPage
+}
+
+// furnFirstPage is what the first page prints of its recorded lines: each whole, as LaTeX's output routine set
+// it on that page (a journal's notice under the title, papers6/1518's "Under consideration for publication in
+// J. Fluid Mech."), a line holding a formula with its folio alone.
+func furnFirstPage(bands map[string][]furnLine) map[string][]furnLine {
+	out := map[string][]furnLine{}
+	for band, lines := range bands {
+		for _, line := range lines {
+			if line.scripted {
+				line = furnFolioSegments(line)
+			}
+			if len(line.segments) > 0 {
+				out[band] = append(out[band], line)
 			}
 		}
 	}
-	pattern.byClass["first"] = pattern.firstPageLines(perPage[0])
-	for _, bands := range pattern.byClass {
-		for _, lines := range bands {
-			if len(lines) > 0 {
-				return pattern
-			}
-		}
-	}
-	return furnPattern{}
+	return out
 }
 
 // furnReduceUnsure strips what cannot print as recorded text: a line holding a formula
@@ -200,10 +258,10 @@ func furnReduceUnsure(perPage []map[string][]furnLine) {
 // furnFolioAloneBesideNumbers reduces each folio segment that holds another number to
 // its folio token.
 func furnFolioAloneBesideNumbers(line furnLine) furnLine {
-	out := furnLine{size: line.size, style: line.style}
+	out := furnLine{size: line.size, style: line.style, base: line.base}
 	for _, segment := range line.segments {
-		if segment.folio >= 0 && furnOtherNumber(segment) {
-			segment = furnSegment{words: []string{segment.words[segment.folio]}, folio: 0, class: segment.class, frames: segment.frames}
+		if segment.folio >= 0 && segment.counted != segment.folio+1 && furnOtherNumber(segment) {
+			segment = segment.folioAlone()
 		}
 		out.segments = append(out.segments, segment)
 	}
@@ -277,7 +335,12 @@ func furnLinesOf(picked [][]furnWord, left, right float64) []furnLine {
 			if style.single && style.size > 0 {
 				size = style.size
 			}
-			out = append(out, furnLine{segments: segments, size: size, style: style, scripted: furnScripted(line)})
+			scripted := furnScripted(line)
+			if marked, ok := furnMarkScripts(line); scripted && ok {
+				segments, scripted = furnSegments(marked, left, right), false
+			}
+			base, _ := furnLineBaseline(line)
+			out = append(out, furnLine{segments: segments, size: size, style: style, base: base, scripted: scripted})
 		}
 	}
 	if len(out) == 0 {
@@ -293,7 +356,7 @@ func furnSortedLines(lines [][]furnWord) ([][]furnWord, []float64) {
 	for index, line := range lines {
 		sum := 0.0
 		for _, word := range line {
-			sum += (word.y0 + word.y1) / 2
+			sum += float64((word.y0 + word.y1) / 2)
 		}
 		centres[index] = sum / float64(len(line))
 	}
@@ -419,7 +482,7 @@ func layoutLines(page LayoutPage) [][]furnWord {
 	lines := [][]furnWord{}
 	centres := []float64{}
 	for _, word := range words {
-		centre := (word.y0 + word.y1) / 2
+		centre := float64((word.y0 + word.y1) / 2)
 		if len(lines) > 0 && absFloat(centre-centres[len(centres)-1]) <= 5.0 {
 			lines[len(lines)-1] = append(lines[len(lines)-1], word)
 			n := float64(len(lines[len(lines)-1]))
@@ -502,7 +565,8 @@ func furnSegmentOf(run []furnWord, left, right float64) furnSegment {
 // word at the left edge): amsart sets its head as \hfil text \hfil \llap{folio}, the folio of
 // no width, so the text is centred on the whole block, and a long centred title ends closer
 // to the folio than furnSegmentGapPt (papers/0051: 10.7pt; papers2/0431: 7.3pt): the folio
-// printed beside the centred text, not at the edge. Any other run keeps its number: a
+// printed beside the centred text, not at the edge. A number printed over the end of a title too long for the
+// line is no part of it either. Any other run keeps its number: a
 // right-set "Title \quad 3", or a line from the left edge ending in a year.
 func furnSplitEdgeFolio(run []furnWord, left, right float64) [][]furnWord {
 	if len(run) < 2 {
@@ -510,10 +574,15 @@ func furnSplitEdgeFolio(run []furnWord, left, right float64) [][]furnWord {
 	}
 	bound := furnEdgeShare * (right - left)
 	first, last := run[0], run[len(run)-1]
-	if _, ok := folioToken(last.text); ok && absFloat(last.x1-right) <= bound && furnCentred(run[:len(run)-1], left, right) {
+	if _, ok := folioToken(last.text); ok && last.x0 > right && last.x0 < run[len(run)-2].x1+furnEdgeSlack {
 		return [][]furnWord{run[:len(run)-1], {last}}
 	}
-	if _, ok := folioToken(first.text); ok && absFloat(first.x0-left) <= bound && furnCentred(run[1:], left, right) {
+	if _, ok := folioToken(last.text); ok && absFloat(last.x1-right) <= bound &&
+		(furnCentred(run[:len(run)-1], left, right) || (last.folioRow && furnMiddle(run[:len(run)-1], left, right))) {
+		return [][]furnWord{run[:len(run)-1], {last}}
+	}
+	if _, ok := folioToken(first.text); ok && absFloat(first.x0-left) <= bound &&
+		(furnCentred(run[1:], left, right) || (first.folioRow && furnMiddle(run[1:], left, right))) {
 		return [][]furnWord{{first}, run[1:]}
 	}
 	return [][]furnWord{run}
@@ -525,8 +594,13 @@ func furnSplitEdgeFolio(run []furnWord, left, right float64) [][]furnWord {
 // of the right one has its centre near the block's too).
 func furnCentred(run []furnWord, left, right float64) bool {
 	bound := furnCentreShare * (right - left)
-	x0, x1 := run[0].x0, run[len(run)-1].x1
-	return absFloat((x0+x1)/2-(left+right)/2) <= bound && x0-left > bound && right-x1 > bound
+	return furnMiddle(run, left, right) && run[0].x0-left > bound && right-run[len(run)-1].x1 > bound
+}
+
+// furnMiddle reports whether a run's centre is the block's, within furnCentreShare of the block width.
+func furnMiddle(run []furnWord, left, right float64) bool {
+	middle := float64((run[0].x0 + run[len(run)-1].x1) / 2)
+	return absFloat(middle-float64((left+right)/2)) <= furnCentreShare*(right-left)
 }
 
 // furnClass is a segment's horizontal position class from its extent [x0, x1] in the block
@@ -537,14 +611,14 @@ func furnCentred(run []furnWord, left, right float64) bool {
 func furnClass(x0, x1, left, right float64) string {
 	bound := furnEdgeShare * (right - left)
 	nearLeft, nearRight := absFloat(x0-left), absFloat(x1-right)
-	nearCentre := absFloat((x0+x1)/2 - (left+right)/2)
+	nearCentre := absFloat(float64((x0+x1)/2) - float64((left+right)/2))
 	switch {
 	case nearLeft <= bound && nearLeft < nearCentre && nearLeft <= nearRight:
 		return "left"
 	case nearRight <= bound && nearRight < nearCentre:
 		return "right"
 	}
-	fraction := ((x0+x1)/2 - left) / (right - left)
+	fraction := (float64((x0+x1)/2) - left) / (right - left)
 	switch {
 	case fraction < 0.35:
 		return "left"

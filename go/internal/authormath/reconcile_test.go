@@ -8,6 +8,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/stagefail"
+	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
 func TestLocatedAuthorTeXUsesTheSameVerificationCacheAndAnnotation(t *testing.T) {
@@ -36,7 +37,7 @@ func TestLocatedAuthorTeXUsesTheSameVerificationCacheAndAnnotation(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := &verification{macros: macros, nodes: nodes}
+	v := &verification{macros: macros, nodes: nodes, doctor: texsandbox.Current(engine)}
 	candidates := v.candidates()
 	if len(candidates) != 1 {
 		t.Fatalf("got %d candidates for $x$", len(candidates))
@@ -46,6 +47,21 @@ func TestLocatedAuthorTeXUsesTheSameVerificationCacheAndAnnotation(t *testing.T)
 		t.Fatal(err)
 	}
 	assertCanonicalRecord(t, nodes[0].TeX.Map(), `{"form":"inline","status":"verified","text":"x"}`)
+}
+
+// The MathML of a candidate is kept for the TeX installation that typeset it only.
+func TestCacheKeyNamesTheInstallation(t *testing.T) {
+	key := func(fingerprint string) string {
+		v := &verification{root: t.TempDir(), doctor: &texsandbox.Doctor{Report: map[string]any{"fingerprint": fingerprint}}}
+		return v.cacheKey(candidate{source: "$x$"})
+	}
+	first, again, other := key("one"), key("one"), key("another")
+	if first == other {
+		t.Fatal("two TeX installations share a kept formula")
+	}
+	if first != again {
+		t.Fatal("one TeX installation does not find its kept formula again")
+	}
 }
 
 func TestVerifySourceReturnsMissingEngine(t *testing.T) {

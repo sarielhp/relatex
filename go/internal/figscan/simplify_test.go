@@ -3,6 +3,7 @@ package figscan
 import (
 	"math"
 	"testing"
+	"time"
 )
 
 func sineLine(n int) []Point {
@@ -50,5 +51,21 @@ func TestSimplifyClosedKeepsCorners(t *testing.T) {
 	part := simplifyPart(Part{Shape: ShapePolygon, Closed: true, Points: points})
 	if part.Original != 20 || len(part.Points) != 4 {
 		t.Fatalf("original %d, kept %v", part.Original, part.Points)
+	}
+}
+
+// A long path that runs between the same three points has as many corners as points; it is given up at once.
+func TestSimplifyAPathThatComesBack(t *testing.T) {
+	corners := []Point{{10, 10}, {90, 10}, {50, 90}}
+	points := make([]Point, 0, 100_000)
+	for index := range cap(points) {
+		points = append(points, corners[index%3])
+	}
+	for _, closed := range []bool{false, true} {
+		began := time.Now()
+		got := simplifyPart(Part{Shape: ShapePolyline, Points: points, Closed: closed})
+		if took := time.Since(began); took > 5*time.Second || len(got.Points) > simplifyLimit || got.Original != len(points) {
+			t.Errorf("closed %v: %v, %d points of %d", closed, took, len(got.Points), got.Original)
+		}
 	}
 }

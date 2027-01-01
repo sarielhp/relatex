@@ -282,9 +282,11 @@ func containsEql(list []any, value any) bool {
 
 // uniqueValues is Array#uniq (eql?).
 func uniqueValues(list []any) []any {
-	result := []any{}
+	result := make([]any, 0, len(list))
+	seen := make(map[string]bool, len(list))
 	for _, value := range list {
-		if !containsEql(result, value) {
+		if name := key(value); !seen[name] {
+			seen[name] = true
 			result = append(result, value)
 		}
 	}

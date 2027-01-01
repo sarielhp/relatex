@@ -216,6 +216,27 @@ func HeaderScopesJSON(root string, data []byte) map[string]string {
 	return HeaderScopesFromRecord(root, mapped, nil)
 }
 
+// PresentationalJSON is PresentationalRecord of a grid encoded as JSON; typeOf names the type of a node of the document.
+func PresentationalJSON(root string, data []byte, typeOf func(id string) string) bool {
+	grid, err := canonjson.Decode(bytes.NewReader(data))
+	if err != nil {
+		return false
+	}
+	mapped, _ := grid.(map[string]any)
+	nodes := map[string]any{}
+	cells, _ := mapped["cells"].([]any)
+	for _, value := range cells {
+		cell, _ := value.(map[string]any)
+		children, _ := cell["children"].([]any)
+		for _, child := range children {
+			if id, ok := child.(string); ok {
+				nodes[id] = map[string]any{"type": typeOf(id)}
+			}
+		}
+	}
+	return mapped != nil && PresentationalRecord(root, mapped, nodes)
+}
+
 // PresentationalRecord reports whether a document grid writes role="presentation".
 func PresentationalRecord(root string, raw, nodes map[string]any) bool {
 	dec := newGridDecoder(root)

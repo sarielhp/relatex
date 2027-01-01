@@ -268,3 +268,18 @@ func TestFigureIdentityIncludesRotation(t *testing.T) {
 		}
 	}
 }
+
+// A drawn picture cut without the text around it keeps the description written for its cut of the page as printed.
+func TestADrawnPictureIsKnownByItsPrintedCut(t *testing.T) {
+	asset := map[string]any{"schema_version": mediamodel.MediaVersion, "metadata": map[string]any{},
+		"representations": map[string]any{"original": map[string]any{"sha256": "cut"}}}
+	document := map[string]any{"assets": map[string]any{"items": map[string]any{"cut": asset}}}
+	span := map[string]any{"asset": "cut"}
+	if got := originalDigest(document, span, "shown"); got != "cut" {
+		t.Errorf("an unchanged cut is %q", got)
+	}
+	asset["metadata"] = map[string]any{mediamodel.PrintedCut: "printed"}
+	if got := originalDigest(document, span, "shown"); got != "printed" {
+		t.Errorf("a cut without its neighbours is %q, not its printed cut", got)
+	}
+}

@@ -1,19 +1,35 @@
 package pdftag
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/sarielhp/relatex/internal/tablemodel"
+)
 
 // A longtable can have one logical header and several prints of its cells.
 // Match only a recorded source cell in this grid, never equal text or size.
 type nativePrintRow struct {
-	Cells []nativePrintCell `json:"cells"`
+	Cells  []nativePrintCell `json:"cells"`
+	Origin []float64         `json:"origin_sp"`
+	Width  float64           `json:"width"`
+}
+
+// placed is where the row is printed; one without a place counts as the next line of the column.
+func (r nativePrintRow) placed(role string) tablemodel.Placed {
+	if len(r.Origin) == 0 {
+		return tablemodel.Placed{Role: role}
+	}
+	return tablemodel.Placed{Left: r.Origin[0], Right: r.Origin[0] + r.Width, Top: r.Origin[len(r.Origin)-1], Role: role}
 }
 
 type nativePrintCell struct {
 	Cell *int `json:"cell"`
 }
 
+// repeatedPages are the pages of the cells printed on several, the one whose print is content first: a foot's last, any other's
+// first.
 func repeatedPages(grids []*tableGrid) map[string][]int {
-	pages := map[string][]int{}
+	pages, feet := map[string][]int{}, map[string]bool{}
 	for _, grid := range grids {
 		if len(grid.NativeFragments) < 2 {
 			continue
@@ -22,6 +38,7 @@ func repeatedPages(grids []*tableGrid) map[string][]int {
 		for _, cell := range grid.Cells {
 			if cell.SourceCell != nil && (cell.Role == "repeat_head" || cell.Role == "repeat_foot" || cell.Role == "caption") {
 				headers[*cell.SourceCell] = cell.ID
+				feet[cell.ID] = cell.Role == "repeat_foot"
 			}
 		}
 		if len(headers) != 0 {
@@ -33,6 +50,9 @@ func repeatedPages(grids []*tableGrid) map[string][]int {
 	for id, numbers := range pages {
 		slices.Sort(numbers)
 		pages[id] = slices.Compact(numbers)
+		if last := len(pages[id]) - 1; feet[id] {
+			pages[id] = append([]int{pages[id][last]}, pages[id][:last]...)
+		}
 		if len(pages[id]) < 2 {
 			delete(pages, id)
 		}
@@ -75,6 +95,7 @@ func (t *tagger) placePictures() {
 		}
 	}
 	placeImages(t.prepared, t.binding.images, reserved)
+	placeScaledGrids(t.prepared, t.builder.grids, t.binding.images, reserved)
 }
 
 // A separate continuation header or footer has no content leaf, even
@@ -86,7 +107,8 @@ func (t *tagger) reserveCellPictures(cell tableCell, pages []int, reserved map[s
 			continue
 		}
 		id := imageLeaf(cell.ID, index, picture)
-		image := imagePiece{leaf: id, size: [2]float64{bigPoints(picture.WidthSp), bigPoints(picture.HeightSp)}}
+		image := imagePiece{leaf: id, size: [2]float64{bigPoints(picture.WidthSp), bigPoints(picture.HeightSp)},
+			whole: paintedWhole(picture.Placement), key: t.pictureKey[id]}
 		if t.builder.artifacts[cell.ID] || t.builder.artifacts[id] {
 			image.leaf = ""
 		}
@@ -137,7 +159,7 @@ func matchPrints(page *prepared, i int, image imagePiece, matches map[string][]i
 		if _, taken := page.objects[index]; taken {
 			continue
 		}
-		if diff, ok := sizeMatch(image.size, entry); !ok || diff > 0.05 {
+		if diff, ok := image.match(entry); !ok || diff > 0.05 {
 			continue
 		}
 		indices, seen := matches[entry.ref]

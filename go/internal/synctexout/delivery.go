@@ -1,6 +1,7 @@
 package synctexout
 
 import (
+	"cmp"
 	"io"
 	"os"
 	"path/filepath"
@@ -48,6 +49,8 @@ type Options struct {
 	// OriginalDirectory is the author's own source directory when the input was one: the file a
 	// viewer's reverse search opens is the real source, not the packaged copy.
 	OriginalDirectory string
+	// Place is the directory the files will stand in, when Directory is where they are staged: the packaged sources are named there.
+	Place string
 }
 
 // SourceFile is one row of the archive manifest: a directory, or a file with its digest.
@@ -58,6 +61,7 @@ type SourceFile struct {
 
 type delivery struct {
 	pdf, source, directory, original string
+	place                            string // Options.Place, else directory
 	files                            map[string]string
 	resolver                         Sources
 	entries                          []any
@@ -83,6 +87,7 @@ func Publish(options Options) Ordered {
 	}
 	d.directory, err = fspath.Real(options.Directory)
 	check(err)
+	d.place = cmp.Or(options.Place, d.directory)
 	d.entries = []any{}
 	// A directory input still holds its own files, which the SyncTeX names by absolute path: only an
 	// archive's sources need a packaged copy to be readable.
@@ -190,7 +195,7 @@ func (d *delivery) sourceName(name string) string {
 			return fspath.Slash(candidate)
 		}
 	}
-	return fspath.Slash(filepath.Join(d.directory, "sources", filepath.FromSlash(name)))
+	return fspath.Slash(filepath.Join(d.place, "sources", filepath.FromSlash(name)))
 }
 
 // absoluteSource names a source by absolute path where it can: the author's own file when the input
@@ -206,7 +211,7 @@ func (d *delivery) absoluteSource(tag int64, original string) string {
 			return fspath.Slash(candidate)
 		}
 	}
-	return fspath.Slash(filepath.Join(d.directory, filepath.FromSlash(packaged)))
+	return fspath.Slash(filepath.Join(d.place, filepath.FromSlash(packaged)))
 }
 
 func (d *delivery) packagedSource(tag int64, original string) string {

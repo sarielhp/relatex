@@ -53,16 +53,18 @@ func (s *Sidecar) Accept(key, date string) (accepted bool, err error) {
 }
 
 // mark sets key's provenance and its review date: the provenance line is replaced (or added after
-// the entry's settings) by the provenance and the date, and an earlier review date goes.
+// the entry's settings) by the provenance and the date, and an earlier review date goes. The comments
+// behind both stay.
 func (s *Sidecar) mark(key, provenance, date string) error {
 	table := s.table(figuresTable, key)
-	marked := []string{"provenance = " + quoteString(provenance), "reviewed = " + quoteString(date)}
 	line, has := table.fields["provenance"]
 	if !has {
 		end := fieldsEnd(table)
 		line = field{start: end, end: end}
 	}
+	reviewed := []string{"reviewed = " + quoteString(date)}
 	if existing, has := table.fields["reviewed"]; has {
+		reviewed = existing.annotate(reviewed)
 		// An earlier review date goes; the new one follows the provenance line.
 		s.replace(existing.start, existing.end, nil)
 		if existing.start < line.start {
@@ -70,7 +72,7 @@ func (s *Sidecar) mark(key, provenance, date string) error {
 			line.start, line.end = line.start-shift, line.end-shift
 		}
 	}
-	s.replace(line.start, line.end, marked)
+	s.replace(line.start, line.end, append(line.annotate([]string{"provenance = " + quoteString(provenance)}), reviewed...))
 	return s.reparse()
 }
 
@@ -117,14 +119,7 @@ func (s *Sidecar) setField(table *section, field, text string) error {
 	if text != "" {
 		line = []string{field + " = " + quoteString(text)}
 	}
-	if existing, has := table.fields[field]; has {
-		s.replace(existing.start, existing.end, line)
-	} else if text != "" {
-		end := fieldsEnd(table)
-		s.replace(end, end, line)
-	} else {
-		return nil
-	}
+	s.doc.setField(table, field, line)
 	return s.reparse()
 }
 
@@ -148,6 +143,15 @@ func (s *Sidecar) SetTexts(key string, texts map[string]string) error {
 	return nil
 }
 
+// Cover makes the text of key's entry that of the whole figure its picture stands in (decision 256).
+func (s *Sidecar) Cover(key string) error {
+	table := s.table(figuresTable, key)
+	if table == nil {
+		return fmt.Errorf("no entry for figure %s in %s", key, FileName)
+	}
+	return s.setField(table, "covers", CoversFigure)
+}
+
 // checkSet refuses a Set that would leave details without the short description they extend.
 func (s *Sidecar) checkSet(key, field, text string) error {
 	entry := s.Entries[key]
@@ -162,10 +166,30 @@ func (s *Sidecar) checkSet(key, field, text string) error {
 
 // RecordApproval writes the [approval] table: the author's consent to send figures off the machine.
 func (s *Sidecar) RecordApproval(approval Approval) error {
-	lines := []string{"[approval]", "# You approved sending this paper's figures to the drafting command's service.",
+	return s.recordApproval([]string{"approval"},
+		"# You approved sending this paper's figures to the drafting command's service.", approval)
+}
+
+// RecordMathApproval writes the [approval.math] table: the author's consent to send formulas off
+// the machine, kept apart from the figure approval in [approval].
+func (s *Sidecar) RecordMathApproval(approval Approval) error {
+	return s.recordApproval([]string{"approval", "math"},
+		"# You approved sending this paper's formulas to the math drafting endpoint.", approval)
+}
+
+// recordApproval writes one approval table, keeping a legacy math [approval] as [approval.math]
+// when a figure approval takes the [approval] table.
+func (s *Sidecar) recordApproval(path []string, comment string, approval Approval) error {
+	if legacy := s.table("approval"); legacy != nil && isLegacyMathApproval(legacy) && s.table("approval", "math") == nil {
+		s.replace(legacy.start, legacy.start+1, []string{"[approval.math]"})
+		if err := s.reparse(); err != nil {
+			return err
+		}
+	}
+	lines := []string{"[" + displayPath(path) + "]", comment,
 		"upload = " + strconv.FormatBool(approval.Upload), "approved = " + quoteString(approval.Approved),
 		"command = " + quoteString(approval.Command)}
-	if table := s.table("approval"); table != nil {
+	if table := s.table(path...); table != nil {
 		s.replace(table.start, fieldsEnd(table), lines)
 	} else if len(s.doc.sections) > 0 {
 		s.replace(s.doc.sections[0].start, s.doc.sections[0].start, append(lines, ""))
@@ -175,22 +199,35 @@ func (s *Sidecar) RecordApproval(approval Approval) error {
 	return s.reparse()
 }
 
-// Bytes is the sidecar's text, with the line ends the author's file had (decision 129).
-func (s *Sidecar) Bytes() []byte {
-	text := strings.Join(s.doc.lines, "\n")
-	if !strings.HasSuffix(text, "\n") {
-		text += "\n"
+// isLegacyMathApproval reports whether table is the previous build's [approval] for math uploads.
+func isLegacyMathApproval(table *section) bool {
+	value, has := table.fields["command"]
+	if !has {
+		return false
 	}
-	if s.doc.crlf {
-		text = strings.ReplaceAll(text, "\n", "\r\n")
-	}
-	return []byte(text)
+	command, ok := value.value.(string)
+	return ok && command == legacyMathCommand
 }
 
+// Bytes is the sidecar's text, with the line ends the author's file had (decision 129).
+func (s *Sidecar) Bytes() []byte { return s.doc.bytes() }
+
 // Write saves the sidecar, replacing the file in one step so an interrupted write never leaves
-// half a file. relatex/ is created on the first write there (decision 124).
+// half a file. relatex/ is created on the first write there (decision 124). It refuses when someone else
+// changed the file since it was read or last written.
 func (s *Sidecar) Write() error {
-	return authordir.WriteFile(s.Path, ".relatex-alt-*.toml", s.Bytes())
+	file := s.File()
+	if err := authordir.WriteFiles([]authordir.File{file}); err != nil {
+		return err
+	}
+	text := string(file.Data)
+	s.base = &text
+	return nil
+}
+
+// File is the edited sidecar, ready to write together with others.
+func (s *Sidecar) File() authordir.File {
+	return authordir.File{Path: s.Path, Pattern: ".relatex-alt-*.toml", Data: s.Bytes(), Base: s.base}
 }
 
 func renderEntry(entry Entry) []string {
@@ -209,50 +246,27 @@ func renderEntry(entry Entry) []string {
 			lines = append(lines, pair[0]+" = "+quoteString(pair[1]))
 		}
 	}
+	if entry.Covers {
+		lines = append(lines, "covers = "+quoteString(CoversFigure))
+	}
 	return lines
 }
 
 // table is the section with this header path, or nil.
-func (s *Sidecar) table(path ...string) *section {
-	for _, table := range s.doc.sections {
-		if slices.Equal(table.path, path) {
-			return table
-		}
-	}
-	return nil
-}
-
-// fieldsEnd is the line after a section's last setting: the comments and blank lines after it
-// stay with whatever follows.
-func fieldsEnd(table *section) int {
-	end := table.start + 1
-	for _, value := range table.fields {
-		end = max(end, value.end)
-	}
-	return end
-}
+func (s *Sidecar) table(path ...string) *section { return s.doc.table(path...) }
 
 func (s *Sidecar) replace(start, end int, lines []string) {
-	s.doc.lines = slices.Concat(s.doc.lines[:start:start], lines, s.doc.lines[end:])
+	s.doc.replace(start, end, lines)
 }
 
-func (s *Sidecar) appendLines(lines []string) {
-	existing := s.doc.lines
-	for len(existing) > 0 && strings.TrimSpace(existing[len(existing)-1]) == "" {
-		existing = existing[:len(existing)-1]
-	}
-	if len(existing) == 0 {
-		existing = strings.Split(fileHeader, "\n")
-	}
-	s.doc.lines = slices.Concat(existing, []string{""}, lines, []string{""})
-}
+func (s *Sidecar) appendLines(lines []string) { s.doc.appendLines(lines, fileHeader) }
 
 func (s *Sidecar) reparse() error {
 	parsed, err := Parse(strings.Join(s.doc.lines, "\n"))
 	if err != nil {
 		return fmt.Errorf("relatex wrote an unreadable %s: %w", FileName, err)
 	}
-	parsed.Path = s.Path
+	parsed.Path, parsed.base = s.Path, s.base
 	parsed.doc.crlf = s.doc.crlf
 	*s = *parsed
 	return nil

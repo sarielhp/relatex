@@ -2,21 +2,23 @@ package browser
 
 import (
 	"fmt"
-	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/inline"
+	"github.com/sarielhp/relatex/internal/stylemodel"
 	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
 var (
 	cellAttributes     = []string{"data-depth-sp", "data-font-size-sp", "data-height-sp", "data-width-sp", "style"}
 	textAttributes     = canonjson.Strings([]string{"data-cell-text", "style"})
+	leadAttributes     = canonjson.Strings([]string{"data-cell-text", "data-lead", "style"})
 	ruleAttributes     = []string{"aria-hidden", "data-depth", "data-height", "data-rule", "data-width", "style"}
 	richCellAttributes = []string{"colspan", "data-cell-meta", "data-rich-cell", "rowspan", "style"}
 	columnLetter       = regexp.MustCompile(`[lcr]`)
@@ -38,8 +40,11 @@ func browserSpan(root string, span map[string]any) map[string]any {
 		return mergeMaps(span, map[string]any{"grid": classic.Record()})
 	}
 	layout, records := readDisplayedLayout(root, grid)
-	cells := []any{}
-	for _, row := range layout.Model.Rows {
+	cells, shown := []any{}, shownRows(layout)
+	for index, row := range layout.Model.Rows {
+		if !shown[index] {
+			continue
+		}
 		for _, cell := range row {
 			content := []any{}
 			for _, inner := range fetchList(records.CellRecord(cell.ID), "content") {
@@ -56,6 +61,15 @@ func browserSpan(root string, span map[string]any) map[string]any {
 	return mergeMaps(span, map[string]any{"grid": mergeMaps(records.BrowserGridRecord(layout), map[string]any{"cells": cells})})
 }
 
+// shownRows are the grid rows a flowing page shows.
+func shownRows(layout *tablemodel.Layout) map[int]bool {
+	shown := map[int]bool{}
+	for _, entry := range tablemodel.WithoutPagination(must(layout.DisplayRows())) {
+		shown[entry.Row] = true
+	}
+	return shown
+}
+
 func readDisplayedLayout(root string, grid map[string]any) (*tablemodel.Layout, *tablemodel.TableRecords) {
 	return htmlkit.MustTableLayout(tablemodel.ReadDisplayedTable(root, grid, nil))
 }
@@ -67,22 +81,87 @@ func validateTables(inventory *domSnapshot, document paperView) ([]string, []shr
 	names := htmlkit.TableNames(document.resourceRoot, document.nodes())
 	explicitNamed := htmlkit.ExplicitTableCaptions(document.resourceRoot, document.nodes())
 	observed := inventory.tables.list()
-	rejectIf(len(observed) != count || len(byID) != count, "Browser changed table count")
+	prints, copies := tablePrints(document)
+	for id, span := range byID {
+		// A table in a row the page leaves out (tablemodel.WithoutPagination).
+		if _, shown := prints[id]; !shown && truthy(span.grid.raw) {
+			delete(byID, id)
+			count--
+		}
+	}
+	rejectIf(len(observed) != count+copies || len(byID) != count, "Browser changed table count")
+	seen := map[string]bool{}
 	color := defaultTextColor
 	if truthy(document.textPaint.raw) {
 		color = textPaintColor
 	}
 	paint, _ := document.tablePaint.raw.(map[string]any)
+	base := stylemodel.BaseSize(document.record)
 	ids := []string{}
 	for _, value := range observed {
-		table := readTable(value)
+		table, shown := printOfTable(readTable(value), prints, seen)
 		span, found := byID[toS(table.id.raw)]
 		rejectIf(!found, "Browser changed native grid markup")
-		check := &classicCheck{root: document.resourceRoot, nodes: document.nodes(), anchors: tableCellAnchors(span.grid.object(), document.nodes()), shrunk: &cells, headerIDs: &ids, color: paintColor(paint, span.id, color), name: names[toS(span.id)], explicitNamed: explicitNamed[toS(span.id)]}
+		check := &classicCheck{scale: readTableScale(base, table.rem), root: document.resourceRoot, nodes: document.nodes(), anchors: tableCellAnchors(span.grid.object(), document.nodes()), shrunk: &cells, headerIDs: &ids, color: paintColor(paint, span.id, color), name: names[toS(span.id)], explicitNamed: explicitNamed[toS(span.id)]}
+		check.print = shown
+		if shown.Index > 0 {
+			// A copy holds no ids: no cell anchors, no header ids.
+			check.anchors, check.headerIDs = nil, &[]string{}
+		}
 		check.validate(table, span)
-		ids = append(ids, toS(span.id))
+		if shown.Index == 0 {
+			ids = append(ids, toS(span.id))
+		}
 	}
 	return ids, cells
+}
+
+// tablePrints are the prints of repeated rows that hold the document's tables, by table id.
+func tablePrints(document paperView) (prints map[string]tablemodel.RowPrint, copies int) {
+	prints = map[string]tablemodel.RowPrint{}
+	visit := func(span map[string]any, _ bool, at tablemodel.RowPrint) {
+		if id, ok := span["id"].(string); ok && span["type"] == "table_grid" {
+			if _, again := prints[id]; again && at.Written() {
+				copies++
+			}
+			at.Index = 0
+			prints[id] = at
+		}
+	}
+	for _, node := range document.nodeValues() {
+		for _, value := range asList(node.content.raw) {
+			// Only a table with a grid can hold another.
+			if _, ok := asMap(value)["grid"].(map[string]any); ok {
+				inline.WalkShown(document.resourceRoot, []any{value}, visit)
+			}
+		}
+	}
+	return prints, copies
+}
+
+// printOfTable reads an observed table and the print of its enclosing row that shows it. A copy
+// (data-repeat-of, no id) is read as the table it copies; it must sit in a later print of that
+// row, and each print shows the table once.
+func printOfTable(table tableObservation, prints map[string]tablemodel.RowPrint, seen map[string]bool) (tableObservation, tablemodel.RowPrint) {
+	if !table.repeatOf.present {
+		return table, prints[toS(table.id.raw)]
+	}
+	id := toS(table.repeatOf.raw)
+	row := prints[id]
+	row.Index = int(number(table.repeatRow.required()))
+	key := id + "\x00" + strconv.Itoa(row.Index)
+	rejectIf(toS(table.id.raw) != "" || row.Index < 1 || row.Index > row.Copies() || seen[key], "Browser changed table copy")
+	seen[key] = true
+	attributes := []string{}
+	for _, name := range asList(table.attributes.raw) {
+		if name == "data-repeat-of" {
+			name = "id"
+		}
+		attributes = append(attributes, toS(name))
+	}
+	slices.Sort(attributes)
+	table.id.raw, table.attributes.raw = id, canonjson.Strings(attributes)
+	return table, row
 }
 
 type tableSpan struct {
@@ -120,6 +199,7 @@ func paintColor(paint map[string]any, id any, fallback string) string {
 }
 
 type classicCheck struct {
+	scale         tableScale
 	root          string
 	nodes         map[string]any
 	anchors       map[[2]int]string
@@ -130,6 +210,7 @@ type classicCheck struct {
 	explicitNamed bool   // true when a caption names the table via aria-label
 	headers       []int  // the column header rows
 	columns       []int  // the row header columns (decision 131)
+	print         tablemodel.RowPrint
 }
 
 func (c *classicCheck) validate(table tableObservation, span tableSpan) {
@@ -149,7 +230,7 @@ func (c *classicCheck) validate(table tableObservation, span tableSpan) {
 	attributes := canonjson.Strings(expected)
 	classic := readClassicGrid(c.root, grid)
 	if classic == nil {
-		(&richCheck{root: c.root, nodes: c.nodes, anchors: c.anchors, color: c.color, shrunk: c.shrunk, headerIDs: c.headerIDs}).validate(table, span, c.name, c.explicitNamed)
+		(&richCheck{scale: c.scale, root: c.root, nodes: c.nodes, anchors: c.anchors, color: c.color, shrunk: c.shrunk, headerIDs: c.headerIDs, print: c.print}).validate(table, span, c.name, c.explicitNamed)
 		return
 	}
 	headEnd := 0
@@ -175,16 +256,20 @@ func (c *classicCheck) validate(table tableObservation, span tableSpan) {
 		}
 	}
 	expectEqual([]any{table.text.raw, table.parentText.raw}, []any{text.String(), text.String()}, "Browser introduced unmodeled table text")
-	measure(table.width, classic.WidthSP)
+	c.scale.measure(table.width, classic.WidthSP)
 	height := 0.0
 	for index, row := range classic.Rows {
 		height += rowHeight(row) + rowGap(classic, index)
 	}
-	measure(table.height, height)
+	c.scale.measure(table.height, height)
 	c.verifyRows(table.rows.list(), classic)
 }
 
+// readClassicGrid is a grid published in the older form, nil for one of cells of their own, which the page shows as such.
 func readClassicGrid(root string, grid map[string]any) *tablemodel.ClassicGrid {
+	if grid["schema_version"] == tablemodel.Version {
+		return nil
+	}
 	return must(tablemodel.ReadClassicGrid(root, grid))
 }
 
@@ -206,14 +291,6 @@ func number(value any) float64 {
 
 func rowHeight(row []*tablemodel.ClassicCell) float64 {
 	return number(row[0].HeightSP) + number(row[0].DepthSP)
-}
-
-// measure is PaperTableBrowser#measure!: the element's size in px, the grid's in sp.
-func measure(observed field, expected any) {
-	target := roundFloat(pixels(expected), 6)
-	if math.Abs(number(observed.required())-target) >= tolerance {
-		fail("Browser changed table %s", observed.name)
-	}
 }
 
 func rowGap(grid *tablemodel.ClassicGrid, index int) float64 {
@@ -263,10 +340,10 @@ func (c *classicCheck) verifyCell(cell cellObservation, source *tablemodel.Class
 		top += rowHeight(entries) + rowGap(grid, index)
 	}
 	expectEqual(cell.textContent.required(), source.Text, "Browser introduced unmodeled cell text")
-	measure(cell.left, left)
-	measure(cell.top, top)
-	measure(cell.width, source.WidthSP)
-	measure(cell.height, height+rowGap(grid, row))
+	c.scale.measure(cell.left, left)
+	c.scale.measure(cell.top, top)
+	c.scale.measure(cell.width, source.WidthSP)
+	c.scale.measure(cell.height, height+rowGap(grid, row))
 	c.verifyText(cell, source, grid, column, height)
 	c.verifyRules(cell, source, grid, row, column)
 }
@@ -289,7 +366,11 @@ func (c *classicCheck) verifyText(cell cellObservation, source *tablemodel.Class
 	raw, _ := cell.text.raw.(map[string]any)
 	text := readCellText(raw)
 	runs := source.Runs
-	rejectIf(raw == nil || !equalValues([]any{text.attributes.raw, text.children.raw, text.visible.raw}, []any{textAttributes, int64(len(runs)), true}), "Browser changed table text markup")
+	lead, attributes := tablemodel.ClassicLead(source), textAttributes
+	if lead > 0 {
+		attributes = leadAttributes
+	}
+	rejectIf(raw == nil || !equalValues([]any{text.attributes.raw, text.children.raw, text.visible.raw}, []any{attributes, int64(len(runs)), true}), "Browser changed table text markup")
 	letters := columnLetter.FindAllString(grid.Preamble, -1)
 	if column >= len(letters) {
 		lookupFail(fmt.Sprintf("index %d outside of array bounds: %d...%d", column, -len(letters), len(letters)))
@@ -299,9 +380,11 @@ func (c *classicCheck) verifyText(cell cellObservation, source *tablemodel.Class
 		colors[index] = c.color
 	}
 	expectEqual([]any{text.alignment.raw, text.color.raw, text.runColors.raw}, []any{alignments[letters[column]], c.color, colors}, "Browser changed table text presentation")
-	measure(text.height, height)
-	measure(text.lineHeight, height)
-	measure(text.fontSize, source.FontSizeSP)
+	c.scale.measure(text.height, height)
+	if c.scale.measure(text.lead, lead); lead == 0 {
+		c.scale.measure(text.lineHeight, height)
+	}
+	c.scale.measure(text.fontSize, source.FontSizeSP)
 }
 
 type border struct {
@@ -328,11 +411,32 @@ func (c *classicCheck) verifyRules(cell cellObservation, source *tablemodel.Clas
 	observed := cell.rules.list()
 	rejectIf(!equalValues(cell.shape.required(), shape) || len(observed) != len(rules), "Browser changed table border placement")
 	for index, rule := range rules {
-		c.verifyRule(readRule(observed[index]), rule, source)
+		c.verifyRule(readRule(observed[index]), rule, source, c.verticalReach(source, grid, row))
 	}
 }
 
-func (c *classicCheck) verifyRule(observed ruleObservation, rule border, cell *tablemodel.ClassicCell) {
+// reach is the place in px of the top and bottom ends of a row's vertical rules in its cells.
+type reach struct{ top, bottom float64 }
+
+// verticalReach is where a row's vertical rules must run: over the whole row with the gap of the
+// rule below it, and at the table's top and bottom to the outer edge of the rule there.
+func (c *classicCheck) verticalReach(cell *tablemodel.ClassicCell, grid *tablemodel.ClassicGrid, row int) reach {
+	height := number(cell.HeightSP) + number(cell.DepthSP)
+	result := reach{0, c.scale.pixels(height + rowGap(grid, row))}
+	for _, rule := range grid.HorizontalBorders {
+		half := float64(number(rule.Height) / 2)
+		if row == 0 && equalValues(rule.AfterRow, int64(0)) {
+			result.top, _ = c.scale.ruleBand(-half, rule.Height, "")
+		}
+		if row == len(grid.Rows)-1 && equalValues(rule.AfterRow, int64(len(grid.Rows))) {
+			edge, thickness := c.scale.ruleBand(height+half, rule.Height, "")
+			result.bottom = edge + thickness
+		}
+	}
+	return result
+}
+
+func (c *classicCheck) verifyRule(observed ruleObservation, rule border, cell *tablemodel.ClassicCell, vertical reach) {
 	attributes := append([]string{}, ruleAttributes...)
 	if rule.kind == "vertical" {
 		attributes = append(attributes, "data-x")
@@ -345,17 +449,21 @@ func (c *classicCheck) verifyRule(observed ruleObservation, rule border, cell *t
 		observed.visible.raw, observed.position.raw}
 	rejectIf(!equalValues(seen, wanted) || !equalValues([]any{observed.background.raw, observed.color.raw}, []any{c.color, c.color}), "Browser changed visible table border")
 	height := number(cell.HeightSP) + number(cell.DepthSP)
-	left, top, size := 0.0, 0.0, number(rule.height)
-	switch {
-	case rule.kind == "vertical":
-		left, size = number(rule.x), height
-	case equalValues(rule.afterRow, int64(0)):
-		top = -number(rule.height)
-	default:
-		top = height
+	if rule.kind == "vertical" {
+		left, width := c.scale.ruleBand(number(rule.x)+float64(number(rule.width)/2), rule.width, "")
+		measurePixels(observed.left, left)
+		measurePixels(observed.top, vertical.top)
+		measurePixels(observed.width, width)
+		measurePixels(observed.height, vertical.bottom-vertical.top)
+		return
 	}
-	measure(observed.left, left)
-	measure(observed.top, top)
-	measure(observed.width, rule.width)
-	measure(observed.height, size)
+	center := height + float64(number(rule.height)/2)
+	if equalValues(rule.afterRow, int64(0)) {
+		center = -number(rule.height) / 2
+	}
+	top, thickness := c.scale.ruleBand(center, rule.height, "")
+	measurePixels(observed.left, 0)
+	measurePixels(observed.top, top)
+	c.scale.measure(observed.width, rule.width)
+	measurePixels(observed.height, thickness)
 }

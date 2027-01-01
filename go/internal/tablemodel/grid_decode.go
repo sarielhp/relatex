@@ -364,6 +364,7 @@ func (d *gridDecoder) readInlineSpan(sm map[string]any) (InlineSpan, error) {
 	if sp.Type == "image" {
 		alt, _ := sm["alt"].(string)
 		provenance, _ := sm["alt_provenance"].(string)
+		sp.Grouped = Grouped(sp.Type, provenance)
 		sp.ImageLabel = sm["decorative"] != true && namedImage(alt, provenance)
 	}
 	if style, ok := sm["style"]; ok {
@@ -420,7 +421,7 @@ func decodeNativeFragment(fields map[string]any) (*NativeFragment, error) {
 		return nil, err
 	}
 	nativeRules, err := decodeObjects(rules, func(fields map[string]any) (*NativeRule, error) {
-		return decodeNativeRule(fields), nil
+		return DecodeNativeRule(fields), nil
 	})
 	if err != nil {
 		return nil, err
@@ -432,6 +433,7 @@ func decodeNativeFragment(fields map[string]any) (*NativeFragment, error) {
 	if len(nativeRules) != 0 {
 		fragment.Rules = nativeRules
 	}
+	markTakenRows(fragment, fields["glyphs"])
 	return fragment, nil
 }
 
@@ -464,7 +466,8 @@ func decodeNativeCell(fields map[string]any) (NativeCellEntry, error) {
 	}, nil
 }
 
-func decodeNativeRule(rm map[string]any) *NativeRule {
+// DecodeNativeRule reads one printed line of a table as the collector records it.
+func DecodeNativeRule(rm map[string]any) *NativeRule {
 	nr := &NativeRule{
 		Width:        rm["width"],
 		Height:       rm["height"],
@@ -478,6 +481,7 @@ func decodeNativeRule(rm map[string]any) *NativeRule {
 	}
 	nr.RuleStyle, _ = rm["rule_style"].(string)
 	nr.Color, _ = rm["color"].(string)
+	nr.Part, _ = rm["part"].(string)
 	if v, ok := rm["dash_sp"]; ok {
 		nr.DashSP, nr.HasDashSP = v, true
 	}

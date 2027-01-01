@@ -34,17 +34,17 @@ func TestCodeIsPreWithOneCodeElementPerLine(t *testing.T) {
 	}
 }
 
-// Only lines (paragraph blocks) may sit in a code block.
-func TestCodeRefusesOtherChildren(t *testing.T) {
+// A display in a listing is a fault of the reading, not a reason to write no page (books/0001): it stands between
+// the lines where it is printed.
+func TestCodeKeepsAForeignBlockBetweenItsLines(t *testing.T) {
 	nodes := codeNodes()
-	nodes["l2"] = map[string]any{"id": "l2", "type": "display_math", "children": []any{}, "content": []any{}}
-	paper := testPaper(nil, nodes)
-	defer func() {
-		if recover() == nil {
-			t.Error("a display in a code block was written")
-		}
-	}()
-	paper.RenderNode("c")
+	nodes["c"] = map[string]any{"id": "c", "type": "code", "children": []any{"l1", "d", "l2"}}
+	nodes["d"] = map[string]any{"id": "d", "type": "display_math", "children": []any{}, "content": []any{}}
+	got := testPaper(map[string]any{"main_block_order": []any{"l1", "d", "l2"}}, nodes).RenderNode("c")
+	display, first, second := strings.Index(got, `id="d"`), strings.Index(got, `id="l1"`), strings.Index(got, `id="l2"`)
+	if strings.Count(got, "<pre ") != 2 || first < 0 || display < first || second < display {
+		t.Fatalf("code = %s", got)
+	}
 }
 
 // A float printed between the lines of a listing (the page break gave it that place) is not a
@@ -66,5 +66,41 @@ func TestCodeHoldsAFloatBetweenItsLines(t *testing.T) {
 func TestCodeStyleInheritsTheFont(t *testing.T) {
 	if !strings.Contains(pageStyle, "pre.code { font: inherit;") || !strings.Contains(pageStyle, "white-space: pre-wrap") {
 		t.Error("code style missing")
+	}
+}
+
+// The strip of colour behind a line TeX broke begins in the middle of the line and is as wide as the print's: it ends at the edge of
+// the listing and doesn't widen the page (papers3/0639).
+func TestListingEndsTheStripsBehindItsLines(t *testing.T) {
+	if !strings.Contains(pageStyle, "padding-left: 4rem; overflow-x: clip; white-space: pre-wrap; }") {
+		t.Error("the listing lets its strips out")
+	}
+}
+
+// A listing with a strip of one colour and one width behind every line is one panel of the colour; with a line without one, or boxes of
+// the width of their words, it is none.
+func TestCodeOnStripsOfOneColourIsAPanel(t *testing.T) {
+	strip := func(color string, width int64) map[string]any {
+		return map[string]any{"type": "rule", "color": color, "width_sp": width, "height_sp": int64(435_812), "depth_sp": int64(186_779),
+			"margin_left_sp": int64(0), "margin_right_sp": -width}
+	}
+	for name, test := range map[string]struct {
+		strips []map[string]any
+		want   bool
+	}{
+		"even":        {[]map[string]any{strip("#e6e6e6", 22_609_920), strip("#e6e6e6", 22_609_920)}, true},
+		"one line":    {[]map[string]any{strip("#e6e6e6", 22_609_920)}, false},
+		"two colours": {[]map[string]any{strip("#e6e6e6", 22_609_920), strip("#ffe6e6", 22_609_920)}, false},
+		"boxes":       {[]map[string]any{strip("#e6e6e6", 6_553_600), strip("#e6e6e6", 9_830_400)}, false},
+	} {
+		nodes := codeNodes()
+		for at, painted := range test.strips {
+			line := nodes[[]string{"l1", "l2"}[at]].(map[string]any)
+			line["content"] = append([]any{painted}, line["content"].([]any)...)
+		}
+		got := testPaper(map[string]any{"main_block_order": []any{"l1", "l2"}}, nodes).RenderNode("c")
+		if strings.Contains(got, `class="code" style="background:var(--fill-e6e6e6,transparent) content-box">`) != test.want {
+			t.Errorf("%s: %s", name, got)
+		}
 	}
 }

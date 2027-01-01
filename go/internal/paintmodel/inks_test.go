@@ -63,6 +63,7 @@ func TestInksRule(t *testing.T) {
 	}{
 		{"its own ink", "#a61916", true, true, "#a61916"},
 		{"recorded black", "", true, true, ""},
+		{"the ground of a black box", "#000000", false, false, ""},
 		{"unrecordable", "", false, false, "#23373b"},
 	}
 	for _, test := range cases {

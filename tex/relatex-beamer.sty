@@ -145,7 +145,9 @@ subsubsection in toc,section in toc shaded,subsection in toc shaded,subsubsectio
 % beamer's \beamer@framefootnotetext or \@mpfootnotetext, which read an overlay specification
 % first, so the kernel's \@footnotetext hook is not installed (relatex-external.sty); both set the
 % body through \@makefntext, observed here as an ordinary note body (decision 127). Inside a body
-% already observed (hyperref's copy) it is that body.
+% already observed (hyperref's copy) it is that body. A note of a minipage or a column stands at its foot.
+\AddToHook{begindocument/end}{\directlua{ltd_external_notes.observe_minipages()}}
+\AddToHook{cmd/@mpfootnotetext/before}{\directlua{ltd_external_notes.at_foot(\ifvoid\@mpfootins true\else false\fi)}}
 \AddToHook{cmd/@makefntext/before}
   {\ltd@probe@body\directlua{ltd_external_notes.copy_body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
 \AddToHook{cmd/@makefntext/after}{\directlua{ltd_external_notes.body_end()}}

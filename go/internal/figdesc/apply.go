@@ -59,6 +59,7 @@ func ComputeApplications(figs []*Figure, sidecar *Sidecar) (Summary, map[string]
 			alts[id] = fields
 		}
 	}
+	sidecar.applyWholes(figs, alts, &summary)
 	for _, key := range sidecar.Keys() {
 		if !matched[key] {
 			summary.Unmatched = append(summary.Unmatched, key)
@@ -67,6 +68,24 @@ func ComputeApplications(figs []*Figure, sidecar *Sidecar) (Summary, map[string]
 	summary.Source = len(source)
 	summary.Applied = len(alts)
 	return summary, alts
+}
+
+// applyWholes applies the entries that cover whole figures, and counts them in the summary.
+func (s *Sidecar) applyWholes(figs []*Figure, alts map[string]AppliedFields, summary *Summary) {
+	// The text of a whole figure is the only one in it, whatever its pictures are called elsewhere.
+	for _, key := range s.Keys() {
+		entry := s.Entries[key]
+		if !entry.Covers {
+			continue
+		}
+		described, stale := s.applyWhole(entry, figs, alts)
+		if stale {
+			summary.Stale = append(summary.Stale, key)
+		}
+		if described {
+			summary.countEntry(key, entry.Provenance)
+		}
+	}
 }
 
 func (f *Figure) prefersSource(entry *Entry) bool {
@@ -109,7 +128,7 @@ func (summary *Summary) countEntry(key, provenance string) {
 }
 
 func (f *Figure) entryFields(entry *Entry) (AppliedFields, bool, bool) {
-	if entry == nil || f.prefersSource(entry) {
+	if entry == nil || entry.Covers != f.whole || f.prefersSource(entry) {
 		return AppliedFields{}, false, false
 	}
 	text := Normalize(entry.Alt)

@@ -40,6 +40,10 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          "section": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "additionalProperties": false
@@ -71,6 +75,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "section": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "additionalProperties": false

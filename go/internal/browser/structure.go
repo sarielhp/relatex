@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -13,8 +14,8 @@ import (
 	"github.com/sarielhp/relatex/internal/extlinks"
 	"github.com/sarielhp/relatex/internal/figures"
 	"github.com/sarielhp/relatex/internal/htmlkit"
-	"github.com/sarielhp/relatex/internal/inline"
 	"github.com/sarielhp/relatex/internal/mathexport"
+	"github.com/sarielhp/relatex/internal/stylemodel"
 )
 
 const mediaVersion = "media-1"
@@ -31,14 +32,14 @@ func pixels(value any) float64 {
 }
 
 type imageSpan struct {
-	repeat                                     bool
+	repeat, inCell                             bool
 	record                                     map[string]any // passed intact to the figure and HTML schema adapters
 	id, asset, width, height, depth, placement field
 }
 
 func readImageSpan(record map[string]any) imageSpan {
 	r := fieldsOf(record)
-	return imageSpan{false, record, r("id"), r("asset"), r("width_sp"), r("height_sp"), r("depth_sp"), r("placement")}
+	return imageSpan{false, false, record, r("id"), r("asset"), r("width_sp"), r("height_sp"), r("depth_sp"), r("placement")}
 }
 
 // imageSpans follows reading order, including rich table cells in display order.
@@ -47,7 +48,7 @@ func imageSpans(document paperView) []imageSpan {
 	prints := map[string]int{}
 	nodes := document.nodes()
 	for _, id := range document.blocks() {
-		for _, shown := range inline.FlatShown(document.resourceRoot, fetchList(nodeByID(nodes, id), "content")) {
+		for _, shown := range shownSpans(document.resourceRoot, fetchList(nodeByID(nodes, id), "content")) {
 			span := shown.Span
 			// A symbol drawn as a picture (an author's QED mark, the duck; decision 176) shows its image as an img,
 			// as PaperImages.occurrences counts it (books/0004: "Browser changed paper image count").
@@ -62,7 +63,7 @@ func imageSpans(document paperView) []imageSpan {
 					span["id"] = fmt.Sprintf("%s-print-%d", id, prints[id])
 				}
 				image := readImageSpan(span)
-				image.repeat = shown.Repeat
+				image.repeat, image.inCell = shown.Repeat, shown.inCell
 				result = append(result, image)
 			}
 		}
@@ -99,6 +100,13 @@ func withoutSources(value any) any {
 			delete(projected, "source_line")
 			delete(projected, "alt_provenance")
 		}
+		if projected["type"] == "reference" || projected["type"] == "math" {
+			// The use number groups spans into one link; the run check reads that, the page shows no number.
+			delete(projected, "use")
+		}
+		if projected["type"] == "reference" {
+			delete(projected, "page") // its link has no name, which the page's label check judges
+		}
 		return projected
 	default:
 		return value
@@ -129,6 +137,7 @@ func validateImages(inventory *domSnapshot, document paperView) ([]string, int) 
 	images := inventory.images.list()
 	rejectIf(len(images) != len(spans), "Browser changed paper image count")
 	displayed := document.displayedPaths(spans)
+	base := stylemodel.BaseSize(document.record)
 	ids, shown := []string{}, 0
 	for index, span := range spans {
 		image := readImage(images[index])
@@ -149,31 +158,43 @@ func validateImages(inventory *domSnapshot, document paperView) ([]string, int) 
 			ids = append(ids, markup.ids...)
 			attributes = append(slices.Clone(inlineAttributes), sortedKeys(markup.root)...)
 		} else {
-			rejectIf(!strings.HasSuffix(image.current.stringValue(), "/"+expected) || !truthy(image.complete.required()), "Browser changed media bytes, decoding or occurrence")
-			validateImageDecoding(image, span, asset)
+			copied := smallCopy(image, expected)
+			rejectIf(!strings.HasSuffix(image.current.stringValue(), "/"+cmp.Or(copied, expected)) || !truthy(image.complete.required()), "Browser changed media bytes, decoding or occurrence")
+			if copied != "" {
+				validateSmallCopy(image, span, base)
+				attributes = append(attributes, "srcset")
+			} else {
+				validateImageDecoding(image, span, asset)
+			}
 			shown++
 		}
-		if span.placement.present {
-			attributes = append(attributes, "data-depth-sp", "data-placement")
-		}
-		// A decorative image's role, a long description's reference (decision 096), and the
-		// placeholder flag and caption reference of an undescribed image.
-		if span.record["decorative"] == true {
-			attributes = append(attributes, "role")
-		}
-		if htmlkit.Undescribed(span.record) && span.record["external_link"] == nil {
-			attributes = append(attributes, htmlkit.UndescribedAttribute)
-		}
-		if _, described := htmlkit.LongDescription(span.record); described {
-			attributes = append(attributes, "aria-describedby", "aria-details")
-		}
+		attributes = append(attributes, recordedAttributes(span)...)
 		slices.Sort(attributes)
 		attributes = slices.Compact(attributes)
 		expectEqual(image.attributes.required(), canonjson.Strings(attributes), "Unexpected paper image attributes")
-		validateImageSize(image, span)
+		validateImageSize(image, span, base)
 		ids = append(ids, toS(span.id.required()))
 	}
 	return ids, shown
+}
+
+// recordedAttributes are the attributes an image has only for what the document records of it: its placement, a decorative image's
+// role, a long description's reference (decision 096), and the placeholder flag and caption reference of an undescribed image.
+func recordedAttributes(span imageSpan) []string {
+	var attributes []string
+	if span.placement.present {
+		attributes = append(attributes, "data-depth-sp", "data-placement")
+	}
+	if span.record["decorative"] == true {
+		attributes = append(attributes, "role")
+	}
+	if htmlkit.Undescribed(span.record) && span.record["external_link"] == nil {
+		attributes = append(attributes, htmlkit.UndescribedAttribute)
+	}
+	if _, described := htmlkit.LongDescription(span.record); described {
+		attributes = append(attributes, "aria-describedby", "aria-details")
+	}
+	return attributes
 }
 
 func validateImageDecoding(image imageObservation, span imageSpan, asset map[string]any) {
@@ -195,25 +216,28 @@ func validateImageDecoding(image imageObservation, span imageSpan, asset map[str
 // validateImageSize: the style is the size printed once to six places, as the HTML writes it;
 // rounding first and printing after differs on an exact tie (13114596 sp is 265.8203125 px,
 // written 265.820312; fifth cohort 1262).
-func validateImageSize(image imageObservation, span imageSpan) {
-	style := imageStyle(span)
-	rejectIf(image.style.required() != style, "Browser changed image style")
-	width, height := roundFloat(pixels(span.width.required()), 6), roundFloat(pixels(span.height.required()), 6)
-	for dimension, expected := range map[string]float64{"width": width, "height": height} {
-		observed := image.width
-		if dimension == "height" {
-			observed = image.height
-		}
-		value, _ := numberOf(observed.required())
-		rejectIf(math.Abs(value-expected) >= 1.0/64, "Browser changed image display geometry")
+func validateImageSize(image imageObservation, span imageSpan, base int64) {
+	rejectIf(image.style.required() != imageStyle(span, base), "Browser changed image style")
+	size := pixels
+	if span.inCell {
+		size = readTableScale(base, image.rem).pixels
+	}
+	for _, dimension := range [][2]field{{image.width, span.width}, {image.height, span.height}} {
+		value, _ := numberOf(dimension[0].required())
+		rejectIf(math.Abs(value-roundFloat(size(dimension[1].required()), 6)) >= tolerance, "Browser changed image display geometry")
 	}
 }
 
-// imageStyle is the inline style the HTML writes for an image span.
-func imageStyle(span imageSpan) string {
-	style := fmt.Sprintf("width:%.6fpx;height:%.6fpx", pixels(span.width.required()), pixels(span.height.required()))
+// imageStyle is the inline style the HTML writes for an image span: TeX pixels, or in a table cell
+// the table's scale.
+func imageStyle(span imageSpan, base int64) string {
+	length := func(sp any) string { return htmlkit.Pixels(sp) + "px" }
+	if span.inCell {
+		length = htmlkit.NewTableScale(base).Length
+	}
+	style := "width:" + length(span.width.required()) + ";height:" + length(span.height.required())
 	if span.placement.present {
-		style += fmt.Sprintf(";vertical-align:%.6fpx", pixels(negated(span.depth.required())))
+		style += ";vertical-align:" + length(negated(span.depth.required()))
 	}
 	return style
 }
@@ -362,9 +386,7 @@ func verifyPageTotals(inventory *domSnapshot, document paperView) {
 // and linked files set aside.
 func safeInventory(inventory *domSnapshot, document paperView, images int) *domSnapshot {
 	fonts := readFontCatalog(document.fonts.raw).fileNames()
-	if mathexport.AccentFontUsed(document.record) {
-		fonts = append(fonts, mathexport.AccentFile)
-	}
+	fonts = append(fonts, mathexport.PageFonts(document.record)...)
 	paths := []string{}
 	spans := imageSpans(document)
 	displayed := document.displayedPaths(spans)
@@ -377,6 +399,13 @@ func safeInventory(inventory *domSnapshot, document paperView, images int) *domS
 			paths = append(paths, source)
 		}
 	}
+	for _, value := range inventory.images.list() {
+		if image := readImage(value); image.srcset.present {
+			paths = append(paths, smallCopy(image, image.src.stringValue()))
+		}
+	}
+	noticeFiles, noticePictures := noticeResources(inventory, document)
+	paths = append(paths, noticeFiles...)
 	resources := []any{}
 	preview := previewScripts(inventory)
 	for _, value := range inventory.resources.list() {
@@ -388,7 +417,7 @@ func safeInventory(inventory *domSnapshot, document paperView, images int) *domS
 	unsafe, _ := numberOf(inventory.unsafeNodes.required())
 	broken, _ := numberOf(inventory.brokenLinks.required())
 	safe := *inventory
-	safe.unsafeNodes.raw = int64(unsafe) - int64(images) - int64(len(preview))
+	safe.unsafeNodes.raw = int64(unsafe) - int64(images) - int64(noticePictures) - int64(len(preview))
 	descriptors := must(extlinks.ReadDescriptors(document.resourceRoot, document.record, true))
 	safe.brokenLinks.raw = int64(broken) - int64(len(must(extlinks.AnchoredRecords(document.record, descriptors))))
 	safe.resources.raw = resources

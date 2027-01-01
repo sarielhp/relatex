@@ -18,7 +18,7 @@ func TestRichTableRuleSetsZIndexOnlyForAreaFill(t *testing.T) {
 		"thickness_sp": int64(26_214),
 		"offset_sp":    int64(0),
 	}
-	borderHTML := richTableRule(border, "", false)
+	borderHTML := richTableRule(htmlkit.NewTableScale(0), border, "", ruleSetting{})
 	if strings.Contains(borderHTML, "z-index:-1") {
 		t.Errorf("border rule unexpectedly got z-index:-1: %s", borderHTML)
 	}
@@ -32,7 +32,7 @@ func TestRichTableRuleSetsZIndexOnlyForAreaFill(t *testing.T) {
 		"offset_sp":    int64(300_000),
 		"color":        "#ffff00",
 	}
-	areaHTML := richTableRule(area, "#ffff00", true)
+	areaHTML := richTableRule(htmlkit.NewTableScale(0), area, "#ffff00", ruleSetting{areaFill: true})
 	if !strings.Contains(areaHTML, "z-index:-1;") {
 		t.Errorf("area fill rule missing z-index:-1: %s", areaHTML)
 	}
@@ -105,7 +105,7 @@ func TestRichTableCellBordersLackZIndexWhileAreaFillsKeepIt(t *testing.T) {
 	}
 	p := testPaper(nil, nil)
 	p.root = root
-	rendered := p.richTableCell(table.Data.Cells[0], nil, records, layout, nil)
+	rendered := p.richTableCell(table.Data.Cells[0], nil, records, layout, nil, cellSetting{})
 	parts := strings.Split(rendered, "<span data-rich-rule=")
 	if len(parts) != 3 {
 		t.Fatalf("expected 2 rich rule spans, got %d in %s", len(parts)-1, rendered)
@@ -116,6 +116,21 @@ func TestRichTableCellBordersLackZIndexWhileAreaFillsKeepIt(t *testing.T) {
 	}
 	if !strings.Contains(areaSpan, "z-index:-1") {
 		t.Errorf("area fill rule span should have z-index:-1: %s", areaSpan)
+	}
+}
+
+// An empty cell's content div is hidden from assistive technology: an empty generic block reads as
+// an embedded object; a cell with text keeps its content exposed.
+func TestEmptyCellContentIsHidden(t *testing.T) {
+	grid := testGrid(1, 2, nil, nil)
+	empty := asMap(fetchList(grid, "cells")[0])
+	empty["content"] = []any{}
+	page := testPaper(nil, nil).richTableSpan(testSpan(tableSpan("t", grid)))
+	if got := strings.Count(page, `<div data-cell-content aria-hidden="true"`); got != 1 {
+		t.Fatalf("hidden empty cell content count = %d, want 1: %s", got, page)
+	}
+	if got := strings.Count(page, `<div data-cell-content style=`); got != 1 {
+		t.Fatalf("visible cell content count = %d, want 1: %s", got, page)
 	}
 }
 

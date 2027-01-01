@@ -26,7 +26,7 @@ func TestPoorMansBoldCollapsesToOneBoldCopy(t *testing.T) {
 	cases := map[string]string{
 		`<math xmlns="http://www.w3.org/1998/Math/MathML">` + vee + `</math>`: `bold(or)`,
 		// A negative thin space between equal symbols is spacing (\int\!\int), not \pmb.
-		`<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>∫</mo><mspace width="-0.167em"/><mo>∫</mo></mrow></math>`: `integral integral`,
+		`<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo>∫</mo><mspace width="-0.167em"/><mo>∫</mo></mrow></math>`: `integral #h(-0.167em) integral`,
 		// Two different glyphs pulled back over each other are no overstrike.
 		`<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mspace width="-0.044em"/><mpadded width="6.641780pt"><mrow><mi>∨</mi></mrow></mpadded><mspace width="-6.642pt"/><mspace width="0.022em"/><mpadded width="6.641780pt"><mrow><mi>∧</mi></mrow></mpadded></mrow></math>`: `or and`,
 	}

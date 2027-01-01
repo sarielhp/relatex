@@ -358,6 +358,10 @@
         },
         "role_mark": {
           "const": true
+        },
+        "colored": {
+          "type": "string",
+          "description": "The same MathML with the colour of each part as mathcolor (#rrggbb), on a formula not all black."
         }
       },
       "additionalProperties": false
@@ -733,6 +737,9 @@
                   "type": {
                     "const": "math"
                   },
+                  "decoration": {
+                    "const": "strike"
+                  },
                   "note_mark": {
                     "type": "integer",
                     "minimum": 1
@@ -999,6 +1006,10 @@
                   "space": {
                     "type": "string"
                   },
+                  "reference": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
                   "graphic": {
                     "type": "integer",
                     "minimum": 1
@@ -1046,6 +1057,10 @@
                   },
                   "space": {
                     "type": "string"
+                  },
+                  "reference": {
+                    "type": "integer",
+                    "minimum": 1
                   },
                   "use": {
                     "type": "integer",
@@ -1348,12 +1363,17 @@
         "range": {
           "enum": [
             "contents",
-            "algorithmic"
+            "algorithmic",
+            "task_label",
+            "quotation"
           ]
         },
         "id": {
           "type": "integer",
           "minimum": 0
+        },
+        "behind_paragraph": {
+          "const": true
         },
         "file": {
           "type": "string"
@@ -1884,6 +1904,42 @@
         "kind",
         "seq",
         "type",
+        "page",
+        "owner",
+        "slot"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "slot_fact"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "forced_line"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
         "owner",
         "previous_owner",
         "next_owner",
@@ -1961,6 +2017,52 @@
         "seq",
         "type",
         "owner",
+        "start",
+        "blank"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "listing"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "line"
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "start": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "spaces": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "blank": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "owner",
         "first",
         "last",
         "page",
@@ -2004,6 +2106,42 @@
         },
         "post": {
           "type": "string"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "entity",
+        "figure",
+        "sub"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "caption"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "panel"
+        },
+        "entity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "figure": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sub": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
@@ -2402,6 +2540,47 @@
         "kind",
         "seq",
         "type",
+        "owner",
+        "slot",
+        "width",
+        "quad"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "slot_fact"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "wide_space"
+        },
+        "owner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "quad": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind",
+        "seq",
+        "type",
         "source",
         "package_sha256",
         "label",
@@ -2525,6 +2704,8 @@
         "two_column": { "type": "boolean" },
         "two_side": { "type": "boolean" },
         "tags_left": { "type": "boolean" },
+        "display_indent_sp": { "type": "integer" },
+        "eqnarray_indent_sp": { "type": "integer" },
         "beamer": { "type": "boolean" }
       }
     },
@@ -2629,6 +2810,39 @@
             "type": "integer",
             "minimum": 1
           }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "description": "A colour of a formula its MathML does not have. Without painted: a part whose colour is not known, or one token in several colours. With painted: a glyph shipped in that colour (#rrggbb, or other for a fill that is no gray, RGB or CMYK one) and read as expected.",
+      "required": [
+        "kind",
+        "seq",
+        "type",
+        "formula"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "formula"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "const": "color_unread"
+        },
+        "formula": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "painted": {
+          "type": "string"
+        },
+        "expected": {
+          "type": "string"
         }
       }
     },
@@ -3016,6 +3230,10 @@
         "title": {
           "type": "boolean"
         },
+        "foot": {
+          "type": "integer",
+          "minimum": 1
+        },
         "printed": {
           "type": "object"
         }
@@ -3106,6 +3324,20 @@
                 "minimum": 1
               }
             }
+          }
+        },
+        "beside": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "behind": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "typed": {
@@ -3671,6 +3903,14 @@
         },
         "native_leader": {
           "type": "boolean"
+        },
+        "part": {
+          "enum": [
+            "first_head",
+            "repeat_head",
+            "repeat_foot",
+            "last_foot"
+          ]
         },
         "glue_subtype": {
           "type": "integer"

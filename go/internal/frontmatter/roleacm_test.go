@@ -50,10 +50,34 @@ func TestJoinNameLinesKeepsTheEmailsApart(t *testing.T) {
 	if !slices.Equal(got, []string{"Ann Author, Bob Writer", "ann@x.org", "bob@y.org"}) {
 		t.Fatalf("lines %q", got)
 	}
+	if got := joinNameLines([]string{"and Bob Writer"}); !slices.Equal(got, []string{"Bob Writer"}) {
+		t.Errorf("the name of a group behind \"and\": %q", got)
+	}
 	authors := []RoleAuthor{{Emails: []string{"ann@x.org", "bob@y.org"}}, {Emails: []string{"ann@x.org", "bob@y.org"}}}
 	emailsInOrder(authors)
 	if !slices.Equal(authors[0].Emails, []string{"ann@x.org"}) || !slices.Equal(authors[1].Emails, []string{"bob@y.org"}) {
 		t.Errorf("e-mails %+v", authors)
+	}
+}
+
+// An entry prints one list in braces for its names (the old ACM classes, papers3/0593): each name has its own address, and that address counts as
+// printed. A list of another length stays whole.
+func TestABraceListHasOneAddressForEachName(t *testing.T) {
+	entry := func(list string) []RoleAuthor {
+		return []RoleAuthor{{Name: "Ann Author", Emails: []string{list}}, {Name: "Bob Writer", Emails: []string{list}}}
+	}
+	for list, want := range map[string][]string{
+		"{ann,bob}@example.org": {"ann@example.org", "bob@example.org"}, "{ann,bob,cid}@example.org": {"{ann,bob,cid}@example.org", "{ann,bob,cid}@example.org"},
+	} {
+		authors := entry(list)
+		emailsInOrder(authors)
+		if got := slices.Concat(authors[0].Emails, authors[1].Emails); !slices.Equal(got, want) {
+			t.Errorf("%s: %q", list, got)
+		}
+	}
+	front := RoleFront{listed: listedEmails([]roleSpan{{text: "{ann, bob}@example.org"}})}
+	if !front.emailValue("bob@example.org") || front.emailValue("cid@example.org") {
+		t.Errorf("listed %v", front.listed)
 	}
 }
 
@@ -87,5 +111,43 @@ func TestContactEmailsBindOnlyTheNameRightBefore(t *testing.T) {
 		if got := shadow.Authors[index].Emails; !slices.Equal(got, want[index]) {
 			t.Errorf("author %d e-mails %q, want %q", index, got, want[index])
 		}
+	}
+}
+
+// Addresses side by side under several names: the page alone tells whose is whose; one name has them all.
+func TestAddressesSideBySideBelongToNoName(t *testing.T) {
+	spans := func(names ...string) map[string][]roleSpan {
+		bySpan := map[string][]roleSpan{"address": {{owner: 9, inst: 1, call: 8, text: "School of Computing"}, {owner: 9, first: 5, inst: 1, call: 9, text: "Two University"}}}
+		for at, name := range names {
+			bySpan["authors"] = append(bySpan["authors"], roleSpan{owner: int64(at + 1), inst: 1, text: name})
+		}
+		return bySpan
+	}
+	lines := []string{"School of Computing", "Two University"}
+	two := roleAuthors(spans("Ann Author", "Bob Writer"), true, RoleFact{Beside: []int64{1}})
+	if len(two) != 2 || len(two[0].Affiliations)+len(two[1].Affiliations) != 0 || !slices.Equal(two[0].Unclaimed, lines) {
+		t.Errorf("two names: %+v", two)
+	}
+	if one := roleAuthors(spans("Ann Author"), true, RoleFact{Beside: []int64{1}}); len(one) != 1 || !slices.Equal(one[0].Affiliations, lines) {
+		t.Errorf("one name: %+v", one)
+	}
+	if shared := roleAuthors(spans("Ann Author", "Bob Writer"), true, RoleFact{}); len(shared) != 2 || !slices.Equal(shared[1].Affiliations, lines) {
+		t.Errorf("addresses under each other: %+v", shared)
+	}
+}
+
+// melba.sty (papers/0161) prints the ORCID link or number behind the name; \and is a word between two names.
+func TestANameHasNoOrcidAndNoAnd(t *testing.T) {
+	got := joinNameLines([]string{"Ann Author https://orcid.org/0000-0003-0191-7446", "and", "Bob Writer0000-0003-0191-744X"})
+	authors, _ := bindAuthors(got, nil)
+	if want := []string{"Ann Author", "Bob Writer"}; !slices.Equal(names(authors), want) {
+		t.Errorf("names %q of %q", names(authors), got)
+	}
+}
+
+func TestAnAddressAroundAnEmailKeepsOneComma(t *testing.T) {
+	spans := joinLines([]roleSpan{{owner: 1, inst: 1, text: "School of Computing,"}, {owner: 1, inst: 1, text: ", One University", joins: true}})
+	if len(spans) != 1 || spans[0].text != "School of Computing, One University" {
+		t.Errorf("spans %+v", spans)
 	}
 }

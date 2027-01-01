@@ -1,8 +1,10 @@
 package pipeline
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/ojson"
@@ -45,41 +47,57 @@ func TestCopyDeliverableLeavesDomJSONInTheProduct(t *testing.T) {
 	}
 }
 
-func TestOwnedDeliveriesComeFromTheMarkerOrAnEarlierLayout(t *testing.T) {
-	output := t.TempDir()
-	if owned := ownedDeliveries(t.TempDir(), output, true); len(owned) != 0 {
-		t.Errorf("an empty directory owns %v", owned)
+// The records before 0.3.115 had names alone, those of the earliest layouts lay in the output root: a name counts
+// only where the content is that of the last product, or of the root's own manifest.
+func TestAnOlderRecordCountsOnlyWhereTheContentIsRelatexs(t *testing.T) {
+	paper := t.TempDir()
+	c := rootRun(t, paper, paper, "html", "markdown")
+	putFile(t, c.product, "manifest.json", manifestOf(t, c.product, "html/index.html", "html/figs/a.svg", "markdown/document.md"))
+	c.deliver()
+	older := filepath.Join(c.outputRecords(), ownedRecord)
+	putFile(t, c.outputRecords(), ownedRecord, `{"root": "`+paper+`", "entries": ["html", "markdown", "typst", ".."]}`)
+	putFile(t, paper, "markdown/document.md", "the author's")
+	putFile(t, paper, "typst/main.typ", "the author's")
+	c.adoptOlderRecords()
+	if owned := c.owned(); !slices.Equal(owned, []string{"html"}) {
+		data, _ := os.ReadFile(older)
+		t.Errorf("owned %v, want html alone; the record: %s", owned, data)
 	}
-	putFile(t, output, "notes.txt", "mine")
-	putFile(t, output, deliveredMarker, `{"entries":["html"]}`) // an earlier layout's marker
-	if owned := ownedDeliveries(t.TempDir(), output, true); !slices.Equal(owned, []string{"html"}) {
-		t.Errorf("owned %v", owned)
+	// It says that this comes once, after the update; a record with digests never does.
+	const once = "removing it is enough"
+	if message := failsWith(c.checkOutputEarly); !strings.Contains(message, "markdown/document.md") || !strings.Contains(message, once) {
+		t.Errorf("the refusal says %q", message)
 	}
-	earlier := t.TempDir()
-	putFile(t, earlier, "manifest.json", "{}")
+	if err := os.RemoveAll(filepath.Join(paper, "markdown")); err != nil {
+		t.Fatal(err)
+	}
+	c.deliver()
+	putFile(t, paper, "markdown/document.md", "the author's")
+	if message := failsWith(c.checkOutputEarly); message == "" || strings.Contains(message, once) {
+		t.Errorf("the refusal of a new record says %q", message)
+	}
+}
+
+func TestAnOutputRootOfAnEarlierLayoutIsKnownByItsManifest(t *testing.T) {
+	earlier := filepath.Join(t.TempDir(), "output")
+	c := rootRun(t, t.TempDir(), earlier, "html")
 	putFile(t, earlier, "index.html", "old")
+	putFile(t, earlier, "changed.html", "old")
+	putFile(t, earlier, "manifest.json", manifestOf(t, earlier, "index.html", "changed.html"))
+	putFile(t, earlier, "changed.html", "edited")
 	putFile(t, earlier, "_work/x", "x")
-	if owned := ownedDeliveries(t.TempDir(), earlier, true); !slices.Contains(owned, "index.html") || slices.Contains(owned, "_work") {
+	c.adoptOlderRecords()
+	if owned := c.owned(); !slices.Equal(owned, []string{"index.html", "manifest.json"}) {
 		t.Errorf("an earlier layout owns %v", owned)
 	}
 }
 
-func TestCheckDeliveriesRefusesAnEntryRelatexDidNotWrite(t *testing.T) {
-	output := t.TempDir()
-	putFile(t, output, "typst/mine.typ", "x")
-	list := []delivery{{name: "typst"}}
-	refused := func(owned []string) (refused bool) {
-		defer func() { refused = recover() != nil }()
-		checkDeliveries(output, list, owned)
-		return false
+// manifestOf is the manifest.json of a publication of these files.
+func manifestOf(t *testing.T, directory string, names ...string) string {
+	t.Helper()
+	rows := []string{`"provenance.json": "` + strings.Repeat("a1", 32) + `"`}
+	for _, name := range names {
+		rows = append(rows, `"`+name+`": "`+digestOf(filepath.Join(directory, name))+`"`)
 	}
-	if !refused(nil) {
-		t.Error("a user's typst directory was accepted")
-	}
-	if refused([]string{"typst"}) {
-		t.Error("relatex's own typst directory was refused")
-	}
-	if !present(output, filepath.Join("typst", "mine.typ")) {
-		t.Error("the check changed the directory")
-	}
+	return "{" + strings.Join(rows, ", ") + "}"
 }

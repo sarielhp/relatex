@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/figdesc"
+	"github.com/sarielhp/relatex/internal/meaningfile"
 )
 
 // ReviewName is the review page, written in the output directory beside index.html (it is a
@@ -20,6 +21,7 @@ type Status struct {
 	Entry             *figdesc.Entry
 	Recovery          string
 	imageURL          string
+	members           []string // the pictures of a figure described as a whole
 	verifiedDisplay   string
 	confirmation      string
 }
@@ -75,10 +77,14 @@ func staleLabel(entry *figdesc.Entry, figure *figdesc.Figure) string {
 	digest, _, recordedView := strings.Cut(entry.SHA256, "#")
 	reason := "recorded page or crop does not match"
 	switch {
+	case entry.Covers:
+		reason = "description for other pictures or labels than the figure has now"
 	case digest != figure.SHA256:
 		reason = "description for an earlier version of the figure"
 	case figure.Turns != 0 || strings.Contains(entry.SHA256, "#turn"):
 		reason = "page, crop or rotation differs from the recorded view"
+	case figure.Stretched() || strings.Contains(entry.SHA256, "#stretch"):
+		reason = "printed in other proportions than in the recorded view"
 	case !recordedView && entry.View == "" && entry.Provenance != figdesc.Author:
 		reason = "original page or crop unknown"
 	}
@@ -130,8 +136,9 @@ func ProductReviewPage(figures []*figdesc.Figure, sidecar *figdesc.Sidecar, prod
 }
 
 // ReviewWithPriorities optionally links offline findings to the matching
-// forms without changing their order, eligibility or initial selections.
-func ReviewWithPriorities(figures []*figdesc.Figure, sidecar *figdesc.Sidecar, product, directory string, priorities *Ranking) (string, []string) {
+// forms without changing their order, eligibility or initial selections. The math meanings of the same
+// conversion, when given, follow the figures in their own section, decided and saved with them.
+func ReviewWithPriorities(figures []*figdesc.Figure, sidecar *figdesc.Sidecar, product, directory string, priorities *Ranking, meanings ...meaningfile.ReviewPart) (string, []string) {
 	states := States(figures, sidecar)
 	var missing []string
 	for i, figure := range figures {
@@ -141,11 +148,16 @@ func ReviewWithPriorities(figures []*figdesc.Figure, sidecar *figdesc.Sidecar, p
 			continue
 		}
 		states[i].verifiedDisplay = figure.DisplaySHA256
+		if figure.Whole() {
+			for _, member := range figure.Members() {
+				states[i].members = append(states[i].members, reviewImageURL(member, product, directory))
+			}
+		}
 		if states[i].Class == "stale" {
 			states[i].confirmation = figure.ViewConfirmation(states[i].Entry)
 		}
 	}
-	return renderReview(figures, states, priorities), missing
+	return renderReview(figures, states, priorities, documentPage(product, directory), meanings...), missing
 }
 
 func reviewImageURL(figure *figdesc.Figure, product, directory string) string {
@@ -167,46 +179,54 @@ func reviewImageURL(figure *figdesc.Figure, product, directory string) string {
 // local tool, not part of the export: its script only builds that file; read without scripts, it
 // still shows everything, and the sidecar and relatex alt accept work as before.
 func ReviewPage(figures []*figdesc.Figure, sidecar *figdesc.Sidecar) string {
-	return renderReview(figures, States(figures, sidecar), nil)
+	return renderReview(figures, States(figures, sidecar), nil, "")
 }
 
-func renderReview(figures []*figdesc.Figure, states []Status, priorities *Ranking) string {
+func renderReview(figures []*figdesc.Figure, states []Status, priorities *Ranking, document string,
+	meanings ...meaningfile.ReviewPart,
+) string {
 	counts := map[string]int{}
 	for _, state := range states {
 		counts[state.Class]++
 	}
 	var out strings.Builder
-	title := "Figure descriptions to review"
+	title, style := reviewTitle, reviewStyle
+	if len(meanings) > 0 {
+		title, style = meaningsTitle, reviewStyle+meaningStyle
+	}
 	out.WriteString("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">" +
-		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" + title + "</title><style>" +
-		reviewStyle + "</style></head><body><main><h1>" + title + "</h1>\n")
+		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" + pageGenerator + "<title>" + title + "</title><style>" +
+		style + "</style></head><body><main><h1>" + title + "</h1>\n")
 	fmt.Fprintf(&out, "<p>%d figures: %d drafts to review, %d without a description, %d to check against the current figure, "+
 		"%d done. Descriptions live in <code>%s</code> in the paper directory.</p>\n", len(states), counts["draft"],
 		counts["missing"], counts["stale"], counts["done"], figdesc.FileName)
-	writeJumpList(&out, states, counts)
+	writeJumpList(&out, states, counts, len(meanings))
 	jumps := writeReviewPriorities(&out, figures, states, priorities)
 	out.WriteString(reviewHelp)
+	if len(meanings) > 0 {
+		out.WriteString(meaningHelp)
+	}
 	// Mirror the message near both sets of controls, announce it once.
 	out.WriteString(reviewControls(true))
 	shared := sharedPictures(figures, states)
 	for index, figure := range figures {
 		writeFigure(&out, figure, states[index], shared[index], jumps[figure.Key])
 	}
+	writeMeanings(&out, meanings, document)
 	out.WriteString(reviewControls(false))
 	out.WriteString("</main><script>" + reviewScript + "</script></body></html>\n")
 	return out.String()
 }
 
 // writeJumpList is the page's top: the count of each state and a link to its first figure. It jumps,
-// it does not filter (a filter would need a script).
-func writeJumpList(out *strings.Builder, states []Status, counts map[string]int) {
+// it does not filter (a filter would need a script). A page with math meanings links to them too.
+func writeJumpList(out *strings.Builder, states []Status, counts map[string]int, meanings int) {
 	first := map[string]string{}
 	for _, state := range states {
 		if _, seen := first[state.Class]; !seen {
 			first[state.Class] = state.Key
 		}
 	}
-	out.WriteString("<nav class=\"jump\"><p><strong>Jump to the first figure in each state:</strong> ")
 	links := []string{}
 	for _, group := range []struct{ class, text string }{
 		{"draft", "drafts to review"}, {"missing", "without a description"},
@@ -217,7 +237,14 @@ func writeJumpList(out *strings.Builder, states []Status, counts map[string]int)
 				html.EscapeString(first[group.class]), counts[group.class], group.text))
 		}
 	}
-	out.WriteString(strings.Join(links, " · ") + "</p></nav>\n")
+	out.WriteString("<nav class=\"jump\">")
+	if len(links) > 0 || meanings == 0 {
+		out.WriteString("<p><strong>Jump to the first figure in each state:</strong> " + strings.Join(links, " · ") + "</p>")
+	}
+	if meanings > 0 {
+		fmt.Fprintf(out, "<p><a href=\"#math-meanings\">Go to the %d math meanings</a></p>", meanings)
+	}
+	out.WriteString("</nav>\n")
 }
 
 // sharedPicture says that a figure is another name for a picture shown above: Same is that key and
@@ -268,12 +295,27 @@ func shown(figure *figdesc.Figure, state Status) Description {
 		Details: figdesc.Normalize(state.Entry.Details)}
 }
 
+// writeMembers shows the pictures of a figure described as a whole, in their order; the first one has the text, as in the exports.
+func writeMembers(out *strings.Builder, members []string, alt string) {
+	fmt.Fprintf(out, "<p>One description for the %d pictures of this figure:</p>\n<div>\n", len(members))
+	for index, member := range members {
+		if index > 0 {
+			alt = ""
+		}
+		fmt.Fprintf(out, "<img src=\"%s\" alt=\"%s\" style=\"display:inline-block;height:6rem;width:auto\" loading=\"lazy\" decoding=\"async\">\n",
+			html.EscapeString(member), html.EscapeString(alt))
+	}
+	out.WriteString("</div>\n")
+}
+
 func writeFigure(out *strings.Builder, figure *figdesc.Figure, state Status, shared sharedPicture, jumps reviewJumps) {
 	key := html.EscapeString(figure.Key)
 	text := shown(figure, state)
 	fmt.Fprintf(out, "<section class=\"figure %s\" id=\"fig-%s\" data-review-id=\"%s\" tabindex=\"-1\" aria-labelledby=\"heading-%s\"><h2 id=\"heading-%s\">%s <span class=\"badge\">%s</span></h2>\n",
 		state.Class, key, ReviewID(figure, state.Entry), key, key, key, html.EscapeString(state.Label))
-	if state.imageURL == "" {
+	if len(state.members) > 0 {
+		writeMembers(out, state.members, shown(figure, state).Alt)
+	} else if state.imageURL == "" {
 		out.WriteString("<p class=\"do\">Picture missing or different from the export. Convert again and reopen a new review page before deciding.</p>\n")
 	} else {
 		alt := text.Alt
@@ -456,8 +498,8 @@ the page: correct the <code>alt</code> text in the file, then run <code>relatex 
 Convert again to carry the descriptions into the page, the EPUB and the tagged PDF.</p></details>
 `
 
-const reviewStyle = `:root{color-scheme:light dark;--fg:#1b1b1b;--bg:#fff;--muted:#555;--line:#ccc;--draft:#8a4b00;--done:#1d6b2f;--stale:#a01d1d}
-@media (prefers-color-scheme:dark){:root{--fg:#e8e8e8;--bg:#161616;--muted:#aaa;--line:#444;--draft:#f0b45c;--done:#7fd18f;--stale:#ff8a8a}}
+const reviewStyle = `:root{color-scheme:light dark;--fg:#1b1b1b;--bg:#fff;--muted:#555;--line:#ccc;--control:#767676;--draft:#8a4b00;--done:#1d6b2f;--stale:#a01d1d}
+@media (prefers-color-scheme:dark){:root{--fg:#e8e8e8;--bg:#161616;--muted:#aaa;--line:#444;--control:#8a8a8a;--draft:#f0b45c;--done:#7fd18f;--stale:#ff8a8a}}
 body{overflow-wrap:anywhere;margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
 main{max-width:60rem;margin:0 auto;padding:1rem}
 section.figure{border-top:1px solid var(--line);padding:1rem 0}
@@ -467,7 +509,7 @@ dt{font-weight:600;margin-top:.5rem}dd{margin:0 0 0 1rem;color:var(--muted)}
 .draft .badge{color:var(--draft)}.done .badge{color:var(--done)}.stale .badge,.missing .badge{color:var(--stale)}
 code{font-size:.9em}.do{font-weight:500}
 fieldset{min-inline-size:0;border:1px solid var(--line);margin:.75rem 0}fieldset label{display:block;margin-top:.4rem}fieldset p label{display:inline}
-textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line)}
+textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--control)}
 .error{font-weight:600;color:var(--stale)}
 textarea[aria-invalid]{border:2px solid var(--stale)}
 .controls{background:var(--bg);padding:.5rem 0;border-bottom:1px solid var(--line)}

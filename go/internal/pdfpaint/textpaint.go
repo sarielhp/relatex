@@ -38,6 +38,15 @@ type TextPaintProof struct {
 	Inks          []string
 	Backdrops     []paintmodel.Backdrop
 	LeadingWhite  map[int64][]WhiteGlyph
+	// UnreadGrounds are the faint inks with a character on a ground whose colour is not known (an image, a shading, a translucent
+	// fill) or over anything else in colour (marks.go): the backdrops do not name it. Like LeadingWhite it is a witness, not part of the record.
+	UnreadGrounds map[string]bool
+	// LineInks are the inks of the line fonts' glyphs by page, "" for one no colour was read for (lineinks.go).
+	LineInks map[int64][]string
+	// PageRules are the standalone thin horizontal rules painted on each page (pagerules.go).
+	PageRules map[int64][]HorizontalRule
+	// PagePanels are the boxes printed around text on each page (pagepanels.go).
+	PagePanels map[int64][]PagePanel
 }
 
 func captureText(pdf string, mediaGroups bool, figures ...FigureBoxes) (proof TextPaintProof, directory string) {
@@ -94,6 +103,8 @@ type traceState struct {
 	canvas      canvasReader
 	backdrop    backdropReader
 	white       whitePrefix
+	lines       lineInks
+	rules       pageRulesReader
 	opacityRuns []*opacityRun
 }
 
@@ -203,7 +214,8 @@ func traceProof(data []byte, mediaGroups bool, figures ...FigureBoxes) TextPaint
 	}
 	canvas := canvasOf(state.canvas.pages, len(state.pages))
 	return TextPaintProof{Pages: int64(len(state.pages)), Glyphs: state.glyphs, Inks: state.inkList(),
-		Canvas: canvas, Backdrops: state.backdrop.backdrops(canvas), LeadingWhite: state.white.pages}
+		Canvas: canvas, Backdrops: state.backdrop.backdrops(canvas), LeadingWhite: state.white.pages, UnreadGrounds: state.backdrop.unread,
+		LineInks: state.lines.pages, PageRules: state.rules.pages, PagePanels: state.rules.panels.pages}
 }
 
 // inspectPieces reads the trace: a large one in runs of whole pages side by side, whose totals add up. A
@@ -223,6 +235,8 @@ func inspectPieces(data []byte, mediaGroups bool, figureBoxes FigureBoxes) *trac
 			state := &traceState{}
 			eachElement(piece, func(name string, attrs map[string]string, open []*node) {
 				state.white.visit(name, attrs, open)
+				state.lines.visit(name, attrs, open)
+				state.rules.visit(name, attrs, open)
 				state.canvas.visit(name, attrs, open)
 				state.backdrop.visit(name, attrs, open)
 				inspectElement(name, attrs, open, state, mediaGroups, figureBoxes)
@@ -230,6 +244,7 @@ func inspectPieces(data []byte, mediaGroups bool, figureBoxes FigureBoxes) *trac
 			closeOpacityRuns(state, 0)
 			state.canvas.finish()
 			state.backdrop.closePath()
+			state.rules.finish()
 			states[index] = state
 		})
 	}
@@ -263,6 +278,8 @@ func inspectPieces(data []byte, mediaGroups bool, figureBoxes FigureBoxes) *trac
 			}
 			merged.white.pages[page] = prefix
 		}
+		merged.lines.merge(&state.lines)
+		merged.rules.merge(&state.rules)
 		merged.backdrop.merge(&state.backdrop)
 	}
 	return merged

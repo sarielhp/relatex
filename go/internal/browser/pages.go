@@ -27,49 +27,74 @@ const (
           fontSize: parseFloat(s.fontSize), fontFamily: s.fontFamily,color:s.color,
           root: parseFloat(getComputedStyle(document.documentElement).fontSize)};
 })`
-	citationsScript = `[...document.querySelectorAll('main [data-block]')].flatMap(block => [...block.children].flatMap(c => c.classList.contains('runin-heading') ? [...c.children] : [c]).flatMap(c => c.hasAttribute('data-join') ? [...c.children] : [c]).filter(c => !c.hasAttribute('data-join-cont')).flatMap((e,index) => {
+	citationsScript = `[...document.querySelectorAll('main [data-block]')].flatMap(block => [...(block.matches('dt.description-term:not([aria-hidden], [data-cell-block]) + dd > p[data-block]:first-of-type') ? block.parentElement.previousElementSibling.children : []), ...block.children].flatMap(c => c.classList.contains('runin-heading') ? [...c.children] : [c]).flatMap(function flat(c) { return c.matches('[data-join], a[data-citation-run], a[data-reference-run], a[data-web-run]') ? [...c.children].flatMap(flat) : [c]; }).filter(c => !c.hasAttribute('data-join-cont')).flatMap((e,index) => {
+  const link = e.parentElement.matches('a[data-citation-run]') ? e.parentElement : e;
   const identities = {};
   for (const field of ['citation','citation_link','bibliography_entry']) {
-    const value = e.getAttribute('data-' + field.replaceAll('_','-'));
+    const value = link.getAttribute('data-' + field.replaceAll('_','-'));
     if (value !== null) identities[field] = Number(value);
   }
   if (!Object.keys(identities).length) return [];
-  return [{block:block.id,index,identities,tag:e.localName,href:e.getAttribute('href'),
-           keys:e.dataset.citationKeys ? JSON.parse(e.dataset.citationKeys) : null,
-           targets:e.dataset.citationTargets ? JSON.parse(e.dataset.citationTargets) : null}];
+  /* A link to a formula's row names the row; the row links are compared by themselves (rowLinks). */
+  /* A piece of a reference's one link reads that link, and a formula in a link to the web that is printed in pieces; the space between two pieces is no piece. */
+  const run = e.dataset.kind !== 'text' && e.parentElement.matches('a[data-reference-run], a[data-web-run]') ? e.parentElement : null;
+  const target = run ?? link, rowTarget = target.dataset.rowTarget;
+  return [{block:block.id,index,identities,tag:target.localName,href:rowTarget === undefined ? target.getAttribute('href') : '#' + rowTarget,
+           continues:!!run && run.dataset.webRun === undefined && e !== run.firstElementChild,
+           keys:link.dataset.citationKeys ? JSON.parse(link.dataset.citationKeys) : null,
+           targets:link.dataset.citationTargets ? JSON.parse(link.dataset.citationTargets) : null}];
 }))`
 	frontmatterScript = `(() => {
   /* A formula's TeX annotation (decisions 100, 141) is not shown: the link's text leaves it out. */
   /* MathML lays out no white space between its elements, only inside its token elements (mi, mn, mo, mtext, ms):
      the spaces that set a link letter apart are not shown. */
-  const shownText = e => { const c = e.cloneNode(true); c.querySelectorAll("annotation, annotation-xml").forEach(a => a.remove());
+  /* A root is drawn, and the clipped name of a formula's link is not shown. */
+  const shownText = e => { const c = e.cloneNode(true); c.querySelectorAll("annotation, annotation-xml, [data-link-name]").forEach(a => a.remove());
+    c.querySelectorAll("msqrt").forEach(r => r.prepend("√"));
     const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT), unshown = [];
     while (w.nextNode()) { const p = w.currentNode.parentElement;
       if (p && p.closest("math") && !p.closest("mi, mn, mo, mtext, ms") && !w.currentNode.data.trim()) unshown.push(w.currentNode); }
     unshown.forEach(t => t.remove()); return c.textContent; };
   const visible = e => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0 &&
     getComputedStyle(e).visibility === 'visible';
+  /* The term of a description item holds the first spans of the block after it (decision 214). */
+  const blockOf = e => e.closest('dt.description-term:not([data-cell-block])')?.nextElementSibling?.querySelector(':scope > p[data-block]') ?? e.closest('[data-block]');
+  const termOf = e => e?.matches('dt.description-term:not([aria-hidden], [data-cell-block]) + dd > p[data-block]:first-of-type') ? [...e.parentElement.previousElementSibling.children] : [];
+  // The pieces of a link to the web that is printed in several (data-web-run); the link itself when words stand in it outside them.
+  const webPieces = e => {
+    if (!e.hasAttribute('data-web-run')) return [e];
+    const inside = [...e.children].filter(c => c.dataset.webPiece), rest = [...e.childNodes].filter(c => !inside.includes(c));
+    return inside.length > 1 && !rest.some(c => c.textContent.trim()) ? inside : [e];
+  };
   const textStart = e => {
+    if (e.dataset.webPiece) return 0;
     const range = document.createRange();
     range.setStart(e.parentElement,0); range.setEndBefore(e);
     return [...range.toString()].length;
   };
   const authors = [...document.querySelectorAll('meta[name="author"]')].map(m => m.content);
   return {
-    metadata: authors.length ? {title:document.title,authors,
+    metadata: authors.length || document.querySelector('meta[name="description"]') ? {title:document.title,authors,
       ...(document.querySelector('meta[name="description"]') ?
         {abstract:document.querySelector('meta[name="description"]').content} : {})} : null,
     decorations:[...document.querySelectorAll('main [data-page-decoration]')].map(e => ({
       id:e.id,page:Number(e.dataset.sourcePage),source:e.dataset.decorationSource,
       candidate:Number(e.dataset.candidate),glyphs:Number(e.dataset.glyphs),text:e.textContent,visible:visible(e),
       ...(e.children.length ? {runs:[...e.children].map(c => ({text:c.textContent,...(c.dataset.math ? {math:true} : {style:JSON.parse(c.dataset.textStyle)})}))} : {})})),
-    links:[...document.querySelectorAll('a')].filter(e => !e.getAttribute('href').startsWith('#')).map(e => ({
-      id:e.dataset.externalLink || null,href:e.getAttribute('href'),text:shownText(e).replace(/[\u2061-\u2064]/g, ''),
+    notice_links:[...document.querySelectorAll('.print-notices a')].map(e => ({
+      href:e.getAttribute('href'),text:e.textContent,rel:e.getAttribute('rel'),visible:visible(e),
+      foot:!!e.closest('.print-foot'),picture:e.childNodes.length === 1 && e.firstElementChild?.localName === 'img'})),
+    notice_images:[...document.querySelectorAll('.print-notices img')].map(e => ({
+      href:e.closest('a')?.getAttribute('href') || '',alt:e.getAttribute('alt'),src:e.getAttribute('src'),
+      width:e.dataset.widthSp,height:e.dataset.heightSp,foot:!!e.closest('.print-foot'),visible:visible(e),
+      complete:e.complete && e.naturalWidth > 0})),
+    links:[...document.querySelectorAll('a')].filter(e => !e.getAttribute('href').startsWith('#') && !e.closest('.print-notices')).flatMap(webPieces).map(e => ({
+      id:e.dataset.externalLink || e.dataset.webPiece || null,href:e.closest('a').getAttribute('href'),text:shownText(e).replace(/[\u2061-\u2064]/g, ''),
       ...(e.querySelector('math') ? {math_node:e.querySelector('math').id} : {
-        block:e.closest('[data-block]')?.id || null,
+        block:blockOf(e)?.id || null,
         ...(e.closest('[data-rich-cell]') ? {cell:e.closest('[data-rich-cell]').dataset.richCell} : {}),
-        span:(g => g(g, e.closest('[data-cell-content]') || e.closest('[data-block]')))((g, el) => [...el?.children || []].flatMap(c => c.hasAttribute('data-cell-block') ? g(g, c) : [c])).flatMap(c => c.classList.contains('runin-heading') ? [...c.children] : [c]).flatMap(c => c.hasAttribute('data-join') ? [...c.children] : [c]).filter(c => !c.hasAttribute('data-join-cont')).indexOf(e.parentElement),
-        start:textStart(e)}),rel:e.getAttribute('rel'),visible:visible(e)}))
+        span:(g => g(g, e.closest('[data-cell-content]') || blockOf(e)))((g, el) => [...termOf(el), ...el?.children || []].flatMap(c => c.hasAttribute('data-cell-block') ? g(g, c) : [c])).flatMap(c => c.classList.contains('runin-heading') ? [...c.children] : [c]).flatMap(function flat(c) { return c.matches('[data-join], a[data-citation-run], a[data-reference-run], a[data-web-run]') ? [...c.children].flatMap(flat) : [c]; }).filter(c => !c.hasAttribute('data-join-cont')).indexOf(e.dataset.webPiece ? e : e.parentElement),
+        start:textStart(e)}),rel:e.closest('a').getAttribute('rel'),visible:visible(e)}))
   };
 })()`
 )
@@ -80,23 +105,16 @@ const textPaintColor = "rgb(0, 0, 0)"
 // rubySpaceOrBOM is [\p{Space}\uFEFF].
 func rubySpaceOrBOM(character rune) bool { return unicode.IsSpace(character) || character == 0xFEFF }
 
-// styled is an expected text run style; table marks the pixel-exact table projection, whose
-// runs keep their TeX pixel size while the others are relative to the reader text size.
-type styled struct {
-	style stylemodel.Style
-	table bool
-}
-
-func expectedStyles(document paperView) []styled {
+func expectedStyles(document paperView) []stylemodel.Style {
 	nodes := document.nodes()
-	result := []styled{}
+	result := []stylemodel.Style{}
 	for _, id := range document.blocks() {
 		labels, err := fontmodel.NoteLabelSpans(document.record, id)
 		if err != nil {
 			panic(err)
 		}
 		for _, span := range labels {
-			result = append(result, styled{style: decodeExpectedStyle(fetchMap(span, "style"))})
+			result = append(result, decodeExpectedStyle(fetchMap(span, "style")))
 		}
 		for _, value := range fetchList(nodeByID(nodes, id), "content") {
 			result = append(result, spanStyles(document.resourceRoot, asMap(value))...)
@@ -111,20 +129,19 @@ func decodeExpectedStyle(raw map[string]any) stylemodel.Style {
 	return style
 }
 
-func spanStyles(root string, span map[string]any) []styled {
+func spanStyles(root string, span map[string]any) []stylemodel.Style {
 	if style, ok := span["style"]; ok {
-		return []styled{{style: decodeExpectedStyle(asMap(style))}}
+		return []stylemodel.Style{decodeExpectedStyle(asMap(style))}
 	}
 	if span["type"] != "table_grid" {
 		return nil
 	}
 	grid := fetchMap(span, "grid")
-	result := []styled{}
+	result := []stylemodel.Style{}
 	if grid["schema_version"] == tablemodel.Version {
-		classic := readClassicGrid(root, grid) != nil
 		for _, inner := range inline.Flat(root, []any{span}, true) {
 			if style, ok := inner["style"]; ok {
-				result = append(result, styled{style: decodeExpectedStyle(asMap(style)), table: classic})
+				result = append(result, decodeExpectedStyle(asMap(style)))
 			}
 		}
 		return result
@@ -134,7 +151,7 @@ func spanStyles(root string, span map[string]any) []styled {
 			runs, _ := asMap(cell)["runs"].([]any)
 			for _, run := range runs {
 				if style, ok := asMap(run)["style"]; ok {
-					result = append(result, styled{style: decodeExpectedStyle(asMap(style)), table: true})
+					result = append(result, decodeExpectedStyle(asMap(style)))
 				}
 			}
 		}
@@ -149,14 +166,12 @@ func verifyTextStyles(inventory *domSnapshot, document paperView) {
 	base := stylemodel.BaseSize(document.record)
 	for index, want := range expected {
 		observed := fieldsOf(actual[index])
-		styleMap := stylemodel.StyleToMap(want.style)
+		styleMap := stylemodel.StyleToMap(want)
 		expectEqual(observed("style").required(), styleMap, "Browser changed observed text font identity")
-		properties := checked(stylemodel.PropertiesOf(want.style))
-		if !want.table {
-			// Reading text is sized against the body size, at the browser root text size.
-			root, _ := numberOf(observed("root").required())
-			properties.FontSize = float64(want.style.SizeSP) / float64(base) * root
-		}
+		properties := checked(stylemodel.PropertiesOf(want))
+		// Text is sized against the body size, at the browser root text size.
+		root, _ := numberOf(observed("root").required())
+		properties.FontSize = float64(want.SizeSP) / float64(base) * root
 		font, err := fontmodel.LookupFont(document.record, styleMap)
 		if err != nil {
 			panic(err)
@@ -164,7 +179,7 @@ func verifyTextStyles(inventory *domSnapshot, document paperView) {
 		if font != nil {
 			properties.FontFamily = htmlkit.FontFamily(document.record, styleMap)
 		}
-		verifyStyleProperties(observed, properties, want.style)
+		verifyStyleProperties(observed, properties, want)
 	}
 }
 
@@ -280,7 +295,8 @@ func verifyCitations(inventory *domSnapshot, document paperView) {
 	}
 	expected := []any{}
 	for _, id := range document.blocks() {
-		for index, value := range fetchList(nodeByID(document.nodes(), id), "content") {
+		content := fetchList(nodeByID(document.nodes(), id), "content")
+		for index, value := range content {
 			span := asMap(value)
 			link := external[span["node"]]
 			// A linked text span holds its links as nested anchors; only math becomes the link itself.
@@ -288,6 +304,7 @@ func verifyCitations(inventory *domSnapshot, document paperView) {
 				link = field{"href", paperdoc.ExternalHref(document.record, span), true}
 			}
 			if row := expectedCitation(span, id, int64(index), catalogs, link); row != nil {
+				row.Continues = continuesReference(content, index)
 				expected = append(expected, toCanon(row))
 			}
 		}
@@ -326,6 +343,8 @@ func expectedCitation(span map[string]any, block any, index int64, catalogs cita
 	}
 	if span["type"] == "reference" {
 		href = "#" + toS(fetch(span, "target"))
+	} else if href == nil && span["link_target"] != nil {
+		href = "#" + toS(span["link_target"])
 	}
 	tag := "span"
 	if href != nil {
@@ -338,6 +357,41 @@ func expectedCitation(span map[string]any, block any, index int64, catalogs cita
 	return &expectedCitationRow{Block: block, Index: index, Identities: fields, Tag: tag, Href: href, Keys: keys, Targets: targets}
 }
 
+// continuesReference reports whether content[index] is a later piece of a reference printed in several
+// pieces, which are one link: the piece before it, spaces between them aside, has its label, target and use.
+func continuesReference(content []any, index int) bool {
+	label, target, ok := referencePiece(asMap(content[index]))
+	use := asMap(content[index])["use"]
+	if !ok || use == nil {
+		return false
+	}
+	for at := index - 1; at >= 0; at-- {
+		before := asMap(content[at])
+		if beforeLabel, beforeTarget, piece := referencePiece(before); piece {
+			return equalValues(before["use"], use) && equalValues(beforeLabel, label) && equalValues(beforeTarget, target)
+		}
+		text, _ := before["text"].(string)
+		if before["type"] != "text" || truthy(before["line_break"]) || strings.TrimSpace(text) != "" {
+			return false
+		}
+	}
+	return false
+}
+
+// referencePiece is the label and target of a span that may be one piece of a reference's link.
+func referencePiece(span map[string]any) (label, target any, ok bool) {
+	if truthy(span["line_break"]) || span["external_link"] != nil || span["citation_link"] != nil {
+		return nil, nil, false
+	}
+	switch span["type"] {
+	case "reference":
+		label, target = span["label"], span["target"]
+	case "math":
+		label, target = span["link_label"], span["link_target"]
+	}
+	return label, target, label != nil && target != nil
+}
+
 func fetchCatalog(catalog map[any]citationRecord, id any) *citationRecord {
 	row, ok := catalog[id]
 	if !ok {
@@ -346,36 +400,50 @@ func fetchCatalog(catalog map[any]citationRecord, id any) *citationRecord {
 	return &row
 }
 
+// expectedFrontMetadata returns the metadata reported by the reading page script.
+func expectedFrontMetadata(front map[string]any) any {
+	if front == nil {
+		return nil
+	}
+	meta := pickKeys(front, "title", "authors", "abstract")
+	var metadata any
+	if rawAuthors, ok := front["authors"].([]any); ok {
+		names := make([]any, 0, len(rawAuthors))
+		for _, author := range rawAuthors {
+			name := ""
+			switch entry := author.(type) {
+			case map[string]any:
+				name, _ = entry["name"].(string)
+			case string:
+				name = entry
+			}
+			if normalized := strings.Join(strings.Fields(name), " "); normalized != "" {
+				names = append(names, normalized)
+			}
+		}
+		meta["authors"] = names
+		// A title typed alone shows no author or description tag, and the page_title check compares its title.
+		if len(names) == 0 {
+			if _, ok := front["abstract"].(string); !ok {
+				return metadata
+			}
+		}
+	}
+	metadata = meta
+	return metadata
+}
+
 func verifyFrontmatter(inventory *domSnapshot, document paperView) {
 	observed := asMap(inventory.frontmatter.required())
 	front, _ := document.frontmatter.raw.(map[string]any)
-	var metadata any
-	if front != nil {
-		meta := pickKeys(front, "title", "authors", "abstract")
-		if rawAuthors, ok := front["authors"].([]any); ok {
-			names := make([]any, 0, len(rawAuthors))
-			for _, author := range rawAuthors {
-				name := ""
-				switch entry := author.(type) {
-				case map[string]any:
-					name, _ = entry["name"].(string)
-				case string:
-					name = entry
-				}
-				if normalized := strings.Join(strings.Fields(name), " "); normalized != "" {
-					names = append(names, normalized)
-				}
-			}
-			meta["authors"] = names
-		}
-		metadata = meta
-	}
+	metadata := expectedFrontMetadata(front)
 	expectEqual(fetch(observed, "metadata"), metadata, "Browser changed structured front matter")
 	// The reading page shows no source page notices (decision 016, amendment 2026-11-17): the
 	// retained decorations stay in the model, and none may appear in the page.
 	if shown := fetchList(observed, "decorations"); len(shown) > 0 {
 		fail("Browser page shows retained page decorations")
 	}
+	verifyNotices(asList(observed["notice_links"]), asList(observed["notice_images"]), document)
 	descriptors := must(extlinks.ReadDescriptors(document.resourceRoot, document.record, true))
 	for _, row := range descriptors {
 		must(extlinks.ReadHref(fetch(row, "href")))

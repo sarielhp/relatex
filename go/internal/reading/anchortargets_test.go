@@ -119,6 +119,43 @@ func TestForeignAnchorBlocksOwnPlace(t *testing.T) {
 	}
 }
 
+// The numbered section 1 has the anchor section.1 in the PDF: a label on a starred anchor behind it is the mark of a \phantomsection, and its
+// \nameref, which prints the title of the section, leads to the mark. Without that anchor (revtex) the starred one is the heading's own.
+func TestAMarkBehindANumberedHeading(t *testing.T) {
+	e := treeHeadingEvidence()
+	label := &LabelRecord{Name: "m", Counter: "section", Number: "2", Anchor: "section*.7", Title: "Methods", HasTitle: true,
+		Entity: int64(5), TargetEntity: int64(5), TreeHeading: 5, HasTreeHeading: true, Seq: int64(50)}
+	own := e.treeHeadingBlocks(label)
+	if len(own) != 1 {
+		t.Fatalf("the heading with a starred anchor of its own: %v", blockIDs(own))
+	}
+	e.titles = map[any]string{"m": "Methods"}
+	target := &Target{record: label, Label: "m", Number: "2", Block: "none"}
+	if e.namerefUse(target, "Methods") {
+		t.Error("the name of a heading leads to a block without it")
+	}
+	e.input.AnchorPages = map[string]int64{"section.2": 1}
+	if got := e.treeHeadingBlocks(label); got != nil {
+		t.Errorf("the mark belongs to %v", blockIDs(got))
+	}
+	if !e.namerefUse(target, "Methods") || e.namerefUse(target, "Results") {
+		t.Error("the \\nameref of a mark")
+	}
+}
+
+// A label of a \phantomsection before any number is a mark where something refers to it; REVTeX's FirstPage is none.
+func TestABareMarkIsOneThatALinkLeadsTo(t *testing.T) {
+	e := treeHeadingEvidence()
+	label := &LabelRecord{Name: "m", Anchor: "section*.1", Entity: int64(0), Seq: int64(1)}
+	if e.bareMark(label) {
+		t.Error("a label that nothing refers to")
+	}
+	e.input.References = append(e.input.References, &ReferenceRecord{Target: "m"})
+	if !e.bareMark(label) || e.bareMark(&LabelRecord{Name: "m", Anchor: "section.1"}) {
+		t.Error("the mark of a \\phantomsection")
+	}
+}
+
 // papers5/1185: an IEEEtran journal `\subsubsection*{...}\label{...}` after an align sets no
 // anchor of its own: the label carries the numbered subsection's counter, number and tree
 // heading, but hyperref's `equation.50` anchor. The align's numbered last row prints (50)
@@ -240,4 +277,64 @@ func phantomTableEvidence(cellBlocks int) (*Evidence, *Span, *Span) {
 		e.blocks = append(e.blocks, block)
 	}
 	return e, printed, math
+}
+
+// A heading does not own a starred anchor whose PDF destination is on a page it does not print on, nor on the next.
+func TestTreeHeadingDoesNotOwnAnAnchorSetElsewhere(t *testing.T) {
+	label := &LabelRecord{Name: "a", Counter: "section", Number: "2", Anchor: "section*.9", TreeHeading: 5, HasTreeHeading: true}
+	for _, test := range []struct {
+		name  string
+		pages map[string]int64
+		owned bool
+	}{
+		{"destination not read", nil, true},
+		{"destination on the heading's page", map[string]int64{"section*.9": 7}, true},
+		{"heading on the page after its anchor", map[string]int64{"section*.9": 6}, true},
+		{"anchor two pages before the heading", map[string]int64{"section*.9": 5}, false},
+		{"anchor on a page after the heading", map[string]int64{"section*.9": 8}, false},
+	} {
+		e := treeHeadingEvidence()
+		e.input = &StreamInput{AnchorPages: test.pages}
+		e.entityBlocks(5)[0].Pages = []any{int64(7)}
+		if got := e.treeHeadingBlocks(label); (len(got) == 1) != test.owned {
+			t.Errorf("%s: %v, want owned %t", test.name, blockIDs(got), test.owned)
+		}
+	}
+}
+
+// A label right behind an unnumbered run-in heading names that heading, whatever number and anchor were left before it.
+func TestLabelOfAnUnnumberedRunInHeading(t *testing.T) {
+	record := func(change func(*LabelRecord)) *LabelRecord {
+		label := &LabelRecord{Name: "a", Seq: int64(21), Entity: int64(7), Counter: "section", Number: "2", Anchor: "equation.4", TreeHeading: 5, HasTreeHeading: true}
+		change(label)
+		return label
+	}
+	for _, test := range []struct {
+		name  string
+		label *LabelRecord
+		want  string
+	}{
+		{"behind an equation", record(func(*LabelRecord) {}), "runin"},
+		{"behind the heading above", record(func(l *LabelRecord) { l.Anchor = "section.2" }), "runin"},
+		{"with an anchor of its own", record(func(l *LabelRecord) { l.Anchor = "section*.4" }), "numbered"},
+		{"later in the text", record(func(l *LabelRecord) { l.Seq = int64(30); l.Anchor = "section.2" }), "numbered"},
+		{"of a formula", record(func(l *LabelRecord) { l.Formula = int64(3) }), ""},
+		{"of a figure", record(func(l *LabelRecord) { l.Counter = "figure"; l.Anchor = "figure.2"; l.HasTreeHeading = false }), ""},
+	} {
+		e := treeHeadingEvidence()
+		e.input.HeadingContexts = []HeadingContextRecord{{Seq: int64(20), Entity: int64(7), Counter: "paragraph", RunIn: true}}
+		got := ""
+		if blocks := e.specialTargetBlocks(test.label); len(blocks) == 1 {
+			got = blocks[0].ID
+		}
+		if got != test.want {
+			t.Errorf("%s: got %q, want %q", test.name, got, test.want)
+		}
+	}
+	e := treeHeadingEvidence()
+	e.input.HeadingContexts = []HeadingContextRecord{{Seq: int64(20), Entity: int64(5), Counter: "paragraph", RunIn: true}}
+	numbered := record(func(l *LabelRecord) { l.Entity = int64(5) })
+	if blocks := e.unnumberedRunInBlocks(numbered); blocks != nil {
+		t.Errorf("a heading with a number: got %v", blocks[0].ID)
+	}
 }

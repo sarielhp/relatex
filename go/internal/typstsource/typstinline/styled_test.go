@@ -1,6 +1,7 @@
 package typstinline
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,8 +38,8 @@ func TestStyledSetsTheRunsLanguage(t *testing.T) {
 func TestNumberedCitationOverlappingTokensDoNotPanic(t *testing.T) {
 	ctx := core.New(core.DocFacts{}, nil)
 	ctx.Labels = core.NewLabels(core.LabelState{
-		Names:  map[string]string{"cite:k1": "cite-k1", "cite:k2": "cite-k2"},
-		Before: map[string]string{"cite:k1": "element", "cite:k2": "element"},
+		Names:  map[string]string{"\x00cite:k1": "cite-k1", "\x00cite:k2": "cite-k2"},
+		Before: map[string]string{"\x00cite:k1": "element", "\x00cite:k2": "element"},
 	})
 	ctx.Citations = core.NewCitations(
 		map[string]core.CitationCall{},
@@ -47,9 +48,25 @@ func TestNumberedCitationOverlappingTokensDoNotPanic(t *testing.T) {
 			{ID: "e2", Key: "k2", Number: "1", FirstBlock: "b2"},
 		},
 	)
-	got := numberedCitation(ctx, "[A-1]", []string{"k1", "k2"})
+	got := numberedCitation(ctx, "[A-1]", []string{"k1", "k2"}, nil, nil)
 	if !strings.Contains(got, "cite-k1") {
 		t.Errorf("numberedCitation = %q, want k1 reference", got)
+	}
+}
+
+// The number of a page in a citation is no label of an entry, nor that of a theorem; a number before the page is one.
+func TestTheNumberOfAPageIsNoCitation(t *testing.T) {
+	runes := []rune("[1–3, p. 2, Thm.~3, 2]")
+	if got := linkedFirst(runes, tokenPositions(runes, []rune("2")), nil, "b"); !slices.Equal(got, []int{20}) {
+		t.Errorf("places of 2: %v", got)
+	}
+	if got := linkedFirst(runes, tokenPositions(runes, []rune("3")), nil, "c"); !slices.Equal(got, []int{3}) {
+		t.Errorf("places of 3: %v", got)
+	}
+	linked := make([]string, len(runes))
+	linked[9] = "b"
+	if got := linkedFirst(runes, tokenPositions(runes, []rune("2")), linked, "b"); len(got) != 2 || got[0] != 9 {
+		t.Errorf("a number that is a link to the entry: %v", got)
 	}
 }
 
@@ -155,5 +172,20 @@ func TestInlineUniformSizeAddsNoWrapper(t *testing.T) {
 	got := Inline(ctx, core.Env{}, spans, "p", 0)
 	if want := `one #emph[two]`; got != want {
 		t.Errorf("Inline = %q, want %q", got, want)
+	}
+}
+
+// A citation call TeX raised as a whole is a superscript (papers/0077); one with text on the line is not.
+func TestRaisedCitationIsASuperscript(t *testing.T) {
+	span := func(text, script string) *paperdoc.Span {
+		return &paperdoc.Span{Type: "text", Text: &text, Script: &script}
+	}
+	for want, group := range map[string][]*paperdoc.Span{
+		" #super[@a–@b]": {span(" ", ""), span("13", "super"), span("–", "super"), span("15", "super")},
+		" @a–@b":         {span("Ref. ", ""), span("13", "super")},
+	} {
+		if got := raisedAsPrinted(group, " @a–@b"); got != want {
+			t.Errorf("citation = %q, want %q", got, want)
+		}
 	}
 }

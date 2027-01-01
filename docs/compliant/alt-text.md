@@ -1,6 +1,6 @@
-[Walkthrough](walkthrough.md) · [1. Language](language.md) · **2. Alt Text** · [3. Tables](tables.md) · [4. Colour](colour.md)
-
 # 2. Add Figure Descriptions (Alt Text)
+
+[All pages for instructors](README.md)
 
 Every informative figure needs a short plain-English description of what a listener would miss from the caption alone. Write spoken words (for example *"O of n log n"*), not raw LaTeX (`$O(n \log n)$`). See [UIUC: Alternative Text for Images](https://digitalaccessibility.illinois.edu/getting-started/accessibility-fundamentals/alternative-text-images).
 
@@ -23,13 +23,28 @@ Create a `relatex/` folder (`mkdir -p relatex`) and create `relatex/alt.toml` us
 [figs.tree-example]
 alt = "Binary search tree with root 8, left subtree 3 (children 1 and 6), and right subtree 10 (right child 14)."
 ```
-*(For a complex chart, add a `long = "..."` line below `alt`. TikZ drawings also get generated keys such as `figure-1` in `relatex alt review .`.)*
+*(For a complex chart, add a `long = "..."` line below `alt`. TikZ drawings also get generated keys such as `fig-1` in `relatex alt review .`.)*
 
 **Option B — Directly in your LaTeX:**
 ```latex
 \includegraphics[width=0.7\linewidth, alt={Binary search tree with root 8...}]{tree-example.pdf}
 \begin{tikzpicture}[alt={Directed graph with three vertices A, B, C...}]
 ```
+
+## A figure made of many pictures
+
+A comparison of dozens of small pictures needs one description, not dozens. Describe one of them and add `covers = "figure"`; a
+screen reader then reads that text once and skips the other pictures
+([one description for many pictures](../guide/alt-review.md#one-description-for-a-figure-of-many-pictures)):
+
+```toml
+[figs.result-01]
+alt = "Five inputs in rows, six methods in columns; only the last method keeps the thin lines."
+covers = "figure"
+```
+
+If your pictures go through a macro of your own that already takes a description, tell reLaTeX which argument it is:
+[`description_macros`](../guide/configuration.md#description_macros).
 
 ## Purely decorative logos or ornaments
 

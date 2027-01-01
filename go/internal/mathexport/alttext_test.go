@@ -1,6 +1,9 @@
 package mathexport
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The text alternative is a linear form of the cleaned presentation MathML (decision 088).
 func TestAltTextIsALinearForm(t *testing.T) {
@@ -50,5 +53,43 @@ func TestAltTextNilAndProjectedIdempotence(t *testing.T) {
 	projected := ParseRaw(ProjectPage(raw, map[string]any{}, nil))
 	if got, want := AltText(projected), AltText(raw); got != want || got != "dot(x) = ℝ" {
 		t.Errorf("projected=%q raw=%q, want %q", got, want, "dot(x) = ℝ")
+	}
+}
+
+// Two pieces that touch would be another formula: ∫_0^12x, 21/3, 1/2x.
+func TestAltTextKeepsPiecesApart(t *testing.T) {
+	frac := func(over, under string) string { return "<mfrac><mn>" + over + "</mn><mn>" + under + "</mn></mfrac>" }
+	const integral = "<msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup>"
+	fence := func(sign string) string { return `<mo fence="true">` + sign + `</mo><mspace width="-4.98pt"/>` }
+	matrix := func(row string) string {
+		return "<mrow>" + fence("(") + "<mtable><mtr>" + row + "</mtr></mtable>" + `<mo fence="true">)</mo></mrow>`
+	}
+	for body, want := range map[string]string{
+		integral + "<mn>2</mn><mi>𝑥</mi>":                                              "∫_0^1 2x",
+		integral + "<mrow><mn>2</mn><mi>𝑥</mi></mrow>":                                 "∫_0^1 2x",
+		integral + "<mi>𝑥</mi>":                                                        "∫_0^1x",
+		"<mn>2</mn>" + frac("1", "3"):                                                  "2 1/3",
+		frac("1", "2") + frac("3", "4"):                                                "1/2 3/4",
+		frac("1", "2") + "<mi>𝑥</mi>":                                                  "1/2 x",
+		"<mi>𝑥</mi><mrow>" + frac("1", "2") + "<mi>𝑦</mi></mrow>":                      "x 1/2 y",
+		frac("1", "2") + "<mo>+</mo><mi>𝑥</mi>":                                        "1/2 + x",
+		"<mn>1</mn><mo>,</mo><mn>2</mn>":                                               "1, 2",
+		"<msup>" + frac("1", "2") + "<mi>𝑛</mi></msup>":                                "(1/2)^n",
+		matrix("<mtd><mn>1</mn></mtd><mtd/><mtd><mn>2</mn></mtd>"):                     "( 1 □ 2)",
+		"<mtable><mtr><mtd><mn>1</mn></mtd><mtd/><mtd><mn>2</mn></mtd></mtr></mtable>": "1 2",
+	} {
+		if got := AltText(ParsePaper(`<math xmlns="http://www.w3.org/1998/Math/MathML">` + body + "</math>")); got != want {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
+	}
+}
+
+// The text of nested functions is written once for each of them: with every one written twice, forty took for ever.
+func TestAltTextOfNestedFunctions(t *testing.T) {
+	const depth = 40
+	body := strings.Repeat("<mrow><mi>sin</mi><mo>\u2061</mo><mrow><mo>(</mo>", depth) + "<mi>x</mi>" + strings.Repeat("<mo>)</mo></mrow></mrow>", depth)
+	want := strings.Repeat("sin(", depth) + "x" + strings.Repeat(")", depth)
+	if got := linear(ParsePaper(`<math xmlns="http://www.w3.org/1998/Math/MathML">` + body + "</math>")); strings.ReplaceAll(got, "\u2061", "") != want {
+		t.Errorf("%q", got)
 	}
 }

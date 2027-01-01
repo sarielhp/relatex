@@ -152,7 +152,7 @@ func smallestFrame(p Point, frames [][4]float64) int {
 	best, area := -1, math.Inf(1)
 	for i, f := range frames {
 		// A marker on the frame's edge (a value at the axis limit) spills over it by up to its radius.
-		margin := frameMargin * math.Min(f[2]-f[0], f[3]-f[1])
+		margin := float64(frameMargin * math.Min(f[2]-f[0], f[3]-f[1]))
 		if p[0] < f[0]-margin || p[0] > f[2]+margin || p[1] < f[1]-margin || p[1] > f[3]+margin {
 			continue
 		}
@@ -302,9 +302,9 @@ func polyLeastSquares(pm panelMarks, keep []bool, degree int) ([]float64, bool) 
 		}
 		for row := range size {
 			for col := range size {
-				matrix[row][col] += w * powers[row+col]
+				matrix[row][col] += float64(w * powers[row+col])
 			}
-			matrix[row][size] += w * powers[row] * p[1]
+			matrix[row][size] += float64(w * powers[row] * p[1])
 		}
 	}
 	if count <= degree {
@@ -330,7 +330,7 @@ func solve(m [][]float64) ([]float64, bool) {
 		for row := col + 1; row < size; row++ {
 			factor := m[row][col] / m[col][col]
 			for k := col; k <= size; k++ {
-				m[row][k] -= factor * m[col][k]
+				m[row][k] -= float64(factor * m[col][k])
 			}
 		}
 	}
@@ -338,7 +338,7 @@ func solve(m [][]float64) ([]float64, bool) {
 	for row := size - 1; row >= 0; row-- {
 		sum := m[row][size]
 		for k := row + 1; k < size; k++ {
-			sum -= m[row][k] * out[k]
+			sum -= float64(m[row][k] * out[k])
 		}
 		out[row] = sum / m[row][row]
 	}
@@ -348,7 +348,7 @@ func solve(m [][]float64) ([]float64, bool) {
 func polyAt(coef []float64, x float64) float64 {
 	y := 0.0
 	for k := range slices.Backward(coef) {
-		y = y*x + coef[k]
+		y = float64(y*x) + coef[k]
 	}
 	return y
 }
@@ -394,12 +394,12 @@ func circleLeastSquares(pm panelMarks, keep []bool) (Point, float64, bool) {
 		count++
 		w := float64(pm.weights[i])
 		row := []float64{p[0], p[1], 1}
-		rhs := -(p[0]*p[0] + p[1]*p[1])
+		rhs := -(float64(p[0]*p[0]) + float64(p[1]*p[1]))
 		for r := range 3 {
 			for c := range 3 {
-				matrix[r][c] += w * row[r] * row[c]
+				matrix[r][c] += float64(w * row[r] * row[c])
 			}
-			matrix[r][3] += w * row[r] * rhs
+			matrix[r][3] += float64(w * row[r] * rhs)
 		}
 	}
 	if count < 3 {
@@ -410,7 +410,7 @@ func circleLeastSquares(pm panelMarks, keep []bool) (Point, float64, bool) {
 		return Point{}, 0, false
 	}
 	center := Point{-s[0] / 2, -s[1] / 2}
-	square := center[0]*center[0] + center[1]*center[1] - s[2]
+	square := float64(center[0]*center[0]) + float64(center[1]*center[1]) - s[2]
 	if square <= 0 {
 		return Point{}, 0, false
 	}
@@ -430,7 +430,7 @@ func circleResiduals(marks []Point, center Point, radius float64) []float64 {
 func trend(coef []float64, box [4]float64, tol float64) (string, []Point) {
 	samples := make([]Point, trendSamples+1)
 	for i := range samples {
-		x := box[0] + (box[2]-box[0])*float64(i)/trendSamples
+		x := box[0] + float64((box[2]-box[0])*float64(i)/trendSamples)
 		samples[i] = Point{x, polyAt(coef, x)}
 	}
 	path := zigzag(samples, tol)

@@ -7,6 +7,8 @@ import "github.com/sarielhp/relatex/internal/typstsource/pagesetup"
 // Facts are the old writer's document facts the panels unit reads, and the two width caches it owns. The caller
 // fills them from the exporter; a nil cache pointer recomputes the value without storing it.
 type Facts struct {
+	// CellWidthPt is the width of the cell the float's parts are written in, 0 when they have the whole float.
+	CellWidthPt float64
 	// Bibliography reports whether the node is a bibliography item.
 	Bibliography func(id string) bool
 	// HeadSkip is the characters of a paragraph's text a theorem's head takes (the head opens a list's first item),

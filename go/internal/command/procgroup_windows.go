@@ -142,3 +142,9 @@ func descendants(int) map[int]string { return nil }
 
 // killDescendants has nothing to do on Windows (see descendants).
 func killDescendants(map[int]string) {}
+
+// killEach has nothing to do on Windows (see descendants).
+func killEach(map[int]string) {}
+
+// suspendEach has nothing to do on Windows (see descendants).
+func suspendEach(map[int]string) {}

@@ -14,8 +14,12 @@ func (e *rich) buildGrid(table any, rows []*NativeRow, content map[string][]*Spa
 	noalign := noalignCellSet(rows)
 	anchors, anchorIDs, columnCount := e.collectAnchors(rows, noalign)
 	// Content of a cell outside the captured rows would be dropped.
+	anchored := map[string]bool{}
+	for _, anchor := range anchorIDs {
+		anchored[key(anchor)] = true
+	}
 	for _, id := range order {
-		if !slices.ContainsFunc(anchorIDs, func(anchor any) bool { return key(anchor) == id }) {
+		if !anchored[id] {
 			fail("Rich table content outside captured rows")
 		}
 	}
@@ -65,15 +69,18 @@ func (e *rich) collectAnchors(rows []*NativeRow, noalign map[string]bool) ([]*Na
 	allExtents := []any{}
 	anchors := []*NativeRowCell{}
 	anchorIDs := []any{}
+	seen := map[string]bool{}
 	for _, row := range rows {
 		for _, entry := range row.Cells {
 			cell := e.cell(entry.Cell)
 			extent := add(sub(cell.Column, int64(1)), cell.Colspan)
 			allExtents = append(allExtents, extent)
-			if !noalign[key(entry.Cell)] {
+			name := key(entry.Cell)
+			if !noalign[name] {
 				extents = append(extents, extent)
 			}
-			if !containsEql(anchorIDs, entry.Cell) {
+			if !seen[name] {
+				seen[name] = true
 				anchorIDs = append(anchorIDs, entry.Cell)
 				anchors = append(anchors, entry)
 			}
@@ -102,6 +109,8 @@ func (e *rich) buildGridCells(table any, rows []*NativeRow, anchors []*NativeRow
 	}
 	e.markDecimalCells(table, cells, preamble, cols, noalign)
 	e.markPrintedAlignments(table, rows, cells)
+	e.markFlushParagraphs(table, rows, cells)
+	e.markCentredParagraphs(table, rows, cells)
 	// A \multirow may reach past the table's last row; it spans the rows that exist.
 	for _, cell := range cells {
 		room := int64(len(logical)) - cell.Row
@@ -176,6 +185,9 @@ func cutAtOccupiedRows(cells []*GridCell) []occupiedCut {
 	cuts := []occupiedCut{}
 	for _, cell := range cells {
 		row, span := cell.Row, cell.Rowspan
+		if span <= 1 {
+			continue // no other row is in it; a table of 3000 rows has 6000 cells
+		}
 		before := span
 		first, last := cell.Column, cell.Column+cell.Colspan
 		var occupant *GridCell
@@ -240,14 +252,16 @@ func (e *rich) logicalRows(rows []*NativeRow) []any {
 			isNoalign[key(row.LogicalRow)] = true
 		}
 	}
+	placed := map[string]bool{}
 	for _, row := range rows {
-		if isNoalign[key(row.LogicalRow)] {
-			if !containsEql(noalign, row.LogicalRow) {
-				noalign = append(noalign, row.LogicalRow)
-			}
+		name := key(row.LogicalRow)
+		if placed[name] {
 			continue
 		}
-		if !containsEql(regular, row.LogicalRow) {
+		placed[name] = true
+		if isNoalign[name] {
+			noalign = append(noalign, row.LogicalRow)
+		} else {
 			regular = append(regular, row.LogicalRow)
 		}
 	}
@@ -272,10 +286,10 @@ func (e *rich) logicalRows(rows []*NativeRow) []any {
 }
 
 // placePrintedSections puts each caption row and repeated head or foot row at the place it
-// printed, in the shipout sequence of the native rows (page, then top down: rowOrder, the
-// order the fragments keep). Section order puts a longtable's repeated head right after its
-// first head and a caption written after the rows before them, but both print interleaved
-// with (or after) the body rows, and the document's spans follow the grid's row order, so
+// printed, in the shipout sequence of the native rows (printedOrder, the order the fragments
+// keep). Section order puts a longtable's repeated head right after its first head and a
+// caption written after the rows before them, but both print interleaved with (or after) the
+// body rows, and the document's spans follow the grid's row order, so
 // glyph_partition would refuse them (papers5/1210, papers2/1182). A move that would split
 // a cell's rowspan across sections is not made: the logical order stands for that row. A
 // table whose header rows an author setting numbers is not moved either, as those numbers
@@ -304,13 +318,11 @@ func (e *rich) placePrintedSections(rows []*NativeRow, ordered []any) []any {
 }
 
 // shipoutRows lists the table's logical rows in the order their native rows shipped out
-// (rowOrder), each once, with each row's position in that list.
+// (printedOrder), each once, with each row's position in that list.
 func shipoutRows(rows []*NativeRow) ([]any, map[string]int) {
-	sorted := slices.Clone(rows)
-	slices.SortStableFunc(sorted, func(a, b *NativeRow) int { return compareLists(rowOrder(a), rowOrder(b)) })
 	shipout := []any{}
 	placed := map[string]int{}
-	for _, row := range sorted {
+	for _, row := range printedOrder(rows) {
 		if _, seen := placed[key(row.LogicalRow)]; !seen {
 			placed[key(row.LogicalRow)] = len(shipout)
 			shipout = append(shipout, row.LogicalRow)

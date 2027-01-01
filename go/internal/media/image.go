@@ -8,7 +8,7 @@ type ImageItem struct {
 	width, height, depth          any
 	hasUse, hasResource, hasIndex bool
 	hasWidth, hasHeight, hasDepth bool
-	hasForm, hasReference         bool
+	hasForm                       bool
 }
 
 // DecodeImageItem reads the image fields of a collector flow item.
@@ -21,7 +21,6 @@ func DecodeImageItem(raw map[string]any) ImageItem {
 	item.width, item.hasWidth = raw["width"]
 	item.height, item.hasHeight = raw["height"]
 	item.depth, item.hasDepth = raw["depth"]
-	_, item.hasReference = raw["reference"]
 	return item
 }
 

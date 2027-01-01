@@ -23,11 +23,11 @@
       "stages": ["epub"]
     },
     "markdown": {
-      "summary": "The Markdown export: written by the conversion, which fails when it cannot be.",
+      "summary": "The Markdown export: written by the conversion, which fails when it cannot be; its image links are checked against the document (ExportImages).",
       "convert_flags": ["--markdown"],
       "pick_tex": ["\\\\begin[{](align|gather|multline|array)[*]?[}]", "\\\\includegraphics"],
       "browser": false,
-      "stages": []
+      "stages": ["markdown"]
     },
     "typst": {
       "summary": "The Typst export, judged by the Typst acceptance (decision 154; tools/typst_stage.rb): decision 063 invariants on typst-source/ (compiles, labels, references, numbers, citations, counts, text coverage, source lint), a verdict apart from the core checks.",
@@ -77,6 +77,7 @@
     "split_pages": "html",
     "figure_details": "html",
     "index_links": "html",
+    "page_title": "html",
     "unchanged_inputs": "core"
   },
   "harness_stages": {
@@ -85,7 +86,9 @@
     "export": "core",
     "acceptance": "core",
     "browser": "html",
+    "page": "html",
     "epub": "epub",
+    "markdown": "markdown",
     "pdfua": "pdfua",
     "typst": "typst"
   },
@@ -99,8 +102,9 @@
     "figscan": ["html"],
     "glyphnames": ["pdfua"],
     "html": ["html", "epub"],
-    "htmlkit": ["html", "epub", "markdown", "typst"],
-    "mathexport": ["html", "epub", "markdown", "typst"],
+    "htmlkit": ["html", "epub", "markdown", "typst", "pdfua"],
+    "mathexport": ["html", "epub", "markdown", "typst", "pdfua"],
+    "mathwidth": ["html", "epub"],
     "pagetree": ["html", "epub"],
     "pdffonts": ["pdfua"],
     "pdftag": ["pdfua"],
@@ -116,7 +120,9 @@
     "typstsource/footnotes": ["typst"],
     "typstsource/front": ["typst"],
     "typstsource/ieeehead": ["typst"],
+    "typstsource/inks": ["typst"],
     "typstsource/numbering": ["typst"],
+    "typstsource/onecolumn": ["typst"],
     "typstsource/pagesetup": ["typst"],
     "typstsource/slides": ["typst"],
     "typstsource/bibliography": ["typst"],
@@ -144,6 +150,7 @@
     "lib/relatex/labels_pdf_destinations.rb": ["core"],
     "lib/relatex/pdf_links.rb": ["core"],
     "lib/relatex/alternatives_observed": ["core"],
+    "lib/relatex/a11y_unreadable.rb": ["core", "epub", "markdown"],
     "lib/relatex/paper_frontmatter.rb": ["core"],
     "lib/relatex/math_oracle.rb": ["core"],
     "lib/relatex/reference_syntax.rb": ["core"],
@@ -186,11 +193,14 @@
     "lib/relatex/table_rule_": ["html"],
     "lib/relatex/split_pages_check.rb": ["html"],
     "lib/relatex/figure_details_check.rb": ["html", "epub"],
+    "lib/relatex/export_images.rb": ["epub", "markdown"],
     "lib/relatex/index_links_check.rb": ["html"],
+    "lib/relatex/check_page_title.rb": ["html"],
     "tools/epub_validators.rb": ["epub"],
     "tools/check_epub": ["epub"],
     "tools/check_verapdf": ["pdfua"],
     "tools/verapdf": ["pdfua"],
+    "tools/page_stage.rb": ["html"],
     "tools/pdfua_stage.rb": ["pdfua"],
     "tools/typst_stage.rb": ["typst"],
     "tools/check_typst": ["typst"],
@@ -200,6 +210,8 @@
     "tools/check_sync_math": ["synctex"],
     "tools/pick_papers": [],
     "tools/usability_report": [],
-    "tools/compare_runs": []
+    "tools/compare_runs": [],
+    "tools/new_failures": [],
+    "lib/relatex/output_verdict.rb": []
   }
 }

@@ -31,6 +31,13 @@ func TestContentsNestsHeadingsByTheirCounter(t *testing.T) {
 	if got := paper.contents(); !strings.Contains(got, `<ol><li><a href="#h2">1.1 Setup</a></li></ol>`) {
 		t.Errorf("orphan subsection %s", got)
 	}
+	// Entries of one level stand side by side, also where the level above them is skipped (papers/0116).
+	paper = testPaper(map[string]any{"main_block_order": []any{"h1", "d1", "d2", "h2", "h4"}}, map[string]any{"h1": nodes["h1"], "h2": nodes["h2"],
+		"h4": nodes["h4"], "d1": headingNode("a) One", "subsubsection"), "d2": headingNode("b) Two", "subsubsection")})
+	if got := paper.contents(); !strings.Contains(got, `<ol><li><a href="#h1">1 Intro</a><ol><li><a href="#d1">a) One</a></li><li><a href="#d2">b) Two</a></li>`+
+		`<li><a href="#h2">1.1 Setup</a></li></ol></li><li><a href="#h4">2 Next</a></li></ol>`) {
+		t.Errorf("skipped level %s", got)
+	}
 	paper = testPaper(map[string]any{"main_block_order": []any{"p"}}, nodes)
 	if paper.contents() != "" || paper.contentsLink() != "" {
 		t.Error("contents without headings")
@@ -155,6 +162,42 @@ func TestContentsUsesImageAlternativesInHeadings(t *testing.T) {
 	for _, want := range []string{`<a href="#h1">Methods &amp; results</a>`, `<a href="#h2">Our Methods &amp; results</a>`} {
 		if got := p.contents(); !strings.Contains(got, want) {
 			t.Errorf("contents missing %q in %s", want, got)
+		}
+	}
+}
+
+// A subsection of the AMS classes opens its paragraph: its title is in the contents, a \paragraph's without a number is not.
+func TestContentsListsNumberedRuninTitles(t *testing.T) {
+	runin := func(number string) map[string]any {
+		semantics := map[string]any{"counter": "subsection", "kind": "heading", "runin": true, "title_spans": int64(2)}
+		if number != "" {
+			semantics["printed_number"] = number
+		}
+		words := []any{}
+		for _, text := range []string{number + ".", " Arc spaces.", " Let there be one."} {
+			words = append(words, map[string]any{"type": "text", "text": text})
+		}
+		return map[string]any{"type": "paragraph", "content": words, "semantics": semantics}
+	}
+	nodes := map[string]any{"h1": headingNode("1 Intro", "section"), "s": runin("1.1"), "p": runin("")}
+	paper := testPaper(map[string]any{"main_block_order": []any{"h1", "s", "p"}}, nodes)
+	if got := paper.contents(); !strings.Contains(got, `1 Intro</a><ol><li><a href="#s">1.1. Arc spaces</a></li></ol></li></ol>`) {
+		t.Errorf("contents %s", got)
+	}
+	if alone := testPaper(map[string]any{"main_block_order": []any{"s"}}, nodes).contents(); alone != "" {
+		t.Errorf("contents without a heading: %s", alone)
+	}
+}
+
+// The entry "Results 2" of \section[Results]{Preliminary results} has the words of another section, whose own entry is there too.
+func TestTwoEntriesForOneHeadingLeadNowhere(t *testing.T) {
+	nodes := map[string]any{"t": paragraphNode("Contents"), "e1": paragraphNode("Results 2"), "e2": paragraphNode("Results 3"),
+		"e3": paragraphNode("Outlook 4"), "h1": headingNode("Preliminary results", "section"), "h2": headingNode("Results", "section"),
+		"h3": headingNode("Outlook", "section")}
+	paper := testPaper(map[string]any{"main_block_order": []any{"t", "e1", "e2", "e3", "h1", "h2", "h3"}}, nodes)
+	for entry, want := range map[string]string{"e1": "", "e2": "", "e3": "h3"} {
+		if got := paper.contentsTarget(entry); got != want {
+			t.Errorf("%s leads to %q, want %q", entry, got, want)
 		}
 	}
 }

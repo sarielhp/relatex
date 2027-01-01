@@ -2,7 +2,7 @@
 
 A model can draft the descriptions for you to review; reLaTeX has no model of its own and runs a command you
 choose. Nothing leaves your machine until you set that command up and approve it for a paper. After setup,
-[Reviewing and accepting](alt-review.md) shows how to draft and check the results.
+[Reviewing and accepting](alt-review.md) shows how to draft and check the results. [Which model?](alt-models.md) compares seventeen of them.
 
 ## Setting up a drafting command
 
@@ -41,9 +41,12 @@ settings from reLaTeX's configuration instead of its own:
 
 reLaTeX hands them to the command as `RELATEX_DESCRIBER_ENDPOINT`, `RELATEX_DESCRIBER_MODELS`
 (comma-separated) and `RELATEX_DESCRIBER_KEY_FILE` (the path, `~` expanded); a setting left out
-sets no variable. `model`, the name drafts record, defaults to the first of `models`; a command that
+sets no variable. `model`, the name drafts record, defaults to the first of `models`, then to the command's file name; a command that
 writes the answering model to `RELATEX_DESCRIBER_MODEL_FILE` has that name recorded, including
 when it used a fallback.
+
+**Without a command of your own.** Leave `command` out and set `endpoint`, `models` and `key_file`: reLaTeX then calls the service
+itself (`relatex alt describe`). It reads the key from that file, or from `LITELLM_KEY`, and sends it to this service only.
 
 The command controls retries and fallback. For example, an adapter can retry an empty or cut-off
 answer with a larger token budget and lower reasoning effort before trying the next model.
@@ -64,7 +67,7 @@ For each figure, reLaTeX runs the command with:
   supported crop box. If rendering fails the command gets the PDF. An SVG is passed as it is.
 - **the prompt on its standard input**: instructions for a good description (below), the
   figure's caption, up to three citing blocks (`Figure~\ref{…}`, with windows capped at 1,200
-  characters and the reference marked `→Figure 1←`), or the paragraph before an uncaptioned figure,
+  characters and the number of the reference marked, `→1←`), or the paragraph before an uncaptioned figure,
   which picture of its figure this is, when that is known (the subcaption printed with it and its place
   among the figure's pictures; for a view of an Ipe file, the view, its layers and labels),
   the document's language, and for a vector PDF figure its geometry ("Geometry of the figure": groups,
@@ -159,8 +162,8 @@ co-author's drawing, or data under an agreement may not be yours alone to send. 
 the paper:
 
 ```text
-relatex: error: The drafting command sends figures off this machine (alt_text.uploads is true).
-Approve it once for this paper with relatex alt draft --allow-upload (recorded in relatex/alt.toml),
+relatex: error: The drafting command sends figures off this machine (alt_text.uploads is true), each with
+its caption, the text around its references and, for a vector figure, its geometry and label text. Approve it once for this paper with relatex alt draft --allow-upload (recorded in relatex/alt.toml),
 or set alt_text.uploads to false for a local command
 ```
 
@@ -188,8 +191,8 @@ to the paper (another paper asks again); to withdraw it, delete the `[approval]`
   resend a figure when you request `--redraft`.
 - **Where it goes** is decided by your command alone. With the sample above, to Anthropic under
   your API account's terms; with a self-hosted model, nowhere outside your network.
-- **No keys in reLaTeX.** reLaTeX never sees, stores or logs an API key; your command reads it
-  from its environment or its own configuration.
+- **Your key.** A command of your own reads its key itself; reLaTeX never sees it. When reLaTeX calls the service for you, it reads
+  the key from the file you named, sends it to that service, and neither stores nor logs it.
 - **Unpublished work.** Before approving, consider whether the figures are yours to send:
   co-authors' material, data under a use agreement, a submission under double-blind review.
   When in doubt, use a local model or write the descriptions yourself.

@@ -3,6 +3,7 @@ package pdffonts
 import (
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -275,6 +276,37 @@ func TestToUnicodeValuesRespelledOrReplaced(t *testing.T) {
 	}
 	if len(fixer.Report.Unspelled) != 1 || !strings.Contains(fixer.Report.Unspelled[0], "unknownglyph") {
 		t.Fatalf("unspelled %v", fixer.Report.Unspelled)
+	}
+}
+
+// TestFontsThatNameTheirGlyphsOtherwise: mathabx's fonts call their ∞ "eight", and TeX's map says "8". Its codes read what
+// they paint, with a map or without; the 8 of any other font, one of digits too, stays.
+func TestFontsThatNameTheirGlyphsOtherwise(t *testing.T) {
+	names := map[string]any{"/Differences": []any{56.0, "/eight", "/A", "/C", "/unnamed"}}
+	for _, test := range []struct {
+		font   string
+		mapped bool
+		want   []string
+	}{
+		{"/ABCDEF+TeX-matha12", true, []string{"221E", "2201", "22020338", replacement}},
+		{"/ABCDEF+TeX-matha12", false, []string{"221E", "2201", "22020338", replacement}},
+		{"/ABCDEF+TeX-mathop12", true, []string{"0038", "0041", "0043", "0044"}},
+		{"/ABCDEF+CMR12", true, []string{"0038", "0041", "0043", "0044"}},
+	} {
+		store := newMemoryStore()
+		font := map[string]any{"/Type": "/Font", "/Subtype": "/Type1", "/BaseFont": test.font, "/Encoding": names}
+		if test.mapped {
+			font["/ToUnicode"] = "2 0 R"
+		}
+		store.objects["1 0 R"] = font
+		store.data["2 0 R"] = []byte("1 begincodespacerange <00> <FF> endcodespacerange 4 beginbfchar <38> <0038> <39> <0041> <3A> <0043> <3B> <0044> endbfchar")
+		table := testTable().WithPainted("../../../profiles/mathabx-glyphs.json")
+		NewFixer(store, table).Fix("1 0 R", Use{Codes: map[int]bool{56: true, 57: true, 58: true, 59: true}})
+		data, _ := store.StreamData(store.objects["1 0 R"].(map[string]any)["/ToUnicode"].(string))
+		mapped, _ := ReadCMap(string(data))
+		if got := []string{mapped[56], mapped[57], mapped[58], mapped[59]}; !slices.Equal(got, test.want) {
+			t.Errorf("%s, map %t: %v, want %v", test.font, test.mapped, got, test.want)
+		}
 	}
 }
 

@@ -130,9 +130,27 @@ func (f *Fatal) Error() string { return f.Cause.Error() }
 // Unwrap exposes the original refusal, including its lookup classification.
 func (f *Fatal) Unwrap() error { return f.Cause }
 
-func verificationError(err *error) {
-	if v := recover(); v != nil {
-		*err = &Fatal{refusalError(v)}
+// Differs is a safe page that is not the document's in some way: the export is delivered, and the difference reported.
+type Differs struct{ Cause error }
+
+// Error returns the check's message.
+func (d *Differs) Error() string { return d.Cause.Error() }
+
+// Unwrap exposes the check's failure.
+func (d *Differs) Unwrap() error { return d.Cause }
+
+// judged turns a check's failure into the returned error: Differs once the page is known to be safe, else Fatal.
+func judged(err *error, safe *bool) {
+	switch value := recover().(type) {
+	case nil:
+	case unsafePage:
+		*err = &Fatal{value.Failure}
+	default:
+		if *safe {
+			*err = &Differs{refusalError(value)}
+			return
+		}
+		*err = &Fatal{refusalError(value)}
 	}
 }
 

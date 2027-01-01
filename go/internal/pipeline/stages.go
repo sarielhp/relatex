@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -104,6 +103,7 @@ func (c *conversion) reconcileStage() {
 	})
 	c.document = c.readStageJSON("reconcile", "document.json")
 	paperdoc.Validate(c.document, c.options.Root)
+	c.nestedPrintDiagnostics()
 	diagnosticsData := c.readStageJSON("reconcile", "diagnostics.json")
 	if err := papersource.ValidateContracts(c.options.Root, diagnosticsData, c.readStageJSON("reconcile", "provenance.json")); err != nil {
 		panic(err)
@@ -117,6 +117,9 @@ func (c *conversion) reconcileStage() {
 	if !texsandbox.Sandboxed {
 		// Decision 129 (D1): every run on a platform without the TeX sandbox says how it was made.
 		c.diagnostics.Add("sandbox.none", "TeX ran without a sandbox, with its own file limits only", nil)
+	}
+	if c.options.TagOff {
+		c.diagnostics.Add("tagging.off", "the document's own tagging was switched off by --tag-off", nil)
 	}
 	c.addSnapshotSkips()
 	c.chapterPages = c.readChapterPages()
@@ -286,9 +289,6 @@ func (c *conversion) degradeUnlessWord(run func()) bool {
 	return c.degrade("synchronize", "no source synchronization", run)
 }
 
-// workspaceDirectories are the service directories command.Workspace gives the tools a stage runs.
-var workspaceDirectories = []string{"_tmp", "_cache", "_config"}
-
 // pageResources are the files beside the HTML export's page that the page loads; the copy of
 // the page at the root of the publication (and a book's chapter files) loads them beside it.
 var pageResources = []string{"preview.js", "figs", "fonts"}
@@ -304,12 +304,9 @@ func (c *conversion) publishStage() {
 			fail("%v", err)
 		}
 		for _, entry := range entries {
-			// stage.json is the layer receipt; _tmp, _cache and _config are the service directories
-			// the export stage gave the tools it ran (command.Workspace).
-			if entry.Name() == "stage.json" || strings.HasPrefix(entry.Name(), ".") || slices.Contains(workspaceDirectories, entry.Name()) {
-				continue
+			if publishable(entry.Name()) {
+				copyTree(filepath.Join(c.exportRoot, entry.Name()), filepath.Join(staged, entry.Name()))
 			}
-			copyTree(filepath.Join(c.exportRoot, entry.Name()), filepath.Join(staged, entry.Name()))
 		}
 		publishPages(staged)
 		// The EPUB package sits at the root beside the PDF, named as the PDF is.
@@ -321,11 +318,19 @@ func (c *conversion) publishStage() {
 			{"main", c.archive.Manifest["main"]}, {"qualified", false},
 			{"scope", "General conversion; independent per-source acceptance remains required"}, {"configuration", c.configuration()}})
 		writeOrdered(filepath.Join(staged, "manifest.json"), sortedObject(outputInventory(staged)))
-		publishInto(staged, c.product)
-		c.delivered = c.deliver()
+		published := command.FileDigest(filepath.Join(staged, "manifest.json")) // the product may be another paper's a moment later
+		c.publishAndDeliver(staged)
 		return ojson.Object{{"product", c.product}, {"output", nilString(c.output)}, {"outputs", stringList(c.delivered)}, {"qualified", false},
-			{"manifest_sha256", command.FileDigest(filepath.Join(c.product, "manifest.json"))}}
+			{"manifest_sha256", published}}
 	})
+}
+
+// publishAndDeliver puts the staged conversion in the product directory and its formats in the output directory. Papers of
+// one directory share the product: a conversion of another one waits, or it would replace the product between the two.
+func (c *conversion) publishAndDeliver(staged string) {
+	defer c.lockProduct()()
+	publishInto(staged, c.product)
+	c.delivered = c.deliver()
 }
 
 // publishPages puts the reading page at the root of the staged publication with the files it

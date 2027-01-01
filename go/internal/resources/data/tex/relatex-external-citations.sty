@@ -11,13 +11,21 @@
 \def\ltd@runin@open{\ifvmode\if@noskipsec\leavevmode\fi\fi}
 % \ltd@citex@hook{NAME}{LUA BEGIN}: observe a call of the macro NAME, which takes natbib's \@citex
 % arguments [#1][#2]#3.
+% multibib and bibunits keep a copy of \@citex from \begin{document}, before the hook, in \std@@citex, and run it for the citations
+% of their bibliographies. \ltd@citex@copy{\NAME}, before NAME is hooked, notes whether the copy is this macro; \ltd@citex@again then
+% takes it again, hooked. A copy that is another macro stays: a package loaded later changed \@citex (natmove, showkeys, backref).
+\def\ltd@citex@copy#1{%
+  \let\ltd@citex@again\relax
+  \ifdefined\std@@citex\ifx\std@@citex#1\def\ltd@citex@again{\let\std@@citex#1}\fi\fi}
 \def\ltd@citex@hook#1#2{%
+  \expandafter\ltd@citex@copy\csname #1\endcsname
   \expandafter\let\csname ltd@orig@#1\expandafter\endcsname\csname #1\endcsname
   \AddToHookWithArguments{cmd/#1/before}{%
     \ltd@runin@open
     \directlua{ltd.citations.#2('\luaescapestring{\detokenize{##3}}')}}%
   \AddToHook{cmd/#1/after}{\directlua{ltd.citations.finish_call()}}%
-  \ltd@citex@verify{#1}{#2}}
+  \ltd@citex@verify{#1}{#2}%
+  \ltd@citex@again}
 % The kernel patches the hooked macro at once (begindocument/end), and cannot when the macro holds a
 % token it cannot rescan: natbib 7.1 (shipped with a paper) has a control-space-and-newline
 % (\unskip\<newline>) in its \@citex (arXiv 2412.10633). An unpatched macro is wrapped instead,

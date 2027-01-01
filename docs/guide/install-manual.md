@@ -1,6 +1,6 @@
 # Manual installation
 
-The [one-line installer](install.md) does steps 1 and 2 below for you. Use this page when you want to do them by hand, or when your distribution is not supported by the installer.
+The [one-line installer](install.md) does the required parts of steps 1 and 2 below for you. Use this page when you want to do them by hand, or when your distribution is not supported by the installer.
 
 Choose Linux for a sandboxed conversion, or Windows for a native conversion of sources you trust. The reader of the finished HTML or EPUB does not need TeX or relatex.
 
@@ -86,7 +86,7 @@ with Go, Ruby, GNU tar and gzip. It writes the archives and `SHA256SUMS` under `
 
 ## Windows
 
-Use the Windows release zip for your processor (amd64 or arm64). Put the executables in a directory on PATH. Install TeX Live 2026 for Windows, MuPDF 1.28.x, Poppler and qpdf. Edge can run the browser checks. Windows does not isolate Lua code in a system sandbox. Convert only papers you trust. MiKTeX is unsupported. See [Windows installation and paths](windows.md).
+[reLaTeX on Windows](windows.md) has the steps.
 
 ## macOS
 
@@ -116,7 +116,7 @@ epstopdf --outfile=plot-eps-converted-to.pdf plot.eps
 
 reLaTeX prepares EPS files in its build copy before running LuaLaTeX. You can try the conversion directly after a standalone EPS failure. If conversion fails, check `epstopdf` in `relatex doctor`. Windows lists `epstopdf` on its own. On Unix, also check the separate Ghostscript (`gs`) entry. On Linux, compare `command -v lualatex` with the engine path in `relatex doctor`. To use that shell engine for both builds, set `export RELATEX_ENGINE="$(command -v lualatex)"`. [Engine configuration](configuration.md#environment-variables)
 
-Paper doctor checks files your source names. A standalone build lets you catch TeX errors before conversion. Repeat LuaLaTeX if references remain unresolved. The conversion writes `html/index.html` and `markdown/document.md` by default. Keep their figure and font directories with them. To check the HTML in a browser, run the next command and open `html/accessibility.html`.
+Paper doctor checks files your source names. A standalone build lets you catch TeX errors before conversion. Repeat LuaLaTeX if references remain unresolved. The conversion writes `html/index.html`, `markdown/document.md` and an EPUB by default. Keep their figure and font directories with them. To check the HTML in a browser, run the next command and open `html/accessibility.html`.
 
 ```sh
 relatex paper.tex --html --verify-browser

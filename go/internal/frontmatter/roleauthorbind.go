@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/sarielhp/relatex/internal/fold"
 )
 
 // later lines, cut at the marks that open them, and the list roles' lines) and the e-mails printed there or in the
@@ -42,7 +40,8 @@ func bindAuthors(lines, extra []string) ([]RoleAuthor, []segment) {
 // joinOpenNames joins a names list that ends its line on a separator ("..., Minella Bezha," or "... and") to the
 // line after it.
 func joinOpenNames(lines []string) []string {
-	for len(lines) > 1 && printedOpenList.MatchString(withoutMarkText(lines[0])) && len(splitNames(lines[0])) > 1 {
+	for len(lines) > 1 && printedOpenList.MatchString(withoutMarkText(lines[0])) &&
+		(len(splitNames(lines[0])) > 1 || printedOpenAnd.MatchString(withoutMarkText(lines[0])) && len(splitNames(lines[0])) == 1) {
 		lines = slices.Concat([]string{lines[0] + " " + lines[1]}, lines[2:])
 	}
 	return lines
@@ -169,6 +168,9 @@ func continuedNames(names []nameMark, lines []string) ([]nameMark, []string, map
 	return names, lines, groups
 }
 
+// linkBesideName is a web address or an ORCID number printed behind a name on its line.
+var linkBesideName = regexp.MustCompile(`\s+https?://\S+|\d{4}-\d{4}-\d{4}-\d{3}[\dX]`)
+
 // maxNameWords is the most words a name set on a line of its own has.
 const maxNameWords = 5
 
@@ -193,35 +195,16 @@ func nameLines(lines []string) ([]nameMark, [][]string, int) {
 	return names, emails, len(names)
 }
 
-// emailsByName binds a line of e-mails every name of an entry shares ("Emails: a@x, b@y, …", spconf papers2/0233) by the
-// names the addresses spell: each e-mail goes to the one author whose last name its local part holds, when every e-mail
-// names exactly one author and every author is named once; otherwise the list stays shared.
+// emailsByName binds a line of e-mails every name of an entry shares ("Emails: a@x, b@y, …", spconf papers2/0233), one for
+// each, by the names the addresses spell. Its order tells nothing: the line's names may be no names (papers3/0559 reads an
+// institute as the second one). Without an address that spells a name the list stays shared.
 func emailsByName(authors []RoleAuthor) {
-	if len(authors) < 2 || len(authors[0].Emails) != len(authors) {
+	if !sharesList(authors) {
 		return
 	}
-	shared := slices.Clone(authors[0].Emails)
-	owner := make([]int, len(shared))
-	taken := map[int]bool{}
-	for at, author := range authors {
-		if !slices.Equal(author.Emails, shared) {
-			return
-		}
-		fields := strings.Fields(author.Name)
-		if len(fields) == 0 {
-			return
-		}
-		last := fold.PrintedText(strings.ToLower(fields[len(fields)-1]))
-		matches := slices.IndexFunc(shared, func(email string) bool {
-			return len(last) > 2 && strings.Contains(fold.PrintedText(strings.ToLower(strings.SplitN(email, "@", 2)[0])), last)
-		})
-		if matches < 0 || taken[matches] {
-			return
-		}
-		taken[matches], owner[matches] = true, at
-	}
-	for index, email := range shared {
-		authors[owner[index]].Emails = []string{email}
+	owners := spelledOwners(authors[0].Emails, authorNames(authors))
+	if slices.ContainsFunc(owners, func(owner int) bool { return owner >= 0 }) {
+		dealShared(authors, owners)
 	}
 }
 
@@ -300,6 +283,12 @@ func appendForeignNote(author *RoleAuthor, note segment) {
 func joinNameLines(lines []string) []string {
 	var names, rest []string
 	for _, line := range slices.DeleteFunc(slices.Clone(lines), isMarkLine) {
+		// An ORCID link beside the name (melba.sty, papers/0161) is no part of it.
+		if name := strings.TrimSpace(linkBesideName.ReplaceAllString(line, " ")); name != "" {
+			line = name
+		}
+		// The "and" a style prints before the next author opens their group.
+		line = strings.TrimPrefix(line, "and ")
 		if text, _ := extractEmails(withoutMarkText(line)); text == "" {
 			rest = append(rest, line)
 		} else {
@@ -312,19 +301,28 @@ func joinNameLines(lines []string) []string {
 	return slices.Concat([]string{strings.Join(names, ", ")}, rest)
 }
 
-// emailsInOrder gives the e-mails a block printed one to each of its names, in order, when it printed one per name.
-func emailsInOrder(authors []RoleAuthor) {
-	if len(authors) < 2 || len(authors[0].Emails) != len(authors) {
+// openSharedList writes out the brace list every name of an entry holds, {ann,bob}@example.edu, when it has one address per name.
+func openSharedList(authors []RoleAuthor) {
+	if len(authors) < 2 || len(authors[0].Emails) != 1 {
 		return
 	}
-	shared := slices.Clone(authors[0].Emails)
-	for at := range authors {
-		if !slices.Equal(authors[at].Emails, shared) {
-			return
+	list := printedBraceList.FindStringSubmatch(authors[0].Emails[0])
+	if list == nil || slices.ContainsFunc(authors, func(author RoleAuthor) bool { return !slices.Equal(author.Emails, authors[0].Emails) }) {
+		return
+	}
+	if emails := expandBraces(list[1], list[2]); len(emails) == len(authors) {
+		for at := range authors {
+			authors[at].Emails = slices.Clone(emails)
 		}
 	}
-	for at := range authors {
-		authors[at].Emails = []string{shared[at]}
+}
+
+// emailsInOrder gives the e-mails a block printed one to each of its names, when it printed one per name: in order, unless
+// the addresses spell the names in another one (listOwners).
+func emailsInOrder(authors []RoleAuthor) {
+	openSharedList(authors)
+	if sharesList(authors) {
+		dealShared(authors, listOwners(authors[0].Emails, authorNames(authors)))
 	}
 }
 

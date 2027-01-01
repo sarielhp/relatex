@@ -415,11 +415,11 @@ func TestPanelGridFitsWideLonePanel(t *testing.T) {
 	e := seededImages()
 	e.page = pagesetup.PageSetup{Width: 612, Height: 792, Left: 49, Right: 49, Columns: 2, Gutter: 12}
 	node := panelPara("p")
-	grid := e.panelGrid([]*floatPanel{{node: node, width: 400}})
+	grid := e.panelGrid([]*FloatPanel{{node: node, width: 400}})
 	if !strings.Contains(grid, "columns: (251pt,)") {
 		t.Errorf("wide lone panel not fitted to the 251pt column:\n%s", grid)
 	}
-	grid = e.panelGrid([]*floatPanel{{node: node, width: 100}})
+	grid = e.panelGrid([]*FloatPanel{{node: node, width: 100}})
 	if !strings.Contains(grid, "columns: (100pt,)") {
 		t.Errorf("fitting panel changed its recorded width:\n%s", grid)
 	}
@@ -475,9 +475,9 @@ func TestLonePanelRowsFitTheirContainer(t *testing.T) {
 		{[]float64{120, 60, 200, 90, 90, 30}, 250},
 		{[]float64{230.4, 230.4, 230.4}, 465.85},
 	} {
-		panels := make([]*floatPanel, len(tc.widths))
+		panels := make([]*FloatPanel, len(tc.widths))
 		for index, width := range tc.widths {
-			panels[index] = &floatPanel{width: width}
+			panels[index] = &FloatPanel{width: width}
 		}
 		for _, row := range packPanels(panels, tc.container) {
 			total := panelGutterPt * float64(len(row)-1)

@@ -104,6 +104,27 @@ func hexString(data []byte) string {
 	return "<" + strings.ToUpper(hex.EncodeToString(data)) + ">"
 }
 
+// showString writes codes of width bytes as a string token: a literal string for one-byte codes, which are mostly letters
+// (hex digits make a page a fifth larger, compressed), and hex digits for wider ones.
+func showString(data []byte, width int) string {
+	if width != 1 {
+		return hexString(data)
+	}
+	out := make([]byte, 0, len(data)+2)
+	out = append(out, '(')
+	for _, b := range data {
+		switch {
+		case b == '(' || b == ')' || b == '\\':
+			out = append(out, '\\', b)
+		case b < ' ' || b > '~':
+			out = fmt.Appendf(out, "\\%03o", b)
+		default:
+			out = append(out, b)
+		}
+	}
+	return string(append(out, ')'))
+}
+
 // number reads a number token.
 func number(item token) (float64, error) {
 	if item.kind != tokNumber {

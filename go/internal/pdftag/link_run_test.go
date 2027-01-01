@@ -19,7 +19,7 @@ func TestLinkHoldsTheRunBetweenItsGlyphs(t *testing.T) {
 	glyphs := slices.Concat(first, second)
 	tagger := linkTagger(glyphs, sameLeaves(glyphs, "p"), map[string]string{"p": "P"})
 	rects := []bounds{box(first, 0, 2), box(second, 0, 2)}
-	if insideRect(glyphs[2].baseline, rects[0]) || insideRect(glyphs[2].baseline, rects[1]) {
+	if insideRect(glyphs[2].snapped(rects[0]), rects[0]) || insideRect(glyphs[2].snapped(rects[1]), rects[1]) {
 		t.Fatalf("c lies in the rectangles: %v", rects)
 	}
 	element := tagger.bindLink(1, rects)

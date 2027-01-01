@@ -51,7 +51,26 @@ local function safe_normal_size()
  if ok and type(v) == 'number' and v > 0 then return math.floor(v) end
  return nil
 end
-function M.observe_geometry(two_column, two_side, leqno, tags_left, beamer)
+-- Whether the columns of an eqnarray begin at \mathindent, by its definition or by the one a package saved and calls in its own
+-- (hyperref's \H@eqnarray).
+local function begins_at_mathindent(name, seen)
+ if seen[name] then return false end
+ seen[name] = true
+ local ok, definition = pcall(token.get_macro, name)
+ if not ok or type(definition) ~= 'string' then return false end
+ if definition:find('\\tabskip%s*\\mathindent') then return true end
+ for saved in definition:gmatch('\\([%a@]*eqnarray)%f[^%a@]') do
+  if begins_at_mathindent(saved, seen) then return true end
+ end
+ return false
+end
+-- Where a class sets displays at the left: how far from the margin. amsmath's own displays follow its switch, and an eqnarray its
+-- definition (fleqn.clo, iopart); amsart with fleqn has a \mathindent and an eqnarray in the middle.
+local function display_indents(rec, fleqn)
+ if fleqn == true then rec.display_indent_sp = safe_skip('@mathmargin') end
+ if begins_at_mathindent('eqnarray', {}) then rec.eqnarray_indent_sp = safe_skip('mathindent') or safe_dimen('mathindent') end
+end
+function M.observe_geometry(two_column, two_side, leqno, tags_left, beamer, fleqn)
  if not writer then return end
  local rec = {type = 'geometry', source = 'latex-page-geometry'}
  local pw = safe_dimen('paperwidth')
@@ -95,6 +114,7 @@ function M.observe_geometry(two_column, two_side, leqno, tags_left, beamer)
   rec.tags_left = false
  end
  if type(beamer) == 'boolean' then rec.beamer = beamer end
+ display_indents(rec, fleqn)
  last_geom = {text_width_sp = rec.text_width_sp, text_height_sp = rec.text_height_sp,
   two_column = rec.two_column}
  writer('page', rec)

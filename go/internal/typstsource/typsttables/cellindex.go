@@ -1,9 +1,12 @@
 package typsttables
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/contrast"
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
 )
 
 // presentCells indexes a row's cells by column and records the column ranges
@@ -37,22 +40,25 @@ func spanCovers(column int, covered [][2]int, interior bool) bool {
 	return false
 }
 
-// cellHasContent reports whether a cell holds anything but whitespace: text,
-// math, an image or a nested grid. An empty cell has no line box of its own.
+// cellHasContent reports whether a cell holds anything that shows: text, a line break, a formula, an image, a
+// drawn rule, a nested grid, a reference or a note call. An empty cell has no line box of its own.
 func cellHasContent(cell *paperdoc.Cell) bool {
 	if cell == nil {
 		return false
 	}
-	for _, span := range cell.Content {
-		if span == nil {
-			continue
-		}
-		if span.Text != nil && strings.TrimSpace(*span.Text) != "" {
-			return true
-		}
-		if span.Node != nil || span.Image != nil || span.Grid != nil || span.LineBreak {
-			return true
-		}
+	return slices.ContainsFunc(cell.Content, spanShows)
+}
+
+// spanShows is false for blank text, a blank symbol and a rule that draws nothing (a strut, or a colour fill).
+func spanShows(span *paperdoc.Span) bool {
+	if span == nil {
+		return false
 	}
-	return false
+	switch span.Type {
+	case "text", "symbol":
+		return span.LineBreak || span.Image != nil || span.Text != nil && strings.TrimSpace(*span.Text) != ""
+	case "rule":
+		return markup.DrawnRule(span) && contrast.FillOfSpan(span) == ""
+	}
+	return true
 }

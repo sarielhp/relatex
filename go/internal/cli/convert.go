@@ -27,6 +27,9 @@ type convertFlags struct {
 	root    string
 	given   *convertOptions
 	refused bool
+	// verify asks for the finished page to be compared with its PDF; verified is what that said.
+	verify   bool
+	verified *verifiedText
 	// human is a conversion that prints for a person (the JSON run report is --report).
 	human bool
 }
@@ -147,6 +150,10 @@ func (f *convertFlags) outputOptions() []clihelp.Option {
 			func() { f.given.formats, f.given.formatsSet = everyFormatName(), true }),
 		switchFlag("-u, --ui", "Open the local guided web workspace (relatex-ui) for this paper instead of converting directly",
 			func() { f.given.ui = true }),
+		switchFlag("--tag-off", "Switch the document's own LaTeX tagging off (\\DocumentMetadata tagging keys, \\tagpdfsetup): "+
+			"several times faster; the default when run as rlx", func() { f.setTagging(false) }),
+		switchFlag("--tag-on", "Build with the document's own tagging, as it asks (the default when run as relatex)",
+			func() { f.setTagging(true) }),
 		switchFlag("--layout-viewer", "Also write layout.html, the page graphics with a button per word (for development)",
 			func() { f.given.layoutViewer = new(true) }),
 		choiceFlag("--split <mode>", "A book (a document with \\chapter) as a contents page and one file per chapter (chapters, the default) "+
@@ -169,20 +176,22 @@ func (f *convertFlags) contentOptions() []clihelp.Option {
 			func() { f.given.compileTypst = new(true) }),
 		switchFlag("--verify-browser", "Check the finished page in a browser and measure its accessibility",
 			func() { f.given.verifyBrowser = new(true) }),
+		switchFlag("--verify", "Compare the finished web page with its PDF and report the differences (needs a browser; "+
+			"as relatex verify)", func() { f.verify = true }),
 	}
 }
 
-// acceptanceRefusal answers the options and the command of the archived Ruby program's
-// acceptance suite (decision 069): the product does not run it.
-const acceptanceRefusal = "independent acceptance (--verify, --authored-proof, --frozen-pdf, relatex verify) is not part of " +
+// acceptanceRefusal answers the options of the archived Ruby program's acceptance suite (decision 069): the
+// product does not run it.
+const acceptanceRefusal = "independent acceptance (--authored-proof, --frozen-pdf) is not part of " +
 	"relatex; it is a development tool of the relatex repository (tools/run_paper). " +
-	"To check the page in a browser, convert with --verify-browser"
+	"To compare the page with the PDF, use relatex verify or convert with --verify"
 
 // acceptanceOptions are the archived acceptance suite's options, hidden from the help: given, they
 // stop the conversion with acceptanceRefusal rather than being reported as unknown.
 func (f *convertFlags) acceptanceOptions() []clihelp.Option {
 	list := []clihelp.Option{}
-	for _, spec := range []string{"--verify <profile>", "--authored-proof <dir>", "--frozen-pdf <file>"} {
+	for _, spec := range []string{"--authored-proof <dir>", "--frozen-pdf <file>"} {
 		option := valueFlag(spec, "Refused: the archived acceptance suite", func(string) error { f.refused = true; return nil })
 		option.Hidden = true
 		list = append(list, option)

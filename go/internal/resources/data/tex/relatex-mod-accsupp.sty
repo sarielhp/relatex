@@ -1,0 +1,22 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-accsupp}[2026/12/26 collector module: accsupp]
+% A collector module (tex/relatex-modules.json): loaded only when the document uses accsupp (which axessibility loads).
+% \BeginAccSupp and \EndAccSupp write a literal each that opens and closes a marked span of the PDF (BDC, EMC): neither moves nor paints
+% anything. LuaTeX reads such a literal back without its operators, so a box that holds one would have all its text at an unknown place
+% (relatex-glyph-map.lua literal_box). They are marked as what they are, state 6 of relatex.graphic.state (decision 234), each by a group
+% around its one macro. Only an attribute is set: boxes and PDF stay accsupp's.
+\directlua{if not luatexbase.attributes['relatex.graphic.state'] then luatexbase.new_attribute('relatex.graphic.state') end}
+\def\ltd@accsupp@mark#1{%
+  \begingroup\directlua{tex.setattribute(luatexbase.attributes['relatex.graphic.state'],6)}#1\endgroup}
+\AddToHook{begindocument/end}[relatex-accsupp]{%
+  \ifdefined\ACCSUPP@bdc\ifdefined\ACCSUPP@emc
+    \let\ltd@accsupp@bdc\ACCSUPP@bdc
+    \let\ltd@accsupp@emc\ACCSUPP@emc
+    \protected\def\ACCSUPP@bdc{\ltd@accsupp@mark\ltd@accsupp@bdc}%
+    \protected\def\ACCSUPP@emc{\ltd@accsupp@mark\ltd@accsupp@emc}%
+  \fi\fi}
+\endinput

@@ -73,6 +73,9 @@ var rowReaders = []rowReader{
 // inferredRows are the first rows a reader in rowReaders finds, with its source; a head a rule ends is
 // extended to its label row (withLabelRow).
 func (l *Layout) inferredRows() ([]int, string) {
+	if describedTogether(l.Model.Data) {
+		return nil, ""
+	}
 	for _, reader := range rowReaders {
 		rows := reader.read(l)
 		if len(rows) == 0 {
@@ -80,6 +83,9 @@ func (l *Layout) inferredRows() ([]int, string) {
 		}
 		if reader.source == HeaderBooktabs || reader.source == HeaderRule {
 			rows = l.withLabelRow(rows)
+		}
+		if reader.source != HeaderTagging && reader.source != HeaderLongtable {
+			rows = l.withRepeats(rows)
 		}
 		return rows, reader.source
 	}
@@ -96,7 +102,7 @@ func (l *Layout) HeaderRows() []int {
 		rows, source = l.inferredRows()
 	}
 	if !l.textualRows(rows, source) {
-		rows, source = []int{}, ""
+		rows, source, l.heads = []int{}, "", nil
 	}
 	l.headers, l.headerSource = &rows, source
 	return rows
@@ -173,12 +179,12 @@ func HeaderScopes(table *Table) (scopes map[string]string) {
 	return scopes
 }
 
-// PresumedLayout reports whether the grid has <2 rows/cols or arranges figures.
+// PresumedLayout reports whether the grid has <2 rows/cols, arranges figures, or holds the pictures of a figure with one text.
 func PresumedLayout(grid *Grid) bool {
 	if grid == nil {
 		return false
 	}
-	return grid.HasRowCount && grid.HasColumnCount && (grid.RowCount < 2 || grid.ColumnCount < 2 || panelGrid(grid, int(grid.RowCount)))
+	return grid.HasRowCount && grid.HasColumnCount && (grid.RowCount < 2 || grid.ColumnCount < 2 || panelGrid(grid, int(grid.RowCount)) || describedTogether(grid))
 }
 
 // PanelReason says why a typed grid that holds pictures is read as a table, not as an arrangement of
@@ -396,6 +402,12 @@ func labelCell(content []InlineSpan) bool {
 	})
 }
 
+// dataTableSpan: a nested table of two or more rows and columns: a table set in a cell is a panel of an arrangement,
+// also under a line that names it (papers4/1086), where a stacked label has one column.
+func dataTableSpan(span InlineSpan) bool {
+	return span.Type == "table_grid" && span.Grid != nil && span.Grid.RowCount > 1 && span.Grid.ColumnCount > 1
+}
+
 // panelCell is a cell's kind: blank text only is empty, images and nested tables (with blank text or a panel
 // letter) are pictures, anything else text, both mixed.
 func panelCell(content []InlineSpan) int {
@@ -411,7 +423,7 @@ func panelCell(content []InlineSpan) int {
 		}
 	}
 	switch {
-	case pictures && text && panelLetter(content):
+	case pictures && text && (panelLetter(content) || slices.ContainsFunc(content, dataTableSpan)):
 		return panelPictures
 	case pictures && text:
 		return panelMixed
@@ -493,7 +505,7 @@ func (l *Layout) declaredHeaderRows() []int {
 // under them does not push the rule past the head. The header rows run from the first row below the captions.
 func (l *Layout) ruledHeaderRows() []int {
 	count := int(l.Model.Data.RowCount)
-	if count < 2 || l.Model.Data.ColumnCount < 2 {
+	if count < 2 || l.Model.Data.ColumnCount < 2 || l.pairs() {
 		return nil
 	}
 	boundaries := l.boundaryRules()
@@ -672,8 +684,8 @@ func axisBoundary(cell *Cell, axis ruleAxis, side string) int {
 // rule (style "double", one segment of the total width), each as thick as a line of it.
 func boundaryLines(rule RuleSegment, low, high float64) []boundaryRule {
 	line := boundaryRule{
-		from:      low + rubynum.Float(rule.Start)*(high-low),
-		to:        low + rubynum.Float(rule.End)*(high-low),
+		from:      low + float64(rubynum.Float(rule.Start)*(high-low)),
+		to:        low + float64(rubynum.Float(rule.End)*(high-low)),
 		side:      rule.Side,
 		centre:    math.Round(rubynum.Float(rule.OffsetSP) / lineQuantum),
 		thickness: rubynum.Float(rule.ThicknessSP),
@@ -686,8 +698,8 @@ func boundaryLines(rule RuleSegment, low, high float64) []boundaryRule {
 	offset := rubynum.Float(rule.OffsetSP)
 	first, second := line, line
 	first.thickness, second.thickness = thickness, thickness
-	first.centre = math.Round((offset - pitch/2) / lineQuantum)
-	second.centre, second.side = math.Round((offset+pitch/2)/lineQuantum), "double"
+	first.centre = math.Round((offset - float64(pitch/2)) / lineQuantum)
+	second.centre, second.side = math.Round((offset+float64(pitch/2))/lineQuantum), "double"
 	return []boundaryRule{first, second}
 }
 

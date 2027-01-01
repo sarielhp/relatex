@@ -251,7 +251,7 @@ end
 
 -- \@item sets its label box (ltd.item_label_begin); relatex-flow.lua ends the interval at the paragraph that takes the box.
 function M.item_label_begin()
-  if M.flow then M.flow.item_open(true) end
+  if M.flow then M.flow.item_open() end
   -- The print tree's label entity: the box \@item packs first at this group level (\sbox\@tempboxa{\makelabel}).
   if M.tree then M.tree.arm_label({context = context_id}) end
 end
@@ -962,10 +962,10 @@ function M.finish()
     emit('diagnostic', {code = 'unclosed_structural_context', contexts = open})
     context_stack = {}
   end
-  -- latex-lab replaces LuaMML's converted hook in file-output mode.
-  -- Read its completed output as uncorrelated math evidence, not retained math.
+  -- latex-lab replaces LuaMML's converted hook in file-output mode: read its output as uncorrelated
+  -- math evidence, but never in the external collection, which reads every formula itself (luamml-mlist).
   local mathml_path = os.getenv('RELATEX_MATHML') or (tex.jobname .. '-luamml-mathml.html')
-  local file = io.open(mathml_path, 'rb')
+  local file = os.getenv('RELATEX_STRATEGY') ~= 'external' and io.open(mathml_path, 'rb')
   if file then
     local bytes = file:read(16777217)
     file:close()

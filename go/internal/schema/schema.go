@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/rubynum"
@@ -246,7 +247,7 @@ func joined(names []string) string {
 // candidates is Schema.candidates: when every alternative requires one property to equal a
 // constant (an event's kind), only the alternatives whose constant the value has can match.
 func candidates(value any, alternatives []any) []any {
-	key := discriminator(alternatives)
+	key := discriminatorOf(alternatives)
 	object, ok := value.(map[string]any)
 	if key == "" || !ok {
 		return alternatives
@@ -260,6 +261,28 @@ func candidates(value any, alternatives []any) []any {
 		}
 	}
 	return selected
+}
+
+// discriminators are the answers of discriminator by the list they are for: each record of a paper asks. A schema does not change once it
+// is used, and the key keeps the list, so that no other can stand at its address.
+var discriminators sync.Map
+
+type listIdentity struct {
+	first *any
+	count int
+}
+
+func discriminatorOf(alternatives []any) string {
+	if len(alternatives) == 0 {
+		return ""
+	}
+	list := listIdentity{&alternatives[0], len(alternatives)}
+	if known, ok := discriminators.Load(list); ok {
+		return asString(known)
+	}
+	found := discriminator(alternatives)
+	discriminators.Store(list, found)
+	return found
 }
 
 func discriminator(alternatives []any) string {

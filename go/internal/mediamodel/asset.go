@@ -1,6 +1,7 @@
 package mediamodel
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -24,6 +25,10 @@ type Representation struct {
 	HasPlacement bool
 }
 
+// PrintedCut is the asset metadata's name for the SHA-256 of a drawn picture's cut of the page as printed, where the
+// text around the picture was taken out of the original.
+const PrintedCut = "printed_sha256"
+
 // Asset is the typed representation of a media-1 asset descriptor.
 type Asset struct {
 	SchemaVersion   string
@@ -42,7 +47,7 @@ type MediaAsset struct {
 }
 
 var (
-	verifiedMedia     = map[string]bool{}
+	verifiedMedia     = map[[sha256.Size]byte]bool{} // by the digest of what was checked, not by the data itself
 	verifiedMediaLock sync.Mutex
 )
 
@@ -168,7 +173,7 @@ func (a *Asset) validate() {
 
 // verifyMedia decodes and checks each exact representation once per process.
 func verifyMedia(item Representation) {
-	key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", item.MIMEType, item.SHA256, item.Bytes, item.DataURI)
+	key := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d\x00%s", item.MIMEType, item.SHA256, item.Bytes, item.DataURI))
 	verifiedMediaLock.Lock()
 	seen := verifiedMedia[key]
 	verifiedMediaLock.Unlock()

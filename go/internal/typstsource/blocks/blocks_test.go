@@ -43,7 +43,7 @@ func TestMergedAlignmentDisplay(t *testing.T) {
 	ctx := core.New(core.DocFacts{Nodes: nodes}, host)
 	ctx.Labels = core.NewLabels(core.LabelState{Names: map[string]string{"eq:x": "eq-x", "eq:a": "eq-a"}, ByTarget: map[string][]string{"r1": {"eq:x"}, "r2": {"eq:a"}}, Placed: map[string]string{}, Claimed: map[string]bool{}, Numbers: map[string]string{}})
 	ctx.Parents = core.NewParents(map[string]string{"d1": "root", "d2": "root"})
-	want := "#block(breakable: false, width: 100%)[#ltd-aligned-tags((\"(1)\", \"(2)\",), math.equation(block: true, numbering: none, $ x & = y \\\n  a & = b $), pad => [$ x & = y & #h(pad) \"(1)\" \\\n  a & = b & #h(pad) \"(2)\" $ <ltd-aligned>])]\n#metadata(none) <eq-x> #metadata(none) <eq-a>"
+	want := "#block(breakable: false, width: 100%, spacing: ltd-room)[#ltd-aligned-tags((\"(1)\", \"(2)\",), math.equation(block: true, numbering: none, $ x & = y \\\n  a & = b $), (lead, pad) => [$ #h(lead) x & = y & #h(pad) \"(1)\" \\\n  #h(lead) a & = b & #h(pad) \"(2)\" $ <ltd-aligned>])]\n#metadata(none) <eq-x> #metadata(none) <eq-a>"
 	got := Display(ctx, core.Env{}, d1)
 	if got != want {
 		t.Errorf("display = %q, want %q", got, want)
@@ -61,12 +61,12 @@ func TestMergedAlignmentDisplay(t *testing.T) {
 	solo := &paperdoc.Node{ID: "dm", Type: "math", MathML: &two, Children: []string{"s1", "s2"}}
 	sd := &paperdoc.Node{ID: "sd", Type: "display_math", Content: []*paperdoc.Span{{Type: "math", Node: func() *string { id := "dm"; return &id }()}}}
 	ctx.Doc.Nodes["dm"], ctx.Doc.Nodes["s1"], ctx.Doc.Nodes["s2"], ctx.Doc.Nodes["sd"] = solo, row("s1", "(1)"), row("s2", "(second note) (2)"), sd
-	ctx.Parents.Set("sd", "root")
+	ctx.Parents = core.NewParents(map[string]string{"d1": "root", "d2": "root", "sd": "root"})
 	// A tag carrying words (papers6/0519's annotation tags) prints quoted: bare
 	// in math it would be unknown variables and the document would not compile.
 	// A bare [ would open a Typst content block and swallow the row break:
 	// merged cells quote it (papers/0060).
-	if got := Display(ctx, core.Env{}, sd); got != "#block(breakable: false, width: 100%)[#ltd-aligned-tags((\"(1)\", \"(second note) (2)\",), math.equation(block: true, numbering: none, $ x \\\n  \"[\" a $), pad => [$ x & #h(pad) \"(1)\" \\\n  \"[\" a & #h(pad) \"(second note) (2)\" $ <ltd-aligned>])]" {
+	if got := Display(ctx, core.Env{}, sd); got != "#block(breakable: false, width: 100%, spacing: ltd-room)[#ltd-aligned-tags((\"(1)\", \"(second note) (2)\",), math.equation(block: true, numbering: none, $ x \\\n  \"[\" a $), (lead, pad) => [$ #h(lead) x & & #h(pad) \"(1)\" \\\n  #h(lead) \"[\" a & & #h(pad) \"(second note) (2)\" $ <ltd-aligned>])]" {
 		t.Errorf("single multi-row display = %q", got)
 	}
 	// A balanced pair in one cell stays bare: quoting it prints the enclosing
@@ -121,27 +121,52 @@ func TestMergedAlignmentDisplay(t *testing.T) {
 func TestMergedRowTextSides(t *testing.T) {
 	cells := func() []string { return []string{"x", "= y"} }
 	right := blockTestCtx(core.DocFacts{}, &blockTestHost{page: pagesetup.PageSetup{Width: 595.28, Height: 841.89, Left: 85, Right: 85, Columns: 1}})
-	tagged, plain := mergedRowText(right, cells(), "(1)", newBracketQuoter())
-	if tagged != `x & = y & #h(pad) "(1)"` || plain != `x & = y` {
+	tagged, plain := mergedRowText(right, cells(), `"(1)"`, newBracketQuoter())
+	// numberedRows adds the number at the right once all rows are known.
+	if tagged != `x & = y` || plain != `x & = y` {
 		t.Errorf("right merged row = %q / %q", tagged, plain)
 	}
 	left := blockTestCtx(core.DocFacts{}, &blockTestHost{page: pagesetup.PageSetup{TagsLeft: true}})
-	tagged, plain = mergedRowText(left, cells(), "(1)", newBracketQuoter())
-	if tagged != `"(1)" & #h(pad) x & = y` || plain != `x & = y` {
+	tagged, plain = mergedRowText(left, cells(), `"(1)"`, newBracketQuoter())
+	if tagged != `& "(1)" #h(pad / 2) & x & = y` || plain != `x & = y` {
 		t.Errorf("left merged row = %q / %q", tagged, plain)
 	}
+	// A row with no number has the number's columns too.
+	if tagged, _ = mergedRowText(left, cells(), "", newBracketQuoter()); tagged != `& & x & = y` {
+		t.Errorf("left merged row without a number = %q", tagged)
+	}
+	rows := []string{`& "(1)" #h(pad / 2) & x & = y`, `& & z`}
+	if centreRows(rows, []int{2, 1}); rows[0] != `& "(1)" #h(pad / 2) & x & = y #h(pad / 2)` || rows[1] != `& & z & #h(pad / 2)` {
+		t.Errorf("centred rows = %q", rows)
+	}
 	// An empty row keeps only its tag on the left (no dangling pad cell).
-	tagged, _ = mergedRowText(left, []string{""}, "(1)", newBracketQuoter())
-	if tagged != `"(1)"` {
+	tagged, _ = mergedRowText(left, []string{""}, `"(1)"`, newBracketQuoter())
+	if tagged != `& "(1)"` {
 		t.Errorf("left empty merged row = %q", tagged)
 	}
 	// The qed mark opposite a left tag keeps the right margin without the tag-width inset.
 	tag := "(1)"
-	if got := theorems.QedEquation("E", "Q", &tag, false); !strings.Contains(got, "dx:") {
+	if got := theorems.QedEquation("E", "Q", &tag, false); got != "#ltd-end-marked([E], [Q], tag: [(1)])" {
 		t.Errorf("reqno qedEquation loses its tag inset: %s", got)
 	}
-	if got := theorems.QedEquation("E", "Q", &tag, true); strings.Contains(got, "dx:") || !strings.Contains(got, "#place(right + horizon)[Q]") {
+	if got := theorems.QedEquation("E", "Q", &tag, true); got != "#ltd-end-marked([E], [Q])" {
 		t.Errorf("leqno qedEquation should place the mark at the right margin plainly: %s", got)
+	}
+}
+
+// An alignment with no number keeps its plain columns on a page that numbers on the left.
+func TestUnnumberedAlignmentOnALeftNumberedPage(t *testing.T) {
+	mathml := `<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><mtable class="align"><mtr><mtd><mi>x</mi></mtd><mtd><mi>y</mi></mtd></mtr><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr></mtable></math>`
+	nodes := map[string]*paperdoc.Node{
+		"m1": {ID: "m1", Type: "math", MathML: &mathml, Children: []string{"r1", "r2"}},
+		"r1": {ID: "r1", Type: "math_row"}, "r2": {ID: "r2", Type: "math_row"},
+		"d1": {ID: "d1", Type: "display_math", Content: []*paperdoc.Span{{Type: "math", Node: new("m1")}}},
+	}
+	ctx := blockTestCtx(core.DocFacts{Nodes: nodes}, &blockTestHost{page: pagesetup.PageSetup{TagsLeft: true}})
+	ctx.Labels = core.NewLabels(core.LabelState{Numbers: map[string]string{}, Placed: map[string]string{}, Names: map[string]string{}, Claimed: map[string]bool{}})
+	got, ok := mergedDisplay(ctx, core.Env{}, []*paperdoc.Node{nodes["d1"]})
+	if !ok || !strings.Contains(got, "$ x & y \\\n  a & b $") {
+		t.Errorf("unnumbered alignment = %q, %v", got, ok)
 	}
 }
 
@@ -153,10 +178,10 @@ func TestEquationsInAHoistedBlockCarryTheirOwnNumbering(t *testing.T) {
 	ctx.Labels = core.NewLabels(core.LabelState{Numbers: map[string]string{}, Placed: map[string]string{}, Names: map[string]string{}})
 	first, second := "(i)", "(ii)"
 	ctx.Scope.Nested(func() string { // one content block open, as inside a theorem
-		if got := Equation(ctx, core.Env{}, "x", &first, ""); !strings.Contains(got, `numbering: _ => "(i)"`) {
+		if got := Equation(ctx, core.Env{}, "x", &Tag{Text: first}, ""); !strings.Contains(got, `numbering: _ => "(i)"`) {
 			t.Errorf("first equation = %q", got)
 		}
-		if got := Equation(ctx, core.Env{}, "y", &second, ""); !strings.Contains(got, `numbering: _ => "(ii)"`) {
+		if got := Equation(ctx, core.Env{}, "y", &Tag{Text: second}, ""); !strings.Contains(got, `numbering: _ => "(ii)"`) {
 			t.Errorf("second equation = %q", got)
 		}
 		return ""
@@ -170,12 +195,12 @@ func TestEquationInAFootnoteCarriesItsNumbering(t *testing.T) {
 	ctx := blockTestCtx(core.DocFacts{}, &blockTestHost{})
 	ctx.Labels = core.NewLabels(core.LabelState{Numbers: map[string]string{}, Placed: map[string]string{}, Names: map[string]string{}})
 	tag := "(1)"
-	if got := Equation(ctx, core.Env{}, "x", &tag, ""); got != "#set math.equation(numbering: \"(1)\")\n$ x $" {
+	if got := Equation(ctx, core.Env{}, "x", &Tag{Text: tag}, ""); got != "#set math.equation(numbering: \"(1)\")\n$ x $" {
 		t.Errorf("body equation = %q", got)
 	}
 	env := core.Env{NoteDepth: 1}
 	tag = "(2)"
-	if got := Equation(ctx, env, "y", &tag, ""); got != `#math.equation(block: true, numbering: _ => "(2)", $y$)` {
+	if got := Equation(ctx, env, "y", &Tag{Text: tag}, ""); got != `#math.equation(block: true, numbering: _ => "(2)", $y$)` {
 		t.Errorf("footnote equation = %q", got)
 	}
 }
@@ -190,7 +215,6 @@ func TestRowTagPrintsAsRecorded(t *testing.T) {
 	}
 }
 
-// blockTestCtx is a Ctx over the test host, with the host's page as the export's.
 func blockTestCtx(facts core.DocFacts, host *blockTestHost) *core.Ctx {
 	ctx := core.New(facts, host)
 	ctx.Page = host.page
@@ -200,7 +224,7 @@ func blockTestCtx(facts core.DocFacts, host *blockTestHost) *core.Ctx {
 // TestDisplayRowsRecoversMathRowsFailure verifies that an unsupported MathML construct inside
 // an aligned display records a loss and falls back cleanly instead of panicking out of export.
 func TestDisplayRowsRecoversMathRowsFailure(t *testing.T) {
-	mathml := `<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><mtable class="align"><mtr><mtd intent=":equation-label"><mtext>(1)</mtext></mtd><mtd><mphantom><mi>x</mi></mphantom></mtd></mtr></mtable></math>`
+	mathml := `<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><mtable class="align"><mtr><mtd intent=":equation-label"><mtext>(1)</mtext></mtd><mtd><maction><mi>x</mi></maction></mtd></mtr></mtable></math>`
 	nodes := map[string]*paperdoc.Node{
 		"m1": {ID: "m1", Type: "math", MathML: &mathml, Children: []string{"r1"}},
 		"r1": {ID: "r1", Type: "math_row", Tag: new("(1)"), HasTag: true},
@@ -213,5 +237,28 @@ func TestDisplayRowsRecoversMathRowsFailure(t *testing.T) {
 	}
 	if len(ctx.Losses.All()) == 0 {
 		t.Errorf("expected recovered loss on Ctx.Losses")
+	}
+}
+
+// A display's tag is what the spans beside its formula print together, in one font or several (papers6/0519), and a
+// letter in the tag is no tag of its own.
+func TestSpanTagsJoinTheSpansOfOneTag(t *testing.T) {
+	ctx := core.New(core.DocFacts{}, &blockTestHost{})
+	spans := func(texts ...string) []*paperdoc.Span {
+		result := []*paperdoc.Span{{Type: "math"}}
+		for _, text := range texts {
+			result = append(result, &paperdoc.Span{Type: "text", Text: &text})
+		}
+		return result
+	}
+	for want, texts := range map[string][]string{
+		"(Basic rule) (14)": {" (", "Basic rule", ") (14)"}, "(A)": {"(", "A", ")"}, "(3)": {" (3)", " ", "(4)"}, "†": {" ", "†"},
+	} {
+		if got := spanTags(ctx, spans(texts...), 0); len(got) == 0 || got[0] != want {
+			t.Errorf("tags of %q = %q, want %q first", texts, got, want)
+		}
+	}
+	if got := spanTags(ctx, spans("so that ", "we have"), 0); len(got) != 0 {
+		t.Errorf("prose is a tag: %q", got)
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -86,7 +88,7 @@ func figureFontDiagnostics(validation pdfua.Validation, report pdftag.Report) []
 	return pdfua.FigureFontDiagnostics(validation, fonts)
 }
 
-// undescribedNames names at most five affected graphics, counting the rest it leaves out.
+// undescribedNames names at most five affected graphics or formulas, counting the rest it leaves out.
 func undescribedNames(missing []string) string {
 	text := strings.Join(missing[:min(5, len(missing))], ", ")
 	if len(missing) > 5 {
@@ -95,12 +97,12 @@ func undescribedNames(missing []string) string {
 	return text
 }
 
-// route2Diagnostics are route 2's own findings: missing descriptions, unplaced figures and failed checks.
+// route2Diagnostics are route 2's own findings: missing descriptions, unplaced figures, unread header formulas and failed checks.
 func route2Diagnostics(report pdftag.Report) []pdfua.Diagnostic {
 	found := []pdfua.Diagnostic{}
 	if missing := report.Undescribed; len(missing) > 0 {
 		found = append(found, pdfua.Diagnostic{Code: "pdfua.undescribed", Message: fmt.Sprintf("%d graphics have no description "+
-			"in relatex/alt.toml and use file names as fallback text (%s)", len(missing), undescribedNames(missing)),
+			"in relatex/alt.toml and are named by their figure's number (%s)", len(missing), undescribedNames(missing)),
 			Magnitude: int64(len(missing))})
 	}
 	if missing := report.Unplaced; len(missing) > 0 {
@@ -111,6 +113,10 @@ func route2Diagnostics(report pdftag.Report) []pdfua.Diagnostic {
 		found = append(found, pdfua.Diagnostic{Code: "pdfua.unplaced", Message: fmt.Sprintf(
 			"The PDF has no tagged content for %d %s (%s). Check the printed figures and their reading order.",
 			len(missing), what, undescribedNames(missing)), Magnitude: int64(len(missing))})
+	}
+	if unread := report.UnreadHeaders; len(unread) > 0 {
+		found = append(found, pdfua.Diagnostic{Code: "pdfua.header_unread", Message: fmt.Sprintf("%d table header formulas could not "+
+			"be read and are named by their characters (%s)", len(unread), undescribedNames(unread)), Magnitude: int64(len(unread))})
 	}
 	for _, alert := range report.Fonts.Alerts() {
 		found = append(found, pdfua.Diagnostic{Code: "pdfua.font_unidentified", Message: alert.Message, Magnitude: int64(alert.Glyphs)})
@@ -127,7 +133,7 @@ func route2Diagnostics(report pdftag.Report) []pdfua.Diagnostic {
 		order, look := report.Order, report.Appearance
 		found = append(found, pdfua.Diagnostic{Code: "pdfua.unfaithful", Message: fmt.Sprintf("%d pages left unbound, %d of %d "+
 			"elements read back otherwise than the document, %d of %d pages look different%s", len(report.PageFailures),
-			order.TextLeaves-order.TextEqual, order.TextLeaves, look.Pages-look.Identical, look.Pages, checkFailures(order, look)),
+			order.TextLeaves-order.TextEqual, order.TextLeaves, look.Pages-look.Identical, look.Pages, checkFailures(report)),
 			Magnitude: int64(len(report.PageFailures) + order.TextLeaves - order.TextEqual + look.Pages - look.Identical)})
 	}
 	return found
@@ -182,12 +188,17 @@ func spaced(count int) string {
 	return string(out)
 }
 
-func checkFailures(order pdftag.OrderCheck, look pdftag.AppearanceCheck) string {
+// checkFailures names what the checks could not do, and the fonts without the spaces between their words.
+func checkFailures(report pdftag.Report) string {
 	failures := []string{}
-	for _, failure := range []string{order.Failure, look.Failure} {
+	for _, failure := range []string{report.Order.Failure, report.Appearance.Failure} {
 		if failure != "" {
 			failures = append(failures, failure)
 		}
+	}
+	for _, font := range slices.Sorted(maps.Keys(report.Reading.Missing)) {
+		failures = append(failures, fmt.Sprintf("%d spaces between words or soft hyphens are missing, a voice joins the words: %s",
+			report.Reading.Missing[font], font))
 	}
 	if len(failures) == 0 {
 		return ""

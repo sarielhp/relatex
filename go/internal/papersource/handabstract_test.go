@@ -104,7 +104,7 @@ func TestTheFrontLinesAfterAHandSetAbstractAreDeclared(t *testing.T) {
 	}
 }
 
-// An abstract of two paragraphs is named with both; the paragraph a label opens, a block that is no paragraph and a
+// An abstract of two paragraphs is named with both, also around a display formula; the paragraph a label opens and a
 // heading each end it.
 func TestEveryParagraphOfAHandSetAbstractIsNamed(t *testing.T) {
 	first := "Abstract: We study fast algorithms for sorting large arrays on parallel machines."
@@ -113,7 +113,7 @@ func TestEveryParagraphOfAHandSetAbstractIsNamed(t *testing.T) {
 		"k": block("paragraph", "Keywords: sorting, parallel algorithms"), "m": block("display_math", "$1"),
 		"h": block("heading", "1 Introduction")}
 	both := "; printed abstract «" + first + " " + second + "»"
-	for _, order := range [][]string{{"a", "b", "h"}, {"a", "b", "k", "h"}, {"a", "b", "m", "h"}} {
+	for _, order := range [][]string{{"a", "b", "h"}, {"a", "b", "k", "h"}, {"a", "b", "m", "h"}, {"a", "m", "b", "h"}} {
 		if got := handSetAbstract(documentOf(nodes, order...)); got != both {
 			t.Errorf("%v: %q", order, got)
 		}

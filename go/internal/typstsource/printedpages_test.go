@@ -35,10 +35,10 @@ func TestPrintedPagesFromGlyphOwners(t *testing.T) {
 	if _, _, ok := pages.Top("x"); ok {
 		t.Error("Top of an unprinted node is recorded")
 	}
-	if glyphs := pages.Glyphs("p1"); !slices.Equal(glyphs, []pagesetup.Glyph{{Page: 3, X: 1, Y: 1}}) {
+	if glyphs := pages.Glyphs("p1"); !slices.Equal(glyphs, []pagesetup.Glyph{{Page: 3, X: 1, Y: 1, Text: "a"}}) {
 		t.Errorf("Glyphs(p1) = %v, want its glyph on page 3", glyphs)
 	}
-	if glyphs := pages.Glyphs("m1"); !slices.Equal(glyphs, []pagesetup.Glyph{{Page: 3, X: 2, Y: 1}, {Page: 3, X: 3, Y: 2}, {Page: 4, X: 1, Y: 1}}) {
+	if glyphs := pages.Glyphs("m1"); !slices.Equal(glyphs, []pagesetup.Glyph{{Page: 3, X: 2, Y: 1, Text: "b"}, {Page: 3, X: 3, Y: 2, Text: "c"}, {Page: 4, X: 1, Y: 1, Text: "d"}}) {
 		t.Errorf("Glyphs(m1) = %v, want its glyphs on pages 3 and 4", glyphs)
 	}
 	if picture, ok := pages.Picture("img"); !ok || picture.Page != 3 || picture.Box != [4]float64{0, 0, 10, 4} {

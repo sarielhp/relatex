@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,7 +60,7 @@ func decodeInspection(inspection map[string]any) Inspection {
 	for _, value := range keyList(inspection, "math") {
 		insp.Math = append(insp.Math, decodeFormula(expectObj(value)))
 	}
-	for index, value := range keyList(keyMap(inspection, "math_retention"), "occurrences") {
+	for index, value := range occurrenceRows(inspection) {
 		row := expectObj(value)
 		rawID := keyVal(row, "id")
 		formula := keyVal(row, "formula")
@@ -84,6 +85,15 @@ func decodeInspection(inspection map[string]any) Inspection {
 		}
 	}
 	return insp
+}
+
+// occurrenceRows are the collector's retained occurrences and then, as paperdoc reads them, the synthetic ones
+// of the inner formulas of dismantled mixed tag rows (reading.tag_formula_occurrences).
+func occurrenceRows(inspection map[string]any) []any {
+	rows := keyList(keyMap(inspection, "math_retention"), "occurrences")
+	reading, _ := inspection["reading"].(map[string]any)
+	extra, _ := reading["tag_formula_occurrences"].([]any)
+	return slices.Concat(rows, extra)
 }
 
 func decodeFormula(entry map[string]any) FormulaRecord {

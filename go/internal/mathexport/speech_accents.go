@@ -31,13 +31,18 @@ var speechAccents = map[string]string{
 	"´": "acute",
 	"`": "grave",
 	"˘": "breve",
+	"˚": "ring",
 	"→": "vector",
 }
+
+// accentedSigns are the signs an accent is set over, \mathring\times and \mathring\prod (papers3/0853); before any other, as a bracket or an
+// equals sign, the accent stands over nothing.
+const accentedSigns = "×⋆⊗⊕⊙⊠⊞∏∐∑"
 
 // lengthPattern reads the number of a MathML length ("0pt", "-7.195pt", "0.5em").
 var lengthPattern = regexp.MustCompile(`\A(-?\d+(?:\.\d+)?)`)
 
-// accentNames hands out a formula's accent argument names: speech-a1, speech-a2... ApplyIntent's own
+// accentNames hands out a formula's accent argument names: speech-a1, speech-a2... applyIntentWith's own
 // names (a1, a2...) stay free.
 type accentNames struct{ next int }
 
@@ -90,7 +95,7 @@ func accentGroup(children []*Node, index int) (*Node, int, string) {
 		return nil, 0, ""
 	}
 	base := children[stop]
-	if base.Name == "mo" || base.Name == "mrow" {
+	if base.Name == "mo" && !among(tokenString(base), accentedSigns) || base.Name == "mrow" {
 		return nil, 0, ""
 	}
 	return base, stop, word
@@ -105,7 +110,7 @@ func accentedBase(base *Node) *Node {
 		return base
 	}
 	first := base.Elements()[0]
-	if first.Name == "mo" || first.Name == "mrow" {
+	if first.Name == "mo" && !among(tokenString(first), accentedSigns) || first.Name == "mrow" {
 		return base
 	}
 	return first
@@ -203,4 +208,18 @@ func compensatingSpace(node *Node) bool {
 		}
 	}
 	return strings.Contains(node.Get("style"), "margin-inline-start:-")
+}
+
+// passEmptyMark lets a reader pass over what stands above or below an arrow and prints nothing: \xrightarrow{} was heard as "right arrow with
+// empty above" (papers6/0764). The space of an \xrightarrow{\quad} stays, which makes the arrow long.
+func passEmptyMark(node *Node, names *accentNames) {
+	parts := node.Elements()
+	if node.Name != "mover" && node.Name != "munder" || node.Has("intent") || len(parts) != 2 || printsSomething(parts[1]) {
+		return
+	}
+	if base := parts[0]; base.Name == "mo" && !base.Has("arg") {
+		name := names.take()
+		node.SetAttribute("intent", "$"+name)
+		base.SetAttribute("arg", name)
+	}
 }

@@ -143,8 +143,8 @@ func TestValidateMathChecksRowsAgainstTheMathML(t *testing.T) {
 		v := newValidation(mathRowNode("r1", 1, &tagged), mathRowNode("r2", 2, &tagged))
 		v.validateMath(v.nodes["m1"])
 	})
-	for _, tag := range []*string{new("(7)"), nil} {
-		expectPaperFailure(t, "Mathematical tag mismatch", func() {
+	for want, tag := range map[string]*string{`"(7)"`: new("(7)"), `""`: nil} {
+		expectPaperFailure(t, "Mathematical tag mismatch in row 1 of m1: "+want+` in the document, "(20)" in the formula`, func() {
 			v := newValidation(mathRowNode("r1", 1, tag))
 			v.validateMath(v.nodes["m1"])
 		})

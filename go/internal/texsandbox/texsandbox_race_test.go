@@ -65,9 +65,9 @@ func TestMountsForEmptyAndDuplicatePrograms(t *testing.T) {
 // TestSandboxTemporaryEdgeCases: empty environments and relative paths still name a directory,
 // and a workspace build's TMPDIR is its own and stable.
 func TestSandboxTemporaryEdgeCases(t *testing.T) {
-	previous := command.Workspace
-	t.Cleanup(func() { command.Workspace = previous })
-	command.Workspace = ""
+	previous := command.Workspace()
+	t.Cleanup(func() { command.SetWorkspace(previous) })
+	command.SetWorkspace("")
 	base, _ := filepath.Abs(filepath.Join("relative", "texmf-var"))
 	for _, environment := range []map[string]string{
 		nil,
@@ -86,9 +86,9 @@ func TestSandboxTemporaryEdgeCases(t *testing.T) {
 	if got := sandboxTemporary(map[string]string{"TMPDIR": "explicit"}, "out/main.pdf"); got != "explicit" {
 		t.Fatalf("explicit TMPDIR = %q", got)
 	}
-	command.Workspace = t.TempDir()
+	command.SetWorkspace(t.TempDir())
 	first := sandboxTemporary(map[string]string{"TEXMFVAR": "var"}, "out/main.pdf")
-	if again := sandboxTemporary(map[string]string{"TEXMFVAR": "var"}, "out/main.pdf"); first != again || !strings.HasPrefix(first, command.Workspace) {
+	if again := sandboxTemporary(map[string]string{"TEXMFVAR": "var"}, "out/main.pdf"); first != again || !strings.HasPrefix(first, command.Workspace()) {
 		t.Fatalf("workspace temporary = %q, then %q", first, again)
 	}
 }

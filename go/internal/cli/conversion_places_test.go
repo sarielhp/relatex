@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +22,52 @@ func TestProductsOnlyRootsLeaveThePaperOut(t *testing.T) {
 		if root == "" || root == paper || root == resolved || slices.Contains([]string{".", saved}, root) {
 			t.Fatalf("roots %v hold the paper's directory %s", places.roots, paper)
 		}
+	}
+}
+
+// With "work": "output" rlx has no output directory to work in: it works in the cache and makes nothing beside the paper.
+func TestProductsOnlyWorksInTheCache(t *testing.T) {
+	paper := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Chdir(paper)
+	places := conversionPlaces(&convertOptions{workMode: new("output")}, paper, true)
+	if !places.cached || places.scratch == "" || slices.Contains(places.roots, "") {
+		t.Errorf("places %+v", places)
+	}
+}
+
+// rlx throws its own attempt away; those of full conversions stay for `relatex replay`.
+func TestDiscardedAttempt(t *testing.T) {
+	work := t.TempDir()
+	own, earlier := filepath.Join(work, "c-own"), filepath.Join(work, "c-full")
+	for _, directory := range []string{own, earlier} {
+		if err := os.Mkdir(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	discardAttempt(work, own)
+	discardAttempt(filepath.Join(work, "other"), earlier)
+	if _, err := os.Stat(own); err == nil {
+		t.Error("the attempt stays")
+	}
+	if _, err := os.Stat(earlier); err != nil {
+		t.Error("another attempt went")
+	}
+}
+
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+func TestAnOutputThatIsNotWrittenIsAFailure(t *testing.T) {
+	status := -1
+	func() {
+		defer finish(fullDisk{}, os.Stderr, false, &status)
+		panic(&exitRequest{stdout: "@article{k}\n"})
+	}()
+	if status != 1 {
+		t.Errorf("status %d", status)
 	}
 }
 

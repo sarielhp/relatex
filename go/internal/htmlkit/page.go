@@ -192,18 +192,25 @@ const FallbackTitle = "Reading copy"
 // EPUBFallbackTitle is the placeholder dc:title emitted when an EPUB package has no title.
 const EPUBFallbackTitle = "Untitled document"
 
-// IsPlaceholderTitle reports whether title is empty, whitespace-only, or one of relatex's generic
-// fallback titles (which do not describe the document's topic or purpose for WCAG 2.4.2).
+// IsPlaceholderTitle reports whether title is empty, whitespace-only, has no visible text, or is
+// one of relatex's generic fallback titles (which do not describe the document's topic or purpose
+// for WCAG 2.4.2).
 func IsPlaceholderTitle(title string) bool {
 	normalized := strings.Join(strings.Fields(title), " ")
-	return normalized == "" || normalized == FallbackTitle || normalized == EPUBFallbackTitle
+	return !figdesc.HasText(normalized) || normalized == FallbackTitle || normalized == EPUBFallbackTitle
 }
 
-// HasRealTitle reports whether title is descriptive for WCAG 2.4.2: non-empty and not a generic
-// fallback, unless the document's own typed frontmatter explicitly records that exact title.
+// HasRealTitle reports whether title is descriptive for WCAG 2.4.2: it must contain visible text
+// and not be a generic fallback, unless the document's own typed frontmatter explicitly records
+// that exact visible title.
 func HasRealTitle(doc *paperdoc.Document, title string) bool {
 	normalized := strings.Join(strings.Fields(title), " ")
-	if normalized == "" {
+	if !figdesc.HasText(normalized) {
+		return false
+	}
+	// A first heading or a file's name stands in for a title the document does not have.
+	if text, source := doc.TitleFallback(); (source == "heading" || source == "main_file") &&
+		normalized == strings.Join(strings.Fields(text), " ") {
 		return false
 	}
 	if !IsPlaceholderTitle(normalized) {

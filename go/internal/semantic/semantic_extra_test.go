@@ -63,7 +63,7 @@ func TestRenderBothWritersWalkTheDocument(t *testing.T) {
 	md := &markdown{}
 	md.export = &export{root: testRoot, w: md, doc: doc, losses: []any{}, representations: ojson.Object{}, format: "markdown"}
 	markdownText := closeInlineMath(md.export.render())
-	for _, want := range []string{`<a id="h"></a>`, "## 2.1 Results", "**bold**", "*it*", `>sc<`, `text-decoration:underline`, `text-decoration:line-through`,
+	for _, want := range []string{`<a id="h"></a>`, "## 2.1 Results", "<strong>bold</strong>", "<em>it</em>", `>sc<`, `text-decoration:underline`, `text-decoration:line-through`,
 		"<sup>raised</sup>", `\[Tumbler\]`, "[Section 2](#h)", `<a id="call1" href="#n"><sup>1</sup></a>`, "□", "∎", "<span style=", "<aside id=\"n\">", "Source PDF: 9 pages."} {
 		if !strings.Contains(markdownText, want) {
 			t.Errorf("Markdown output missing %q", want)
@@ -135,7 +135,7 @@ func TestTableGridIsWrittenByBothWriters(t *testing.T) {
 			"n-fixture-0-1": map[string]any{"id": "n-fixture-0-1", "type": "math", "children": []any{}, "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>y</mi></math>`},
 		},
 	})
-	borrowed := Borrowed{TableHTMLSpan: func(*paperdoc.Document) func(*paperdoc.Span) string {
+	borrowed := Borrowed{TableHTMLSpan: func(*paperdoc.Document, func(*paperdoc.Span) string) func(*paperdoc.Span) string {
 		return func(*paperdoc.Span) string { return "<table>page</table>" }
 	}}
 	md := &markdown{}
@@ -145,7 +145,7 @@ func TestTableGridIsWrittenByBothWriters(t *testing.T) {
 	}
 	legacy := &markdown{}
 	legacy.export = &export{root: testRoot, w: legacy, doc: doc, losses: []any{}, representations: ojson.Object{}, format: "markdown",
-		borrowed: Borrowed{TableHTML: func(map[string]any) func(map[string]any) string {
+		borrowed: Borrowed{TableHTML: func(map[string]any, func(*paperdoc.Span) string) func(map[string]any) string {
 			return func(map[string]any) string { return "<table>legacy</table>" }
 		}}}
 	span := doc.Nodes["p"].Content[0]

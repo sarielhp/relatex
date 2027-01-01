@@ -349,11 +349,11 @@ func (v *Visible) bracedLetter(index int) (int, string, bool) {
 	return end + 1, base, true
 }
 
-// bareLetter matches (\\?[A-Za-z]) (or [A-Za-z] without escape) at index.
+// bareLetter matches (\\?[A-Za-z]) (or [A-Za-z] without escape) at index, the backslash included.
 func (v *Visible) bareLetter(index int, escape bool) (int, string, bool) {
 	if escape && index < len(v.text) && v.text[index] == '\\' {
 		if index+1 < len(v.text) && letter(v.text[index+1]) {
-			return index + 2, string(v.text[index+1]), true
+			return index + 2, string(v.text[index : index+2]), true
 		}
 		return 0, "", false
 	}
@@ -363,9 +363,14 @@ func (v *Visible) bareLetter(index int, escape bool) (int, string, bool) {
 	return 0, "", false
 }
 
+// accented emits a letter with its accent: \"o is ö, and \'\o the accented ø. The dotless \i and \j make room for the
+// accent, and the letter with it is that of i and j: \'\i is í.
 func (v *Visible) accented(mark rune, base string, start int) {
-	if letter, ok := letters[base]; ok {
-		base = letter
+	if name, command := strings.CutPrefix(base, `\`); command {
+		base = name
+		if letter, ok := letters[name]; ok && name != "i" && name != "j" {
+			base = letter
+		}
 	}
 	v.emit(norm.NFC.String(base+texaccents.Combining[string(mark)]), start, v.position)
 }

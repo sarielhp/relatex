@@ -177,6 +177,73 @@ func TestA11ySaveStopsBeforeCertifyingARefusedReview(t *testing.T) {
 	}
 }
 
+// Decisions that no other file has are kept when a new review is saved over them; those already taken in are not (code review 25).
+func TestSavingAReviewKeepsEarlierDecisions(t *testing.T) {
+	a := testApp(t)
+	a.relatexBin = fakeRelatex(t, "exit 1")
+	path := filepath.Join(a.paperDir, "relatex", "alt-review.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	earlier := "[review]\n[figs.plot]\nalt = \"A map.\"\n"
+	if err := os.WriteFile(path, []byte(earlier), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	save := func(body string) {
+		t.Helper()
+		if rec := doA11yReq(a, http.MethodPost, "/api/a11y/save", body); rec.Code != http.StatusAccepted {
+			t.Fatal(rec.Body.String())
+		}
+		waitNotRunning(t, a.runner)
+	}
+	kept := func() []string {
+		found, err := filepath.Glob(filepath.Join(filepath.Dir(path), "alt-review-earlier-*.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	save(`{"figures":[]}`)
+	files := kept()
+	if len(files) != 1 {
+		t.Fatalf("kept %v", files)
+	}
+	if data, err := os.ReadFile(files[0]); err != nil || string(data) != earlier {
+		t.Fatalf("kept %q, %v", data, err)
+	}
+	figure := `{"figures":[{"key":"plot","alt":"A map.","approve":true}]}`
+	save(figure)
+	save(figure)
+	if files := kept(); len(files) != 1 {
+		t.Errorf("a review without anything new was kept: %v", files)
+	}
+	if err := os.WriteFile(filepath.Join(a.paperDir, "relatex", "alt.toml"), []byte("[figs.plot]\nalt = \"A map.\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	save(`{"figures":[]}`)
+	if files := kept(); len(files) != 1 {
+		t.Errorf("a review whose decisions were taken in was kept: %v", files)
+	}
+}
+
+// A line longer than any buffer is shown in pieces and the command ends (code review 25).
+func TestAVeryLongLineOfOutputDoesNotStopTheRunner(t *testing.T) {
+	r := newCmdRunner()
+	ended := make(chan int, 1)
+	go func() {
+		lines, _ := r.execOne(context.Background(), t.TempDir(), "sh", []string{"-c", "head -c 3000000 /dev/zero | tr '\\0' x; echo; echo end"})
+		ended <- len(lines)
+	}()
+	select {
+	case count := <-ended:
+		if count < 2 {
+			t.Errorf("%d lines", count)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the command never ended")
+	}
+}
+
 func TestA11ySaveRejectsBadKey(t *testing.T) {
 	a := testApp(t)
 	a.relatexBin = fakeRelatex(t, "exit 0")

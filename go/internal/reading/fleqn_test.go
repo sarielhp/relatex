@@ -119,6 +119,15 @@ func TestUnnumberedFlushLeftDisplayIsADisplay(t *testing.T) {
 		"no equation":    {mathBlock("f", "paragraph", int64(3), 1, "o1"), nil, false},
 		"text beside it": {textBlock("f", "paragraph", int64(3), "where x"), []map[string]any{equationContext("equation*")}, false},
 	}
+	// ntheorem: the number below the formula comes in its paragraph (books/0004).
+	beside := func(text string) *Block {
+		block := mathBlock("f", "paragraph", int64(3), 1, "o1")
+		block.Content = append(block.Content, &Span{Type: "text", Text: text, HasText: true})
+		return block
+	}
+	numbered, words := cases["equation*"], cases["equation*"]
+	numbered.block, words.block, words.display = beside(" (45.2)"), beside(" for all x"), false
+	cases["its number beside it"], cases["words behind it"] = numbered, words
 	for name, test := range cases {
 		e := testEvidence(test.records, []*Block{test.block})
 		e.attachFlushLeftNumbers()

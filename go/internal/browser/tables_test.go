@@ -136,7 +136,7 @@ func TestNonRefusalPanicsPropagate(t *testing.T) {
 		t.Run("verification", func(t *testing.T) {
 			defer expectPanicValue(t, value)
 			var err error
-			defer verificationError(&err)
+			defer judged(&err, new(bool))
 			panic(value)
 		})
 		t.Run("fallback", func(t *testing.T) {

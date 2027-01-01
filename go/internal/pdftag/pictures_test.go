@@ -96,3 +96,22 @@ func TestDrawnPictureGlyphsAndPlacement(t *testing.T) {
 		t.Fatalf("an included image was not placed: %v", pages[0].objects)
 	}
 }
+
+// The one paint of a picture that holds nothing else may cover it and reach a few bp past it (beamer's block
+// strips); a picture with paint of its own takes no such neighbour.
+func TestBarePictureTakesItsCoveringPaint(t *testing.T) {
+	box, cover := bounds{10, 10, 440, 16}, bounds{6, 9, 444, 17}
+	paint := item{kind: kindPaint, box: cover, boxed: true}
+	bare := markBare([]picture{{leaf: "strip", box: box}}, []item{paint})
+	if got := pictureOf(bare, cover, pictureMargin); got != "strip" {
+		t.Fatalf("covering paint of a bare picture: %q", got)
+	}
+	inside := item{kind: kindPaint, box: bounds{20, 11, 30, 15}, boxed: true}
+	full := markBare([]picture{{leaf: "strip", box: box}}, []item{paint, inside})
+	if got := pictureOf(full, cover, pictureMargin); got != "" {
+		t.Fatalf("a picture with its own paint took %q", got)
+	}
+	if got := pictureOf(bare, bounds{0, 0, 600, 800}, pictureMargin); got != "" {
+		t.Fatalf("a page background was taken: %q", got)
+	}
+}

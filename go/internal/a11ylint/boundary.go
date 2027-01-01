@@ -20,6 +20,7 @@ import (
 // Paper is what the lint reads: the source files, the sidecar and, when there is one, the last
 // conversion's figures.
 type Paper struct {
+	hints   *authorhints.Hints // of the author, once the lint has read them
 	Root    string
 	Files   []*File
 	Sidecar *figdesc.Sidecar
@@ -161,6 +162,7 @@ func decodeExportItem(item map[string]any) ExportStructuralItem {
 		Number:      strOf(item["number"]),
 		Table:       int(intOf(item["table"])),
 		Of:          int(intOf(item["of"])),
+		Head:        strOf(item["head"]),
 	}
 }
 

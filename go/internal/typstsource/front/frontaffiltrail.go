@@ -11,22 +11,33 @@ import (
 
 // Trailing affiliation marks (frontaffiltrail.go): a mark the model printed right after an
 // affiliation's text, at the end of its line (revtex sets the \email or \thanks mark after the
-// last affiliation: "…, Germany∗", papers/0133). The affiliation lines are rebuilt from the
-// front matter, which keeps only the text, so the mark printed nowhere.
+// last affiliation: "…, Germany∗", papers/0133), either as a formula or as the call of a note.
+// The affiliation lines are rebuilt from the front matter, which keeps only the text, so the mark
+// printed nowhere, or the note was called after an author's name.
 
-// affiliationLine: one affiliation line as Typst source and as plain text (for measuring a
-// cell): its label before it, its trailing mark after it, as the model printed them.
-func affiliationLine(ctx *core.Ctx, env core.Env, affiliation string, label []markPart) (line, plain string) {
-	line, plain = strtext.Escape(affiliation), affiliation
+// affiliationLine: one affiliation line: its label before it, its trailing mark and note after it, as the model
+// printed them.
+func affiliationLine(ctx *core.Ctx, env core.Env, affiliation string, label []markPart) string {
+	line := affiliationText(ctx, env, affiliation)
 	if len(label) > 0 {
-		line = superOpen(label) + renderMarks(ctx, env, label) + "] " + line
-		plain = marksPlain(label) + " " + plain
+		line = renderMarks(ctx, env, label) + " " + line
 	}
 	if trailing := trailingAffiliationMarks(ctx)[affiliation]; len(trailing) > 0 {
-		line += "#super[" + renderMarks(ctx, env, trailing) + "]"
-		plain += marksPlain(trailing)
+		line += renderMarks(ctx, env, trailing)
 	}
-	return line, plain
+	if note := fm(ctx).trailingNotes[affiliation]; note != nil {
+		line += ctx.Renderer().Footnote(ctx, note, env)
+	}
+	return line
+}
+
+// affiliationPlain: the same line as plain text, for measuring a cell.
+func affiliationPlain(ctx *core.Ctx, affiliation string, label []markPart) string {
+	plain := affiliation
+	if len(label) > 0 {
+		plain = marksPlain(label) + " " + plain
+	}
+	return plain + marksPlain(trailingAffiliationMarks(ctx)[affiliation])
 }
 
 // trailingAffiliationMarks: for each printed affiliation, the run of math marks the author
@@ -38,6 +49,7 @@ func trailingAffiliationMarks(ctx *core.Ctx) map[string][]markPart {
 	}
 	order, _ := affiliationList(ctx)
 	trailing := map[string][]markPart{}
+	fm(ctx).trailingNotes = map[string]*paperdoc.Node{}
 	for _, id := range fm(ctx).authorBlocks {
 		trailingMarksIn(ctx, rowSpans(ctx.Node(id).Content), order, trailing)
 	}
@@ -64,6 +76,8 @@ func trailingMarksIn(ctx *core.Ctx, spans []*paperdoc.Span, order []string, trai
 			index = trailingMarkAt(ctx, spans, index, line.String(), order, trailing) - 1
 			line.Reset()
 			continue
+		case "note_reference":
+			trailingNoteAt(ctx, spans, index, line.String(), order)
 		}
 		line.Reset()
 	}
@@ -80,6 +94,28 @@ func trailingMarkAt(ctx *core.Ctx, spans []*paperdoc.Span, index int, line strin
 		trailing[affiliation] = run
 	}
 	return next
+}
+
+// trailingNoteAt: the note call at index trails the affiliation the line's text ends with when
+// only blank text follows it.
+func trailingNoteAt(ctx *core.Ctx, spans []*paperdoc.Span, index int, line string, order []string) {
+	if !lineEndsAt(spans, index+1) {
+		return
+	}
+	if affiliation := affiliationEnding(markup.ComparableText(line), order, fm(ctx).trailingNotes); affiliation != "" {
+		fm(ctx).trailingNotes[affiliation] = ctx.Node(markup.ReqStr(spans[index].Target, "target"))
+	}
+}
+
+// trailsAffiliation: the note's call is printed after an affiliation line (trailingNoteAt).
+func trailsAffiliation(ctx *core.Ctx, note *paperdoc.Node) bool {
+	trailingAffiliationMarks(ctx)
+	for _, trailing := range fm(ctx).trailingNotes {
+		if trailing.ID == note.ID {
+			return true
+		}
+	}
+	return false
 }
 
 // mathMarkRun: the math spans from index on that are each only mark tokens (digits or mark
@@ -132,7 +168,7 @@ func lineEndsAt(spans []*paperdoc.Span, index int) bool {
 }
 
 // affiliationEnding: the affiliation (not yet given a trailing mark) the line's text ends with.
-func affiliationEnding(line string, order []string, trailing map[string][]markPart) string {
+func affiliationEnding[T any](line string, order []string, trailing map[string]T) string {
 	for _, affiliation := range order {
 		flat := markup.ComparableText(affiliation)
 		if _, has := trailing[affiliation]; flat == "" || has {

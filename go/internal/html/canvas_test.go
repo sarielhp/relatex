@@ -40,7 +40,7 @@ func TestTextOnTheCanvasReadsAgainstIt(t *testing.T) {
 	}
 	css := inksCSS(paper.doc)
 	for _, want := range []string{"--fill-000000: #000000;", "--ink-ffffff-on-000000: #ffffff;", "main, main .theorem, main .proof { background: var(--fill-000000); }",
-		"main .long-description summary { color: var(--muted-on-canvas); }", "--muted-on-canvas: #"} {
+		"main img, main svg[data-kind=\"image\"] { background: transparent; }", "main .long-description summary { color: var(--muted-on-canvas); }", "--muted-on-canvas: #"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("missing %s in %s", want, css)
 		}

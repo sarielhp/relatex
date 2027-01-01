@@ -1,0 +1,38 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-area-code}[2026/12/24 collector module: every document (area: code)]
+% A collector module (tex/relatex-modules.json): loaded by the kernel for every document (area: code).
+% Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
+\PushDefaultHookLabel{relatex-external}
+\directlua{require('relatex-area-code').install(ltd)}
+% The author's code (decision 120): the lines of verbatim, verbatim*, alltt and beamer's semiverbatim are one code
+% context, as those of a listing are. It opens where the environment has ended the paragraph before it and set its font,
+% and closes behind the group it opened in, so an environment of the author's around one of these (\verbatim ... \endverbatim)
+% and \verbatiminput are read alike. \ltd@code@open is empty inside, where another of them opens nothing.
+\let\ltd@code@open\relax
+\def\ltd@code@end{\directlua{ltd.code_end()}}
+\def\ltd@code@begin{%
+  \ifdefined\internallinenumberpar\ifx\@@par\internallinenumberpar\let\ltd@code@open\@empty\fi\fi
+  \ifx\ltd@code@open\@empty\else
+    \let\ltd@code@open\@empty
+    \directlua{ltd.code_begin()}%
+    \aftergroup\ltd@code@end
+  \fi}
+\def\ltd@code@untagged{%
+  \ltd@ifhookable\@verbatim{+}{\AddToHook{cmd/@verbatim/after}{\ltd@code@begin}}{}%
+  \ltd@ifhookable\alltt{+}{\AddToHook{cmd/alltt/after}{\ltd@code@begin}}{}%
+  \ltd@ifhookable\semiverbatim{+}{\AddToHook{cmd/semiverbatim/after}{\ltd@code@begin}}{}}
+% In a document LaTeX tags itself these are environments no cmd hook can patch (relatex-area-lists.sty): there \begin
+% says what starts.
+\def\ltd@code@tagged{%
+  \@for\ltd@code@name:=verbatim,verbatim*,alltt,alltt*,semiverbatim\do{%
+    \AddToHook{env/\ltd@code@name/begin}{\ltd@code@begin}}}
+% Lines lineno numbers one by one (\internallinenumbers, inside an alltt in papers4/1081) are read with their numbers, as one
+% paragraph (numberedcode.go): from there on, and where it holds already, they are not marked as well.
+\ltd@ifhookable\internallinenumbers{+}{\AddToHook{cmd/internallinenumbers/before}{\directlua{ltd.code_numbered()}}}{}
+\IfDocumentMetadataTF{\ltd@code@tagged}{\ltd@code@untagged}
+\PopDefaultHookLabel
+\endinput

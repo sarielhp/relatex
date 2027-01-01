@@ -144,3 +144,19 @@ func styleNumber(value any) (float64, bool) {
 	}
 	return 0, false
 }
+
+// smaller: both sizes are recorded and this one is the smaller.
+func (s StyleRef) smaller(than StyleRef) bool {
+	own, known := s.size()
+	other, compared := than.size()
+	return known && compared && own < other
+}
+
+func (s StyleRef) size() (int64, bool) {
+	if s.style == nil {
+		return 0, false
+	}
+	record, _ := s.style.raw.(map[string]any)
+	size, ok := record["size_sp"].(int64)
+	return size, ok
+}

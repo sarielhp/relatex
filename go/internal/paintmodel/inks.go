@@ -14,7 +14,7 @@ type gridInkCell struct {
 // Inks are the inks each PDF atom of a rich table must paint, from the grid alone (it is bound by the proof's
 // digest). A glyph paints the fill the collector read where it was painted (its `color`, #rrggbb, black
 // included), else its cell's text spans' fill (a cell with none, a math or graphic cell, the table's one ink, as
-// TableInk). A rule paints the fill its rule_paint record names (the rule's `color`; a rule the collector recorded
+// TableInk). A rule paints the fill its rule_paint record names (the rule's `color`, black that of a black box; a rule the collector recorded
 // without one is black; one it cannot record, with no flow owner and slot, the table's ink). "" is black.
 type Inks struct {
 	table string
@@ -67,6 +67,9 @@ func (i *Inks) Glyph(glyph NativeGlyphInput) string {
 
 // Rule is the ink a native table rule paints in.
 func (i *Inks) Rule(color string, hasOwner, hasSlot bool) string {
+	if strings.EqualFold(color, "#000000") {
+		return ""
+	}
 	if color != "" {
 		return color
 	}

@@ -37,7 +37,7 @@ type Report struct {
 	Embedded  []string `json:"standard_fonts_embedded,omitempty"` // base font -> URW program
 	Fonts     int      `json:"fonts_completed"`                   // fonts whose ToUnicode map changed
 	Codes     int      `json:"codes_added"`
-	Replaced  int      `json:"values_replaced,omitempty"` // U+0000, U+FEFF, U+FFFE or private-use values respelled
+	Replaced  int      `json:"values_replaced,omitempty"` // U+0000, U+FEFF, U+FFFE or private-use values respelled, or another character than the glyph paints
 	Widths    int      `json:"widths_corrected,omitempty"`
 	Stretched int      `json:"widths_stretched,omitempty"` // codes the tagged PDF scales to their old width (Stretch)
 	GlyphMaps int      `json:"cid_to_gid_maps,omitempty"`  // TrueType CIDFonts given their implicit /Identity map
@@ -85,6 +85,8 @@ type Fixer struct {
 	// Stretched are the codes, by font reference, of the fonts embedded in place of a viewer's
 	// substitute whose Widths changed: their glyphs are scaled to the width the viewer drew (Stretch).
 	Stretched map[string]map[int]Stretch
+	// blanks are the names of the blank glyphs added to Type 1 programs, by the programs' references (AddReading).
+	blanks map[string]string
 	// Drawn are the drawing fonts shown (Drawing), by reference: their glyphs are no text.
 	Drawn map[string]bool
 }

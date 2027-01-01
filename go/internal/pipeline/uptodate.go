@@ -151,11 +151,18 @@ func (c *conversion) sourcesKey(main string) string {
 	}
 	key := []any{stampVersion, c.compatibilityKey,
 		c.options.Synctex, main, files}
+	if date := sourceDate(); len(date) > 0 {
+		key = append(key, date)
+	}
+	if c.options.TagOff {
+		key = append(key, "tag-off")
+	}
 	return digest(key)
 }
 
 // rlxCompatibilityKey captures the runtime before building, shared by the kept layer and
-// the published products. An unidentifiable search tree disables both shortcuts.
+// the published products. An unidentifiable search tree disables both shortcuts. The build date is no part of it: files
+// kept from another date are a start to converge from, as they are after an edit.
 func (c *conversion) rlxCompatibilityKey() string {
 	doctor := texsandbox.Current(c.options.Engine)
 	scope := engine.SearchScope{Source: c.inputDirectory(), Work: realPath(filepath.Dir(c.directory)), Excluded: slices.Clone(c.verified)}
@@ -170,9 +177,6 @@ func (c *conversion) rlxCompatibilityKey() string {
 		return ""
 	}
 	key := []any{programDigest(), doctor.Fingerprint(), tree.Key, engine.TimeZone(), c.authorMath}
-	if date := sourceDate(); len(date) > 0 {
-		key = append(key, date)
-	}
 	// The helpers the sandbox mounts from outside its usual trees (decision 129, amendment 6).
 	if helpers := c.sandboxHelpers(doctor); helpers != nil {
 		key = append(key, []any{"sandbox_helpers", helpers})
@@ -190,6 +194,9 @@ func (c *conversion) productsUpToDate() bool {
 	directory, main := c.inputDirectory(), asString(c.archive.Manifest["main"])
 	if c.searchHintOnly || c.compatibilityKey == "" || directory == "" || main == "" || (c.options.Publish != nil && !*c.options.Publish) {
 		return false
+	}
+	if len(c.forced) > 0 {
+		return false // asked to run a stage: \today and \time are no part of the stamp
 	}
 	stamp, ok := readJSONMap(c.stampPath(directory, main))
 	if !ok {

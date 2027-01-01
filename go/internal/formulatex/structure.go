@@ -278,7 +278,7 @@ func limits(node *xmltree.Node) string {
 	if arrow, ok := extensibleArrow(node, elements); ok {
 		return arrow
 	}
-	if isOperator(elements[0]) || elements[0].Attrs["movablelimits"] != "" {
+	if _, name := limitsName(elements[0]); name || isOperator(elements[0]) || elements[0].Name == "mo" && elements[0].Attrs["movablelimits"] != "" {
 		return operatorLimits(node.Name, elements)
 	}
 	return stacked(node.Name, elements)
@@ -290,16 +290,28 @@ var largeOperators = map[string]bool{"∑": true, "∏": true, "∐": true, "∫
 	"∯": true, "∰": true, "⋀": true, "⋁": true, "⋂": true, "⋃": true, "⨀": true, "⨁": true, "⨂": true, "⨄": true,
 	"⨆": true, "⨌": true}
 
+// limitsName is the name under or over which limits stand: a row of upright letters, or one word (the stix fonts).
+func limitsName(node *xmltree.Node) (string, bool) {
+	text := node.Content()
+	if node.Name == "mi" && node.Attrs["mathvariant"] == "normal" && len(text) > 1 && isPlain(text) {
+		return text, true
+	}
+	return uprightWord(node)
+}
+
 // operatorLimits writes an operator with its limits. A character that is not a large operator is
 // made one with \mathop, inside \mathrel or \mathbin when its spacing shows that class.
 func operatorLimits(name string, elements []*xmltree.Node) string {
 	operator := elements[0]
 	base := element(operator)
+	if word, ok := limitsName(operator); ok {
+		base = "\\operatorname*" + braced(word)
+		if operatorNames[word] {
+			base = "\\" + word
+		}
+	}
 	if operator.Attrs["movablelimits"] == "false" {
 		base += "\\limits"
-	}
-	if word, ok := uprightWord(operator); ok && !operatorNames[word] {
-		base = "\\operatorname*" + braced(word)
 	}
 	wrapper := ""
 	if operator.Name == "mo" && !largeOperators[operator.Content()] {

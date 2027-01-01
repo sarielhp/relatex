@@ -66,7 +66,7 @@ func TestReviewPageJumpsAndSharesOneFormPerPicture(t *testing.T) {
 	if forms := strings.Count(page, `<fieldset class="decision"`); forms != 2 {
 		t.Errorf("%d decision forms for 3 figures, one a second name for another's picture", forms)
 	}
-	for _, want := range []string{`<input type="hidden" class="group-key" value="disk-copy">`,
+	for _, want := range []string{`<input type="hidden" autocomplete="off" class="group-key" value="disk-copy">`,
 		`Same picture as <a href="#fig-disk">disk</a>`, "covered(f).forEach", "<strong>disk, disk-copy</strong>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)

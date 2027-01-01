@@ -111,9 +111,9 @@ func ruleOf(entry item, frame pageFrame) (ruleCandidate, bool) {
 		return ruleCandidate{}, false
 	}
 	// The lower edge of the rule on the page is its baseline in the owners' record.
-	lx, ly := frame.layout(entry.box[0], (entry.box[1]+entry.box[3])/2)
+	lx, ly := frame.layout(entry.box[0], float64((entry.box[1]+entry.box[3])/2))
 	x, y := frame.tex(lx, ly)
-	return ruleCandidate{x: x, y: y + thick/2}, true
+	return ruleCandidate{x: x, y: y + float64(thick/2)}, true
 }
 
 // readRule is the text a rule's /ActualText gives the reader: the "_" written around a rule path

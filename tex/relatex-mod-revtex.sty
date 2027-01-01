@@ -95,7 +95,7 @@
             \ltd@probe@body
           \endgroup
           \directlua{ltd_external_notes.copy_body_begin('fm-\luaescapestring{\detokenize{#1}}')}%
-          \ltd@revtex@fmfoot{#1}{#2}%
+          \ltd@authornote@set\ltd@revtex@fmfoot{#1}{#2}%
           \directlua{ltd_external_notes.body_end()}}}{}%
     \fi
     \ifdefined\present@bibnote
@@ -108,9 +108,74 @@
             \ltd@probe@body
           \endgroup
           \directlua{ltd_external_notes.copy_body_begin('fm-\luaescapestring{\detokenize{#1}}')}%
-          \ltd@revtex@bibnote{#1}{#2}%
+          \ltd@authornote@set\ltd@revtex@bibnote{#1}{#2}%
           \directlua{ltd_external_notes.body_end()}}}{}%
     \fi
+  }
+% \altaffiliation[label]{text}: what an author adds to a name, in the class's note of that author, joined there with the
+% \email and \thanks. The class calls it an address, but authors write "Co-first author" and "Hubble Fellow" in it, so
+% its text is marked as a note to the author (role author_note), no address.
+% Two brackets, on which the profile's entry (relatex-roles.json) hangs, go around the text the class joins, behind its
+% leading spaces (an \ignorespaces before the note must still see them). The class tests a note with \if!...!, which
+% expands its first token: the first bracket is a \relax then, before any hook runs, and a text that this test finds
+% empty stays as it is. The class numbers its notes by comparing their tokens, so it gets each note without the brackets
+% (\ltd@authornote@footnote), and the text with them is put back where the note is typeset (\ltd@authornote@set).
+\protected\def\ltd@authornote@begin{\relax}
+\protected\def\ltd@authornote@end{}
+\ExplSyntaxOn
+\tl_new:N \l__ltd_authornote_tl
+\tl_new:N \l__ltd_authornote_lead_tl
+\cs_new_protected:Npn \ltd@authornote@join #1
+  { \@if@empty {#1} { \@AF@join {#1} } { \ltd@authornote@mark {#1} } }
+\cs_new_protected:Npn \ltd@authornote@mark #1
+  {
+    \tl_set:Nn \l__ltd_authornote_tl {#1}
+    \tl_clear:N \l__ltd_authornote_lead_tl
+    \bool_while_do:nn { \exp_args:NV \tl_if_head_is_space_p:n \l__ltd_authornote_tl }
+      {
+        \tl_put_right:Nn \l__ltd_authornote_lead_tl { ~ }
+        \tl_set:Nf \l__ltd_authornote_tl { \l__ltd_authornote_tl }
+      }
+    \use:e
+      {
+        \exp_not:N \@AF@join
+          {
+            \exp_not:V \l__ltd_authornote_lead_tl \exp_not:N \ltd@authornote@begin
+            \exp_not:V \l__ltd_authornote_tl \exp_not:N \ltd@authornote@end
+          }
+      }
+  }
+% The next \@AF@join, the one \altaffiliation calls, joins its text with the brackets.
+\cs_new_protected:Npn \ltd@authornote@next
+  {
+    \cs_set_eq:NN \ltd@authornote@afjoin \@AF@join
+    \cs_set_protected:Npn \@AF@join ##1
+      { \cs_set_eq:NN \@AF@join \ltd@authornote@afjoin \ltd@authornote@join {##1} }
+  }
+\cs_new_protected:Npn \ltd@authornote@footnote #1
+  {
+    \tl_set:Nn \l__ltd_authornote_tl {#1}
+    % The brackets stand inside the arguments of the class's \@join, where only a regular expression reaches them.
+    \regex_replace_all:nnNT { \c{ltd@authornote@(begin|end)} } { } \l__ltd_authornote_tl
+      { \tl_gset:cn { g__ltd_authornote_ \tl_to_str:N \l__ltd_authornote_tl _tl } {#1} }
+    \exp_args:NV \ltd@authornote@classfootnote \l__ltd_authornote_tl
+  }
+% #1{#2}{#3}: the class's typesetting of note number #2 with text #3, given the bracketed text when the note has one.
+\cs_new_protected:Npn \ltd@authornote@set #1#2#3
+  {
+    \tl_if_exist:cTF { g__ltd_authornote_ \tl_to_str:n {#3} _tl }
+      { \exp_args:Nnv #1 {#2} { g__ltd_authornote_ \tl_to_str:n {#3} _tl } }
+      { #1 {#2} {#3} }
+  }
+\ExplSyntaxOff
+\AddToHook{begindocument/end}[relatex-revtex-author-note]
+  {%
+    \ifdefined\altaffiliation\ifdefined\@AF@join\ltd@ifhookable\frontmatter@footnote{1}{%
+      \let\ltd@authornote@classfootnote\frontmatter@footnote
+      \def\frontmatter@footnote#1{\ltd@authornote@footnote{#1}}%
+      \let\ltd@authornote@class\altaffiliation
+      \def\altaffiliation{\ltd@authornote@next\ltd@authornote@class}}{}%
+    \fi\fi
   }
 \newif\ifltd@revtex@fmnote
 \def\ltd@revtex@ifnoteproduce#1#2{%

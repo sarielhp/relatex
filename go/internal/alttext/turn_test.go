@@ -16,6 +16,7 @@ import (
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/media"
 	"github.com/sarielhp/relatex/internal/mediamodel"
+	"github.com/sarielhp/relatex/internal/pdfpage"
 )
 
 // turnedFigureDocument is a document whose one figure is page one of pagePDF (a blue square at
@@ -147,6 +148,27 @@ func TestWholePageRendersItsCropBox(t *testing.T) {
 	picture := decodePNG(t, target+".png")
 	if size := picture.Bounds(); size.Dx() != 278 || size.Dy() != 278 {
 		t.Errorf("rendered %v, want the 100 pt crop box at 200 dpi (278 px)", size)
+	}
+}
+
+// A drawing that reaches over its paper is printed whole, for TeX takes the crop box as it is; the describer sees all of it.
+func TestThePictureIsNotCutToItsPaper(t *testing.T) {
+	for _, tool := range []string{"pdftocairo", "qpdf"} {
+		if command.Resolve(tool) == "" {
+			t.Skipf("no %s", tool)
+		}
+	}
+	directory := t.TempDir()
+	path, target := filepath.Join(directory, "in.pdf"), filepath.Join(directory, "out")
+	drawing := strings.Replace(string(cropPDF(100, 100)), "/MediaBox [", "/MediaBox [0 0 60 60] /Paper [", 1)
+	if err := os.WriteFile(path, pdfpage.WholePaper([]byte(drawing), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command(command.Resolve("pdftocairo"), rasterArgs(&figdesc.Figure{Page: 1, PageBox: "cropbox"}, path, target)...).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if size := decodePNG(t, target+".png").Bounds(); size.Dx() != 278 || size.Dy() != 278 {
+		t.Errorf("rendered %v, want the whole crop box of 100 pt (278 px)", size)
 	}
 }
 

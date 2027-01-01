@@ -1,6 +1,10 @@
 package typstinline
 
-import "testing"
+import (
+	"testing"
+
+	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
+)
 
 // A paragraph ending in a line break must not end in `\]` (an escaped bracket) once the
 // writer closes its content block (books/0003 chapter 6, the algorithm figure).
@@ -30,8 +34,8 @@ func TestDropTrailingBreaks(t *testing.T) {
 		`\`:               ``,
 	}
 	for in, want := range cases {
-		if got := dropTrailingBreaks(in); got != want {
-			t.Errorf("dropTrailingBreaks(%q) = %q, want %q", in, got, want)
+		if got := strtext.DropTrailingBreaks(in); got != want {
+			t.Errorf("strtext.DropTrailingBreaks(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

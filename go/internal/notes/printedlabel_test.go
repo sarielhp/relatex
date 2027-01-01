@@ -269,3 +269,30 @@ func writeFixtureBlock(raw map[string]any, block *Block) map[string]any {
 	raw["content"] = content
 	return raw
 }
+
+// revtex4 sets an author's note in the bibliography, where the collector records the body's mark as
+// "[1]" (papers6/0637): the mark is what the calls printed and the body opens with.
+func TestProjectReadsABracketedMarkAsTheCallsMark(t *testing.T) {
+	bracketed := func(call string) []map[string]any {
+		stream := noteStream()
+		stream[3]["printed"] = map[string]any{"text": call, "scripts": "^"}
+		stream[4]["printed"] = map[string]any{"text": "[1]", "scripts": "---"}
+		return stream
+	}
+	for _, test := range []struct {
+		name, call, body, number string
+		labels                   int
+	}{
+		{"the body opens with the mark", "1", "1 Currently at", "1", 1},
+		{"the body opens with other words", "1", "Currently at", "[1]", 0},
+		{"the call printed another mark", "2", "1 Currently at", "[1]", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			report := projectFixture(t, newFixtureNotes(t, bracketed(test.call), noteTree()), bodyBlock(test.body))
+			note := report["notes"].([]any)[0].(map[string]any)
+			if labels := note["labels"].([]any); len(labels) != test.labels || note["number"] != test.number {
+				t.Errorf("labels = %v, number = %v, want %d and %q", labels, note["number"], test.labels, test.number)
+			}
+		})
+	}
+}

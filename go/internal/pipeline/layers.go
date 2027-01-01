@@ -114,9 +114,8 @@ func (l *layers) stage(name string, inputs ojson.Object, configuration any, useC
 // operate runs the block in the layer's own workspace; its inputs and the implementation
 // must not change while it runs.
 func (r *stageRun) operate(destination string, block func(string) any) any {
-	previous := command.Workspace
-	command.Workspace = newWorkspace(r.root)
-	defer func() { command.Workspace = previous }()
+	previous := command.SetWorkspace(newWorkspace(r.root))
+	defer command.SetWorkspace(previous)
 	result := block(destination)
 	r.verifyInputs()
 	if !equalValues(ojson.Plain(implementation(r.layers.root, r.name)), ojson.Plain(r.identity)) {

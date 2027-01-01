@@ -9,6 +9,7 @@ import (
 	"github.com/sarielhp/relatex/internal/typstsource/core"
 	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
 	"github.com/sarielhp/relatex/internal/typstsource/typstfloats"
+	"github.com/sarielhp/relatex/internal/typstsource/typstinline"
 	"github.com/sarielhp/relatex/internal/typstsource/typsttables"
 )
 
@@ -68,7 +69,7 @@ func TestTopLevelBreakableTableBreaksBesideADocumentWideFloat(t *testing.T) {
 	if typstfloats.ParentFloatedIn(e.ctx, env, "", "body") {
 		t.Error("a top-level table far from a document-wide float must not be parent-floated by it")
 	}
-	rendered := typsttables.Table(e.ctx, env, grid)
+	rendered := typstinline.Table(e.ctx, env, grid)
 	if !strings.Contains(rendered, "#table(") {
 		t.Fatalf("the top-level table did not render as a table:\n%s", rendered)
 	}
@@ -105,9 +106,17 @@ func TestTopLevelTableBesideANearWideFloatIsSetWhole(t *testing.T) {
 	if neighbours := typstfloats.ParentNeighbours(e.ctx, env, "", "body"); len(neighbours) != 1 || neighbours[0].ID != "fig1" {
 		t.Fatalf("a near top-level table's neighbours = %v, want the wide figure", neighbours)
 	}
-	rendered := typsttables.Table(e.ctx, env, grid)
+	rendered := typstinline.Table(e.ctx, env, grid)
 	if !strings.HasPrefix(rendered, "#block(breakable: false)[") {
 		t.Errorf("a top-level table beside a near wide float must be set whole:\n%s", rendered)
+	}
+	// Too tall for a page, it is scaled to a whole column and moves on from one the figure shortened.
+	for _, cell := range grid.Cells {
+		cell.Extra["height_sp"] = int64(23_000_000)
+	}
+	rendered = typstinline.Table(e.ctx, env, grid)
+	if !strings.HasPrefix(rendered, "#ltd-float(648pt, placement: none)[#block(breakable: false)[#layout(") || strings.Contains(rendered, "size.height") {
+		t.Errorf("a tall top-level table must take the room of a whole column:\n%s", rendered)
 	}
 }
 
@@ -250,7 +259,7 @@ func TestTwoTablesInOneFloatAreEachSetWholeWithOneCaptionReserve(t *testing.T) {
 		t.Fatal("the wide neighbour must set the float's tables whole")
 	}
 	for name, grid := range map[string]*paperdoc.Grid{"first": first, "second": second} {
-		rendered := typsttables.Table(e.ctx, env, grid)
+		rendered := typstinline.Table(e.ctx, env, grid)
 		if !strings.HasPrefix(rendered, "#block(breakable: false)[") {
 			t.Errorf("the %s table in a float with two tables was not set whole beside the wide float:\n%s", name, rendered)
 		}

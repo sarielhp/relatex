@@ -87,16 +87,16 @@ func (res CitationReportResult) Map() map[string]any {
 	}
 	calls := make([]any, len(res.Calls))
 	for index, c := range res.Calls {
-		calls[index] = map[string]any{
+		calls[index] = withSection(map[string]any{
 			"id": c.ID, "keys": stringsToAny(c.Keys),
 			"targets": intsToAny(c.Targets), "ranges": rangesToAny(c.Ranges),
-		}
+		}, c.Section)
 	}
 	entries := make([]any, len(res.Entries))
 	for index, e := range res.Entries {
-		entries[index] = map[string]any{
+		entries[index] = withSection(map[string]any{
 			"id": e.ID, "key": e.Key, "number": e.Number, "ranges": rangesToAny(e.Ranges),
-		}
+		}, e.Section)
 	}
 	links := make([]any, len(res.Links))
 	for index, l := range res.Links {
@@ -133,13 +133,20 @@ func (res CitationReportResult) Map() map[string]any {
 	}
 }
 
+func withSection(row map[string]any, section int64) map[string]any {
+	if section != 0 {
+		row["section"] = section
+	}
+	return row
+}
+
 func warningToMap(w CitationWarning) map[string]any {
 	switch w.Code {
 	case "bibliography_key_repeated":
 		return map[string]any{"code": w.Code, "key": w.Key, "entry": w.Entry, "shadowed": w.Shadowed}
 	case "citation_link_number_differs":
 		return map[string]any{"code": w.Code, "citation_link": w.CitationLink, "key": w.Key, "recorded": w.Recorded, "bibliography": w.Bibliography}
-	case "citation_key_undefined":
+	case "citation_key_undefined", "citation_key_not_in_section", "citation_key_unclear":
 		return map[string]any{"code": w.Code, "citation": w.Citation, "key": w.Key}
 	}
 	return map[string]any{"code": w.Code}

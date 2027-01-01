@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sarielhp/relatex/internal/command"
-	"os/exec"
+	"github.com/sarielhp/relatex/internal/overload"
 	"regexp"
 	"strconv"
 	"strings"
@@ -45,7 +45,7 @@ func Same(first, second []byte) bool {
 }
 
 // pageMark begins one of a page's objects in qpdf's QDF form: its dictionary or a content stream.
-var pageMark = regexp.MustCompile(`(?m)^%% (?:Page|Contents for page) (\d+)\n`)
+var pageMark = regexp.MustCompile(`(?m)^%% (Page|Contents for page) (\d+)\n`)
 
 // objectHeader and lengthEntry are what moves when an earlier object grows: the object numbers
 // and the lengths of the streams.
@@ -66,39 +66,77 @@ func Difference(first, second string) string {
 		return fmt.Sprintf("%d pages against %d", len(pagesFirst), len(pagesSecond))
 	}
 	for index := range pagesFirst {
-		if pagesFirst[index] != pagesSecond[index] {
-			return fmt.Sprintf("page %d of %d differs", index+1, len(pagesFirst))
+		if where := pagesFirst[index].differs(pagesSecond[index]); where != "" {
+			return fmt.Sprintf("page %d of %d differs: %s", index+1, len(pagesFirst), where)
 		}
 	}
-	return "the pages match; the document information or resources differ"
+	return "the pages match; the structure tree, document information or resources differ"
+}
+
+// pageText is one page's dictionary (resources, annotations, structure parents) and content stream.
+type pageText struct{ dictionary, contents string }
+
+// differs names the first object of the page that parts from other, with its first differing line; "" when none.
+func (p pageText) differs(other pageText) string {
+	if p.contents != other.contents {
+		return "content stream, " + firstLine(p.contents, other.contents)
+	}
+	if p.dictionary != other.dictionary {
+		return "page dictionary (resources, annotations), " + firstLine(p.dictionary, other.dictionary)
+	}
+	return ""
+}
+
+// firstLine quotes the first line where two texts part, one from each, cut to 80 characters.
+func firstLine(first, second string) string {
+	left, right := strings.Split(first, "\n"), strings.Split(second, "\n")
+	index := 0
+	for index < len(left) && index < len(right) && left[index] == right[index] {
+		index++
+	}
+	cut := func(lines []string) string {
+		if index >= len(lines) {
+			return "(end)"
+		}
+		return strconv.Quote(lines[index][:min(len(lines[index]), 80)])
+	}
+	return fmt.Sprintf("line %d: %s against %s", index+1, cut(left), cut(right))
 }
 
 // pages is each page's objects in qpdf's QDF form, with the object numbers and stream lengths left out.
-func pages(path string) ([]string, error) {
+func pages(path string) ([]pageText, error) {
 	qpdf := command.Resolve("qpdf")
 	if qpdf == "" {
 		return nil, errors.New("qpdf not found (RELATEX_QPDF, PATH)")
 	}
-	output, err := exec.Command(qpdf, "--qdf", "--object-streams=disable", "--deterministic-id", path, "-").Output()
+	output, err := overload.Command(qpdf, "--qdf", "--object-streams=disable", "--deterministic-id", path, "-").Output()
 	if err != nil && len(output) == 0 {
 		return nil, err
 	}
 	text := string(output)
 	marks := pageMark.FindAllStringSubmatchIndex(text, -1)
-	objects := map[int]string{}
+	objects := map[int]*pageText{}
 	count := 0
 	for _, mark := range marks {
-		number, _ := strconv.Atoi(text[mark[2]:mark[3]])
+		number, _ := strconv.Atoi(text[mark[4]:mark[5]])
 		count = max(count, number)
 		object := text[mark[1]:]
 		if end := strings.Index(object, "endobj"); end >= 0 {
 			object = object[:end]
 		}
-		objects[number] += lengthEntry.ReplaceAllString(objectHeader.ReplaceAllString(object, ""), "")
+		object = lengthEntry.ReplaceAllString(objectHeader.ReplaceAllString(object, ""), "")
+		if objects[number] == nil {
+			objects[number] = &pageText{}
+		}
+		if text[mark[2]] == 'P' {
+			objects[number].dictionary += object
+		} else {
+			objects[number].contents += object
+		}
 	}
-	result := make([]string, count)
+	result := make([]pageText, count)
 	for number, object := range objects {
-		result[number-1] = object
+		result[number-1] = *object
 	}
 	return result, nil
 }

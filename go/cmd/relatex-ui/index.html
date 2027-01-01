@@ -711,12 +711,20 @@ td code{ background:var(--code-bg); padding:.05rem .3rem; border-radius:.3rem; d
     node.className = 'badge ' + (ok ? 'badge-ok' : 'badge-idle');
   }
 
+  // The web page claims conformance and the tagged PDF passed its checks.
+  function certPassed(s) {
+    return !!(s.has_browser_cert && s.pdfua_status === 'conforming');
+  }
+
   function certLabel(s) {
-    if (s.has_browser_cert && s.has_pdfua) {
+    if (certPassed(s)) {
       return 'Cert: passed';
     }
-    if (s.pdfua_status) {
-      return 'Cert: ' + s.pdfua_status;
+    if (s.web_open_items) {
+      return 'Cert: ' + s.web_open_items + ' open';
+    }
+    if (s.pdfua_status && s.pdfua_status !== 'conforming') {
+      return 'Cert: PDF ' + s.pdfua_status;
     }
     return 'Cert: pending';
   }
@@ -1241,12 +1249,12 @@ td code{ background:var(--code-bg); padding:.05rem .3rem; border-radius:.3rem; d
     var counts = next.counts || { total: 0, described: 0, missing: 0, unreviewed: 0, source: 0 };
     setBadge('badge-build', next.has_build ? 'Build: ready' : 'Build: not run', !!next.has_build);
     setBadge('badge-figures', 'Figures: ' + counts.described + '/' + counts.total, counts.total > 0 && counts.missing === 0);
-    setBadge('badge-cert', certLabel(next), !!(next.has_pdfua && next.has_browser_cert && next.has_a11y_page));
+    setBadge('badge-cert', certLabel(next), certPassed(next) && !!next.has_a11y_page);
 
     setBadge('status-step-1', next.has_build ? 'Built' : 'Not built', !!next.has_build);
     setBadge('status-step-3', counts.total > 0 ? counts.missing + ' missing / ' + counts.unreviewed + ' review' : 'No figures',
       counts.total > 0 && counts.missing === 0 && counts.unreviewed === 0);
-    setBadge('status-step-4', certLabel(next), !!(next.has_pdfua && next.has_browser_cert));
+    setBadge('status-step-4', certLabel(next), certPassed(next));
     setBadge('status-step-5', deliverableSummary(next), !!next.has_html);
 
     var step = next.recommended_step || 1;

@@ -18,11 +18,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/figdesc"
+	"github.com/sarielhp/relatex/internal/overload"
+	"github.com/sarielhp/relatex/internal/pdfpage"
 )
 
 // PromptVersion names the instructions a draft was made with; a new version may redraft. Version 2
@@ -83,6 +86,7 @@ const describerOutputLimit = 64 * 1024
 // Drafter runs the author's describing command over the figures that need a draft.
 type Drafter struct {
 	Root    string        // repository root where schemas/ lives
+	Product string        // the conversion's directory, whose PDF shows a figure described as a whole
 	Command []string      // the program and its arguments; the figure file is appended
 	Model   string        // the name the drafts record
 	Timeout time.Duration // per figure
@@ -143,7 +147,7 @@ func (d *Drafter) Run(document map[string]any, sidecar *figdesc.Sidecar) (Outcom
 	langObj, _ := document["language"].(map[string]any)
 	language, _ := langObj["tag"].(string)
 	sent := 0
-	figures := figdesc.Figures(d.Root, document)
+	figures := sidecar.NameWholes(figdesc.Figures(d.Root, document))
 	ambiguous := sidecar.LegacyCropDrafts(figures)
 	for index, figure := range figures {
 		entry := sidecar.Entries[figure.Key]
@@ -153,7 +157,7 @@ func (d *Drafter) Run(document map[string]any, sidecar *figdesc.Sidecar) (Outcom
 		}
 		if other := sidecar.BySHA(identity, figure.Key, ambiguous); other != nil && !d.Redraft {
 			draft := figdesc.Entry{Key: figure.Key, Alt: other.Alt, Long: other.Long, Details: other.Details, Model: other.Model, SHA256: identity,
-				Prompt: other.Prompt, Drafted: other.Drafted, RestedOn: other.RestedOn}
+				Prompt: other.Prompt, Drafted: other.Drafted, RestedOn: other.RestedOn, Covers: figure.Whole()}
 			if err := d.save(sidecar, draft); err != nil {
 				return outcome, err
 			}
@@ -177,7 +181,7 @@ func (d *Drafter) Run(document map[string]any, sidecar *figdesc.Sidecar) (Outcom
 			outcome.TooLong = append(outcome.TooLong, figure.Key)
 		}
 		draft := figdesc.Entry{Key: figure.Key, Alt: description.Alt, Long: description.Long, Details: description.Details, Model: d.modelOf(answered),
-			SHA256: identity, Prompt: PromptVersion, Drafted: d.Today, RestedOn: answered.restedOn}
+			SHA256: identity, Prompt: PromptVersion, Drafted: d.Today, RestedOn: answered.restedOn, Covers: figure.Whole()}
 		if err := d.save(sidecar, draft); err != nil {
 			return outcome, err
 		}
@@ -256,11 +260,14 @@ func (d *Drafter) describe(document map[string]any, figure *figdesc.Figure, lang
 		return answer{}, err
 	}
 	defer func() { _ = os.RemoveAll(directory) }()
-	path, mime, err := writeImage(document, figure, directory)
+	path, mime, err := d.figureImage(document, figure, directory)
 	if err != nil {
 		return answer{}, err
 	}
-	geometry := d.geometry(document, figure)
+	geometry := Geometry{RestedOn: wholeRested}
+	if !figure.Whole() {
+		geometry = d.geometry(document, figure)
+	}
 	geometryPath := ""
 	if geometry.Text != "" {
 		geometryPath = filepath.Join(directory, geometryFile)
@@ -269,9 +276,9 @@ func (d *Drafter) describe(document map[string]any, figure *figdesc.Figure, lang
 		}
 	}
 	modelPath := filepath.Join(directory, modelFile)
-	limited, cancel := context.WithTimeout(context.Background(), d.Timeout)
+	limited, cancel := overload.WithRunningTime(context.Background(), d.Timeout)
 	defer cancel()
-	run := exec.CommandContext(limited, d.Command[0], append(append([]string{}, d.Command[1:]...), path)...)
+	run := overload.CommandContext(limited, d.Command[0], append(append([]string{}, d.Command[1:]...), path)...)
 	run.Dir = directory
 	run.Env = append(os.Environ(), "RELATEX_FIGURE="+path, "RELATEX_FIGURE_TYPE="+mime, "RELATEX_FIGURE_NAME="+figure.Key,
 		"RELATEX_CAPTION="+figure.Caption, "RELATEX_CONTEXT="+figure.Context, "RELATEX_LANGUAGE="+language,
@@ -281,7 +288,7 @@ func (d *Drafter) describe(document map[string]any, figure *figdesc.Figure, lang
 	run.Stdin = strings.NewReader(Prompt(figure, language, geometry) + note)
 	var stdout, stderr bytes.Buffer
 	run.Stdout, run.Stderr = &stdout, &stderr
-	if err := run.Run(); err != nil {
+	if err := runWithAll(run); err != nil {
 		if errors.Is(limited.Err(), context.DeadlineExceeded) {
 			return answer{}, fmt.Errorf("no answer within %s", d.Timeout)
 		}
@@ -295,6 +302,30 @@ func (d *Drafter) describe(document map[string]any, figure *figdesc.Figure, lang
 		return answer{}, fmt.Errorf("printed no description%s", lastLine(stderr.String()))
 	}
 	return answer{text: text, restedOn: geometry.RestedOn, model: answeringModel(modelPath)}, nil
+}
+
+// leftoverTime is how long a program that a stopped command has started may hold its output open.
+const leftoverTime = 2 * time.Second
+
+// runWithAll runs a command in a group of its own, so that the end of its time ends the programs it has started too (a script's curl).
+func runWithAll(run *exec.Cmd) error {
+	var leader atomic.Pointer[command.Group]
+	run.Cancel = func() error {
+		if group := leader.Load(); group != nil {
+			group.Kill()
+			return nil
+		}
+		return run.Process.Kill()
+	}
+	run.WaitDelay = leftoverTime
+	group, err := command.StartGroup(run)
+	if err != nil {
+		return err
+	}
+	leader.Store(group)
+	defer group.Close()
+	defer group.Kill()
+	return run.Wait()
 }
 
 // modelFile is the file in the run's directory where the command may name the model that answered.
@@ -360,6 +391,14 @@ func lastLine(text string) string {
 	return ""
 }
 
+// figureImage is the picture of a figure for the describer: the figure's own, or the printed page's part for one described as a whole.
+func (d *Drafter) figureImage(document map[string]any, figure *figdesc.Figure, directory string) (string, string, error) {
+	if figure.Whole() {
+		return wholeImage(document, figure, d.Product, directory)
+	}
+	return writeImage(document, figure, directory)
+}
+
 // placeImage puts the figure in directory as a file a describer can read: PNG and JPEG as they
 // are, a PDF rendered to PNG (the PDF itself when pdftocairo is missing or fails), anything
 // else as it is. A PDF is rendered at the figure's own page and box (decision 123). It returns
@@ -369,6 +408,9 @@ func placeImage(document map[string]any, figure *figdesc.Figure, directory strin
 	extension := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "application/pdf": ".pdf",
 		"image/svg+xml": ".svg"}[mime]
 	path := filepath.Join(directory, "figure"+extension)
+	if mime == "application/pdf" {
+		data = pdfpage.WholePaper(data, max(1, figure.Page))
+	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return "", "", err
 	}
@@ -380,7 +422,7 @@ func placeImage(document map[string]any, figure *figdesc.Figure, directory strin
 		return path, mime, nil
 	}
 	target := filepath.Join(directory, "figure")
-	render := exec.Command(tool, rasterArgs(figure, path, target)...)
+	render := overload.Command(tool, rasterArgs(figure, path, target)...)
 	if render.Run() != nil {
 		return path, mime, nil
 	}
@@ -443,6 +485,9 @@ func Prompt(figure *figdesc.Figure, language string, geometry Geometry) string {
 		out.WriteString("\nWrite in the document's language: " + language + ".\n")
 	}
 	out.WriteString("\nCaption:\n" + orNone(figure.Caption) + "\n\n")
+	if figure.Whole() {
+		out.WriteString(fmt.Sprintf(wholeNote, figure.Panel.Count))
+	}
 	if panelKnown(figure.Panel, geometry) {
 		out.WriteString("Which picture of the figure this is:\n" + panelText(figure.Panel, geometry) + "\n\n")
 	}
@@ -500,6 +545,11 @@ func orNone(text string) string {
 	}
 	return text
 }
+
+// wholeNote tells the describer that it sees a figure of many pictures, of which no picture gets a text of its own (decision 256).
+const wholeNote = "This is a whole figure of %d pictures, as printed, with the heads of its rows and columns where it has some. Your text is the only one " +
+	"for all of them: say how they are arranged, what the rows and columns stand for, and what the comparison shows; do not go through the " +
+	"pictures one by one.\n\n"
 
 const promptText = `You write the text alternative (alt text) of a figure in a mathematical or scientific paper,
 for a reader who cannot see it: someone listening to a screen reader or reading braille. Short

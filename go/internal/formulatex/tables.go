@@ -123,10 +123,10 @@ var matrixFences = map[[2]string]string{{"(", ")"}: "pmatrix", {"[", "]"}: "bmat
 	{"|", "|"}: "vmatrix", {"‖", "‖"}: "Vmatrix"}
 
 // fencedMatrix is a matrix environment starting at index (fence, kern, table, kern, fence) and
-// the number of elements it takes; cases (a brace, the table, a kern) too.
+// the number of elements it takes; cases (a brace, the table, a kern) too. These environments have no lines between columns.
 func fencedMatrix(elements []*xmltree.Node, index int) (string, int) {
 	if index+3 < len(elements) && isFence(elements[index]) && elements[index].Content() == "{" &&
-		elements[index+1].Name == "mtable" && elements[index+2].Name == "mspace" {
+		elements[index+1].Name == "mtable" && elements[index+2].Name == "mspace" && !hasUprightLines(elements[index+1]) {
 		return matrix(elements[index+1], "cases"), 3
 	}
 	if index+4 >= len(elements) || !isFence(elements[index]) || elements[index+1].Name != "mspace" ||
@@ -134,10 +134,14 @@ func fencedMatrix(elements []*xmltree.Node, index int) (string, int) {
 		return "", 0
 	}
 	name, ok := matrixFences[[2]string{elements[index].Content(), elements[index+4].Content()}]
-	if !ok {
+	if !ok || hasUprightLines(elements[index+2]) {
 		return "", 0
 	}
 	return matrix(elements[index+2], name), 5
+}
+
+func hasUprightLines(table *xmltree.Node) bool {
+	return table.Attrs["columnlines"] != "" || table.Attrs["frame"] != ""
 }
 
 // bareMatrix: amsmath's matrix at index, a table between the two kerns that take back its outer
@@ -145,6 +149,9 @@ func fencedMatrix(elements []*xmltree.Node, index int) (string, int) {
 func bareMatrix(elements []*xmltree.Node, index int) bool {
 	if index+2 >= len(elements) || elements[index+1].Name != "mtable" || !isGlue(elements[index]) ||
 		!isGlue(elements[index+2]) {
+		return false
+	}
+	if hasUprightLines(elements[index+1]) {
 		return false
 	}
 	width := elements[index].Attrs["width"]
@@ -173,7 +180,7 @@ func arrayTable(table *xmltree.Node) string {
 		}
 		spec.WriteString(letter)
 	}
-	return strings.Replace(matrix(table, "array"), "\\begin{array}", "\\begin{array}{"+spec.String()+"}", 1)
+	return strings.Replace(matrix(table, "array"), "\\begin{array}", "\\begin{array}{"+linedColumns(table, spec.String())+"}", 1)
 }
 
 var columnLetters = map[string]string{"left": "l", "center": "c", "right": "r"}
@@ -191,11 +198,11 @@ func matrix(table *xmltree.Node, environment string) string {
 		}
 		rows = append(rows, strings.Join(cells, " & "))
 	}
-	return "\\begin{" + environment + "}" + strings.Join(rows, " \\\\ ") + "\\end{" + environment + "}"
+	return "\\begin{" + environment + "}" + linedRows(table, rows) + "\\end{" + environment + "}"
 }
 
 func substack(table *xmltree.Node) (string, bool) {
-	if table.Attrs["columnalign"] != "center" {
+	if table.Attrs["columnalign"] != "center" || table.Attrs["rowlines"] != "" || table.Attrs["frame"] != "" {
 		return "", false
 	}
 	rows := []string{}

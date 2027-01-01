@@ -111,6 +111,8 @@ local function mathabx(n, f)
   local code = layout[n.char]
   local evidence = {source = 'mathabx-declaration', font = n.font, char = n.char, tfm = name}
   if code then return utf8.char(code), evidence end
+  local sequence = require('relatex-math-remap').font_sequences(name)
+  if sequence and sequence[n.char] then return sequence[n.char], evidence end
   return false, evidence
 end
 
@@ -125,6 +127,9 @@ for slot, code in pairs({[0x01] = 0x222B, [0x03] = 0x222C, [0x05] = 0x222D, [0x0
   [0x0D] = 0x222F, [0x0F] = 0x2A16, [0x17] = 0x2233, [0x1B] = 0x2232, [0x1F] = 0x2A0F}) do
   ESINT[slot], ESINT[slot + 1] = code, code
 end
+-- The fonts of the ifsym package have no glyph names: the glyph-name table names their glyphs by slot, a slot it does not list
+-- has no character (relatex-symbol-glyphs.txt; slot 40, \Telephone, is no parenthesis).
+local IFSYM = {ifsym = true, ifwea = true, ifgeo = true, ifclk = true}
 -- Drawing fonts (decision 105, "Drawing pieces", as go/internal/pdffonts/drawing.go names them): picture mode's line
 -- and circle pieces and xy-pic's tips, lines, squiggles, dashes and arcs. Their glyphs are parts of a drawing, named
 -- d0 ... d127 or not at all: none is a character (books/0007's diagram arrows read "/", "o", "s" by their slots).
@@ -150,9 +155,22 @@ function M.is_picture_glyph(evidence)
   return type(evidence) == 'table' and evidence.source == 'drawing-font' and M.picture_font(evidence.tfm)
 end
 
+-- The circle fonts have whole circles (slots 96 to 111, 1 to 16 points wide) and disks (112 to 127) beside the quarters and
+-- strokes of a drawing: outside a picture such a one is a sign (circle.sty's \Circle, papers2/0469; decision 219).
+local function whole_circle(name, slot)
+  if name:find('^lcirclew?10') then return slot >= 112 and slot <= 127 and 0x25CF or slot >= 96 and slot <= 111 and 0x25CB end
+end
+
 local function declared_layout(name, slot)
+  local circle = whole_circle(name, slot)
+  if circle then return circle, 'circle-font' end
   if drawing(name) then return false, 'drawing-font' end
   if name:match('^esint%d+$') then return ESINT[slot] or false, 'esint-declaration' end
+  local family = name:match('^(if%a%a%a)%a*%d+$')
+  if family and IFSYM[family] then
+    local sign = glyph_names.unicode(tostring(slot), family .. '10')
+    return sign and utf8.codepoint(sign) or false, 'ifsym-slot'
+  end
   if name == 'prodint' then return false, 'prodint-font' end
   if name:match('^yhcmex%d+$') and slot >= 0x80 then return false, 'yhmath-extension-piece' end
 end

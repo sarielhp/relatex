@@ -83,8 +83,8 @@ Graphic keys and `\Description` are recorded as `source`. `\relatexalt` is recor
 
 The collector uses direct graphic keys first, then `\relatexalt`, then an enclosing
 `\Description` for an included graphic. A description from a direct key or `\Description`
-takes precedence over the file. An author or reviewed entry can override `\relatexalt`.
-Sampled entries and open drafts leave `\relatexalt` in place.
+takes precedence over the file. For `\relatexalt` it is the other way round: an author or reviewed entry in the file
+overrides it, but a sampled entry or an open draft does not.
 
 ## The descriptions file
 
@@ -110,8 +110,8 @@ after the file you included (`\includegraphics{figures/disk}` gives `disk`), and
 figures it drew itself (`fig-1`, `fig-2`, …). A name with a dot in it is written in quotes:
 `[figs."plot.v2"]`. `relatex alt review` lists every name, so you never have to guess.
 
-The keys of an entry (`alt`, `long`, `details`, `decorative`, `provenance`, `sha256` and the drafting history) are in
-[Reference](alt-reference.md#entry-keys).
+The keys of an entry (`alt`, `long`, `details`, `decorative`, `covers`, `view`, `provenance`, `sha256` and the drafting history) are in
+[Reference](alt-reference.md#entry-keys); for `covers` see [One description for a figure of many pictures](alt-review.md#one-description-for-a-figure-of-many-pictures).
 
 Write entries by hand whenever you like: without `provenance` they are yours. Drafting keeps existing author, reviewed and sampled entries. It edits the file line by line, so
 comments (`# …`) and entry order stay as you left them.

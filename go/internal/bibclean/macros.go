@@ -27,6 +27,8 @@ type preambleMacro struct {
 	hasArgs bool
 	args    int
 	body    string
+	// provided: by \providecommand, which defines a command only when it is not there.
+	provided bool
 }
 
 // expandable reports whether the macro's arguments, if any, are plain mandatory ones.
@@ -84,6 +86,9 @@ func (m *macroEnv) expandParts(parts []ValuePart, field string) (string, []Reaso
 func (m *macroEnv) addPreamble(parts []ValuePart) {
 	src, _ := m.expandParts(parts, "")
 	for _, def := range parsePreambleDefs(src) {
+		if def.provided && (m.preamble[def.name].name != "" || m.document[def.name] != "") {
+			continue // \providecommand leaves a command that is there as it is
+		}
 		m.preamble[def.name] = def
 	}
 }
@@ -101,6 +106,7 @@ func parsePreambleDefs(src string) []preambleMacro {
 		switch cmd {
 		case "newcommand", "providecommand", "renewcommand", "DeclareRobustCommand":
 			if def, ok := parseLaTeXMacroDef(src, &pos); ok {
+				def.provided = cmd == "providecommand"
 				defs = append(defs, def)
 			}
 		case "def", "gdef", "edef", "xdef":

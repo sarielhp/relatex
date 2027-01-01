@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/fspath"
 )
 
 // Processors of a bibliography.
@@ -19,6 +21,7 @@ var (
 	auxStyle      = regexp.MustCompile(`\\bibstyle\{([^}]*)\}`)
 	auxData       = regexp.MustCompile(`\\bibdata\{([^}]*)\}`)
 	loadsBiblatex = regexp.MustCompile(`\\(?:RequirePackage|usepackage)\s*(?:\[[^\]]*\])?\s*\{[^}]*\bbiblatex\b[^}]*\}`)
+	auxInput      = regexp.MustCompile(`(?m)^\\@input\{([^{}]+\.aux)\}[ \t\r]*$`)
 	texComment    = regexp.MustCompile(`(?m)(^|[^\\])%.*$`)
 )
 
@@ -38,10 +41,7 @@ func ReadRequest(output, job string, directories ...string) Request {
 		return Request{Processor: Biber, Styles: biblatexStyles(filepath.Join(output, job+".fls"), directories),
 			Databases: bcfDatabases(string(data))}
 	}
-	aux, err := os.ReadFile(filepath.Join(output, job+".aux"))
-	if err != nil {
-		return Request{}
-	}
+	aux := []byte(Auxiliary(output, job))
 	style := auxStyle.FindSubmatch(aux)
 	databases := []string{}
 	for _, match := range auxData.FindAllSubmatch(aux, -1) {
@@ -51,6 +51,26 @@ func ReadRequest(output, job string, directories ...string) Request {
 		return Request{}
 	}
 	return Request{Processor: BibTeX, Styles: []string{strings.TrimSpace(string(style[1]))}, Databases: databases}
+}
+
+// Auxiliary is what the bibliography processor reads of a finished pass: JOB.aux with the auxiliary files of the \include'd files, which
+// JOB.aux names, in their places. A bibliography in an included file is written there. "" without one.
+func Auxiliary(output, job string) string {
+	aux, err := os.ReadFile(filepath.Join(output, job+".aux"))
+	if err != nil {
+		return ""
+	}
+	return auxInput.ReplaceAllStringFunc(string(aux), func(line string) string {
+		name := filepath.Clean(filepath.FromSlash(auxInput.FindStringSubmatch(line)[1]))
+		if filepath.IsAbs(name) || !fspath.Below(name) {
+			return line
+		}
+		part, err := os.ReadFile(filepath.Join(output, name))
+		if err != nil {
+			return line
+		}
+		return strings.TrimSuffix(string(part), "\n")
+	})
 }
 
 func splitNames(list string) []string {

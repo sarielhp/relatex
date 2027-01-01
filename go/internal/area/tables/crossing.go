@@ -47,7 +47,7 @@ func ruleEdges(fragments []*NativeFragment) []rowEdge {
 		for _, rule := range fragment.Rules {
 			rect := rule.RectSP
 			if truthy(rule.Math) || truthy(rule.InRow) ||
-				number(rect[2]) < number(rect[3]) || interruptedAt(rows, number(rect[1])+number(rect[3])/2.0) {
+				number(rect[2]) < number(rect[3]) || interruptedAt(rows, number(rect[1])+float64(number(rect[3])/2.0)) {
 				continue
 			}
 			if edge, ok := nearestEdge(rows, rect); ok {
@@ -59,7 +59,7 @@ func ruleEdges(fragments []*NativeFragment) []rowEdge {
 }
 
 func nearestEdge(rows []*NativeRow, rect []any) (rowEdge, bool) {
-	center := number(rect[1]) + float64(number(rect[3])/2.0)
+	center := number(rect[1]) + float64(float64(number(rect[3])/2.0))
 	var native *NativeRow
 	after, best := int64(0), 0.0
 	for _, row := range rows {

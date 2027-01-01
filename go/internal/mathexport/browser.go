@@ -26,10 +26,29 @@ const AccentFamily = "L2D Math Accents"
 // paper's own fonts it is linked as a file, never embedded as data (decision 058).
 const AccentFile = "math-accents.otf"
 
+// NarrowFamily and NarrowFile name the font of the accents TeX prints at their natural width (tools/build_accent_font):
+// each sign with an advance of its own and TeX's gap below it.
+const (
+	NarrowFamily = "L2D Math Accents Narrow"
+	NarrowFile   = "math-accents-narrow.otf"
+)
+
+// The accent signs over a base. TeX has no wide form of alwaysNarrow; one of eitherWidth is wide where the collector or
+// the printed glyph says so (stretchy="true"); wideGap are the stretched signs that take a gap of their own (a browser
+// sets an accent's ink on the letter's); fontSigns are those of the accent font: a browser stretches a sign only in the first
+// font named, so that one the accent font lacks, as ←, is set in the font for mathematics.
+const (
+	alwaysNarrow = "¯˙¨´`˘˚̇̈̄́̀̆̊"
+	eitherWidth  = "^ˆ˜→ˇ⃗̂̃̌"
+	wideGap      = "‾^ˆ~˜→←↔ˇ⃗̂̃̌"
+	fontSigns    = "^_~¨¯ˆˇ˘˙˜‾→⃗"
+	primeSigns   = "′″‴⁗‵‶‷"
+)
+
 // accentResource is the accent font's bytes and its face for one repository root.
 type accentResource struct {
-	font []byte
-	face string
+	font, narrow, formula, script []byte
+	face                          string
 }
 
 var (
@@ -40,16 +59,20 @@ var (
 
 type accentManifest struct {
 	SHA256 string `json:"sha256"`
+	// Source is the font the accents were made from, the page's font for formulas.
+	Source string `json:"source_sha256"`
+	Narrow struct {
+		SHA256 string `json:"sha256"`
+	} `json:"narrow"`
+	Script struct {
+		SHA256 string `json:"sha256"`
+	} `json:"script"`
 }
 
 // loadAccentFont reads the fixed accent font, checked against its manifest, and its license.
 // root is the repository root the resources are read from.
 func loadAccentFont(root string) accentResource {
 	directory := filepath.Join(root, "lib", "relatex", "fonts", "math-accents")
-	bytes, err := os.ReadFile(filepath.Join(directory, "math-accents.otf"))
-	if err != nil {
-		fail("%v", err)
-	}
 	manifestBytes, err := os.ReadFile(filepath.Join(directory, "math-accents.json"))
 	if err != nil {
 		fail("%v", err)
@@ -58,17 +81,34 @@ func loadAccentFont(root string) accentResource {
 	if unmarshalErr := json.Unmarshal(manifestBytes, &manifest); unmarshalErr != nil {
 		fail("%v", unmarshalErr)
 	}
-	sum := sha256.Sum256(bytes)
-	if hex.EncodeToString(sum[:]) != manifest.SHA256 {
-		fail("Math accent font resource hash mismatch")
-	}
 	license, err := os.ReadFile(filepath.Join(directory, "GUST-FONT-LICENSE.txt"))
 	if err != nil {
 		fail("%v", err)
 	}
-	return accentResource{font: bytes, face: "/* Derived from Latin Modern Math; renamed L2D Math Accents.\n" + string(license) + "*/\n" +
-		"@font-face{font-family:'" + AccentFamily + "';src:url(\"fonts/" + AccentFile +
-		"\") format('opentype');font-weight:normal;font-style:normal;font-display:block;}"}
+	return accentResource{font: pinnedFont(directory, AccentFile, manifest.SHA256),
+		narrow:  pinnedFont(directory, NarrowFile, manifest.Narrow.SHA256),
+		formula: pinnedFont(directory, FormulaFile, manifest.Source),
+		script:  pinnedFont(directory, RoundhandFile, manifest.Script.SHA256),
+		face: "/* Derived from Latin Modern; renamed " + AccentFamily + " and " + NarrowFamily + ".\n" + string(license) + "*/\n" +
+			fontFace(AccentFamily, AccentFile) + fontFace(NarrowFamily, NarrowFile)}
+}
+
+// pinnedFont reads a font file and checks it against the manifest's hash.
+func pinnedFont(directory, name, hash string) []byte {
+	bytes, err := os.ReadFile(filepath.Join(directory, name))
+	if err != nil {
+		fail("%v", err)
+	}
+	sum := sha256.Sum256(bytes)
+	if hex.EncodeToString(sum[:]) != hash {
+		fail("Math accent font resource hash mismatch")
+	}
+	return bytes
+}
+
+func fontFace(family, file string) string {
+	return "@font-face{font-family:'" + family + "';src:url(\"fonts/" + file +
+		"\") format('opentype');font-weight:normal;font-style:normal;font-display:block;}"
 }
 
 // accentResourceFor is the accent font read once per repository root: roots never share a face.
@@ -84,12 +124,51 @@ func accentResourceFor(root string) accentResource {
 }
 
 // AccentFace is MathAccentFont::FACE: the accent font's license and its face, which links
-// fonts/math-accents.otf beside the page (WriteAccentFont).
+// the two fonts in fonts/ beside the page (WriteAccentFont).
 func AccentFace(root string) string {
 	return accentResourceFor(root).face
 }
 
-func hasStretchedMark(mathml string) bool { return stretchedMark.MatchString(mathml) }
+func hasStretchedMark(mathml string) bool {
+	if stretchedMark.MatchString(mathml) {
+		return true
+	}
+	return strings.ContainsAny(mathml, primeSigns) && hasScriptPrime(ParseRaw(mathml))
+}
+
+// hasScriptPrime reports a prime token in a script (under the script's mrow too).
+func hasScriptPrime(node *Node) bool {
+	if node.Text {
+		return false
+	}
+	if node.Name == "msup" || node.Name == "msubsup" || node.Name == "munderover" {
+		elements := node.Elements()
+		if len(elements) > 0 && hasPrimeToken(elements[len(elements)-1]) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(node.Elements(), hasScriptPrime)
+}
+
+func hasPrimeToken(node *Node) bool {
+	return primeToken(node) || slices.ContainsFunc(node.Elements(), hasPrimeToken)
+}
+
+func primeToken(node *Node) bool {
+	if node.Name != "mo" && node.Name != "mi" {
+		return false
+	}
+	text, ok := node.TextValue()
+	if !ok || text == "" {
+		return false
+	}
+	for _, character := range text {
+		if !strings.ContainsRune(primeSigns, character) {
+			return false
+		}
+	}
+	return true
+}
 
 var (
 	tokens           = []string{"mi", "mn", "mo", "mtext", "ms"}
@@ -110,7 +189,10 @@ func Project(root *Node) string { return ProjectAnnotated(root, "") }
 // (decision 100). Browsers show a semantics element's first child only.
 func ProjectAnnotated(root *Node, tex string) string {
 	copied := root.Clone()
-	applyVariant(copied, "", false)
+	joinStruck(copied)
+	joinArrows(copied)
+	operatorLetters(copied)
+	styleFormula(copied)
 	cleanSpeech(copied)
 	if tex != "" {
 		annotate(copied, tex)
@@ -161,6 +243,13 @@ func annotate(math *Node, tex string) {
 	math.setElements([]*Node{semantics})
 }
 
+// styleFormula gives a formula the letters and styles the page draws it with.
+func styleFormula(math *Node) {
+	applyVariant(math, "", false)
+	display, _ := math.RawAttribute("display")
+	limitScripts(math, 0, display == "block")
+}
+
 func applyVariant(node *Node, outer string, hasOuter bool) {
 	variant, has := node.Attribute("mathvariant")
 	if !has {
@@ -187,12 +276,39 @@ func applyVariant(node *Node, outer string, hasOuter bool) {
 	}
 	signedGeometry(node)
 	fixedFence(node)
+	fenceRoom(node)
+	scriptedFence(node)
+	wordFace(node)
+	wordRoom(node)
 	if node.Name == "mtable" {
 		tableAlignment(node)
+		tableBorders(node)
 	}
 	accentAttribute(node)
+	levelSubscript(node)
+	levelAccents(node)
+	scriptPrime(node)
 	for _, child := range node.Elements() {
 		applyVariant(child, variant, has)
+	}
+}
+
+// scriptPrime styles a token of primes in a script (under a script's mrow too) with the narrow
+// font that holds the primes TeX printed for scripts.
+func scriptPrime(node *Node) {
+	if !primeToken(node) {
+		return
+	}
+	for child := node; child.Parent != nil; child = child.Parent {
+		parent := child.Parent
+		switch parent.Name {
+		case "msup", "msubsup", "munderover":
+			elements := parent.Elements()
+			if len(elements) > 0 && elements[len(elements)-1] == child {
+				appendStyle(node, fmt.Sprintf("font-family:'%s',%s", NarrowFamily, MathFontFamily))
+				return
+			}
+		}
 	}
 }
 
@@ -258,10 +374,10 @@ func tableAlignment(table *Node) {
 		for column, cell := range row.Elements() {
 			align := Alignment(table, row, cell, column, "columnalign")
 			style := "text-align:" + align
-			// Chromium's math row handles CSS 'right' as left alignment. Its legacy value
-			// works; other engines retain the preceding standard CSS.
-			if align == "right" {
-				style += ";text-align:-webkit-right"
+			// Chromium's math row handles CSS 'center' and 'right' as left alignment. Its legacy values
+			// work; other engines retain the preceding standard CSS.
+			if align != "left" {
+				style += ";text-align:-webkit-" + align
 			}
 			if cell.Has("rowalign") || row.Has("rowalign") || table.Has("rowalign") {
 				vertical := Alignment(table, row, cell, column, "rowalign")
@@ -311,18 +427,79 @@ func accentAttribute(node *Node) {
 		if decoration == nil || decoration.Name != "mo" {
 			continue
 		}
-		explicit, hasExplicit := node.Attribute(name)
-		text, hasText := decoration.TextValue()
-		inferred := hasText && strings.Contains(accentGlyphs[name], text)
-		if hasExplicit && explicit != "true" || !hasExplicit && !inferred {
-			continue
-		}
-		node.SetAttribute(name, "true")
-		if !decoration.Has("stretchy") {
-			decoration.SetAttribute("stretchy", "true")
-		}
-		appendStyle(decoration, fmt.Sprintf("font-family:'%s',%s", AccentFamily, MathFontFamily))
+		markAccent(node, name, decoration)
 	}
+}
+
+func markAccent(node *Node, name string, decoration *Node) {
+	explicit, hasExplicit := node.Attribute(name)
+	text, hasText := decoration.TextValue()
+	over := name == "accent"
+	inferred := hasText && (strings.Contains(accentGlyphs[name], text) || over && strings.Contains(alwaysNarrow, text) || !over && arrowUnder(text, decoration))
+	if hasExplicit && explicit != "true" || !hasExplicit && !inferred {
+		return
+	}
+	node.SetAttribute(name, "true")
+	if over && narrowAccent(text, decoration.Get("stretchy")) {
+		decoration.SetAttribute("stretchy", "false")
+		appendStyle(decoration, fmt.Sprintf("font-family:'%s',%s", NarrowFamily, MathFontFamily))
+		appendStyle(decoration, "margin-bottom:"+narrowGap(text))
+		return
+	}
+	if !decoration.Has("stretchy") {
+		decoration.SetAttribute("stretchy", "true")
+	}
+	if strings.Contains(fontSigns, text) {
+		appendStyle(decoration, fmt.Sprintf("font-family:'%s',%s", AccentFamily, MathFontFamily))
+	} else {
+		appendStyle(decoration, "font-family:"+MathFontFamily)
+	}
+	switch bar := barAtSign(node, text); {
+	case bar && over:
+		appendStyle(decoration, "margin-bottom:"+barAtSignGap)
+	case bar:
+		appendStyle(decoration, "margin-top:"+barAtSignGap)
+	case over && text != "" && strings.Contains(wideGap, text):
+		appendStyle(decoration, "margin-bottom:"+gapOver(text))
+	}
+}
+
+// The gaps under wide signs: that of an arrow, whose head TeX lets all but touch the letters (papers2/0256), and that of any other.
+const (
+	arrowGap = "calc(0.03em + 1px)"
+	signGap  = "calc(0.13em + 1px)"
+)
+
+// wideAccentCSS moves a wide accent and a line toward its letter by what the browser adds to the gap: it rounds the ends of both up to
+// whole pixels, and the pixel of signGap comes to it. An arrow keeps its room (papers/0085).
+const wideAccentCSS = "mover[accent='true']>mo[style*='" + signGap + "']{position:relative;top:.07em}"
+
+// gapOver is the room between a wide sign and what it stands over: the browser rounds the height of a letter to whole pixels, so that a small
+// accent could touch it: hence a pixel more, for the narrow accents too.
+func gapOver(sign string) string {
+	switch sign {
+	case "→", "←", "↔":
+		return arrowGap
+	}
+	return signGap
+}
+
+// narrowGap is the room between a narrow accent and its letter: the pixel of gapOver. The bar stands 0.05 em higher in the font than TeX sets it
+// over a letter, the other accents where TeX does (papers6/0598). It is lowered by 0.03 em only: over small letters, at some places between two
+// pixels, all of it left 0.018 em (papers5/1354).
+func narrowGap(sign string) string {
+	if sign == "¯" {
+		return "calc(1px - 0.03em)"
+	}
+	return "1px"
+}
+
+// narrowAccent says whether TeX printed the sign over a base at its natural width.
+func narrowAccent(sign, stretchy string) bool {
+	if sign == "" || len([]rune(sign)) != 1 {
+		return false
+	}
+	return strings.Contains(alwaysNarrow, sign) || stretchy != "true" && strings.Contains(eitherWidth, sign)
 }
 
 func fixedFence(node *Node) {

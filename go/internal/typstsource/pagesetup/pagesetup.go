@@ -51,6 +51,9 @@ import (
 // it to \linewidth.
 const TextWidthPt = 453.54
 
+// FormulaSpread is how much wider than LaTeX Typst sets a long formula on average.
+const FormulaSpread = 1.05
+
 // Default page geometry and text size in points.
 const (
 	DefaultPageWidthPt  = 595.28 // A4, Typst's default page
@@ -69,20 +72,29 @@ type PageSetup struct {
 	Bottom           float64
 	TwoSided         bool // odd/even pages have different side margins: inside/outside
 	Columns          int
-	Gutter           float64 // column gutter, in points (columns > 1 only)
-	TextSize         float64 // the document's normalsize, in points
-	TagsLeft         bool    // LaTeX printed equation numbers at the left margin (eqnumbers.go)
-	Derived          bool    // the page/margins/columns came from layout pages
-	HalfColumn       bool    // a sparse two-column article inferred from its left column alone (halfColumnBlock)
-	WideHeads        string  // float caption heads LaTeX set across the column gutter, "|Figure 4|" (floatwidth.go)
-	ColumnHeads      string  // the caption head lines set inside one column, compact, one a line (floatwidth.go)
-	LeftHeads        string  // those of ColumnHeads set left of the gutter, likewise (floatwidth.go)
-	RightHeads       string  // those set right of the gutter, likewise
-	headerExpr       string  // the #set header expression from recorded furniture (furniture.go), "" for none
-	footerExpr       string  // the footer expression, likewise
-	Pitch            float64 // the body text's baseline pitch in points, 0 when not measured
-	Indent           float64 // the paragraph first-line indent in points, 0 when none
-	Fallback         bool    // the sanity guard replaced a derived value by its default
+	Tail             Tail          // the last part of a two-column paper that is set in one column, none for most
+	Gutter           float64       // column gutter, in points (columns > 1 only)
+	TextSize         float64       // the document's normalsize, in points
+	Ink              string        // the colour of most of the text, "" for black: the whole document is set in it
+	TagsLeft         bool          // LaTeX printed equation numbers at the left margin (eqnumbers.go)
+	Derived          bool          // the page/margins/columns came from layout pages
+	HalfColumn       bool          // a sparse two-column article inferred from its left column alone (halfColumnBlock)
+	WideHeads        string        // float caption heads LaTeX set across the column gutter, "|Figure 4|" (floatwidth.go)
+	ColumnHeads      string        // the caption head lines set inside one column, compact, one a line (floatwidth.go)
+	LeftHeads        string        // those of ColumnHeads set left of the gutter, likewise (floatwidth.go)
+	RightHeads       string        // those set right of the gutter, likewise
+	steadySides      bool          // most sampled pages have the block's sides (SetupFromPages)
+	headerExpr       string        // the #set header expression from recorded furniture (furniture.go), "" for none
+	footerExpr       string        // the footer expression, likewise
+	FolioOffset      int           // the printed page number less the page's place in the document, as the head or foot prints it
+	MainHeading      string        // the heading that opens the page numbered 1 behind a front matter, "" for none (mainmatter.go)
+	headsLeft        *HeadsLeftOut // the recorded heads and feet that the two do not print (furnleft.go)
+	Heads            *HeadNames    // the names of headings that the heads print and their header and footer (furnheads.go), nil for none
+	Pitch            float64       // the body text's baseline pitch in points, 0 when not measured
+	Indent           float64       // the paragraph first-line indent in points, 0 when none
+	ParSkip          *float64      // the room TeX adds between paragraphs in points, nil where none is recorded
+	Fallback         bool          // the sanity guard replaced a derived value by its default
+	Note             string        // what main.typ says of a page set otherwise than LaTeX's (onecolumn), "" for none
 	// Printed is the print PDF's pages each node's glyphs are on (core.Ctx.BrokenInPrint); nil when the
 	// build recorded none.
 	Printed *PrintedPages
@@ -151,29 +163,56 @@ func DerivePageSetup(document *paperdoc.Document, data LayoutData) PageSetup {
 			derived.TextSize = setup.TextSize
 			derived.Pitch = LinePitch(body, derived.TextSize)
 			derived.Indent = paragraphIndent(body, derived)
-			derived.TagsLeft = data.tagsOnLeft(derived, mainStart)
-			derived = applyTeXGeometry(derived, pg, true, hasDocSize)
+			derived = data.withPrintedTagSide(applyTeXGeometry(derived, pg, true, hasDocSize), mainStart)
 			derived.WideHeads = WideCaptionHeads(data.Heads, derived)
 			derived.ColumnHeads = ColumnCaptionHeads(data.Heads, derived)
 			derived.LeftHeads, derived.RightHeads = SideCaptionHeads(data.Heads, derived)
-			furnPages := data.First
-			if len(data.First) < 3 {
-				// First part is only front matter (title, contents): read the furniture
-				// pattern from the main matter sample, padded to keep physical page parity
-				// and the folio sequence's offset.
-				furnPages = make([]LayoutPage, mainStart-1+len(pages))
-				copy(furnPages[mainStart-1:], pages)
-			}
-			furniture := furnitureFromPagesWithNumbers(furnPages, derived, furnRecordedPages(furnPages, record, styles), furnRecordLastPage(record), pageNumbers)
-			derived.headerExpr, derived.footerExpr = furniture.bandExpr("head"), furniture.bandExpr("foot")
+			addRecordedFurniture(&derived, data, pages, mainStart, document, pageNumbers)
 			return derived
 		}
 		// No page block could be derived (a short body, a layout with too little
 		// geometry): the recorded words still show the equation tag side, read off their
 		// own line starts, so both the plain and the book render paths get it here.
 		setup.TagsLeft = TagsLeftInPages(pages)
+		setup = applyTeXGeometry(setup, pg, false, hasDocSize)
+		if record != nil {
+			addRecordedFurniture(&setup, data, pages, mainStart, document, pageNumbers)
+		}
+		return setup
 	}
 	return applyTeXGeometry(setup, pg, false, hasDocSize)
+}
+
+// addRecordedFurniture sets the head and foot lines read from the layout pages on the setup.
+func addRecordedFurniture(setup *PageSetup, data LayoutData, pages []LayoutPage, mainStart int,
+	document *paperdoc.Document, pageNumbers map[int64]string) {
+	rows, headings := documentDecorations(document), furnHeadings(document, data.Printed)
+	record, styles := furnRecordOf(rows), furnStylesOf(rows)
+	furnPages := furniturePages(data.First, pages, mainStart, record != nil)
+	read := func(furnPages []LayoutPage, mark func([]LayoutPage, []map[string][]furnLine)) furnPattern {
+		furniture := furnitureFromPagesWithNumbers(furnPages, *setup, furnRecordedPages(furnPages, record, styles), furnRecordLastPage(record), pageNumbers, mark)
+		if record != nil {
+			furniture = furniture.heldToRecord(record)
+		}
+		return furniture
+	}
+	furniture := read(furnPages, nil)
+	setup.headerExpr, setup.footerExpr = furniture.bandExpr("head"), furniture.bandExpr("foot")
+	setup.FolioOffset = furniture.offset
+	defer func() { countFromMain(setup, document, data.Printed) }()
+	if record == nil {
+		return
+	}
+	setup.headsLeft = furniture.leftOut(record, pageNumbers, nil)
+	if SlideSized(setup.Width, setup.Height) {
+		return
+	}
+	if names := furnNamingOf(headings, record, pageNumbers); names != nil {
+		named := read(names.sample(data), func(sampled []LayoutPage, perPage []map[string][]furnLine) { names.markLines(sampled, perPage, rows) })
+		if setup.Heads = names.heads(named); setup.Heads != nil {
+			setup.Heads.left = named.leftOut(record, pageNumbers, names)
+		}
+	}
 }
 
 // DocumentTextSize is the document's normalsize in points: the style size_sp the most
@@ -248,8 +287,9 @@ type layoutGlyphLink struct {
 	Glyph string `json:"glyph"`
 	size  float64
 	text  string
-	// baseline is the glyph's recorded baseline y (raised is smaller); ok when recorded.
+	// baseline is the glyph's recorded baseline y (raised is smaller), x its recorded origin; ok when recorded.
 	baseline   float64
+	x          float64
 	baselineOK bool
 }
 
@@ -281,6 +321,8 @@ type layoutPartWire struct {
 type LayoutData struct {
 	First []LayoutPage
 	Heads []headLine
+	// Printed is where the nodes are printed, as in PageSetup; nil when the build recorded none.
+	Printed *PrintedPages
 	// directory and parts locate the stored part files; nil parts for an inline layout.
 	directory string
 	parts     []any
@@ -409,7 +451,7 @@ func WirePage(page LayoutPageWire) LayoutPage {
 			size := glyphs[link.Glyph].Size
 			word.Glyphs[at].size, word.Glyphs[at].text = size, glyphs[link.Glyph].Text
 			if baseline := glyphs[link.Glyph].Baseline; len(baseline) == 2 {
-				word.Glyphs[at].baseline, word.Glyphs[at].baselineOK = baseline[1], true
+				word.Glyphs[at].x, word.Glyphs[at].baseline, word.Glyphs[at].baselineOK = baseline[0], baseline[1], true
 			}
 			if at == 0 {
 				word.Size, word.MinSize = size, size

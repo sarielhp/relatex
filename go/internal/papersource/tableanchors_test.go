@@ -2,8 +2,10 @@ package papersource
 
 import (
 	"maps"
+	"path/filepath"
 	"testing"
 
+	"github.com/sarielhp/relatex/internal/diagnostics"
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/pdfpaint"
 	"github.com/sarielhp/relatex/internal/reading"
@@ -21,7 +23,7 @@ func TestAuxiliaryAnchorsRequireAnUnrecordedNamedLinkAndAnExactEntry(t *testing.
 		{Target: "recorded", Selector: `\hyperref`},
 		{Target: "foreign-anchor", Selector: `\hyperref`},
 	}
-	input := &reading.StreamInput{References: refs, Labels: []*reading.LabelRecord{{Name: "recorded"}}}
+	input := &reading.StreamInput{References: refs, Labels: []*reading.LabelRecord{{Name: "recorded"}, {Name: "notation:p", Anchor: "section*.5"}}}
 	aux := `\relax
 \@input{chapter.aux}
 \newlabel{duplicate}{{\caption@xref {duplicate}{ on input line 246}}{6}{}{section*.6}{}}
@@ -122,5 +124,15 @@ func TestTableAnchorAtExpandedGlyphEdge(t *testing.T) {
 	want := reading.TableAnchor{Label: "label", Anchor: "section*.1", Table: 4, Page: 1}
 	if err != nil || len(got) != 1 || got[0] != want {
 		t.Fatalf("anchors at expanded edge = %v (%v), want %v", got, err, want)
+	}
+}
+
+func TestUnreadDestinationsAreDeclared(t *testing.T) {
+	s := probeSource(t)
+	codes := map[string]any{"destinations.unread": map[string]any{"level": "warning"}}
+	s.diagnostics = diagnostics.New(map[string]any{"codes": codes}, nil, false)
+	got := s.namedDestinations(filepath.Join(s.directory, "absent.pdf"), map[string]bool{"section*.5": true})
+	if len(got) != 0 || len(s.diagnostics.Entries()) != 1 {
+		t.Fatalf("destinations = %v with diagnostics %v, want none and one declaration", got, s.diagnostics.Entries())
 	}
 }

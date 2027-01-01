@@ -25,7 +25,7 @@ func (c *conversion) publishSynctex(root string) {
 		Sources: func(root string, files map[string]string) synctexout.Sources {
 			return synctexSources{artifacts.New(root, files, prefixes)}
 		},
-		Directory: root, Mode: c.options.Synctex, OriginalDirectory: original})
+		Directory: root, Mode: c.options.Synctex, OriginalDirectory: original, Place: c.product})
 }
 
 // synctexSources is the artifact resolver as the SyncTeX output reads the sources.

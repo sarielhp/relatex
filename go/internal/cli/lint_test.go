@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,6 +95,32 @@ func TestLintReviewPageWritesThePageAndRefusesAForeignDirectory(t *testing.T) {
 	}
 	if data, err := os.ReadFile(keep); err != nil || string(data) != "mine\n" {
 		t.Errorf("the foreign directory changed: %q, %v", data, err)
+	}
+}
+
+// A reviewer's notes beside the pictures of a review page stay when the page is made again.
+func TestAnotherReviewPageLeavesTheReviewersFiles(t *testing.T) {
+	page := t.TempDir()
+	for name, text := range map[string]string{
+		"index.html":   `<meta name="generator" content="` + a11ylint.ReviewPageGenerator + `"><img src="figs/a&amp;b.svg" alt=""><img src="crops/p1.png" alt="">`,
+		"figs/a&b.svg": "shown", "figs/notes.txt": "mine", "crops/p1.png": "shown",
+	} {
+		path := filepath.Join(page, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(text), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := prepareReviewPage(page); err != nil {
+		t.Fatal(err)
+	}
+	left := []string{}
+	_ = filepath.WalkDir(page, func(path string, _ os.DirEntry, _ error) error {
+		name, _ := filepath.Rel(page, path)
+		left = append(left, name)
+		return nil
+	})
+	if strings.Join(left, " ") != ". figs figs/notes.txt" {
+		t.Errorf("left: %v", left)
 	}
 }
 

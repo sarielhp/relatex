@@ -122,14 +122,38 @@ local SIZED = {sum = true, prod = true, coprod = true, int = true}
 local AMS_WRAPPED = {coprod = true, bigvee = true, bigwedge = true, biguplus = true, bigcap = true, bigcup = true,
   prod = true, sum = true, bigotimes = true, bigoplus = true, bigodot = true, bigsqcup = true}
 
+-- The signs a command names that Unicode writes with the stroke U+0338 after them: amssymb's and stix's. A math font of another
+-- layout than msbm's (AMSB_STRUCK) declares them on slots of its own.
+local STRUCK_COMMANDS = {{'nleqslant', 0x2A7D}, {'ngeqslant', 0x2A7E}, {'nleqq', 0x2266}, {'ngeqq', 0x2267}, {'nsubseteqq', 0x2AC5}, {'nsupseteqq', 0x2AC6},
+  {'nbumpeq', 0x224F}, {'nBumpeq', 0x224E}, {'nll', 0x226A}, {'ngg', 0x226B}, {'nsqsubset', 0x228F}, {'nsqsupset', 0x2290},
+  {'ncongdot', 0x2A6D}, {'napproxeqq', 0x2A70}, {'neqsim', 0x2242}, {'neqslantless', 0x2A95}, {'neqslantgtr', 0x2A96}, {'nvarisinobar', 0x22F6},
+  {'nvarniobar', 0x22FD}}
+
+-- Names that give a slot its sign only where no other command has one (weak below): a package may declare such a name on the slot of another
+-- sign (fdsymbol's \amalg is \smallcoprod), and two signs on one slot would take the sign from every command there.
+local WEAK_ALIASES = {
+  -- newtxmath's upright \partial read as an at sign, and its \bigcirc (also fourier's) as nothing: slot "0D is a control character.
+  {'uppartial', 0x2202}, {'bigcirc', 0x25EF},
+  -- amssymb's names of six signs unicode-math has under others, and of \hbar, which the math fonts declare on a slot of their own
+  -- (newtxmath "7E of ntxsym, stix "60 of its letters): \hbar read as a backslash, a tilde or a quotation mark.
+  {'hbar', 0x210F}, {'lvertneqq', 0x2268}, {'gvertneqq', 0x2269}, {'varsubsetneq', 0x228A}, {'varsupsetneq', 0x228B},
+  {'varsubsetneqq', 0x2ACB}, {'varsupsetneqq', 0x2ACC}}
+
 local cached
 local function commands()
   if cached then return cached end
   local path = kpse.find_file('unicode-math-table.tex')
   local file = path and io.open(path, 'r')
   if not file then return {} end
-  local found = {}
-  for _, alias in ipairs(ALIASES) do found[#found + 1] = alias end
+  local found, weak = {}, {}
+  for _, alias in ipairs(WEAK_ALIASES) do weak[#weak + 1] = {alias[1], alias[2], weak=true} end
+  for _, alias in ipairs(ALIASES) do
+    found[#found + 1] = alias
+    -- fourier's Greek letters of the other shape, \otheralpha.
+    if ITALIC_GREEK[alias[1]] or alias[2] >= 0x393 and alias[2] <= 0x3A9 and #alias[1] > 1 then
+      weak[#weak + 1] = {'other' .. alias[1], alias[2], weak=true}
+    end
+  end
   for line in file:lines() do
     local code, name = line:match('^\\UnicodeMathSymbol{"(%x+)}{\\(%a+)%s*}')
     -- \cdotp is \cdot's glyph set as punctuation (MnSymbol declares both on one slot): the glyph
@@ -139,6 +163,14 @@ local function commands()
       -- MnSymbol sets its operators in two sizes of its own font: \dbigoplus (display) and \tbigoplus (text)
       -- are \bigoplus, \dsum and \tsum are \sum.
       if AMS_WRAPPED[name] then found[#found + 1] = {name .. '@', tonumber(code, 16)} end
+      -- newtxmath and stix set the integrals of a line in text from slots of their own, sloped and upright (\smallintsl, \smallointup).
+      if name:match('int') then
+        for _, form in ipairs({'sl', 'up'}) do
+          weak[#weak + 1] = {'small' .. name .. form, tonumber(code, 16), weak=true}
+          weak[#weak + 1] = {name .. form .. 'op', tonumber(code, 16), weak=true}
+        end
+      end
+      if SIZED[name] then weak[#weak + 1] = {'small' .. name, tonumber(code, 16), weak=true} end
       if name:match('^big') or SIZED[name] then
         found[#found + 1] = {'d' .. name, tonumber(code, 16)}
         found[#found + 1] = {'t' .. name, tonumber(code, 16)}
@@ -146,6 +178,7 @@ local function commands()
     end
   end
   file:close()
+  table.move(weak, 1, #weak, #found + 1, found)
   cached = found
   return found
 end
@@ -179,9 +212,11 @@ end
 
 -- LuaMML reads Computer and Latin Modern math fonts (OML, OMS, OMX) itself. A family set in
 -- another legacy font (MnSymbol replaces even the symbol families) needs its own slots.
+-- cmbright's AMS fonts (cmbras10, cmbrbs10) are named like its Computer Modern layouts and are none.
 local function foreign(family)
   local id = tex.getfontoffamily(family, 0)
   local name = id and id > 0 and tex.fontname(id)
+  if name and name:match('^cmbr[ab]s%d') then return true end
   return name and not name:match('^cm') and not name:match('^lm') and not name:match('^eu[fs]') or false
 end
 
@@ -289,6 +324,13 @@ local function typed_glyph(family, slot, code)
   return name and names[name] or nil
 end
 
+-- Twelve signs of msbm have commands that unicode-math has no name for, so no table told what they paint and they read as
+-- the raw codes of their slots: \nsubseteqq as a quotation mark, \nleqq as a caron. Six are characters (the forms with a
+-- stroke of another shape are the same signs), six are signs Unicode writes with the stroke U+0338 after them.
+local AMSB_SIGNS = {[0x00] = 0x2268, [0x01] = 0x2269, [0x20] = 0x228A, [0x21] = 0x228B, [0x26] = 0x2ACB, [0x27] = 0x2ACC}
+local AMSB_STRUCK = {[0x0A] = '\u{2A7D}\u{338}', [0x0B] = '\u{2A7E}\u{338}', [0x14] = '\u{2266}\u{338}',
+  [0x15] = '\u{2267}\u{338}', [0x22] = '\u{2AC5}\u{338}', [0x23] = '\u{2AC6}\u{338}'}
+
 -- The AMS symbol fonts (msam, msbm) have one fixed layout, which amssymb.sty names slot by slot.
 -- A class may name a slot again for another command (mn2e declares \leqslant on msam "36 and lets
 -- \le be it, so \le and \leqslant vote for two characters): the font's own glyph decides.
@@ -312,6 +354,7 @@ local function ams_layout()
     end
   end
   file:close()
+  for slot, code in pairs(AMSB_SIGNS) do ams_cached.AMSb[slot] = ams_cached.AMSb[slot] or code end
   return ams_cached
 end
 
@@ -327,6 +370,10 @@ end
 -- (- is the minus sign, * the math asterisk).
 local TYPED_MATH = {['-'] = 0x2212, ['*'] = 0x2217}
 local mathabx_cached
+-- The slots whose sign is several characters, by font: { matha = { slot = text } }.
+local mathabx_sequences = {matha = {}, mathb = {}, mathx = {}}
+-- The command that names each slot first, by font.
+local mathabx_commands = {matha = {}, mathb = {}, mathx = {}}
 local function mathabx_declarations(line)
   local name, font, hex = line:match('^\\DeclareMathSymbol{\\?(%S-)}%s*{%d}{(math[abx])}{"(%x+)}')
   if name then return name, {{font, hex}} end
@@ -341,7 +388,8 @@ local function mathabx_declarations(line)
   -- mathx's wide accents (\widehat "70, \widetilde "72, \widecheck "71; their larger sizes by the charlist): Cork-named
   -- glyphs, "p", "r", that read as those letters (papers2/0387: 85 and 162). Only an accent unicode-math names is read
   -- (accent: true); \widebar, \widearrow and \wideparen keep their slots.
-  name, font, hex = line:match('^\\DeclareMathAccent{\\(wide%a+)}%s*{%d}{(math[abx])}{"(%x+)}')
+  -- mathb's own dots and ring (\dot "39) likewise: \dot a was a with a 9 over it.
+  name, font, hex = line:match('^\\DeclareMathAccent{\\(%a+)}%s*{%d}{(math[abx])}{"(%x+)}')
   if name then return name, {{font, hex}}, true end
 end
 
@@ -395,8 +443,21 @@ end
 -- arrows, not the pieces, so they read U+FFFD. A piece reads as Computer Modern's hook slot does, by its
 -- glyph name (arrowhookleft U+21AA, arrowhookright U+21A9 in tex/relatex-glyph-names.tsv). The mapsto bar
 -- (\mapstochar, matha "DE) likewise: unicode-math does not name it, and it reads as cmsy's mapstochar slot
--- does, by its glyph name "mapsto" (U+21A6 in tex/relatex-glyph-names.tsv).
-local MATHABX_PIECES = {lhook = 0x21AA, rhook = 0x21A9, mapstochar = 0x21A6}
+-- does, by its glyph name "mapsto" (U+21A6 in tex/relatex-glyph-names.tsv). The slash \not strikes through the relation
+-- after it (\notsign, matha "7F, and the other design's \varnotsign, mathb "7F) reads as cmsy's negation slash does: read
+-- U+FFFD, $c \not= 0$ said the opposite of the paper (papers5/1463).
+local MATHABX_PIECES = {lhook = 0x21AA, rhook = 0x21A9, mapstochar = 0x21A6, notsign = 0x338, varnotsign = 0x338,
+  -- \ocirc is \circledcirc here, not unicode-math's accent of that name; the accents of a mark of their own.
+  ocirc = 0x229A, ring = 0x30A, dot = 0x2D9, ddot = 0xA8}
+
+-- The signs neither unicode-math nor an alias names, judged by the painted glyph (relatex-symbol-glyphs.txt, tfm:mathabx/NAME):
+-- one code, or the text of a sign Unicode writes with several (\nsubseteqq: ⫅ and the stroke).
+local function mathabx_reviewed(name)
+  local ok, glyph_names = pcall(require, 'relatex-glyph-names')
+  local text = ok and glyph_names.scoped(name, 'mathabx')
+  if not text then return nil end
+  return utf8.len(text) == 1 and utf8.codepoint(text) or text
+end
 
 -- A declared name's character: its own, else the one character its package aliases agree on (\notequiv has no
 -- unicode-math name, its alias \nequiv is U+2262; \doublecap's \Cap is U+22D2), else none.
@@ -409,7 +470,7 @@ local function mathabx_code(name, codes, others, table_codes)
     if code and found and code ~= found then return nil end
     found = code or found
   end
-  return found
+  return found or mathabx_reviewed(name)
 end
 
 local function mathabx_layout()
@@ -426,7 +487,7 @@ local function mathabx_layout()
   -- \sqbullet's alias \centerdot (mathb "0D, a small black square) has no entry there, only this module's ALIASES.
   local table_codes = {}
   for index, entry in ipairs(commands()) do
-    if index > #ALIASES and table_codes[entry[1]] == nil then table_codes[entry[1]] = entry[2] end
+    if index > #ALIASES and not entry.weak and table_codes[entry[1]] == nil then table_codes[entry[1]] = entry[2] end
   end
   local lines = {}
   for line in file:lines() do lines[#lines + 1] = line end
@@ -442,6 +503,8 @@ local function mathabx_layout()
       local font, slot = place[1], tonumber(place[2], 16)
       if not seen[font][slot] then
         seen[font][slot] = true
+        mathabx_commands[font][slot] = name
+        if type(code) == 'string' then mathabx_sequences[font][slot], code = code, false end
         mathabx_cached[font][slot] = code or false
       end
     end
@@ -469,11 +532,32 @@ local FONT_SLOTS = {ntxmi = NEWTX_STAR, ntxbmi = NEWTX_STAR, zplmi = NEWTX_STAR,
   zplbbmi = NEWTX_STAR, ntxsym = NEWTX_MARKS, ntxbsym = NEWTX_MARKS, lasy = LASY,
   lasyb = LASY, vect = ESVECT}
 
+-- The font has msbm's layout: msbm itself, txfonts' and pxfonts' own (txsyb, pxbsyb) and cmbright's (cmbrbs).
+local function ams_second(name)
+  return name:match('^cmbrbs%d+$') or name:match('^msbm%d+$') or name:match('^[tp]xb?syb%d*$')
+end
+
+-- The signs of a fixed layout that Unicode writes with several characters, by slot, or nil.
+function M.font_sequences(name)
+  name = (name or ''):match('^%S*')
+  if ams_second(name) then return AMSB_STRUCK end
+  local font = name:match('^(math[abx])%d*$')
+  if font then mathabx_layout() end
+  return font and mathabx_sequences[font]
+end
+
+-- The command mathabx.dcl declares a slot of one of its fonts by, or nil: the fonts name no glyph.
+function M.mathabx_command(name, slot)
+  local font = (name or ''):match('^(math[abx])%d*%f[%s%z]')
+  if font then mathabx_layout() end
+  return font and mathabx_commands[font][slot]
+end
+
 -- The fixed layout of a font by its TFM name (design sizes alike: ntxmi7 is ntxmi), or nil.
 function M.font_layout(name)
   -- tex.fontname spells a font loaded at another size "msam10 at 9.0pt".
   name = (name or ''):match('^%S*')
-  return name:match('^msam%d+$') and ams_layout().AMSa or name:match('^msbm%d+$') and ams_layout().AMSb
+  return (name:match('^msam%d+$') or name:match('^cmbras%d+$')) and ams_layout().AMSa or ams_second(name) and ams_layout().AMSb
     or name:match('^math[abx]%d*$') and mathabx_layout()[name:match('^math[abx]')]
     or FONT_SLOTS[name:gsub('%d+$', '')]
 end
@@ -491,7 +575,7 @@ local function mark_unknown_slots(maps, family, layout)
   end
 end
 
-local function font_layouts(maps)
+local function font_layouts(maps, multi_maps)
   for family = 0, 15 do
     local id = tex.getfontoffamily(family, 0)
     local layout = id and id > 0 and M.font_layout(tex.fontname(id))
@@ -501,7 +585,10 @@ local function font_layouts(maps)
         maps[family][slot] = code
       end
     end
-    if id and id > 0 and tex.fontname(id):match('^math[abx]%d') then mark_unknown_slots(maps, family, layout) end
+    local name = id and id > 0 and tex.fontname(id) or ''
+    if name:match('^math[abx]%d') then mark_unknown_slots(maps, family, layout) end
+    local sequences = id and id > 0 and M.font_sequences(name)
+    if sequences and next(sequences) then multi_maps[family] = sequences end
   end
 end
 
@@ -553,11 +640,22 @@ local NAMED_FONTS = {{'^n?[tp]xb?syc$', 0}, {'^zplb?syc$', 0}, {'^n?[tp]xb?exa$'
   -- fonts, papers2/0414): such a slot reads by its glyph's name when the name is no letter of an alphabet (low).
   -- STIX Two (stix2.sty: stix2-mathit, stix2-mathrm-bold ...) has the same layout and glyph names: its \hat (letters "82,
   -- glyph uni0302) read as the raw control U+0082 (case 20261124-cov3-issue-stix2-hat).
-  {'^stix2?%-math%a*%-?%a*$', 0x80, '^[^.]*$', '%.s%d+$', 0x21}}
+  {'^stix2?%-math%a*%-?%a*$', 0x80, '^[^.]*$', '%.s%d+$', 0x21},
+  -- libertinust1math has stix's layout and glyph names: its accents read U+FFFD, \bullet Ö and \vdots 4.
+  {'^libertinust1%-mathsym%-?%a*$', 0x80, '^[^.]*$', '%.s%l*%d+$', 0x0E},
+  {'^libertinust1%-math%a*%-?%a*$', 0x80, '^[^.]*$', '%.s%l*%d+$', 0x21},
+  -- mathdesign's own amssymb fonts (mdbchrma, mdugmrmb): \yen, \checkmark, \circledR and \maltese read as Latin-1 letters.
+  {'^md%a+m[ab]$', 0x80, '^[^.]*$', '%.s%d+$', 0x21},
+  -- The virtual fonts of eulervm (zeusm, zeurm, zeuex) and the OMS fonts of fourier, fouriernc and the psnfss layout (futsy, fncsy,
+  -- zplmr7y): commands whose names differ share the slots of cmsy (\| and \parallel, \perp and \bot), and \surd and eulervm's
+  -- \mapstochar are no named symbols: ‖ read "k", ⊥ a question mark, √ "p" and ↦ "7→".
+  {'^zeu[srb]?[mb]%d+$', 0x80, '^[^.]*$', '%.s%d+$', 0x21}, {'^zeuex%d*$', 0x80, '^[^.]*$', '%.s%d+$', 0x21},
+  {'^f[un][tc]sy%a?%d*$', 0x80, '^[^.]*$', '%.s%d+$', 0x21}, {'^%a+7y$', 0x80, '^[^.]*$', '%.s%d+$', 0x21}}
 
 -- newtxmath's \vmathbb digits (bbzero ... bbnine, lettersA slots 43-52 of ntxmia) lie below the first named slot and read
 -- as their ASCII codes (\vmathbb{1} read ",", papers3/0639); the glyph names of those slots settle them.
-local LOW_SLOTS = {{'^ntxb?mia$', 43, 52}, {'^txb?mia$', 51, 51}}
+-- txfonts' own (txmia) has the upright Greek letters at 11 to 39 (\alphaup) and \varg, \vary, \varv, \varw at 49 to 52.
+local LOW_SLOTS = {{'^ntxb?mia$', 43, 52}, {'^txb?mia$', 11, 52}}
 
 local function low_slots(name)
   name = (name or ''):match('^%S*')
@@ -578,7 +676,8 @@ end
 
 -- LuaMML spells a math accent's combining mark by its own table, and U+0307 there is a period: stix's \dot (letters "86,
 -- glyph uni0307) read "." (papers3/0549). The dot accent reads ˙, as txfonts' (papers3/0777) and newtx's dotacc do.
-local SPACING_ACCENTS = {[0x307] = 0x2D9}
+-- \bigcirc's glyph is named circlecopyrt, a combining circle (U+20DD); the operator is ◯, as cmsy's reads.
+local SPACING_ACCENTS = {[0x307] = 0x2D9, [0x20DD] = 0x25EF}
 
 -- A slot of such a font that no command or typed character settles (no vote, or votes that differ)
 -- reads as the one character its glyph's reviewed name stands for. A name that stands for none reads U+FFFD (below);
@@ -591,15 +690,20 @@ local function symbolic(code)
     and not (code >= 0x1D400 and code <= 0x1D7FF) and not (code >= 0xE000 and code <= 0xF8FF)
 end
 
--- A base symbol followed by a combining diacritical mark (txsyc's negated relations like nlessmuch: ≪̸):
--- LuaMML's register_family takes single code points, so these are applied to the converted tree.
-local function combining_sequence(text)
+-- A sign Unicode writes with several characters: a relation and its stroke (txsyc's nlessmuch: ≪̸), or two signs its font paints
+-- as one (txsyc's squareright: □→). LuaMML's register_family takes single code points, so these are applied to the converted tree.
+local function sign_sequence(text)
   if utf8.len(text) < 2 then return false end
   for _, code in utf8.codes(text) do
-    if code >= 0x300 and code <= 0x36F then return true end
+    if not symbolic(code) then return false end
   end
-  return false
+  return true
 end
+
+-- cmsy's double bar, bardbl, is one glyph for \| and for \parallel, and reads ‖ (U+2016), as in Computer Modern. The glyph list has ∥, "parallel
+-- to", for that name: so read every norm of mathpazo and eulervm (books/0007), and those of bm's bold symbols, whose slots no command names.
+-- A font with a sign of its own for \parallel names it otherwise (parallel, uni2225).
+local NAMED_SIGNS = {bardbl = 0x2016}
 
 local function named_layouts(maps, multi_maps)
   local ok, glyph_names = pcall(require, 'relatex-glyph-names')
@@ -621,8 +725,8 @@ local function named_layouts(maps, multi_maps)
           local in_range = text and (slot >= first or slot <= low_last or symbolic(utf8.codepoint(text)))
           if in_range and utf8.len(text) == 1 then
             local code = utf8.codepoint(text)
-            map[slot] = SPACING_ACCENTS[code] or code
-          elseif in_range and combining_sequence(text) then
+            map[slot] = NAMED_SIGNS[name] or SPACING_ACCENTS[code] or code
+          elseif in_range and sign_sequence(text) then
             multi[slot] = text
           -- A glyph whose name stands for no character (stmaryrd's \moo, the \mapsfrom and \Mapsto bar pieces, a
           -- reviewed none) has none: U+FFFD, which the converter declares as math.unmapped_glyph, never its slot's
@@ -632,6 +736,32 @@ local function named_layouts(maps, multi_maps)
       end
       if next(map) then maps[family] = map end
       if next(multi) then multi_maps[family] = multi end
+    end
+  end
+end
+
+-- The slots of STRUCK_COMMANDS that no other command, typed character or glyph name gives a sign; none where two of them differ.
+local function struck_layouts(maps, multi_maps)
+  local found, order = {}, {}
+  for _, entry in ipairs(STRUCK_COMMANDS) do
+    for _, slot in ipairs(slots(entry[1])) do
+      local family, char = slot[1], slot[2]
+      local settled = maps[family] and maps[family][char]
+      if foreign(family) and (not settled or settled == 0xFFFD) then
+        local key = family * 256 + char
+        if found[key] == nil then
+          found[key] = entry[2]
+          order[#order + 1] = key
+        elseif found[key] ~= entry[2] then found[key] = false end
+      end
+    end
+  end
+  for _, key in ipairs(order) do
+    if found[key] then
+      local family, signs = key // 256, {}
+      for place, text in pairs(multi_maps[family] or {}) do signs[place] = text end
+      signs[key % 256] = signs[key % 256] or utf8.char(found[key], 0x338)
+      multi_maps[family] = signs
     end
   end
 end
@@ -737,6 +867,15 @@ function M.reapply(family)
   if entry and registrar and next(entry.mapping) then registrar.register_family(family, entry.mapping) end
 end
 
+-- The slots commands have voted on, by family * 256 + slot.
+local function voted(maps)
+  local found = {}
+  for family, map in pairs(maps) do
+    for char in pairs(map) do found[family * 256 + char] = true end
+  end
+  return found
+end
+
 function M.install()
   local ok, convert = pcall(require, 'luamml-convert')
   if not ok then return end
@@ -754,10 +893,15 @@ function M.install()
     elseif BASE_OF[map[char]] == code then map[char] = code
     elseif map[char] ~= code and BASE_OF[code] ~= map[char] then map[char] = false end
   end
+  -- The weak names stand last: they vote where no other command has.
+  local settled
   for _, entry in ipairs(commands()) do
+    if entry.weak and not settled then settled = voted(maps) end
     for _, slot in ipairs(slots(entry[1])) do
-      local italic = ITALIC_GREEK[entry[1]]
-      add(slot[1], slot[2], italic and slanted(slot[1]) and italic or entry[2])
+      local italic = ITALIC_GREEK[entry[1]:gsub('^other', '')]
+      if not (entry.weak and settled[slot[1] * 256 + slot[2]]) then
+        add(slot[1], slot[2], italic and slanted(slot[1]) and italic or entry[2])
+      end
     end
   end
   -- \mapstochar is the symbols font's mapsto bar (slot "37), which unicode-math does not name: in a foreign symbols
@@ -817,9 +961,10 @@ function M.install()
     maps[flexisym_family] = maps[flexisym_family] or {}
     maps[flexisym_family][flexisym_slot] = 0x2217
   end
-  font_layouts(maps)
+  font_layouts(maps, multi_maps)
   virtual_layouts(maps)
   named_layouts(maps, multi_maps)
+  struck_layouts(maps, multi_maps)
   accent_layouts(maps)
   for family, map in pairs(maps) do
     local mapping = {}

@@ -12,9 +12,9 @@ type Crops struct {
 }
 
 // ReadCrops replaces rendered graphics with verified image references in the reading.
-func ReadCrops(reading map[string]any, pdf string, diags *diagnostics.Diagnostics) (_ Crops, err error) {
+func ReadCrops(reading map[string]any, pdf string, glyphs PageGlyphs, diags *diagnostics.Diagnostics) (_ Crops, err error) {
 	defer stagefail.Recover(&err)
-	files, pictures := CropRendered(reading, pdf, diags)
+	files, pictures := CropRendered(reading, pdf, glyphs, diags)
 	return Crops{Files: files, Pictures: pictures}, nil
 }
 
@@ -25,6 +25,7 @@ func ReadCrops(reading map[string]any, pdf string, diags *diagnostics.Diagnostic
 // warning diagnostic; they never fail the conversion.
 func AddPictureText(root string, document map[string]any, crops map[string][]byte, pictures map[string][]DrawnPicture, pdf string, diags *diagnostics.Diagnostics) (err error) {
 	defer stagefail.Recover(&err)
+	recordPrintedCuts(document, crops, pictures)
 	TextPictures(root, document, crops, diags)
 	addPictureLinks(pdf, document, crops, pictures, diags)
 	return nil

@@ -94,17 +94,17 @@ func metricMatches(g *Glyph, p *PaintGlyph) bool {
 	q := g.MetricQuad
 	dx, dy := q[4]-q[0], q[5]-q[1]
 	t := 0.0
-	if length := dx*dx + dy*dy; length > 0 {
-		t = max(0, min(1, ((p.Baseline[0]-q[0])*dx+(p.Baseline[1]-q[1])*dy)/length))
+	if length := float64(dx*dx) + float64(dy*dy); length > 0 {
+		t = max(0, min(1, (float64((p.Baseline[0]-q[0])*dx)+float64((p.Baseline[1]-q[1])*dy))/length))
 	}
 	a := p.Matrix
 	// The font determines the edge length, while the matrix determines its up direction.
 	up := math.Hypot(a[2], a[3])
-	if up == 0 || dx*a[2]+dy*a[3] >= 0 || abs(dx*a[3]-dy*a[2]) > tolerance*up {
+	if up == 0 || float64(dx*a[2])+float64(dy*a[3]) >= 0 || abs(float64(dx*a[3])-float64(dy*a[2])) > tolerance*up {
 		return false
 	}
-	size := math.Sqrt(math.Abs(a[0]*a[3] - a[1]*a[2]))
-	return abs(g.Size-size) <= tolerance && withinPair([2]float64{q[0] + t*dx, q[1] + t*dy}, p.Baseline) &&
+	size := math.Sqrt(math.Abs(float64(a[0]*a[3]) - float64(a[1]*a[2])))
+	return abs(g.Size-size) <= tolerance && withinPair([2]float64{q[0] + float64(t*dx), q[1] + float64(t*dy)}, p.Baseline) &&
 		withinPair([2]float64{q[2] - q[0], q[3] - q[1]}, p.Advance) && withinPair([2]float64{q[6] - q[4], q[7] - q[5]}, p.Advance)
 }
 

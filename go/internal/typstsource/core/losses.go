@@ -1,5 +1,7 @@
 package core
 
+import "slices"
+
 // Loss is one thing the export could not express: the node and why.
 type Loss struct {
 	Node   string
@@ -21,6 +23,13 @@ func (l *Losses) Reset() {
 
 // Lose records a loss.
 func (l *Losses) Lose(node, reason string) { l.all = append(l.all, Loss{Node: node, Reason: reason}) }
+
+// LoseOnce records a loss the pass has not recorded yet: a display is written from its rows and again whole.
+func (l *Losses) LoseOnce(node, reason string) {
+	if loss := (Loss{Node: node, Reason: reason}); !slices.Contains(l.all, loss) {
+		l.all = append(l.all, loss)
+	}
+}
 
 // All is the pass's losses in the order they happened.
 func (l *Losses) All() []Loss { return l.all }

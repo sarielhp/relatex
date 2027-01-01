@@ -93,12 +93,230 @@
         "right"
       ]
     },
+    "beside": {
+      "const": true,
+      "description": "The paragraph is a box printed to the right of the block before it, on the same line (the authors of a title)."
+    },
+    "rule_after": {
+      "description": "A horizontal dividing rule printed in the PDF after this block, in the space before the following block.",
+      "type": "object",
+      "required": [
+        "width",
+        "thickness_pt",
+        "align"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "minimum": 0,
+          "maximum": 1
+        },
+        "thickness_pt": {
+          "minimum": 0,
+          "maximum": 1.5
+        },
+        "align": {
+          "enum": [
+            "center",
+            "left"
+          ]
+        }
+      }
+    },
+    "close": {
+      "const": true,
+      "description": "The paragraph is one line printed right behind the paragraph before it, with no more room than between two lines of a paragraph (the lines of an address)."
+    },
+    "panel": {
+      "description": "The box this block is printed in, alone or with the blocks beside it that have the same number: its ground, its frame, and whether the block is its title. Read from the paint of the ordinary PDF and the places of the letters.",
+      "type": "object",
+      "required": [
+        "number"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fill": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "line": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "line_pt": {
+          "minimum": 0,
+          "maximum": 7
+        },
+        "sides": {
+          "const": true,
+          "description": "The frame has its left and its right line alone."
+        },
+        "title": {
+          "const": true
+        }
+      }
+    },
+    "hang_milli_em": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2500,
+      "description": "On a bibliography entry paragraph printed with a hanging indent: the indent in thousandths of an em, at most 2.5em."
+    },
+    "text_size_sp": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "On a formula between words of two sizes that was printed in the smaller one: that size in sp."
+    },
+    "program_lines": {
+      "type": "array",
+      "description": "On a paragraph of an algorithm: where TeX set each of its forced lines, measured from the leftmost line of the algorithm.",
+      "items": {
+        "type": "object",
+        "required": [
+          "indent_sp"
+        ],
+        "properties": {
+          "indent_sp": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The left edge of the words, behind a line number."
+          },
+          "number_sp": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The left edge of the line number."
+          },
+          "number_length": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The characters of the line number, the first of the line."
+          },
+          "bars": {
+            "type": "array",
+            "description": "The upright rules algorithm2e draws along the blocks the line stands in, the outermost first. The rules of the content they were read from are not drawn.",
+            "items": {
+              "type": "object",
+              "required": [
+                "at_sp"
+              ],
+              "properties": {
+                "at_sp": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "foot": {
+                  "const": true,
+                  "description": "The rule ends beside this line, in a tick."
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "mathml": {
       "type": "string"
     },
     "role_mark": {
       "const": true,
       "description": "True when the collector observed this inline script math node inside an authors, address, or email role (outside footnotes and page decorations)."
+    },
+    "math_colors": {
+      "type": "array",
+      "description": "A formula's colours other than black (decision 208): each on the outermost element of its MathML whose ink has that colour alone, by its path, in document order; #000000 marks a black part inside a coloured one. The MathML itself is plain.",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "color"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9a-f]{6}$"
+          }
+        }
+      }
+    },
+    "math_grounds": {
+      "type": "array",
+      "description": "The colours TeX painted behind the cells of a formula's arrays (colortbl's \\cellcolor, \\rowcolor and \\columncolor), by the cell's path in the MathML, in document order.",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "color"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9a-f]{6}$"
+          }
+        }
+      }
+    },
+    "array_rows": {
+      "type": "array",
+      "description": "The room of the rows of a formula's arrays as TeX printed them, by the row's path in the MathML, in document order: how far a row reaches above and below its line, in the size of its letters. The depth of a row and the height of the next add up to the distance of their lines. An array whose rows were not found on the page has none.",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "height",
+          "depth"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "height": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "string"
+          },
+          "close": {
+            "const": true,
+            "description": "No space of an array's column stands beside the row: it is one of lines set over each other without one (\\\\substack, gathered)."
+          }
+        }
+      }
+    },
+    "frame_sizes": {
+      "type": "array",
+      "description": "The size TeX printed the letters of a formula's framed or underlined boxes in, where that is small print, by the box's path in the MathML, in document order. The page shows the letters at the size of the text and enlarges the box's measures alike.",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "size_sp"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "size_sp": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
     },
     "tex": {
       "type": "object",
@@ -272,6 +490,24 @@
         }
       }
     },
+    "item_label": {
+      "type": "object",
+      "required": [
+        "spans",
+        "characters"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "spans": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "characters": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "semantics": {
       "type": "object",
       "required": [
@@ -359,6 +595,57 @@
             }
           },
           "description": "A float caption's pre-split head, separator and body."
+        },
+        "places": {
+          "type": "array",
+          "description": "Where TeX printed the pictures of a float with several: the box of each from the left and top of them all, in scaled points.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["image", "x_sp", "y_sp", "width_sp", "height_sp"],
+            "properties": {
+              "image": { "type": "string" },
+              "x_sp": { "type": "integer", "minimum": 0 },
+              "y_sp": { "type": "integer", "minimum": 0 },
+              "width_sp": { "type": "integer", "minimum": 0 },
+              "height_sp": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "places_at": {
+          "type": "object",
+          "description": "The page of the PDF the pictures of places are printed on, and the left and top of them all there, in scaled points.",
+          "additionalProperties": false,
+          "required": ["page", "x_sp", "y_sp"],
+          "properties": {
+            "page": { "type": "integer", "minimum": 1 },
+            "x_sp": { "type": "integer" },
+            "y_sp": { "type": "integer" }
+          }
+        },
+        "panels": {
+          "type": "array",
+          "description": "A float's subfigure panels: the subfigure number, the first block of its subcaption and its images, which are named after the subcaption.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sub", "caption"],
+            "properties": {
+              "sub": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "caption": {
+                "type": "string"
+              },
+              "images": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         }
       }
     }

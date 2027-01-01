@@ -42,7 +42,8 @@
       {\exp_args:Nee \__ltd_theorem_begin:nn {#1}{\@currenvir}}
     \AddToHookWithArguments{cmd/ParseLaTeXeTheoremlike/after}[relatex-theorems]
       {\str_if_eq:eeF {#1}{proof}
-        {\directlua{ltd.theorem_counter('\luaescapestring{\l__block_counter_tl}',
-          \bool_if:NTF\l__block_numbered_bool{true}{false})}}}
+        {\directlua{ltd.theorem_context('\luaescapestring{\@currenvir}',
+          '\bool_if:NT\l__block_numbered_bool{\luaescapestring{\l__block_counter_tl}}',
+          '\luaescapestring{\exp_args:NV\text_purify:n\l__block_title_tl}')}}}
   }
 \endinput

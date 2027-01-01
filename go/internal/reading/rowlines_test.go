@@ -122,3 +122,65 @@ func TestRowsThatAreNoAccentOverlayStillBreak(t *testing.T) {
 		}
 	}
 }
+
+// A tabbing line that starts with a formula, each line a paragraph of its own: the formula read into the line before
+// moves to the line's own paragraph with its indent, and the break that set it apart goes.
+func TestJoinLineHeadMovesTheFormulasOfALine(t *testing.T) {
+	line := &FlowCandidate{Owner: int64(9), Entity: int64(0), Group: "hbox", Role: "paragraph"}
+	e := testEvidence(nil, nil)
+	e.input.LineOwners = map[int64]bool{9: true}
+	e.owners.Set(int64(7), &FlowCandidate{Owner: int64(7), Group: "math", Items: []*FlowItem{{Type: "math", Formula: int64(3)}}})
+	text := func(value string) *Span { return &Span{Type: "text", Text: value, HasText: true} }
+	broken, math := lineBreak(), &Span{Type: "math", Formula: int64(3)}
+	e.origins[broken] = &SpanOrigin{LineIndentSP: HeadRow, HasLineIndent: true}
+	above := &Block{Type: "paragraph", Content: []*Span{text("above"), broken, text(indentStep), math}, Pages: []any{int64(2)}}
+	e.slotBlocks = map[SlotKey]*Block{{7, 1, 2}: above}
+	below := &Block{Type: "paragraph", Content: []*Span{text("is it")}}
+	e.lastBlocks[e.readingPartition(line)] = below
+	e.joinLineHead(line, lineMark{block: above, spans: 4})
+	if len(above.Content) != 1 || len(below.Content) != 3 || below.Content[0].Text != indentStep || below.Content[1] != math {
+		t.Fatalf("above = %v, below = %v", above.Content, below.Content)
+	}
+	if e.slotBlocks[SlotKey{7, 1, 2}] != below {
+		t.Fatal("the formula's flow item stays with the line before")
+	}
+	other := &FlowCandidate{Owner: int64(10), Entity: int64(0), Group: "hbox", Role: "paragraph"}
+	above.Content = []*Span{text("above"), lineBreak(), math}
+	e.joinLineHead(other, lineMark{block: above, spans: 3})
+	if len(above.Content) != 3 {
+		t.Fatal("a box that is no tabbing line took the formulas")
+	}
+}
+
+// Multi-part tabbing rows join their hbox fields into one block with a tab-gap span between parts (never merging
+// same-style text across a tab stop, and trimming any space the collector attached before the further part).
+func TestTabbingRowJoinsIntoOneBlockWithTabGap(t *testing.T) {
+	e := testEvidence(nil, nil)
+	e.input.LineJoins = map[int64]int{1: 1, 2: 1, 3: 2, 4: 2}
+	e.input.LineTabs = map[SlotKey]int{{Owner: 2, Slot: 1}: 2, {Owner: 4, Slot: 1}: 1}
+	owner1 := &FlowCandidate{Owner: int64(1), Entity: int64(0), Group: "hbox", Role: "paragraph", Items: []*FlowItem{{Type: "text", Text: "3a."}}}
+	owner2 := &FlowCandidate{Owner: int64(2), Entity: int64(0), Group: "hbox", Role: "paragraph", Items: []*FlowItem{{Type: "text", Space: " ", Text: "If"}}}
+	owner3 := &FlowCandidate{Owner: int64(3), Entity: int64(0), Group: "hbox", Role: "paragraph", Items: []*FlowItem{{Type: "text", Text: "next"}}}
+	for _, o := range []*FlowCandidate{owner1, owner2, owner3} {
+		e.owners.Set(o.Owner, o)
+	}
+	if err := e.observeItems(owner1, 1, 1, FlowOccurrence{Owner: int64(1), First: 1, Last: 1, Page: int64(1)}); err != nil {
+		t.Fatalf("observe owner1: %v", err)
+	}
+	if err := e.observeItems(owner2, 1, 1, FlowOccurrence{Owner: int64(2), First: 1, Last: 1, Page: int64(1)}); err != nil {
+		t.Fatalf("observe owner2: %v", err)
+	}
+	if err := e.observeItems(owner3, 1, 1, FlowOccurrence{Owner: int64(3), First: 1, Last: 1, Page: int64(1)}); err != nil {
+		t.Fatalf("observe owner3: %v", err)
+	}
+	if len(e.blocks) != 2 {
+		t.Fatalf("got %d blocks, want 2", len(e.blocks))
+	}
+	row := e.blocks[0].Content
+	if len(row) != 3 || row[0].Text != "3a." || row[1].Text != "\t\t" || row[2].Text != "If" {
+		t.Fatalf("row 1 content = %+v, want [3a. \\t\\t If]", row)
+	}
+	if len(e.blocks[1].Content) != 1 || e.blocks[1].Content[0].Text != "next" {
+		t.Fatalf("row 2 content = %+v, want [next]", e.blocks[1].Content)
+	}
+}

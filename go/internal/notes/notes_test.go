@@ -5,7 +5,8 @@ import "testing"
 func TestBlankMark(t *testing.T) {
 	cases := map[string]bool{"": true, `\@thefnmark`: true, ` \relax `: true, `\protect $\relax $`: true,
 		`{}`: true, `\relaxed`: false, `1`: false, `\protect\dagger`: false, `$*$`: false,
-		`\thefootnote`: true, `\hskip -12pt`: true, `\hskip -12.1pt`: true, `\hskip 3pt 1`: false, `\hskipx`: false, `\hbox {}`: true, `\null`: true, `\mbox{\dag}`: false}
+		`\thefootnote`: true, `\hskip -12pt`: true, `\hskip -12.1pt`: true, `\hskip 3pt 1`: false, `\hskipx`: false, `\hbox {}`: true, `\null`: true, `\mbox{\dag}`: false,
+		`\protect \ensuremath { }`: true, `\ensuremath{\star}`: false}
 	for number, want := range cases {
 		if got := blankMark(number); got != want {
 			t.Errorf("blankMark(%q) = %v, want %v", number, got, want)

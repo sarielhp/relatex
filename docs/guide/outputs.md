@@ -4,7 +4,7 @@
 two differ), each in its own entry: `html/`, `markdown/`, `typst/`, `NAME.epub`, `NAME-tagged.pdf` (the tagged PDF
 of `--pdf-ua`, named so that it never replaces the PDF you build with `rlx` or LuaLaTeX), `json/`, `json-gz/`, `pdf/`,
 `typst-layout/`. Nothing else appears there, not even a hidden file: with `--typst` the directory gains `typst/` and
-nothing more. `--output DIR` writes `DIR/html`, `DIR/markdown` and so on instead. reLaTeX keeps the list of the entries
+nothing more. (`--pdf-ua` alone, without a page, also writes its report, `NAME-accessibility.html`.) `--output DIR` writes `DIR/html`, `DIR/markdown` and so on instead. reLaTeX keeps the list of the entries
 it wrote in the project cache (one list per output directory), replaces exactly those on the next conversion and never
 touches anything else; if an entry it is about to write exists and is not one of its own (an `html/` of yours), the
 conversion stops at once, names the entry and `-o` as the way out, and deletes nothing. An `output/` directory of
@@ -21,7 +21,7 @@ last product from the cache.
 ```text
 sums/
   sums.tex                 your source
-  html/                    the reading page: index.html, preview.js, fonts/, figs/, accessibility.html
+  html/                    the reading page: index.html, preview.js, fonts/, figs/ (and accessibility.html with --accessible)
                            (a book: the contents page is index.html, one file per chapter beside it)
   sums.epub                the EPUB 3 package
   typst/                   the Typst project (main.typ, references.bib, chapters/, figs/, support/)
@@ -46,11 +46,12 @@ Figures are files under `figs/`,
 named after the LaTeX source they came from. A figure's original, for example the source PDF,
 stays beside the SVG or PNG the page shows. A book adds one file per chapter at the top level ([Books](books.md)). Every page at the top
 level finds the files it loads beside it; reLaTeX checks this before it publishes. The bookkeeping files of a product
-(`provenance.json`, `stage.json`, `run.json`) are described in [How it works](how-it-works.md#bookkeeping-files-of-a-product).
+(`provenance.json`, and `stage.json` in a format directory) and the `run.json` of an attempt are described in [How it works](how-it-works.md#bookkeeping-files-of-a-product).
 
 ## What each format holds
 
-**HTML.** A self-contained page: open it from disk, no server needed. It follows your system's light or dark
+**HTML.** A folder that needs nothing else: open its `index.html` from disk, no server needed. To publish it, copy the whole folder
+`html/`, because the page loads `preview.js`, `fonts/` and `figs/` beside it. It follows your system's light or dark
 setting; the button at the top right switches between the light theme (the PDF's colours) and
 the dark one, and the browser remembers the choice. Resolved targets are linked, with hover
 previews. Unresolved references and unverified citations can print as plain text. Formulas are MathML, which current browsers render natively.
@@ -83,6 +84,10 @@ a configured endpoint, reLaTeX starts a local browser. On Linux it looks for Chr
 Google Chrome in `/usr/bin`. Set `RELATEX_CHROMIUM` or `tools.browser` for another executable.
 Set `browser.endpoint` for remote Chrome ([Configuration](configuration.md#browser)). If no browser
 can be reached, the export is still published, with the diagnostic `browser.unverified`.
+
+A page that runs, loads or leads to anything unsafe is never published. A safe page that differs from the
+document is published, and the diagnostic `browser.page_differs` names the difference. Please check that place
+in the page, and [report it](https://github.com/sarielhp/relatex/issues): it is a fault of reLaTeX.
 
 ## SyncTeX files
 

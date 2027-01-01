@@ -192,12 +192,17 @@ func decodeManifest(m map[string]any) Manifest {
 	return manifest
 }
 
-// SourceIdentity reads the inventory identity used in the engine stage key.
+// SourceIdentity reads the inventory identity used in the engine stage key. It names the main file
+// too (a recognized archive's id is already its main file's): the archive of a folder holding two
+// papers is the same whichever of them is built.
 func SourceIdentity(manifest map[string]any) (_ Identity, err error) {
 	defer stagefail.Recover(&err)
 	id := SourceIdentityTyped(decodeManifest(manifest))
 	if _, present := manifest["zip_sha256"]; !present && id.ID == "" {
 		stagefail.LookupFail("zip_sha256")
+	}
+	if main, _ := manifest["main"].(string); main != "" && id.ID == manifest["zip_sha256"] {
+		id.ID += "/" + main
 	}
 	return id, nil
 }

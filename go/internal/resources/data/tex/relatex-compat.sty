@@ -75,6 +75,35 @@
 \def\relatex@compat@edef#1{\ifdefined#1\expandafter\@gobble\else\expandafter\relatex@compat@edefine\expandafter#1\fi}
 \def\relatex@compat@edefine#1#2{\protected\edef#1{#2}}
 
+% \relatex@compat@utfmap: luainputenc, whose characters are written to a file, and into a \csname, as themselves. It defines ß as \IeC{\ss},
+% and \write, with which beamer keeps a slide that has code, turned that into \T1\ss, a č into the £ of its slot in T1, and a € expanded
+% without end. LaTeX's own definitions for pdfTeX are guarded in these ways; so are these (decision 261).
+\def\relatex@compat@utfmap{%
+  \AddToHook{file/lutf8.def/before}{\relatex@compat@inputmath}%
+  \RequirePackage[utf8]{luainputenc}%
+  \AddToHook{package/inputenc/after}{\relatex@compat@inputmath}} % inputenc brings its own for the author's characters
+\def\relatex@compat@inputmath{%
+  \def\DeclareInputMath##1{%
+    \@inpenc@test
+    \bgroup\uccode`\~##1\uppercase{\egroup\relatex@compat@character{##1}~}}}
+% \relatex@compat@character{code}<active character>{definition}. \MakeUppercase does not look into a protected character: it is told
+% what it would have found there. Not in a group, at whose end LaTeX would keep an empty form.
+\def\relatex@compat@character#1#2#3{%
+  \protected\def#2{\ifincsname\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi{\string#2}{#3}}%
+  \ifnum\currentgrouplevel=\z@
+    \relatex@compat@form\DeclareUppercaseMapping{#1}\relatex@compat@upper{#3}%
+    \relatex@compat@form\DeclareTitlecaseMapping{#1}\relatex@compat@title{#3}%
+    \relatex@compat@form\DeclareLowercaseMapping{#1}\relatex@compat@lower{#3}%
+  \fi}
+\def\relatex@compat@form#1#2#3#4{%
+  \edef\relatex@compat@result{\noexpand#1{\number#2}{#3{#4}}}%
+  \relatex@compat@result}
+\ExplSyntaxOn
+\cs_new_eq:NN \relatex@compat@upper \text_uppercase:n
+\cs_new_eq:NN \relatex@compat@title \text_titlecase_first:n
+\cs_new_eq:NN \relatex@compat@lower \text_lowercase:n
+\ExplSyntaxOff
+
 \ifrelatex@compat@pdftex
   % The names luatex85.sty (LaTeX Project, LPPL) maps, less \pdftexversion and \pdftexrevision:
   % defining those would make iftex report pdfTeX and send the source down its pdfTeX branch.
@@ -200,7 +229,7 @@
   \RequirePackage[T1]{fontenc}
   % LuaTeX reads UTF-8 as characters: typed quotes and dashes (U+2019...) reach the 8-bit font
   % unmapped (Missing character). luainputenc maps them to their T1 slots, as inputenc did.
-  \RequirePackage[utf8]{luainputenc}
+  \relatex@compat@utfmap
   % Typewriter text as TU had it: where the typewriter family is Latin Modern (the T1 build would use
   % ec-lmtt, with TeX dash and quote ligatures and curly quotes), \ttfamily and \tt select the TU
   % encoding, so the text commands and the font are TU's own, with no slot mapping.
@@ -227,7 +256,7 @@
   % An 8-bit font encoding: LuaTeX passes UTF-8 characters to the font unmapped (U+00AB would print the
   % T1 slot 0xAB); luainputenc maps them to the encoding's slots, as inputenc did.
   \def\relatex@compat@fontmap{%
-    \RequirePackage[utf8]{luainputenc}%
+    \relatex@compat@utfmap
     \ifrelatex@compat@inputenc\let\inputencoding\relatex@compat@noencoding\fi}
   \AddToHook{package/fontenc/after}{\relatex@compat@fontmap}
 \fi

@@ -188,7 +188,7 @@ func lineWidths(record *PaintGlyph, operation *nativetrace.Node, transform []flo
 	if !(width > 0) || math.IsInf(width, 0) {
 		return
 	}
-	expansion := math.Sqrt(math.Abs(transform[0]*transform[3] - transform[1]*transform[2]))
+	expansion := math.Sqrt(math.Abs(float64(transform[0]*transform[3]) - float64(transform[1]*transform[2])))
 	record.LineWidth = width
 	record.DeviceLineWidth = width * expansion
 	record.HasLineWidth = true

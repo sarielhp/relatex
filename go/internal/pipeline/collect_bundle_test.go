@@ -178,7 +178,8 @@ func TestBundleFLSPrefixesMapsWorkingAndProbeDirs(t *testing.T) {
 	}
 	oldProbe := "/old/attempt/layers/02-engine/source-probe-1"
 	oldWork := oldProbe + "/external/working"
-	flsContent := "PWD " + oldWork + "\nINPUT " + oldWork + "/paper.tex\n"
+	// LaTeX runs in the main file's directory, which may be a folder of the paper (decision 093).
+	flsContent := "PWD " + oldWork + "/sub\nINPUT " + oldWork + "/sub/paper.tex\n"
 	if err := os.WriteFile(filepath.Join(outDir, "paper.fls"), []byte(flsContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -197,6 +198,9 @@ func TestBundleFLSPrefixesMapsWorkingAndProbeDirs(t *testing.T) {
 	}
 	if prefixes.Get(oldProbe) != wantProbe {
 		t.Fatalf("probe prefix = %v, want %q", prefixes.Get(oldProbe), wantProbe)
+	}
+	if prefixes.Has(oldWork + "/sub") {
+		t.Fatal("the main file's directory is taken for the paper's root")
 	}
 }
 
@@ -239,8 +243,8 @@ func TestBundleAltTextAndSourceLintRespectAuthorDir(t *testing.T) {
 }
 
 func TestSearchEnvHashIncludesSourceFonts(t *testing.T) {
-	hTrue := SearchEnvHash(true, "", "", "", true)
-	hFalse := SearchEnvHash(true, "", "", "", false)
+	hTrue := SearchEnv{Hermetic: true, SourceFonts: true}.Hash()
+	hFalse := SearchEnv{Hermetic: true}.Hash()
 	if hTrue == hFalse {
 		t.Fatalf("SearchEnvHash must differ when sourceFonts toggles (%q == %q)", hTrue, hFalse)
 	}

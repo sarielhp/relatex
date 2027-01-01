@@ -4,8 +4,16 @@ import "github.com/sarielhp/relatex/internal/rubynum"
 
 // TableRecords holds the document fields used when serializing a validated table.
 type TableRecords struct {
-	Grid  map[string]any
-	cells map[string]cellRecord
+	// sides are the printed rooms beside the cells' text, read when first asked for (sideroom.go).
+	sides sideSpaces
+	// turns are the turned texts of the cells, read when first asked for (cellturn.go).
+	turns map[any]CellTurn
+	// starts are the places where the cells' lines begin, read when first asked for (cellindent.go).
+	starts map[any][]float64
+	// places are the printed places of the cells in their rows, read when first asked for (printedplace.go).
+	places map[any]PrintedPlace
+	Grid   map[string]any
+	cells  map[string]cellRecord
 }
 
 type cellRecord struct {

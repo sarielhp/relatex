@@ -9,6 +9,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/browser"
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/globalconfig"
 	"github.com/sarielhp/relatex/internal/ojson"
 )
 
@@ -150,7 +151,7 @@ type jsoncWalk struct {
 func toolValueSpans(text []rune) map[string]runeSpan {
 	walk := jsoncWalk{spans: map[string]runeSpan{}}
 	for index := 0; index < len(text); {
-		if skip := commentEnd(text, index); skip >= 0 {
+		if skip := globalconfig.CommentEnd(text, index); skip >= 0 {
 			index = skip
 			continue
 		}
@@ -180,7 +181,7 @@ func (w *jsoncWalk) step(text []rune, index int) int {
 		}
 	case character == ',':
 		w.value = false
-	case !rubyWhitespace(character):
+	case !globalconfig.Whitespace(character):
 		end := index
 		for end < len(text) && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.+-", text[end]) {
 			end++

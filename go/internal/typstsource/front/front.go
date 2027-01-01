@@ -2,18 +2,14 @@
 package front
 
 import (
-	"math"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/frontpage"
 	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/typstsource/code"
 	"github.com/sarielhp/relatex/internal/typstsource/core"
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
-	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
 	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 )
 
@@ -40,20 +36,25 @@ type frontState struct {
 	titleBlocks          []string
 	authors              []AuthorInfo
 	authorBlocks         []string
-	perAuthor            bool                  // each author's affiliation lines follow their own name in the author blocks
-	emailLines           map[string]bool       // front or first-section paragraphs that only print an author's address
-	emailMarks           map[string][]markPart // the marks that stood before an address, by address
-	trailingMarks        map[string][]markPart // the marks printed after an affiliation, cached (frontaffiltrail.go)
-	preTitleNotices      []string              // short front paragraphs before the title blocks (e.g. AASTeX Draft version, A&A header)
-	frontNotices         []string              // short front paragraphs between the title blocks and the author blocks
-	altaffilNotes        []altaffilNote        // numbered affiliation notes the model set as a body paragraph (papers/0220)
+	perAuthor            bool                              // each author's affiliation lines follow their own name in the author blocks
+	emailLines           map[string]bool                   // front or first-section paragraphs that only print an author's address
+	emailBlocks          []string                          // of these, the paragraphs that are no author block, in document order
+	emailMarks           map[string][]markPart             // the marks that stood before an address, by address
+	trailingMarks        map[string][]markPart             // the marks printed after an affiliation, cached (frontaffiltrail.go)
+	trailingNotes        map[string]*paperdoc.Node         // the notes called after an affiliation, cached with them
+	preTitleNotices      []string                          // short front paragraphs before the title blocks (e.g. AASTeX Draft version, A&A header)
+	frontNotices         []string                          // short front paragraphs between the title blocks and the author blocks
+	spanningRows         [][][]string                      // the first paragraphs, set across two columns, of a front matter without a title (frontspanning.go)
+	inMiddle             map[string]bool                   // the paragraphs before the first section whose first line page 1 has in its middle (InMiddle)
+	authorNotices        []string                          // short front paragraphs between the author blocks and the abstract, in two columns
+	placedNotes          map[*paperdoc.Span]*paperdoc.Node // notes the model has no call of, by the span of an author block they are called after
+	altaffilNotes        []altaffilNote                    // numbered affiliation notes the model set as a body paragraph (papers/0220)
 	// abstractRunIn: the abstract's title is its first words, printed run-in with their own spans;
 	// abstractBodySize: the abstract's recorded size in pt (0 when no span records one);
-	// frontCutoff: block-order index of the first numbered heading, once computed.
+	// beforeHeadings: the blocks before the first numbered heading, once computed.
 	abstractRunIn    bool
 	abstractBodySize float64
-	frontCutoff      int
-	frontCutoffSet   bool
+	beforeHeadings   map[string]bool
 }
 
 func (s *frontState) AbstractBlocks() []string     { return s.abstractBlocks }
@@ -77,6 +78,7 @@ func fm(ctx *core.Ctx) *frontState {
 // MatterData is the front matter decoded from the document: the title, its abstract blocks and its authors.
 type MatterData struct {
 	Title          string
+	TitleBlocks    []string
 	AbstractBlocks []string
 	Authors        []AuthorInfo
 }
@@ -114,13 +116,19 @@ type altaffilNote struct {
 func IndexFrontmatter(ctx *core.Ctx, front MatterData) {
 	fm(ctx).abstractBlocks = front.AbstractBlocks
 	fm(ctx).frontBlocks = []string{}
+	sections := false
 	for _, id := range ctx.Node(ctx.Doc.Document.Root).Children {
-		if ctx.Node(id).Type == "section" {
+		if sections = ctx.Node(id).Type == "section"; sections {
 			break
 		}
 		fm(ctx).frontBlocks = append(fm(ctx).frontBlocks, id)
 	}
-	fm(ctx).titleBlocks = findTitleBlocks(ctx, markup.ComparableText(front.Title))
+	if fm(ctx).titleBlocks = front.TitleBlocks; len(front.TitleBlocks) == 0 {
+		fm(ctx).titleBlocks = findTitleBlocks(ctx, markup.ComparableText(front.Title))
+	}
+	if !sections {
+		fm(ctx).frontBlocks = fm(ctx).frontBlocks[:bodyStart(ctx)]
+	}
 	for _, id := range fm(ctx).titleBlocks {
 		ctx.Consume(id)
 	}
@@ -137,6 +145,39 @@ func IndexFrontmatter(ctx *core.Ctx, front MatterData) {
 	indexAbstractTitle(ctx)
 	indexFrontNotices(ctx)
 	indexAltaffilNotes(ctx)
+}
+
+// LongestTitleLine is the most words a line of the title page has; a longer paragraph is running text.
+const LongestTitleLine = 40
+
+// numberedHead: a paragraph that opens as a section's number does ("3 Catastrophes").
+var numberedHead = regexp.MustCompile(`^(?:\d+|[IVX]+)\.?\s+\p{L}`)
+
+// bodyStart: where the title page of a document without sections ends (a letter, or headings that are only lines set in
+// a large font, papers5/1441): at the first block after its abstract, or else its title, that is no paragraph or
+// a long one, with the numbered line that heads it. All its short lines would be lines of the title page otherwise.
+// One without title and abstract has no title page.
+func bodyStart(ctx *core.Ctx) int {
+	blocks, from := fm(ctx).frontBlocks, 0
+	for _, known := range [][]string{fm(ctx).titleBlocks, fm(ctx).abstractBlocks} {
+		for _, id := range known {
+			from = max(from, slices.Index(blocks, id)+1)
+		}
+	}
+	if from == 0 {
+		return 0
+	}
+	for index := from; index < len(blocks); index++ {
+		node := ctx.Node(blocks[index])
+		if node.Type == "paragraph" && len(strtext.Fields(markup.Plain(node))) <= LongestTitleLine {
+			continue
+		}
+		if index > from && numberedHead.MatchString(strtext.Strip(markup.Plain(ctx.Node(blocks[index-1])))) {
+			index--
+		}
+		return index
+	}
+	return len(blocks)
 }
 
 // findTitleBlocks: the title as one front block, or a few consecutive ones (a title broken
@@ -164,7 +205,10 @@ func findTitleBlocks(ctx *core.Ctx, title string) []string {
 // affiliation marks, nothing else) give way to an author block written from the front matter.
 // Past a name block and before the abstract, a paragraph of only front-matter words with real
 // evidence (a name, affiliation or address word of the authors) is the authors' too: affiliations
-// or an e-mail line. The abstract ends the author blocks; nothing but a paragraph is consumed there.
+// or an e-mail line. The abstract ends the author blocks; nothing but a paragraph is consumed there. A paragraph
+// between title and abstract that prints every author's name is the authors' whatever else it holds: addresses the
+// front matter lacks (papers3/0781), IEEEtran's "1st" before each name (papers5/1206); recordedAuthors keeps those.
+// Past the abstract, names already printed are another title's, such as a supplement's, and stay there (papers3/0786), as does a table.
 func indexAuthors(ctx *core.Ctx, authors []AuthorInfo) {
 	known, names := authorVocabulary(authors)
 	fm(ctx).authors = authors
@@ -181,16 +225,57 @@ func indexAuthors(ctx *core.Ctx, authors []AuthorInfo) {
 		node := ctx.Node(id)
 		all, shared, evidence := classifyWords(blockWords(node), known, names)
 		follows := seenName && inFront && all && evidence && node.Type == "paragraph" && shortMath(ctx, node)
-		if (all && shared) || follows {
+		if (all && shared && (inFront || !namesPrinted(ctx, node) && !(seenName && holdsGrid(node)))) || follows || inFront && namesEveryAuthor(ctx, node) {
 			fm(ctx).authorBlocks = append(fm(ctx).authorBlocks, id)
 			ctx.Consume(id)
 			seenName = seenName || shared
 		}
 	}
+	fm(ctx).authorBlocks = withBlocksBetween(ctx, fm(ctx).authorBlocks)
 	fm(ctx).perAuthor = detectPerAuthor(ctx)
 	indexAuthorMarks(ctx)
 	indexAuthorNotes(ctx)
 	indexEmailLines(ctx)
+}
+
+// namesPrinted: the author blocks so far print every author the block names.
+func namesPrinted(ctx *core.Ctx, node *paperdoc.Node) bool {
+	var printed strings.Builder
+	for _, id := range fm(ctx).authorBlocks {
+		printed.WriteString(markup.ComparableText(remainingText(markup.BlockSpans(ctx.Node(id)))))
+	}
+	text := markup.ComparableText(remainingText(markup.BlockSpans(node)))
+	named := false
+	for _, author := range fm(ctx).authors {
+		name := markup.ComparableText(author.Name)
+		if name == "" || !strings.Contains(text, name) {
+			continue
+		}
+		if !strings.Contains(printed.String(), name) {
+			return false
+		}
+		named = true
+	}
+	return named
+}
+
+// namesEveryAuthor: a paragraph after the title that prints the names of all the authors, two or more, in order.
+func namesEveryAuthor(ctx *core.Ctx, node *paperdoc.Node) bool {
+	title, authors := fm(ctx).titleBlocks, fm(ctx).authors
+	if len(title) == 0 || len(authors) < 2 || node.Type != "paragraph" ||
+		slices.Index(fm(ctx).frontBlocks, node.ID) < slices.Index(fm(ctx).frontBlocks, title[0]) {
+		return false
+	}
+	text := markup.ComparableText(remainingText(markup.BlockSpans(node)))
+	for _, author := range authors {
+		name := markup.ComparableText(author.Name)
+		_, after, found := strings.Cut(text, name)
+		if name == "" || !found {
+			return false
+		}
+		text = after
+	}
+	return true
 }
 
 // detectPerAuthor: each author's affiliation lines stand between their own name and the next
@@ -285,7 +370,8 @@ func shortMath(ctx *core.Ctx, node *paperdoc.Node) bool {
 // indexAuthorNotes: a note no author's block calls after a name (a corresponding-author note
 // called at the very end of a long author list) goes to the last author; a note the author
 // blocks call but no name precedes (the affiliation sentence of an IEEEtran \thanks) belongs to
-// the first author, whose footnote prints it once.
+// the first author, whose footnote prints it once. A note no text calls is the author's whose name the page prints
+// its symbol after.
 func indexAuthorNotes(ctx *core.Ctx) {
 	called := map[string]bool{}
 	for _, author := range fm(ctx).authors {
@@ -297,7 +383,7 @@ func indexAuthorNotes(ctx *core.Ctx) {
 		return
 	}
 	for _, id := range ctx.Doc.Document.NoteOrder {
-		if called[id] || !inAuthorBlocks(ctx, ctx.Node(id)) {
+		if called[id] || !inAuthorBlocks(ctx, ctx.Node(id)) || trailsAffiliation(ctx, ctx.Node(id)) {
 			continue
 		}
 		target := &fm(ctx).authors[0]
@@ -307,6 +393,7 @@ func indexAuthorNotes(ctx *core.Ctx) {
 		addAuthorNote(target, ctx.Node(id))
 		called[id] = true
 	}
+	indexUncalledNotes(ctx, called)
 }
 
 // calledAfterName: the note is called after some text (a name) in its author block, not first.
@@ -327,7 +414,12 @@ func calledAfterName(ctx *core.Ctx, note *paperdoc.Node) bool {
 
 // inAuthorBlocks: the note is called from an author block (a note_reference span there).
 func inAuthorBlocks(ctx *core.Ctx, note *paperdoc.Node) bool {
-	for _, id := range fm(ctx).authorBlocks {
+	return calledFrom(ctx, fm(ctx).authorBlocks, note)
+}
+
+// calledFrom: the note is called from one of the blocks.
+func calledFrom(ctx *core.Ctx, blocks []string, note *paperdoc.Node) bool {
+	for _, id := range blocks {
 		for _, span := range markup.BlockSpans(ctx.Node(id)) {
 			if span.Type == "note_reference" && strtext.PtrText(span.Target) == note.ID {
 				return true
@@ -400,121 +492,39 @@ func dominantAbstractSize(ctx *core.Ctx) (float64, bool) {
 	return DominantSizePt(spans)
 }
 
-// DominantSizePt is the most-carried recorded span size in pt and its share of the text runes;
-// no span records a size, or none carries text, gives no size.
-func DominantSizePt(spans []*paperdoc.Span) (float64, bool) {
-	counts := map[int64]int{}
-	total, best := 0, 0
-	var bestSize int64
-	for _, span := range spans {
-		if span.Type != "text" || span.Style == nil || span.Style.SizeSP == nil {
-			continue
-		}
-		runes := strtext.Size(strtext.PtrText(span.Text))
-		total += runes
-		counts[*span.Style.SizeSP] += runes
-		if counts[*span.Style.SizeSP] > best {
-			best, bestSize = counts[*span.Style.SizeSP], *span.Style.SizeSP
-		}
-	}
-	if total == 0 {
-		return 0, false
-	}
-	return float64(bestSize) / 65536, true
-}
-
-// PtText formats a recorded size as a Typst length ("9pt", "10.9pt").
-func PtText(pt float64) string {
-	return strconv.FormatFloat(math.Round(pt*100)/100, 'f', -1, 64) + "pt"
-}
-
-// frontSmallPrintSize: the recorded size of front small print before the first numbered heading
-// (an acmart "ACM Reference Format:" block: its label and citation at 8pt), when one size carries
-// at least four fifths of the paragraph's text. The abstract itself is sized by its wrapper.
-func frontSmallPrintSize(ctx *core.Ctx, node *paperdoc.Node) (float64, bool) {
-	if ctx.Doc.Document == nil || slices.Contains(fm(ctx).abstractBlocks, node.ID) {
-		return 0, false
-	}
-	order := ctx.Doc.Document.BlockOrder
-	if len(order) == 0 {
-		order = ctx.Doc.Document.MainBlockOrder
-	}
-	index := slices.Index(order, node.ID)
-	if index < 0 || index >= firstNumberedHeading(ctx, order) {
-		return 0, false
-	}
-	pt, ok := DominantSizePt(markup.BlockSpans(node))
-	if !ok || !BelowBodySize(ctx, pt) {
-		return 0, false
-	}
-	total, best := 0, 0
-	counts := map[int64]int{}
-	for _, span := range markup.BlockSpans(node) {
-		if span.Type != "text" {
-			continue
-		}
-		runes := strtext.Size(strtext.PtrText(span.Text))
-		total += runes
-		if span.Style != nil && span.Style.SizeSP != nil {
-			sp := *span.Style.SizeSP
-			counts[sp] += runes
-			if counts[sp] > best {
-				best = counts[sp]
+// beforeHeadings is the blocks before the first numbered heading, all when there is none.
+func beforeHeadings(ctx *core.Ctx, order []string) map[string]bool {
+	if fm(ctx).beforeHeadings == nil {
+		fm(ctx).beforeHeadings = map[string]bool{}
+		for _, id := range order {
+			if ctx.Headings.Numbered(id) {
+				break
 			}
+			fm(ctx).beforeHeadings[id] = true
 		}
 	}
-	if total == 0 || best*5 < total*4 {
-		return 0, false
-	}
-	return pt, true
+	return fm(ctx).beforeHeadings
 }
 
-// SmallPrint is a block-level front paragraph at a recorded small size, set in a scoped size rule.
-// Only block-order paragraphs come here: a footnote or caption paragraph sits in its own
-// container, whose size Typst sets.
-func SmallPrint(ctx *core.Ctx, env core.Env, node *paperdoc.Node, text string) string {
-	if pt, ok := frontSmallPrintSize(ctx, node); ok && env.NoteDepth == 0 && text != "" && !code.AlgorithmParagraph(env, node) {
-		return "#block[#set text(size: " + PtText(pt) + ")\n" + text + "]"
+// ofFirstPage reports whether a note no text calls belongs to the front matter: one with a mark, or one LaTeX printed
+// on the first page, as it does a \thanks without a mark (papers5/1258).
+func ofFirstPage(ctx *core.Ctx, note *paperdoc.Node) bool {
+	if core.PrintedMark(note) != "" {
+		return true
 	}
-	return text
+	return !note.IsMarginpar() && slices.ContainsFunc(note.Children, func(id string) bool {
+		pages := ctx.Page.Printed.Of(id)
+		return len(pages) > 0 && pages[0] == 1
+	})
 }
 
-// BelowBodySize reports a recorded size clearly under the document's own base size (the page setup's
-// normalsize), the only size a front paragraph needs its own #set for.
-func BelowBodySize(ctx *core.Ctx, pt float64) bool {
-	base := ctx.Page.TextSize
-	if base <= 0 {
-		base = pagesetup.DocumentTextSize(ctx.Doc.Document)
-	}
-	if base <= 0 {
-		base = pagesetup.DefaultTextSizePt
-	}
-	return pt < base-0.4
-}
-
-// firstNumberedHeading: the block-order index of the first numbered heading, len(order) when none.
-func firstNumberedHeading(ctx *core.Ctx, order []string) int {
-	if fm(ctx).frontCutoffSet {
-		return fm(ctx).frontCutoff
-	}
-	fm(ctx).frontCutoff, fm(ctx).frontCutoffSet = len(order), true
-	for index, id := range order {
-		if ctx.Headings.Numbered(id) {
-			fm(ctx).frontCutoff = index
-			break
-		}
-	}
-	return fm(ctx).frontCutoff
-}
-
-// TrailingNotes writes the notes no text calls and that print no mark (a class's tail note, such
-// as aastex's preprint notice): they follow the main text, where the model's block order puts
-// them, instead of standing in the title as an unmarked footnote. A note with a mark remains a
-// front note (Matter).
+// TrailingNotes writes the notes no text calls that are none of the front matter (Matter): a class's tail note, such
+// as aastex's preprint notice, follows the main text, where the model's block order puts it, instead of standing in
+// the title as an unmarked footnote.
 func TrailingNotes(ctx *core.Ctx, env core.Env) string {
 	var out strings.Builder
 	for _, id := range ctx.Doc.Document.NoteOrder {
-		if ctx.Notes.Written(id) || authorNoteWritten(ctx, id) || core.PrintedMark(ctx.Node(id)) != "" {
+		if ctx.Notes.Written(id) || authorNoteWritten(ctx, id) || ofFirstPage(ctx, ctx.Node(id)) {
 			continue
 		}
 		out.WriteString(ctx.Renderer().Footnote(ctx, ctx.Node(id), env))
@@ -537,13 +547,20 @@ func Matter(ctx *core.Ctx, env core.Env) string {
 	authors, hasAuthors := authorBlock(ctx, env)
 	var notes strings.Builder
 	for _, id := range ctx.Doc.Document.NoteOrder {
-		if !ctx.Notes.Written(id) && !authorNoteWritten(ctx, id) && core.PrintedMark(ctx.Node(id)) != "" {
-			notes.WriteString(ctx.Renderer().Footnote(ctx, ctx.Node(id), env))
+		if calledFrom(ctx, fm(ctx).authorNotices, ctx.Node(id)) || calledFrom(ctx, spanningBlocks(ctx), ctx.Node(id)) {
+			continue // written there, below the authors
+		}
+		if !ctx.Notes.Written(id) && !authorNoteWritten(ctx, id) && ofFirstPage(ctx, ctx.Node(id)) {
+			called := env
+			mark := core.PrintedMark(ctx.Node(id))
+			called.UncalledNote = mark == "" || !titleCalls(ctx, mark)
+			notes.WriteString(ctx.Renderer().Footnote(ctx, ctx.Node(id), called))
 		}
 	}
 	parts := renderFrontNotices(ctx, env, fm(ctx).preTitleNotices)
 	if len(fm(ctx).titleBlocks) > 0 {
-		parts = append(parts, "#align(center, text(size: 17pt, strong["+title+notes.String()+"]))")
+		// With the room of a display: the paragraphs around it stand as close as lines do.
+		parts = append(parts, "#align("+BlockSide(ctx)+", block(above: ltd-room, below: 20pt, text(size: 17pt, strong["+title+notes.String()+"])))")
 	} else if notes.Len() > 0 {
 		parts = append(parts, notes.String())
 	}
@@ -551,6 +568,8 @@ func Matter(ctx *core.Ctx, env core.Env) string {
 	if hasAuthors {
 		parts = append(parts, authors)
 	}
+	parts = append(parts, renderFrontNotices(ctx, env, fm(ctx).authorNotices)...)
+	parts = append(parts, renderSpanning(ctx, env)...)
 	if len(fm(ctx).altaffilNotes) > 0 {
 		// The numbered affiliation notes as LaTeX prints them at the foot of the title
 		// page, as a small-print block here: they are not notes of the text, and the
@@ -561,7 +580,7 @@ func Matter(ctx *core.Ctx, env core.Env) string {
 		}
 		parts = append(parts, strings.Join(lines, ` \ `))
 	}
-	if len(fm(ctx).titleBlocks) == 0 && notes.Len() > 0 && !hasAuthors {
+	if len(fm(ctx).titleBlocks) == 0 && notes.Len() > 0 && !hasAuthors && len(fm(ctx).spanningRows) == 0 {
 		return notes.String()
 	}
 	return strings.Join(parts, "\n\n")

@@ -116,6 +116,9 @@ func BehindOn(content []any, base string, backdrops Backdrops) []string {
 // CellFill is CellFillOf on a raw cell map.
 func CellFill(cell map[string]any) string { return CellFillOf(paperdoc.CellFromMap(cell)) }
 
+// CellBoxes is CellBoxesOf on a raw grid map.
+func CellBoxes(grid map[string]any) map[string]string { return CellBoxesOf(paperdoc.GridFromMap(grid)) }
+
 // Canvas is CanvasOf on a raw document map.
 func Canvas(document map[string]any) string { return CanvasOf(docTextPaint(document)) }
 

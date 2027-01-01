@@ -55,6 +55,7 @@ func DecodeStream(records []map[string]any) (_ *StreamInput, err error) {
 		PageFacts:      pageFacts,
 		ContextBoxes:   structure.ContextBoxes(records),
 		roleFacts:      map[string][]*DiagnosticRecord{},
+		tasks:          readTaskHomes(records),
 	}
 	if len(records) > 0 {
 		h := records[0]
@@ -70,7 +71,7 @@ func DecodeStream(records []map[string]any) (_ *StreamInput, err error) {
 		last := newRecordView(records[len(records)-1])
 		in.End = EndRecord{Seq: last.get("seq"), Pages: last.get("pages")}
 	}
-	kerns := &textKerns{quads: map[int64]int64{}, widths: map[int64]map[int64]int64{}}
+	kerns := &textKerns{quads: map[int64]int64{}, widths: map[int64]map[int64]int64{}, wide: map[KernSlot]wideGap{}, entries: map[int64]bool{}}
 	for _, row := range records {
 		observeKernRecord(newRecordView(row), kerns)
 		if err := decodeStreamRecord(row, in); err != nil {
@@ -82,6 +83,7 @@ func DecodeStream(records []map[string]any) (_ *StreamInput, err error) {
 		kerns.candidates(candidate, in.ThinSpaces)
 	}
 	bindLeadingLabels(in)
+	kerns.widenAll(in.FlowCandidates)
 	in.structure, in.structureErr = structure.DecodeStreamInput(records)
 	return in, nil
 }
@@ -103,6 +105,10 @@ func observeKernRecord(row recordView, kerns *textKerns) {
 			width, _ := row.optInt("width")
 			kerns.observeKern(owner, slot, width)
 		}
+	case row.get("kind") == "slot_fact" && row.get("type") == "wide_space":
+		kerns.observeWide(row)
+	case row.get("kind") == "range" && row.get("range") == "contents":
+		kerns.observeContents(row)
 	}
 }
 
@@ -177,7 +183,7 @@ func decodeStreamKind(kind string, row recordView, in *StreamInput) error {
 	case "reference":
 		in.References = append(in.References, &ReferenceRecord{Seq: row.get("seq"), Reference: row.get("reference"), Target: row.get("target"), Selector: row.str("selector")})
 	case "math_candidate":
-		in.Formulas = append(in.Formulas, &FormulaCandidate{Seq: row.get("seq"), Formula: row.get("formula"), Display: row.flag("display")})
+		in.Formulas = append(in.Formulas, &FormulaCandidate{Seq: row.get("seq"), Formula: row.get("formula"), Entity: row.get("entity"), Display: row.flag("display")})
 	case "math_fragment":
 		nodes, err := row.reqInt("nodes")
 		if err != nil {
@@ -300,6 +306,7 @@ func decodeFlowItem(m recordView) *FlowItem {
 		Rules: m.get("rules"), Graphic: m.get("graphic"), Citation: decodeCitation(m),
 	}
 	it.Text, it.HasText = m.optStr("text")
+	it.Text = composedLetter(it.Text)
 	it.Space, it.HasSpace = m.optStr("space")
 	it.Style, it.HasStyle = m.lookup("style")
 	it.SpaceStyle, it.HasSpaceStyle = m.lookup("space_style")

@@ -1,6 +1,6 @@
-[Walkthrough](walkthrough.md) · [Start](README.md) · [Notes & Homeworks](notes-and-homeworks.md) · **Template habits** · [Reference Manual](../guide/index.md)
-
 # Four Good Habits for Course Templates
+
+[All pages for instructors](README.md)
 
 Put these in your template once and every handout, homework and exam starts accessible.
 

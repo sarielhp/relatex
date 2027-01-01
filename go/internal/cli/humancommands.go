@@ -217,10 +217,17 @@ func configHuman(result ojson.Object) string {
 	return text
 }
 
-// altHuman is what an alt command did to the sidecar, field by field, the sidecar first.
-func altHuman(name string) func(ojson.Object) string {
+// altHuman is an alt command's report as text.
+func altHuman(name string) func(ojson.Object) string { return sidecarHuman("alt", name) }
+
+// mathHuman is a math command's report as text; the review names each meaning with the name the other
+// commands take.
+func mathHuman(name string) func(ojson.Object) string { return sidecarHuman("math", name) }
+
+// sidecarHuman is the report of a command on one of the author's sidecar files as text.
+func sidecarHuman(group, name string) func(ojson.Object) string {
 	return func(result ojson.Object) string {
-		text := fmt.Sprintf("alt %s: %s\n", name, toString(result.Get("status")))
+		text := fmt.Sprintf("%s %s: %s\n", group, name, toString(result.Get("status")))
 		if sidecar := toString(result.Get("sidecar")); sidecar != "" {
 			text += "  sidecar: " + sidecar + "\n"
 		}
@@ -265,8 +272,34 @@ func altReviewOutline(object ojson.Object, indent string) string {
 				fmt.Fprintf(&out, "%s%s: %s\n", indent, pair.Key(), altReviewKeys(list))
 				continue
 			}
+		case "meanings":
+			if list, ok := pair.Value().([]any); ok {
+				out.WriteString(meaningLines(list, indent))
+				continue
+			}
 		}
 		out.WriteString(outline(ojson.Object{pair}, indent, 1))
+	}
+	return out.String()
+}
+
+// meaningLines lists every math meaning by the name the math commands take, none left out: a lost name
+// hides a decision the author has to make.
+func meaningLines(list []any, indent string) string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "%smeanings: %d\n", indent, len(list))
+	question := any(nil)
+	for _, value := range list {
+		item, ok := value.(ojson.Object)
+		if !ok {
+			continue
+		}
+		if number := item.Get("question"); number != question {
+			question = number
+			fmt.Fprintf(&out, "%s  %v. %s (%s)\n", indent, number, scalarText(item.Get("part")), toString(item.Get("state")))
+		}
+		fmt.Fprintf(&out, "%s     %s  %s [%s, %s confidence; %s]\n", indent, toString(item.Get("name")), scalarText(item.Get("meaning")),
+			toString(item.Get("concept")), toString(item.Get("confidence")), toString(item.Get("suggestion_state")))
 	}
 	return out.String()
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -152,6 +153,22 @@ func withPrefix(element, name, value, prefix string) string {
 	return urlReference.ReplaceAllString(value, "url(${1}#"+prefix)
 }
 
+// shownContent is the markup as the page shows it: as it is when it holds a link, else in one group that screen readers pass over, since the
+// figure is one picture with a name (Orca says no picture that shows it words).
+func shownContent(content []any) []any {
+	if holdsLink(content) {
+		return content
+	}
+	return []any{toCanon(pictureChildNode{Tag: "g", Attributes: map[string]string{"aria-hidden": "true"}, Children: content})}
+}
+
+func holdsLink(content []any) bool {
+	return slices.ContainsFunc(content, func(child any) bool {
+		node, element := child.(map[string]any)
+		return element && (node["tag"] == "a" || holdsLink(asList(node["children"])))
+	})
+}
+
 // validateInlinePicture checks a figure shown as inline SVG (decision 146) against the bytes the
 // document displays for it: the file's root attributes and its whole markup, ids prefixed by the
 // figure's id, at the file's intrinsic size. It returns the ids the markup holds.
@@ -167,7 +184,7 @@ func validateInlinePicture(image imageObservation, span imageSpan, document pape
 			fail("Browser changed inline figure root %s", name)
 		}
 	}
-	expectEqual(image.content.required(), markup.content, "Browser changed inline figure markup")
+	expectEqual(image.content.required(), shownContent(markup.content), "Browser changed inline figure markup")
 	box := strings.Fields(strings.ReplaceAll(toS(markup.root["viewBox"]), ",", " "))
 	rejectIf(len(box) != 4, "Inline figure has no viewBox")
 	for index, dimension := range []field{span.width, span.height} {

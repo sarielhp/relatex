@@ -64,10 +64,17 @@ func (b *builder) bareTitleBlock(owner string) string {
 }
 
 // runRole is a run's structure role: a run-in title is a heading one level below the last heading
-// built (so the levels never skip), else the block's role.
-func (b *builder) runRole(role string, r run) string {
+// built and the run-in titles of higher rank since then (so the levels never skip), else the block's role.
+func (b *builder) runRole(role string, n node, r run) string {
 	if !r.title {
 		return role
 	}
-	return headingRole(b.heading + 1)
+	under := 0
+	if rank := n.Semantics.Level; rank > 0 {
+		for len(b.runins) > 0 && b.runins[len(b.runins)-1] >= rank {
+			b.runins = b.runins[:len(b.runins)-1]
+		}
+		under, b.runins = len(b.runins), append(b.runins, rank)
+	}
+	return headingRole(b.heading + 1 + under)
 }

@@ -40,6 +40,8 @@
 % when the next item comes. Set it now, before the next item's context opens.
 \def\ltd@item@observe{%
   \if@noparitem\else\if@inlabel\indent\par\fi\fi
+  \ltd@item@record}
+\def\ltd@item@record{%
   \directlua{ltd.external_lists.item('\luaescapestring{\@currenvir}',\number\@listdepth
     \ifx\@currenvir\ltd@rawlist
       ,\if@nmbrlist true,'\luaescapestring{\@listctr}'\else false,''\fi,\ifx\@itemlabel\@empty false\else true\fi
@@ -51,7 +53,27 @@
 \AddToHook{env/algorithmic/begin}{\directlua{ltd.external_lists.algorithm(1)}}
 \AddToHook{env/algorithmic/after}{\directlua{ltd.external_lists.algorithm(-1)}}
 \AddToHook{env/list/after}{\directlua{ltd.external_lists.finish('list')}}
+% The environments of quotations, LaTeX's, csquotes' (which run \quote itself) and quoting's. A class that sets an abstract with \quotation
+% itself runs none of these hooks.
+\def\ltd@quote@begin{\directlua{ltd.external_lists.quotation(1,\number\@listdepth)}}
+\def\ltd@quote@after{\directlua{ltd.external_lists.quotation(-1)}}
+\@for\ltd@env:=quote,quotation,displayquote,foreigndisplayquote,hyphendisplayquote,quoting\do{%
+  \expanded{\noexpand\AddToHook{env/\ltd@env/begin}{\noexpand\ltd@quote@begin}%
+    \noexpand\AddToHook{env/\ltd@env/after}{\noexpand\ltd@quote@after}}}
 \ltd@ifhookable\@item{+}{\AddToHook{cmd/@item/before}{\ltd@item@observe}}{}
+% A document LaTeX tags itself (\DocumentMetadata{tagging=on}) sets its lists with latex-lab's block module, whose \item
+% never runs \@item: there the module's hook at the start of an item does what the hooks on \@item do (the module itself
+% sets a label left pending), and its blockenv hook, inside the environment's group, begins a list under another name.
+\ifdefined\BlockEnvEnd
+  \def\ltd@list@finish{\directlua{ltd.external_lists.finish()}}
+  \def\ltd@list@named{%
+    \ifnum\directlua{tex.write(ltd.external_lists.begin_named('\luaescapestring{\@currenvir}',
+      '\luaescapestring{\csname l__block_tag_class_tl\endcsname}',\number\@listdepth) and 1 or 0)}=\@ne
+      \aftergroup\ltd@list@finish
+    \fi}
+  \AddToHook{blockenv}{\directlua{ltd.external_lists.quotation_item(nil,\ifhmode true\else false\fi)}\ltd@list@named}
+  \AddToHook{item/before}{\directlua{ltd.item_label_begin()}\ltd@item@record}
+\fi
 % algorithmic's environment sets \@item to its own copy \ALC@item, so no list inside an algorithm
 % (an enumerate of steps) reaches the hook above: that copy is observed alike (arXiv 2603.00580).
 \AddToHook{begindocument/end}[relatex-algorithmic-item]{%

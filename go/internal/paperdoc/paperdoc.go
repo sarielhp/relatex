@@ -49,7 +49,7 @@ var degradable = map[string]string{"unresolved_label_owner": "label.unresolved_o
 	"upward_multirow":         "table.span_flattened", "cut_multirow": "table.span_shortened",
 	"dropped_columns":        "table.columns_dropped",
 	"multiply_defined_label": "label.multiply_defined", "clamped_multirow": "table.span_flattened",
-	"citation_inside_math": "citation.unlinked_in_math", "unread_math_nodes": "math.nodes_unread",
+	"citation_inside_math": "citation.unlinked_in_math", "unread_math_nodes": "math.nodes_unread", "equation_number_in_formula": "math.number_in_formula",
 	"unsupported_qed_definition": "proof.qed_untyped", "unsupported_qed_context": "proof.qed_untyped",
 	"unsupported_graphic_source":     "figure.source_unsupported",
 	"unsupported_external_link":      "link.unsupported",
@@ -166,6 +166,7 @@ func newBuilder(input BuildInput) *builder {
 }
 
 func (b *builder) runPostPasses(doc *Document) {
+	b.reportForeignInCode()
 	if proofs := b.inferProofs(doc.Root); proofs > 0 {
 		b.diagnostics.Add("structure.proof_inferred", fmt.Sprintf("%d proofs written without an environment (a styled Proof heading and a "+
 			"QED mark at a paragraph end) are marked as proofs", proofs), int64(proofs))
@@ -221,7 +222,7 @@ func (b *builder) assemble() *Document {
 	}
 	labels := map[string]*Label{}
 	for _, target := range b.reading.targets {
-		labels[target.label] = &Label{Target: b.targetID(target), Number: new(target.number), Status: "verified"}
+		labels[target.label] = &Label{Target: b.targetID(target), Number: new(target.number), Counter: target.counter, Status: "verified"}
 	}
 	doc := &Document{SchemaVersion: "paper-0.1", Profile: "paper-reading-diagnostic-v1", Status: "diagnostic",
 		Identity: b.identity, Root: b.uid("main", int64(0)), Nodes: b.nodes, MainBlockOrder: mainOrder,

@@ -254,24 +254,45 @@ end
 -- Whether an \item is open: from \@item (which sets the label box) to the paragraph that takes the box. Every box
 -- captured meanwhile is the item's label (item_label on its flow_candidate), never a box the author typed at a paragraph's
 -- start (`$\bullet$ text`).
-local item_open, item_boxes = false, 0
-function M.item_open(flag) item_open, item_boxes = flag, 0 end
+-- An open item has the level of the vertical list it stands in, the number of its boxes, and in inner the level of a list
+-- inside a box packed on its own (a footnote or a small page in a line of a tabbing) once a paragraph or an item has come
+-- there: that paragraph takes no label of the item, and the boxes of its list are none. The items of that list are open
+-- inside the item: the last of items is the innermost.
+local items = {}
 
--- Whether a paragraph is open on the current vertical list: an unrestricted horizontal level above the nearest
--- vertical one. \@item packs its label boxes in vertical mode; a box packed inside a paragraph is the paragraph's own
+-- The level of the nearest vertical list, and whether a paragraph is open on it: an unrestricted horizontal level above
+-- it. \@item packs its label boxes in vertical mode; a box packed inside a paragraph is the paragraph's own
 -- (flushleft's `\item\relax` packs no box, papers/0198: the author's `{\color{red}$\blacksquare$} text` is no label).
 local vertical_mode, horizontal_mode
 for id, name in pairs(tex and tex.getmodevalues and tex.getmodevalues() or {}) do
   if name == 'vertical' then vertical_mode = id elseif name == 'horizontal' then horizontal_mode = id end
 end
-local function in_paragraph()
-  if not horizontal_mode then return false end
-  for level = tex.nest.ptr, 0, -1 do
+local function vertical_list()
+  local paragraph = false
+  for level = horizontal_mode and tex.nest.ptr or -1, 0, -1 do
     local mode = tex.nest[level].mode
-    if mode == horizontal_mode then return true end
-    if mode == vertical_mode or mode == -vertical_mode then return false end
+    if mode == horizontal_mode then paragraph = true end
+    if mode == vertical_mode or mode == -vertical_mode then return level, paragraph end
   end
-  return false
+  return 0, paragraph
+end
+-- Whether a list on the level stands inside a box packed on the item's list.
+local function boxed_in(item, level) return level > item.level and tex.nest[item.level + 1].mode == -horizontal_mode end
+-- The innermost open item once the lists deeper than the level are left.
+local function item_at(level)
+  while #items > 0 and items[#items].level > level do items[#items] = nil end
+  return items[#items]
+end
+function M.item_open()
+  local level = vertical_list()
+  -- The item before it in its list, and those around a list that stands in no box of theirs, are over.
+  local outer = item_at(level - 1)
+  while outer and not boxed_in(outer, level) do
+    items[#items] = nil
+    outer = items[#items]
+  end
+  if outer and (not outer.inner or level < outer.inner) then outer.inner = level end
+  items[#items + 1] = {level = level, boxes = 0}
 end
 
 -- The float each caption context belongs to (0 for a caption outside any float).
@@ -292,10 +313,14 @@ end
 
 local function foreign_paragraph(n, state)
   local prior = owner_contexts[node.has_attribute(n, owner_attr)]
+  -- Of the notes of a page set run-in, one is read at a time (relatex-flow-notes.lua).
+  local other = M.run_in and M.run_in(prior, n)
+  if other ~= nil then return other end
   -- A paragraph of the same context is one paragraph broken by a display, never foreign. Entity 0 is no
   -- context: every paragraph before the first section has it, so a title page set as a minipage inside a
-  -- paragraph (CSL.cls, arXiv 2210.07084) would otherwise read all of it as the enclosing paragraph's.
-  if not prior or (prior.entity == state.entity and state.entity ~= 0) then return false end
+  -- paragraph (CSL.cls, arXiv 2210.07084) would otherwise read all of it as the enclosing paragraph's. A picture in a
+  -- box of its own size is the line's there too (relatex-flow-picture.lua).
+  if not prior or (prior.entity == state.entity and (state.entity ~= 0 or n == state.picture)) then return false end
   return (prior.group == 'paragraph' or foreign_caption(prior, state)) and not recomposed_math(n, prior, state)
 end
 
@@ -307,9 +332,12 @@ local function paragraph_boundary(n, state)
   if state.group ~= 'paragraph' then return end
   local previous = node.has_attribute(n, owner_attr)
   local context = owner_contexts[previous]
-  if not context or context.group ~= 'paragraph' then return end
   local slot = #state.items + 1
-  if state.paragraph and state.paragraph ~= previous and #state.items > 0 then
+  if context and context.group == 'align_set' then state.cell_text = slot end
+  if not context or context.group ~= 'paragraph' then return end
+  -- A small page behind text of the cell itself stands on its line, whatever paragraph another cell ended with.
+  local beside = state.cell_text == slot - 1 and slot > 1 and state.items[slot - 1].table_cell and not (state.breaks and state.breaks[slot - 1])
+  if state.paragraph and state.paragraph ~= previous and #state.items > 0 and not beside then
     state.space = ' '
     state.starts[slot] = true
     emit('slot_fact', {type='paragraph_boundary',
@@ -323,12 +351,21 @@ local function paragraph_boundary(n, state)
   state.paragraph = previous
 end
 
-local function prior_space(n, item)
+-- state.space_glue of a space only the end of a line stands for.
+local LINE_END = {}
+
+local function prior_space(n, item, state)
   local context = owner_contexts[node.has_attribute(n, owner_attr)]
   if not context or context.group ~= 'paragraph' or not context.items then return end
   local original = context.items[node.has_attribute(n, slot_attr)]
   if original and original.type == item.type and original.text == item.text
-      and original.table_cell == item.table_cell and original.space == ' ' then return ' ' end
+      and original.table_cell == item.table_cell then
+    if original.space == ' ' then return ' ' end
+    -- A line TeX broke inside the paragraph where no space stands (behind a slash or a dash, between Chinese characters):
+    -- the end of the line is no space. A break at the author's \hfill still parts two words.
+    local at = node.has_attribute(n, slot_attr)
+    if state.space_glue == LINE_END and at > 1 and not state.starts[#state.items + 1] and (context.fills[at] or 0) <= 0 then return '' end
+  end
 end
 
 -- A rule with a size running to its box (\vrule in a line, an \hrule across a vbox) is
@@ -380,6 +417,11 @@ end
 
 local function accented_text(n, state)
   local text = character(n)
+  local row = state.under_letter
+  local last = row and not accent_set(n) and state.items[#state.items]
+  local under = last and M.mark_under and
+    M.mark_under(text, require('relatex-text-symbols').accent(n, text), last.text, row.below or (state.raise or 0) < row.raise)
+  if under then return under, last end
   local mark = (state.accent_box or accent_set(n)) and require('relatex-text-symbols').accent(n, text)
   if mark then
     state.accent = mark
@@ -459,10 +501,10 @@ end
 local function record_user_kern(n, state)
   if n.id ~= kern or n.kern <= 0 or n.subtype ~= kern_subtype() then return false end
   if #state.items > 0 or (state.gaps or 0) > 0 then
-    state.gap_width = (state.gap_width or 0) + n.kern
+    require('relatex-wide-space').add(state, n.kern)
   end
   local last = state.items[#state.items]
-  if last and last.type == 'text' then
+  if last and (last.type == 'text' or last.type == 'math') then
     emit('slot_fact', {type = 'kern', owner = owner, slot = #state.items, width = n.kern})
   end
   return true
@@ -479,6 +521,8 @@ end
 -- The interword glue itself shrinks to its space less its shrink, so a set width that reaches
 -- that narrowest word space is one too (a two-digit chapter number fills more of \numberline's
 -- box: amsldoc's "10 Error messages" leaves 0.35em).
+-- The fonts of formulas have no space: after a formula (a contents entry that ends in $\sqrt{n}$, decision 221) a third of the em counts,
+-- which is the space of the text fonts.
 local SET_TOLERANCE = 0.01
 local function set_word_gap(n, state, box)
   -- Only a horizontal box sets a gap between words: a vertical box's \vss (the raised A of the
@@ -486,8 +530,10 @@ local function set_word_gap(n, state, box)
   if not box or box.id ~= hlist or state.group == 'math' or state.role == 'code' or not state.font then return false end
   local parameters = font.getfont(state.font)
   local space = parameters and parameters.parameters.space or 0
+  if parameters and space <= 0 then space = (parameters.parameters.quad or 0) / 3 end
   local narrowest = space - (parameters and parameters.parameters.space_shrink or 0)
   return space > 0 and node.effective_glue(n, box) >= narrowest * (1 - SET_TOLERANCE)
+    and not (M.formula_part and M.formula_part(box.head))
 end
 
 -- Word-space rules an area module registers: a glue or kern its predicate
@@ -513,7 +559,7 @@ local function apply_negative_gap(n, state)
   local width
   if n.id == kern and kern_subtype() and n.subtype == kern_subtype() then width = n.kern end
   if n.id == glue and (n.subtype == 0 or n.subtype == 13) then width = n.width end
-  if not width or width >= 0 then return false end
+  if not width or width >= 0 or require('relatex-leaders').overlaps(n) then return false end
   -- ulem's \uline sets each word as rule leaders of the word's width (between two overlaps of minus a pixel), then a
   -- kern of minus that width, then the word: the kern takes back its own leaders, not the word space before them
   -- ("shows that the \uline{expected optimism}", papers2/0482). A kern that closes a run of glue and kerns holding
@@ -526,7 +572,7 @@ local function apply_negative_gap(n, state)
   end
   if leaders and advance == 0 then return false end
   if #state.items > 0 or (state.gaps or 0) > 0 then
-    state.gap_width = (state.gap_width or 0) + width
+    require('relatex-wide-space').add(state, width)
     if (state.gaps or 0) > 0 and state.gap_width <= hairline(state) then
       state.space, state.space_glue, state.gaps = '', nil, 0
     end
@@ -536,17 +582,40 @@ end
 
 -- The rows of an overlay (\ooalign: \baselineskip 0pt and \lineskiplimit -\maxdimen, the circle
 -- of \textcircled over its digit) share one baseline: the interline glue after a row takes back
--- its depth and the next row's height, so the next row starts no lower. Such a row ends no word.
+-- its depth and the next row's height, so the next row starts no lower. Such a row ends no word. Nor does a letter over its
+-- mark (\d, \b: \oalign with a \lineskip of .25ex): the mark's baseline is half an x-height under the letter's box, and
+-- a line of text is as high as its letters. A bold dot is 0.6 of an x-height away. A mark is one sign under one letter
+-- (\accent sets an accent over it between two kerns): in large type the rows of a \shortstack stand as near.
+local MARK_ROOM = 0.7
+local hidewidth = -1000 * 65536
+local function row_signs(list, font_id)
+  local signs = 0
+  for n in node.traverse(list) do
+    if n.id == glyph then signs, font_id = signs + 1, font_id or n.font
+    elseif n.id == kern and n.subtype == accentkern then signs = signs - 0.5
+    elseif n.id == hlist or n.id == vlist then
+      local inner, inner_font = row_signs(n.head, font_id)
+      signs, font_id = signs + inner, inner_font
+    end
+  end
+  return signs, font_id
+end
 local function overlaid_row(n)
-  local advance = n.depth or 0
+  local room = 0
   local following = n.next
   while following and following.id ~= hlist and following.id ~= vlist do
-    if following.id == glue or following.id == kern then advance = advance + (following.width or following.kern or 0) end
+    if following.id == glue or following.id == kern then room = room + (following.width or following.kern or 0) end
     following = following.next
   end
   -- Without measured heights (a box the unit harness builds) nothing overlays.
   if not following or n.depth == nil or following.height == nil then return false end
-  return advance + following.height <= 0
+  room = room + following.height
+  if n.depth + room <= 0 then return true end
+  local signs, id = row_signs(following.head)
+  if signs ~= 1 or row_signs(n.head) ~= 1 then return false end
+  local size = id and font.getfont(id)
+  local x_height = size and size.parameters and size.parameters.x_height or 0
+  return n.depth <= x_height and room < MARK_ROOM * x_height, true
 end
 
 -- The width a row sets before its first glyph, rule or formula: the left margin and the tab fields
@@ -589,15 +658,15 @@ local function first_read(list)
   return nil
 end
 
--- Whether a row of the vertical list comes before the row. The list is walked forward from its head: the
+-- The row of the vertical list before the row. The list is walked forward from its head: the
 -- first node's prev need not be nil (an alignment's rows keep a prev to TeX's own list head, whose stale prev
 -- points back at the row), so walking prev pointers circled for ever (arXiv 2007.08523, an align after an eqnarray).
 local function row_before(head, n)
+  local before
   for m in node.traverse(head) do
-    if m == n then return false end
-    if m.id == hlist then return true end
+    if m == n then return before end
+    if m.id == hlist and not (M.empty_formula_row and M.empty_formula_row(head, m)) then before = m end
   end
-  return false
 end
 
 -- Whether another line (an hlist) follows the line in its vertical list.
@@ -704,7 +773,12 @@ local function space_before_captured_math(n, state)
   local owner_id, slot = node.has_attribute(n, owner_attr), node.has_attribute(n, slot_attr)
   local context = owner_contexts[owner_id]
   local first = context and context.items and slot and context.items[slot]
-  if not (first and first.type == 'math' and first.position == 1) then return end
+  if not (first and first.type == 'math') then return end
+  -- Behind the first glyph the space is the formula's own ("$20~\mathrm{dB}$, QPSK"), and stands before nothing that follows it.
+  if first.position ~= 1 then
+    state.space, state.space_glue, state.gaps, state.gap_width = '', nil, 0, 0
+    return
+  end
   local key = owner_id .. ':' .. slot
   if not recorded_math_space[key] or state.space ~= '' then
     recorded_math_space[key] = true
@@ -752,6 +826,7 @@ local function collect(head, state, overwrite, box)
     if n.id == glyph then state.font = n.font end
     if foreign_paragraph(n, state) then
       -- Repacking an independent paragraph must preserve its existing owner.
+      state.foreign = true
     elseif M.graphic_of(n) then
       local item = {type = 'graphic', graphic = M.graphic_of(n), space = state.space,
         width = n.width, height = n.height, depth = n.depth}
@@ -792,10 +867,11 @@ local function collect(head, state, overwrite, box)
         if item and item.type == 'image' then
           -- Source use and native resource identity were bound before packing.
         elseif item then
-          item.type = 'math'
+          -- A formula among struck-out words is struck out with them (decision 260). A line under one is a part of it.
+          item.type, item.decoration = 'math', decoration(n) == 3 and 'strike' or nil
           node.set_attribute(n, fragment_attr, item.fragment)
         elseif n.id == glyph then
-          local text = accented_text(n, state)
+          local text, letter = accented_text(n, state)
           item = {type = 'text', text = text or '[unmapped]'}
           -- A known symbol font's glyph with no character keeps its name (marvosym's Tumbler),
           -- which a screen reader speaks in place of the character.
@@ -809,6 +885,8 @@ local function collect(head, state, overwrite, box)
             -- small-caps word inside a heading) keeps its own style (paper 0593).
             if not item.style and n.font and n.font > 0 then item.font = n.font end
           end
+          -- A mark under a letter is of the letter's run, also when it is set in a smaller font (\textcommabelow).
+          if letter then item.style, item.font = letter.style, letter.font end
           item.decoration = text_decorations[decoration(n)]
         else
           item = {type = 'unsupported', text = '[rule]', width = n.width, height = n.height, depth = n.depth}
@@ -827,7 +905,7 @@ local function collect(head, state, overwrite, box)
             item.tag_style = n.font
           end
         end
-        local ref = node.has_attribute(n, reference_attr)
+        local ref = item.type ~= 'symbol' and node.has_attribute(n, reference_attr)
         if ref then
           item.reference = ref
           -- A reference printed inside a formula (\eqref in its \text{}) has no flow text:
@@ -855,10 +933,14 @@ local function collect(head, state, overwrite, box)
         -- A containing paragraph may repack the already broken lines of a
         -- p/m/b cell in the same entity. Its discarded break glue is still
         -- known by the original scalar slot; preserve that logical space.
-        item.space = prior_space(n, item) or state.space
+        item.space = prior_space(n, item, state) or state.space
+        -- A fill of the paragraph itself (REVTeX's \hfil before the page number of a contents entry) parts two words, decision 226.
+        if item.space == '' and state.fills and #state.items > 0 and (state.fills[#state.items + 1] or 0) > 0 then item.space = ' ' end
         if item.type == 'text' and item.space == ' ' and n.id == glyph then
           item.space_style = foreign_space_style(state.space_glue, n.font)
         end
+        require('relatex-wide-space').record(emit, state, item, owner,
+          item.type ~= 'math' and node.has_attribute(n, owner_attr) or nil, hairline(state))
         state.space, state.space_glue, state.gaps, state.gap_width = '', nil, 0, 0
         state.items[#state.items + 1] = item
         note_role(state, n)
@@ -881,10 +963,14 @@ local function collect(head, state, overwrite, box)
         space_before_owned_text(n, state)
         state.space, state.space_glue, state.gaps, state.gap_width = '', nil, 0, 0
       end
+    elseif state.under_letter and n.id == glue and n.width == hidewidth then
+      -- What centres a mark under its letter (\hidewidth) is no word space.
     -- A box leader set once (acmart's affiliation comma, \cleaders\copy\@ACM@commabox) is that box's
     -- text; a fill that repeats its box (\dotfill) stays a gap (relatex-leaders).
     elseif n.id == glue and n.leader and require('relatex-leaders').single_copy(n, box) then
       collect(n.leader, state, overwrite, box)
+    elseif (n.id == kern or n.id == glue) and require('relatex-wide-space').own_room(n, box, state) then
+      -- the room of a scaled, included or drawn thing, no space
     -- Glue wider than the hairline is a word space: a plain interword one, and zero-width
     -- fill (\numberline's \hfil, the \hss before a page number) where its box sets it as wide
     -- as the font's interword space. Zero-width glue below that is a break opportunity, not a
@@ -893,7 +979,7 @@ local function collect(head, state, overwrite, box)
     elseif n.id == glue and (n.subtype == 13 or n.subtype == 0)
         and (n.width > hairline(state) or set_word_gap(n, state, box)) then
       local effective = n.width > hairline(state) and n.width or node.effective_glue(n, box)
-      state.gap_width = (state.gap_width or 0) + effective
+      require('relatex-wide-space').add(state, effective)
       if state.gap_width > hairline(state) then
         if n.subtype == 13 and M.text_styles and M.text_styles.space_glue then M.text_styles.space_glue(state.font, n) end
         state.space, state.gaps = ' ', (state.gaps or 0) + 1
@@ -912,8 +998,10 @@ local function collect(head, state, overwrite, box)
     -- the paragraph's line: the words on the two lines are two words.
     elseif n.id == penalty and n.penalty <= -10000 and state.group == 'paragraph' and not box then
       state.space, state.gaps, state.gap_width = ' ', 0, 0
+    elseif n.id == glue and n.width >= 0 and (n.stretch_order or 0) > 0 and state.fills and not box then
+      state.fills[#state.items + 1] = (state.fills[#state.items + 1] or 0) + n.stretch * 2.0 ^ (16 * n.stretch_order)
     elseif word_gap(n, state) then
-      state.gap_width = (state.gap_width or 0) + n.kern
+      require('relatex-wide-space').add(state, n.kern)
       if state.gap_width > hairline(state) then
         state.space, state.gaps = ' ', (state.gaps or 0) + 1
       end
@@ -931,11 +1019,32 @@ local function collect(head, state, overwrite, box)
       if not outer and n.shift and n.shift ~= 0 then state.raise = (raise or 0) - n.shift end
       state.in_vlist = n.id == vlist
       state.positioned = positioned or (graphics and graphics.limits and graphics.limits.positioned(n))
+      local read, foreign = #state.items, state.foreign
+      local space, space_glue, gaps, gap_width = state.space, state.space_glue, state.gaps, state.gap_width
+      state.foreign = false
+      local boxed = state.boxed
+      if not boxed and state.group == 'paragraph' then state.picture = M.lone_picture and M.lone_picture(n, graphics) end
+      state.boxed = boxed or n.id == vlist
+      local before = vertical_line and n.subtype ~= line_subtype and row_before(head, n)
+      local overlaid, below
+      if before and before.subtype ~= line_subtype then overlaid, below = overlaid_row(before) end
+      local under_letter = state.under_letter
+      -- One sign over or under one letter may be a mark of it (relatex-flow-marks.lua).
+      if overlaid and row_signs(n.head) == 1 and row_signs(before.head) == 1 then
+        state.under_letter = {below = below, raise = state.raise or 0}
+      end
       collect(n.head, state, overwrite, n)
-      state.in_vlist, state.positioned, state.raise = outer, positioned, raise
+      -- The spaces inside a box that holds only another paragraph's text (a minipage in a line) are no spaces of this one.
+      if state.foreign and #state.items == read then
+        state.space, state.space_glue, state.gaps, state.gap_width = space, space_glue, gaps, gap_width
+      end
+      state.foreign = foreign or state.foreign
+      state.in_vlist, state.positioned, state.raise, state.boxed = outer, positioned, raise, boxed
+      state.under_letter = under_letter
       -- A row of a box after another row starts a line: the item that opens it is recorded with the width the
-      -- row sets before its text (the tab indent), so the reading ends the line before it.
-      if vertical_line and n.subtype ~= line_subtype and row_before(head, n) then
+      -- row sets before its text (the tab indent), so the reading ends the line before it. A row set over the one before
+      -- it, or a mark under it, starts none; the number of a line (lineno) beside a line of a paragraph does.
+      if before and not overlaid then
         local who, slot = first_read(n.head)
         if who then emit('flow_row', {owner = who, slot = slot, indent = (leading_width(n.head))}) end
       end
@@ -945,11 +1054,12 @@ local function collect(head, state, overwrite, box)
       -- line ends in a hyphen: a literal one, or the layout-only hyphen a discretionary break inserted
       -- (its word goes on). A box of one line (the raised A of the \LaTeX logo) breaks nothing, nor
       -- does a row the next row overlays (\ooalign).
-      if vertical_line and following_line(head, n) and not overlaid_row(n) then
+      if vertical_line and following_line(head, n) and not overlaid_row(n)
+          and not (M.last_formula_row and M.last_formula_row(head, n, box, hairline(state))) then
         local last = state.items[#state.items]
         state.gap_width = 0
         if last and not (last.text and last.text:sub(-1) == '-') and not hyphenated_line(n) then
-          state.space, state.gaps = ' ', 0
+          state.space, state.gaps, state.space_glue = ' ', 0, LINE_END
           state.breaks = state.breaks or {}
           state.breaks[#state.items] = true
         end
@@ -979,28 +1089,39 @@ end
 -- RELATEX_LEAN (see relatex.lua): the text flow is read for the document, not for the SyncTeX.
 local LEAN = os.getenv('RELATEX_LEAN') ~= nil
 
-function M.capture(head, group, entity, role)
+-- What the owner of a node was captured as: {group, entity, role, box, items, ...}, nil for a node of no owner.
+function M.context_of(n) return owner_contexts[node.has_attribute(n, owner_attr)] end
+
+-- box: the print-tree box the text belongs to, where it is not the one in force.
+function M.capture(head, group, entity, role, box)
   if LEAN or not emit then return end
+  local tree = _G.ltd and _G.ltd.tree
+  box = box or tree and tree.current_box() or 0
   owner = owner + 1
-  owner_contexts[owner] = {group = group or 'box', entity = entity}
+  owner_contexts[owner] = {group = group or 'box', entity = entity, role = role, box = box}
   if M.text_styles then M.text_styles.new_owner() end
-  local state = {items = {}, starts = {}, space = '', entity = entity, group = group or 'box', role = role}
+  local state = {items = {}, starts = {}, fills = {}, space = '', entity = entity, group = group or 'box', role = role}
   collect(head, state, group == 'paragraph' or group == 'math')
   owner_contexts[owner].items = state.items
-  owner_contexts[owner].starts = state.starts
+  owner_contexts[owner].starts, owner_contexts[owner].fills = state.starts, state.fills
   -- \@item ends the paragraph before it itself (a paragraph captured with no label box yet is that one); the paragraph
   -- that takes the label box is the first captured after a box, and it is not the label.
-  local labelled = item_open and group ~= 'paragraph' and not in_paragraph()
-  if item_open then
-    if group ~= 'paragraph' then item_boxes = item_boxes + 1 elseif item_boxes > 0 then item_open, item_boxes = false, 0 end
+  local labelled = false
+  local level, in_paragraph = 0, false
+  if #items > 0 then level, in_paragraph = vertical_list() end
+  local item = item_at(level)
+  if item then
+    if item.inner and level < item.inner then item.inner = nil end
+    labelled = group ~= 'paragraph' and not in_paragraph and not item.inner
+    if group ~= 'paragraph' then item.boxes = item.boxes + 1
+    elseif item.boxes > 0 and boxed_in(item, level) then item.inner = item.inner or level
+    elseif item.boxes > 0 then items[#items] = nil end
   end
   if #state.items > 0 then
     -- The print-tree box entity in force as the owner is captured (relatex-tree): the reading takes note membership
     -- from it (go/internal/notes/membership.go).
-    local tree = _G.ltd and _G.ltd.tree
-    local box_entity = tree and tree.current_box() or 0
     emit('flow_candidate', {owner = owner, group = group or 'box', entity = entity, role = role, items = state.items,
-      item_label = labelled or nil, box_entity = box_entity > 0 and box_entity or nil})
+      item_label = labelled or nil, box_entity = box > 0 and box or nil})
     if state.roles then _G.ltd.roles.note_items(owner, state.roles, #state.items) end
     if state.roles or state.marks then _G.ltd.roles.note_entries(owner, state.roles, state.marks, state.breaks, #state.items, role) end
   end
@@ -1122,28 +1243,6 @@ function M.reset_boxes()
   scales = {{1, 1}}
 end
 
-local function offset_in(container, child)
-  if container.id == vlist then return node.has_field(child, 'shift') and child.shift or 0 end
-  return child == container.head and 0 or node.rangedimensions(container, container.head, child)
-end
-
--- A rule inside a box narrower than itself (\rlap, \llap: a \colorbox or listing
--- background) is painted under what follows; its margins place it as in that box.
-local function overlay_margins(n)
-  if n.width <= 0 then return nil end
-  for i = #boxes, 1, -1 do
-    local outer = boxes[i]
-    if outer.id == hlist and outer.width < n.width then
-      local x, child = 0, n
-      for j = #boxes, i, -1 do
-        x = x + offset_in(boxes[j], child)
-        child = boxes[j]
-      end
-      return x, outer.width - x - n.width
-    end
-  end
-end
-
 -- A collected glyph painted in a fill other than black records that color at shipout, by its
 -- flow slot (the text counterpart of rule_paint). Black is the default and is not recorded.
 function M.audit_text_color(n, page)
@@ -1165,7 +1264,8 @@ function M.audit_running_rule(n, parent, page)
   local id, slot = node.has_attribute(n, owner_attr), node.has_attribute(n, slot_attr)
   if n.id == rule and parent and id and slot then
     local color = fill_color(colors[#colors])
-    local left, right = overlay_margins(n)
+    local left, right = M.overlay_margins(n, boxes)
+    if not color and left == 0 and right == -n.width then color = M.black_ground(n, boxes, scales[#scales][2]) end
     local x, y = scales[#scales][1], scales[#scales][2]
     if running_rule(n) or color or left or x ~= 1 or y ~= 1 then
       local function size(value, box, factor) return round((value == running and box or value) * factor) end

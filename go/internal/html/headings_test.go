@@ -131,10 +131,12 @@ func TestAuthorMetaTagsAreCleanPerAuthor(t *testing.T) {
 func TestPageStyleReflowTypographyAndPrint(t *testing.T) {
 	for _, want := range []string{
 		"body { max-width: 50rem;",
-		".table-scroll { overflow-x: auto; max-width: 100%; }",
+		".table-scroll { overflow-x: auto; max-width: 100%; padding-block: .25rem; }",
 		// Stacked accents and deep fractions need vertical clearance inside the scroller.
 		".display_math { margin: 1rem 0; overflow-x: auto; max-width: 100%; padding: .75rem .25rem; }",
-		`.display_math:has(mpadded[voffset] mpadded[voffset^="-"]) { padding-bottom: max(2rem, 24pt); margin-bottom: 0; }`,
+		`munder[accentunder="true"] > mo:last-child { line-height: 0; }`,
+		"mpadded:has(> mpadded > mrow > mo[minsize]) { transform: translateX(50%); }",
+		"mpadded > mpadded > mrow:has(> mo[minsize]) { transform: translateX(-50%); }",
 		`img, svg[data-kind="image"] { background: var(--figure-bg); max-width: 100%; }`,
 		`@media (max-width: 720px) { img, svg[data-kind="image"] { height: auto !important; } }`,
 		"h1.title { font-size: 1.85rem; font-weight: 700;",

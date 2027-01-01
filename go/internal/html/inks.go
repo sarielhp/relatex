@@ -113,17 +113,32 @@ func (p *Paper) hiddenText(html, color string) string {
 	if color == "" || p.fill != "" { // text on an author's fill is painted: never hidden
 		return html
 	}
-	if p.hiddenInks == nil {
-		p.hiddenInks = map[string]bool{}
-		if p.doc != nil && p.doc.Nodes != nil {
-			p.hiddenInks = contrast.HiddenOf(p.doc)
-		}
-	}
-	if !p.hiddenInks[color] {
+	if !p.hidden(color) {
 		return html
 	}
 	// a link inside hidden text leaves the tab order too: hidden content holds nothing focusable
 	// (WCAG 4.1.2, axe aria-hidden-focus)
 	html = strings.ReplaceAll(html, "<a ", "<a tabindex=\"-1\" ")
 	return strings.Replace(html, "data-kind=", "aria-hidden=\"true\" data-kind=", 1)
+}
+
+// hidden is whether a colour is one the author hid text in.
+func (p *Paper) hidden(color string) bool {
+	if p.hiddenInks == nil {
+		p.hiddenInks = map[string]bool{}
+		if p.doc != nil && p.doc.Nodes != nil {
+			p.hiddenInks = contrast.HiddenOf(p.doc)
+		}
+	}
+	return p.hiddenInks[color]
+}
+
+// mathInk is inkColor for a part of a formula, "" for one shown in the text's colour: a hidden ink on the page's paper,
+// as whether something the document does not record is painted behind the formula is not known (on an author's fill the
+// ink is painted), and every ink in Markdown, which has no stylesheet to name it.
+func (p *Paper) mathInk(color string) string {
+	if p.pixelTables || p.fill == "" && p.hidden(color) {
+		return ""
+	}
+	return p.inkColor(color)
 }

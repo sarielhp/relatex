@@ -127,9 +127,16 @@ func digest(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// cacheEpoch separates the outcomes kept since a run goes on behind every stop from older ones, which hold nothing for the formulas
+// behind the sixth.
+const cacheEpoch = "every-stop"
+
+// cacheKey names what the typeset MathML of a candidate depends on: its source, the preamble with the macros, the collector and the TeX
+// installation, whose update may set the same source differently.
 func (v *verification) cacheKey(item candidate) string {
 	if v.prefix == "" {
-		v.prefix = digest(strings.Join([]string{v.preamble(), macroBlock(v.macros), collectorDigest(v.root)}, "\x00"))
+		v.prefix = digest(strings.Join([]string{cacheEpoch, v.preamble(), macroBlock(v.macros), collectorDigest(v.root), v.doctor.Fingerprint()},
+			"\x00"))
 	}
 	return digest(v.prefix + "\x00" + item.source)
 }

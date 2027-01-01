@@ -2,6 +2,7 @@ package theorems
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -34,6 +35,7 @@ func Theorem(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	first, rest := parts[index], parts[index+1:]
 	lead := headParagraph(ctx, first)
 	head, _ := TheoremHead(ctx, env, node, lead)
+	head.stop = printedStop(markup.Marked(lead)[:head.end])
 	if lead != first {
 		// The head opens the first item of a list that opens the theorem: the list is the body, without the head.
 		if theoremsOf(ctx).headSkips == nil {
@@ -41,7 +43,7 @@ func Theorem(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 		}
 		theoremsOf(ctx).headSkips[lead.ID] = head.skip
 		first, rest = nil, parts[index:]
-	} else if len(rest) > 0 && theoremTitleOnly(first, head) && titleBarParagraph(ctx, rest[0], first) {
+	} else if len(rest) > 0 && theoremTitleOnly(first, head) && leavesOutTitleBar(ctx, rest[0], first) {
 		// A theme draws a theorem's title bar as a picture right after its title paragraph; the
 		// picture owns the title paragraph's glyphs inside its box and shows the title again,
 		// which the head printed, so it is not body content.
@@ -67,7 +69,7 @@ func beamerBlock(ctx *core.Ctx, env core.Env, node *paperdoc.Node) (string, bool
 	}
 	parts := ctx.ChildNodes(node)
 	if len(parts) > 1 && blockTitlePrinted(node, parts[0]) &&
-		titleBarParagraph(ctx, parts[1], parts[0]) {
+		leavesOutTitleBar(ctx, parts[1], parts[0]) {
 		filtered := *node
 		filtered.Children = slices.Concat(node.Children[:1], node.Children[2:])
 		node = &filtered
@@ -94,10 +96,11 @@ func theoremTitleOnly(first *paperdoc.Node, head Head) bool {
 	return strings.TrimSpace(text[head.end:]) == ""
 }
 
-// titleBarParagraph reports whether a paragraph is a theme's title-bar picture directly after a
+// leavesOutTitleBar reports whether a paragraph is a theme's title-bar picture directly after a
 // printed title: a drawn image with no other content than white space beside it, not described
-// as content, whose recorded picture box holds glyphs owned by the title paragraph.
-func titleBarParagraph(ctx *core.Ctx, part, titleNode *paperdoc.Node) bool {
+// as content, whose recorded picture box holds glyphs owned by the title paragraph. The picture
+// is then recorded for the export's report as left out.
+func leavesOutTitleBar(ctx *core.Ctx, part, titleNode *paperdoc.Node) bool {
 	if part == nil || part.Type != "paragraph" {
 		return false
 	}
@@ -111,8 +114,19 @@ func titleBarParagraph(ctx *core.Ctx, part, titleNode *paperdoc.Node) bool {
 			return false
 		}
 	}
-	return image != nil && titleBarImage(ctx, image, titleNode)
+	if image == nil || !titleBarImage(ctx, image, titleNode) {
+		return false
+	}
+	state := theoremsOf(ctx)
+	if state.titleBars == nil {
+		state.titleBars = map[string]bool{}
+	}
+	state.titleBars[*image.ID] = true
+	return true
 }
+
+// TitleBars is the image ids of the title bars left out, sorted: the title each shows is printed as its block's head.
+func TitleBars(ctx *core.Ctx) []string { return slices.Sorted(maps.Keys(theoremsOf(ctx).titleBars)) }
 
 // titleBarImage reports whether a span is a theme's title-bar picture: a PDF crop with no
 // alternative text that is not explicitly non-decorative, whose recorded picture box holds
@@ -176,7 +190,7 @@ func titleDescentBP(titleNode *paperdoc.Node) float64 {
 	if size == 0 {
 		size = 10
 	}
-	return 0.35 * size
+	return float64(0.35 * size)
 }
 
 func theoremCall(ctx *core.Ctx, env core.Env, node, first *paperdoc.Node, rest []*paperdoc.Node, head Head, label string) string {
@@ -209,7 +223,16 @@ func theoremCall(ctx *core.Ctx, env core.Env, node, first *paperdoc.Node, rest [
 		return strings.Join(parts, "\n\n")
 	})
 	suffix := ctx.LabelSuffix(label, head.number != nil, head.number)
+	if directive.Override == nil && !ctx.Scope.TopLevel() && theoremsOf(ctx).switchedInside[helper.kind] {
+		directive.Override = head.number
+	}
 	args := theoremArguments(head, directive, isRestated)
+	if head.stop != helper.ends {
+		args = append(args, strings.TrimPrefix(stopArgument("stop", head.stop), ", "))
+	}
+	if head.ornament > 0 {
+		args = append(args, "mark: ["+headMark(ctx, env, first, head.ornament)+"]")
+	}
 	// A restatement that carries a label is referred to: it needs a numbering to be referred to.
 	if isRestated && head.number != nil && strings.Contains(suffix, "<") {
 		args = append(args, "referable: true")
@@ -220,6 +243,12 @@ func theoremCall(ctx *core.Ctx, env core.Env, node, first *paperdoc.Node, rest [
 	}
 	lines = append(lines, call+"["+body+"]"+suffix)
 	return strings.Join(lines, "\n")
+}
+
+// headMark is the spans of the mark a head opens with, as Typst: the theorem writes the head's name and number
+// itself, so the mark before them would be skipped with them (papers4/1021 lost every "▶").
+func headMark(ctx *core.Ctx, env core.Env, first *paperdoc.Node, size int) string {
+	return strtext.Strip(ctx.Inline(markup.TakeText(first.Content, size), first.ID, 0, env))
 }
 
 // theoremTargets: the theorem's and its head paragraph's link targets at the body's start.
@@ -257,15 +286,19 @@ func theoremArguments(head Head, directive numbering.SeriesDirective, isRestated
 	return args
 }
 
+// numbersItself are the blocks inside a theorem with a number of their own.
+var numbersItself = map[string]bool{"display_math": true, "heading": true, "list_item": true, "theorem": true, "figure_float": true,
+	"table_float": true, "math_row": true, "math": true, "note": true}
+
 // elementLabel: the element's label: its own, or one set on a block inside it that prints
-// its number.
+// its number. A numbered block inside has its label for itself: Equation 1 in Theorem 1 is no other name of the theorem.
 func elementLabel(ctx *core.Ctx, node *paperdoc.Node, number *string) string {
 	if own := ctx.Labels.Own(node.ID); own != "" {
 		return own
 	}
 	found := ""
 	ctx.Walk(node.ID, func(inner *paperdoc.Node) {
-		if found != "" || number == nil {
+		if found != "" || number == nil || inner != node && numbersItself[inner.Type] {
 			return
 		}
 		for _, name := range ctx.Labels.Of(inner.ID) {
@@ -289,8 +322,12 @@ type Head struct {
 	skip       int
 	// lead is what a head printing its number first opens with ("3.2."): the number as printed.
 	lead string
+	// ornament is the characters of a mark the head opens with (LIPIcs's "▶").
+	ornament int
 	// end is the byte offset in the paragraph's text where the head ends, its trailing white space aside.
-	end int
+	end           int
+	formulaSource string // the supplement as Typst when it holds a formula
+	stop          string // what the printed head ends with: ".", ":" or ""
 }
 
 // Supplement is the theorem's printed name.
@@ -328,10 +365,17 @@ func printedTheoremHead(ctx *core.Ctx, env core.Env, node, first *paperdoc.Node,
 	}
 	derived, derivedOK := derivedTheoremHead(ctx, env, node, first, text)
 	start, end, found := paperdoc.PrintedHeadSpan(text, printed, []rune(markup.Marker)[0])
-	if !found || (derivedOK && derived.end == end) {
+	if !found {
 		return derived, derivedOK
 	}
-	return printedPatternHead(ctx, env, node, first, text, printed, start, end, derived, derivedOK)
+	head, ok := derived, derivedOK
+	if !derivedOK || derived.end != end {
+		head, ok = printedPatternHead(ctx, env, node, first, text, printed, start, end, derived, derivedOK)
+	}
+	if ok && paperdoc.HeadOrnamentEnd(printed) > 0 {
+		head.ornament = strtext.Size(text[:start+paperdoc.HeadOrnamentEnd(text[start:end])])
+	}
+	return head, ok
 }
 
 // derivedOrTranslatedHead is the head of a theorem the collector observed with no printed head.
@@ -396,7 +440,11 @@ func resolveHeadMatch(title, window string) ([]int, string) {
 func unmatchedPrintedHead(ctx *core.Ctx, env core.Env, node, first *paperdoc.Node, text, printed string, start, end int,
 	title string, derived Head, derivedOK bool) (Head, bool) {
 	if !derivedOK && title != "" && node.Semantics != nil && node.Semantics.Numbered != nil && !*node.Semantics.Numbered {
-		return printedNameHead(ctx, env, first, text, printed, start, end), true
+		head := printedNameHead(ctx, env, first, text, printed, start, end)
+		if strings.Contains(title, "$") {
+			head.formulaSource = headWithFormula(ctx, env, first, text[:start], text[start:end])
+		}
+		return head, true
 	}
 	return derived, derivedOK
 }
@@ -414,6 +462,29 @@ func printedNameHead(ctx *core.Ctx, env core.Env, first *paperdoc.Node, text, pr
 	head := headFromMatch(ctx, env, first, text, []int{start, body, start, end, -1, -1, -1, -1, -1, -1})
 	head.supplement = strings.TrimSuffix(strings.Join(strings.Fields(printed), " "), ".")
 	return head
+}
+
+// headWithFormula is the head's spans as Typst, its closing full stop dropped, when they hold a formula: the printed
+// head's characters spell ℕ as a plain N. "" for a head of text alone.
+func headWithFormula(ctx *core.Ctx, env core.Env, first *paperdoc.Node, before, window string) string {
+	spans, left, formula := []*paperdoc.Span{}, strtext.Size(window), false
+	for _, span := range markup.DropText(first.Content, strtext.Size(before)) {
+		if left <= 0 {
+			break
+		}
+		if span.Type != "text" {
+			formula = formula || span.Type == "math"
+			spans, left = append(spans, span), left-1
+			continue
+		}
+		runes := []rune(markup.ReqStr(span.Text, "text"))
+		taken := min(left, len(runes))
+		spans, left = append(spans, markup.WithText(span, strings.TrimSuffix(string(runes[:taken]), "."))), left-taken
+	}
+	if !formula {
+		return ""
+	}
+	return strings.TrimSpace(ctx.Renderer().Inline(ctx, spans, "", 0, env))
 }
 
 // numberFirstMatch reads a head printing its number first as a TheoremHeadPattern match (title group 1, number group 2,
@@ -587,12 +658,14 @@ func theoremCounter(ctx *core.Ctx, semantics *paperdoc.Semantics) (string, bool)
 
 // helper is a theorem helper: one Typst name per environment, supplement and kind.
 type helper struct {
-	key        string
-	name       string
-	kind       string
-	supplement string
-	defined    bool
-	used       bool
+	key           string
+	name          string
+	kind          string
+	supplement    string
+	defined       bool
+	used          bool
+	formulaSource string
+	ends          string // what its heads end with, by the first one
 }
 
 func theoremHelper(ctx *core.Ctx, node *paperdoc.Node, head Head) *helper {
@@ -636,7 +709,7 @@ func newHelper(ctx *core.Ctx, key, name, kind string, head Head) *helper {
 	for suffix := 2; slices.Contains(taken, name); suffix++ {
 		name = fmt.Sprintf("%s%d", base, suffix)
 	}
-	return &helper{key: key, name: name, kind: kind, supplement: head.supplement}
+	return &helper{key: key, name: name, kind: kind, supplement: head.supplement, formulaSource: head.formulaSource, ends: head.stop}
 }
 
 // theoremDirectives: a helper is defined where it is first used, and every helper of a kind
@@ -646,9 +719,15 @@ func theoremDirectives(ctx *core.Ctx, current *helper, directive numbering.Serie
 	kind := current.kind
 	reset := ""
 	if directive.Mode != nil {
+		if before := theoremsOf(ctx).kindNumbering[kind]; before != "" && !ctx.Scope.TopLevel() {
+			theoremsOf(ctx).switchedInside[kind] = true
+		}
 		theoremsOf(ctx).kindNumbering[kind] = ctx.Counters.SeriesFor(kind).Numbering(*directive.Mode)
+		counter := "counter(figure.where(kind: " + strtext.TypstString(kind) + "))"
 		if directive.Mode.Kind == "sectioned" {
-			reset = ctx.Counters.ResetBySection("counter(figure.where(kind: " + strtext.TypstString(kind) + "))")
+			reset = ctx.Counters.ResetBySection(counter)
+		} else {
+			reset = ctx.Counters.KeepOverSections(counter)
 		}
 		for _, other := range theoremsOf(ctx).theoremKinds {
 			if other.kind == kind {
@@ -670,63 +749,4 @@ func theoremDirectives(ctx *core.Ctx, current *helper, directive numbering.Serie
 		lines = append(lines, "#counter(figure.where(kind: "+strtext.TypstString(kind)+")).update("+directive.Update.String()+")")
 	}
 	return lines
-}
-
-func theoremDefinition(ctx *core.Ctx, current *helper) string {
-	current.defined = true
-	// The body style is the identity: the recorded spans carry their own italic/upright shape,
-	// so the theorem sets exactly the contrast LaTeX printed (and an \emph inside an italic
-	// theorem stays upright, with no nested #emph to flip it back).
-	style := ", body-style: it => it"
-	numbering, ok := theoremsOf(ctx).kindNumbering[current.kind]
-	if !ok {
-		numbering = `"1"`
-	}
-	return "#let " + current.name + " = ltd-theorem(" + strtext.TypstString(current.kind) + ", [" + strtext.Escape(current.supplement) + "], " +
-		"numbering: " + numbering + style + ")"
-}
-
-// ---- lists ----
-
-// theoremState is the theorems construct's own state, installed as ctx.Theorems: the head skips (kept across
-// passes), the kinds defined and their numbering (each pass), the counter registers and the proof parts (once).
-type theoremState struct {
-	// headSkips: characters of a paragraph's text a theorem's head takes (the head opens a list's first item).
-	headSkips       map[string]int
-	theoremKinds    []*helper
-	kindNumbering   map[string]string
-	counterRegister map[string]string
-	registersReady  bool
-	// proofParts: the last part of each proof a heading interrupted, by its first part (lastProofPart).
-	proofParts map[string]string
-}
-
-// HeadSkip is the characters of the paragraph's text a theorem's head takes.
-func (s *theoremState) HeadSkip(id string) int { return s.headSkips[id] }
-
-// theoremsOf is the construct's state, installed on first use.
-func theoremsOf(ctx *core.Ctx) *theoremState {
-	state, ok := ctx.Theorems.(*theoremState)
-	if !ok {
-		state = &theoremState{}
-		ctx.Theorems = state
-	}
-	return state
-}
-
-// Install puts the unit's state on the Ctx (the writer does it when it starts).
-func Install(ctx *core.Ctx) { theoremsOf(ctx) }
-
-// BeginPass starts a pass: no kind defined, no numbering chosen.
-func (s *theoremState) BeginPass(*core.Ctx) {
-	s.theoremKinds = nil
-	s.kindNumbering = map[string]string{}
-}
-
-// ResetUnitTheorems starts a unit: no kind defined or used.
-func ResetUnitTheorems(ctx *core.Ctx) {
-	for _, existing := range theoremsOf(ctx).theoremKinds {
-		existing.defined = false
-		existing.used = false
-	}
 }

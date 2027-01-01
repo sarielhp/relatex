@@ -19,6 +19,8 @@ function T.install(M, K)
   local theorem_frames = {}
   local theorem_skipped = false
   local pending_theorem, pending_proof = nil, nil
+  -- The contexts of theorems and proofs, whose heads are awaited or were.
+  local headed = {}
 
   local function within(entity, ancestor)
     while entity and entity ~= 0 do
@@ -69,7 +71,7 @@ function T.install(M, K)
     if active() and M.printed_labels then
       local context_id = K.context_id()
       M.probe.expect('proof_head', context_id, {unobserved = 'no probe'})
-      pending_proof = context_id
+      pending_proof, headed[context_id] = context_id, true
     end
   end
 
@@ -90,22 +92,38 @@ function T.install(M, K)
       theorem_register=shared.cmdname == 'assign_int' and shared.mode or nil})
     if active() and M.printed_labels then
       M.probe.expect('theorem_head', context_id, {unobserved = 'no probe'})
-      pending_theorem = context_id
+      pending_theorem, headed[context_id] = context_id, true
     end
   end
 
-  function M.theorem_head(register)
+  -- What waits for its head around a paragraph that begins inside it, 'proof' or 'theorem'; nil past another theorem or
+  -- proof, whose head the box may hold.
+  local function awaited_around(context_id)
+    local entity = context_id
+    while entity and entity ~= 0 do
+      if entity == pending_proof then return 'proof' end
+      if entity == pending_theorem then return 'theorem' end
+      if headed[entity] then return nil end
+      entity = parents[entity]
+    end
+  end
+
+  -- The paragraph that prints a head begins in its theorem. captioned: LaTeX's block module is about to print a block's
+  -- head in it; that module gives the head of a theorem that opens with a list a paragraph of its own, which begins in
+  -- the list (decision 278). Any other box is not read there: it holds an item's label.
+  function M.theorem_head(register, captioned)
     local context_id = K.context_id()
-    if pending_proof and pending_proof == context_id then
+    local kind = pending_proof == context_id and 'proof' or pending_theorem == context_id and 'theorem'
+      or captioned and awaited_around(context_id)
+    if kind == 'proof' then
       local proof = pending_proof
       pending_proof = nil
       M.probe.observe('proof_head', proof, M.probe.read(register))
-      return
+    elseif kind == 'theorem' then
+      local entity = pending_theorem
+      pending_theorem = nil
+      M.probe.observe('theorem_head', entity, M.probe.read(register))
     end
-    local entity = pending_theorem
-    if entity ~= context_id then return end
-    pending_theorem = nil
-    M.probe.observe('theorem_head', entity, M.probe.read(register))
   end
 
   function M.theorem_item(register)

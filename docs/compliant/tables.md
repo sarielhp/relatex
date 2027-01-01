@@ -1,6 +1,6 @@
-[Walkthrough](walkthrough.md) · [1. Language](language.md) · [2. Alt Text](alt-text.md) · **3. Tables** · [4. Colour](colour.md)
-
 # 3. Mark Table Headers
+
+[All pages for instructors](README.md)
 
 Screen readers announce column and row headers as students move cell by cell. For official table-design guidance, see [UIUC: Tables](https://digitalaccessibility.illinois.edu/getting-started/accessibility-fundamentals/tables).
 

@@ -20,6 +20,7 @@ func (n *Notes) splitPrintedLabel(v *view) {
 	if len(v.labels) != 0 || len(v.blocks) == 0 || v.body.Printed == nil || v.body.Printed.Text == "" {
 		return
 	}
+	n.unwrapBracketedMark(v)
 	printed := *v.body.Printed
 	mark := []rune(fold.Asterisk(printed.Text))
 	block := v.blocks[0]
@@ -74,6 +75,30 @@ func (n *Notes) splitPrintedLabel(v *view) {
 	}
 	remaining = append(remaining, content[len(spans):]...)
 	block.Content = remaining
+}
+
+// unwrapBracketedMark reads a body mark recorded as "[M]" as M when every call of the note printed M
+// and the body itself opens with M: revtex4 sets an author's note in the bibliography, where the
+// collector's probe of \@makefnmark prints brackets the page does not have (papers6/0637).
+func (n *Notes) unwrapBracketedMark(v *view) {
+	inner, opened := strings.CutPrefix(v.body.Printed.Text, "[")
+	inner, closed := strings.CutSuffix(inner, "]")
+	if !opened || !closed || inner == "" || len(v.body.Marks) == 0 {
+		return
+	}
+	for _, id := range v.body.Marks {
+		mark, ok := n.marks.Get(id)
+		if !ok || mark.Printed == nil || fold.Asterisk(mark.Printed.Text) != fold.Asterisk(inner) {
+			return
+		}
+	}
+	content := v.blocks[0].Content
+	if len(content) == 0 || !strings.HasPrefix(fold.Asterisk(lstripSpace(n.spanText(content[0]))), fold.Asterisk(inner)) {
+		return
+	}
+	printed := *v.body.Printed
+	printed.Text = inner
+	v.body.Printed = &printed
 }
 
 // splitMathLabel moves a formula opening the body into the note's label when the formula's text

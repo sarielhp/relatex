@@ -12,6 +12,16 @@ func piece(offset, text string) string {
 		text + `</mtext></mpadded>`
 }
 
+// elevated is a piece above the box's baseline.
+func elevated(offset, height, text string) string {
+	return strings.Replace(piece(offset, text), "voffset='0.000000pt'", "voffset='"+height+"'", 1)
+}
+
+// capitals is a piece printed in small capitals.
+func capitals(piece string) string {
+	return strings.Replace(piece, "<mtext>", "<mtext class='smallcaps'>", 1)
+}
+
 // textBox is the box the collector writes around \text: its size, and a row of placed pieces.
 func textBox(pieces ...string) string {
 	return `<mpadded depth='0.099632pt' height='7.471980pt' width='42.719821pt'><mrow>` +
@@ -28,6 +38,10 @@ func TestJoinTextRuns(t *testing.T) {
 			textBox(piece("0.000000pt", "otherwise"))},
 		{"a kerned word at another size is one mtext", textBox(piece("0.000000pt", "other"), piece("22.804498pt", "wise")),
 			textBox(piece("0.000000pt", "otherwise"))},
+		{"small capitals are wider than small letters", textBox(capitals(piece("0.000000pt", "ApplyRota")), capitals(piece("56.960000pt", "tions"))),
+			textBox(capitals(piece("0.000000pt", "ApplyRotations")))},
+		{"small letters as far apart are two words", textBox(piece("0.000000pt", "ApplyRota"), piece("56.960000pt", "tions")),
+			textBox(piece("0.000000pt", "ApplyRota"), piece("56.960000pt", "tions"))},
 		{"a \\quad gap keeps two words apart", textBox(piece("0.000000pt", "other"), piece("39.365382pt", "wise")),
 			textBox(piece("0.000000pt", "other"), piece("39.365382pt", "wise"))},
 		{"a \\ gap keeps two words apart", textBox(piece("0.000000pt", "other"), piece("30.365382pt", "wise")),
@@ -52,6 +66,14 @@ func TestJoinTextRuns(t *testing.T) {
 		{"a piece of spaces keeps the pieces apart",
 			textBox(piece("0.000000pt", "if"), piece("4.000000pt", " "), piece("9.000000pt", "x")),
 			textBox(piece("0.000000pt", "if"), piece("4.000000pt", " "), piece("9.000000pt", "x"))},
+		{"three periods above each other are one sign",
+			textBox(elevated("0.000000pt", "7.970112pt", "."), elevated("0.000000pt", "3.985056pt", "."), piece("0.000000pt", ".")),
+			textBox(elevated("0.000000pt", "1.992528pt", "⋮"))},
+		{"periods at unequal distances stay where TeX put them",
+			textBox(elevated("0.000000pt", "7.970112pt", "."), elevated("0.000000pt", "2.500000pt", "."), piece("0.000000pt", ".")),
+			textBox(elevated("0.000000pt", "7.970112pt", "."), elevated("0.000000pt", "2.500000pt", "."), piece("0.000000pt", "."))},
+		{"words on two lines stay two", textBox(elevated("0.000000pt", "12.000000pt", "other"), piece("22.804498pt", "wise")),
+			textBox(elevated("0.000000pt", "12.000000pt", "other"), piece("22.804498pt", "wise"))},
 		{"an atom between the pieces keeps them apart",
 			textBox(piece("0.000000pt", "other"), `<mi>x</mi>`, piece("22.804498pt", "wise")),
 			textBox(piece("0.000000pt", "other"), `<mi>x</mi>`, piece("22.804498pt", "wise"))},

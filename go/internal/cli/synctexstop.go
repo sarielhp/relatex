@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/overload"
 	"github.com/sarielhp/relatex/internal/pipeline"
 )
 
@@ -20,6 +21,7 @@ type stopState struct {
 	directory string
 	partial   []string
 	output    string // the conversion's output directory, removed when empty
+	signalled atomic.Bool
 }
 
 var stopping = &stopState{}
@@ -50,6 +52,7 @@ func (s *stopState) temporary(paths ...string) {
 
 // uninterrupted runs body (a check and renames) so that a signal stops the run only after it.
 func (s *stopState) uninterrupted(body func() error) error {
+	overload.Hold()
 	s.install.Lock()
 	defer s.install.Unlock()
 	return body()
@@ -86,11 +89,10 @@ func stopOnSignal() (stop func()) {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	done := make(chan struct{})
-	var signalled atomic.Bool
 	go func() {
 		select {
 		case received := <-signals:
-			signalled.Store(true)
+			stopping.signalled.Store(true)
 			stopping.clean()
 			number := 1
 			if value, ok := received.(syscall.Signal); ok {
@@ -102,10 +104,21 @@ func stopOnSignal() (stop func()) {
 	}()
 	return func() {
 		// The run a signal stopped fails as its programs die: the signal's own exit comes instead.
-		if signalled.Load() {
+		if stopping.signalled.Load() {
 			select {}
 		}
 		signal.Stop(signals)
 		close(done)
+	}
+}
+
+// cleanAfterOverload removes what an overload stop (internal/overload) would leave of a synctex run;
+// any other run has nothing here.
+func (s *stopState) cleanAfterOverload() {
+	s.lock.Lock()
+	idle := s.directory == "" && s.output == "" && len(s.partial) == 0
+	s.lock.Unlock()
+	if !idle {
+		s.clean()
 	}
 }

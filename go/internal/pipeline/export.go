@@ -101,6 +101,7 @@ func (c *conversion) publishProducts(root string) {
 	if owned == nil {
 		owned = map[string]any{}
 	}
+	before := owned[job+".pdf"]
 	published := []string{}
 	sums := map[string]any{}
 	for _, product := range []string{filepath.Join(root, job+".pdf"), filepath.Join(root, job+".synctex.gz"),
@@ -113,6 +114,7 @@ func (c *conversion) publishProducts(root string) {
 		sums[name] = owned.publish(product, destination, path+".products")
 		published = append(published, destination)
 	}
+	owned.retireSynctex(filepath.Join(target, job), before, sums, path+".products")
 	if c.options.Published != nil {
 		c.options.Published(published)
 	}

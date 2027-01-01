@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/markup"
 	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
-	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 )
 
 // Elsarticle-style line groups (split from frontgrid.go): authors the page prints line by line
@@ -33,10 +33,9 @@ func layoutLineGroups(ctx *core.Ctx) ([][]int, *authorLayout, bool) {
 	groups := [][]int{slices.Clone(layout.lines[0])}
 	for lineIndex := 1; lineIndex < len(layout.lines); lineIndex++ {
 		below := layout.lines[lineIndex]
-		// A split stands only where words that are no name stand between the lines
-		// and the authors above it print affiliation lines: those words are the
-		// affiliation lines, not a rule or stray furniture.
-		if layout.wordsBetweenLines(lineIndex, nameWord) && groupPrintsAffiliation(ctx, groups[len(groups)-1]) {
+		// A split stands only where affiliation lines of the authors above it stand between the lines,
+		// not a rule or stray furniture.
+		if layout.affiliationBetweenLines(ctx, lineIndex, nameWord, groups[len(groups)-1]) {
 			groups = append(groups, slices.Clone(below))
 		} else {
 			groups[len(groups)-1] = append(groups[len(groups)-1], below...)
@@ -65,7 +64,7 @@ func lastWordGroups(layout *authorLayout) [][]int {
 	lineYs := make([]float64, len(layout.lines))
 	for index, line := range layout.lines {
 		box := layout.boxes[line[0]].first
-		lineYs[index] = (box[1] + box[3]) / 2
+		lineYs[index] = float64((box[1] + box[3]) / 2)
 	}
 	groups := make([][]int, len(layout.lines))
 	line := 0
@@ -74,7 +73,7 @@ func lastWordGroups(layout *authorLayout) [][]int {
 		if !layout.fromRoles && box.end >= 0 && box.end < len(layout.words) {
 			end = wordBox(layout.words[box.end])
 		}
-		endY := (end[1] + end[3]) / 2
+		endY := float64((end[1] + end[3]) / 2)
 		nearest := 0
 		for index := range lineYs {
 			if absFloat(endY-lineYs[index]) < absFloat(endY-lineYs[nearest]) {
@@ -129,25 +128,29 @@ func (layout *authorLayout) nameWords() []bool {
 	return nameWord
 }
 
-// wordsBetweenLines: a word that is no part of a name stands on its own line between
-// the lines above and at lineIndex: its centre between the two name lines' boxes (a comma or a
-// mark on a
-// name line has its box inside that line's box, below its centre, and is no line of
-// its own; papers2/0388's wrapping name paragraph must not split).
-func (layout *authorLayout) wordsBetweenLines(lineIndex int, nameWord []bool) bool {
+// affiliationBetweenLines: words of an affiliation of the group's authors stand between the lines above and at
+// lineIndex: their centre between the two name lines' boxes (a comma or a mark on a name line has its box inside
+// that line's box, below its centre, and is no line of its own; papers2/0388's wrapping name paragraph must not
+// split, nor papers6/1231's, whose raised marks reach over its second line).
+func (layout *authorLayout) affiliationBetweenLines(ctx *core.Ctx, lineIndex int, nameWord []bool, group []int) bool {
 	aboveBox := layout.boxes[layout.lines[lineIndex-1][0]].first
 	belowBox := layout.boxes[layout.lines[lineIndex][0]].first
 	if layout.fromRoles {
-		return roleBoxesBetweenLines(layout.roleBoxes, aboveBox[3], belowBox[1])
+		return groupPrintsAffiliation(ctx, group) && roleBoxesBetweenLines(layout.roleBoxes, aboveBox[3], belowBox[1])
+	}
+	known := map[string]bool{}
+	for _, author := range group {
+		for _, affiliation := range affiliationLinesOf(ctx, fm(ctx).authors[author]) {
+			for word := range strings.FieldsSeq(affiliation) {
+				known[markup.ComparableText(word)] = true
+			}
+		}
 	}
 	for at, word := range layout.words {
-		if nameWord[at] {
+		if text := markup.ComparableText(word.Text); nameWord[at] || !known[text] || len([]rune(text)) < 3 {
 			continue
 		}
 		box := wordBox(word)
-		if box[2]-box[0] <= 0 {
-			continue
-		}
 		if centre := (box[1] + box[3]) / 2; centre > aboveBox[3] && centre < belowBox[1] {
 			return true
 		}
@@ -165,31 +168,28 @@ func groupPrintsAffiliation(ctx *core.Ctx, group []int) bool {
 	return false
 }
 
-// lineGroupBlock: the authors in their printed line groups: each group's names in one
+// planLineGroups: the authors in their printed line groups: each group's names in one
 // flowing line, its affiliation lines once under them, its addresses under those; the
-// groups follow in one centred block, line for line as printed.
-func lineGroupBlock(ctx *core.Ctx, env core.Env, groups [][]int, layout *authorLayout) string {
+// groups follow in one centred entry, line for line as printed.
+func planLineGroups(ctx *core.Ctx, groups [][]int, layout *authorLayout) authorPlan {
 	_, labels := affiliationList(ctx)
-	lines := []string{}
+	entry := authorEntry{}
 	extra := false
 	for _, group := range groups {
-		lines = append(lines, lineGroupNames(ctx, env, group))
-		if affiliations := lineGroupAffiliations(ctx, env, group, labels); len(affiliations) > 0 {
-			lines = append(lines, affiliations...)
-			extra = true
+		names := authorLine{}
+		for _, author := range group {
+			names.pieces = append(names.pieces, authorPiece{kind: "name", author: fm(ctx).authors[author]})
 		}
-		if emails := lineGroupEmails(ctx, env, group); len(emails) > 0 {
-			lines = append(lines, emails...)
-			extra = true
-		}
+		below := append(lineGroupAffiliations(ctx, group, labels), lineGroupEmails(ctx, group)...)
+		entry.lines = append(append(entry.lines, names), below...)
+		extra = extra || len(below) > 0
 	}
-	prefix := ""
 	if !extra {
 		// Pure name lines: the recorded author lines' pitch sets Typst's leading, so the
 		// emitted lines sit the recorded distance apart (papers5/1245).
-		prefix = authorLineLeading(ctx, layout)
+		entry.setup = authorLineLeading(ctx, layout)
 	}
-	return "#align(center)[" + prefix + strings.Join(lines, ` \ `) + "]"
+	return authorPlan{entries: []authorEntry{entry}, fromPage: true, boxed: true}
 }
 
 // authorLinePitch: the recorded distance between the author lines' centres, in points.
@@ -201,7 +201,7 @@ func authorLinePitch(layout *authorLayout) float64 {
 	for index := 1; index < len(layout.lines); index++ {
 		above := layout.boxes[layout.lines[index-1][0]].first
 		below := layout.boxes[layout.lines[index][0]].first
-		if gap := (below[1]+below[3])/2 - (above[1]+above[3])/2; gap > 0 {
+		if gap := float64((below[1]+below[3])/2) - float64((above[1]+above[3])/2); gap > 0 {
 			gaps = append(gaps, gap)
 		}
 	}
@@ -229,24 +229,9 @@ func authorLineLeading(ctx *core.Ctx, layout *authorLayout) string {
 	return line + "; "
 }
 
-// lineGroupNames: the group's names in one flowing line.
-func lineGroupNames(ctx *core.Ctx, env core.Env, group []int) string {
-	names := make([]string, len(group))
-	for index, author := range group {
-		names[index] = lineGroupName(ctx, env, fm(ctx).authors[author])
-	}
-	return strings.Join(names, ", ")
-}
-
-// lineGroupName: the author's name and its recorded parts, the printed marks boxed at zero
-// height so a raised mark does not raise its line's height above the recorded pitch.
-func lineGroupName(ctx *core.Ctx, env core.Env, author AuthorInfo) string {
-	return strtext.Escape(author.Name) + renderAuthorParts(ctx, env, author.parts, true)
-}
-
 // lineGroupAffiliations: the group's affiliation lines, each once, with its label.
-func lineGroupAffiliations(ctx *core.Ctx, env core.Env, group []int, labels map[string][]markPart) []string {
-	lines := []string{}
+func lineGroupAffiliations(ctx *core.Ctx, group []int, labels map[string][]markPart) []authorLine {
+	lines := []authorLine{}
 	seen := map[string]bool{}
 	for _, author := range group {
 		for _, affiliation := range affiliationLinesOf(ctx, fm(ctx).authors[author]) {
@@ -254,20 +239,19 @@ func lineGroupAffiliations(ctx *core.Ctx, env core.Env, group []int, labels map[
 				continue
 			}
 			seen[affiliation] = true
-			line, _ := affiliationLine(ctx, env, affiliation, labels[affiliation])
-			lines = append(lines, line)
+			lines = append(lines, affiliationPiece(affiliation, labels[affiliation]))
 		}
 	}
 	return lines
 }
 
 // lineGroupEmails: the group's printed addresses, in author order.
-func lineGroupEmails(ctx *core.Ctx, env core.Env, group []int) []string {
-	lines := []string{}
+func lineGroupEmails(ctx *core.Ctx, group []int) []authorLine {
+	lines := []authorLine{}
 	for _, author := range group {
 		for _, email := range fm(ctx).authors[author].Emails {
-			if line, ok := emailLine(ctx, env, fm(ctx).authors[author], email); ok {
-				lines = append(lines, line)
+			if printsEmail(ctx, fm(ctx).authors[author], email) {
+				lines = append(lines, authorLine{pieces: []authorPiece{emailPiece(fm(ctx).authors[author], email)}})
 			}
 		}
 	}

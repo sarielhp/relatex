@@ -7,7 +7,9 @@ import (
 
 // The page's canvas (decision 107): a page whose first painting operation fills the whole page in
 // one opaque colour (beamer's background canvas, \pagecolor) shows its text on that colour, not
-// on white paper. The text paint proof records it when every page has the same one.
+// on white paper. The text paint proof records it when every page has the same one. A PDF with a
+// transparent picture wraps each page in one opaque group of the page's size, which paints nothing
+// itself: its first operation is the page's.
 
 // canvasTolerance is how far, in PDF points, a canvas's edges may lie inside the page's.
 const canvasTolerance = 0.5
@@ -49,8 +51,8 @@ func (r *canvasReader) visit(name string, attrs map[string]string, open []*node)
 	switch {
 	case name == "page":
 		r.start(attrs)
-	case r.state != canvasFirst || name == "set_default_colorspaces":
-	case name == "fill_path" && len(open) > 0 && open[len(open)-1].Name == "page":
+	case r.state != canvasFirst || name == "set_default_colorspaces" || wholePage(name, attrs, open):
+	case name == "fill_path":
 		r.state = canvasDone
 		color, ok := canvasColor(attrs)
 		if ok {
@@ -59,6 +61,15 @@ func (r *canvasReader) visit(name string, attrs map[string]string, open []*node)
 	default:
 		r.state = canvasDone
 	}
+}
+
+// wholePage reports an opaque group of the page's own size, directly in the page.
+func wholePage(name string, attrs map[string]string, open []*node) bool {
+	if name != "group" || len(open) == 0 || open[len(open)-1].Name != "page" {
+		return false
+	}
+	return attrs["alpha"] == "1" && attrs["blendmode"] == "Normal" && attrs["knockout"] == "0" &&
+		pageGroup(attrs, open[len(open)-1].Attrs)
 }
 
 func (r *canvasReader) start(attrs map[string]string) {
@@ -89,6 +100,9 @@ func (r *canvasReader) finish() {
 	r.state = canvasDone
 }
 
+// boxShare is the least share of its box that a path with straight sides encloses.
+const boxShare = 0.75
+
 // covers: the fill's corners, through its transform, are the corners of a rectangle at least as
 // large as the page's media box.
 func (r *canvasReader) covers() bool {
@@ -110,8 +124,20 @@ func (r *canvasReader) covers() bool {
 			}
 		}
 	}
-	return low[0] <= r.media[0]+canvasTolerance && low[1] <= r.media[1]+canvasTolerance &&
+	return fillsBox(r.matrix, r.points, [4]float64{low[0], low[1], high[0], high[1]}) &&
+		low[0] <= r.media[0]+canvasTolerance && low[1] <= r.media[1]+canvasTolerance &&
 		high[0] >= r.media[2]-canvasTolerance && high[1] >= r.media[3]-canvasTolerance
+}
+
+// fillsBox is whether the straight sides through the points enclose most of the box: two sides that cross leave half of it empty.
+func fillsBox(matrix []float64, points [][2]float64, box [4]float64) bool {
+	area, last := 0.0, placed(matrix, points[len(points)-1])
+	for _, point := range points {
+		next := placed(matrix, point)
+		area += float64((last[0]-box[0])*(next[1]-box[1])) - float64((next[0]-box[0])*(last[1]-box[1]))
+		last = next
+	}
+	return math.Abs(area)/2 >= boxShare*(box[2]-box[0])*(box[3]-box[1])
 }
 
 func near(a, b float64) bool { return math.Abs(a-b) <= canvasTolerance }

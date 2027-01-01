@@ -107,8 +107,15 @@ func (s *Source) authorMathSource(inspection inspectionRecord, document *paperdo
 	return nil
 }
 
-// formulaTeX records derived TeX that round-trips and declares the rest (decision 141).
+// formulaTeX records derived TeX that round-trips and declares the rest (decision 141). The TeX is that of the formulas with the styles of
+// their letters.
 func (s *Source) formulaTeX(document *paperdoc.Document) error {
+	if err := s.markRaisedFormulas(document); err != nil {
+		return err
+	}
+	if err := s.writeLetterStyles(document); err != nil {
+		return err
+	}
 	pm, ok, err := s.loadMathVerification()
 	if err != nil {
 		return err

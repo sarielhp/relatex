@@ -41,3 +41,10 @@ func TestDotlessLetterDrawingAndText(t *testing.T) {
 		t.Errorf("dotless.i, dotless.j print %q, want the dotted italic 𝑖, 𝑗 (Typst's text for them)", printed)
 	}
 }
+
+// The words of a formula keep the font the page prints them in.
+func TestStyledWords(t *testing.T) {
+	for class, want := range map[string]string{"bold": `bold("SHM")`, "sans": `sans("SHM")`, "bold mono": `bold(mono("SHM"))`, "smallcaps": `"SHM"`} {
+		convertMathml(t, mathOpen+`<mtext class="`+class+`">SHM</mtext></math>`, want)
+	}
+}

@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // veraPDF, the PDF/UA validator (Java), is an external program the product uses when it is there:
@@ -48,9 +48,9 @@ func Validate(pdf string) Validation {
 	if program == "" {
 		return Validation{Status: "unavailable", Reason: "veraPDF not found (set tools.verapdf in the configuration, RELATEX_VERAPDF, or put verapdf on PATH)"}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := overload.WithRunningTime(context.Background(), 20*time.Minute)
 	defer cancel()
-	run := exec.CommandContext(ctx, program, "--flavour", "ua2", "--format", "json", pdf)
+	run := overload.CommandContext(ctx, program, "--flavour", "ua2", "--format", "json", pdf)
 	run.Env = command.Environment(nil)
 	output, err := run.Output()
 	validation := readValidation(output)

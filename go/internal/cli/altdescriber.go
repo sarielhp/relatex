@@ -16,6 +16,15 @@ type describerSettings struct {
 	endpoint string
 	models   []string
 	keyFile  string
+	section  string // the configuration section that holds these settings
+}
+
+// sectionName is the configuration section that holds these settings: alt_text unless set.
+func (s describerSettings) sectionName() string {
+	if s.section == "" {
+		return "alt_text"
+	}
+	return s.section
 }
 
 func readDescriberSettings(section ojson.Object) describerSettings {
@@ -54,10 +63,10 @@ func (s describerSettings) checkKeyFile() {
 	}
 	info, err := os.Stat(s.keyFile)
 	if err != nil {
-		failRuntime("alt_text.key_file %s does not exist: create it with the API key alone, then %s", s.keyFile, keyFileRemedy(s.keyFile))
+		failRuntime("%s.key_file %s does not exist: create it with the API key alone, then %s", s.sectionName(), s.keyFile, keyFileRemedy(s.keyFile))
 	}
 	if exposure := keyFileExposure(s.keyFile, info); exposure != "" {
-		failRuntime("alt_text.key_file %s %s: %s", s.keyFile, exposure, keyFileRemedy(s.keyFile))
+		failRuntime("%s.key_file %s %s: %s", s.sectionName(), s.keyFile, exposure, keyFileRemedy(s.keyFile))
 	}
 }
 

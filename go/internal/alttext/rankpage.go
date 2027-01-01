@@ -15,7 +15,8 @@ func RankingPage(result Ranking, figures []*figdesc.Figure, product, directory, 
 	out.WriteString(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Figure description priorities</title><style>` + reviewStyle + rankStyle + `</style></head>
+` + pageGenerator + `
+<title>` + rankingTitle + `</title><style>` + reviewStyle + rankStyle + `</style></head>
 <body><main><h1>Figure description priorities</h1>`)
 	if result.FigureKey != "" {
 		fmt.Fprintf(&out, `<p>Only figure <bdi>%s</bdi> is included.</p>`, html.EscapeString(result.FigureKey))

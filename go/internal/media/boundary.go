@@ -83,9 +83,6 @@ func (g *Graphics) legacySpan(item ImageItem, ownerSeq any, hasSeq bool) *ImageS
 		canonjson.Equal(shape, values(source, "natural_width", "natural_height", "natural_depth"))) {
 		stagefail.Fail("Retained image differs from its native resource")
 	}
-	if item.hasReference {
-		stagefail.Fail("Image cannot replace a reference token")
-	}
 	g.count++
 	return &ImageSpan{ID: fmt.Sprintf("g%d", g.count), Use: imageField(item.use, item.hasUse, "use"),
 		Filename: mustVal(source, "filename"), SHA256: mustVal(source, "sha256"), Bytes: mustVal(source, "bytes"),
@@ -205,9 +202,6 @@ func (g *mediaGraphics) span(item ImageItem, ownerSeq any, hasSeq bool) *ImageSp
 		canonjson.Equal(mustVal(native, "index"), imageField(item.index, item.hasIndex, "index")) &&
 		canonjson.Equal(values(native, keys...), []any{item.width, item.height, item.depth})) {
 		stagefail.Fail("Retained media differs from its bound native resource")
-	}
-	if item.hasReference {
-		stagefail.Fail("Media cannot replace a reference")
 	}
 	data := Placement(source, use, mustList(placement, "transforms"))
 	g.count++
@@ -348,7 +342,9 @@ func NewRendered(records []map[string]any) *Rendered {
 			DepthSP:  mustInt(record, "depth_sp"),
 		})
 	}
-	return NewRenderedTyped(positions)
+	rendered := NewRenderedTyped(positions)
+	rendered.follows = follows(records)
+	return rendered
 }
 
 // Span is the span for the first retained box of a picture.

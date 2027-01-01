@@ -306,3 +306,15 @@ func TestUnusedInspectionReferencesKeepReadAndLocateRefusalOrder(t *testing.T) {
 		t.Fatalf("used group refusal = %#v", err)
 	}
 }
+
+func TestReadInspectionKeepsTagFormulaOccurrences(t *testing.T) {
+	row := map[string]any{"id": "tagf-1-2-3", "formula": int64(2)}
+	insp := decodeInspection(map[string]any{
+		"math":           []any{},
+		"math_retention": map[string]any{"occurrences": []any{map[string]any{"id": int64(1), "formula": int64(3)}}},
+		"reading":        map[string]any{"tag_formula_occurrences": []any{row}},
+	})
+	if len(insp.Occurrences) != 2 || insp.Order[insp.Occurrences[1].ID] != 1 {
+		t.Fatalf("occurrences %+v", insp.Occurrences)
+	}
+}

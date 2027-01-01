@@ -152,7 +152,7 @@ func TestInspectStateReadsAccessibilityAndPDFUA(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(prod, "pdf-ua", "export.json"), []byte(`{"status":"conforming"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(prod, "accessibility.json"), []byte(`{"status":"measured","claim":"WCAG 2.1 AA","axe":{"violations":[]}}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(prod, "accessibility.json"), []byte(`{"status":"measured","claim":"WCAG 2.1 AA","axe":{"themes":{"light":[],"dark":[]}},"open_items":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	st := a.inspectState()
@@ -161,6 +161,36 @@ func TestInspectStateReadsAccessibilityAndPDFUA(t *testing.T) {
 	}
 	if st.WebClaim != "WCAG 2.1 AA" || st.PDFUAStatus != "conforming" || st.RecommendedStep != 5 {
 		t.Fatalf("unexpected state: %+v", st)
+	}
+}
+
+// A page that was measured and has faults, and a tagged PDF that failed, are not certified (code review 25).
+func TestAMeasuredReportWithOpenItemsIsNoCertificate(t *testing.T) {
+	a := testApp(t)
+	prod := t.TempDir()
+	a.outputDir = prod
+	if err := os.MkdirAll(filepath.Join(prod, "pdf-ua"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"document.json.gz": "x", "pdf-ua/export.json": `{"status":"failed"}`,
+		"accessibility.json": `{"status":"measured","claim":null,"axe":{"themes":{"light":[{"id":"color-contrast","count":1}],"dark":[]}},
+			"open_items":[{"source":"axe","id":"color-contrast","count":1,"themes":["light"]}]}`,
+	} {
+		if err := os.WriteFile(filepath.Join(prod, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := a.inspectState()
+	if st.HasBrowserCert || st.HasPDFUA || st.WebOpenItems != 1 || st.AxeViolations != 1 || st.PDFUAStatus != "failed" ||
+		!strings.Contains(st.RecommendedReason, "open points") {
+		t.Errorf("open points are certified: %+v", st)
+	}
+	if err := os.WriteFile(filepath.Join(prod, "accessibility.json"), []byte(`{"status":"measured","claim":"WCAG 2.1 AA","open_items":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := a.inspectState(); st.RecommendedStep != 4 || !strings.Contains(st.RecommendedReason, "tagged PDF did not pass") {
+		t.Errorf("a failed tagged PDF: %+v", st)
 	}
 }
 
@@ -232,5 +262,43 @@ func TestInspectStateLoadsSidecarFiguresAndDescriber(t *testing.T) {
 	}
 	if !st.Describer.Configured || len(st.Describer.Models) != 1 || st.Describer.Models[0] != "qwen3.8-27b" || st.Describer.Uploads {
 		t.Fatalf("unexpected describer: %+v", st.Describer)
+	}
+}
+
+func TestWritesOfAnotherOriginAreRefused(t *testing.T) {
+	a := testApp(t)
+	for name, test := range map[string]struct {
+		origin, site string
+		refused      bool
+	}{
+		"the page itself":                   {"http://localhost:8765", "same-origin", false},
+		"another port of this machine":      {"http://localhost:9999", "same-site", true},
+		"an old browser, from another port": {"http://localhost:9999", "", true},
+		"a page elsewhere":                  {"https://example.org", "cross-site", true},
+		"a program that names no origin":    {"", "", false},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/api/cancel", strings.NewReader("{}"))
+		r.Host = "localhost:8765"
+		r.AddCookie(&http.Cookie{Name: tokenCookie, Value: a.token})
+		if test.origin != "" {
+			r.Header.Set("Origin", test.origin)
+		}
+		if test.site != "" {
+			r.Header.Set("Sec-Fetch-Site", test.site)
+		}
+		w := httptest.NewRecorder()
+		a.routes().ServeHTTP(w, r)
+		if refused := w.Code == http.StatusForbidden; refused != test.refused {
+			t.Errorf("%s: status %d", name, w.Code)
+		}
+	}
+}
+
+func TestInlineScriptsOfThePaperDoNotRun(t *testing.T) {
+	for _, path := range []string{"/preview/index.html", "/figs/a.svg"} {
+		policy := doA11yReq(testApp(t), http.MethodGet, path, "").Header().Get("Content-Security-Policy")
+		if !strings.Contains(policy, "script-src 'self'") {
+			t.Errorf("%s: policy %q", path, policy)
+		}
 	}
 }

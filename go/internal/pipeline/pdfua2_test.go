@@ -52,6 +52,24 @@ func TestUndescribedNamesCountsTheRest(t *testing.T) {
 	}
 }
 
+// A header formula that could not be read is named.
+func TestUnreadHeaderFormulasAreReported(t *testing.T) {
+	found := route2Diagnostics(pdftag.Report{UnreadHeaders: []string{"n-7"}})
+	if len(found) != 1 || found[0].Code != "pdfua.header_unread" || !strings.Contains(found[0].Message, "(n-7)") {
+		t.Errorf("diagnostics = %+v", found)
+	}
+}
+
+// A font that took no spaces makes the file unfaithful, and the message names it.
+func TestMissingSpacesAreReportedWithTheirFont(t *testing.T) {
+	report := pdftag.Report{Reading: pdftag.ReadingReport{Missing: map[string]int{"/Odd: no room for a space": 12}}}
+	found := route2Diagnostics(report)
+	if report.Faithful() || len(found) != 1 || found[0].Code != "pdfua.unfaithful" ||
+		!strings.Contains(found[0].Message, "12 spaces between words or soft hyphens are missing, a voice joins the words: /Odd") {
+		t.Errorf("faithful %v, diagnostics = %+v", report.Faithful(), found)
+	}
+}
+
 // The unwrap's diagnostic names the figure and the face the tagged PDF embeds; without a known
 // figure (a font the layout does not attribute) it says an included figure's font.
 func TestUnwrappedMessageNamesTheFigureAndItsFace(t *testing.T) {

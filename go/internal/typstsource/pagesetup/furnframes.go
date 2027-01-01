@@ -27,9 +27,10 @@ import (
 // Typst's own: the frames, its level-1 headings (a deck's frame titles, slides.go), up to the
 // page; nothing prints before the first; the total as the deck's frame count. The count is
 // tied to the record: it prints only when the deck's frame-title headings are as many as the
-// recorded frames (the recorded total, else the largest recorded frame number). A numbered
-// frame without a title (slides/0026's title frame: LaTeX prints 2/29 to 29/29 over 28 frame
-// titles) would shift every number, so such a deck prints no frame number, as before.
+// recorded frames (the recorded total, else the largest recorded frame number), or fewer by the
+// frames numbered before the first recorded one: a title frame has a number and no title
+// (slides/0026: LaTeX prints 2/29 to 29/29 over 28 frame titles), and is counted in. Any other
+// number of headings would shift the numbers, so such a deck prints no frame number.
 //
 // Deck totals: a deck numbered page by page whose total is not its last page (a lecture's
 // frames 55 to 120 of 607, slides/0013) prints that total as recorded, the same number on
@@ -154,6 +155,7 @@ func furnMarkFrames(perPage []map[string][]furnLine) bool {
 	for _, ref := range refs {
 		ref.segment.folio = 0
 		ref.segment.frames = expected
+		ref.segment.untitled = refs[0].number - 1
 		if ref.at >= 0 {
 			ref.segment.total = ref.at + 1
 		}
@@ -172,22 +174,31 @@ func furnDeckTotal(perPage []map[string][]furnLine) int {
 }
 
 // furnFrameText is a frame-number segment's markup: the frame count in place of its number,
-// the deck's frame count in place of its total, printed only from the first frame on.
+// the deck's frame count in place of its total, printed only from the first frame on. With
+// frames before the first recorded number the headings short of the recorded frames are
+// counted in, when they are none or just those frames.
 func furnFrameText(segment furnSegment) string {
+	frames := strconv.Itoa(segment.frames)
+	open, total := "#context { let n = "+furnFrameCount+"; if n > 0 and "+furnFrameAll+" == "+frames, furnFrameTotal
+	if segment.untitled > 0 {
+		open = "#context { let untitled = " + frames + " - " + furnFrameAll + "; let n = untitled + " + furnFrameCount +
+			"; if n > untitled and untitled in (0, " + strconv.Itoa(segment.untitled) + ")"
+		total = frames
+	}
 	parts := make([]string, len(segment.words))
 	for index, word := range segment.words {
 		switch {
 		case index == segment.folio && index == segment.furnTotalIndex():
-			parts[index] = "#{str(n)}/" + furnFrameTotal
+			parts[index] = "#{str(n)}/" + total
 		case index == segment.folio:
 			parts[index] = "#{str(n)}"
 		case index == segment.furnTotalIndex():
-			parts[index] = furnFrameTotal
+			parts[index] = total
 		default:
 			parts[index] = text.Escape(word)
 		}
 	}
-	return "#context { let n = " + furnFrameCount + "; if n > 0 and " + furnFrameAll + " == " + strconv.Itoa(segment.frames) + " [" + segment.join(parts) + "] }"
+	return open + " [" + segment.join(parts) + "] }"
 }
 
 // furnFixedTotalText is a compound "N/M" word whose total prints as recorded (a deck total),
@@ -209,6 +220,7 @@ func furnFixedTotalText(word string, offset int) string {
 // page folios with the deck's total (none outside a deck).
 func furnMarkNumbers(perPage []map[string][]furnLine, lastPage int, deck bool, pageNumbers map[int64]string) int {
 	if !deck {
+		furnMarkCounted(perPage)
 		return markFoliosWithNumbers(perPage, lastPage, 0, pageNumbers)
 	}
 	if furnMarkFrames(perPage) {
@@ -218,16 +230,24 @@ func furnMarkNumbers(perPage []map[string][]furnLine, lastPage int, deck bool, p
 }
 
 // furnFramesSig marks a frame number's position class among a class's folio signatures
-// (countFolios), followed by its recorded frame count, so a folio-alone pattern keeps
-// printing frames.
+// (countFolios), followed by its recorded frame count and its untitled frames, so a
+// folio-alone pattern keeps printing frames.
 const furnFramesSig = " frames "
 
-// furnFramesOfSig is a folio signature's position class and recorded frame count (0: none).
-func furnFramesOfSig(sig string) (string, int) {
-	class, count, ok := strings.Cut(sig, furnFramesSig)
-	if !ok {
-		return sig, 0
+// furnFolioSig is a folio segment's signature: its position class, and its frames if it has any.
+func furnFolioSig(segment furnSegment) string {
+	if segment.frames == 0 {
+		return segment.class
 	}
-	frames, _ := strconv.Atoi(count)
-	return class, frames
+	return segment.class + furnFramesSig + strconv.Itoa(segment.frames) + " " + strconv.Itoa(segment.untitled)
+}
+
+// furnSegmentOfSig is the folio alone of a signature.
+func furnSegmentOfSig(sig string) furnSegment {
+	class, counts, _ := strings.Cut(sig, furnFramesSig)
+	frames, untitled, _ := strings.Cut(counts, " ")
+	segment := furnSegment{words: []string{furnFolioPlaceholder}, folio: 0, class: class}
+	segment.frames, _ = strconv.Atoi(frames)
+	segment.untitled, _ = strconv.Atoi(untitled)
+	return segment
 }

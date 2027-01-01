@@ -1,9 +1,10 @@
 // Package pdftag is the tagged PDF's route 2 (decision 105): it tags the ordinary PDF of a finished
-// conversion afterwards, from relatex's verified model; it began with the documents LaTeX's own
-// tagging (route 1, removed on 2026-11-03) could not tag: Beamer decks, REVTeX papers. The page
-// content keeps every byte that paints; it is wrapped in marked content bound to a structure tree made from the
-// document's nodes, the rest marked as Artifact. It is an output: it reads the export directory
-// (document.json.gz and the layout parts) and the ordinary PDF, and writes through qpdf.
+// conversion afterwards, from relatex's verified model; it began with the documents LaTeX's own tagging
+// (route 1, removed on 2026-11-03) could not tag: Beamer decks, REVTeX papers. The page content paints what
+// it painted, with spaces added between the words (wordspaces.go); it is wrapped in marked content bound to
+// a structure tree made from the document's nodes, the rest marked as Artifact. It is an output: it reads
+// the export directory (document.json.gz and the layout parts) and the ordinary PDF, and writes through
+// qpdf.
 package pdftag
 
 import (
@@ -39,6 +40,11 @@ func (o Options) schemaRoot() string {
 	return ""
 }
 
+// glyphNames is the table of the glyph names, with the fonts whose names do not say what they paint.
+func (o Options) glyphNames() glyphnames.Table {
+	return glyphnames.Load(o.Glyphs).WithPainted(filepath.Join(o.schemaRoot(), "profiles", "mathabx-glyphs.json"))
+}
+
 // Report is what the tagging did.
 type Report struct {
 	PDF            string          `json:"pdf"`
@@ -58,10 +64,13 @@ type Report struct {
 	ImagesExcluded int             `json:"images_excluded,omitempty"`
 	Unplaced       []string        `json:"unplaced,omitempty"`
 	Undescribed    []string        `json:"undescribed,omitempty"`
+	UnreadHeaders  []string        `json:"unread_headers,omitempty"` // header formulas without a readable MathML
 	FigureFonts    []FigureFont    `json:"figure_fonts,omitempty"`
 	Elements       map[string]int  `json:"elements"`
 	Links          int             `json:"links"`
 	LinksWithText  int             `json:"links_with_text"`
+	ArtifactLinks  int             `json:"links_over_artifacts,omitempty"`
+	LinksMade      int             `json:"links_made,omitempty"`  // of a document without hyperref (madelinks.go)
 	ActualText     int             `json:"actual_text,omitempty"` // glyphs given the document's character (decision 148)
 	Misses         []string        `json:"misses,omitempty"`
 	Title          string          `json:"title"`
@@ -70,15 +79,17 @@ type Report struct {
 	Order          OrderCheck      `json:"order_check"`
 	Appearance     AppearanceCheck `json:"appearance_check"`
 	Fonts          FontReport      `json:"fonts"`
+	Reading        ReadingReport   `json:"reading"`
+	NoteCalls      NoteCallReport  `json:"note_calls"`
 	Binding        OwnerCheck      `json:"binding"`
 }
 
 // Faithful reports whether every page was tagged, looks as the ordinary PDF and reads back as the
-// model says.
+// model says, its words apart.
 func (r Report) Faithful() bool {
 	order, look := r.Order, r.Appearance
 	return len(r.PageFailures) == 0 && order.Failure == "" && order.TextEqual == order.TextLeaves &&
-		look.Failure == "" && look.Identical == look.Pages
+		look.Failure == "" && look.Identical == look.Pages && len(r.Reading.Missing) == 0
 }
 
 // tagger holds one tagging.
@@ -107,12 +118,23 @@ type tagger struct {
 	// linkHosts are the text leaves that hold them, by the Link's leaf: a second annotation over
 	// the same text (placeLink) goes into the host, not into the Link.
 	linkHosts map[string]*selem
+	// noted are the notes, by the leaves in them.
+	noted map[string]*selem
+	// pictured are the drawn pictures' leaves by the glyphs in them, which the binding may give another leaf.
+	pictured map[glyphRef]string
 	// spelled is the document's character of each glyph the font spells otherwise (spelling.go).
 	spelled map[glyphRef]string
 	// stretched are the codes a viewer stretched to their Widths in the ordinary PDF, by font (pdffonts Stretched).
 	stretched map[string]map[int]pdffonts.Stretch
+	// joined is what is written with each glyph for a reader, reading the codes for it by font (wordspaces.go).
+	joined  map[glyphRef]joint
+	reading map[string]pdffonts.Reading
 	// unicodes are the composite fonts' ToUnicode values by font reference (continuations.go).
 	unicodes map[string]map[int]string
+	// pictureKey is which picture each image leaf shows (picturesource.go).
+	pictureKey map[string]string
+	// made are the link annotations that the ordinary PDF has not, by reference (madelinks.go).
+	made map[string]madeLink
 }
 
 // Tag tags the ordinary PDF of a conversion and writes the tagged one.
@@ -128,9 +150,11 @@ func Tag(options Options) (Report, error) {
 	}
 	root[0].role = "Document"
 	root[0].kids = append(root[0].kids, t.builder.notes()...)
+	t.noted = t.builder.noteLeaves()
 	t.builder.markTitle(root[0])
 	t.builder.markContents(root[0])
 	t.builder.markReferences(root[0])
+	t.builder.markPrograms(root[0])
 	pages := t.file.pages()
 	t.report.Pages = len(pages)
 	pieces := t.builder.pieces()
@@ -144,22 +168,35 @@ func Tag(options Options) (Report, error) {
 			t.leafText = leafExpectations(t.builder.pieces())
 		}
 	}
+	t.addNotices(root[0])
+	t.bindDisplayCalls()
+	t.bindProofSigns()
 	t.bindLinks()
+	t.joinBadges()
+	t.makeLinks()
+	pages = t.file.pages()
+	t.nameLinks()
+	t.bindNoteCalls()
+	t.leadNumbers()
 	t.spellLeaves()
+	t.joined = t.joints()
 	t.prepared = make([]*prepared, len(pages))
 	for index, p := range pages {
 		t.prepared[index] = t.prepare(index+1, p)
 		t.completeContinuations(t.prepared[index])
 	}
+	t.identifyPictures()
 	t.placePictures()
 	t.report.FigureFonts = t.figureFonts()
-	t.report.Fonts = t.repairFonts(t.usedCodes(), glyphnames.Load(t.options.Glyphs))
+	t.report.Fonts = t.repairFonts(t.usedCodes(), t.options.glyphNames())
 	t.report.Fonts.GlyphMaps += t.identityGlyphMaps()
+	t.pictured = map[glyphRef]string{}
 	results := make([]pageResult, len(pages))
 	for index, page := range t.prepared {
 		results[index] = t.tagPage(page)
 		t.collect(index+1, results[index])
 	}
+	t.builder.placeNotes(root[0])
 	writer := newTreeWriter(t, pages)
 	if err := writer.write(root[0], results); err != nil {
 		return Report{}, err
@@ -241,12 +278,13 @@ func (t *tagger) collect(number int, result pageResult) {
 	}
 	for _, m := range result.marks {
 		element := t.builder.leaves[m.leaf]
+		_, leads := lead(m.leaf)
 		if element == nil {
 			element = t.builder.leaf("P", m.leaf)
 			t.orphans = append(t.orphans, element)
 		}
-		element.mcrs = append(element.mcrs, mcr{page: number, mcid: m.mcid, first: m.first})
-		if t.roleOf(m.leaf) == "Figure" {
+		element.mcrs = append(element.mcrs, mcr{page: number, mcid: m.mcid, first: m.first, lead: leads})
+		if t.roleOf(m.leaf) == "Figure" && t.builder.signs[m.leaf] == nil {
 			t.placed[m.leaf] = true
 		}
 	}
@@ -273,7 +311,7 @@ func (t *tagger) summarize(writer *treeWriter) {
 			t.report.Unplaced = append(t.report.Unplaced, name)
 		}
 	}
-	t.report.Undescribed = t.builder.undescribe
+	t.report.Undescribed, t.report.UnreadHeaders = t.builder.undescribe, t.builder.unread
 	t.report.Elements = writer.roles
 	t.report.Links = writer.links
 	t.report.Title, t.report.Language = writer.title, writer.language

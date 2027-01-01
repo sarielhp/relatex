@@ -1,6 +1,6 @@
-[Start](README.md) · [Scope](scope.md) · **1. Videos & LMS** · [2. Office & PDFs](office-and-pdfs.md) · [3. Tools & Classroom](tools-and-classroom.md)
-
 # Outside `relatex`: Videos, Audio & LMS / Course Pages
+
+[Start](README.md) · [Scope](scope.md) · **1. Videos & LMS** · [2. Office & PDFs](office-and-pdfs.md) · [3. Tools & Classroom](tools-and-classroom.md)
 
 ## Recorded videos and audio
 

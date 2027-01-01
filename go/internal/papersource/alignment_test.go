@@ -39,3 +39,27 @@ func TestLineReaderGathersLinesByParagraph(t *testing.T) {
 		t.Fatalf("skips %v", skips)
 	}
 }
+
+// A letter with two scripts ends a line of its own inside the formula's line, and a paragraph of a formula alone has a line too.
+func TestLinesOfFormulasAreWhole(t *testing.T) {
+	node := func(kind, key string, content ...*paperdoc.Span) *paperdoc.Node {
+		return &paperdoc.Node{Type: kind, Content: content, Provenance: paperdoc.Provenance{InspectionKey: key}}
+	}
+	formula := "n-math"
+	document := &paperdoc.Document{Nodes: map[string]*paperdoc.Node{
+		"n-par": node("paragraph", "b1", &paperdoc.Span{Type: "math", Node: &formula}), formula: node("math", "m1"),
+	}}
+	retention := []MathOccurrence{{ID: "m1", Formula: 7, Pages: []int64{1}}}
+	reader := &lineReader{index: newOwnerIndex(document, retention, nil, nil), lines: map[string][]reading.Extent{}, alone: formulaLines(document)}
+	const pt = 65536
+	page := glyphMapPage{Page: 1, Metrics: map[string][]int64{"1:65": {10 * pt, 0, 0}}}
+	g := &page.Glyphs
+	g.Text = []string{"F", "n", "q", "="}
+	g.DX, g.DY = []int64{100 * pt, 10 * pt, 0, 10 * pt}, []int64{0, -4 * pt, 7 * pt, -3 * pt}
+	g.Font, g.Char = []int64{1, 1, 1, 1}, []int64{65, 65, 65, 65}
+	g.Formula, g.Owner, g.Slot, g.Flags = []int64{7, 7, 7, 7}, []int64{0, 0, 0, 0}, []int64{0, 0, 0, 0}, []int64{0, lineEnd, lineEnd, lineEnd}
+	reader.page(page)
+	if got, want := reader.lines["n-par"], []reading.Extent{{Left: 99.63, Right: 129.51}}; !slices.Equal(got, want) {
+		t.Fatalf("lines %+v, want %+v", reader.lines, want)
+	}
+}

@@ -74,6 +74,8 @@ type CaptionIn struct {
 	Parent   any
 	Source   string
 	Numbered bool
+	// Sub is the 1-based number of the subfigure the caption is set in (the caption/panel record), 0 for a caption outside a subfigure.
+	Sub int64
 }
 
 // EquationContextIn is one display equation context record.
@@ -103,6 +105,7 @@ type MathRetentionDiagIn struct {
 // CitationWarningIn is one warning entry in citation_retention.
 type CitationWarningIn struct {
 	Code         string
+	Citation     int64 // of a key that leads nowhere; else 0
 	Key          string
 	Recorded     string
 	Bibliography string
@@ -174,6 +177,7 @@ type readingIn struct {
 	nestedMath     map[string]bool
 	taggedFormulas map[string]bool
 	mergedTags     map[string]bool
+	mathColors     formulaColors
 }
 
 // blockIn is one reading block.
@@ -237,6 +241,7 @@ type noteLabelIn struct {
 // targetIn is a \label's target: a block or formula row, or the document's page total.
 type targetIn struct {
 	label, number, grid, cell string
+	counter                   string
 	block, row, kind          *string
 	anchor, pdfSHA            *string
 	count                     *int64
@@ -260,6 +265,7 @@ type continuationIn struct {
 
 // spanIn is one reading span; which fields are set depends on its kind.
 type spanIn struct {
+	use                                *int64
 	kind, id                           string
 	text                               *string
 	style                              *Style
@@ -274,6 +280,7 @@ type spanIn struct {
 	link        *spanIn
 	target      *string
 	mathTextBox *string
+	page        *string
 	reference   any
 	resolved    resolvedIn
 	note        *int64

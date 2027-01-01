@@ -3,6 +3,7 @@ package frontpage
 import (
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/extlinks"
@@ -218,7 +219,11 @@ func textLinksTyped(decl LinkDeclaration, doc DocumentView, locs []TextSpanLoc) 
 		if loc.Type != "text" {
 			continue
 		}
-		for _, start := range occurrences([]rune(loc.Text), label) {
+		text := []rune(loc.Text)
+		for _, start := range occurrences(text, label) {
+			if strings.HasPrefix(decl.Href, "mailto:") && insideAddress(text, start, start+len(label)) {
+				continue
+			}
 			if loc.HasCitationLink {
 				return nil, failError("External link overlaps an internal citation link")
 			}
@@ -239,6 +244,17 @@ func textLinksTyped(decl LinkDeclaration, doc DocumentView, locs []TextSpanLoc) 
 		}
 	}
 	return result, nil
+}
+
+// insideAddress: what stands at the two sides makes a longer address of it, another's (joann@x.org for ann@x.org).
+func insideAddress(text []rune, start, end int) bool {
+	letter := func(at int) bool {
+		return at >= 0 && at < len(text) && (unicode.IsLetter(text[at]) || unicode.IsDigit(text[at]))
+	}
+	sign := func(at int, signs string) bool {
+		return at >= 0 && at < len(text) && strings.ContainsRune(signs, text[at])
+	}
+	return letter(start-1) || sign(start-1, "._+-!'%~") && letter(start-2) || letter(end) || sign(end, ".-") && letter(end+1)
 }
 
 func braceLinksTyped(decl LinkDeclaration, doc DocumentView, locs []TextSpanLoc) ([]ExternalLink, error) {

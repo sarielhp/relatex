@@ -124,6 +124,10 @@ type Manifest struct {
 	Artifacts              Artifacts     `json:"artifacts"`
 	Files                  []FileEntry   `json:"files"`
 	Degradations           []Degradation `json:"degradations,omitempty"`
+	// TexSearchPath is the caller TEXINPUTS as written, the home directory shown as ~, empty for a hermetic run.
+	TexSearchPath string `json:"tex_search_path,omitempty"`
+	// Kept is what a later run compares before it uses the collection again.
+	Kept *Kept `json:"kept,omitempty"`
 }
 
 // Bundle is an opened CollectorBundle backed by a directory on disk.

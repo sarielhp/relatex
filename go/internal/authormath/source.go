@@ -198,6 +198,7 @@ type source struct {
 	packages     []string
 	claimed      map[string]map[*mathsource.Span]bool
 	entityGroups map[Reference]Reference
+	byLine       map[string]map[int64][]int // each file's spans by the line they begin on
 }
 
 // LocateSource locates author TeX for each formula and returns the macros and packages it uses.
@@ -489,12 +490,38 @@ func (s *source) assignGroup(group Reference, rows []*formulaRow) error {
 
 func (s *source) unclaimed(file string, span *mathsource.Span) bool { return !s.claimed[file][span] }
 
+// spansFrom are the spans of a file that begin on one of the lines, in the file's order.
+func (s *source) spansFrom(file string, first, last int64) []*mathsource.Span {
+	all := s.texts[file].Spans
+	lines := s.byLine[file]
+	if lines == nil {
+		lines = map[int64][]int{}
+		for at, span := range all {
+			lines[span.Line] = append(lines[span.Line], at)
+		}
+		if s.byLine == nil {
+			s.byLine = map[string]map[int64][]int{}
+		}
+		s.byLine[file] = lines
+	}
+	var places []int
+	for line := first; line <= last; line++ {
+		places = append(places, lines[line]...)
+	}
+	slices.Sort(places)
+	spans := make([]*mathsource.Span, len(places))
+	for index, at := range places {
+		spans[index] = all[at]
+	}
+	return spans
+}
+
 // assignExact: formulas read from exactly these lines, matched to the spans there in order.
 func (s *source) assignExact(rows []*formulaRow) {
 	key := rows[0].key
 	spans := []*mathsource.Span{}
-	for _, span := range s.texts[key.file].Spans {
-		if span.Line == key.line && span.EndLine == key.endLine && (span.Form != "inline") == key.display && s.unclaimed(key.file, span) {
+	for _, span := range s.spansFrom(key.file, key.line, key.line) {
+		if span.EndLine == key.endLine && (span.Form != "inline") == key.display && s.unclaimed(key.file, span) {
 			spans = append(spans, span)
 		}
 	}
@@ -513,8 +540,8 @@ func (s *source) assignExact(rows []*formulaRow) {
 func (s *source) assignWindow(rows []*formulaRow) {
 	key := rows[0].key
 	spans := []*mathsource.Span{}
-	for _, span := range s.texts[key.file].Spans {
-		if span.EndLine <= key.endLine && span.Line > key.line-window && (span.Form != "inline") == key.display &&
+	for _, span := range s.spansFrom(key.file, key.line-window+1, key.endLine) {
+		if span.EndLine <= key.endLine && (span.Form != "inline") == key.display &&
 			s.unclaimed(key.file, span) {
 			spans = append(spans, span)
 		}

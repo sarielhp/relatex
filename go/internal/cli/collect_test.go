@@ -387,6 +387,10 @@ func TestCollectRLXArchiveAndZeroTeXExport(t *testing.T) {
 		t.Fatalf("missing archive metadata in collect report: %v", collectReport)
 	}
 
+	if err := collectbundle.CheckDestination(archivePath, true); err != nil {
+		t.Errorf("an earlier archive is refused: %v", err)
+	}
+
 	// Verify probe/math-verification.json is sealed inside the .rlx archive.
 	unpacked, cleanup, err := collectbundle.OpenAny(archivePath, t.TempDir())
 	if err != nil {

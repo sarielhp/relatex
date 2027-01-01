@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/links"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
@@ -161,9 +162,9 @@ func SafeHrefText(href string) error {
 	return nil
 }
 
-// BlankText reports whether a text link's text is only spaces, which names nothing (WCAG 2.4.4/4.1.2); the
-// page writes it as plain text, not as a nameless anchor (decision 135).
-func BlankText(text string) bool { return strings.TrimSpace(text) == "" }
+// BlankText reports whether a link fragment lacks visible text. The page
+// keeps such fragments as plain text to avoid an unnamed keyboard stop (decision 135).
+func BlankText(text string) bool { return !figdesc.HasText(text) }
 
 // MathTextOf extracts the text of a formula's MathML, printing √ before each msqrt's radicand.
 func MathTextOf(mathml string) (string, error) {

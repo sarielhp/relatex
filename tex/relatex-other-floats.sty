@@ -16,7 +16,11 @@
     \clist_if_in:noF { figure,figure*,table,table*,wrapfigure,wraptable } { \@currenvir }
       { \directlua{ltd.class_float_begin('\luaescapestring{#1}',#2)} }
   }
+% \@xdblfloat runs \@xfloat in its own group, and both are hooked: a caption that is observed already is not wrapped again,
+% it would call itself for ever (decision 264).
 \cs_new_protected:Npn \__ltd_wrap_fs_capt:n #1
+  { \cs_if_eq:NNF \@fs@capt \__ltd_fs_capt_observed:nn { \__ltd_observe_fs_capt:n {#1} } }
+\cs_new_protected:Npn \__ltd_observe_fs_capt:n #1
   {
     \cs_set_eq:NN \__ltd_fs_capt:nn \@fs@capt
     \cs_set:Npn \@fs@capt ##1##2
@@ -27,6 +31,7 @@
         \__ltd_fs_capt:nn {##1} {##2}
         \directlua{ltd.style_caption_end()}
       }
+    \cs_set_eq:NN \__ltd_fs_capt_observed:nn \@fs@capt
   }
 \cs_new_protected:Npn \__ltd_float:nn #1#2
   {

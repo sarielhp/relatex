@@ -1,6 +1,9 @@
 package pdftag
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // Drawn pictures (decision 105, amendment of 2026-11-02): a TikZ, pgfplots, picture-mode, xy-pic or
 // PSTricks picture is painted in the page's own content, not as an image object, so no XObject
@@ -11,6 +14,10 @@ import "math"
 // pictureMargin is how far, in bp, a path may reach beyond its picture's box: TikZ bounds a picture
 // by its path coordinates, not by the line width or every arrow tip.
 const pictureMargin = 2
+
+// pictureOverhang is how far, in bp, the one paint of a picture that holds nothing else may reach beyond it
+// while covering it whole: beamer's block strips are boxed at the text width and shaded 4 bp past each side.
+const pictureOverhang = 5
 
 // bounds is a box in device space: lower-left and upper-right corners.
 type bounds [4]float64
@@ -129,10 +136,12 @@ func (in *interpreter) objectBox(entry *item, dict pdfDict) {
 	}
 }
 
-// picture is a drawn picture's Figure leaf and its box in device space.
+// picture is a drawn picture's Figure leaf and its box in device space; bare: no path, shading or image
+// lies inside the box.
 type picture struct {
 	leaf string
 	box  bounds
+	bare bool
 }
 
 // pagePictures are the drawn pictures of a page whose leaves are Figures, their boxes turned from
@@ -166,10 +175,27 @@ func (t *tagger) drawnLeaves() map[string]bool {
 	return leaves
 }
 
+// markBare finds the pictures with nothing of the page's paint inside their boxes.
+func markBare(pictures []picture, items []item) []picture {
+	for i := range pictures {
+		p := &pictures[i]
+		p.bare = !slices.ContainsFunc(items, func(entry item) bool {
+			painted := entry.kind == kindPaint || entry.kind == kindObject
+			return painted && entry.boxed && entry.box.within(p.box, pictureMargin)
+		})
+	}
+	return pictures
+}
+
 // pictureOf is the leaf of the picture a box lies in, "" for none.
 func pictureOf(pictures []picture, box bounds, margin float64) string {
 	for _, p := range pictures {
 		if box.within(p.box, margin) {
+			return p.leaf
+		}
+	}
+	for _, p := range pictures {
+		if p.bare && margin > 0 && p.box.within(box, margin) && box.within(p.box, pictureOverhang) {
 			return p.leaf
 		}
 	}

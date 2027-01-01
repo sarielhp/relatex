@@ -15,29 +15,77 @@ func groupFences(row *Node) {
 	if closing, ok := pairs[0]; ok && closing == len(children)-1 && row.Name == "mrow" {
 		delete(pairs, 0)
 	}
-	if len(pairs) == 0 {
+	if len(pairs) > 0 {
+		row.setElements(regroup(row, children, pairs, 0, len(children)))
+	}
+	for _, node := range append([]*Node{row}, row.Elements()...) {
+		groupSetBuilder(node)
+	}
+}
+
+// groupSetBuilder groups a braced set with one top-level separator into a
+// set-builder row: { left separator right }.
+func groupSetBuilder(node *Node) {
+	children := node.Elements()
+	last := len(children) - 1
+	if node.Name != "mrow" || last < 4 ||
+		fenceRole(children[0]) != "open" || tokenString(children[0]) != "{" ||
+		fenceRole(children[last]) != "close" || tokenString(children[last]) != "}" {
 		return
 	}
-	row.setElements(regroup(row, children, pairs, 0, len(children)))
+	separator := -1
+	for index := 1; index < last; index++ {
+		child := children[index]
+		if child.Name == "mo" && slices.Contains([]string{"|", "∣", ":"}, tokenString(child)) {
+			if separator >= 0 {
+				return
+			}
+			separator = index
+		}
+	}
+	if separator < 0 || separator == 1 || separator == last-1 {
+		return
+	}
+	if separator == 2 && last == 4 {
+		return
+	}
+	left := setBuilderSide(node, children[1:separator])
+	right := setBuilderSide(node, children[separator+1:last])
+	node.setElements([]*Node{children[0], left, children[separator], right, children[last]})
+}
+
+// setBuilderSide returns a single node as-is and wraps several nodes in an mrow.
+func setBuilderSide(parent *Node, elements []*Node) *Node {
+	if len(elements) == 1 {
+		return elements[0]
+	}
+	side := &Node{Name: "mrow", Parent: parent}
+	side.setElements(elements)
+	return side
 }
 
 // fencePairs are the matched pairs, opening index => closing index; a closing fence that
-// matches no open one ends every pair still open.
+// matches no open one ends every pair still open. One with a script ends its pair, which gets no row: the bracket behind it closes the one
+// before, (1 + (b)²c) (papers6/1388).
 func fencePairs(children []*Node) map[int]int {
 	pairs := map[int]int{}
 	open := []int{}
 	for index, child := range children {
-		switch fenceRole(child) {
+		role, sign := fenceRole(child), child
+		if core := operatorCore(child); role == "" && core != nil && fenceRole(core) == "close" {
+			role, sign = "scripted", core
+		}
+		switch role {
 		case "open":
 			open = append(open, index)
-		case "close":
-			if len(open) == 0 || speechPairs[tokenString(children[open[len(open)-1]])] != tokenString(child) {
+		case "close", "scripted":
+			if len(open) == 0 || speechPairs[tokenString(children[open[len(open)-1]])] != tokenString(sign) {
 				open = open[:0]
 				continue
 			}
 			opened := open[len(open)-1]
 			open = open[:len(open)-1]
-			if fixedInside(children[opened+1 : index]) {
+			if role == "close" && fixedInside(children[opened+1:index]) {
 				pairs[opened] = index
 			}
 		}

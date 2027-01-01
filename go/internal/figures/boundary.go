@@ -77,7 +77,7 @@ func SourceStem(span map[string]any) (string, bool) {
 func Identity(document, span map[string]any) (string, string) {
 	asset := lookupAsset(document, span)
 	placement, _ := span["placement"].(map[string]any)
-	item := mediamodel.NewMediaAsset(asset).Representation("html", placement)
+	item := mediamodel.ValidatedAsset(asset).Representation("html", placement)
 	mimeType := strVal(item, "mime_type")
 	extension, ok := mediamodel.Extensions[mimeType]
 	if !ok {
@@ -88,7 +88,7 @@ func Identity(document, span map[string]any) (string, string) {
 
 // Plan is PaperImages.plan: the name of every figure file, keyed by the content it holds.
 func Plan(root string, document map[string]any) (displayed, originals map[string]string) {
-	occ := Occurrences(root, document)
+	occ := append(Occurrences(root, document), NoticeImages(document)...)
 	spans := make([]SpanPlan, len(occ))
 	for i, span := range occ {
 		digest, extension := Identity(document, span)
@@ -138,7 +138,7 @@ func Originals(document map[string]any) []Original {
 // in a typed media inventory. No bytes are decoded.
 func IdentityMedia(inv *mediamodel.Inventory, assetID string, placement map[string]any) (string, string) {
 	asset := lookupInventoryAsset(inv, assetID)
-	rep := mediamodel.NewMediaAsset(asset).RepresentationFor("html", placement)
+	rep := mediamodel.ValidatedAsset(asset).RepresentationFor("html", placement)
 	extension, ok := mediamodel.Extensions[rep.MIMEType]
 	if !ok {
 		panic(stagefail.Failure{Message: "key not found: " + rubyInspect(rep.MIMEType), Lookup: true})
@@ -153,7 +153,7 @@ func DisplayedMedia(inv *mediamodel.Inventory, assetID string, placement map[str
 
 func displayedFromAsset(asset, placement map[string]any) ([]byte, string) {
 	if asset["schema_version"] == "media-1" {
-		media := mediamodel.NewMediaAsset(asset)
+		media := mediamodel.ValidatedAsset(asset)
 		rep := media.RepresentationFor("html", placement)
 		return media.BytesTyped(rep), rep.MIMEType
 	}

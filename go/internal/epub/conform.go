@@ -2,9 +2,9 @@ package epub
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/links"
 	"github.com/sarielhp/relatex/internal/pagetree"
@@ -49,29 +49,74 @@ var debugAttributes = map[string]bool{
 	"data-placement":  true,
 }
 
-// wideDisplayThreshold is the estimated horizontal width (in characters) above which a display
-// equation is marked focusable for keyboard scrolling in EPUB (which holds no script).
-const wideDisplayThreshold = 40
-
 // conform adjusts the page's markup to the content models of EPUB 3 and counts what it changed.
 func conform(root *pagetree.Node) Adjustments {
 	adjustments := Adjustments{}
-	targets := scrollTargets{captions: scrollCaptions{}, rows: map[string]*pagetree.Node{}}
-	conformNode(root, false, false, &adjustments, targets)
+	targets := scrollTargets{captions: scrollCaptions{}}
+	conformNode(root, surroundings{column: narrowColumn}, &adjustments, targets)
 	targets.resolve(root)
+	retargetNoteBacklinks(root)
+	conformInlineMath(root, narrowColumn)
 	return adjustments
+}
+
+// conformInlineMath makes wide inline math focusable for keyboard scrolling
+// without naming it as a group.
+func conformInlineMath(n *pagetree.Node, column int) {
+	if n.Name == "" || skipsInlineMath(n) {
+		return
+	}
+	column -= indentOf(n)
+	kind, _ := n.Attr("data-kind")
+	if n.Name == "span" && kind == "math" && isWide(n, column) && !containsLink(n) {
+		focusableInline(n)
+		return
+	}
+	for _, child := range n.Children {
+		conformInlineMath(child, column)
+	}
+}
+
+// skipsInlineMath reports whether n is hidden, already focusable, or scrolls by its own rules.
+func skipsInlineMath(n *pagetree.Node) bool {
+	ariaHidden, _ := n.Attr("aria-hidden")
+	class, _ := n.Attr("class")
+	return strings.EqualFold(ariaHidden, "true") || hasAttr(n, "hidden") ||
+		class == "display_math" || class == "table-scroll" || n.Name == "a"
+}
+
+// containsLink reports whether n or any descendant is a link.
+func containsLink(n *pagetree.Node) bool {
+	found := false
+	n.Walk(func(child *pagetree.Node) {
+		if child.Name == "a" {
+			found = true
+		}
+	})
+	return found
+}
+
+// focusableInline makes an inline math scroll container focusable without adding a role or label.
+func focusableInline(span *pagetree.Node) {
+	span.SetAttr("tabindex", "0")
+}
+
+// surroundings are where conformNode is: in hidden content, in a table's cell, and in a column how many CSS px wide.
+type surroundings struct {
+	hidden, inCell bool
+	column         int
 }
 
 // Formula-only table headers can contain nested tables in a hidden visual copy.
 // Keep converting that copy, but never put its scroll wrappers in the tab order.
-func conformNode(n *pagetree.Node, hidden, inCell bool, adjustments *Adjustments, targets scrollTargets) {
+func conformNode(n *pagetree.Node, at surroundings, adjustments *Adjustments, targets scrollTargets) {
 	if n.Name == "" {
 		return
 	}
 	stripDebugAttrs(n)
 	conformSemantics(n)
 	ariaHidden, _ := n.Attr("aria-hidden")
-	hidden = hidden || strings.EqualFold(ariaHidden, "true") || hasAttr(n, "hidden")
+	at.hidden = at.hidden || strings.EqualFold(ariaHidden, "true") || hasAttr(n, "hidden")
 	switch n.Name {
 	case "a":
 		conformOrcidLogo(n)
@@ -80,13 +125,14 @@ func conformNode(n *pagetree.Node, hidden, inCell bool, adjustments *Adjustments
 	case "figure":
 		conformFigure(n, adjustments)
 	case "div":
-		if !hidden {
-			conformScroll(n, inCell, targets)
+		if !at.hidden {
+			conformScroll(n, at, targets)
 		}
 	}
-	inCell = inCell || n.Name == "td" || n.Name == "th"
+	at.inCell = at.inCell || n.Name == "td" || n.Name == "th"
+	at.column -= indentOf(n)
 	for _, child := range n.Children {
-		conformNode(child, hidden, inCell, adjustments, targets)
+		conformNode(child, at, adjustments, targets)
 	}
 }
 
@@ -114,22 +160,30 @@ func conformOrcidLogo(link *pagetree.Node) {
 	}
 }
 
-func conformScroll(n *pagetree.Node, inCell bool, targets scrollTargets) {
+func conformScroll(n *pagetree.Node, at surroundings, targets scrollTargets) {
 	class, _ := n.Attr("class")
 	switch class {
 	case "display_math":
-		targets.indexRow(n)
-		if isWideDisplay(n) {
+		if isWide(n, at.column) {
 			focusableDisplay(n)
 		}
 	case "table-scroll":
+		// A repeated row's copy adds no tab stop: the table's first print has it.
+		if holdsTableCopy(n) {
+			return
+		}
 		// A named group would replace the cell's contents in its accessible name.
-		if inCell {
+		if at.inCell {
 			n.SetAttr("tabindex", "0")
 			return
 		}
 		focusableTableScroll(n, targets.captions)
 	}
+}
+
+// holdsTableCopy says whether the wrapper scrolls a repeated row's copy of a table.
+func holdsTableCopy(wrapper *pagetree.Node) bool {
+	return slices.ContainsFunc(wrapper.Children, func(child *pagetree.Node) bool { return hasAttr(child, "data-repeat-of") })
 }
 
 func stripDebugAttrs(n *pagetree.Node) {
@@ -162,7 +216,7 @@ func conformSemantics(n *pagetree.Node) {
 	case n.Name == "aside" && isFootnote(n, role):
 		setIfAbsent(n, "epub:type", "footnote")
 		setIfAbsent(n, "role", "doc-footnote")
-	case n.Name == "a" && hasAttr(n, "data-note-backref"):
+	case n.Name == "a" && (hasAttr(n, "data-note-backref") || hasAttr(n, "data-citation-backref")):
 		setIfAbsent(n, "epub:type", "backlink")
 		setIfAbsent(n, "role", "doc-backlink")
 	case role == "doc-bibliography":
@@ -201,6 +255,9 @@ func conformMath(n *pagetree.Node, adjustments *Adjustments) {
 			if a.Name == "intent" {
 				adjustments.IntentsAsData++
 			}
+			if n.Name == "mtd" && a.Value == ":equation-label" {
+				keepParentheses(n)
+			}
 		case a.Name == "fence" || a.Name == "symmetric":
 			kept = append(kept, pagetree.Attribute{Name: "data-" + a.Name, Value: a.Value})
 			adjustments.FencesAsData++
@@ -219,6 +276,20 @@ func conformMath(n *pagetree.Node, adjustments *Adjustments) {
 		style = append([]string{strings.TrimSuffix(existing, ";")}, style...)
 	}
 	n.SetAttr("style", strings.Join(style, ";"))
+}
+
+// integerLabel is the text of a cell that numbers an equation with an integer alone.
+var integerLabel = regexp.MustCompile(`^\(\d+\)$`)
+
+// keepParentheses keeps a number "(1)" apart from its formula where the reader ignores data-intent: MathCAT reads the
+// text "(1)" as a number in parentheses, says "1" alone, and the formula "... s sub n dot" ends in "dot 1". With a
+// no-break space before it the text is no number and is read as it stands, as "(3.3)" is.
+func keepParentheses(cell *pagetree.Node) {
+	cell.Walk(func(n *pagetree.Node) {
+		if n.Name == "mtext" && len(n.Children) == 1 && integerLabel.MatchString(n.Children[0].Text) {
+			n.Children[0].Text = "\u00a0" + n.Children[0].Text
+		}
+	})
 }
 
 // conformFigure keeps one caption of a figure as figcaption where HTML allows it, the figure's
@@ -254,117 +325,22 @@ func conformFigure(figure *pagetree.Node, adjustments *Adjustments) {
 	}
 }
 
-// isWideDisplay estimates whether a display formula may overflow a narrow reading viewport so EPUB
-// only puts tabindex="0" on genuinely wide equations rather than flooding Tab order.
-func isWideDisplay(display *pagetree.Node) bool {
-	wide := false
-	display.Walk(func(n *pagetree.Node) {
-		if wide {
-			return
-		}
-		if n.Name == "mpadded" && widePadding(n) {
-			wide = true
-			return
-		}
-		if n.Name == "mtr" && rowColumns(n) >= 4 {
-			wide = true
-			return
-		}
-		if n.Name == "math" && estimatedMathWidth(n) > wideDisplayThreshold {
-			wide = true
-		}
-	})
-	return wide
-}
-
-// A positioned formula can reserve a full line even for one glyph. Its explicit
-// MathML width in points can exceed a 320 CSS pixel viewport (240pt).
-func widePadding(n *pagetree.Node) bool {
-	raw, _ := n.Attr("width")
-	value, ok := strings.CutSuffix(strings.TrimSpace(raw), "pt")
-	if !ok {
-		return false
-	}
-	points, err := strconv.ParseFloat(value, 64)
-	return err == nil && points >= 240
-}
-
-func rowColumns(row *pagetree.Node) int {
-	cols := 0
-	for _, cell := range row.Children {
-		if cell.Name != "mtd" {
-			continue
-		}
-		span := 1
-		if raw, ok := cell.Attr("columnspan"); ok {
-			if parsed, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && parsed > 0 {
-				span = parsed
-			}
-		}
-		cols += span
-	}
-	return cols
-}
-
-func estimatedMathWidth(n *pagetree.Node) int {
-	switch n.Name {
-	case "annotation", "annotation-xml":
-		return 0
-	case "mi", "mn", "mo", "mtext", "ms":
-		return utf8.RuneCountInString(strings.TrimSpace(n.TextContent()))
-	case "mspace":
-		return 1
-	case "mfrac", "mover", "munder", "munderover":
-		widest := 0
-		for _, child := range n.Children {
-			widest = max(widest, estimatedMathWidth(child))
-		}
-		return widest
-	case "msub", "msup", "msubsup":
-		return scriptWidth(n.Children)
-	case "mtr":
-		return sumChildWidths(n.Children, 2)
-	default:
-		return sumChildWidths(n.Children, 0)
-	}
-}
-
-func scriptWidth(children []*pagetree.Node) int {
-	elements := make([]*pagetree.Node, 0, len(children))
-	for _, child := range children {
-		if child.Name != "" {
-			elements = append(elements, child)
-		}
-	}
-	if len(elements) == 0 {
-		return 0
-	}
-	script := 0
-	for _, child := range elements[1:] {
-		script = max(script, estimatedMathWidth(child))
-	}
-	return estimatedMathWidth(elements[0]) + script
-}
-
-func sumChildWidths(children []*pagetree.Node, gap int) int {
-	total, count := 0, 0
-	for _, child := range children {
-		if child.Name == "" {
-			continue
-		}
-		if count > 0 {
-			total += gap
-		}
-		total += estimatedMathWidth(child)
-		count++
-	}
-	return total
-}
-
-// focusableDisplay names a wide display formula as a scrollable group the keyboard reaches (WCAG
-// 2.1.1, scrollable-region-focusable): "Equation (3)" by its number, else "Display formula", as
-// preview.js names the ones that overflow in the browser.
+// focusableDisplay makes a wide display formula a group the keyboard reaches and scrolls (WCAG 2.1.1,
+// scrollable-region-focusable): by the name the HTML writer gave a referenced equation, else "Equation (3)" by its
+// number, else "Display formula". The name does not say "scrollable", as preview.js does of one it measured: in a
+// reader wider than narrowColumn the formula may fit.
 func focusableDisplay(display *pagetree.Node) {
+	name, ok := display.Attr("aria-label")
+	if !ok {
+		name = displayName(display)
+	}
+	display.SetAttr("tabindex", "0")
+	display.SetAttr("role", "group") // not a region: unnumbered displays would be many landmarks of one name
+	display.SetAttr("aria-label", name)
+}
+
+// displayName is the name of a display the HTML writer left unnamed.
+func displayName(display *pagetree.Node) string {
 	name := "Display formula"
 	for _, child := range display.Children {
 		if kind, _ := child.Attr("data-kind"); kind == "text" {
@@ -378,9 +354,7 @@ func focusableDisplay(display *pagetree.Node) {
 			name = "Equation " + number
 		}
 	}
-	display.SetAttr("tabindex", "0")
-	display.SetAttr("role", "group") // not a region: unnumbered displays would be many landmarks of one name
-	display.SetAttr("aria-label", name+", scrollable")
+	return name
 }
 
 // A nowrap span can join the printed tag to its formula. Do not read
@@ -431,42 +405,14 @@ type scrollCaptions map[string][]*pagetree.Node
 
 type scrollTargets struct {
 	captions scrollCaptions
-	rows     map[string]*pagetree.Node
-}
-
-// EPUB MathML does not permit tabindex on mtr. A display with just one
-// row is an unambiguous HTML focus target. Keep multirow fragments intact.
-func (targets scrollTargets) indexRow(display *pagetree.Node) {
-	if !hasAttr(display, "id") {
-		return
-	}
-	var rowID string
-	rows := 0
-	display.Walk(func(n *pagetree.Node) {
-		if n.Name == "mtr" {
-			rows++
-			rowID, _ = n.Attr("id")
-		}
-	})
-	if rows == 1 && rowID != "" {
-		targets.rows["#"+rowID] = display
-	}
 }
 
 func (targets scrollTargets) resolve(root *pagetree.Node) {
-	if len(targets.captions) == 0 && len(targets.rows) == 0 {
+	if len(targets.captions) == 0 {
 		return
 	}
 	root.Walk(func(n *pagetree.Node) {
 		id, _ := n.Attr("id")
-		if n.Name == "a" {
-			href, _ := n.Attr("href")
-			if display := targets.rows[href]; display != nil {
-				target, _ := display.Attr("id")
-				n.SetAttr("href", "#"+target)
-				setIfAbsent(display, "tabindex", "-1")
-			}
-		}
 		for _, wrapper := range targets.captions[id] {
 			if name := strings.Join(strings.Fields(n.TextContent()), " "); name != "" {
 				wrapper.SetAttr("aria-label", name+", scrollable")
@@ -487,6 +433,16 @@ func focusableTableScroll(wrapper *pagetree.Node, captions scrollCaptions) {
 			name = strings.TrimSpace(label)
 			break
 		}
+		seenHeading := false
+		child.Walk(func(node *pagetree.Node) {
+			if node.Name != "th" || seenHeading {
+				return
+			}
+			seenHeading = true
+			if text := strings.Join(strings.Fields(node.TextContent()), " "); text != "" {
+				name = "Table: " + text
+			}
+		})
 		ref, _ := child.Attr("aria-labelledby")
 		if ids := strings.Fields(ref); len(ids) == 1 {
 			captions[ids[0]] = append(captions[ids[0]], wrapper)

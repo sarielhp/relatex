@@ -63,10 +63,14 @@ func TestDefaultRootHoldsOnlyTheRequestedEntryAndASecondRunReplacesIt(t *testing
 	}
 	// A second conversion replaces it, and drops what the new one no longer writes.
 	putFile(t, c.product, "markdown/document.md", "second")
-	putFile(t, paper, "markdown/leftover.md", "of the first run")
+	putFile(t, c.product, "markdown/new.md", "second")
+	c.deliver()
+	if err := os.Remove(filepath.Join(c.product, "markdown/new.md")); err != nil {
+		t.Fatal(err)
+	}
 	c.deliver()
 	data, _ := os.ReadFile(filepath.Join(paper, "markdown/document.md"))
-	if string(data) != "second" || present(paper, "markdown/leftover.md") {
+	if string(data) != "second" || present(paper, "markdown/new.md") {
 		t.Errorf("the second run did not replace the entry: %q", data)
 	}
 	if got := listing(t, paper); !slices.Equal(got, []string{"main.tex", "markdown"}) {
@@ -98,7 +102,7 @@ func TestAFailedRunLeavesNothingInThePaperDirectory(t *testing.T) {
 	putFile(t, paper, "main.tex", "x")
 	c := rootRun(t, paper, paper, "markdown", "html")
 	c.deliver()
-	if !setAsideNames(c.output, c.outputRecords(), c.owned(), "LaTeX Error: boom") {
+	if !c.setAsideOwned("LaTeX Error: boom") {
 		t.Fatal("no failure note was written")
 	}
 	if got := listing(t, paper); !slices.Equal(got, []string{"main.tex"}) {
@@ -170,7 +174,8 @@ func TestTheSnapshotLeavesOutOnlyWhatRelatexWroteInThePaperDirectory(t *testing.
 
 func TestAnEarlierLayoutOutputDirectoryIsLeftAlone(t *testing.T) {
 	paper := t.TempDir()
-	putFile(t, paper, "output/manifest.json", "{}")
+	putFile(t, paper, "output/manifest.json", listOf("index.html"))
+	putFile(t, paper, "output/mine.txt", "mine")
 	putFile(t, paper, "output/index.html", "old")
 	c := rootRun(t, paper, paper, "markdown")
 	c.deliver()
@@ -179,8 +184,12 @@ func TestAnEarlierLayoutOutputDirectoryIsLeftAlone(t *testing.T) {
 			t.Errorf("%s of the earlier layout was touched", kept)
 		}
 	}
-	if !slices.Contains(c.outputExclusions(), filepath.Join(paper, "output")) {
-		t.Error("the earlier output/ would be read as source")
+	excluded := c.outputExclusions()
+	if !slices.Contains(excluded, filepath.Join(paper, "output", "index.html")) {
+		t.Error("the page of the earlier output/ would be read as source")
+	}
+	if slices.Contains(excluded, filepath.Join(paper, "output")) || slices.Contains(excluded, filepath.Join(paper, "output", "mine.txt")) {
+		t.Errorf("exclusions %v leave out the author's file in output/", excluded)
 	}
 	// A manifest.json of the author's own never makes the whole directory relatex's.
 	putFile(t, paper, "manifest.json", "{}")

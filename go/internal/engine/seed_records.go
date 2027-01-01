@@ -25,6 +25,7 @@ type settledState struct {
 	Bibliography     string            `json:"bibliography"`
 	CompatibilityKey string            `json:"compatibility_key"`
 	Compatibility    []CompatRequest   `json:"compatibility"`
+	Layer            string            `json:"layer"` // every source but the body of the main file; "" in an older record
 	Files            map[string]string `json:"files"`
 }
 
@@ -59,12 +60,26 @@ func (p *Probe) settleKey() string {
 	for _, file := range p.manifest.Files {
 		files = append(files, []any{file.Path, file.SHA256, file.Directory})
 	}
-	return seedDigest([]any{settleVersion, p.main, files, p.doctor.Fingerprint(), p.options.CompatibilityKey})
+	parts := []any{settleVersion, p.main, files, p.doctor.Fingerprint(), p.options.CompatibilityKey}
+	// A database or style of the author's search path is no file of the paper, and a new one asks biber for nothing new.
+	if host := p.options.Host.Fingerprint(); host != "" {
+		parts = append(parts, "host", host)
+	}
+	if p.options.SourceDate != "" {
+		parts = append(parts, p.options.SourceDate)
+	}
+	if p.options.TagOff {
+		parts = append(parts, "tag-off")
+	}
+	return seedDigest(parts)
 }
 
 // Bind requests to the environment and preamble in which discovery selected them.
 func (p *Probe) keptLayerKey(requests []CompatRequest) string {
 	parts := []any{p.options.CompatibilityKey, recordList(requests)}
+	if p.options.TagOff {
+		parts = append(parts, "tag-off")
+	}
 	if len(requests) != 0 {
 		parts = append(parts, p.doctor.Fingerprint(), dependencyPairs(p.layerInputs()))
 	}
@@ -99,6 +114,9 @@ func writeSettledState(path string, state settledState) {
 		m["bibliography"] = state.Bibliography
 		m["compatibility_key"] = state.CompatibilityKey
 		m["compatibility"] = recordList(state.Compatibility)
+	}
+	if state.Layer != "" {
+		m["layer"] = state.Layer
 	}
 	writeJSON(path, m)
 }

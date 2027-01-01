@@ -8,10 +8,21 @@ import (
 	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
+	"github.com/sarielhp/relatex/internal/mathml"
 )
 
 var typstStyles = map[string]string{"normal": "upright", "italic": "italic", "bold": "bold",
 	"double-struck": "bb", "script": "cal", "fraktur": "frak", "sans-serif": "sans", "monospace": "mono"}
+
+// typstFaces are the functions that set the words of a class upright or in italics, the inner one first.
+var typstFaces = []struct {
+	function string
+	classes  []string
+}{
+	{"mono", []string{mathml.MonoClass, mathml.MonoWordsClass}},
+	{"sans", []string{mathml.SansClass, mathml.SansWordsClass}},
+	{"bold", []string{mathml.BoldClass}},
+}
 
 var typstColors = map[string]string{"black": "#000000", "white": "#ffffff", "red": "#ff0000",
 	"green": "#008000", "blue": "#0000ff", "gray": "#808080", "grey": "#808080",
@@ -256,7 +267,27 @@ func (t *Typst) spacedOperator(node *Node, value string) string {
 	return before + value + after
 }
 
-func (t *Typst) literal(node *Node) string { return t.alphabet(node, "normal", true) }
+// literal writes words in the face their classes and TeX's record name (decision 227); letters of an alphabet have theirs.
+func (t *Typst) literal(node *Node) string {
+	text, classes := t.token(node), strings.Fields(node.Get("class"))
+	if face := strings.Fields(node.Get(mathml.PrintedFace)); len(face) == 3 {
+		classes = append(classes, mathml.FaceClasses(face[0], face[1], face[2])...)
+	}
+	if strings.TrimSpace(text) == "" || mathml.HasAlphabetLetters(text) {
+		classes = nil
+	}
+	shape := "normal"
+	if slices.Contains(classes, mathml.ItalicClass) {
+		shape = "italic"
+	}
+	value := t.alphabet(node, shape, true)
+	for _, style := range typstFaces {
+		if slices.ContainsFunc(classes, func(class string) bool { return slices.Contains(style.classes, class) }) {
+			value = style.function + "(" + value + ")"
+		}
+	}
+	return value
+}
 
 func (t *Typst) fraction(node *Node) string {
 	if thickness, ok := node.Attribute("linethickness"); ok {
@@ -390,7 +421,8 @@ func (t *Typst) matrix(node *Node) string {
 	alignment := t.matrixAlignments(node, rows, "columnalign")
 	vertical := t.matrixAlignments(node, rows, "rowalign")
 	cells := t.matrixCells(rows)
-	if uniform(alignment) && onlyBaseline(vertical) && !node.Has("columnspacing") && !node.Has("rowspacing") {
+	ruled := tableLines(node)
+	if !ruled.Any() && uniform(alignment) && onlyBaseline(vertical) && !node.Has("columnspacing") && !node.Has("rowspacing") {
 		lines := []string{}
 		for _, line := range cells {
 			lines = append(lines, strings.Join(line, ", "))
@@ -400,6 +432,9 @@ func (t *Typst) matrix(node *Node) string {
 	values := t.matrixValues(rows, cells)
 	fields := []string{"alignments: " + stringRows(alignment), "vertical-alignments: " + stringRows(vertical)}
 	fields = append(fields, t.matrixSpacing(node)...)
+	if ruled.Any() {
+		fields = append(fields, "across: "+typstNumbers(mathml.Places(ruled.Across)), "down: "+typstNumbers(mathml.Places(ruled.Down)))
+	}
 	return "#l2d-matrix((" + strings.Join(values, ", ") + ",), " + strings.Join(fields, ", ") + ")"
 }
 

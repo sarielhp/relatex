@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/htmlkit"
+	"github.com/sarielhp/relatex/internal/overload"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/stagefail"
 )
@@ -106,13 +106,16 @@ func openItemsTyped(axe *AxeResult, structural []StructuralRow) []OpenItem {
 // prose.
 func textImageItems(w *walk, images []placedSpan, htmlRoot string) []Item {
 	var displayed map[string]string
-	words := func(span *paperdoc.Span) int64 {
+	original := func(span *paperdoc.Span) string {
 		if displayed == nil {
 			displayed = figurePlan(w)
 		}
-		return originalWords(htmlRoot, displayed[figureIdentity(w, span)])
+		return displayed[figureIdentity(w, span)]
 	}
-	return textImages(w, images, words)
+	words := func(span *paperdoc.Span) int64 { return originalWords(htmlRoot, original(span)) }
+	items := textImages(w, images, words)
+	describeTextImages(items, images, func(span *paperdoc.Span) string { return originalText(htmlRoot, original(span)) })
+	return items
 }
 
 // textImages applies the rule with words counting an image's PDF original (-1: none, unreadable).
@@ -265,27 +268,36 @@ func (w *walk) substantive(span *paperdoc.Span, depth int) bool {
 	return true
 }
 
-// originalWords counts the words of the PDF original kept beside a displayed figure (figs/x.pdf
-// beside figs/x.svg); -1 when there is none or it cannot be read.
+// originalWords counts the words of three or more letters of a figure's PDF original; -1 when
+// there is none to read.
 func originalWords(htmlRoot, relative string) int64 {
-	if relative == "" {
+	text, read := readOriginal(htmlRoot, relative)
+	if !read {
 		return -1
+	}
+	return int64(len(word.FindAll(text, -1)))
+}
+
+// readOriginal is the text of a figure's PDF original, and whether it could be read.
+func readOriginal(htmlRoot, relative string) ([]byte, bool) {
+	if relative == "" {
+		return nil, false
 	}
 	original := filepath.Join(htmlRoot, strings.TrimSuffix(relative, filepath.Ext(relative))+".pdf")
 	tool := command.Resolve("pdftotext")
 	if _, err := os.Stat(original); err != nil || tool == "" {
-		return -1
+		return nil, false
 	}
-	limited, cancel := context.WithTimeout(context.Background(), textLimit)
+	limited, cancel := overload.WithRunningTime(context.Background(), textLimit)
 	defer cancel()
-	run := exec.CommandContext(limited, tool, "-q", "-enc", "UTF-8", original, "-")
+	run := overload.CommandContext(limited, tool, "-q", "-enc", "UTF-8", original, "-")
 	run.Env = command.Environment(nil)
 	var output bytes.Buffer
 	run.Stdout = &output
 	if run.Run() != nil {
-		return -1
+		return nil, false
 	}
-	return int64(len(word.FindAll(output.Bytes(), -1)))
+	return output.Bytes(), true
 }
 
 // Violations counts violating elements, distinct axe rules and structural gaps for the export diagnostic.

@@ -164,7 +164,7 @@ func (s *Source) prepareMathDocument() (inspectionRecord, *paperdoc.Document, er
 	document, err := paperdoc.BuildFromInspection(inspect.record.Map(), paperdoc.BuildInput{
 		Root:     s.Root,
 		Identity: paperdoc.Identity{ID: &id, InputSHA256: s.inputSHA},
-		Assets:   inventory, Floats: s.areas.ReadFloats(tree, inspect.contextBoxes),
+		Assets:   inventory, Floats: s.areas.ReadFloats(inspect.Tree, inspect.contextBoxes),
 		Diagnostics: s.diagnostics, Hints: hints,
 	})
 	if err != nil {
@@ -233,6 +233,12 @@ func (s *Source) computePrecomputedAuthor(inspection inspectionRecord, document 
 }
 
 func (s *Source) computePrecomputedFormulaTeX(document *paperdoc.Document, projectDir string) (PrecomputedFormulaTeX, error) {
+	if err := s.markRaisedFormulas(document); err != nil {
+		return PrecomputedFormulaTeX{}, err
+	}
+	if err := s.writeLetterStyles(document); err != nil {
+		return PrecomputedFormulaTeX{}, err
+	}
 	work, err := command.ReadScratch("formula-tex-")
 	if err != nil {
 		return PrecomputedFormulaTeX{}, err

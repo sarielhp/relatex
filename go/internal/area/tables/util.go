@@ -169,8 +169,9 @@ func contains(list []any, value any) bool {
 
 // containsEql is include? with eql? (Array#uniq's equality): 1 and 1.0 differ.
 func containsEql(list []any, value any) bool {
+	target := key(value)
 	for _, item := range list {
-		if key(item) == key(value) {
+		if key(item) == target {
 			return true
 		}
 	}

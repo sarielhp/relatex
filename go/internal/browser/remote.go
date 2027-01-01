@@ -69,6 +69,15 @@ func (e *endpoint) version() (versionReply, error) {
 	return reply, nil
 }
 
+// hostPort is the host and port of a plain address, whose port is 80 when it names none.
+func hostPort(address *url.URL) string {
+	port := address.Port()
+	if port == "" {
+		port = "80"
+	}
+	return net.JoinHostPort(address.Hostname(), port)
+}
+
 // get is an HTTP/1.0 GET written and read by hand, as the websocket handshake is: the endpoint is
 // plain HTTP by IP, and an HTTP/1.0 answer is never chunked. Without net/http and TLS, the product
 // links no certificate handling it does not need.
@@ -77,7 +86,7 @@ func (e *endpoint) get(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn, err := net.DialTimeout("tcp", base.Host, handshakeTimeout)
+	conn, err := net.DialTimeout("tcp", hostPort(base), handshakeTimeout)
 	if err != nil {
 		return nil, err
 	}

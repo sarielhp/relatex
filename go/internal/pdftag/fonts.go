@@ -34,6 +34,7 @@ func (t *tagger) repairFonts(used map[string]pdffonts.Use, table glyphnames.Tabl
 		fixer.Fix(ref, used[ref])
 	}
 	t.moved, t.drawn, t.stretched = fixer.Moved, fixer.Drawn, fixer.Stretched
+	t.readingFonts(fixer, used)
 	return FontReport{Report: fixer.Report, FormsCompensated: t.compensateForms()}
 }
 
@@ -126,8 +127,9 @@ func writeCompensated(out *bytes.Buffer, entry item, moved map[int]float64, stre
 	writeLineMove(out, entry.op)
 	var group bytes.Buffer
 	var run []byte
+	width := 1
 	flush := func() {
-		group.Write(flushRun(&run))
+		group.Write(flushRun(&run, width))
 		if group.Len() > 0 {
 			fmt.Fprintf(out, "[%s] TJ\n", group.Bytes())
 			group.Reset()
@@ -135,12 +137,13 @@ func writeCompensated(out *bytes.Buffer, entry item, moved map[int]float64, stre
 	}
 	for _, part := range entry.elements {
 		if part.codes == nil {
-			group.Write(flushRun(&run))
+			group.Write(flushRun(&run, width))
 			group.Write(part.raw)
 			group.WriteByte(' ')
 			continue
 		}
 		for _, code := range part.codes {
+			width = len(code)
 			if s, ok := stretchOf(stretched, entry, code); ok {
 				flush()
 				writeLone(out, entry, code, lone{stretch: s, scaled: true}, moved, func(show []byte) {
@@ -151,7 +154,7 @@ func writeCompensated(out *bytes.Buffer, entry item, moved map[int]float64, stre
 			}
 			run = append(run, code...)
 			if kern := compensation(moved, code); kern != "" {
-				group.Write(flushRun(&run))
+				group.Write(flushRun(&run, width))
 				group.WriteString(kern)
 			}
 		}
@@ -159,12 +162,12 @@ func writeCompensated(out *bytes.Buffer, entry item, moved map[int]float64, stre
 	flush()
 }
 
-// flushRun is the codes gathered as a hex string and a space, the run emptied; nothing for none.
-func flushRun(run *[]byte) []byte {
+// flushRun is the codes gathered, of width bytes each, as a string and a space, the run emptied; nothing for none.
+func flushRun(run *[]byte, width int) []byte {
 	if len(*run) == 0 {
 		return nil
 	}
-	written := []byte(hexString(*run) + " ")
+	written := []byte(showString(*run, width) + " ")
 	*run = nil
 	return written
 }

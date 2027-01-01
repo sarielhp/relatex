@@ -43,6 +43,48 @@ Exit status: 0 installed, 2 refused (`relatex synctex: refused: …`), 3 no new 
 `--wait`, 4 superseded (`--replace-pdf` only), 1 failed. SIGTERM or SIGINT stop it with every program it started (LuaLaTeX in its
 sandbox included) and remove its working files. On Unix it runs at nice 19.
 
+**The build's log (`--log PATH`).** relatex's LuaLaTeX log describes the PDF you read after a
+replacement, which another engine's log does not. With `--log PATH` relatex keeps that log at
+`PATH`, whatever the exit status, and then writes `PATH.json`, which says what the log describes.
+Both are written to a temporary file and renamed, over the previous run's; the directory is made
+when it is missing. A run that a signal stops, or whose build left no log (or was cut off by its
+time limit), writes neither, so an earlier pair stays.
+
+The log reads as a plain `lualatex` log: your own file names (`./paper.tex`), and the line numbers
+of your files. **Every line relatex's instrumentation caused begins with `relatex: `**: drop those
+lines before reading the log. They hold whole parenthesised blocks, so the parentheses that tell
+the current file stay balanced without them. The box warnings are those of the PDF relatex built:
+the same messages, amounts, lines and order as a plain `lualatex` build, except when relatex had to adapt
+a paper written for pdfLaTeX (`adaptations` below is then not empty, and the PDFs differ too).
+Other known differences:
+
+- the closing summary (memory use, `Output written on …`, PDF statistics) is missing, and one `)`
+  at the end closes relatex's own wrapper file;
+- no external program may run, so `epstopdf` warns that shell escape is off;
+- register numbers (`\count329`) and the paths of luaotfload's caches differ, and a file found
+  through a relative `TEXINPUTS` directory such as `../styles` is named by its absolute path;
+- after an error that stops the build, the log may name the error without its `l.NN` line.
+
+`PATH.json` is a stable interface; `format` is raised on an incompatible change (new fields may
+be added without one):
+
+| Field | Meaning |
+|---|---|
+| `format` | `1` |
+| `relatex_version` | the relatex that ran |
+| `exit_status`, `outcome` | `0` `installed`, `1` `failed`, `2` `refused`, `3` `no_pdf`, `4` `superseded` |
+| `started_at`, `finished_at` | ISO 8601 times with the time zone |
+| `engine`, `engine_version` | the `lualatex` that ran, and `LuaHBTeX 1.24.0 (TeX Live 2026)` |
+| `tagging` | `on` when the PDF was built with LaTeX's tagging, else `off` |
+| `main`, `pdf` | the main file and `--for`'s PDF, relative to DIRECTORY (absolute when outside it) |
+| `log_maps_to_original_sources` | `false`: a file's lines moved in relatex's copy; do not use the line numbers |
+| `adaptations` | what relatex changed to compile a paper written for pdfLaTeX (`[]` for most) |
+| `sources` | each file of the paper the build read, relative to DIRECTORY, with `sha256:` and the digest of the content it read |
+
+`sources` leaves out the files of the TeX distribution and those found outside DIRECTORY. It names the
+`.bbl` when the build typeset yours, else the `.bib` and `.bst` files it was made from. After an
+edit during the run (exit 4) the digests are those of the text the log describes, not of the edited file.
+
 **Give both builds the same environment.** The PDFs match only when both builds typeset the same
 text with the same dates:
 

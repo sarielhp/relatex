@@ -159,7 +159,7 @@ No result edits text, accepts a draft, changes a review decision or affects acce
 ## Reviewing and accepting
 
 ```sh
-relatex alt review [DIRECTORY] [--output DIR]
+relatex alt review [DIRECTORY] [--output DIR] [--priorities [--model NAME]]
 ```
 
 writes `alt-review.html` in the configured output directory, which defaults to the current
@@ -177,6 +177,9 @@ review page. Open the page in a browser to review each figure offline.
 - what to do next, with the exact command;
 - the description, the long description and the details in **editable fields**, with an **Accept** checkbox
   for eligible entries. Figures described in LaTeX, decorative images and stale entries have no checkbox.
+
+When the paper has [drafted math meanings](figure-descriptions.md#math-meanings), they follow the
+figures on the same page and are saved in the same review file.
 
 The desktop app runs `alt import --strict`. If a figure has changed or an edit is
 incomplete, the import reports the refused decisions and leaves the saved descriptions
@@ -272,6 +275,10 @@ This moves focus without saving or changing your selection. Press Enter on
 description if you supply details. If a field needs work, focus moves to it and the page
 explains what to do. Correct it or uncheck that decision, then save again.
 
+If you reload the page or come back to it in the same tab, your unsaved figure texts and ticks are put back and the
+page says so. When the page was written again, an edit returns only to its own figure, and only if the figure's
+picture and text are the same as before. Answers about math meanings are not put back.
+
 Your browser downloads `alt-review.toml` with the selected figures. To apply those decisions
 in the paper directory, run either command below.
 
@@ -287,6 +294,7 @@ relatex alt import --paper ~/papers/sums ~/Downloads/alt-review.toml
 - a decision is **refused** when the figure's text in `relatex/alt.toml` changed after the page was
   written (a new draft, your own edit), when the entry describes another version of the figure, or
   when the text is empty; the command lists each refusal with its reason. Review those again.
+- if `relatex/alt.toml` changes **while the command runs**, it stops and saves nothing. Run it again.
 
 The saved file records, for each ticked figure, the text the page showed beside your text, so
 reLaTeX can tell an accepted draft from an edited one and never marks a text you did not see as
@@ -294,6 +302,26 @@ reviewed. It is not a `relatex/alt.toml` (it begins with a `[review]` table): sa
 descriptions file by mistake, it is refused (`alt.invalid`) rather than taken for your descriptions.
 The page's script only builds that file; with scripts off the page still shows everything, and the
 commands below do the same work.
+
+### One description for a figure of many pictures
+
+A comparison figure can hold dozens of small pictures. Read one by one they say little, so one
+description can stand for the whole figure:
+
+```toml
+[figs.result-01]
+alt = "Five inputs in rows, six methods in columns; only the last method keeps the thin lines."
+covers = "figure"
+```
+
+The entry is named after one picture of the figure. A screen reader reads the text once, at the
+figure's first picture, and skips the others. `relatex alt set result-01 --alt "…" --whole-figure`
+writes the same entry.
+
+A figure of nine or more pictures, with no description yet and few labels of its own such as
+"(a) Input", is drafted and reviewed this way by itself. The drafting command then sees the
+figure as printed, with the heads of its rows and columns. For a smaller figure, write the entry
+yourself. If you prefer a text for each picture, describe the pictures as usual without `covers`.
 
 ### Reviewing in the file
 
@@ -340,7 +368,7 @@ On the next conversion every described figure carries its text:
 | Markdown | `![…](figs/disk.svg)` (`![](…)` for decoration); a long description as a paragraph after it |
 | Typst | `#image("…", alt: "…")`; a long description as a block after the figure |
 | Tagged PDF | the Figure's `/Alt`; a long description as its associated file (`text/plain`, "Long description") |
-| JSON / bundle | the image span's `alt`, `long_description`, `description_details` or `decorative`, and `alt_provenance` (`source`, `source_macro` for `\relatexalt`, `author`, `model`, `reviewed` or `sampled`) |
+| JSON / bundle | the image span's `alt`, `long_description`, `description_details` or `decorative`, and `alt_provenance` (`source`, `source_macro` for `\relatexalt`, `inferred` for a small icon named after its file, `author`, `model`, `reviewed` or `sampled`) |
 
 The collector uses direct graphic keys first, then `\relatexalt`, then an enclosing
 `\Description` for an included graphic. A description from a direct key or `\Description`
@@ -358,7 +386,7 @@ them, separate from figures with no text at all:
 
 | Check | WCAG | Passes when |
 |---|---|---|
-| `image_alternatives` | 1.1.1 | every image has a text alternative (drafts count) |
+| `image_alternatives` | 1.1.1 | every image has a text alternative (drafts count) or is marked decorative |
 | `image_drafts_reviewed` | 1.1.1 | no alternative is an unreviewed model draft |
 
 Open model drafts block the claim. Drafts closed by sampled acceptance are marked `sampled` in

@@ -20,9 +20,9 @@ func project(t *testing.T, body string) string {
 func TestSpeechRules(t *testing.T) {
 	upright := func(letter string) string { return `<mi mathvariant="normal">` + letter + `</mi>` }
 	fence := func(text string) string { return `<mo lspace="0" rspace="0" stretchy="false">` + text + `</mo>` }
-	// The projection decorates an accent's mark with the accent font and stretchy.
+	// The projection draws these marks narrow, in the narrow accent font.
 	accentMark := func(text string) string {
-		return "<mo stretchy='true' style='font-family:&apos;L2D Math Accents&apos;,&quot;Latin Modern Math&quot;, &quot;STIX Two Math&quot;, math'>" + text + "</mo>"
+		return "<mo stretchy='false' style='font-family:&apos;L2D Math Accents Narrow&apos;,&quot;Latin Modern Math&quot;, &quot;STIX Two Math&quot;, math;margin-bottom:" + narrowGap(text) + "'>" + text + "</mo>"
 	}
 	cases := []struct{ name, body, want string }{
 		{"operator name", `<mrow>` + upright("l") + upright("o") + upright("g") + `</mrow><mspace width="0.167em"/><mi>x</mi>`,
@@ -40,6 +40,8 @@ func TestSpeechRules(t *testing.T) {
 		{"application before a fence, scripted name", `<msub><mi>log</mi><mn>2</mn></msub>` + fence("(") + `<mi>n</mi>` + fence(")"),
 			"<msub><mi>log</mi><mn>2</mn></msub><mo>\u2061</mo><mrow><mo lspace='0' rspace='0' stretchy='false'>(</mo>" +
 				"<mi>n</mi><mo lspace='0' rspace='0' stretchy='false'>)</mo></mrow>"},
+		{"no application before the end of a length", fence("|") + `<mi>det</mi><msub>` + fence("|") + `<mi>v</mi></msub>`,
+			"<mo lspace='0' rspace='0' stretchy='false'>|</mo><mi>det</mi><msub><mo lspace='0' rspace='0' stretchy='false'>|</mo><mi>v</mi></msub>"},
 		{"lim sup is one name", `<munder><mrow><mi>lim</mi><mspace width="0.167em"/><mi>sup</mi></mrow><mi>n</mi></munder><mi>a</mi>`,
 			"<munder><mrow><mi>lim</mi><mspace width='0.167em'/><mi>sup</mi></mrow><mi>n</mi></munder><mo>\u2061</mo><mi>a</mi>"},
 		{"nested pairs", fence("[") + fence("(") + `<mi>a</mi>` + fence(")") + fence("]"),
@@ -60,14 +62,22 @@ func TestSpeechRules(t *testing.T) {
 		{"italic h", `<msub><mi>𝐸</mi><mi>ℎ</mi></msub>`, "<msub><mi>𝐸</mi><mi>h</mi></msub>"},
 		{"a styled word", `<mi>𝗋𝖾𝖿𝗅</mi>`, "<mi intent='refl'>𝗋𝖾𝖿𝗅</mi>"},
 		{"italic letters in one identifier", `<mi>𝑝𝑦</mi>`, "<mi intent='p-y'>𝑝𝑦</mi>"},
+		{"italic letters that are no word", `<mi>𝐶𝐹</mi>`, "<mi intent='C-F'>𝐶𝐹</mi>"},
+		{"an italic word", `<mi>𝑙𝑢𝑛𝑐ℎ</mi><mo>,</mo><mi>𝑑𝑜</mi>`, "<mi intent='lunch'>𝑙𝑢𝑛𝑐ℎ</mi><mo>,</mo><mi intent='do'>𝑑𝑜</mi>"},
 		{"a mixed identifier stays", `<mi>𝑝𝐲</mi>`, "<mi>𝑝𝐲</mi>"},
 		{"a star in a script", `<msubsup><mi>𝑑</mi><mi>𝑇</mi><mi>∗</mi></msubsup><mi>∗</mi>`,
 			"<msubsup><mi>𝑑</mi><mi>𝑇</mi><mi intent='star'>∗</mi></msubsup><mi>∗</mi>"},
 		{"perp in a script row", `<msup><mi>𝑉</mi><mrow><mo>⊥</mo></mrow></msup>`, "<msup><mi>𝑉</mi><mrow><mo intent='perp'>⊥</mo></mrow></msup>"},
-		{"an empty equation label drops its intent", `<mtable><mtr><mtd intent=":equation-label"><mtext></mtext></mtd><mtd><mi>x</mi></mtd></mtr></mtable>`,
-			"<mtable><mtr><mtd style='text-align:center'><mtext/></mtd><mtd style='text-align:center'><mi>x</mi></mtd></mtr></mtable>"},
+		{"an empty equation label leaves its table", `<mtable><mtr><mtd intent=":equation-label"><mtext></mtext></mtd><mtd><mi>x</mi></mtd></mtr></mtable>`,
+			"<mtable style='margin-inline-start:0.8em'><mtr><mtd style='text-align:center;text-align:-webkit-center'><mi>x</mi></mtd></mtr></mtable>"},
+		{"an empty equation label beside a printed one drops its intent", `<mtable><mtr><mtd intent=":equation-label"><mtext></mtext></mtd><mtd><mi>x</mi></mtd></mtr>` +
+			`<mtr><mtd intent=":equation-label"><mtext>(1)</mtext></mtd><mtd><mi>y</mi></mtd></mtr></mtable>`,
+			"<mtable><mtr><mtd style='text-align:center;text-align:-webkit-center'><mtext/></mtd><mtd style='text-align:center;text-align:-webkit-center'><mi>x</mi></mtd></mtr>" +
+				"<mtr><mtd intent=':equation-label' style='text-align:center;text-align:-webkit-center'><mtext>(1)</mtext></mtd><mtd style='text-align:center;text-align:-webkit-center'><mi>y</mi></mtd></mtr></mtable>"},
+		{"the empty label of a multline drops its intent", `<mtable class="multline*"><mtr><mtd intent=":equation-label"><mtext></mtext></mtd><mtd><mi>x</mi></mtd></mtr></mtable>`,
+			"<mtable class='multline*'><mtr><mtd style='text-align:center;text-align:-webkit-center'><mtext/></mtd><mtd style='text-align:center;text-align:-webkit-center'><mi>x</mi></mtd></mtr></mtable>"},
 		{"a printed equation label keeps its intent", `<mtable><mtr><mtd intent=":equation-label"><mtext>(1)</mtext></mtd><mtd><mi>x</mi></mtd></mtr></mtable>`,
-			"<mtable><mtr><mtd intent=':equation-label' style='text-align:center'><mtext>(1)</mtext></mtd><mtd style='text-align:center'><mi>x</mi></mtd></mtr></mtable>"},
+			"<mtable><mtr><mtd intent=':equation-label' style='text-align:center;text-align:-webkit-center'><mtext>(1)</mtext></mtd><mtd style='text-align:center;text-align:-webkit-center'><mi>x</mi></mtd></mtr></mtable>"},
 		{"div applied is the divergence", `<mi>div</mi><mi>𝐮</mi>`, "<mi intent='divergence'>div</mi><mo>\u2061</mo><mi>𝐮</mi>"},
 		{"supp applied is the support", `<mi>supp</mi><mi>ψ</mi>`, "<mi intent='support'>supp</mi><mo>\u2061</mo><mi>ψ</mi>"},
 		{"dist applied is the distance", `<mi>dist</mi><mo lspace="0" rspace="0" stretchy="false">(</mo><mi>x</mi><mo>,</mo><mi>A</mi><mo lspace="0" rspace="0" stretchy="false">)</mo>`,
@@ -84,11 +94,11 @@ func TestSpeechRules(t *testing.T) {
 		{"Id applied is the identity", `<mi>Id</mi><mi>x</mi>`, "<mi intent='identity'>Id</mi><mo>\u2061</mo><mi>x</mi>"},
 		{"a name followed by an operator gets no intent", `<mi>supp</mi><mspace width="0.167em"/><mo>+</mo><mn>1</mn>`,
 			"<mi>supp</mi><mspace width='0.167em'/><mo>+</mo><mn>1</mn>"},
-		{"italic letters are no name", `<mi>𝑑𝑖𝑠𝑡</mi><mi>𝑥</mi>`, "<mi intent='d-i-s-t'>𝑑𝑖𝑠𝑡</mi><mi>𝑥</mi>"},
+		{"an italic name is no function", `<mi>𝑑𝑖𝑠𝑡</mi><mi>𝑥</mi>`, "<mi intent='dist'>𝑑𝑖𝑠𝑡</mi><mi>𝑥</mi>"},
 		{"accent over an empty box", `<mrow><mover accent="true"><mspace width="8.302198pt" height="8.169341pt"/><mo stretchy="true">ˇ</mo></mover>` +
 			`<mspace width="-8.3016pt"/></mrow><mspace/><mi mathvariant="normal">Λ</mi>`,
 			"<mrow intent='check:postfix($speech-a1)'><mrow><mover accent='true'><mspace height='8.169341pt' width='8.302198pt'/>" +
-				accentMark("ˇ") + "</mover><mspace style='margin-inline-start:-8.3016pt' width='0pt'/></mrow><mspace/>" +
+				"<mo stretchy='true' style='font-family:&apos;L2D Math Accents&apos;,&quot;Latin Modern Math&quot;, &quot;STIX Two Math&quot;, math;margin-bottom:calc(0.13em + 1px)'>ˇ</mo></mover><mspace style='margin-inline-start:-8.3016pt' width='0pt'/></mrow><mspace/>" +
 				"<mi arg='speech-a1' mathvariant='normal'>Λ</mi></mrow>"},
 		{"accent over an empty box without the space", `<mrow><mover accent="true"><mspace width="6.600262pt"/><mo>˜</mo></mover>` +
 			`<mspace width="-6.6pt"/></mrow><mi>𝑘</mi>`,
@@ -104,7 +114,7 @@ func TestSpeechRules(t *testing.T) {
 			`<mover accent="true"><mspace depth="0.000000pt" height="6.807784pt" width="7.195247pt"/><mo>¯</mo></mover></mstyle>` +
 			`<mo>˙</mo></mover><mspace width="-7.195pt"/></mrow><mi mathvariant="normal">Ω</mi>`,
 			"<mrow intent='bar-dot:postfix($speech-a1)'><mrow><mover accent='true'><mstyle displaystyle='true' scriptlevel='0'>" +
-				"<mover accent='true'><mspace depth='0.000000pt' height='6.807784pt' width='7.195247pt'/>" + accentMark("¯") +
+				"<mover accent='true'><mspace depth='0.000000pt' height='6.807784pt' width='7.195247pt'/>" + strings.Replace(accentMark("¯"), "0.03em)", "0.03em);"+innerAccentHeight, 1) +
 				"</mover></mstyle>" + accentMark("˙") + "</mover><mspace style='margin-inline-start:-7.195pt' width='0pt'/></mrow>" +
 				"<mi arg='speech-a1' mathvariant='normal'>Ω</mi></mrow>"},
 		{"a plain accent over a letter", `<mover accent="true"><mi>x</mi><mo>^</mo></mover>`,
@@ -140,7 +150,8 @@ func TestSpeechRules(t *testing.T) {
 			`<mi>Σ</mi><msup><mrow/><mrow><mo lspace="0" rspace="0">−</mo><mn>1</mn></mrow></msup>`,
 			"<msup><mi>Σ</mi><mrow><mo lspace='0' rspace='0'>−</mo><mn>1</mn></mrow></msup>"},
 		{"a prime on an empty box after a scripted letter (sample 84)", `<msup><mi>X</mi><mo>′</mo></msup><msup><mrow/><mo>′</mo></msup>`,
-			"<msup><msup><mi>X</mi><mo>′</mo></msup><mo>′</mo></msup>"},
+			"<msup><mi>X</mi><mrow>" + strings.Repeat("<mo style='font-family:&apos;L2D Math Accents Narrow&apos;,&quot;Latin Modern Math&quot;, &quot;STIX Two Math&quot;, math'>′</mo>", 2) + "</mrow></msup>"},
+		{"two superscripts on empty boxes are one row", `<msup><mi>x</mi><mi>a</mi></msup><msup><mrow/><mi>b</mi></msup>`, "<msup><mi>x</mi><mrow><mi>a</mi><mi>b</mi></mrow></msup>"},
 		{"a prescript stays", `<msup><mrow/><mn>14</mn></msup><mi>C</mi>`, "<msup><mrow/><mn>14</mn></msup><mi>C</mi>"},
 		{"a script on an empty box after an operator stays", `<mo>+</mo><msup><mrow/><mn>2</mn></msup>`,
 			"<mo>+</mo><msup><mrow/><mn>2</mn></msup>"},
@@ -153,11 +164,19 @@ func TestSpeechRules(t *testing.T) {
 		{"top in a script (sample 96)", `<msup><mi>A</mi><mo>⊤</mo></msup>`, "<msup><mi>A</mi><mo intent='top'>⊤</mo></msup>"},
 		{"sharp in a script (sample 89)", `<msup><mi>P</mi><mi>♯</mi></msup>`, "<msup><mi>P</mi><mi intent='sharp'>♯</mi></msup>"},
 		{"flat in a script", `<msub><mi>P</mi><mi>♭</mi></msub>`, "<msub><mi>P</mi><mi intent='flat'>♭</mi></msub>"},
+		{"a box between two letters is parted from the first", `<mi>𝐺</mi><mo>□</mo><mi>𝐻</mi>`,
+			"<mi>𝐺</mi><mo>\u2062</mo><mo>□</mo><mi>𝐻</mi>"},
+		{"a sign set as a letter between two letters", `<mi>𝑎</mi><mi>∞</mi><mi>𝑏</mi>`, "<mi>𝑎</mi><mo>\u2062</mo><mi>∞</mi><mi>𝑏</mi>"},
+		{"a sign typed as a letter before a letter with an index", `<mi>𝑃</mi><mi>♮</mi><msub><mi>𝑃</mi><mn>0</mn></msub>`,
+			"<mi>𝑃</mi><mo>\u2062</mo><mi>♮</mi><msub><mi>𝑃</mi><mn>0</mn></msub>"},
+		{"a mark of punctuation typed as a letter", `<mi>𝐾</mi><mi>#</mi><mi>𝐿</mi>`, "<mi>𝐾</mi><mo>\u2062</mo><mi>#</mi><mi>𝐿</mi>"},
+		{"a box after one letter stays", `<mi>𝐺</mi><mo>□</mo>`, "<mi>𝐺</mi><mo>□</mo>"},
+		{"a plus between two letters stays", `<mi>𝐺</mi><mo>+</mo><mi>𝐻</mi>`, "<mi>𝐺</mi><mo>+</mo><mi>𝐻</mi>"},
 		{"top outside a script stays", `<mi>⊤</mi>`, "<mi>⊤</mi>"},
 		{"an accent over the base of scripts (sample 64)", `<mrow><mover accent="true"><mspace width="6.8pt"/><mo>ˇ</mo></mover>` +
 			`<mspace width="-6.9pt"/></mrow><mspace width="0.278em"/><msubsup><mi mathvariant="normal">Λ</mi><mi>𝐺</mi>` +
 			`<mrow><mi mathvariant="normal">p</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">s</mi></mrow></msubsup>`,
-			"<msubsup><mrow intent='check:postfix($speech-a1)'><mrow><mover accent='true'><mspace width='6.8pt'/>" + accentMark("ˇ") +
+			"<msubsup><mrow intent='check:postfix($speech-a1)'><mrow><mover accent='true'><mspace width='6.8pt'/>" + strings.Replace(accentMark("ˇ"), "margin-bottom:1px", "margin-bottom:1px;margin-top:-0.42em", 1) +
 				"</mover><mspace style='margin-inline-start:-6.9pt' width='0pt'/></mrow><mspace width='0.278em'/>" +
 				"<mi arg='speech-a1' mathvariant='normal'>Λ</mi></mrow><mi>𝐺</mi><mrow><mi>pos</mi></mrow></msubsup>"},
 	}
@@ -349,7 +368,7 @@ func TestTableParenthesesKeepBothOperands(t *testing.T) {
 	inside := left + "<mn>1</mn><mo>−</mo><mi>𝜆</mi>" + right
 	after := "<mi mathvariant='normal'>C</mi>"
 	cell := func(body string) string { return "<mtable><mtr><mtd>" + body + "</mtd></mtr></mtable>" }
-	want := strings.Replace(cell("<mrow intent=':literal'>"+inside+"</mrow>"+after), "<mtd>", "<mtd style='text-align:center'>", 1)
+	want := strings.Replace(cell("<mrow intent=':literal'>"+inside+"</mrow>"+after), "<mtd>", "<mtd style='text-align:center;text-align:-webkit-center'>", 1)
 	for _, body := range []string{inside, "<mrow>" + inside + "</mrow>"} {
 		if got := project(t, cell(body+after)); got != want {
 			t.Errorf("missing literal operands: %s", got)
@@ -359,6 +378,48 @@ func TestTableParenthesesKeepBothOperands(t *testing.T) {
 		cell(strings.Replace(inside, "<mi>", "<mi intent='rate'>", 1) + after), cell("<mrow intent='existing'>" + inside + "</mrow>" + after)} {
 		if got := project(t, body); strings.Contains(got, ":literal") {
 			t.Errorf("unrelated row or existing name changed: %s", got)
+		}
+	}
+}
+
+// One glyph for \| and \parallel, which newtxmath calls ∥ and cmsy ‖.
+func TestTheCharacterOfADoubleBar(t *testing.T) {
+	for given, want := range map[string]string{
+		`<mi>∥</mi>`: `<mo stretchy="false">‖</mo>`,
+		`<mi>‖</mi>`: `<mo stretchy="false">‖</mo>`,
+		`<mo fence="true" lspace="0" rspace="0" stretchy="true">∥</mo>`: `<mo fence="true" lspace="0" rspace="0" stretchy="true">‖</mo>`,
+		`<mo lspace="0" rspace="0">∥</mo>`:                              `<mo lspace="0" rspace="0">‖</mo>`,
+		`<mo lspace="0.278em" rspace="0">∥</mo>`:                        `<mo lspace="0.278em" rspace="0">‖</mo>`,
+		`<mo lspace="0.278em" rspace="0.278em">‖</mo>`:                  `<mo lspace="0.278em" rspace="0.278em">∥</mo>`,
+		`<mo lspace="0.278em" rspace="0.278em">∥</mo>`:                  `<mo lspace="0.278em" rspace="0.278em">∥</mo>`,
+		`<mo lspace="0" rspace="0.278em">‖</mo>`:                        `<mo lspace="0" rspace="0.278em">‖</mo>`,
+		`<mo>∥</mo>`:       `<mo>∥</mo>`,
+		`<mtext>∥</mtext>`: `<mtext>∥</mtext>`,
+	} {
+		node := ParseRaw(given)
+		doubleBar(node)
+		if node.Name == "mi" {
+			speechToken(node)
+		}
+		if got := strings.ReplaceAll(node.String(), "'", `"`); got != want {
+			t.Errorf("%s: %s, want %s", given, got, want)
+		}
+	}
+}
+
+// \mathring\times (papers3/0853) and \xrightarrow{} (papers6/0764).
+func TestAnAccentOverASignAndNothingAboveAnArrow(t *testing.T) {
+	const ring = `<mrow><mover accent="true"><mspace width="9.2pt"/><mo>˚</mo></mover><mspace width="0pt"/></mrow>`
+	for given, want := range map[string]string{
+		ring + `<mo>×</mo>`: "intent='ring:postfix($speech-a1)'",
+		`<mover><mo>→</mo><mrow><mspace width="1em"/></mrow></mover>`: "<mover intent='$speech-a1'><mo arg='speech-a1'>→</mo>",
+		ring + `<mo>(</mo>`:                   "",
+		`<mover><mo>→</mo><mi>f</mi></mover>`: "",
+	} {
+		root := ParsePaper(mathOpen + given + `</math>`)
+		cleanSpeech(root)
+		if got := root.String(); want == "" && strings.Contains(got, "intent") || !strings.Contains(got, want) {
+			t.Errorf("%s: %s", given, got)
 		}
 	}
 }

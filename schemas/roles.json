@@ -66,6 +66,9 @@
       "block_as": "paragraph"
     },
     {
+      "name": "quote", "document": "container", "outputs": { "html": "blockquote", "markdown": "blockquote", "typst_source": "special" }
+    },
+    {
       "name": "figure_float", "document": "container",
       "outputs": { "html": "special", "markdown": "figure", "typst_source": "special" }
     },

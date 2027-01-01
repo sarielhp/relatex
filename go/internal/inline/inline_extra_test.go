@@ -90,9 +90,6 @@ func TestContentsAndFetchHelpers(t *testing.T) {
 	if got := fetchArray(map[string]any{"k": []any{1, 2}}, "k"); len(got) != 2 {
 		t.Errorf("array %v", got)
 	}
-	if got := fetchIntVal(map[string]any{"k": int64(7)}, "k"); got != 7 {
-		t.Errorf("int %v", got)
-	}
 }
 
 func TestMalformedRecordsAreRefused(t *testing.T) {
@@ -109,18 +106,6 @@ func TestMalformedRecordsAreRefused(t *testing.T) {
 	refused(func() { asObj("x") }, "expected an object")
 	refused(func() { fetchField(map[string]any{}, "gone") }, `key not found: "gone"`)
 	refused(func() { fetchArray(map[string]any{"k": 1}, "k") }, "expected an array")
-	refused(func() { fetchIntVal(map[string]any{"k": "s"}, "k") }, "expected an integer")
-}
-
-func TestDeepRefusesAndRowCopiesOutOfRange(t *testing.T) {
-	defer func() {
-		t.Helper()
-		if got := fmt.Sprint(recover()); !strings.Contains(got, "outside of array bounds") {
-			t.Errorf("panic %q", got)
-		}
-	}()
-	grid := map[string]any{"native_fragments": []any{map[string]any{"rows": []any{map[string]any{"row": int64(5)}}}}}
-	displayRowCopies(grid, [][]*tablemodel.Cell{{}})
 }
 
 func TestDeepPanicsOnMalformedContent(t *testing.T) {

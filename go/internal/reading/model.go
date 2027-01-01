@@ -159,6 +159,7 @@ type ReferenceRecord struct {
 type FormulaCandidate struct {
 	Seq     any
 	Formula any
+	Entity  any // where the formula was set
 	Display bool
 }
 
@@ -341,24 +342,45 @@ type ExternalLink struct {
 
 // StreamInput is a decoded collector stream for package reading.
 type StreamInput struct {
-	Root               string
-	Header             StreamHeader
-	MainLanguageTag    string
-	FlowCandidates     []*FlowCandidate
-	ThinSpaces         map[KernSlot]ThinSpaceCandidate
-	FlowOccurrences    []FlowOccurrence
-	MathOccurrences    []MathOccurrenceRecord
-	References         []*ReferenceRecord
-	Formulas           []*FormulaCandidate
-	Fragments          []*MathFragment
-	Maths              []MathRecord
-	Symbols            []*SymbolCandidate
-	Contexts           []ContextRecord
-	Labels             []*LabelRecord
-	TableAnchors       []TableAnchor
-	Diagnostics        []*DiagnosticRecord
-	SlotFacts          []SlotFactRecord
-	FlowRows           []FlowRowRecord
+	Root            string
+	Header          StreamHeader
+	MainLanguageTag string
+	FlowCandidates  []*FlowCandidate
+	ThinSpaces      map[KernSlot]ThinSpaceCandidate
+	FlowOccurrences []FlowOccurrence
+	MathOccurrences []MathOccurrenceRecord
+	References      []*ReferenceRecord
+	Formulas        []*FormulaCandidate
+	Fragments       []*MathFragment
+	Maths           []MathRecord
+	Symbols         []*SymbolCandidate
+	Contexts        []ContextRecord
+	Labels          []*LabelRecord
+	TableAnchors    []TableAnchor
+	// AnchorPages is the physical page of the PDF destination of each starred anchor a heading label carries, and of the anchor that the
+	// heading with the label's number has where the PDF holds one.
+	AnchorPages map[string]int64
+	Diagnostics []*DiagnosticRecord
+	SlotFacts   []SlotFactRecord
+	// Behind are the printed flow items FlowOccurrences leaves out: the words printed behind code (Page is 0).
+	Behind   map[SlotKey]bool
+	FlowRows []FlowRowRecord
+	// LineLevels is the indent level of the printed line each flow item starts (a tabbing line; Page is 0).
+	LineLevels map[SlotKey]int
+	// LineJoins maps each flow owner of a multi-part tabbing row to its row's id (tabbing.go).
+	LineJoins map[int64]int
+	// LineTabs is the width in indent steps (each 2 em) of the tab stop before a further part of a tabbing row (Page is 0).
+	LineTabs map[SlotKey]int
+	// CodeIndents is the columns the code of a listing's line is indented by, by the flow item it starts at (Page is 0).
+	CodeIndents map[SlotKey]int64
+	// CodeBlanks is how many blank lines the author typed before the line of code that starts at a flow item (Page is 0).
+	CodeBlanks map[SlotKey]int
+	// CodeStarts and CodeEnds are the rows of numbered code, by the flow item each starts at or follows, and CodeLabels the
+	// labels that name such a row by its number (coderows.go).
+	CodeStarts, CodeEnds CodeRows
+	CodeLabels           []CodeLabel
+	// LineOwners are the flow owners of tabbing lines.
+	LineOwners         map[int64]bool
 	PageNumbers        []PageNumberRecord
 	HeadingContexts    []HeadingContextRecord
 	TheoremContexts    []TheoremContextRecord
@@ -375,6 +397,10 @@ type StreamInput struct {
 	structureErr       error
 	styles             *styleCatalog
 	media              *readingMedia
+	// tasks: the items of the package tasks (itemhome.go), nil without any.
+	tasks *taskHomes
+	// paragraphs: the contexts of paragraphs, built once (boxedformula.go).
+	paragraphs map[any]bool
 	// records are the collector input to the area decoders.
 	records []map[string]any
 }
@@ -454,13 +480,17 @@ type Span struct {
 	Citation        Citation
 	ExternalLink    any
 	HasExternalLink bool
+	// Use marks the reference spans and linked formulas of a use printed in several pieces.
+	Use any
 	// math
 	Occurrence any
 	Formula    any
 	Display    bool
 	Link       *FormulaLink
 	// reference
-	MathTextBox     string
+	MathTextBox string
+	// Page marks a reference that prints a page: its name says no kind, and inside a formula it gets no link.
+	Page            bool
 	Reference       any
 	Target          any
 	TargetBlock     any
@@ -547,6 +577,7 @@ type MathReferenceEntry struct {
 	Occurrence any
 	Content    []*Span
 	math       *Span // An enclosing link already on the formula takes precedence.
+	inline     bool  // Set in running text, not a display or a display's cell.
 }
 
 // MathContinuation pairs a multline's lead occurrence with its continuing occurrences.

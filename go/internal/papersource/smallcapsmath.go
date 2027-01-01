@@ -148,6 +148,10 @@ func (s *Source) markSmallCapsMath(document *paperdoc.Document) error {
 		if marked, changed := annotateSmallCapsMathML(*node.MathML, runs[formula]); changed {
 			node.MathML = &marked
 		}
+		// The form of earlier exports was marked the same way: the author's stored approvals name it by its hash.
+		if node.MathMLFormer != "" {
+			node.MathMLFormer, _ = annotateSmallCapsMathML(node.MathMLFormer, runs[formula])
+		}
 	}
 	return nil
 }
@@ -191,7 +195,8 @@ func mtextNodes(root *mathml.Node) []*mathml.Node {
 	return mtexts
 }
 
-// markSmallCapsRun marks the first unused mtext whose text is the run's text; whether one matched.
+// markSmallCapsRun marks the first unused mtext whose text is the run's text, or else the first unused ones in a row that make it up:
+// a word in pieces, where TeX's font kerns it or could hyphenate it (papers3/0565). It says whether there was one.
 func markSmallCapsRun(mtexts []*mathml.Node, used map[*mathml.Node]bool, run smallCapsRun) bool {
 	for _, mtext := range mtexts {
 		if used[mtext] || mtextText(mtext) != run.text {
@@ -200,6 +205,21 @@ func markSmallCapsRun(mtexts []*mathml.Node, used map[*mathml.Node]bool, run sma
 		used[mtext] = true
 		addSmallCapsClass(mtext)
 		return true
+	}
+	for start := range mtexts {
+		end, left := start, run.text
+		for left != "" && end < len(mtexts) && !used[mtexts[end]] && mtextText(mtexts[end]) != "" && strings.HasPrefix(left, mtextText(mtexts[end])) {
+			left = left[len(mtextText(mtexts[end])):]
+			end++
+		}
+		if left != "" {
+			continue
+		}
+		for _, piece := range mtexts[start:end] {
+			used[piece] = true
+			addSmallCapsClass(piece)
+		}
+		return end > start
 	}
 	return false
 }

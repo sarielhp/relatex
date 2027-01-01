@@ -21,14 +21,19 @@ import (
 // RoleFieldsKey is the front matter's record of the fields the role marks typed as role text: {profile, fields}.
 const RoleFieldsKey = "role_fields"
 
+// TitleInferredKey is true in a record whose title no role marks: the document prints it in large letters by hand.
+const TitleInferredKey = "title_inferred"
+
 // LegacySourceKey is the source-bound abstract the retired source reader wrote beside abstract_blocks.
 const LegacySourceKey = "abstract_source"
 
 const rubySpace = " \t\n\v\f\r\x00"
 
 const (
-	invalidMetadata   = "Invalid source-bound paper metadata"
-	invalidRoleFields = "Invalid record of the front matter fields typed from role marks"
+	invalidMetadata = "Invalid source-bound paper metadata"
+	// An inferred title stands alone in a record: no role gave the document its authors or its abstract.
+	invalidInferredTitle = "Invalid record of a title set by hand"
+	invalidRoleFields    = "Invalid record of the front matter fields typed from role marks"
 )
 
 // RoleTypedFields are the front matter fields a role_fields record may name.
@@ -100,6 +105,8 @@ type DocNode struct {
 type Frontmatter struct {
 	Status            string
 	Title             string
+	TitleBlocks       []string // the blocks that print the title, from TeX's title role; none when no block prints it alone
+	TitleInferred     bool     // the title is set by hand, in no role: it is read from the size and the place of its blocks (decision 216)
 	Authors           []Author
 	Abstract          string
 	HasAbstract       bool
@@ -154,6 +161,12 @@ func ValidateTyped(doc DocumentView, resolveSpan SpanResolver) error {
 	}
 	if err := ValidateAuthorsTyped(fm.Authors); err != nil {
 		return err
+	}
+	if err := validateTitleBlocks(fm.TitleBlocks, doc); err != nil {
+		return err
+	}
+	if fm.TitleInferred && !inferredAlone(*fm) {
+		return failError(invalidInferredTitle)
 	}
 	if fm.HasAbstractBlocks {
 		if err := validateAbstractBlocksTyped(*fm, doc); err != nil {
@@ -231,10 +244,8 @@ func validMetadataTyped(fm Frontmatter, doc DocumentView) bool {
 }
 
 // ValidateAuthorsTyped checks typed authors: non-empty names, non-empty affiliations/emails, valid email syntax.
+// An empty list is valid: the title is typed alone when every author is declared lost.
 func ValidateAuthorsTyped(authors []Author) error {
-	if len(authors) == 0 {
-		return failError("Missing structured authors")
-	}
 	for _, author := range authors {
 		if !validAuthorShape(author) {
 			return failError("Invalid structured paper author")
@@ -316,3 +327,18 @@ func squeezeSpace(text, replacement string) string { return fold.SqueezeASCIISpa
 type failError string
 
 func (e failError) Error() string { return string(e) }
+
+// inferredAlone reports whether a record with an inferred title names its blocks and holds nothing a role would have given it.
+func inferredAlone(fm Frontmatter) bool {
+	return len(fm.TitleBlocks) > 0 && len(fm.Authors) == 0 && !fm.HasAbstract && !fm.HasAbstractBlocks && fm.RoleFields == nil
+}
+
+// validateTitleBlocks: the title's blocks are blocks of the text, each once, and a paragraph opens them.
+func validateTitleBlocks(blocks []string, doc DocumentView) error {
+	for index, id := range blocks {
+		if !slices.Contains(doc.BlockOrder, id) || slices.Contains(blocks[:index], id) || index == 0 && doc.Nodes[id].Type != "paragraph" {
+			return failError("Invalid association of the title with its blocks")
+		}
+	}
+	return nil
+}

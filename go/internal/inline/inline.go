@@ -5,7 +5,6 @@ package inline
 import (
 	"fmt"
 	"slices"
-	"strconv"
 
 	"github.com/sarielhp/relatex/internal/rubynum"
 	"github.com/sarielhp/relatex/internal/stagefail"
@@ -16,6 +15,10 @@ import (
 // cells' content, in row and column order (presentation: in display order, a repeated
 // header row once per page it prints on).
 func Flat(root string, content []any, presentation bool) []map[string]any {
+	return flat(root, content, presentation, tablemodel.RowPrint{})
+}
+
+func flat(root string, content []any, presentation bool, at tablemodel.RowPrint) []map[string]any {
 	result := []map[string]any{}
 	for _, value := range content {
 		span := asObj(value)
@@ -23,8 +26,11 @@ func Flat(root string, content []any, presentation bool) []map[string]any {
 			result = append(result, span)
 			continue
 		}
-		for _, cell := range Cells(root, span, presentation) {
-			result = append(result, Flat(root, fetchArray(cell, "content"), presentation)...)
+		rows, _ := tableRows(root, span, presentation, at)
+		for _, row := range rows {
+			for _, cell := range row.cells {
+				result = append(result, flat(root, fetchArray(cell, "content"), presentation, row.at)...)
+			}
 		}
 	}
 	return result
@@ -33,19 +39,39 @@ func Flat(root string, content []any, presentation bool) []map[string]any {
 // Cells are a table grid span's cells, as Flat walks them: RichTable#rows flattened, or
 // with presentation and a rich grid RichTableLayout#display_rows' cells.
 func Cells(root string, span map[string]any, presentation bool) []map[string]any {
-	grid := fetchObj(span, "grid")
-	table, records := readTable(root, grid)
-	rows := table.Rows
-	if presentation && grid["schema_version"] == tablemodel.Version {
-		rows, _ = displayRowCopies(grid, rows)
-	}
 	result := []map[string]any{}
+	rows, _ := tableRows(root, span, presentation, tablemodel.RowPrint{})
 	for _, row := range rows {
-		for _, cell := range row {
-			result = append(result, records.CellRecord(cell.ID))
-		}
+		result = append(result, row.cells...)
 	}
 	return result
+}
+
+// shownRow is one row of a table as the walk meets it, its cells as their records.
+type shownRow struct {
+	cells []map[string]any
+	copy  bool
+	at    tablemodel.RowPrint
+}
+
+// tableRows are a table grid span's rows in the print at of an enclosing repeated row
+// (tablemodel.RowPrint.ShownRows), printed with presentation and a rich grid, and the print that
+// shows the table.
+func tableRows(root string, span map[string]any, presentation bool, at tablemodel.RowPrint) ([]shownRow, tablemodel.RowPrint) {
+	grid := fetchObj(span, "grid")
+	table, records := readTable(root, grid)
+	rows, own, err := at.ShownRows(table, presentation && grid["schema_version"] == tablemodel.Version)
+	if err != nil {
+		panic(err)
+	}
+	result := make([]shownRow, len(rows))
+	for index, row := range rows {
+		result[index] = shownRow{copy: row.Copy, at: row.At}
+		for _, cell := range row.Cells {
+			result[index].cells = append(result[index].cells, records.CellRecord(cell.ID))
+		}
+	}
+	return result, own
 }
 
 func readTable(root string, grid map[string]any) (*tablemodel.Table, *tablemodel.TableRecords) {
@@ -57,8 +83,7 @@ func readTable(root string, grid map[string]any) (*tablemodel.Table, *tablemodel
 }
 
 // Shown is a span as the page shows it (Flat with presentation): Repeat when it is in a copy of a
-// rich table row that a later page sets again (a display row's occurrence past the first, a
-// longtable head or foot), which the page writes without ids.
+// rich table row a later page sets again (a longtable head or foot), which has no ids.
 type Shown struct {
 	Span   map[string]any
 	Repeat bool
@@ -66,51 +91,36 @@ type Shown struct {
 
 // FlatShown is Flat with presentation, each span with whether it is in a repeated row's copy.
 func FlatShown(root string, content []any) []Shown {
-	return appendShown(root, nil, content, false)
-}
-
-func appendShown(root string, result []Shown, content []any, repeat bool) []Shown {
-	for _, value := range content {
-		span := asObj(value)
+	result := []Shown{}
+	WalkShown(root, content, func(span map[string]any, repeat bool, _ tablemodel.RowPrint) {
 		if span["type"] != "table_grid" {
 			result = append(result, Shown{span, repeat})
-			continue
 		}
-		grid := fetchObj(span, "grid")
-		table, records := readTable(root, grid)
-		rows := table.Rows
-		copies := make([]bool, len(rows))
-		if grid["schema_version"] == tablemodel.Version {
-			rows, copies = displayRowCopies(grid, rows)
-		}
-		for index, row := range rows {
-			for _, cell := range row {
-				result = appendShown(root, result, fetchArray(records.CellRecord(cell.ID), "content"), repeat || copies[index])
-			}
-		}
-	}
+	})
 	return result
 }
 
-// displayRowCopies returns the rows in printed fragment order and whether each is a copy.
-func displayRowCopies(grid map[string]any, rows [][]*tablemodel.Cell) ([][]*tablemodel.Cell, []bool) {
-	fragments, _ := grid["native_fragments"].([]any)
-	if len(fragments) == 0 {
-		return rows, make([]bool, len(rows))
-	}
-	result, copies, printed := [][]*tablemodel.Cell{}, []bool{}, map[int64]bool{}
-	for _, fragment := range fragments {
-		for _, native := range fetchArray(asObj(fragment), "rows") {
-			row := fetchIntVal(asObj(native), "row")
-			if row < 0 || row >= int64(len(rows)) {
-				panic(stagefail.Failure{Message: "index " + itoa(row) + " outside of array bounds: " + itoa(-int64(len(rows))) + "..." +
-					itoa(int64(len(rows))), Lookup: true})
+// WalkShown visits the spans of content as the page shows them: whether each is in a repeated row's
+// copy and the print that holds it, for a table grid the print that shows it (RowPrint.Of).
+func WalkShown(root string, content []any, visit func(span map[string]any, repeat bool, at tablemodel.RowPrint)) {
+	walkShown(root, content, false, tablemodel.RowPrint{}, visit)
+}
+
+func walkShown(root string, content []any, repeat bool, at tablemodel.RowPrint, visit func(map[string]any, bool, tablemodel.RowPrint)) {
+	for _, value := range content {
+		span := asObj(value)
+		if span["type"] != "table_grid" {
+			visit(span, repeat, at)
+			continue
+		}
+		rows, own := tableRows(root, span, true, at)
+		visit(span, repeat, own)
+		for _, row := range rows {
+			for _, cell := range row.cells {
+				walkShown(root, fetchArray(cell, "content"), repeat || row.copy, row.at, visit)
 			}
-			result, copies = append(result, rows[row]), append(copies, printed[row])
-			printed[row] = true
 		}
 	}
-	return result, copies
 }
 
 // OfType are the spans of one type in a content list, those in the cells of its table grids too, in
@@ -248,14 +258,3 @@ func fetchArray(m map[string]any, key string) []any {
 	}
 	return list
 }
-
-func fetchIntVal(m map[string]any, key string) int64 {
-	value := fetchField(m, key)
-	number, ok := value.(int64)
-	if !ok {
-		stagefail.Fail("expected an integer, got %T", value)
-	}
-	return number
-}
-
-func itoa(value int64) string { return strconv.FormatInt(value, 10) }

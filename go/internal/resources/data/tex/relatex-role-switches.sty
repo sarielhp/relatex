@@ -1,0 +1,23 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-role-switches}[2027/01/01 collector module: author blocks set by switches (area: front-matter role marks)]
+% Loaded by relatex-area-roles.sty. The rules are in relatex-role-switches.lua (decision 290).
+\directlua{ltd.role_switches = require('relatex-role-switches');ltd.role_switches.install(ltd)}
+% \ltd@role@switch{entry}{\macro}: \macro first gives what follows the entry's role (0: a name's; -1, -2: that of the block it stands in), then
+% does what it did. One marked already, or not defined, stays as it is. It expands as it did (a font does not): a \thanks is expanded while the
+% group that defines \macro is open and set after it. \ltd@role@group opens a group of authors, \ltd@role@groupend ends the last one.
+\protected\def\ltd@role@switchto#1{\directlua{ltd.role_switches.switch(#1)}}
+\protected\def\ltd@role@group{\directlua{ltd.role_switches.open_group()}}
+\protected\def\ltd@role@groupend{\directlua{ltd.role_switches.group_end()}}
+\def\ltd@role@switch#1#2{%
+  \ifdefined#2\expandafter\ifx\csname ltd@switched@\string#2\endcsname#2\else
+    \expandafter\let\csname ltd@switchorig@\string#2\endcsname#2%
+    \directlua{local t = token.create("\luaescapestring{\expandafter\@gobble\string#2}")
+      if t.protected or not t.cmdname:find("call") then tex.sprint("\string\\protected") end}%
+    \edef#2{\noexpand\ltd@role@switchto{#1}\expandafter\noexpand\csname ltd@switchorig@\string#2\endcsname}%
+    \expandafter\let\csname ltd@switched@\string#2\endcsname#2%
+  \fi\fi}
+\endinput

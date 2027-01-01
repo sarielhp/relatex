@@ -281,7 +281,7 @@ func normalizedBox(pixels [4]int, toBox matrix) [4]float64 {
 	a := toBox.apply(float64(pixels[0]), float64(pixels[1]))
 	b := toBox.apply(float64(pixels[2]), float64(pixels[3]))
 	box := [4]float64{min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])}
-	pad := letterPad * min(box[2]-box[0], box[3]-box[1])
+	pad := float64(letterPad * min(box[2]-box[0], box[3]-box[1]))
 	return [4]float64{box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad}
 }
 

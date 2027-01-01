@@ -12,8 +12,10 @@ func TestBlocksKeepRulesOfAFrame(t *testing.T) {
 		return map[string]any{"blocks": []any{map[string]any{"id": "n-0", "type": "paragraph", "content": content}},
 			"structures": []any{}, "math": []any{}}
 	}
-	verifyBlocksAndMath("../../..", readDOM(page(rule)), nil, blocks, nil, map[string]any{}, nil, 0)
-	if message := failure(func() { verifyBlocksAndMath("../../..", readDOM(page()), nil, blocks, nil, map[string]any{}, nil, 0) }); message != "Browser changed paper blocks" {
+	verifyBlocksAndMath("../../..", readDOM(page(rule)), nil, blocks, nil, map[string]any{}, nil, 0, nil, nil, nil)
+	if message := failure(func() {
+		verifyBlocksAndMath("../../..", readDOM(page()), nil, blocks, nil, map[string]any{}, nil, 0, nil, nil, nil)
+	}); message != "Browser changed paper blocks" {
 		t.Errorf("a page without the frame's rule: %q", message)
 	}
 }

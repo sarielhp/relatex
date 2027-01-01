@@ -19,6 +19,9 @@ type Accessibility struct {
 	Formulas int // formulas, written as MathML
 	Headings int // headings, the structure a reader navigates
 	Pages    int // page-break markers of the print edition, listed in the page list
+	// ChosenInks counts the formulas on an author's fill: the document records no colour for them,
+	// so the converter chose one that reads there.
+	ChosenInks int
 	// HasPrintSource is whether a print edition (dc:source) exists; EPUB Accessibility 1.1 requires
 	// pageNavigation only when a print source exists.
 	HasPrintSource bool
@@ -103,6 +106,10 @@ func summary(access Accessibility) string {
 	parts[0] += "."
 	if access.Formulas > 0 {
 		parts = append(parts, fmt.Sprintf("Its %s written as MathML.", plural(access.Formulas, "formula is", "formulas are")))
+	}
+	if access.ChosenInks > 0 {
+		parts = append(parts, fmt.Sprintf("The converter chose the text colour of %s on a coloured background; the source's colour is not recorded.",
+			plural(access.ChosenInks, "formula", "formulas")))
 	}
 	if access.Pages > 0 {
 		parts = append(parts, "The page numbers of the print edition (the PDF named as the source) are marked in the text and listed in a page list.")

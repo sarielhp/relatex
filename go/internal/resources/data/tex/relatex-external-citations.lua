@@ -62,12 +62,13 @@ local own_calls = {}
 
 -- A citation inside a probed value is no citation of the paper: the observers push markers that their
 -- ends pop (a nested call, a false link) and record nothing.
-function M.begin(keys)
+-- The reference section (biblatex) names the bibliography that a call and a list belong to, counted from one.
+function M.begin(keys, section)
   if probe.active then call_stack[#call_stack + 1] = {nested=true}; return end
   calls = calls + 1
   call_stack[#call_stack + 1] = {id=calls, old=tex.getattribute(citation_attr)}
   tex.setattribute(citation_attr, calls)
-  record('citation_call', {citation=calls, requested=keys})
+  record('citation_call', {citation=calls, requested=keys, section=section})
 end
 
 -- The open call prints its numbers in a formula of its own (see own_calls); not inside another formula.
@@ -195,11 +196,11 @@ function M.finish_call()
   record('citation_end', {citation=call.id})
 end
 
-function M.bibliography_begin()
+function M.bibliography_begin(section)
   bibliographies = bibliographies + 1
   bibliography_stack[#bibliography_stack + 1] = {id=bibliographies, old=tex.getattribute(entry_attr)}
   tex.setattribute(entry_attr, unset)
-  record('bibliography_begin', {bibliography=bibliographies})
+  record('bibliography_begin', {bibliography=bibliographies, section=section})
 end
 
 -- Open an entry scope before the item's label is typeset (biblatex prints the label

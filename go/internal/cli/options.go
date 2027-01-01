@@ -10,6 +10,7 @@ type convertOptions struct {
 	main          *string
 	cache         *string
 	resume        *string
+	origin        string // the author's input, when a resumed run reads the snapshot kept from it
 	allowFallback *string
 	webReport     *string
 	synctex       *string
@@ -23,6 +24,7 @@ type convertOptions struct {
 	verifyBrowser *bool
 	layoutViewer  *bool
 	accessible    *bool
+	tagging       *bool // --tag-on true, --tag-off false; nil: off as rlx, on as relatex
 	authorMath    *bool
 	publish       *bool
 	hermetic      *bool
@@ -36,6 +38,8 @@ type convertOptions struct {
 	forceSet      bool
 	mainIgnore    []string
 	mainIgnoreSet bool
+	// descriptionMacros comes from the configuration alone.
+	descriptionMacros []string
 }
 
 func strVal(p *string) string {
@@ -153,6 +157,9 @@ func (dst *convertOptions) overlayBools(src *convertOptions) {
 	}
 	if src.accessible != nil {
 		dst.accessible = copyPtr(src.accessible)
+	}
+	if src.tagging != nil {
+		dst.tagging = copyPtr(src.tagging)
 	}
 	if src.authorMath != nil {
 		dst.authorMath = copyPtr(src.authorMath)

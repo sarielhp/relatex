@@ -19,7 +19,7 @@ import (
 func TestReferenceToAnOverriddenTagKeepsOneParenthesis(t *testing.T) {
 	e := seeded(hosted(core.DocFacts{Document: &paperdoc.Document{Labels: map[string]*paperdoc.Label{"eq:a": {Number: new("15a")}}}}, &testWriter{}), core.LabelState{Numbers: map[string]string{}, Placed: map[string]string{}, Names: map[string]string{"eq:a": "eq:a"}})
 	tag := "(15a)"
-	blocks.Equation(e.ctx, core.Env{}, "x", &tag, "eq:a")
+	blocks.Equation(e.ctx, core.Env{}, "x", &blocks.Tag{Text: tag}, "eq:a")
 	e.ctx.Labels.BeginPass()
 	got := typstinline.Reference(e.ctx, &paperdoc.Span{Type: "reference", Text: new("(15a)"), Label: new("eq:a")})
 	if want := "(" + typstinline.RefMark("eq:a") + ")"; got != want {

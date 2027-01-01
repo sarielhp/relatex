@@ -61,7 +61,7 @@ func contiguousRuns(rows []int) [][2]int {
 }
 
 // finalHeaderRuns maps header original row indexes to inclusive final row
-// ranges, including inserted rows between header rows.
+// ranges, including inserted rows between header rows and those of the lines over the first one.
 func finalHeaderRuns(rows []int, body *tableBody) [][2]int {
 	valid := []int{}
 	for _, row := range rows {
@@ -71,8 +71,12 @@ func finalHeaderRuns(rows []int, body *tableBody) [][2]int {
 	}
 	runs := contiguousRuns(valid)
 	for index := range runs {
-		runs[index][0] += body.rowShiftBelow(runs[index][0] + 1)
-		runs[index][1] += body.rowShiftBelow(runs[index][1] + 1)
+		under := runs[index][1] + 1
+		if body.headEndsDouble {
+			under++ // the row inserted between the two lines is the head's
+		}
+		runs[index][0] += body.rowShiftBelow(runs[index][0])
+		runs[index][1] += body.rowShiftBelow(under)
 	}
 	return runs
 }
@@ -88,10 +92,22 @@ func headerRunAt(runs [][2]int, row int) int {
 }
 
 // assembleRowPieces emits the row pieces, wrapping each header run in
-// table.header(repeat: true, ...).
+// table.header(repeat: true, ...). The rows over the first run, a longtable's caption, are a header printed once: Typst breaks no
+// page between a header and the row after it (papers6/0622: the caption at the foot of a page, its table on the next).
 func assembleRowPieces(pieces []rowPiece, runs [][2]int) []string {
 	result := []string{}
-	for index := 0; index < len(pieces); {
+	index, repeated := 0, "repeat: true"
+	if len(runs) > 0 {
+		over := []string{}
+		for ; index < len(pieces) && pieces[index].row < runs[0][0]; index++ {
+			over = append(over, pieces[index].lines...)
+		}
+		if len(over) > 0 {
+			result = append(result, "table.header(repeat: false,\n    "+strings.Join(over, "\n    ")+"\n  ),")
+			repeated = "repeat: true, level: 2"
+		}
+	}
+	for index < len(pieces) {
 		run := headerRunAt(runs, pieces[index].row)
 		if run < 0 {
 			result = append(result, pieces[index].lines...)
@@ -103,7 +119,7 @@ func assembleRowPieces(pieces []rowPiece, runs [][2]int) []string {
 			group = append(group, pieces[index].lines...)
 			index++
 		}
-		result = append(result, "table.header(repeat: true,\n    "+strings.Join(group, "\n    ")+"\n  ),")
+		result = append(result, "table.header("+repeated+",\n    "+strings.Join(group, "\n    ")+"\n  ),")
 	}
 	return result
 }

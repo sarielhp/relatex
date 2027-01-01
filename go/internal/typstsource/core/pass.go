@@ -8,14 +8,14 @@ import (
 )
 
 // BeginPass starts a rendering pass (the writer renders twice, decision 204): every service's pass state is reset,
-// in this order, the units' own (theorems, headings) through their typed interfaces. The notes are planned again from
-// the document's note order, and a deck with front matter printing a title or authors has begun.
+// in this order, the units' own (theorems, floats, headings) through their typed interfaces. The notes are planned
+// again in the order of their calls, and a deck with front matter printing a title or authors has begun.
 func (c *Ctx) BeginPass() {
 	c.Losses.Reset()
 	c.NoteNumbers.Reset()
-	for _, id := range c.Doc.Document.NoteOrder {
+	for _, id := range c.notesAsCalled() {
 		if _, done := c.NoteNumbers.Directive(id); !done {
-			c.NoteNumbers.Plan(id, c.NoteNumbers.Series().Next(PrintedMark(c.Node(id))))
+			c.NoteNumbers.Plan(id, PrintedMark(c.Node(id)))
 		}
 	}
 	c.Notes.Reset()
@@ -27,6 +27,7 @@ func (c *Ctx) BeginPass() {
 	c.Labels.ResetClaims()
 	c.Theorems.BeginPass(c)
 	c.Figures.Reset()
+	c.Floats.BeginPass()
 	c.Headings.BeginPass(c)
 }
 

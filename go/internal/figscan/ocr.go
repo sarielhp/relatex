@@ -9,7 +9,6 @@ import (
 	"image/draw"
 	"image/png"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // SourceOCR is a picture (a PNG or JPEG figure) whose only geometry is the text OCR read in it
@@ -115,9 +115,9 @@ func runTesseract(tool string, picture image.Image) ([]byte, error) {
 	if err := os.WriteFile(path, encoded.Bytes(), 0o600); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), ocrTimeout)
+	ctx, cancel := overload.WithRunningTime(context.Background(), ocrTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, tool, path, "stdout", "--psm", "11", "tsv")
+	cmd := overload.CommandContext(ctx, tool, path, "stdout", "--psm", "11", "tsv")
 	cmd.Env = command.Environment(nil)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr

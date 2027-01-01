@@ -13,16 +13,28 @@ import (
 // accessibility report records (HeaderBold). The acceptance reads the same rule on its own
 // (lib/relatex/table_header_rows.rb).
 
-// boldHeaderRows is [0] when the first row is a bold header over a body that is not bold.
+// boldHeaderRows is [0] when the first row is a bold header over a body that is not bold; a bold title over the
+// whole table leaves the head open to the bold row of labels under it.
 func (l *Layout) boldHeaderRows() []int {
 	if l.Model.Data.RowCount < 2 || l.Model.Data.ColumnCount < 2 {
 		return nil
 	}
+	if l.Model.Data.RowCount > 2 && l.titleRow(0, 1) && l.boldHead(1) {
+		return leading(2)
+	}
+	if l.boldHead(0) {
+		return leading(1)
+	}
+	return nil
+}
+
+// boldHead: the rows down to last are bold over a body that is not.
+func (l *Layout) boldHead(last int64) bool {
 	headText, headBold, headWritten := 0, 0, 0
 	bodyText, bodyBold := 0, 0
 	for _, cell := range l.Model.Data.Cells {
 		weight := cellWeight(cell)
-		if cell.Row != 0 {
+		if cell.Row > last {
 			bodyText += boolCount(weight != weightNone)
 			bodyBold += boolCount(weight == weightBold)
 			continue
@@ -31,10 +43,7 @@ func (l *Layout) boldHeaderRows() []int {
 		headText += boolCount(weight != weightNone)
 		headBold += boolCount(weight == weightBold)
 	}
-	if headText == 0 || headBold != headText || headText*2 < headWritten || bodyText == 0 || bodyBold*2 >= bodyText {
-		return nil
-	}
-	return []int{0}
+	return headText > 0 && headBold == headText && headText*2 >= headWritten && bodyText > 0 && bodyBold*2 < bodyText
 }
 
 // The weight of a cell's text: none (no written text), bold (all of it bold) or regular.

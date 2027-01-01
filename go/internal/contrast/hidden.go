@@ -54,8 +54,8 @@ func tableInks(doc *paperdoc.Document) map[string]bool {
 				continue
 			}
 			for _, item := range deepSpans([]*paperdoc.Span{span}) {
-				if item.Color != nil {
-					found[*item.Color] = true
+				for _, color := range spanInks(doc, item) {
+					found[color] = true
 				}
 			}
 		}
@@ -82,8 +82,8 @@ func headingInks(doc *paperdoc.Document) map[string]bool {
 			continue
 		}
 		for _, span := range deepSpans(node.Content) {
-			if span.Color != nil {
-				found[*span.Color] = true
+			for _, color := range spanInks(doc, span) {
+				found[color] = true
 			}
 		}
 	}

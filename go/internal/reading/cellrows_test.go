@@ -23,7 +23,7 @@ func cellDisplayEvidence(t *testing.T) *Evidence {
 		e.input.Maths = append(e.input.Maths, MathRecord{Formula: formula,
 			MathML: `<math xmlns="http://www.w3.org/1998/Math/MathML"><mstyle displaystyle="true"><mi>x</mi></mstyle></math>`})
 	}
-	e.formulaTree = formulas.New(tree, nil)
+	e.formulaTree, e.tree = formulas.New(tree, nil), tree
 	e.rowIndents = map[ruleKey]int64{{int64(11), int64(1)}: 0, {int64(14), int64(1)}: 0}
 	return e
 }
@@ -126,5 +126,25 @@ func TestAlignRowsLabelNotBoundByCellRowShortcut(t *testing.T) {
 		Entity: int64(9), TargetEntity: int64(4)}
 	if got := e.displayTagLabel(plain); got.Counter != "table" {
 		t.Fatalf("label counter %q, want table (no cell-row display prints (2))", got.Counter)
+	}
+}
+
+// A paragraph TeX set directly in the display's math list is an \intertext: its formula is inline, no
+// cell. A paragraph elsewhere (a float holding the display) reads its cells as before.
+func TestIntertextFormulaIsNoCell(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		box  int64
+		cell bool
+	}{
+		{"set in the display's math list", 11, false},
+		{"set in a box around the display", 30, true},
+	} {
+		e := cellDisplayEvidence(t)
+		owner := cellOwner(12, 2)
+		owner.Group, owner.BoxEntity, owner.HasBox = "paragraph", test.box, true
+		if block := e.cellRowBlock(owner.Items[0], owner, int64(1), int64(1)); (block != nil) != test.cell {
+			t.Errorf("%s: block %v, want a cell %t", test.name, block, test.cell)
+		}
 	}
 }

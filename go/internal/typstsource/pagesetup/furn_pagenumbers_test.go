@@ -29,7 +29,7 @@ func TestPageNumbersRomanToArabicReset(t *testing.T) {
 		}
 		pages = append(pages, furnPageOf(append(furnBodyLines(100, 40), furnWords(720, x0, words...))))
 	}
-	pattern := furnitureFromPagesWithNumbers(pages, furnSetup(), nil, 0, pageNumbers)
+	pattern := furnitureFromPagesWithNumbers(pages, furnSetup(), nil, 0, pageNumbers, nil)
 	if pattern.offset != -2 {
 		t.Fatalf("pattern.offset = %d, want -2", pattern.offset)
 	}
@@ -48,7 +48,7 @@ func TestPageNumbersOfTotalWithoutDecorationRows(t *testing.T) {
 	// on every page including page 1, with exported PageNumbers and no decoration rows.
 	pageNumbers := map[int64]string{1: "1", 2: "2", 3: "3", 4: "4", 5: "5", 6: "6"}
 	pages := furnTotalPages(6, 0, articleFoot(6))
-	pattern := furnitureFromPagesWithNumbers(pages, furnSetup(), nil, 0, pageNumbers)
+	pattern := furnitureFromPagesWithNumbers(pages, furnSetup(), nil, 0, pageNumbers, nil)
 	want := "Article number, page #context counter(page).display() of #context counter(page).final().first()"
 	got := pattern.bandExpr("foot")
 	if !strings.Contains(got, want) {
@@ -62,7 +62,7 @@ func TestPageNumbersOfTotalWithoutDecorationRows(t *testing.T) {
 func TestPageNumbersVolumeOffsetOfTotal(t *testing.T) {
 	pageNumbers := map[int64]string{1: "215", 2: "216", 3: "217", 4: "218", 5: "219"}
 	pages := furnTotalPages(5, 214, articleFoot(219))
-	got := furnitureFromPagesWithNumbers(pages, furnSetup(), nil, 0, pageNumbers).bandExpr("foot")
+	got := furnitureFromPagesWithNumbers(pages, furnSetup(), nil, 0, pageNumbers, nil).bandExpr("foot")
 	want := "#context { let n = here().page() + (214); if n > 0 [Article number, page #{str(n)} of #{str(counter(page).final().first() + (214))}] }"
 	if !strings.Contains(got, want) {
 		t.Fatalf("foot expr = %q, want it to contain %q", got, want)
@@ -116,8 +116,8 @@ func TestPageNumbersFallsBackForBeamerFrameNumbers(t *testing.T) {
 
 func TestPageNumbersNilPreservesFallback(t *testing.T) {
 	pages := furnTotalPages(5, 0, articleFoot(5))
-	if got := furnitureFromPagesWithNumbers(pages, furnSetup(), nil, 0, nil).bandExpr("foot"); got != "" {
-		t.Fatalf("foot expr with nil PageNumbers and lastPage=0 = %q, want none", got)
+	if got := furnitureFromPagesWithNumbers(pages, furnSetup(), nil, 0, nil, nil).bandExpr("foot"); !strings.Contains(got, "page #context counter(page).display() of") {
+		t.Fatalf("foot expr with nil PageNumbers and lastPage=0 = %q, want the counted folio", got)
 	}
 }
 

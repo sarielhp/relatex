@@ -42,8 +42,8 @@ type pageItem struct {
 // ReviewPage is the HTML review page for every open item (decision 098, the second phase): the
 // source around each language, table, link and colour item, the figure and draft items grouped
 // by the file the source names, each with its picture when the product has it, and each item's
-// PDF crop when crops gives one (the phase's PDF excerpts). It carries no script and is a local
-// tool's page, not part of the export. It returns the page and the figures it shows, as
+// PDF crop when crops gives one (the phase's PDF excerpts). The script saves decisions locally.
+// This tool page stays outside the export. It returns the page and the figures it shows, as
 // {published name => absolute path in productDir/figs}, for the caller to copy.
 func ReviewPage(paper Paper, items []Item, productDir string, crops ...Crop) (string, map[string]string) {
 	files := map[string]*File{}
@@ -231,11 +231,12 @@ func writeItemRow(out *strings.Builder, place pageItem, file *File, crops map[in
 		fmt.Fprintf(out, "<p class=\"fix\">%s</p>\n", html.EscapeString(item.Fix))
 	}
 	if item.Suggestion != "" {
-		fmt.Fprintf(out, "<p class=\"muted\">Suggestion</p><pre class=\"suggestion\">%s</pre>\n", html.EscapeString(item.Suggestion))
+		fmt.Fprintf(out, "<p class=\"muted\">Suggestion</p><pre class=\"suggestion\" id=\"suggestion-%d\">%s</pre>\n", place.Index+1, html.EscapeString(item.Suggestion))
 	}
 	if patchable(item) {
-		fmt.Fprintf(out, "<p class=\"accept\"><label><input type=\"checkbox\" class=\"accept\" data-item=\"%s\" data-sha=\"%s\"> Apply this suggestion</label></p>\n",
-			html.EscapeString(decisionID(item)), html.EscapeString(decisionSHA(item, file)))
+		label := fmt.Sprintf("Apply this suggestion for %s at %s (item %d)", kindLabel(item.Kind), location, place.Index+1)
+		fmt.Fprintf(out, "<p class=\"accept\"><label><input type=\"checkbox\" class=\"accept\" data-item=\"%s\" data-sha=\"%s\" aria-label=\"%s\" aria-describedby=\"suggestion-%d\"> Apply this suggestion</label> <a href=\"#save-review\">Go to the Save button</a></p>\n",
+			html.EscapeString(decisionID(item)), html.EscapeString(decisionSHA(item, file)), html.EscapeString(label), place.Index+1)
 	}
 	out.WriteString("</td><td>\n")
 	if text := sourceExcerpt(file, item); text != "" {
@@ -347,22 +348,24 @@ func writeMessages(out *strings.Builder, items []pageItem) {
 // style, copied so a11ylint need not import alttext).
 const reviewPageStyle = `:root{color-scheme:light dark;--fg:#1b1b1b;--bg:#fff;--muted:#555;--line:#ccc;--hit:#8a4b00}
 @media (prefers-color-scheme:dark){:root{--fg:#e8e8e8;--bg:#161616;--muted:#aaa;--line:#444;--hit:#f0b45c}}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
 main{max-width:72rem;margin:0 auto;padding:1rem}
 section{border-top:1px solid var(--line);padding:1rem 0}
 table{border-collapse:collapse;width:100%}caption{text-align:left;color:var(--muted);padding:.4rem 0}
 th,td{border-top:1px solid var(--line);padding:.4rem;vertical-align:top;text-align:left}
-pre{overflow:auto;background:rgba(127,127,127,.12);padding:.5rem;font-size:.85rem}
+pre{white-space:pre-wrap;background:rgba(127,127,127,.12);padding:.5rem;font-size:.85rem}
+@media (max-width:40rem){table{table-layout:fixed}}
 .hit{color:var(--hit);font-weight:600}
 .badge{font-size:.8rem;font-weight:600;border:1px solid currentColor;border-radius:.3rem;padding:0 .4rem}
 img{max-width:100%;max-height:24rem;background:#fff;border:1px solid var(--line)}
 code{font-size:.9em}.muted{color:var(--muted)}.fix{font-weight:500}
 .places li{margin:.2rem 0}:focus-visible{outline:2px solid currentColor;outline-offset:2px}
-.controls{display:flex;gap:.6rem;align-items:center;margin:1rem 0}.accept{margin:.4rem 0}`
+.controls{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:1rem 0}.accept{margin:.4rem 0}button{max-width:100%;white-space:normal}
+#save-review{scroll-margin-top:.5rem}`
 
 // reviewControls are the page's buttons; without scripts it says how to make a decisions file.
 const reviewControls = `<div class="controls"><button type="button" class="tick-all">Tick every suggestion</button>
-<button type="button" class="save-review">Save the review file</button> <span class="saved" role="status"></span>
+<button type="button" class="save-review" id="save-review">Save the review file</button> <span class="saved" role="status"></span>
 <noscript><p>Scripts are off: the page is read-only. To keep the items you accept, write a ` + DecisionsFile +
 	` with a [review] table, then one [[accept]] per item holding its id and sha (both beside its checkbox), and run relatex lint --accessibility --patch FILE --accept ` + DecisionsFile + `.</p></noscript></div>
 `
@@ -372,8 +375,12 @@ const reviewControls = `<div class="controls"><button type="button" class="tick-
 const reviewScript = `(function(){
 var q=JSON.stringify;
 function boxes(){return Array.prototype.slice.call(document.querySelectorAll('input.accept'));}
+function showTicked(){
+var count=document.querySelectorAll('input.accept:checked').length;
+document.querySelector('span.saved').textContent=count+(count===1?' suggestion selected':' suggestions selected');}
+boxes().forEach(function(box){box.addEventListener('change',showTicked);});
 document.querySelectorAll('button.tick-all').forEach(function(b){b.addEventListener('click',function(){
-boxes().forEach(function(box){box.checked=true;});});});
+boxes().forEach(function(box){box.checked=true;});showTicked();});});
 document.querySelectorAll('button.save-review').forEach(function(b){b.addEventListener('click',function(){
 var lines=['# Accessibility decisions saved from the review page; take them in with:',
 '# relatex lint --accessibility --patch PATCH --accept ` + DecisionsFile + `','[review]',

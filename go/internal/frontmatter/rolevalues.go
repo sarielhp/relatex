@@ -37,40 +37,20 @@ func plainValue(text string) bool {
 // one ∗ note for two names, both e-mails to the second. Of the 160 stored papers with role marks it holds on these two
 // and papers6/0933 (which marksBind already catches); the e-mails then keep the old values.
 //
-// Nor is an e-mail bound that two authors got, unless they got it in one list of as many e-mails as the authors that
-// share it. An e-mail is one person's: an unlabelled e-mail line under labelled addresses (papers/0045, jpconf:
-// "E-mail: alice70xxxxxxxxxxxx@example.org" under the five authors' addresses) went to every author, and so did Ming
-// Li's "ming.li369@…", printed unmarked under seven names (papers/0057, INTERSPEECH 2023); no mark says whose it is.
-// A list shared whole by no more authors than it has e-mails stays (papers/0017, ieeeconf: the note "¹MOBOTS Lab, EPFL"
-// with the e-mails of its four authors).
+// Nor is an e-mail bound that two authors got. An e-mail is one person's: an unlabelled e-mail line under labelled
+// addresses (papers/0045, jpconf: "E-mail: alice70xxxxxxxxxxxx@example.org" under the five authors' addresses) went to
+// every author, and so did Ming Li's "ming.li369@…", printed unmarked under seven names (papers/0057, INTERSPEECH 2023), and
+// the per-address e-mail lines of papers6/0618 (llncs); no mark says whose it is.
 func (s RoleFront) emailsBind() bool {
 	several := slices.ContainsFunc(s.Authors, func(author RoleAuthor) bool { return len(author.Emails) > 1 })
 	none := slices.ContainsFunc(s.Authors, func(author RoleAuthor) bool { return len(author.Emails) == 0 })
 	return (!several || !none) && s.emailsOwned()
 }
 
-// emailsOwned is whether every e-mail two authors got came to them in one shared list (the same e-mails, in order)
-// that has at least as many e-mails as the authors sharing it.
+// emailsOwned is whether no two authors got the same e-mail.
 func (s RoleFront) emailsOwned() bool {
-	lists, holders := map[string]string{}, map[string]int{}
-	for _, author := range s.Authors {
-		if len(author.Emails) == 0 {
-			continue
-		}
-		list := strings.Join(author.Emails, "\n")
-		holders[list]++
-		for _, email := range author.Emails {
-			if seen, ok := lists[email]; ok && seen != list {
-				return false
-			}
-			lists[email] = list
-		}
-	}
-	// A list every author holds whole belongs to no one in particular (papers6/0618, llncs: the per-address e-mail lines
-	// gave all four e-mails to all four authors): no mark says whose each is, so none is typed and the record declares them
-	// with their printed text.
-	for list, count := range holders {
-		if count > len(strings.Split(list, "\n")) || count > 1 && count == len(s.Authors) {
+	for _, holders := range emailHolders(s.Authors) {
+		if holders > 1 {
 			return false
 		}
 	}
@@ -176,9 +156,23 @@ func (s RoleFront) nameValue(text string) bool {
 	return plainValue(text) && s.composed(text, "authors")
 }
 
-// emailValue is whether a printed e-mail address can stand as a typed value: a valid address TeX set in some role.
+// emailValue is whether a printed e-mail address can stand as a typed value: a valid address TeX set in some role, or one a brace list of
+// its e-mails means.
 func (s RoleFront) emailValue(text string) bool {
-	return validEmail(text) && s.composed(text, slices.Collect(stdmaps.Keys(s.printed))...)
+	return validEmail(text) && (s.listed[text] || s.composed(text, slices.Collect(stdmaps.Keys(s.printed))...))
+}
+
+// listedEmails are the addresses the brace lists of a role's spans mean: {ann,bob}@example.edu.
+func listedEmails(spans []roleSpan) map[string]bool {
+	listed := map[string]bool{}
+	for _, span := range spans {
+		for _, list := range printedBraceList.FindAllStringSubmatch(withoutMarkText(span.text), -1) {
+			for _, email := range expandBraces(list[1], list[2]) {
+				listed[email] = true
+			}
+		}
+	}
+	return listed
 }
 
 // composed is whether a value is text TeX set in one of the roles: made of that role's spans in the order TeX set them,
@@ -230,7 +224,7 @@ func composedOf(text string, spans []string) bool {
 	return false
 }
 
-func rolePrinted(facts map[string]RoleFact, owners map[int64][]FlowItem) map[string][]string {
+func (s printing) rolePrinted(facts map[string]RoleFact, owners map[int64][]FlowItem) map[string][]string {
 	printed := map[string][]string{}
 	for role, fact := range facts {
 		spans := slices.Clone(fact.Spans)
@@ -239,7 +233,7 @@ func rolePrinted(facts map[string]RoleFact, owners map[int64][]FlowItem) map[str
 		})
 		upper := fact.Case == "upper" || fact.Case == "smallcaps"
 		for _, span := range spans {
-			if text := spanItemsText(owners[span.Owner], span.First, span.Last); text != "" {
+			if text := s.logoText(owners[span.Owner], span.First, span.Last); text != "" {
 				printed[role] = append(printed[role], printedKey(text, upper))
 			}
 		}

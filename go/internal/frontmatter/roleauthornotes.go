@@ -34,13 +34,32 @@ func bindNote(authors []RoleAuthor, note string, addresses bool) {
 	address, emails := extractEmails(body)
 	address, numbered := numberedNoteAddress(body, address, label, emails, addresses)
 	address, contact := contactNoteAddress(len(authors), body, address, label, emails, addresses)
+	var holders []*RoleAuthor
 	for at := range authors {
 		if noteEmailsAuthor(label, authors[at].Marks, len(authors) == 1) {
-			authors[at].Emails = addNew(authors[at].Emails, emails)
+			holders = append(holders, &authors[at])
 		}
 		if noteAddressAuthor(numbered, label, authors[at].Marks, contact) {
 			authors[at].Affiliations = addNew(authors[at].Affiliations, []string{address})
 		}
+	}
+	giveNoteEmails(holders, emails)
+}
+
+// giveNoteEmails gives a note's e-mails to the authors that carry its mark: a list of one or more for each of them is dealt
+// out (papers/0017: "¹MOBOTS Lab, EPFL" with the e-mails of its four authors), fewer are bound to all and so to nobody
+// (emailsBind).
+func giveNoteEmails(holders []*RoleAuthor, emails []string) {
+	if len(holders) > 1 && len(emails) >= len(holders) {
+		names := make([]string, len(holders))
+		for at, author := range holders {
+			names[at] = author.Name
+		}
+		deal(holders, emails, listOwners(emails, names))
+		return
+	}
+	for _, author := range holders {
+		author.Emails = addNew(author.Emails, emails)
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/fspath"
 )
 
 //go:embed demo.js
@@ -59,10 +61,39 @@ func Write(product, out string) (Stats, error) {
 	if err != nil {
 		return Stats{}, err
 	}
+	if err := refuseExport(product, out); err != nil {
+		return Stats{}, err
+	}
 	if err := copyTree(exported, out); err != nil {
 		return Stats{}, err
 	}
 	return stats, os.WriteFile(filepath.Join(out, "index.html"), []byte(page), 0o644)
+}
+
+// refuseExport keeps the demo out of the product it is made from, and off a page that is no demo (another conversion's, or one of the
+// author's): the demo shows the whole LaTeX source, comments too, and carries a script.
+func refuseExport(product, out string) error {
+	if export, err := fspath.RealAbs(product); err == nil {
+		at := out
+		for { // the part of the path that exists
+			if resolved, err := fspath.RealAbs(at); err == nil {
+				at = resolved
+				break
+			}
+			if filepath.Dir(at) == at {
+				break
+			}
+			at = filepath.Dir(at)
+		}
+		if fspath.Within(export, at) {
+			return fmt.Errorf("%s is in the conversion the demo is made from: name another directory", out)
+		}
+	}
+	page, err := os.ReadFile(filepath.Join(out, "index.html"))
+	if err == nil && !strings.Contains(string(page), `<div id="demo"><div id="paper">`) {
+		return fmt.Errorf("%s holds a page that is not a demo: name another directory", out)
+	}
+	return nil
 }
 
 // copyTree copies the files of from into to, the receipts aside.

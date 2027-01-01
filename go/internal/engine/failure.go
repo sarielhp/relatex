@@ -19,8 +19,8 @@ var (
 	context = regexp.MustCompile(`\Al\.(\d+)[ \t\n\v\f\r]?(.*)\z`)
 	// collectorFailure is PaperBuilds::COLLECTOR_FAILURE.
 	collectorFailure = regexp.MustCompile(`\Arelatex: unsupported graphic:`)
-	// sourceFile is the files TeXFailure.location searches.
-	sourceFile = regexp.MustCompile(`\.(?:tex|sty|cls|ltx|def)\z`)
+	// sourceFile is the files location searches: those of a picture with the words TeX sets in it, too ("tank.pdf_t", books/0006).
+	sourceFile = regexp.MustCompile(`\.(?:tex|sty|cls|clo|ltx|def|cfg|bbl|tikz|pgf|pdf_t|pdf_tex|pstex_t|eps_tex)\z`)
 )
 
 // engineFailure is GeneralConversion#engine_failure: the ordinary build's own LaTeX error when
@@ -30,6 +30,9 @@ func engineFailure(directory string, results map[string]BuildResult) string {
 		result, ok := results[strategy]
 		if !ok || result.Compiled {
 			continue
+		}
+		if result.Error != "" {
+			return result.Error // what stopped the build is no fault of the paper: a helper is missing, or took too long
 		}
 		if text := describeTeXFailure(result.Errors, filepath.Join(directory, strategy, "working")); text != "" {
 			return text
@@ -124,23 +127,27 @@ func describeTeXFailure(errors []string, source string) string {
 func location(source string, number int, text string) string {
 	probe := []rune(stripText(text))
 	probe = probe[:min(len(probe), 40)]
+	names := []string{}
 	for _, name := range sourceFiles(source) {
 		line, ok := lineAt(filepath.Join(source, name), number)
 		if ok && len(probe) > 0 && strings.Contains(line, string(probe)) {
-			return name + ":" + strconv.Itoa(number)
+			names = append(names, name)
 		}
+	}
+	if name := lastOpened(source, names); name != "" {
+		return name + ":" + strconv.Itoa(number)
 	}
 	return "line " + strconv.Itoa(number)
 }
 
-// sourceFiles is Dir.glob('**/*.{tex,sty,cls,ltx,def}', base: source).sort.
+// sourceFiles are the files below source that may hold the line an error names, sorted.
 func sourceFiles(source string) []string {
 	found := []string{}
 	err := filepath.WalkDir(source, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if path != source && strings.HasPrefix(entry.Name(), ".") {
+		if path != source && (strings.HasPrefix(entry.Name(), ".") || entry.Name() == "_relatex_probe") { // relatex's own files are not the paper's
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}

@@ -2,14 +2,14 @@
 
 `relatex doctor` lists the programs reLaTeX starts: where each was found, its version, and how to
 install one that is missing. `relatex doctor PAPER` checks a paper's classes, packages and styles
-instead ([below](#packages-of-your-paper)). Run it after installing, and whenever a conversion fails for a reason
+instead ([the packages of your paper](#packages-of-your-paper)). Run it after installing, and whenever a conversion fails for a reason
 that sounds like a missing tool.
 
-Example output (abbreviated), with two programs missing.
+Example output (abbreviated), with three programs missing.
 
 ```text
 $ relatex doctor
-relatex 0.3.11 (linux/amd64)
+relatex 0.3.129 (linux/amd64)
 
 Programs
   ok       lualatex         ~/.texlive/bin/x86_64-linux/lualatex (TeX Live)
@@ -104,7 +104,7 @@ itself), and says whether the bibliography needs biber or BibTeX and whether tha
 
 ```text
 $ relatex doctor paper.tex
-Paper     paper.tex (1 source files read)
+Paper     paper.tex (1 source file read)
 Checked   3 classes, packages and styles: 0 bundled in the paper, 1 missing
   MISSING  nosuchpkgxyz.sty         paper.tex:2 (\usepackage)
                                     install: tlmgr install nosuchpkgxyz (the TeX Live package may be named differently; --tlmgr looks it up)

@@ -11,38 +11,61 @@ const normBar = "‖"
 // fence, a lone bar and a scripted closing bar stay as they are, and a pair whose content would
 // stretch (an unfixed fence inside) stays too: inside a new row that fence would stretch to the
 // row instead of the whole formula.
+//
+// A norm in a norm, ‖‖x‖_a + ‖y‖_b‖, pairs from the inside: a bar behind another one or behind an operator opens a further pair. The inner
+// one gets a row of its own also where a script stands on its closing bar, and so does the norm of a dot beside other things: the plus behind
+// ‖⋅‖² was heard as "positive" (papers5/1463).
 func normBars(row *Node) {
 	children := row.Elements()
 	result := make([]*Node, 0, len(children))
-	open := -1
+	open := []int{}
 	grouped := false
 	for _, child := range children {
+		plain := plainNormBar(child)
+		if !plain && !scriptedBar(child, normBar) || !plain && len(open) == 0 {
+			result = append(result, child)
+			continue
+		}
+		if plain && (len(open) == 0 || opensInner(result, open[len(open)-1])) {
+			open = append(open, len(result))
+			result = append(result, child)
+			continue
+		}
+		from := open[len(open)-1]
+		open = open[:len(open)-1]
 		switch {
-		case plainNormBar(child):
-			if open < 0 {
-				open = len(result)
-				result = append(result, child)
-				continue
-			}
-			if !fixedInside(result[open+1:]) {
-				result = append(result, child)
-				open = -1
-				continue
-			}
-			result = append(result[:open], normGroup(row, result[open], result[open+1:], child))
-			open, grouped = -1, true
-		case open >= 0 && scriptedBar(child, normBar):
-			// The closing bar of \|x\|^2 is the base of a script: it ends the pair still open
-			// but does not open another.
+		case !fixedInside(result[from+1:]) || !plain && len(open) == 0 && (len(children) < 4 || !onlyDot(result[from+1:])):
+			// The closing bar of \|x\|^2 is the base of a script: it ends the pair still open but does not open another.
 			result = append(result, child)
-			open = -1
+		case plain:
+			result = append(result[:from], normGroup(row, result[from], result[from+1:], child))
+			grouped = true
 		default:
-			result = append(result, child)
+			group := &Node{Name: "mrow", Parent: row}
+			group.setElements(append(slices.Clone(result[from:]), child))
+			result = append(result[:from], group)
+			grouped = true
 		}
 	}
 	if grouped {
 		row.setElements(result)
 	}
+}
+
+// onlyDot tells that a norm holds nothing but the dot that stands for its argument.
+func onlyDot(content []*Node) bool {
+	return len(content) == 1 && among(signOf(content[0]), "⋅·•")
+}
+
+// opensInner tells that a bar behind these elements, of which the one at the place is an open bar, opens a norm in the norm: it stands
+// directly behind that bar, or behind an operator that has a term before it. ‖⋅‖ is a norm of a dot.
+func opensInner(nodes []*Node, open int) bool {
+	inner := slices.DeleteFunc(slices.Clone(nodes[open+1:]), func(node *Node) bool { return node.Name == "mspace" })
+	if len(inner) == 0 {
+		return true
+	}
+	last := inner[len(inner)-1]
+	return len(inner) > 1 && last.Name == "mo" && signOf(last) != "" && !among(signOf(last), ")]}⟩⌋⌉|∣‖!⋅·…⋯\u2061\u2062\u2063")
 }
 
 // plainNormBar is the double vertical line as an operator of its own: the token pass turns an mi

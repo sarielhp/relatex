@@ -45,6 +45,12 @@ func TestDocumentTitleGatesAccessibleClaim(t *testing.T) {
 	}{
 		{"missing title on accessible", noFront, `<!DOCTYPE html><html lang="en"><head></head><body></body></html>`, true, "gap", "missing", ""},
 		{"empty title on accessible", noFront, `<html lang="en"><head><title>  </title></head></html>`, true, "gap", "empty", ""},
+		{"invisible title matching the source", map[string]any{
+			"language":    map[string]any{"tag": "en", "source": "babel", "name": "english"},
+			"frontmatter": map[string]any{"title": "\u200b\u2800"},
+			"block_order": []any{},
+			"nodes":       map[string]any{},
+		}, `<html lang="en"><head><title>&#8203;&#x2800;</title></head></html>`, true, "gap", "empty", ""},
 		{"fallback Reading copy", noFront, `<html lang="en"><head><title>Reading copy</title></head></html>`, true, "gap", "fallback", "Reading copy"},
 		{"fallback entity encoded", noFront, `<html lang="en"><head><title>Reading&#x20;copy</title></head></html>`, true, "gap", "fallback", "Reading copy"},
 		{"fallback Untitled document", noFront, `<html lang="en"><head><title>Untitled document</title></head></html>`, true, "gap", "fallback", "Untitled document"},

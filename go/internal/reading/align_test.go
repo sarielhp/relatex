@@ -43,7 +43,7 @@ func TestAlignmentUsesTheColumnOfTheBlock(t *testing.T) {
 		blocks = append(blocks, []Extent{left[0], left[0], right[0], right[0]})
 	}
 	columns := TextColumns(blocks)
-	if len(columns) != 2 {
+	if len(columns) != 3 {
 		t.Fatalf("columns %v", columns)
 	}
 	if got := Alignment([]Extent{{400, 470}}, columns, ParagraphRoom); got != Centred {
@@ -51,6 +51,9 @@ func TestAlignmentUsesTheColumnOfTheBlock(t *testing.T) {
 	}
 	if got := Alignment([]Extent{{142, 212}}, columns, ParagraphRoom); got != Centred {
 		t.Errorf("centred in the left column: %q", got)
+	}
+	if got := Alignment([]Extent{{100, 512}, {250, 362}}, columns, ParagraphRoom); got != Centred {
+		t.Errorf("a title over both columns: %q", got)
 	}
 }
 

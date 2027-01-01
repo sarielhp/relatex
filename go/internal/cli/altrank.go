@@ -12,7 +12,6 @@ import (
 	"github.com/sarielhp/clihelp"
 
 	"github.com/sarielhp/relatex/internal/alttext"
-	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/ojson"
 )
@@ -65,11 +64,16 @@ func altRank(root string, rest []string, request rankRequest) ojson.Object {
 		fail("--start-at must be positive")
 	}
 	place := newAltPlace(root, rest, request.output)
-	figures := figdesc.Occurrences(root, place.document())
+	read := place.document
+	if request.upload {
+		read = place.documentToSend
+	}
+	figures := figdesc.Occurrences(root, read())
 	if request.startAt > 1 && request.startAt > int64(len(figures)) {
 		fail(fmt.Sprintf("--start-at exceeds the %d figure occurrences in this conversion", len(figures)))
 	}
 	sidecar := place.sidecar()
+	figures = sidecar.NameWholes(figures)
 	q := rankReviewer(altTextSettings(place.settings), request)
 	q.Product, q.Cache = place.output, filepath.Join(projectScratch(place.directory), "alt-rank")
 	q.FigureKey = request.figure
@@ -89,8 +93,8 @@ func altRank(root string, rest []string, request rankRequest) ojson.Object {
 		}
 		path := filepath.Join(directory, name)
 		page := alttext.RankingPage(result, figures, place.output, directory, q.Model)
-		if err := canonjson.WriteAtomic(path, []byte(page)); err != nil {
-			panic(systemCall(err))
+		if err := alttext.WritePage(path, page); err != nil {
+			failRuntime("%v", err)
 		}
 		report = report.Set("page", path)
 	}

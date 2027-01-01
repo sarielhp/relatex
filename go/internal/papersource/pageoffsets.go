@@ -1,6 +1,7 @@
 package papersource
 
 import (
+	"strings"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
@@ -19,6 +20,8 @@ type pageTextStart struct {
 	Offset int64
 	Word   string
 	Before string
+	// Split: the descendant of Before is a formula whose glyphs stand on the previous page too.
+	Split bool
 }
 
 // glyphRune is one expanded glyph rune and the page that shipped it. A foreign glyph belongs to
@@ -58,7 +61,29 @@ func pageTextStarts(document *paperdoc.Document, wanted map[string]bool, owners 
 			continue
 		}
 		if found := alignPageStarts(nodeTextRunes(node), sequence); len(found) > 0 {
-			starts[id] = found
+			starts[id] = splitFormulas(document, sequence, found)
+		}
+	}
+	return starts
+}
+
+// splitFormulas marks the starts whose formula began on the previous page: TeX broke it across the pages, and no
+// marker can stand inside it.
+func splitFormulas(document *paperdoc.Document, sequence []glyphRune, starts map[int64]pageTextStart) map[int64]pageTextStart {
+	on := map[string]map[int64]bool{}
+	for _, glyph := range sequence {
+		if glyph.foreign {
+			if on[glyph.owner] == nil {
+				on[glyph.owner] = map[int64]bool{}
+			}
+			on[glyph.owner][glyph.page] = true
+		}
+	}
+	for page, start := range starts {
+		node := document.Nodes[start.Before]
+		if node != nil && strings.HasSuffix(node.Type, "math") && on[start.Before][page-1] && on[start.Before][page] {
+			start.Split = true
+			starts[page] = start
 		}
 	}
 	return starts
@@ -126,8 +151,8 @@ func glyphSequences(roots map[string]glyphRoot, owners *glyphowner.Owners) map[s
 	return sequences
 }
 
-// nodeTextRunes are a node's text spans and its references' printed text, the text its
-// glyphs were shipped from: a reference's glyphs (the "1" of "Figure 1") are owned by the
+// nodeTextRunes are a node's text spans and its references' and note marks' printed text, the
+// text its glyphs were shipped from: their glyphs (the "1" of "Figure 1", a footnote mark) are owned by the
 // paragraph itself, so they must align here, or the first one stops the node's pages and
 // no later page of the paragraph gets a start (papers5/1402: page 27 begins at
 // "procedures", after a "Figure 1" reference on page 26). The EPUB block's counted text
@@ -137,11 +162,16 @@ func glyphSequences(roots map[string]glyphRoot, owners *glyphowner.Owners) map[s
 func nodeTextRunes(node *paperdoc.Node) []rune {
 	runes := []rune{}
 	for _, span := range node.Content {
-		if span != nil && (span.Type == "text" || span.Type == "reference") && span.Text != nil {
+		if span != nil && setsNodeText(span.Type) && span.Text != nil {
 			runes = append(runes, []rune(*span.Text)...)
 		}
 	}
 	return runes
+}
+
+// setsNodeText: the span types whose printed text the node itself owns.
+func setsNodeText(kind string) bool {
+	return kind == "text" || kind == "reference" || kind == "note_reference"
 }
 
 // ligatures are the single glyphs TeX ships for letter pairs the document text spells out.

@@ -91,6 +91,84 @@ func TestApprovalIsAskedOnceAndRecorded(t *testing.T) {
 	approve(again, remote, false)
 }
 
+func TestFigureAndMathApprovalsAreSeparate(t *testing.T) {
+	remote := altSettings{command: []string{"/usr/local/bin/describe"}, uploads: true}
+	path := filepath.Join(t.TempDir(), figdesc.FileName)
+	sidecar, err := figdesc.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approve(sidecar, remote, true)
+	approveMathUpload(sidecar, true, true)
+	both, err := figdesc.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !both.Approval.Upload || both.Approval.Command != "describe" ||
+		!both.MathApproval.Upload || both.MathApproval.Command != "math draft" {
+		t.Fatalf("approvals %+v %+v", both.Approval, both.MathApproval)
+	}
+	approve(both, remote, false)
+	approveMathUpload(both, false, false)
+
+	fresh, err := figdesc.Read(filepath.Join(t.TempDir(), figdesc.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	approve(fresh, remote, true)
+	if got := failure(func() { approveMathUpload(fresh, false, true) }); !strings.Contains(got, "--allow-upload") {
+		t.Fatalf("a figure approval authorized math: %q", got)
+	}
+	mathOnly, err := figdesc.Read(filepath.Join(t.TempDir(), figdesc.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = mathOnly.RecordMathApproval(figdesc.Approval{Upload: true, Approved: "2026-12-20", Command: "math draft"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = mathOnly.Write(); err != nil {
+		t.Fatal(err)
+	}
+	readMath, err := figdesc.Read(mathOnly.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := failure(func() { approve(readMath, remote, false) }); !strings.Contains(got, "--allow-upload") {
+		t.Fatalf("a math approval authorized figures: %q", got)
+	}
+	approveMathUpload(readMath, false, false)
+}
+
+func TestLegacyMathApprovalCountsOnlyForMath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), figdesc.FileName)
+	if err := authordir.Ensure(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("[approval]\nupload = true\napproved = \"2026-12-20\"\ncommand = \"math draft\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sidecar, err := figdesc.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sidecar.Approval.Upload || !sidecar.MathApproval.Upload || sidecar.MathApproval.Command != "math draft" {
+		t.Fatalf("legacy approval %+v %+v", sidecar.Approval, sidecar.MathApproval)
+	}
+	remote := altSettings{command: []string{"/usr/local/bin/describe"}, uploads: true}
+	if got := failure(func() { approve(sidecar, remote, false) }); !strings.Contains(got, "--allow-upload") {
+		t.Fatalf("a legacy math approval authorized figures: %q", got)
+	}
+	approveMathUpload(sidecar, false, false)
+	approve(sidecar, remote, true)
+	again, err := figdesc.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.Approval.Upload || again.Approval.Command != "describe" || !again.MathApproval.Upload {
+		t.Errorf("recording figures lost the legacy math approval: %+v %+v", again.Approval, again.MathApproval)
+	}
+}
+
 // relatex alt import applies the review page's file: the accepted draft becomes reviewed, the
 // draft the author did not tick stays a draft.
 func TestAltImportTakesBackTheReviewFile(t *testing.T) {

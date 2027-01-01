@@ -3,6 +3,7 @@ package browser
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // MinimumMajor is the oldest Chromium the checks support. The checks compare what a reader
@@ -169,7 +171,7 @@ func (b *connection) start() (string, error) {
 	b.userData = userData
 	arguments := append(append([]string{}, chromiumFlags...), "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
 		"--window-size=1200,1000", "--user-data-dir="+userData)
-	b.process = exec.Command(path, arguments...)
+	b.process = overload.Command(path, arguments...)
 	// Chromium gets relatex's own environment, as ferrum gives it: the workspace's TMPDIR is too long
 	// a path for its singleton socket.
 	b.process.Env = os.Environ()
@@ -202,10 +204,12 @@ func (b *connection) spawn() (string, error) {
 			continue // Chromium's later output is not read.
 		}
 	}()
+	limited, stop := overload.WithRunningTime(context.Background(), timeout)
+	defer stop()
 	select {
 	case address := <-found:
 		return address, nil
-	case <-time.After(timeout):
+	case <-limited.Done():
 		return "", launchFailure("Browser process did not produce websocket url within timeout")
 	}
 }
@@ -226,8 +230,8 @@ func (b *connection) connect(address string) error {
 	if !supported(b.version) {
 		return fmt.Errorf("%w: %s", errUnsupported, b.version)
 	}
-	context := cdpFields(b.command("", "Target.createBrowserContext", ojson.Object{{"disposeOnDetach", true}}))
-	b.context = context("browserContextId").stringValue()
+	created := cdpFields(b.command("", "Target.createBrowserContext", ojson.Object{{"disposeOnDetach", true}}))
+	b.context = created("browserContextId").stringValue()
 	target := cdpFields(b.command("", "Target.createTarget",
 		ojson.Object{{"browserContextId", b.context}, {"url", "about:blank"}}))
 	attached := cdpFields(b.command("", "Target.attachToTarget",
@@ -381,6 +385,8 @@ func (b *connection) commandWithin(session, method string, params ojson.Object, 
 
 // await waits for the answer of command id on channel, at most limit.
 func (b *connection) await(id int64, method string, channel chan reply, limit time.Duration) (any, error) {
+	limited, stop := overload.WithRunningTime(context.Background(), limit)
+	defer stop()
 	select {
 	case answer := <-channel:
 		return answered(method, answer)
@@ -393,7 +399,7 @@ func (b *connection) await(id int64, method string, channel chan reply, limit ti
 		// The connection ended before this command was sent or answered: no answer will come.
 		b.forget(id)
 		return nil, fmt.Errorf("%w (during %s)", errConnectionLost, method)
-	case <-time.After(limit):
+	case <-limited.Done():
 		b.forget(id)
 		return nil, errTimedOut
 	}
@@ -481,7 +487,8 @@ func (b *connection) goTo(address string) {
 	if frame == "" {
 		frame = b.frame
 	}
-	deadline := time.After(timeout)
+	limited, cancel := overload.WithRunningTime(context.Background(), timeout)
+	defer cancel()
 	for {
 		select {
 		case seen := <-events:
@@ -490,7 +497,7 @@ func (b *connection) goTo(address string) {
 			}
 		case <-b.done:
 			fail("%v", b.lost(fmt.Errorf("%w while loading %s", errConnectionLost, address)))
-		case <-deadline:
+		case <-limited.Done():
 			fail("Timed out waiting for response")
 		}
 	}

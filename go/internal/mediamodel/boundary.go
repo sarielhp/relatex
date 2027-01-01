@@ -19,14 +19,24 @@ func lookupFail(message string) { panic(stagefail.Failure{Message: message, Look
 
 // NewMediaAsset is MediaAsset.new(descriptor): a media-1 descriptor, or a legacy PNG one.
 func NewMediaAsset(descriptor map[string]any) *MediaAsset {
-	raw := descriptor
-	if descriptor["schema_version"] != MediaVersion {
-		raw = legacyPNGMap(descriptor)
-	}
+	raw := mediaDescriptor(descriptor)
 	asset := decodeAsset(raw)
 	asset.raw = raw
 	asset.validate()
 	return &MediaAsset{Data: raw, Typed: asset}
+}
+
+// ValidatedAsset is an asset of a document whose assets were validated (ValidatePNGAssets): what one use of it shows is looked up without
+// a look at all the others. A book has one picture in 425 places (books/0003).
+func ValidatedAsset(descriptor map[string]any) *MediaAsset {
+	return &MediaAsset{Data: mediaDescriptor(descriptor)}
+}
+
+func mediaDescriptor(descriptor map[string]any) map[string]any {
+	if descriptor["schema_version"] != MediaVersion {
+		return legacyPNGMap(descriptor)
+	}
+	return descriptor
 }
 
 // Encoded is MediaAsset.encoded.

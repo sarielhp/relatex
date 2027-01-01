@@ -59,6 +59,8 @@ type ExportStructuralItem struct {
 	Text                 string
 	Float, Label, Number string
 	Table, Of            int
+	// Head is a table's first words (table_headers).
+	Head string
 }
 
 // ExportGap is one open structural item of an export, located in the source when the conversion's
@@ -74,6 +76,8 @@ type ExportGap struct {
 	Float, Caption, Number, Label string
 	// Table is the table's position among the float's tables and Of their number; Cells its cells.
 	Table, Of, Cells int
+	// Head is the words of the first row of a table that has any (table_headers).
+	Head string
 	// Colours are the colour words of a caption; Panel says why a grid of figures is read as a table.
 	Colours []string
 	Panel   string
@@ -256,6 +260,7 @@ func exportGap(check string, item ExportStructuralItem, places *gaplocate.Locato
 	var place gaplocate.Place
 	switch check {
 	case "table_headers":
+		gap.Head = item.Head
 		place = places.Table(item.ID)
 		if grid := places.GridValue(item.ID); grid != nil {
 			gap.Panel = panelReason(grid)
@@ -364,6 +369,8 @@ func applyExportMerge(target *Item, gap ExportGap, item Item, mergedCaptions map
 		target.Fix = item.Fix
 	case "table_headers":
 		target.CropLine = max(target.CropLine, item.CropLine)
+		target.Table = item.Table
+		target.Message = strings.Replace(target.Message, mark, " ("+item.Table+")"+mark, 1)
 		target.Fix += fmt.Sprintf(" (for the export, %s: %s)", tablePosition(gap), item.Fix)
 	}
 }

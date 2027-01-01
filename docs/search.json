@@ -1,0 +1,5 @@
+---
+layout: null
+---
+[{% assign first = true %}{% for p in site.pages %}{% if p.title and p.url contains ".html" or p.url == "/" or p.url == "/guide/" or p.url == "/faq/" or p.url == "/compliant/" %}{% unless p.nosearch or p.url contains "/example/files" or p.url == "/404.html" %}{% unless first %},{% endunless %}{% assign first = false %}
+{"t":{{ p.title | jsonify }},"u":{{ p.url | relative_url | jsonify }},"b":{{ p.content | markdownify | jsonify }}}{% endunless %}{% endif %}{% endfor %}]

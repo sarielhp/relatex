@@ -358,6 +358,9 @@ func TestAlgorithmFloatRuledFrame(t *testing.T) {
 		}
 		at = next
 	}
+	if rules := strings.Count(out, "#line(length: 100%"); rules != 3 || strings.Contains(out, "#box(width: ") {
+		t.Errorf("%d frame rules written, want 3 and none in the caption's line:\n%s", rules, out)
+	}
 	if strings.Contains(out, "figure.caption(position:") {
 		t.Errorf("ruled caption written outside its frame rules:\n%s", out)
 	}

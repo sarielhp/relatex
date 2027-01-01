@@ -1,6 +1,6 @@
-[Walkthrough](walkthrough.md) · **1. Language** · [2. Alt Text](alt-text.md) · [3. Tables](tables.md) · [4. Colour](colour.md)
-
 # 1. Declare Document Language
+
+[All pages for instructors](README.md)
 
 Screen readers rely on the document's declared language to pronounce words and math properly (see [UIUC: WCAG Principles](https://digitalaccessibility.illinois.edu/resources/wcag-principles-and-guidelines)).
 

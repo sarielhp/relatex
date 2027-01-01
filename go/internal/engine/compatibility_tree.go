@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
+	"github.com/sarielhp/relatex/internal/overload"
 	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
@@ -24,6 +24,8 @@ import (
 type SearchScope struct {
 	Source, Work string
 	Excluded     []string
+	// Passed, when given, names entries below the search folders that identify nothing.
+	Passed func(path string) bool
 }
 
 // SearchIdentity distinguishes a speculative first-pass hint from a fingerprint
@@ -110,7 +112,7 @@ func compatibilityTree(doctor texsandbox.Doctor, root string, host *Host, scope 
 }
 
 func pathQuery(kpse string, env []string, args ...string) string {
-	cmd := exec.Command(kpse, args...)
+	cmd := overload.Command(kpse, args...)
 	cmd.Env = env
 	data, err := cmd.Output()
 	if err != nil {
@@ -179,7 +181,7 @@ type treeInventory struct {
 // Change time detects an in-place rewrite even when its size and mtime were restored.
 // Where change times are unavailable, hash regular files. An unreadable tree disables reuse.
 func newTreeInventory(scope SearchScope) *treeInventory {
-	inv := &treeInventory{scope: SearchScope{Source: scope.Source, Work: scope.Work}, sum: sha256.New(), seen: map[string]inventoryDepth{}, excluded: map[string]bool{}}
+	inv := &treeInventory{scope: SearchScope{Source: scope.Source, Work: scope.Work, Passed: scope.Passed}, sum: sha256.New(), seen: map[string]inventoryDepth{}, excluded: map[string]bool{}}
 	for _, path := range scope.Excluded {
 		inv.excluded[filepath.Clean(path)] = true
 	}
@@ -187,12 +189,17 @@ func newTreeInventory(scope SearchScope) *treeInventory {
 }
 
 func (inv *treeInventory) signature(roots []inventoryRoot) string {
+	// One folder too large to inventory makes the whole key a hint; the small ones then need no more than it.
+	inv.hintOnly = slices.ContainsFunc(roots, func(root inventoryRoot) bool {
+		path := filepath.Clean(root.path)
+		return inv.aboveSource(path, root.depth) && inv.exactAncestor(path).broad
+	})
 	for _, root := range roots {
 		path := filepath.Clean(root.path)
 		if !filepath.IsAbs(path) {
 			return ""
 		}
-		if inv.seen[path] < root.depth && root.depth == qualifiedTree && inv.scope.Source != "" && fspath.Within(path, inv.scope.Source) {
+		if inv.seen[path] < root.depth && inv.aboveSource(path, root.depth) {
 			if !inv.authorAncestor(path) {
 				return ""
 			}
@@ -210,23 +217,39 @@ func (inv *treeInventory) signature(roots []inventoryRoot) string {
 // cache supplies only a speculative seed, never proof that TeX can be skipped.
 const ancestorEntryLimit = 256
 
-func (inv *treeInventory) authorAncestor(path string) bool {
+// aboveSource reports whether a search directory is a nonrecursive one that holds the source.
+func (inv *treeInventory) aboveSource(path string, depth inventoryDepth) bool {
+	return depth == qualifiedTree && inv.scope.Source != "" && fspath.Within(path, inv.scope.Source)
+}
+
+type ancestorInventory struct {
+	sum             []byte
+	recorded, broad bool
+}
+
+// exactAncestor inventories a parent tree; broad for one with too many entries, or with the projects cache.
+func (inv *treeInventory) exactAncestor(path string) ancestorInventory {
 	// A first run can create hundreds of cache files under the parent. Use
 	// the same scope before and after that publication.
-	if !fspath.Within(path, command.CacheRoot()) {
-		probe := treeInventory{scope: inv.scope, excluded: inv.excluded, managed: inv.managed, realManaged: inv.realManaged, seen: map[string]inventoryDepth{}, sum: sha256.New(), limited: true}
-		if probe.record(path, qualifiedTree) {
-			inv.seen[path] = qualifiedTree
-			_, _ = fmt.Fprintf(inv.sum, "qualified:%x\x00", probe.sum.Sum(nil))
-			return true
-		}
-		if len(probe.seen) < ancestorEntryLimit {
+	if fspath.Within(path, command.CacheRoot()) {
+		return ancestorInventory{broad: true}
+	}
+	probe := treeInventory{scope: inv.scope, excluded: inv.excluded, managed: inv.managed, realManaged: inv.realManaged, seen: map[string]inventoryDepth{}, sum: sha256.New(), limited: true}
+	recorded := probe.record(path, qualifiedTree)
+	return ancestorInventory{sum: probe.sum.Sum(nil), recorded: recorded, broad: !recorded && len(probe.seen) >= ancestorEntryLimit}
+}
+
+func (inv *treeInventory) authorAncestor(path string) bool {
+	if inv.hintOnly {
+		if !inv.record(path, directFiles) {
 			return false
 		}
-	}
-	inv.hintOnly = true
-	if !inv.record(path, directFiles) {
-		return false
+	} else {
+		exact := inv.exactAncestor(path)
+		if !exact.recorded {
+			return false
+		}
+		_, _ = fmt.Fprintf(inv.sum, "qualified:%x\x00", exact.sum)
 	}
 	inv.seen[path] = qualifiedTree
 	return true
@@ -297,6 +320,18 @@ func attemptEntry(work string, entry os.DirEntry) bool {
 	return entry.IsDir() && err == nil && marker.Mode().IsRegular()
 }
 
+// notSources are the extensions of files that neither select a package nor a bibliography processor: reports, pictures, data,
+// archives and programs. TeX may read one, but it reads it afresh in every build, and the seed that a hint permits is only
+// where that build starts. Counted, a note saved in a folder above the paper cost the next edit a whole conversion.
+var notSources = strings.Fields("txt md pdf png jpg jpeg svg gif eps ps ipe html css js json jsonl yaml yml toml xml csv tsv dat db gz zst xz zip tar tgz epub docx pptx xlsx " +
+	"rb py jl go c h cpp sh ipynb lock bak orig tmp swp")
+
+// noHint reports whether a file of a folder above the source tells nothing about the packages that its build finds.
+func noHint(name string) bool {
+	extension := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+	return strings.HasSuffix(name, "~") || slices.Contains(stale, extension) || slices.Contains(notSources, extension)
+}
+
 func (inv *treeInventory) directory(path string, depth inventoryDepth) bool {
 	// Directory membership is recorded by its sorted entries. Ignoring directory
 	// mtimes lets publication of a checked product leave the source identity intact.
@@ -307,10 +342,13 @@ func (inv *treeInventory) directory(path string, depth inventoryDepth) bool {
 	// A qualified name such as sub/foo.sty reaches below a nonrecursive search
 	// component too. The conversion's own attempts can change on every run.
 	for _, entry := range entries {
-		if depth == directFiles && (entry.IsDir() || strings.HasSuffix(entry.Name(), "~") || slices.Contains(stale, strings.TrimPrefix(filepath.Ext(entry.Name()), "."))) {
+		if depth == directFiles && (entry.IsDir() || noHint(entry.Name())) {
 			continue
 		}
 
+		if inv.scope.Passed != nil && inv.scope.Passed(filepath.Join(path, entry.Name())) {
+			continue
+		}
 		if depth == qualifiedTree && path == inv.scope.Work && attemptEntry(path, entry) {
 			continue
 		}

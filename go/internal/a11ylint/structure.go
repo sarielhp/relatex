@@ -7,17 +7,21 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/authorhints"
 	"github.com/sarielhp/relatex/internal/figdesc"
+	"github.com/sarielhp/relatex/internal/sourcealt"
 )
 
 // figure is a figure environment: its extent and whether acmart's \Description or relatex's
-// \relatexalt describes it.
+// \relatexalt describes all of it. One inside a subfigure describes that subfigure alone, as the conversion reads it.
 type figure struct {
 	start, end int
 	described  bool
 	macro      bool // a \relatexalt with an alternative (decision 125, amendment 2), in any class
 	drawn      bool // it draws (tikzpicture, pgfpicture) and includes no graphic
 	drawing    int  // where its first drawing begins, when drawn
+	hinted     bool // an alt hint of the author names its label
+	panels     []figure
 }
 
 type figureList []figure
@@ -52,7 +56,8 @@ func figureRanges(text string) figureList {
 		for index := range slices.Backward(stack) {
 			if stack[index].name == name {
 				body := text[stack[index].start:match[1]]
-				found := figure{start: stack[index].start, end: match[1], described: describes(body), macro: macroDescribes(body)}
+				panels, rest := figurePanels(body, stack[index].start)
+				found := figure{start: stack[index].start, end: match[1], described: describes(rest), macro: macroDescribes(rest), panels: panels}
 				if first := drawing.FindStringIndex(body); first != nil && !graphic.MatchString(body) {
 					found.drawn, found.drawing = true, found.start+first[0]
 				}
@@ -63,6 +68,82 @@ func figureRanges(text string) figureList {
 		}
 	}
 	return result
+}
+
+// panelStart begins a subfigure: the environment of subcaption, or the commands of subfig and subfigure.
+var panelStart = regexp.MustCompile(`\\(?:begin\s*\{(subfigure|subtable)\}|subfloat\b|subfigure\b)`)
+
+// figurePanels are the subfigures of a figure whose body begins at offset start, and the body with them blanked.
+func figurePanels(body string, start int) (panels []figure, rest string) {
+	blanked := []byte(body)
+	for at := 0; ; {
+		match := panelStart.FindStringSubmatchIndex(body[at:])
+		if match == nil {
+			return panels, string(blanked)
+		}
+		from, end := at+match[0], at+match[1]
+		if match[2] >= 0 {
+			name := body[at+match[2] : at+match[3]]
+			if closing := strings.Index(body[end:], `\end{`+name+`}`); closing >= 0 {
+				end += closing
+			}
+		} else {
+			after := end
+			for range 2 {
+				_, after, _ = argument(body, after, '[', ']')
+			}
+			if _, closed, ok := argument(body, after, '{', '}'); ok {
+				end = closed
+			}
+		}
+		own := body[from:end]
+		panels = append(panels, figure{start: start + from, end: start + end, described: describes(own), macro: macroDescribes(own)})
+		for index := from; index < end; index++ {
+			blanked[index] = ' '
+		}
+		at = end
+	}
+}
+
+// describesAt tells whether a \Description (of acmart), a \relatexalt or a hint describes what stands at an offset of the figure.
+func (f *figure) describesAt(offset int, acm bool) bool {
+	if f.hinted || f.macro || acm && f.described {
+		return true
+	}
+	return slices.ContainsFunc(f.panels, func(panel figure) bool {
+		return panel.start <= offset && offset < panel.end && (panel.macro || acm && panel.described)
+	})
+}
+
+// describesDrawings tells whether each drawing of the figure is described.
+func (f *figure) describesDrawings(text string) bool {
+	for _, match := range drawing.FindAllStringIndex(text[f.start:f.end], -1) {
+		if !f.describesAt(f.start+match[0], false) {
+			return false
+		}
+	}
+	return true
+}
+
+// hintedFigures are the figures of a file, with those marked whose label an alt hint of the author names (decision 122): the conversion gives
+// its text to the pictures of the figure.
+func hintedFigures(file *File, hints *authorhints.Hints) figureList {
+	ranges := figureRanges(file.Text)
+	if hints == nil {
+		return ranges
+	}
+	for key, hint := range hints.Sections["alt"] {
+		if text := sourcealt.Normalize(hint.Value); text == "" || sourcealt.Placeholder(text) {
+			continue
+		}
+		label := regexp.MustCompile(`\\label\s*\{\s*` + regexp.QuoteMeta(key) + `\s*\}`)
+		for index := range ranges {
+			if label.MatchString(file.Text[ranges[index].start:ranges[index].end]) {
+				ranges[index].hinted = true
+			}
+		}
+	}
+	return ranges
 }
 
 // describes: the body holds a \Description with some text.
@@ -104,10 +185,10 @@ func (f figureList) at(offset int) *figure {
 // alt, actualtext and artifact keys on the tikzpicture (decision 111; pgf 3.1.12 in TeX Live
 // accepts them and ignores them without tagging), else the sidecar; a picture with one of them
 // needs nothing more.
-func drawnItems(file *File) []Item {
+func drawnItems(file *File, hints *authorhints.Hints) []Item {
 	items := []Item{}
-	for _, figure := range figureRanges(file.Text) {
-		if !figure.drawn || figure.macro {
+	for _, figure := range hintedFigures(file, hints) {
+		if !figure.drawn || figure.describesDrawings(file.Text) {
 			continue
 		}
 		item := Item{Kind: "drawing", File: file.Path, Line: file.Line(figure.drawing),
@@ -193,17 +274,30 @@ func introducedAddress(text string, start, end int) bool {
 	return namingPhrase.MatchString(before)
 }
 
-// linkItems: a link's text says where it goes, not "here" or a bare address.
+// linkItems flags missing labels, vague phrases and unexplained bare addresses.
 func linkItems(file *File) []Item {
 	items := []Item{}
 	for _, match := range href.FindAllStringSubmatchIndex(file.Text, -1) {
-		text := strings.ToLower(strings.Trim(strings.TrimSpace(file.Text[match[2]:match[3]]), ".:"))
+		raw := strings.TrimSpace(file.Text[match[2]:match[3]])
+		text := strings.ToLower(strings.Trim(raw, ".:"))
 		bare := strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://") || strings.HasPrefix(text, "www.")
-		if !vagueLinks[text] && !bare {
-			continue
-		}
-		if bare && !vagueLinks[text] && introducedAddress(file.Text, match[0], match[1]) {
-			continue
+		if bare {
+			if introducedAddress(file.Text, match[0], match[1]) {
+				continue
+			}
+		} else {
+			// A literal tilde separates words in prose, but may belong to an address.
+			label := strings.Join(strings.Fields(strings.ReplaceAll(raw, "~", " ")), " ")
+			if !figdesc.HasText(label) {
+				items = append(items, Item{Kind: "link", File: file.Path, Line: file.Line(match[0]),
+					Message: "the link has no visible text",
+					Fix:     "give the link a label that names its target (\\href{…}{the dataset on Zenodo})"})
+				continue
+			}
+			text = strings.ToLower(strings.Trim(label, ".:"))
+			if !vagueLinks[text] {
+				continue
+			}
 		}
 		items = append(items, Item{Kind: "link", File: file.Path, Line: file.Line(match[0]),
 			Message: fmt.Sprintf("the link text %q does not say where the link goes", text),

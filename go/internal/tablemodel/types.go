@@ -138,6 +138,7 @@ type InlineSpan struct {
 	Text              string
 	TextValid         bool
 	ImageLabel        bool
+	Grouped           bool // a picture that is silent for the text of its whole figure
 	Node              string
 	Series            string
 	Style             any
@@ -193,7 +194,9 @@ type NativeRow struct {
 	Width       any
 	Height      any
 	Depth       any
-	Cells       []NativeCellEntry
+	// TakenSP is the printed height of an empty row whose own the print takes back (takenrows.go), nil for any other.
+	TakenSP *float64
+	Cells   []NativeCellEntry
 }
 
 // NativeCellEntry is one printed cell entry inside a native table row.
@@ -216,6 +219,7 @@ type NativeRule struct {
 	Depth        any
 	Math         bool
 	InRow        bool
+	Part         string // the part of a longtable the line was set in: a role of its rows, "" in the body
 	NativeLeader bool
 	RuleStyle    string
 	DashSP       any
@@ -286,6 +290,7 @@ type Table struct {
 type DisplayRow struct {
 	Row        int
 	Page       any
+	Part       int // the column of the page (pagecolumns.go), counted through the table
 	Occurrence int
 	Role       string
 	Cells      []*Cell
@@ -298,6 +303,7 @@ type CellRect struct {
 
 // Layout is the shared rule geometry and header layout of a table.
 type Layout struct {
+	heads        []int // the first rows of the copies of the head further down
 	Model        *Table
 	ColumnWidths []any
 	RowHeights   []any

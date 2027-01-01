@@ -56,7 +56,8 @@ func (l *Layout) booktabsTop(boundaries map[int][]boundaryRule, count int) int {
 
 // spanHeaderRows: \multicolumn group headings over a row of column labels. The leading rows (one
 // or two) each hold a written cell spanning two or more columns but not all of them; the next written row
-// spans no columns and has a written cell starting in it under every column the headings span; no
+// spans no columns and has a written cell starting in it under every column the headings span, or is the upper of two
+// rows that do so together (stackedLabels); no
 // later row holds a group span, and a body row follows. Blank spacer rows between them (\cline … \\) are skipped;
 // the heading rows through the label row are the header rows.
 func (l *Layout) spanHeaderRows() []int {
@@ -72,22 +73,54 @@ func (l *Layout) spanHeaderRows() []int {
 	for labels < count && !l.writtenRow(labels) {
 		labels++
 	}
+	if groups > 0 && l.stackedLabels(groups, labels) && !l.labelsUnder(groups, labels) {
+		labels++
+	}
 	if groups == 0 || labels+1 >= count || l.spanningRow(labels) || !l.labelsUnder(groups, labels) {
 		return nil
 	}
-	for row := labels + 1; row < count; row++ {
-		if l.groupRow(row) {
-			return nil
-		}
+	if l.groupHeadingAfter(labels) {
+		return nil
+	}
+	if l.dataUnder(groups, labels) {
+		return leading(groups)
 	}
 	return leading(labels + 1)
 }
 
-// groupRow: a cell starting in the row spans two or more columns, not all, and holds text.
+// dataUnder: the row under the group headings is the first one of the body: every cell under a group is a number, and a column
+// beside the groups that has its label in their rows is written in this row too ("Monday 2 4 3" under "Day Replicates Mean").
+func (l *Layout) dataUnder(groups, labels int) bool {
+	labelled := false
+	for column, id := range l.Model.Occupancy[labels] {
+		under, label := l.headingOver(groups, column), l.cell(id)
+		switch {
+		case under != nil && under.Colspan >= 2:
+			if !numberCell(label) {
+				return false
+			}
+		case under != nil && label.Row == int64(labels) && !blankCell(label):
+			labelled = true
+		}
+	}
+	return labelled
+}
+
+// headingOver is the written cell of the first groups rows over a column, the lowest one; nil without one.
+func (l *Layout) headingOver(groups, column int) *Cell {
+	for row := groups - 1; row >= 0; row-- {
+		if cell := l.cell(l.Model.Occupancy[row][column]); !blankCell(cell) {
+			return cell
+		}
+	}
+	return nil
+}
+
+// groupRow: a cell starting in the row spans two or more columns, not all, and holds text or a formula ($z<1$).
 func (l *Layout) groupRow(row int) bool {
 	columns := l.Model.Data.ColumnCount
 	for _, cell := range l.rowCells(row) {
-		if cell.Colspan >= 2 && cell.Colspan < columns && textCell(cell) {
+		if cell.Colspan >= 2 && cell.Colspan < columns && (textCell(cell) || FormulaCell(cell)) {
 			return true
 		}
 	}
@@ -105,7 +138,7 @@ func (l *Layout) spanningRow(row int) bool {
 }
 
 // labelsUnder: under every column a group heading of the first groups rows spans, the label row labels has a cell of
-// its own that holds text.
+// its own that holds text or a formula.
 func (l *Layout) labelsUnder(groups, labels int) bool {
 	for row := range groups {
 		for _, group := range l.rowCells(row) {
@@ -115,13 +148,29 @@ func (l *Layout) labelsUnder(groups, labels int) bool {
 			first := int(group.Column)
 			for column := first; column < first+int(group.Colspan); column++ {
 				label := l.cell(l.Model.Occupancy[labels][column])
-				if label.Row != int64(labels) || !textCell(label) {
+				if label.Row != int64(labels) || !textCell(label) && !l.formulaLabel(label) {
 					return false
 				}
 			}
 		}
 	}
 	return true
+}
+
+// formulaLabel: a formula that heads its column: fewer than half of the written cells below it are formulas too (a
+// row of formulas over formulas is a row of the body).
+func (l *Layout) formulaLabel(label *Cell) bool {
+	if !FormulaCell(label) {
+		return false
+	}
+	formulas, written := 0, 0
+	for _, cell := range l.Model.Data.Cells {
+		if cell.Column == label.Column && cell.Row > label.Row && !blankCell(cell) {
+			written++
+			formulas += boolCount(FormulaCell(cell))
+		}
+	}
+	return formulas*2 < written
 }
 
 // maxDoubleRuledHead is how many written rows a ruled head holds when double rules set it off (decision 088,

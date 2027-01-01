@@ -10,7 +10,6 @@ import (
 	"github.com/sarielhp/relatex/internal/contrast"
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/paintmodel"
-	"github.com/sarielhp/relatex/internal/rubynum"
 	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
@@ -20,6 +19,7 @@ type shrunkCell struct {
 }
 
 type richCheck struct {
+	scale     tableScale
 	root      string
 	nodes     map[string]any
 	anchors   map[[2]int]string
@@ -30,13 +30,18 @@ type richCheck struct {
 	layout    *tablemodel.Layout
 	headerMap *htmlkit.TableHeaderMap
 	color     string
+	gaps      []float64           // the space below each shown row for its rules (htmlkit.RowGaps)
+	print     tablemodel.RowPrint // the print of an enclosing repeated row that shows the table
+	widths    []float64           // the widths of the columns on the page, once checked (cellroom.go)
+	listWidth float64             // the width of a list of text that takes the page's (flowtable.go), 0 for any other table
 }
 
 func (r *richCheck) validate(table tableObservation, span tableSpan, name string, explicitNamed bool) {
 	r.table = toS(span.id)
 	r.layout, r.records = readDisplayedLayout(r.root, span.grid.object())
 	expected := []string{"data-grid-meta", "data-kind", "data-schema", "id", "style"}
-	if tablemodel.PresentationalRecord(r.root, span.grid.object(), nil) {
+	presentational := tablemodel.PresentationalRecord(r.root, span.grid.object(), nil)
+	if presentational {
 		expected = append(expected, "role")
 	}
 	if name != "" {
@@ -50,14 +55,16 @@ func (r *richCheck) validate(table tableObservation, span tableSpan, name string
 		fail("Browser changed rich table markup")
 	}
 	display := must(r.layout.DisplayRows())
-	r.headerMap = htmlkit.BuildTableHeaderMap(r.table, display, r.layout, func(cellID string) bool {
+	r.headerMap = htmlkit.BuildTableHeaderMap(r.table, tablemodel.WithoutPagination(display), r.layout, func(cellID string) bool {
 		node, ok := r.nodes[cellID].(map[string]any)
 		return ok && node["type"] == "table_cell"
 	})
 	layoutHeaders := r.layout.HeaderRows()
 	headerRows, _ := r.records.Grid["header_rows"].([]any)
 	footerRows, _ := r.records.Grid["footer_rows"].([]any)
-	headEnd, footStart := htmlkit.RichTableSectionBounds(display, layoutHeaders, headerRows, footerRows)
+	shown := r.print.Of(display).Rows(display)
+	r.gaps = htmlkit.RowGaps(r.layout, shown)
+	headEnd, footStart := htmlkit.RichTableSectionBounds(shown, layoutHeaders, headerRows, footerRows)
 	shapeEntries := []tableShapeEntry{{Tag: "COLGROUP", Attributes: []any{}}}
 	if headEnd > 0 {
 		shapeEntries = append(shapeEntries, tableShapeEntry{Tag: "THEAD", Attributes: []any{}})
@@ -65,21 +72,22 @@ func (r *richCheck) validate(table tableObservation, span tableSpan, name string
 	if headEnd < footStart {
 		shapeEntries = append(shapeEntries, tableShapeEntry{Tag: "TBODY", Attributes: []any{}})
 	}
-	if footStart < len(display) {
+	if footStart < len(shown) {
 		shapeEntries = append(shapeEntries, tableShapeEntry{Tag: "TFOOT", Attributes: []any{}})
 	}
 	shape := toCanon(shapeEntries)
 	expectEqual(table.shape.required(), shape, "Browser changed rich table structure")
-	richMeasure(table.width, pixels(rubynum.Sum(r.layout.ColumnWidths)), tolerance)
-	r.verifyColumns(table.columns.list())
+	r.verifyWidth(table, r.flowingList(shown, presentational))
 	rows := table.rows.list()
-	rejectIf(len(rows) != len(display), "Browser changed rich table row count")
+	rejectIf(len(rows) != len(shown), "Browser changed rich table row count")
+	r.verifyColumns(table.columns.list(), r.roomNeeds(rows, shown))
+	richMeasure(table.width, r.across(0, len(r.widths)), tolerance)
 	for index, value := range rows {
-		r.verifyRow(readRow(value), display[index])
+		r.verifyRow(readRow(value), shown[index], index)
 	}
 }
 
-func (r *richCheck) verifyRow(row rowObservation, entry tablemodel.DisplayRow) {
+func (r *richCheck) verifyRow(row rowObservation, entry tablemodel.DisplayRow, place int) {
 	rich := toCanon(richRowExpect{Row: int64(entry.Row), Page: entry.Page, Occurrence: int64(entry.Occurrence), Role: entry.Role})
 	expectEqual(row.richRow.raw, rich, "Browser changed logical/physical table row ownership")
 	expected := []string{"data-occurrence", "data-page", "data-role", "data-row", "style"}
@@ -99,7 +107,7 @@ func (r *richCheck) verifyRow(row rowObservation, entry tablemodel.DisplayRow) {
 	cells := row.cells.list()
 	rejectIf(len(cells) != len(entry.Cells), "Browser changed rich table cell count")
 	for index, cell := range cells {
-		r.verifyCell(readCell(cell), entry.Cells[index], entry.Occurrence)
+		r.verifyCell(readCell(cell), entry.Cells[index], entry.Occurrence, htmlkit.GapBelow(r.gaps, place, entry.Cells[index]))
 	}
 }
 
@@ -119,17 +127,8 @@ func rounded(value any) string {
 	return toS(roundFloat(number(value), 4))
 }
 
-func (r *richCheck) verifyColumns(columns []any) {
-	rejectIf(len(columns) != len(r.layout.ColumnWidths), "Browser changed rich table columns")
-	for index, value := range columns {
-		column, width := asMap(value), r.layout.ColumnWidths[index]
-		expectEqual(fetch(column, "width_sp"), width, "Browser changed declared column width")
-		richMeasure(readField(column, "width"), pixels(width), tolerance)
-	}
-}
-
 func (r *richCheck) expectedCellAnchor(placed *tablemodel.Cell, occurrence int) string {
-	if occurrence != 0 {
+	if occurrence != 0 || r.print.Index > 0 {
 		return ""
 	}
 	if anchor := r.anchors[[2]int{int(placed.Row), int(placed.Column)}]; anchor != "" {
@@ -164,13 +163,14 @@ func (r *richCheck) verifyHeaders(observed cellObservation, id string) {
 	}
 }
 
-func (r *richCheck) verifyCell(observed cellObservation, placed *tablemodel.Cell, occurrence int) {
+func (r *richCheck) verifyCell(observed cellObservation, placed *tablemodel.Cell, occurrence int, gap float64) {
 	r.verifyHeaders(observed, placed.ID)
 	cell := r.records.CellRecord(placed.ID)
 	scope := r.layout.HTMLCellScope(placed)
 	anchor := r.expectedCellAnchor(placed, occurrence)
 	tag, attributes := cellMarkup(scope != "", checkCellAnchor(observed, anchor, anchor != "" && anchor == placed.ID, r.expectedCellAttrs(placed, cell)))
-	if !equalValues([]any{observed.tag.raw, observed.attributes.raw, observed.visible.raw}, []any{tag, attributes, true}) ||
+	native := r.scale.pixels(r.printedHeight(placed) + gap)
+	if !equalValues([]any{observed.tag.raw, observed.attributes.raw, observed.visible.raw}, []any{tag, attributes, !flatCell(native, cell)}) ||
 		scope != "" && observed.scope.raw != scope {
 		fail("Browser changed rich table cell markup: %v %v visible=%v, expected %s %v scope %q (%v)", observed.tag.raw, observed.attributes.raw, observed.visible.raw, tag, attributes, scope, observed.scope.raw)
 	}
@@ -184,32 +184,49 @@ func (r *richCheck) verifyCell(observed cellObservation, placed *tablemodel.Cell
 		lookupFail("key not found: " + inspectValue(fetchOr(cell, "alignment", "l")))
 	}
 	wrapping := "nowrap"
-	if truthy(fetchOr(cell, "wrap", true)) {
+	if r.listWidth > 0 || truthy(fetchOr(cell, "wrap", true)) {
 		wrapping = "normal"
 	}
-	if !equalValues([]any{rich.alignment.raw, rich.verticalAlign.raw, rich.wrapping.raw},
-		[]any{horizontal, fetchOr(cell, "vertical_align", "top"), wrapping}) {
+	if !equalValues([]any{rich.alignment.raw, rich.wrapping.raw}, []any{horizontal, wrapping}) {
 		fail("Browser changed rich cell alignment/wrapping")
 	}
+	r.verifyPlace(rich, cell)
 	if background := cellBackground(cell); !equalValues(rich.background.raw, background) {
 		fail("Browser changed rich cell fill: %v, expected %v", rich.background.raw, background)
 	}
-	for _, key := range []field{rich.paddingLeft, rich.paddingRight} {
-		richMeasure(key, pixels(fetchOr(cell, "padding_sp", int64(0))), tolerance)
+	left, right := r.records.SideSpace(cell)
+	if r.listWidth > 0 {
+		left, right = r.records.RecordedSpace(cell)
 	}
-	rect := r.layout.CellRect(placed)
-	richMeasure(observed.width, pixels(number(rect.Right)-number(rect.Left)), tolerance)
+	richMeasure(rich.paddingLeft, r.scale.pixels(left), tolerance)
+	richMeasure(rich.paddingRight, r.scale.pixels(right), tolerance)
+	richMeasure(observed.width, r.across(int(placed.Column), int(placed.Colspan)), tolerance)
 	// A browser that sets a row shorter than the native one (its own font metrics) does not
 	// stop the export: the loss is reported in the verification instead.
-	if native := pixels(number(rect.Bottom) - number(rect.Top)); number(observed.height.required())+tolerance < native {
+	if number(observed.height.required())+tolerance < native {
 		*r.shrunk = append(*r.shrunk, shrunkCell{r.table, roundFloat(native, 4), roundFloat(number(observed.height.required()), 4)})
 	}
 	rules := r.layout.RulesFor(placed)
 	observedRules := rich.rules.list()
 	rejectIf(len(observedRules) != len(rules), "Browser changed rich cell border count")
 	for index, rule := range observedRules {
-		r.verifyRule(readRule(rule), rules[index], observed)
+		r.verifyRule(readRule(rule), rules[index], observed, gap)
 	}
+}
+
+func (r *richCheck) printedHeight(placed *tablemodel.Cell) float64 {
+	rect := r.layout.CellRect(placed)
+	return number(rect.Bottom) - number(rect.Top)
+}
+
+// layoutUnit is the least length a browser gives a box, in px.
+const layoutUnit = 1.0 / 64
+
+// flatCell is whether a cell has no height on the page: an empty one of a row that TeX set without any, as an author block that begins with
+// \\[-20pt] does (papers6/0038).
+func flatCell(height float64, cell map[string]any) bool {
+	content, _ := cell["content"].([]any)
+	return height < layoutUnit && len(content) == 0
 }
 
 // cellMarkup is a table cell's element and attributes: a header cell (decisions 088, 131) is a
@@ -253,7 +270,9 @@ func verifyRuleImage(image, style string) {
 	}
 }
 
-func (r *richCheck) verifyRule(observed ruleObservation, native tablemodel.RuleSegment, cell cellObservation) {
+// verifyRule checks a rule's paint and place. A rule at the bottom of a cell is placed from the bottom
+// of the row above the gap, so it stays between the two rows however tall the browser sets them.
+func (r *richCheck) verifyRule(observed ruleObservation, native tablemodel.RuleSegment, cell cellObservation, gap float64) {
 	image := "none"
 	if observed.image.present {
 		image = toS(observed.image.raw)
@@ -270,7 +289,11 @@ func (r *richCheck) verifyRule(observed ruleObservation, native tablemodel.RuleS
 		fail("Browser changed rich table rule paint/identity (%s)", strings.Join(differing, ", "))
 	}
 	width, height := number(cell.width.required()), number(cell.height.required())
-	thickness, offset := pixels(native.ThicknessSP), pixels(native.OffsetSP)
+	center := number(native.OffsetSP)
+	if native.Side == "bottom" {
+		center -= gap
+	}
+	band, thickness := r.scale.richRuleBand(center, native.ThicknessSP, native.Look.Style)
 	start, end := number(native.Start), number(native.End)
 	var box [4]float64
 	if native.Axis == "horizontal" {
@@ -278,13 +301,13 @@ func (r *richCheck) verifyRule(observed ruleObservation, native tablemodel.RuleS
 		if native.Side == "top" {
 			edge = 0
 		}
-		box = [4]float64{width * start, edge + offset - float64(thickness/2), width * (end - start), thickness}
+		box = [4]float64{width * start, edge + band, width * (end - start), thickness}
 	} else {
 		edge := width
 		if native.Side == "left" {
 			edge = 0
 		}
-		box = [4]float64{edge + offset - float64(thickness/2), height * start, thickness, height * (end - start)}
+		box = [4]float64{edge + band, height * start, thickness, height * (end - start)}
 	}
 	// A rule is placed from its cell's edge: two boxes, each snapped to a layout unit.
 	for index, key := range []field{observed.left, observed.top, observed.width, observed.height} {

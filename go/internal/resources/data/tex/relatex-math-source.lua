@@ -10,6 +10,7 @@
 -- (RELATEX_AUTHOR_MATH=1).
 local M = {}
 local source_name = require('relatex-source-name')
+local colors = require('relatex-math-colors')
 
 local stack = {}
 local groups = {}
@@ -36,26 +37,29 @@ function M.open()
   local tree = _G.ltd and _G.ltd.tree
   if tree and not tree.primitive_open then tree.math_open() end
   stack[#stack + 1] = {ptr = tex.nest.ptr, file = source_name(status.filename), line = tex.inputlineno,
-    environment = token.get_macro('@currenvir')}
+    environment = token.get_macro('@currenvir'), color = colors.current()}
 end
 
 -- The math callback runs after the list's nest level is gone. The opening that belongs to it
 -- is one level deeper than the current one; openings left deeper than that (a list that
 -- never reached the callback) are dropped. A formula of an open group carries the group.
+-- The second result is the colour in force at the opening (relatex-math-colors), nil when it was not seen.
 function M.close()
   local depth = tex.nest.ptr + 1
   while #stack > 0 and stack[#stack].ptr > depth do stack[#stack] = nil end
   local entry = stack[#stack]
   local group = groups[#groups]
+  local color
   if entry and entry.ptr == depth then
     stack[#stack] = nil
+    color = entry.color
     if not group then
-      return {file = entry.file, line = entry.line, end_line = tex.inputlineno, environment = entry.environment}
+      return {file = entry.file, line = entry.line, end_line = tex.inputlineno, environment = entry.environment}, color
     end
   end
-  if not group then return nil end
+  if not group then return nil, color end
   return {file = group.file, line = group.line, end_line = tex.inputlineno, environment = group.environment,
-    group = group.id}
+    group = group.id}, color
 end
 
 function M.group_begin(environment)

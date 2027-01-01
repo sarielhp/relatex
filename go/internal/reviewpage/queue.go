@@ -8,6 +8,9 @@
 package reviewpage
 
 import (
+	"regexp"
+	"strings"
+
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/judgefile"
 )
@@ -68,7 +71,7 @@ type Card struct {
 // figureCards are a paper's figure cards: every model draft, and the drafts answered on this page
 // before (judge.toml author), each with its current verdict.
 func figureCards(index int, paper Paper, sidecar *figdesc.Sidecar, judged *judgefile.File) []*Card {
-	views := figureViews(paper)
+	views := figureViews(paper, sidecar)
 	cards := []*Card{}
 	for _, key := range sidecar.Keys() {
 		entry := sidecar.Entries[key]
@@ -105,7 +108,8 @@ func judge(card *Card, verdict *judgefile.Verdict, current bool) {
 		}
 		return
 	}
-	if verdict != nil {
+	// An answer to what stood here before is none to what stands here now (a caption whose words changed).
+	if current {
 		card.Answer = verdict.Author
 	}
 	if card.Kind == FigureCard && card.Answer == "" && !figdesc.HasText(card.Alt) {
@@ -141,11 +145,10 @@ func captionCards(index int, paper Paper, judged *judgefile.File) []*Card {
 		figures, floats = figdesc.Figures(paper.Root, paper.Doc), newFloatIndex(paper.Doc)
 	}
 	cards := []*Card{}
-	for _, item := range colourGaps(paper.Report) {
-		key := text(item["label"])
-		if key == "" {
-			key = text(item["number"])
-		}
+	gaps := colourGaps(paper.Report)
+	keys := captionKeys(gaps)
+	for at, item := range gaps {
+		key := keys[at]
 		if key == "" {
 			continue
 		}
@@ -159,11 +162,37 @@ func captionCards(index int, paper Paper, judged *judgefile.File) []*Card {
 		card.NoImage = why
 		card.attachImages(paper.Output, images)
 		verdict := judged.Captions[key]
+		if number := judged.Captions[text(item["number"])]; verdict == nil && number != nil && number.SHA256 == sha {
+			verdict = number
+		}
 		judge(card, verdict, verdict != nil && verdict.SHA256 == sha)
 		card.Pool = poolName(CaptionCard, verdict, judged)
 		cards = append(cards, card)
 	}
 	return cards
+}
+
+// captionName is how a caption begins: "Figure 1" of "Figure 1: The red line".
+var captionName = regexp.MustCompile(`^\s*\p{L}+\.?[\s\x{a0}]+[A-Z0-9.]*[A-Z0-9]`)
+
+// captionKeys are the keys of the captions' answers: a caption's label, else its number, else, where a figure and a table have the same
+// number, its own name.
+func captionKeys(gaps []map[string]any) []string {
+	keys := make([]string, len(gaps))
+	count := map[string]int{}
+	for at, item := range gaps {
+		keys[at] = text(item["label"])
+		if keys[at] == "" {
+			keys[at] = text(item["number"])
+		}
+		count[keys[at]]++
+	}
+	for at, item := range gaps {
+		if name := strings.TrimSpace(captionName.FindString(text(item["text"]))); count[keys[at]] > 1 && text(item["label"]) == "" && name != "" {
+			keys[at] = name
+		}
+	}
+	return keys
 }
 
 // colourGaps are the use_of_color row's gap items of an accessibility report.
@@ -187,12 +216,12 @@ func colourGaps(report map[string]any) []map[string]any {
 }
 
 // figureViews groups the exported views by sidecar key.
-func figureViews(paper Paper) map[string][]*figdesc.Figure {
+func figureViews(paper Paper, sidecar *figdesc.Sidecar) map[string][]*figdesc.Figure {
 	images := map[string][]*figdesc.Figure{}
 	if paper.Doc == nil {
 		return images
 	}
-	for _, figure := range figdesc.Figures(paper.Root, paper.Doc) {
+	for _, figure := range sidecar.NameWholes(figdesc.Figures(paper.Root, paper.Doc)) {
 		images[figure.Key] = append(images[figure.Key], figure)
 	}
 	return images

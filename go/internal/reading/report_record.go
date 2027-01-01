@@ -41,6 +41,7 @@ func syncSpanFields(sp *Span, m map[string]any) {
 	setNonEmpty(m, "id", sp.ID, "color", sp.Color, "lang", sp.Lang)
 	setIf(m, "text", sp.Text, sp.HasText)
 	setIf(m, "mtext", sp.MathTextBox, sp.MathTextBox != "")
+	setIf(m, "page", "true", sp.Page)
 	setIf(m, "line_break", true, sp.LineBreak)
 	if sp.Style != nil {
 		m["style"] = sp.Style.record()
@@ -53,7 +54,7 @@ func syncSpanFields(sp *Span, m map[string]any) {
 	setIf(m, "bibliography_entry", sp.Citation.BibliographyEntry, sp.Citation.HasBibEntry)
 	setIf(m, "external_link", sp.ExternalLink, sp.HasExternalLink)
 	setNonNil(m, "occurrence", sp.Occurrence, "formula", sp.Formula, "reference", sp.Reference,
-		"target", sp.Target, "mark", sp.Mark, "note", sp.Note, "symbol", sp.Symbol, "name", sp.Name)
+		"target", sp.Target, "use", sp.Use, "mark", sp.Mark, "note", sp.Note, "symbol", sp.Symbol, "name", sp.Name)
 	setIf(m, "display", true, sp.Display)
 	if sp.Link != nil {
 		lm := map[string]any{"target": sp.Link.Target}
@@ -218,6 +219,9 @@ func encodeTargetsSlice(targets []*Target) []map[string]any {
 	out := make([]map[string]any, len(targets))
 	for i, t := range targets {
 		m := map[string]any{"label": t.Label, "number": t.Number, "anchor": t.Anchor}
+		if counter := numberCounter(t.record); counter != "" {
+			m["counter"] = counter
+		}
 		if t.Kind == "document_page_total" {
 			m["kind"], m["count"], m["pdf_sha256"] = t.Kind, t.Count, t.PDFSHA256
 		} else {

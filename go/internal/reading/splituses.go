@@ -117,3 +117,28 @@ func splitCandidate(use *splitUse) bool {
 	}
 	return len(use.pieces) > 1 && use.text
 }
+
+// markUses marks the spans of a use a block prints in several linked pieces (a font change, a
+// formula between words, two formulas), which the page writes as one link.
+func (e *Evidence) markUses() {
+	for _, block := range e.blocks {
+		pieces := map[any][]*Span{}
+		for _, span := range block.Content {
+			switch {
+			case span.Type == "reference" && !unlinked(span):
+				pieces[span.Reference] = append(pieces[span.Reference], span)
+			case span.Type == "math" && span.Link != nil:
+				if link, ok := e.enclosingLinks[span.Occurrence]; ok {
+					pieces[link.reference] = append(pieces[link.reference], span)
+				}
+			}
+		}
+		for reference, spans := range pieces {
+			for _, span := range spans {
+				if len(spans) > 1 {
+					span.Use = reference
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,16 @@
+<header class="top">
+<a class="brand" href="{{ '/' | relative_url }}">reLaTeX</a>
+<nav aria-label="Main">
+<ul>
+{%- for item in site.data.nav.top %}
+<li><a href="{{ item.url | relative_url }}"{% if item.url == page.url %} aria-current="page"{% endif %}>{{ item.title }}</a></li>
+{%- endfor %}
+<li><a href="https://github.com/{{ site.repository }}">GitHub</a></li>
+</ul>
+</nav>
+<form class="search" role="search" action="{{ '/search.html' | relative_url }}" data-index="{{ '/search.json' | relative_url }}">
+<label for="q">Search the documentation</label>
+<input id="q" name="q" type="search" autocomplete="off" placeholder="Search">
+<button>Search</button>
+</form>
+</header>

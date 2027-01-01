@@ -119,6 +119,9 @@ func (r *NotesReport) applyBlock(block *notes.Block, main bool) *Block {
 			case projected.ReplacedWithText:
 				span.ID = ""
 				span.TargetBlock, span.HasTargetBlock = nil, false
+				if span.Type == "note_reference" && !span.HasScript {
+					span.Script, span.HasScript = "super", true
+				}
 			case projected.LinkedTyped || projected.Type == "note_reference" && projected.ID != "":
 				span.ID = projected.ID
 				span.TargetBlock, span.HasTargetBlock = projected.TargetBlock, projected.TargetBlock != ""

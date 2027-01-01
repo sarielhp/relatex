@@ -1,0 +1,17 @@
+<nav class="side" aria-label="All pages">
+<details class="menu" open>
+<summary>All pages</summary>
+{%- for part in site.data.nav.parts %}
+{%- assign here = false %}
+{%- for item in part.pages %}{% if item.url == page.url %}{% assign here = true %}{% endif %}{% endfor %}
+<details class="part"{% if here or part.open %} open{% endif %}>
+<summary>{{ part.title }}</summary>
+<ul>
+{%- for item in part.pages %}
+<li><a href="{{ item.url | relative_url }}"{% if item.url == page.url %} aria-current="page"{% endif %}>{{ item.title }}</a></li>
+{%- endfor %}
+</ul>
+</details>
+{%- endfor %}
+</details>
+</nav>

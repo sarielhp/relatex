@@ -6,6 +6,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/bookindex"
 	"github.com/sarielhp/relatex/internal/htmlkit"
+	"github.com/sarielhp/relatex/internal/mathexport"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
@@ -37,6 +38,9 @@ func newIndexPlan(doc *paperdoc.Document, raw map[string]any) *indexPlan {
 					continue
 				}
 				span := node.Content[pos]
+				if _, ok := item["block"]; !ok {
+					item["block"] = block
+				}
 				target[span] = append(target[span], item)
 			}
 		}
@@ -91,11 +95,87 @@ func (p *Paper) indexLinkSpan(span *paperdoc.Span) (string, bool) {
 			continue
 		}
 		builder.WriteString(htmlkit.Escape(string(text[cursor:start])))
-		builder.WriteString("<a data-kind=\"index-page\" href=\"#" + htmlkit.Escape(fetchString(link, "anchor")) + "\">" + htmlkit.Escape(printed) + "</a>")
+		label := ""
+		if block, ok := link["block"].(string); ok {
+			if term := p.indexTerm(block); term != "" {
+				if p.english() {
+					label = term + ", page " + printed
+				} else {
+					label = term + ", " + printed
+				}
+			}
+		}
+		builder.WriteString("<a data-kind=\"index-page\" href=\"#" + htmlkit.Escape(fetchString(link, "anchor")) + "\"")
+		if label != "" {
+			builder.WriteString(" aria-label=\"" + htmlkit.Escape(label) + "\"")
+		}
+		builder.WriteString(">" + htmlkit.Escape(printed) + "</a>")
 		cursor = end
 	}
 	if cursor > len(text) {
 		cursor = len(text)
 	}
 	return "<span data-kind=\"text\">" + builder.String() + htmlkit.Escape(string(text[cursor:])) + "</span>", true
+}
+
+func (p *Paper) indexSpanText(current *paperdoc.Span) string {
+	switch current.Type {
+	case "text":
+		if current.Text != nil {
+			return *current.Text
+		}
+	case "math":
+		if current.Node != nil {
+			mathNode := p.doc.Nodes[*current.Node]
+			if mathNode != nil && mathNode.MathML != nil {
+				return mathexport.AltText(mathexport.ParsePaper(*mathNode.MathML))
+			}
+		}
+	}
+	return ""
+}
+
+func linkedPrefix(current *paperdoc.Span, entryLinks []map[string]any) string {
+	if current.Type != "text" || current.Text == nil {
+		return ""
+	}
+	text := []rune(*current.Text)
+	earliest := len(text)
+	for _, link := range entryLinks {
+		start := int(fetchInt(link, "start"))
+		if start < earliest {
+			earliest = start
+		}
+	}
+	if earliest < 0 {
+		earliest = 0
+	}
+	if earliest > len(text) {
+		earliest = len(text)
+	}
+	return string(text[:earliest])
+}
+
+// indexTerm returns the entry's term as the block's spans show it.
+func (p *Paper) indexTerm(block string) string {
+	if p.doc == nil {
+		return ""
+	}
+	node := p.doc.Nodes[block]
+	if node == nil {
+		return ""
+	}
+	links := p.index().links
+	var builder strings.Builder
+	for _, current := range node.Content {
+		entryLinks := links[current]
+		if len(entryLinks) == 0 {
+			builder.WriteString(p.indexSpanText(current))
+			continue
+		}
+		builder.WriteString(linkedPrefix(current, entryLinks))
+		break
+	}
+	term := strings.Join(strings.Fields(builder.String()), " ")
+	return strings.TrimRight(term, " ,;:")
 }

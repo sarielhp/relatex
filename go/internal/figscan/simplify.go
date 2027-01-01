@@ -36,7 +36,7 @@ func simplifyPart(p Part) Part {
 func simplifyOpen(points []Point) []Point {
 	for tolerance := simplifyTolerance; ; tolerance *= simplifyGrowth {
 		out := douglasPeucker(points, tolerance)
-		if len(out) <= simplifyLimit {
+		if out != nil {
 			return out
 		}
 	}
@@ -55,6 +55,9 @@ func simplifyRing(points []Point) []Point {
 	for tolerance := simplifyTolerance; ; tolerance *= simplifyGrowth {
 		first := douglasPeucker(points[:far+1], tolerance)
 		second := douglasPeucker(back, tolerance)
+		if first == nil || second == nil {
+			continue
+		}
 		out := slices.Concat(first, second[1:len(second)-1])
 		if len(out) <= simplifyLimit {
 			return out
@@ -67,12 +70,13 @@ func sqDist(a, b Point) float64 {
 }
 
 // douglasPeucker keeps the end points and every point that strays more than tolerance from the
-// chord of its span, found recursively at the farthest point (the first of equals).
+// chord of its span, found recursively at the farthest point (the first of equals); nil as soon as they are more than simplifyLimit, for a
+// long path that comes back to its points has as many spans as points.
 func douglasPeucker(points []Point, tolerance float64) []Point {
 	keep := make([]bool, len(points))
 	keep[0], keep[len(points)-1] = true, true
 	type span struct{ from, to int }
-	stack := []span{{0, len(points) - 1}}
+	stack, kept := []span{{0, len(points) - 1}}, 2
 	for len(stack) > 0 {
 		s := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -83,6 +87,9 @@ func douglasPeucker(points []Point, tolerance float64) []Point {
 			}
 		}
 		if index >= 0 {
+			if kept++; kept > simplifyLimit {
+				return nil
+			}
 			keep[index] = true
 			stack = append(stack, span{s.from, index}, span{index, s.to})
 		}

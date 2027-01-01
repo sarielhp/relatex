@@ -102,18 +102,21 @@ function F.install(M, K)
   function M.other_float_begin(category, starred)
     M.float_begin(category, starred)
     other_floats[#other_floats + 1] = K.context_id()
+    return K.context_id()
   end
 
   -- A class float (\@float{table} from a class environment, aastex 5 deluxetable) is a float of its own
   -- only when no float is open: LaTeX floats do not nest, so inside an open table the kernel float is that
   -- table's own (sn-jnl's table wraps the original environment, papers3/0810).
   function M.class_float_begin(category, starred)
-    if #float_stack == 0 then M.other_float_begin(category, starred) end
+    if #float_stack == 0 then return M.other_float_begin(category, starred) end
   end
 
-  function M.other_float_end()
+  -- id is the float to end, by the number other_float_begin gave it, where one end may be reached twice; nil for the open one.
+  function M.other_float_end(id, placement)
     local open = other_floats[#other_floats]
-    if open and open == float_stack[#float_stack] then
+    if open and open == float_stack[#float_stack] and (not id or id == tostring(open)) then
+      M.float_placement(placement)
       table.remove(other_floats)
       M.float_end()
     end
@@ -172,6 +175,11 @@ function F.install(M, K)
     caption_floats[K.context_id()] = float_stack[#float_stack] or 0
     if K.active() then emit('caption', {type='context',source=source,
       entity=K.context_id(),parent=parents[K.context_id()],category=counter,numbered=numbered,float=float_stack[#float_stack] or 0}) end
+    -- A caption inside a subfigure (subcaption, subfig, subfigure) names its panel: the figure environment and subfigure number the graphics records carry
+    -- (relatex-graphics ltd@graphics@figure, ltd@graphics@sub), tied to the caption's entity.
+    local sub = tonumber(token.get_macro('ltd@graphics@sub') or '') or 0
+    if sub > 0 and K.active() then emit('caption', {type='panel', entity=K.context_id(),
+      figure=tonumber(token.get_macro('ltd@graphics@figure') or '') or 0, sub=sub}) end
     caption_entities[#caption_stack] = K.context_id()
     if M.tree then M.tree.open_box('caption', {category = counter, context = K.context_id()}) end
     if K.active() and M.printed_labels then
@@ -210,6 +218,7 @@ function F.install(M, K)
     M.caption_end()
   end
 
+  function M.in_caption() return #caption_stack > 0 end
   function M.current_float() return float_stack[#float_stack] end
   function M.caption_float(entity) return caption_floats[entity] end
 end

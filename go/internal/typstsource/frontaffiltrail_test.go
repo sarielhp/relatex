@@ -27,7 +27,7 @@ func trailingDocument(lastAffiliation []any) map[string]any {
 // prints after that affiliation, as the formula the model set it in.
 func TestTrailingAffiliationMarkPrints(t *testing.T) {
 	output, _ := renderTest(t, trailingDocument([]any{text("2 College, Cambridge"), mathSpan("m1")}))
-	if !strings.Contains(output, `College, Cambridge#super[$""^(ast.op)$]`) {
+	if !strings.Contains(output, `College, Cambridge$""^(ast.op)$`) {
 		t.Errorf("want the trailing mark after the affiliation in:\n%s", output)
 	}
 	if strings.Contains(output, "Engine Lab, London#super[") {
@@ -50,8 +50,8 @@ func TestDigitOnlyMathIsNoTrailingMark(t *testing.T) {
 	}{
 		"$2$":       {digitNode("dm", "2"), ""},
 		"$100$":     {digitNode("dm", "100"), ""},
-		"$^{*}$":    {starNode("dm", "∗"), `#super[$""^(ast.op)$]`},
-		`$\dagger$`: {daggerNode("dm"), "#super[$\"\"^(dagger)$]"},
+		"$^{*}$":    {starNode("dm", "∗"), `$""^(ast.op)$`},
+		`$\dagger$`: {daggerNode("dm"), "$\"\"^(dagger)$"},
 	} {
 		document := trailingDocument([]any{text("2 College, Cambridge"), mathSpan("dm")})
 		document["nodes"].(map[string]any)["dm"] = tc.node
@@ -70,7 +70,7 @@ func TestDigitOnlyMathIsNoTrailingMark(t *testing.T) {
 func TestTrailingAffiliationMarkStopsAtALineBreak(t *testing.T) {
 	brk := map[string]any{"type": "text", "text": " ", "line_break": true}
 	marked, _ := renderTest(t, trailingDocument([]any{text("2 College, Cambridge"), mathSpan("m1"), brk}))
-	if !strings.Contains(marked, `College, Cambridge#super[$""^(ast.op)$]`) {
+	if !strings.Contains(marked, `College, Cambridge$""^(ast.op)$`) {
 		t.Errorf("a mark before the line break must trail the affiliation:\n%s", marked)
 	}
 	unmarked, _ := renderTest(t, trailingDocument([]any{text("2 College, Cambridge"), brk, mathSpan("m1")}))
@@ -91,8 +91,41 @@ func TestTrailingAffiliationMarkNeedsLineEnd(t *testing.T) {
 		document := trailingDocument(content)
 		document["nodes"].(map[string]any)["x"] = map[string]any{"id": "x", "type": "math", "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi><mo>+</mo><mi>y</mi></math>`}
 		output, _ := renderTest(t, document)
-		if !strings.Contains(output, "#super[1] Engine Lab, London") || strings.Contains(output, "Cambridge#super[") {
+		if !strings.Contains(output, "Engine Lab, London") || strings.Contains(output, "Cambridge#super[") {
 			t.Errorf("%s: no trailing mark wanted in:\n%s", name, output)
 		}
+	}
+}
+
+// papers3/0669: a sign between two words of an affiliation, set as a formula, prints as that formula, where the
+// collector's stamp on it (role_mark) made it a raised author's mark: in the affiliation line the writer makes, and in
+// the one it prints as recorded where the author's affiliation reads otherwise.
+func TestFormulaInsideAnAffiliation(t *testing.T) {
+	for affiliation, want := range map[string]string{
+		"College | Harvard, Cambridge": "College $|$ Harvard, Cambridge",
+		"College, Cambridge":           "2 College $|$ Harvard, Cambridge",
+	} {
+		document := trailingDocument([]any{text("2 College "), mathSpan("m1"), text(" Harvard, Cambridge")})
+		bar := starNode("m1", "|")
+		bar["role_mark"] = true
+		document["nodes"].(map[string]any)["m1"] = bar
+		authors := document["frontmatter"].(map[string]any)["authors"].([]any)
+		authors[1].(map[string]any)["affiliations"] = []any{affiliation}
+		output, _ := renderTest(t, document)
+		if !strings.Contains(output, want) || strings.Contains(output, `^(|)`) {
+			t.Errorf("%s: want %q in:\n%s", affiliation, want, output)
+		}
+	}
+}
+
+// A plus on an author line is a mark, as the collector stamps it: it stays raised.
+func TestAPlusStaysAnAuthorsMark(t *testing.T) {
+	document := trailingDocument([]any{text("2 College, Cambridge")})
+	plus := starNode("n2", "+")
+	plus["role_mark"] = true
+	document["nodes"].(map[string]any)["n2"] = plus
+	output, _ := renderTest(t, document)
+	if !strings.Contains(output, `Alan Turing$""^(+)$`) {
+		t.Errorf("want the plus raised in:\n%s", output)
 	}
 }

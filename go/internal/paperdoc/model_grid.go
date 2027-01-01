@@ -17,6 +17,21 @@ type Grid struct {
 	Extra map[string]any
 }
 
+// CellsInReadingOrder is a copy of the grid's cells by row, then column.
+func (grid *Grid) CellsInReadingOrder() []*Cell {
+	at := func(value *int64) int64 {
+		if value == nil {
+			return 0
+		}
+		return *value
+	}
+	cells := slices.Clone(grid.Cells)
+	slices.SortStableFunc(cells, func(a, b *Cell) int {
+		return cmp.Or(cmp.Compare(at(a.Row), at(b.Row)), cmp.Compare(at(a.Column), at(b.Column)))
+	})
+	return cells
+}
+
 // Cell is one grid cell: its id, place and span, role and alignment, content, and the cell blocks it holds.
 type Cell struct {
 	ID                            *string

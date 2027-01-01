@@ -91,10 +91,19 @@ func (b *book) sectionsNavigation(file string) *pagetree.Node {
 	}
 	nav := element("nav", []pagetree.Attribute{{Name: "class", Value: "split-sections"},
 		{Name: NavigationAttribute, Value: SectionsValue}, {Name: "aria-label", Value: "Sections"}})
+	// Earlier pages may rely on inheriting the document language.
+	// Only switch the label to English when all lists carry their own language.
+	marked := true
 	for _, list := range lists {
+		if lang, _ := list.Attr("lang"); lang == "" {
+			marked = false
+		}
 		copied := pagetree.Clone(list)
 		b.relink(copied, file)
 		nav.Children = append(nav.Children, copied)
+	}
+	if marked {
+		nav.SetAttr("lang", "en")
 	}
 	return nav
 }

@@ -273,6 +273,38 @@ func TestWriteMakesASelfContainedDirectoryAndLeavesTheProduct(t *testing.T) {
 	}
 }
 
+// The demo shows the whole source: it never takes the place of the export's page, or of a page that is no demo.
+func TestWriteKeepsPagesThatAreNoDemo(t *testing.T) {
+	product := writeProduct(t)
+	page := filepath.Join(product, "html", "index.html")
+	before, _ := os.ReadFile(page)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(product, link); err != nil {
+		t.Skip(err)
+	}
+	for _, out := range []string{filepath.Join(product, "html"), product, filepath.Join(product, "new", "demo"), filepath.Join(link, "html")} {
+		if _, err := Write(product, out); err == nil || !strings.Contains(err.Error(), "another directory") {
+			t.Errorf("%s: error %v", out, err)
+		}
+	}
+	if after, _ := os.ReadFile(page); string(before) != string(after) {
+		t.Error("the export's own page changed")
+	}
+	site := t.TempDir()
+	if err := os.WriteFile(filepath.Join(site, "index.html"), []byte("<html>mine</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Write(product, site); err == nil {
+		t.Error("the author's page was replaced")
+	}
+	demo := filepath.Join(t.TempDir(), "demo")
+	for range 2 { // a demo made again replaces the one before
+		if _, err := Write(product, demo); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestWriteNeedsTheFullProduct(t *testing.T) {
 	product := writeProduct(t)
 	if err := os.Remove(filepath.Join(product, glyphowner.File)); err != nil {

@@ -20,10 +20,11 @@ type pageInventory struct {
 // marksScript reads what joins a split book's check pages into the whole page's inventory: for each
 // structure the inventory lists, the id it continues (a continued copy has none of its own), and the
 // address of every link (the inventory counts the ones the page cannot resolve, brokenLinks), whose
-// target another check page may hold.
+// target another check page may hold; those of the first page's notices are in neither (browser_inventory.js).
 const marksScript = `({
   continued: [...document.querySelectorAll('main [data-structure]')].map(e => e.getAttribute('data-split-continued')),
-  links: [...document.querySelectorAll('a')].map(e => e.getAttribute('href')),
+  links: [...document.querySelectorAll('a')].filter(e => !e.matches('.print-notices a[href^="http"]'))
+    .flatMap(e => e.hasAttribute('data-web-run') ? [...e.children].filter(c => c.dataset.webPiece).map(() => e) : [e]).map(e => e.getAttribute('href')),
   shells: [...document.querySelectorAll('main [data-structure]')].map(e => [...e.children].filter(c => c.hasAttribute('data-split-continued')).length),
   fonts: [...document.querySelectorAll('main [data-text-style]:not([data-join-cont])')].some(e => getComputedStyle(e).fontFamily.startsWith('ltd-'))
 })`

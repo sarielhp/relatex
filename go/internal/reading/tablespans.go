@@ -44,6 +44,27 @@ func (e *Evidence) declareUntreedTables() {
 	}
 }
 
+// breakCellCode ends the line of code before the one that opens in the same cell: a grid joins the blocks of a cell, and two
+// lines of code would read as one. The blank lines between them are line ends too.
+func (e *Evidence) breakCellCode(owner *FlowCandidate) {
+	part := e.readingPartition(owner)
+	last := e.lastBlocks[part]
+	if owner.Role != "code" || e.pending != nil || !truthy(e.activeCell) || last == nil || !equalValues(last.Entity, owner.Entity) ||
+		equalValues(e.lastKeys[part].owner, owner.Owner) && e.paragraphStarts[ruleKey{owner.Owner, e.activeSlot}] == noLine {
+		return
+	}
+	previous := lastSpan(last)
+	if previous == nil || previous.LineBreak || !sameOrigin(e.origins[previous], e.tableOrigin()) {
+		return
+	}
+	id, _ := owner.Owner.(int64)
+	for range 1 + e.input.CodeBlanks[SlotKey{Owner: id, Slot: e.activeSlot}] {
+		span := lineBreak()
+		e.origins[span] = e.tableOrigin()
+		push(last, span)
+	}
+}
+
 func (e *Evidence) tableOrigin() *SpanOrigin {
 	if !truthy(e.activeTable) {
 		return &SpanOrigin{}

@@ -17,16 +17,27 @@ import (
 
 // pageHeader is the page's banner: the status notice and the link to the contents. Only an accessibility
 // conversion's page carries the notice (decision 196, item 12, amendment of 2026-12-12); a standard page's
-// banner is the contents link alone, and a page with neither has no banner.
+// banner is the contents link and the notices of the first printed page, and a page with none of them has no banner.
 func (p *Paper) pageHeader() string {
-	inner := p.contentsLink()
+	inner := p.contentsLink() + p.firstPageNotices()
 	if p.accessible {
 		inner = statusNotice + inner
 	}
 	if inner == "" {
 		return ""
 	}
-	return "<header>" + inner + "</header>"
+	if p.english() {
+		return "<header>" + inner + "</header>"
+	}
+	return `<header lang="en">` + inner + "</header>"
+}
+
+// skipLink returns the skip link, marked as English in non-English documents.
+func (p *Paper) skipLink() string {
+	if p.english() {
+		return SkipLink
+	}
+	return strings.Replace(SkipLink, ">", ` lang="en">`, 1)
 }
 
 // noteNumber is a note number a name can show: a few letters, digits or note marks (a number
@@ -49,17 +60,6 @@ func captionLabel(caption *paperdoc.Node, nodes map[string]*paperdoc.Node) strin
 	return htmlkit.CaptionLabelNode(caption, nodes)
 }
 
-func noteName(note *paperdoc.Node) string {
-	switch note.ResolvedNoteKind() {
-	case paperdoc.NoteKindEndnote:
-		return "Endnote"
-	case paperdoc.NoteKindMarginpar:
-		return "Margin note"
-	default:
-		return "Footnote"
-	}
-}
-
 // noteRoleFor makes a note's aside a DPUB-ARIA footnote, not a complementary landmark: a page of
 // notes would otherwise hold many landmarks of one name (Ace's landmark-unique). Its name is
 // "Footnote N" when the number is plain, else "Footnote". A margin note (\marginpar, typed
@@ -72,7 +72,7 @@ func noteRoleFor(note *paperdoc.Node) string {
 	if note != nil && note.Number != nil {
 		number = *note.Number
 	}
-	name := noteName(note)
+	name := htmlkit.NoteName(note)
 	if noteNumber.MatchString(number) {
 		name += " " + number
 	}
@@ -85,7 +85,7 @@ func noteRoleFor(note *paperdoc.Node) string {
 // noteReturnName distinguishes return destinations when several references
 // share a note. As for the note itself, never read a raw TeX macro as a number.
 func noteReturnName(note *paperdoc.Node, index int) string {
-	name := strings.ToLower(noteName(note))
+	name := strings.ToLower(htmlkit.NoteName(note))
 	if !note.IsMarginpar() && note.Number != nil && noteNumber.MatchString(*note.Number) {
 		name += " " + *note.Number
 	}
@@ -173,6 +173,9 @@ func (p *Paper) groupName(node *paperdoc.Node, kind string) string {
 	}
 	if title == "" {
 		return ""
+	}
+	if printed {
+		return printedName(title, text)
 	}
 	return GroupName(title, text)
 }
@@ -278,6 +281,15 @@ func (p *Paper) bibliographyRun() (string, int, int, bool) {
 		p.bibRun = &run
 	}
 	return p.bibRun.parent, p.bibRun.first, p.bibRun.last, p.bibRun.ok
+}
+
+// bibliographyWithin are the places of the first and the last entry of the references among a node's children, -1 when they are not there.
+func (p *Paper) bibliographyWithin(node *paperdoc.Node) (first, last int) {
+	parent, first, last, run := p.bibliographyRun()
+	if !run || parent != node.ID {
+		return -1, -1
+	}
+	return first, last
 }
 
 // bibliographyOpen is the wrapper around a bibliography run: a doc-bibliography landmark named

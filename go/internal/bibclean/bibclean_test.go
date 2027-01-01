@@ -109,6 +109,31 @@ func TestMissingParentsAndMultiInput(t *testing.T) {
 	}
 }
 
+// Müller in Latin-1 lost its letter.
+func TestLatin1DatabasesKeepTheirLetters(t *testing.T) {
+	for data, want := range map[string]string{"M\xfcller": "Müller", "Müller": "Müller", "a\x96b": "a–b"} {
+		out, _, err := CleanInputs([]Input{{Name: "refs.bib", Data: "@misc{k,\n  title = {" + data + "},\n}\n"}}, Options{All: true})
+		if err != nil || !strings.Contains(out, want) || strings.Contains(out, "\uFFFD") {
+			t.Errorf("%q: %v\n%s", data, err, out)
+		}
+	}
+}
+
+// \providecommand leaves a command that is there as it is (LaTeX), and \renewcommand replaces it.
+func TestProvidecommandKeepsWhatIsDefined(t *testing.T) {
+	entry := "\n@misc{k,\n  title = {\\Conf},\n}\n"
+	for preamble, want := range map[string]string{
+		`\newcommand{\Conf}{Original}\providecommand{\Conf}{Fallback}`:   "Original",
+		`\providecommand{\Conf}{Fallback}`:                               "Fallback",
+		`\providecommand{\Conf}{Fallback}\renewcommand{\Conf}{Original}`: "Original",
+	} {
+		out, _, err := CleanInputs([]Input{{Name: "refs.bib", Data: "@preamble{\"" + preamble + "\"}" + entry}}, Options{All: true})
+		if err != nil || !strings.Contains(out, "{"+want+"}") {
+			t.Errorf("%s: %v\n%s", preamble, err, out)
+		}
+	}
+}
+
 func TestPreambleMacroRules(t *testing.T) {
 	src := `
 @preamble{"\newcommand{\Barany}{B{\'a}r{\'a}ny}"}

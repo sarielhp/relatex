@@ -42,7 +42,7 @@ func TestCheckOutputAcceptsNewEmptyAndRelatexOutputs(t *testing.T) {
 		t.Error("an empty output directory was refused")
 	}
 	earlier := filepath.Join(root, "earlier")
-	putFile(t, earlier, "manifest.json", "{}")
+	putFile(t, earlier, "manifest.json", listOf("index.html"))
 	putFile(t, earlier, "index.html", "old")
 	if refuses(t, earlier) {
 		t.Error("an earlier conversion's output was refused")
@@ -72,7 +72,7 @@ func TestCheckOutputRefusesADirectoryHoldingOtherFiles(t *testing.T) {
 func TestPublishIntoReplacesProductsAndKeepsRelatexDirectories(t *testing.T) {
 	parent := t.TempDir()
 	output := filepath.Join(parent, "output")
-	putFile(t, output, "manifest.json", "old")
+	putFile(t, output, "manifest.json", listOf("index.html", "figs/old.svg"))
 	putFile(t, output, "index.html", "old page")
 	putFile(t, output, "figs/old.svg", "old figure")
 	putFile(t, output, "_work/attempt/log", "work")

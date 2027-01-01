@@ -196,7 +196,7 @@ func (v *validation) validateDocumentNode(node *Node) {
 	if (node.Align != nil || hasExtraKey(node.Extra, "align")) && kind != "paragraph" {
 		fail("Only a paragraph has an alignment")
 	}
-	validateItemMarker(node)
+	v.validateListItem(node)
 	requireCaptionInCell(kind, node)
 	switch {
 	case slices.Contains(structures, kind):

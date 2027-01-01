@@ -110,3 +110,38 @@ func TestRepeatedHeadNotSplitThroughBodySpan(t *testing.T) {
 	}
 	equalRows(t, sectionRowNums(rows, e), 1, 2, 3, 4, 5, 6)
 }
+
+// inColumn sets a native row at the left edge x.
+func inColumn(row *NativeRow, x int64) *NativeRow {
+	row.OriginSP = []any{x, row.OriginSP[1]}
+	return row
+}
+
+// A longtable that breaks at the foot of a page's left column goes on at the head of the right
+// one: its repeated head prints higher on the page than the first head, and after its rows.
+func TestRepeatedHeadRowPrintedInTheNextColumn(t *testing.T) {
+	e := printedSectionRich(map[int64]string{1: "caption", 2: "first_head", 3: "repeat_head"}, nil)
+	rows := []*NativeRow{
+		inColumn(printedSectionRow(3, 3, 1, 0), 600),
+		inColumn(printedSectionRow(6, 6, 1, 100), 600),
+		printedSectionRow(1, 1, 1, 500),
+		printedSectionRow(2, 2, 1, 600),
+		printedSectionRow(4, 4, 1, 700),
+		printedSectionRow(5, 5, 1, 800),
+	}
+	equalRows(t, sectionRowNums(rows, e), 1, 2, 4, 5, 3, 6)
+}
+
+// Rows that share a part of the page's width are in one column, whatever their left edges: a
+// caption narrower than the table and indented stands where its height puts it.
+func TestIndentedCaptionStaysInItsColumn(t *testing.T) {
+	e := printedSectionRich(map[int64]string{1: "caption", 2: "first_head"}, nil)
+	caption := inColumn(printedSectionRow(1, 1, 1, 0), 200)
+	caption.Width = int64(50)
+	rows := []*NativeRow{
+		caption,
+		printedSectionRow(2, 2, 1, 100),
+		printedSectionRow(3, 3, 1, 200),
+	}
+	equalRows(t, sectionRowNums(rows, e), 1, 2, 3)
+}

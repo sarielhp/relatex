@@ -431,7 +431,7 @@ func toTableModelSpan(sp *Span, track map[*tablemodel.Grid]*Grid) tablemodel.Inl
 	is := tablemodel.InlineSpan{
 		Type: sp.Type, TypeValid: sp.Type != "",
 		Text: textOf(sp.Text), TextValid: sp.Text != nil,
-		Node: textOf(sp.Node),
+		Node: textOf(sp.Node), Grouped: tablemodel.Grouped(sp.Type, textOf(sp.AltProvenance)),
 	}
 	if sp.Style != nil {
 		is.Style, is.HasStyle = sp.Style.Map(), true
@@ -683,6 +683,7 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 func validateAssetsInventoryTyped(doc *Document, images []*Span) {
+	images = append(images, decorationImageSpans(doc)...)
 	assets := doc.AssetsRecord()
 	status, _ := assets["status"].(string)
 	items, isMap := assets["items"].(map[string]any)

@@ -87,8 +87,7 @@ func TestFrameShape(t *testing.T) {
 }
 
 // A deck whose total is the same on every page but no page total keeps it as recorded only
-// in a deck; a paper's foot with a second number still prints its folio alone
-// (TestFolioBesideANumberPrintsAlone).
+// in a deck; a paper's foot counts its pages (TestFolioBesideANumber).
 func TestDeckTotalNeedsTheSameTotal(t *testing.T) {
 	setup := PageSetup{Width: 362.8, Height: 272.1, Left: 10, Right: 10, Top: 18, Bottom: 18, Columns: 1}
 	pages, rows := slideDeckPages(12, "/")
@@ -96,8 +95,12 @@ func TestDeckTotalNeedsTheSameTotal(t *testing.T) {
 	pages[3].Words[len(pages[3].Words)-1].Text = "13"
 	record := furnRecordOf(rows)
 	foot := furnitureFromPages(pages, setup, furnRecordedPages(pages, record, nil), furnRecordLastPage(record)).bandExpr("foot")
-	if strings.Contains(foot, "12]") || strings.Contains(foot, "13]") {
+	first, later, _ := strings.Cut(foot, "} else")
+	if strings.Contains(later, "12]") || strings.Contains(later, "13]") {
 		t.Errorf("foot with differing totals = %q, want no total", foot)
+	}
+	if !strings.Contains(first, "12]") {
+		t.Errorf("first page's foot = %q, want its own recorded line", first)
 	}
 }
 
@@ -166,8 +169,9 @@ func TestYearIsNoFrameNumber(t *testing.T) {
 
 // The frame count compiled: a deck of four frame titles after an untitled title page prints
 // 1/4 to 4/4 on the frame pages, where the record says 4 frames (0017's 16/16); a record of
-// five frames over four titles (an untitled numbered frame, slides/0026's 2/29 to 29/29 over
-// 28 titles) prints no frame number at all, where the count would print every number one low.
+// five frames over four titles prints no frame number at all, where the count would print every
+// number one low, unless the record begins with frame 2 (the title page is a frame without a title,
+// slides/0026's 2/29 to 29/29 over 28 titles): then the count starts there.
 func TestFrameCountCompiled(t *testing.T) {
 	typst, errTypst := exec.LookPath("typst")
 	pdftotext, errText := exec.LookPath("pdftotext")
@@ -175,8 +179,11 @@ func TestFrameCountCompiled(t *testing.T) {
 		t.Skip("typst or pdftotext is not installed")
 	}
 	segment := furnSegment{words: []string{"1", "/", "4"}, folio: 0, total: 3, class: "right"}
-	for _, recorded := range []int{4, 5} {
-		segment.frames = recorded
+	for _, c := range []struct {
+		recorded, untitled int
+		want               string
+	}{{4, 0, "1/4 2/4 3/4 4/4"}, {5, 0, ""}, {5, 1, "2/5 3/5 4/5 5/5"}, {4, 1, "1/4 2/4 3/4 4/4"}, {6, 1, ""}} {
+		segment.frames, segment.untitled = c.recorded, c.untitled
 		source := "#set page(width: 362.8pt, height: 272.1pt, footer: align(right)[" + furnFrameText(segment) + "])\n" +
 			"Title page\n" + strings.Repeat("#pagebreak()\n= Frame\nBody\n", 4)
 		dir := t.TempDir()
@@ -191,16 +198,21 @@ func TestFrameCountCompiled(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pages := strings.Split(string(out), "\f")
-		for index := range 5 {
-			want := ""
-			if recorded == 4 && index > 0 {
-				want = itoa(index) + "/4"
-			}
-			got := strings.ReplaceAll(regexp.MustCompile(`\d+ */ *\d+`).FindString(pages[index]), " ", "")
-			if got != want {
-				t.Errorf("recorded %d frames, page %d prints %q, want %q", recorded, index+1, got, want)
-			}
+		printed := regexp.MustCompile(`\d+ */ *\d+`).FindAllString(string(out), -1)
+		if got := strings.ReplaceAll(strings.Join(printed, " "), " / ", "/"); got != c.want {
+			t.Errorf("%d recorded frames, %d untitled: prints %q, want %q", c.recorded, c.untitled, got, c.want)
 		}
+	}
+}
+
+// The frames before the first recorded number are counted in, in the whole line and in the folio alone.
+func TestFrameNumbersFromTheSecondFrame(t *testing.T) {
+	foot := slideDeckNumbered([]int{0, 2, 3, 3, 4, 5, 0, 6, 7, 7}, 0).bandExpr("foot")
+	if want := "let untitled = 7 - " + furnFrameAll; !strings.Contains(foot, want) {
+		t.Errorf("foot = %q, want %q", foot, want)
+	}
+	segment := furnSegment{words: []string{"2"}, class: "right", frames: 7, untitled: 1}
+	if got := furnSegmentOfSig(furnFolioSig(segment)); got.class != "right" || got.frames != 7 || got.untitled != 1 {
+		t.Errorf("the folio alone = %+v, want the frames of %+v", got, segment)
 	}
 }

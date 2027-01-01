@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // Options configure a try_arxiv run.
@@ -22,30 +24,58 @@ type Options struct {
 }
 
 // Try downloads one paper, unpacks it under dest and runs relatex there. It returns the one-line
-// result to print: the identifier, ok or FAILED and relatex's closing line.
+// result to print: the identifier, ok or FAILED and relatex's closing line. A paper that is there already
+// is left alone, for the files may have been edited since.
 func Try(ctx context.Context, client *Client, id, dest, relatex string) string {
 	dir := filepath.Join(dest, SafeName(id))
+	if _, err := os.Lstat(dir); err == nil {
+		return line(id, "SKIPPED", dir+" is there already: run relatex in it, or remove it to download the paper again")
+	}
 	body, err := client.EPrint(ctx, id)
 	if err != nil {
 		return line(id, "FAILED", "download: "+err.Error())
 	}
-	if err := Unpack(body, dir); err != nil {
+	if err := unpackNew(body, dir); err != nil {
 		return line(id, "SKIPPED", err.Error())
 	}
 	return convert(ctx, id, dir, relatex)
 }
+
+// unpackNew unpacks the paper beside dir and gives it its name when all of it is there, so that a broken archive leaves nothing.
+func unpackNew(body []byte, dir string) error {
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	work, err := os.MkdirTemp(parent, ".unpacking-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(work) }()
+	paper := filepath.Join(work, "paper")
+	if err := Unpack(body, paper); err != nil {
+		return err
+	}
+	return os.Rename(paper, dir)
+}
+
+// overloaded marks a paper relatex gave up because the computer is overloaded: the run ends there.
+const overloaded = "STOPPED"
 
 func convert(ctx context.Context, id, dir, relatex string) string {
 	var arguments []string
 	if main := MainFile(dir); main != "" {
 		arguments = []string{"--main", main}
 	}
-	command := exec.CommandContext(ctx, relatex, arguments...)
+	command := overload.CommandContext(ctx, relatex, arguments...)
 	command.Dir = dir
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output
 	err := command.Run()
 	summary := lastLine(output.String())
+	if command.ProcessState != nil && command.ProcessState.ExitCode() == overload.ExitStatus {
+		return line(id, overloaded, summary)
+	}
 	if err != nil {
 		return line(id, "FAILED", summary)
 	}
@@ -82,8 +112,12 @@ func Run(ctx context.Context, client *Client, options Options, out io.Writer, pi
 		}
 	}
 	for _, id := range ids {
-		if _, err := fmt.Fprintln(out, Try(ctx, client, id, options.Dest, options.Relatex)); err != nil {
+		result := Try(ctx, client, id, options.Dest, options.Relatex)
+		if _, err := fmt.Fprintln(out, result); err != nil {
 			return err
+		}
+		if fields := strings.Fields(result); len(fields) > 1 && fields[1] == overloaded {
+			return errors.New("the computer is overloaded: the other papers were not tried")
 		}
 	}
 	return nil

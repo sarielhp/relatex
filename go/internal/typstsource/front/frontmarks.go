@@ -37,13 +37,14 @@ type markItem struct {
 	note     *paperdoc.Node
 }
 
-// isRoleMark reports whether span references a math node stamped role_mark: true by the collector.
+// isRoleMark reports whether span references a math node stamped role_mark: true by the collector, which stamps every
+// formula of the author lines: a sign between two words there is no mark.
 func isRoleMark(ctx *core.Ctx, span *paperdoc.Span) bool {
 	if span == nil || span.Type != "math" || span.Node == nil {
 		return false
 	}
 	node := ctx.Node(*span.Node)
-	return node != nil && node.RoleMark
+	return node != nil && node.RoleMark && !joinsWords(ctx.MathText(span))
 }
 
 // authorPart: one recorded piece after an author's name in printed order: a mark, an inline
@@ -68,7 +69,12 @@ func authorItems(ctx *core.Ctx) []markItem {
 			case "math":
 				items = append(items, markItem{kind: "math", text: ctx.MathText(span), roleMark: isRoleMark(ctx, span), span: span})
 			case "note_reference":
-				items = append(items, markItem{kind: "note", note: ctx.Node(markup.ReqStr(span.Target, "target"))})
+				note := ctx.Node(markup.ReqStr(span.Target, "target"))
+				if trailsAffiliation(ctx, note) {
+					items = append(items, markItem{kind: "break"})
+					continue
+				}
+				items = append(items, markItem{kind: "note", note: note})
 			default:
 				items = append(items, markItem{kind: "break"})
 			}
@@ -362,9 +368,9 @@ func renderAuthorParts(ctx *core.Ctx, env core.Env, parts []authorPart, boxedMar
 				marks = append(marks, parts[index].mark)
 				index++
 			}
-			rendered := superOpen(marks) + renderMarks(ctx, env, marks) + "]"
+			rendered := renderMarks(ctx, env, marks)
 			if boxedMarks {
-				rendered = "#box(height: 0pt, clip: false)[" + rendered + "]"
+				rendered = zeroHeight(rendered)
 			}
 			out.WriteString(rendered)
 		case "image":
@@ -421,89 +427,21 @@ func authorImageDepth(ctx *core.Ctx, image *paperdoc.Span) float64 {
 	return strtext.RubyRound(geometry.SPToBP(float64(*image.DepthSP)) * scale)
 }
 
-// renderMarks: the marks as Typst content, comma-joined: a math mark as its own formula.
+// zeroHeight: a mark that takes no height, so it does not raise its line above the recorded pitch.
+func zeroHeight(mark string) string { return "#box(height: 0pt, clip: false)[" + mark + "]" }
+
+// renderMarks: the marks as one superscript, comma-joined: a math mark as its own formula.
 func renderMarks(ctx *core.Ctx, env core.Env, parts []markPart) string {
 	rendered := make([]string, len(parts))
 	for index, part := range parts {
 		if part.span != nil {
-			rendered[index] = scriptFormula(strtext.Strip(ctx.Renderer().Inline(ctx, []*paperdoc.Span{part.span}, "", 0, env)))
+			rendered[index] = markup.ScriptFormula(strtext.Strip(ctx.Renderer().Inline(ctx, []*paperdoc.Span{part.span}, "", 0, env)))
 		} else {
 			rendered[index] = strtext.Escape(part.text)
 		}
 	}
-	return strings.Join(rendered, ",")
+	return markup.Raised(superOpen(parts), rendered)
 }
-
-// scriptFormula: a mark formula as a superscript of an empty base. Typst's super raises and
-// shrinks text only: an equation inside it keeps the text size on the baseline (a full-size ∗
-// beside a raised a, papers3/0570), so the formula takes its own script size and raise, as
-// LaTeX's ${}^{*}$ prints. A formula already a script of an empty base is left as it is, and so
-// is one that is only quoted text, which super raises and shrinks as text (wrapped, it would
-// rise twice: probed in Typst 0.15.1). A formula wrapped in a #link(...) or #text(...) block
-// (a hyperref-linked or coloured mark) keeps its wrapper and transforms the formula inside.
-func scriptFormula(rendered string) string {
-	if open, inner, ok := formulaWrapper(rendered); ok {
-		return open + scriptFormula(inner) + "]"
-	}
-	body, ok := strings.CutPrefix(rendered, "$")
-	body, closed := strings.CutSuffix(body, "$")
-	body = strings.TrimSpace(body)
-	if !ok || !closed || strings.HasPrefix(body, `""^`) || quotedText.MatchString(body) {
-		return rendered
-	}
-	return `$""^(` + body + `)$`
-}
-
-// formulaWrapper: a formula wrapped by the writer in a #link(...) or #text(...) content
-// block: the opening through its bracket, and the content the closing bracket holds.
-func formulaWrapper(rendered string) (open, inner string, ok bool) {
-	if !strings.HasPrefix(rendered, "#link(") && !strings.HasPrefix(rendered, "#text(") {
-		return "", "", false
-	}
-	closeIndex, found := wrapperArgsEnd(rendered)
-	if !found || closeIndex+2 >= len(rendered) || rendered[closeIndex+1] != '[' || rendered[len(rendered)-1] != ']' {
-		return "", "", false
-	}
-	return rendered[:closeIndex+2], rendered[closeIndex+2 : len(rendered)-1], true
-}
-
-// wrapperArgsEnd: the index of the parenthesis closing a wrapper's argument list.
-func wrapperArgsEnd(rendered string) (int, bool) {
-	depth := 0
-	quoted, escaped := false, false
-	for index := 0; index < len(rendered); index++ {
-		char := rendered[index]
-		if quoted {
-			switch {
-			case escaped:
-				escaped = false
-			case char == '\\':
-				escaped = true
-			case char == '"':
-				quoted = false
-			}
-			continue
-		}
-		switch char {
-		case '"':
-			quoted = true
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth < 0 {
-				return 0, false
-			}
-			if depth == 0 {
-				return index, true
-			}
-		}
-	}
-	return 0, false
-}
-
-// quotedText: a formula body that is one quoted string ("1,2", "∗").
-var quotedText = regexp.MustCompile(`\A"[^"]*"\z`)
 
 // markSymbols: the symbols classes print as author marks.
 const markSymbols = "*∗†‡§¶#⋆★✉•●"

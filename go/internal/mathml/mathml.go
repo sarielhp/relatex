@@ -33,9 +33,10 @@ const MaxDepth = 128
 
 // hbarOverstrike is the kernel spelling of \hbar without amsfonts (fontmath.ltx:
 // \mathchar'26\mkern-9mu h): the spacing macron struck over the italic h. LuaMML reads the two
-// glyphs and the negative kern as a row; they are one letterlike character, U+210F.
+// glyphs and the negative kern as a row; they are one letterlike character, U+210F. mathpazo sets
+// a small space before the two.
 var hbarOverstrike = regexp.MustCompile(
-	`<mrow><mi mathvariant="normal">¯</mi><mspace width="-[0-9.]+em"/><mi>ℎ</mi></mrow>`)
+	`<mrow>(?:<mspace width="[0-9.]+em"/>)?<mi mathvariant="normal">¯</mi><mspace width="-[0-9.]+em"/><mi>ℎ</mi></mrow>`)
 
 // CollapseHbar writes the kernel's overstruck \hbar as the single character ℏ (U+210F) the
 // source names. Only that exact row collapses: \bar{h} and \overline{h} are <mover> trees, and
@@ -45,6 +46,62 @@ func CollapseHbar(source string) string {
 		return source
 	}
 	return hbarOverstrike.ReplaceAllString(source, `<mi mathvariant="normal">ℏ</mi>`)
+}
+
+// joinedRelations holds the two-atom relations TeX composes with \joinrel.
+var joinedRelations = []struct {
+	pattern  *regexp.Regexp
+	relation string
+}{
+	{
+		pattern:  regexp.MustCompile(`<mo lspace="(?P<left>[0-9.]+(?:em)?)" rspace="0" stretchy="false">\|</mo><mspace[^>]*width="-[0-9.]+em"[^>]*/><mo lspace="0" rspace="(?P<right>[0-9.]+(?:em)?)">=</mo>`),
+		relation: `<mo lspace="${left}" rspace="${right}" stretchy="false">⊨</mo>`,
+	},
+	{
+		pattern:  regexp.MustCompile(`<mo lspace="(?P<left>[0-9.]+(?:em)?)" rspace="0">▷</mo><mspace[^>]*width="-[0-9.]+em"[^>]*/><mo lspace="0" rspace="(?P<right>[0-9.]+(?:em)?)">◁</mo>`),
+		relation: `<mo lspace="${left}" rspace="${right}">⋈</mo>`,
+	},
+}
+
+// scriptedRelations are the same relations with scripts (\models_e): TeX sets the scripts on the second atom alone, so
+// the pieces stand on both sides of the script element's start. breqn sets the pieces of a relation in a group of their own,
+// with the relation's spaces around it.
+var scriptedRelations = []struct {
+	pattern  *regexp.Regexp
+	relation string
+}{
+	{
+		pattern:  regexp.MustCompile(`<mo lspace="([0-9.]+(?:em)?)" rspace="0" stretchy="false">\|</mo><mspace[^>]*width="-[0-9.]+em"[^>]*/>(<msub>|<msup>|<msubsup>)<mo lspace="0" rspace="([0-9.]+(?:em)?)">=</mo>`),
+		relation: `${2}<mo lspace="${1}" rspace="${3}" stretchy="false">⊨</mo>`,
+	},
+	{
+		pattern:  regexp.MustCompile(`<mo lspace="([0-9.]+(?:em)?)" rspace="0">▷</mo><mspace[^>]*width="-[0-9.]+em"[^>]*/>(<msub>|<msup>|<msubsup>)<mo lspace="0" rspace="([0-9.]+(?:em)?)">◁</mo>`),
+		relation: `${2}<mo lspace="${1}" rspace="${3}">⋈</mo>`,
+	},
+	{
+		pattern:  regexp.MustCompile(`<mrow><mo lspace="0" rspace="0" stretchy="false">\|</mo><mspace width="-[0-9.]+em"/><mo>=</mo></mrow>`),
+		relation: `<mo lspace="0" rspace="0" stretchy="false">⊨</mo>`,
+	},
+}
+
+func joinScripted(source string) string {
+	for _, relation := range scriptedRelations {
+		source = relation.pattern.ReplaceAllString(source, relation.relation)
+	}
+	return source
+}
+
+// CollapseJoinedRelations is the counterpart of CollapseHbar for relations TeX builds as two
+// atoms with a negative kern (\joinrel). It writes each composed relation as the single
+// operator that the source names, keeping its outer spacing, so screen readers do not announce its two halves.
+func CollapseJoinedRelations(source string) string {
+	if !strings.Contains(source, `width="-`) {
+		return source
+	}
+	for _, relation := range joinedRelations {
+		source = relation.pattern.ReplaceAllString(source, relation.relation)
+	}
+	return source
 }
 
 // Elements and Attributes are MathML::ELEMENTS and ATTRIBUTES.
@@ -57,11 +114,11 @@ var (
 // PaperElements and PaperAttributes are PaperMathML's.
 var (
 	PaperElements = append(slices.Clone(Elements), "msub", "msup", "msubsup", "mover", "munder", "munderover",
-		"mmultiscripts", "mprescripts", "none", "mpadded", "mphantom", "msqrt", "mroot", "ms", "mstyle")
-	PaperAttributes = unique(append(slices.Clone(Attributes), "mathvariant", "stretchy", "depth", "height", "movablelimits",
+		"mmultiscripts", "mprescripts", "none", "mpadded", "mphantom", "msqrt", "mroot", "ms", "mstyle", StrikeElement)
+	PaperAttributes = unique(append(slices.Clone(Attributes), "mathvariant", "data-relatex-plain", "data-relatex-height", "data-relatex-space", "data-relatex-face", "stretchy", "depth", "height", "movablelimits",
 		"accent", "accentunder", "scriptlevel", "mathsize", "voffset", "lspace", "linethickness", "minsize", "maxsize",
 		"rowalign", "rowspacing", "columnlines", "rowlines", "frame", "framespacing", "mathcolor", "mathbackground", "dir",
-		"bevelled", "rowspacing", "columnspan", "rowspan"))
+		"bevelled", "rowspacing", "columnspan", "rowspan", "notation"))
 )
 
 func unique(values []string) []string {

@@ -1,0 +1,12 @@
+{%- assign before = nil %}{% assign after = nil %}{% assign found = false %}{% assign last = nil %}
+{%- for part in site.data.nav.parts %}{% for item in part.pages %}
+{%- if found and after == nil %}{% assign after = item %}{% endif %}
+{%- if item.url == page.url %}{% assign before = last %}{% assign found = true %}{% endif %}
+{%- assign last = item %}
+{%- endfor %}{% endfor %}
+{%- if found %}
+<nav class="around" aria-label="Neighbouring pages">
+{%- if before %}<a class="before" href="{{ before.url | relative_url }}"><span>Before:</span> {{ before.title }}</a>{% endif %}
+{%- if after %}<a class="after" href="{{ after.url | relative_url }}"><span>Next:</span> {{ after.title }}</a>{% endif %}
+</nav>
+{%- endif %}

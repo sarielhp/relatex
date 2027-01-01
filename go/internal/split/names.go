@@ -92,6 +92,9 @@ func headingTitle(section *pagetree.Node, fallback string, wording func(*pagetre
 	return strings.Join(words, " ")
 }
 
+// ownFiles are the files beside the chapters: the contents page, the navigation of the EPUB package and the export's report.
+var ownFiles = map[string]bool{"index": true, "nav": true, "accessibility": true}
+
 // slug is a file stem from a title: lower-case ASCII letters and digits joined by hyphens, at most
 // about forty characters; "section" when nothing is left.
 func slug(title string) string {
@@ -110,8 +113,8 @@ func slug(title string) string {
 		return "section"
 	}
 	stem := strings.Join(words, "-")
-	if stem == "index" {
-		stem = "book-index"
+	if ownFiles[stem] {
+		stem = "book-" + stem
 	}
 	return stem
 }

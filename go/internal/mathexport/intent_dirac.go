@@ -124,7 +124,7 @@ func diracPair(row, open, shut *Node, concept mathintent.Concept) placement {
 			return
 		}
 		argument := names.argument(slices.Clone(children[start+1 : stop]))
-		setIntent(wrap(row, open, shut), call(concept, argument))
+		names.set(wrap(row, open, shut), call(concept, argument))
 	}
 }
 

@@ -80,3 +80,35 @@ func TestSplitEquationTagReadsAPositionedNumberRun(t *testing.T) {
 		t.Errorf("words are no number: (%q, %q)", formula, tag)
 	}
 }
+
+// article with leqno and fleqn sets the number in the indent of the formula, a box at the head of the line (papers4/0935).
+func TestSplitEquationTagReadsANumberBeforeTheFormula(t *testing.T) {
+	line := `<math display="block"><mpadded width="439pt"><mspace depth="3pt" height="9pt" width="0pt"/><mrow>`
+	source := line + `<mpadded width="57pt"><mtext>(1.1)</mtext></mpadded><mi>x</mi></mrow></mpadded></math>`
+	formula, tag := SplitEquationTag(source, true)
+	if formula != line+`<mi>x</mi></mrow></mpadded></math>` || tag != "(1.1)" || !TagLeads(source, tag) {
+		t.Errorf("got (%q, %q)", formula, tag)
+	}
+	if formula, tag := SplitEquationTag(source, false); formula != source || tag != "" {
+		t.Errorf("a number TeX did not record stays: (%q, %q)", formula, tag)
+	}
+	later := `<math display="block"><mrow><mi>x</mi><mpadded width="9pt"><mtext>(2)</mtext></mpadded><mi>y</mi></mrow></math>`
+	if formula, tag := SplitEquationTag(later, true); formula != later || tag != "" {
+		t.Errorf("a number between two letters stays: (%q, %q)", formula, tag)
+	}
+}
+
+// The number has the face TeX set it in (decision 227); in a narrow column its box is lowered below the formula (papers6/1315).
+func TestSplitEquationTagReadsANumberWithAFace(t *testing.T) {
+	line := `<math display="block"><mrow><mi>x</mi><mpadded voffset="-14pt" width="0pt">`
+	for _, face := range []string{"serif m n", "serif bx n", "sans m n"} {
+		number := `<mtext data-relatex-face="` + face + `">(4)</mtext>`
+		if formula, tag := SplitEquationTag(line+number+`</mpadded></mrow></math>`, true); formula != line+`</mpadded></mrow></math>` || tag != "(4)" {
+			t.Errorf("%s: got (%q, %q)", face, formula, tag)
+		}
+	}
+	leading := `<math display="block"><mrow><mpadded width="57pt"><mtext data-relatex-face="serif m n">(1.1)</mtext></mpadded><mi>x</mi></mrow></math>`
+	if formula, tag := SplitEquationTag(leading, true); formula != `<math display="block"><mrow><mi>x</mi></mrow></math>` || tag != "(1.1)" {
+		t.Errorf("before the formula: got (%q, %q)", formula, tag)
+	}
+}

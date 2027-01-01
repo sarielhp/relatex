@@ -14,7 +14,7 @@ import (
 // top-left corner, as the glyph owners' positions are.
 func TestPictureBoxIsTopLeftBigPoints(t *testing.T) {
 	region := [4]float64{float64(int64(100 * spPerBP)), float64(int64(200 * spPerBP)), float64(int64(300 * spPerBP)), 250.5 * spPerBP}
-	if got := pictureBox(region, 792); got != [4]float64{100, 541.5, 300, 592} {
+	if got := pictureBox(region, pageBox{width: 612, height: 792}); got != [4]float64{100, 541.5, 300, 592} {
 		t.Fatalf("box %v", got)
 	}
 }

@@ -96,7 +96,7 @@ func TestHelpListsEveryCommandAndOption(t *testing.T) {
 		}
 	}
 	_, help, _ := run(t, "convert", "--help")
-	for _, hidden := range []string{"--verify ", "--authored-proof", "--frozen-pdf", "verify,", "Ruby"} {
+	for _, hidden := range []string{"--authored-proof", "--frozen-pdf", "Ruby"} {
 		if strings.Contains(help, hidden) {
 			t.Errorf("the help shows %q", hidden)
 		}
@@ -170,9 +170,9 @@ func TestCompletionAndManualAreMounted(t *testing.T) {
 }
 
 func TestAcceptanceOptionsAreRefusedClearly(t *testing.T) {
-	for _, arguments := range [][]string{{"--verify", "draw12"}, {"verify"}, {"verify", "--help"}, {"--frozen-pdf", "x.pdf"}} {
+	for _, arguments := range [][]string{{"--authored-proof", "proof"}, {"--frozen-pdf", "x.pdf"}} {
 		status, _, stderr := run(t, arguments...)
-		if status != 1 || !strings.Contains(stderr, "--verify-browser") || strings.Contains(stderr, "bin/relatex") {
+		if status != 1 || !strings.Contains(stderr, "relatex verify") || strings.Contains(stderr, "bin/relatex") {
 			t.Errorf("relatex %v: status %d, stderr %q", arguments, status, stderr)
 		}
 	}

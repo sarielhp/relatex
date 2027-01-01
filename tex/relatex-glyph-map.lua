@@ -19,7 +19,8 @@
 --   metrics["font:char"] = {width, height, depth} before expansion;
 --   matrices[i] = {a, b, c, d} for glyph i drawn under a graphicx transform;
 --   images, the boxes of included graphics and pictures; pictures, those TeX typeset itself; rasters,
---   those of included PNG or JPEG images (decision 162); leaders, the boxes of repeated box leaders'
+--   those of included PNG or JPEG images (decision 162); drawings, those without a letter, each with the numbers of the
+--   images before it and before its end (decision 218); leaders, the boxes of repeated box leaders'
 --   copies, which TeX paints without shipping their glyphs (amsmath's arrow shafts, \hdotsfor).
 -- flags: 1 a word boundary follows, 2 hyphen added by a discretionary break, 4 last glyph of
 -- a typeset line, 8 inside a literal-drawn box (pgf/TikZ) or covered Beamer material: position not
@@ -43,6 +44,7 @@ local GLYPH, HLIST, VLIST, RULE, GLUE, KERN, WHATSIT, DISC, MATH =
   node.id('glyph'), node.id('hlist'), node.id('vlist'), node.id('rule'), node.id('glue'),
   node.id('kern'), node.id('whatsit'), node.id('disc'), node.id('math')
 local MARGIN_KERN = node.id('margin_kern')
+local DIR = node.id('dir')
 -- LuaTeX's select discretionary: the second disc of the pair a ligature over two hyphenation
 -- points makes (relatex-flow.lua). Unbroken, it ships nothing: the first disc's replacement
 -- carries the whole ligature and this disc's replacement is the pre-break material of a break
@@ -76,7 +78,9 @@ local role_entry_attr
 local serial_seen, unstamped = {}, 0
 -- Covered Beamer material's depth at the walk's place, in shipping order over the whole page (see literal_box).
 local covered = 0
-local columns, fonts, metrics, matrices, pending, font_seen, images, pictures, rasters, leader_regions
+local columns, fonts, metrics, matrices, pending, font_seen, images, pictures, drawings, rasters, leader_regions
+-- Whether the walk is inside a box of a drawing (graphic_box).
+local in_graphic = false
 -- The glyphs whose node the engine made a ligature of (it says so by their components).
 local ligature = {}
 -- Unicode text per font and character slot; ligatures are decoded each time.
@@ -93,10 +97,11 @@ local function reset()
   columns = {text = {}, font = {}, char = {}, x = {}, y = {}, ex = {}, tag = {}, before = {}, after = {}, atag = {},
              formula = {}, owner = {}, slot = {}, picture = {}, flags = {}, box_entity = {}, scope_entity = {}, copy = {}}
   unstamped = 0
-  fonts, metrics, matrices, pending, font_seen, images, pictures, rasters, leader_regions = {}, {}, {}, {}, {}, {}, {}, {}, {}
+  fonts, metrics, matrices, pending, font_seen, images, pictures, drawings, rasters, leader_regions = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
   ligature = {}
   matrix, stack, plain = {1, 0, 0, 1, 0, 0}, {}, true
   covered = 0
+  in_graphic = false
 end
 
 local function compose(m, n) -- m after n, PDF orientation (y up)
@@ -202,7 +207,8 @@ end
 -- mark is set where TeX knows the literal's role (a11y-827, decision 171): 1 on the literals of pgf's
 -- colour macros (colour operators only), 4 on the two 2000 bp translations that bracket Beamer's
 -- covered material (\pause, \uncover), 5 on the placement literals of Beamer's shrunk frame (only the
--- text's scale, read from the scale markers). Without them one colour change in a frame's list left every
+-- text's scale, read from the scale markers), 6 on accsupp's
+-- literals around a marked span (relatex-mod-accsupp.sty). Without them one colour change in a frame's list left every
 -- glyph of the frame unknown (slides 0027: 10250 of 16646). The glyphs between the translations
 -- stay unknown: the cover markers beside them (relatex.lua cover_mark) are counted over the page in
 -- shipping order, as relatex.lua counts them, since \pause opens a cover in one line and the frame's
@@ -210,7 +216,7 @@ end
 -- frame's (linkcolour) is never trusted.
 local function trusted_literal(n)
   local state = state_attr and d.has_attribute(n, state_attr)
-  return (state == 1 or state == 4 or state == 5) and not (graphic_attr and d.has_attribute(n, graphic_attr))
+  return (state == 1 or state == 4 or state == 5 or state == 6) and not (graphic_attr and d.has_attribute(n, graphic_attr))
     and not (link_attr and d.has_attribute(n, link_attr))
 end
 
@@ -282,8 +288,9 @@ local function whatsit(n, sub, h, v)
 end
 
 -- An included graphic's box on the page (sp, from the top): the text inside it belongs to the
--- graphic, not to the document's reading.
-local function image(n, h, v, picture)
+-- graphic, not to the document's reading. A drawing without a letter is listed apart, with the number of the images before it;
+-- close_graphic adds that of the images before its end.
+local function image(n, h, v, picture, unlettered)
   local width, height, depth = d.getwidth(n), d.getheight(n), d.getdepth(n)
   local sx = scale_x_attr and d.has_attribute(n, scale_x_attr)
   local sy = scale_y_attr and d.has_attribute(n, scale_y_attr)
@@ -302,6 +309,10 @@ local function image(n, h, v, picture)
   end
   local box = string.format('[%d,%d,%d,%d]', math.floor(x0 + 0.5), math.floor(page_height - y1 + 0.5),
     math.floor(x1 + 0.5), math.floor(page_height - y0 + 0.5))
+  if unlettered then
+    drawings[#drawings + 1] = box:gsub('%]$', ',' .. #images)
+    return
+  end
   images[#images + 1] = box
   -- A picture (typeset by TeX itself) is also listed apart: the glyphs inside it are the figure's own.
   if picture then pictures[#pictures + 1] = box
@@ -324,10 +335,26 @@ end
 -- A box set inside an unsupported graphic (a LaTeX picture such as \diagbox's, a TikZ picture)
 -- is that graphic's: the export keeps the figure, so the text in it is not the document's. A box
 -- without a glyph (PGF's shading canvas, a 100 bp square centred on the picture's origin, which
--- spreads over the caption below a shaded frame) sets no text and claims none.
+-- spreads over the caption below a shaded frame) sets no text and claims none; it is a drawing, listed apart when no other box of a graphic
+-- is around it.
 local function graphic_box(box, h, baseline)
   local context = graphic_attr and d.has_attribute(box, graphic_attr)
-  if context and context > 0 and holds_glyph(d.getlist(box)) then image(box, h, baseline, true) end
+  if not context or context <= 0 then return nil end
+  -- The box of an indentation carries the attribute too.
+  if not d.getlist(box) then return nil end
+  if holds_glyph(d.getlist(box)) then image(box, h, baseline, true)
+  elseif not in_graphic and d.getwidth(box) > 0 then
+    image(box, h, baseline, true, true)
+    in_graphic = true
+    return #drawings
+  end
+  in_graphic = true
+end
+
+-- The list of a box was read: around is what in_graphic was before it, drawing the number of the drawing it is, if any.
+local function close_graphic(around, drawing)
+  in_graphic = around
+  if drawing then drawings[drawing] = drawings[drawing] .. ',' .. #images .. ']' end
 end
 
 local hlist, vlist
@@ -413,6 +440,7 @@ local function leader_extent(leader)
 end
 
 local function walk_list(list, h, v, unknown, box, origin)
+  local around, turned = unknown, 0
   for n, id, sub in d.traverse(list) do
     if id == GLYPH then
       emit(n, h, v, (unknown or covered > 0) and UNKNOWN or 0)
@@ -467,6 +495,10 @@ local function walk_list(list, h, v, unknown, box, origin)
       mark(BOUNDARY)
       if GRAPHIC[sub] then image(n, h, v) end
       h = h + d.getwidth(n)
+    elseif id == DIR then
+      local dir = d.getfield(n, 'dir')
+      if dir == '+TRT' then turned = turned + 1 elseif dir == '-TRT' then turned = math.max(0, turned - 1) end
+      unknown = around or turned > 0
     elseif id == MATH then h = h + (d.getkern(n) or 0)
     elseif id == WHATSIT then
       covers(n, sub)
@@ -502,10 +534,12 @@ local function skip_class(box)
 end
 
 function hlist(box, h, v, unknown, line_box)
-  graphic_box(box, h, v)
-  unknown = unknown or literal_box(d.getlist(box))
+  local around, drawing = in_graphic, graphic_box(box, h, v)
+  -- The walk goes from left to right; what is set from right to left stands elsewhere, and is said to (decision 264).
+  unknown = unknown or literal_box(d.getlist(box)) or d.getfield(box, 'dir') == 'TRT'
   local before = #columns.text
   walk_list(d.getlist(box), h, v, unknown, box, h)
+  close_graphic(around, drawing)
   if #columns.text > before then
     -- Glyphs after the last source glue of the box take the box's line, made when the box was
     -- finished, as their after line; glyphs that never saw one before them (the page's first)
@@ -530,7 +564,8 @@ function hlist(box, h, v, unknown, line_box)
 end
 
 function vlist(box, h, top, unknown)
-  graphic_box(box, h, top + d.getheight(box))
+  unknown = unknown or d.getfield(box, 'dir') == 'TRT'
+  local around, drawing = in_graphic, graphic_box(box, h, top + d.getheight(box))
   unknown = unknown or literal_box(d.getlist(box))
   local v = top
   for n, id, sub in d.traverse(d.getlist(box)) do
@@ -550,6 +585,7 @@ function vlist(box, h, top, unknown)
       whatsit(n, sub, h, v)
     end
   end
+  close_graphic(around, drawing)
 end
 
 -- A ligature's node can be a copy the flow and math captures never annotated: a discretionary
@@ -644,6 +680,7 @@ local function record()
   parts[#parts + 1] = '"flags":' .. ints(columns.flags) .. '}'
   parts[#parts + 1] = '"images":[' .. table.concat(images, ',') .. ']'
   parts[#parts + 1] = '"pictures":[' .. table.concat(pictures, ',') .. ']'
+  parts[#parts + 1] = '"drawings":[' .. table.concat(drawings, ',') .. ']'
   parts[#parts + 1] = '"rasters":[' .. table.concat(rasters, ',') .. ']'
   parts[#parts + 1] = '"leaders":[' .. table.concat(leader_regions, ',') .. ']'
   if box_attr then parts[#parts + 1] = '"unstamped":' .. unstamped end

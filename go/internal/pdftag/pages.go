@@ -52,6 +52,16 @@ func (f *pdfFile) frameOf(p page) pageFrame {
 	return pageFrame{box: f.pageBox(p), rotate: rotate}
 }
 
+// shows reports whether something of a box in the layout is on the page: a table longer than its page is painted below it.
+// A page of unknown size shows everything.
+func (f pageFrame) shows(box bounds) bool {
+	width, height := f.box[2]-f.box[0], f.box[3]-f.box[1]
+	if f.rotate%180 != 0 {
+		width, height = height, width
+	}
+	return width <= 0 || box[0] <= width && box[2] >= 0 && box[1] <= height && box[3] >= 0
+}
+
 // layout is a user-space point's position in the layout: from the page's top left, y down, as displayed.
 func (f pageFrame) layout(ux, uy float64) (float64, float64) {
 	across, down := ux-f.box[0], f.box[3]-uy

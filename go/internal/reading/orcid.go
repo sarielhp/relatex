@@ -22,5 +22,5 @@ func (e *Evidence) orcidSpan(span *Span, item *FlowItem) {
 		span.ExternalLink, span.HasExternalLink = item.ExternalLinkRaw, true
 		return
 	}
-	e.dropExternalLink(link)
+	e.dropExternalLink(link, "link around a graphic or another link")
 }

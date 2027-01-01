@@ -168,6 +168,15 @@ func encodePageList(pl PageList) map[string]any {
 		if p.Before != "" {
 			entry["before"] = p.Before
 		}
+		if p.Split {
+			entry["split"] = true
+		}
+		if p.Float {
+			entry["float"] = true
+		}
+		if p.Inside != "" {
+			entry["inside"] = p.Inside
+		}
 		pages[i] = entry
 	}
 	return map[string]any{"schema_version": pl.SchemaVersion, "labels": pl.Labels, "pages": pages}

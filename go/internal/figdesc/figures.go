@@ -36,6 +36,7 @@ type PlacementMeta struct {
 	ViewportBP  []float64
 	SourceBoxBP []float64
 	Rotations   [][2]float64 // (cos, sin) pairs for rotate operations
+	Stretch     int          // how far it is printed in other proportions than its file's (stretchSteps)
 	BadRotate   bool
 }
 
@@ -80,8 +81,10 @@ type Figure struct {
 	Key           string // the sidecar's name for it: its file in figs/ without the extension
 	File          string // the displayed file, relative to the export: figs/disk.svg
 	DisplaySHA256 string // the rendered file, which can differ from the included original
-	SHA256        string // the bytes the author included (the original), else the displayed file's
-	Page          int    // the page of that file the figure shows, 1-based; 1 when the placement names none
+	// SHA256 is the bytes the author included (the original), a drawn picture's cut of the page as printed, else the
+	// displayed file's.
+	SHA256 string
+	Page   int // the page of that file the figure shows, 1-based; 1 when the placement names none
 	// Box is the part of the page the figure shows: left, top, right, bottom in bp from its
 	// top-left corner; nil when it is the page's own box.
 	Box     []float64
@@ -97,6 +100,10 @@ type Figure struct {
 	Panel     Panel
 	Uses      []*Figure // individual placements for a repeated file, in reading order
 
+	block      string    // the block node that shows it
+	group      []*Figure // the pictures of its figure float, itself among them
+	labels     string    // what the figure float prints beside its pictures, without the caption
+	whole      bool      // stands for all of its group (whole.go)
 	hasSpan    bool
 	meta       ImageSpanMeta
 	rawSpan    map[string]any
@@ -104,12 +111,25 @@ type Figure struct {
 	complexity *Complexity
 }
 
-// Identity keeps drafts and saved decisions on the page, crop and
-// orientation the reader sees. Keep unrotated sidecar keys unchanged.
+// Stretched tells whether the picture is printed in clearly other proportions than its file's.
+func (f *Figure) Stretched() bool { return f.meta.Placement != nil && f.meta.Placement.Stretch != 0 }
+
+// Identity keeps drafts and saved decisions on the page, crop, orientation
+// and proportions the reader sees. Keep unrotated sidecar keys unchanged. A figure described as a whole has the identity of all its pictures.
 func (f *Figure) Identity() string {
+	if f.whole {
+		return f.wholeIdentity()
+	}
+	return f.pictureIdentity()
+}
+
+func (f *Figure) pictureIdentity() string {
 	identity := f.pageIdentity()
 	if f.Turns != 0 {
 		identity += "#turn" + strconv.Itoa(f.Turns)
+	}
+	if f.Stretched() {
+		identity += "#stretch" + strconv.Itoa(f.meta.Placement.Stretch)
 	}
 	return identity
 }
@@ -165,6 +185,24 @@ func quarterTurnsFromMeta(p *PlacementMeta) int {
 	return ((int(quarters) % 4) + 4) % 4
 }
 
+// stretchStep is the ratio of the two scales of a picture from one step of its printed proportions to the next: a circle a tenth wider than
+// high is still seen as one.
+const stretchStep = 1.25
+
+// stretchSteps tells how far the picture is printed wider (above 0) or higher (below 0) than its file is: \includegraphics with a width and a
+// height of its own makes an ellipse of a circle, and a description of the circle is no longer right.
+func stretchSteps(matrix []any) int {
+	if len(matrix) != 6 {
+		return 0
+	}
+	m := geometry.Numbers(matrix, 6)
+	across, down := math.Hypot(m[0], m[1]), math.Hypot(m[2], m[3])
+	if across == 0 || down == 0 {
+		return 0
+	}
+	return int(math.Round(float64(math.Log(across/down) / math.Log(stretchStep))))
+}
+
 func sameBox(first, second []float64) bool {
 	for index := range first {
 		if geometry.BPToSP(first[index]) != geometry.BPToSP(second[index]) {
@@ -185,11 +223,14 @@ type Place struct {
 // GroupFigures gives a file one form while retaining each placement's
 // context. Prefer the first use needing a sidecar over uses with source text.
 func GroupFigures(occurrences []*Figure) []*Figure {
-	type key struct{ file, name string }
+	type key struct {
+		file, name string
+		whole      bool
+	}
 	byFile := map[key][]*Figure{}
 	var order []key
 	for _, f := range occurrences {
-		k := key{f.File, f.Key}
+		k := key{f.File, f.Key, f.whole}
 		if _, found := byFile[k]; !found {
 			order = append(order, k)
 		}

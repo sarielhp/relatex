@@ -134,6 +134,7 @@ func furnCompact(text string) string {
 type furnEdges struct {
 	lines      [][]furnWord
 	head, foot int
+	rows       []string // the page's recorded rows
 }
 
 // furnRecorded is the recorded furniture of each layout page (index i is page i+1); nil
@@ -149,6 +150,7 @@ func furnRecordedPages(pages []LayoutPage, record furnRecord, styles furnStyles)
 	for index, page := range pages {
 		number := pageNumberOf(page, index)
 		out[index] = furnStyledEdges(page, record[number], styles[number])
+		out[index].rows = record[number]
 	}
 	return out
 }
@@ -176,6 +178,7 @@ func furnStyledEdges(page LayoutPage, rows []string, styles []furnRowRuns) furnE
 		return furnEdges{}
 	}
 	lines, _ := furnSortedLines(layoutLines(page))
+	rows, styles = furnWrappedRows(lines, rows, styles)
 	compact := make([]furnRow, len(rows))
 	for index, row := range rows {
 		runs := furnRowRuns{}
@@ -206,11 +209,13 @@ func furnMatchEdges(lines [][]furnWord, rows []string, compact []furnRow, bottom
 	}
 	for (open[0] || open[1]) && edges.head+edges.foot < len(lines) {
 		if open[side] {
-			line := lines[edges.head]
+			at := edges.head
 			if side == 1 {
-				line = lines[len(lines)-1-edges.foot]
+				at = len(lines) - 1 - edges.foot
 			}
-			open[side] = furnLineRecorded(line, rows, compact, used)
+			line := lines[at]
+			line, open[side] = furnLineRecorded(line, rows, compact, used)
+			lines[at] = line
 			if open[side] && side == 0 {
 				edges.head++
 			} else if open[side] {
@@ -243,14 +248,15 @@ func (e furnEdges) furnSplit(blockTop float64) (head, foot [][]furnWord) {
 }
 
 // furnLineRecorded reports whether the line's text is a run of the page's unused rows
-// (compact: the rows compacted), marking them used and the line's kerned words
-// (furnMarkKerned).
-func furnLineRecorded(line []furnWord, rows []string, compact []furnRow, used []bool) bool {
+// (compact: the rows compacted), marking them used, with the line's kerned words marked
+// (furnMarkKerned) and its folio rows cut off the words beside them (furnCutFolioRows).
+func furnLineRecorded(line []furnWord, rows []string, compact []furnRow, used []bool) ([]furnWord, bool) {
 	text := furnLineText(line)
 	chosen := []int{}
 	if text.text == "" || !furnCover(text, 0, compact, 0, used, &chosen) {
-		return false
+		return line, false
 	}
+	line = furnCutFolioRows(line, compact, chosen)
 	furnMarkKerned(line, rows, chosen)
 	style := furnStyle{}
 	for _, index := range chosen {
@@ -263,7 +269,7 @@ func furnLineRecorded(line []furnWord, rows []string, compact []furnRow, used []
 	if style != (furnStyle{}) {
 		line[0].style = style
 	}
-	return true
+	return line, true
 }
 
 // furnCover reports whether the line's text from byte at on is the concatenation of unused

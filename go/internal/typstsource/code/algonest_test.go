@@ -72,7 +72,7 @@ func blockSpans(blocks []algoBlock) [][2]int {
 func TestAlgorithmBlocksFromPrintAndTicks(t *testing.T) {
 	want := [][2]int{{1, 3}, {3, 3}}
 	ctx, segments := nestCtx([]float64{100, 112, 124, 136, 148}, true)
-	blocks := AlgorithmBlocks(ctx, segments)
+	blocks := algorithmBlocks(ctx, segments)
 	if got := blockSpans(blocks); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("blocks by print = %v, want %v", got, want)
 	}
@@ -81,23 +81,23 @@ func TestAlgorithmBlocksFromPrintAndTicks(t *testing.T) {
 	}
 
 	ctx, segments = nestCtx([]float64{100, 112, 124, 136, 148}, false)
-	if got := blockSpans(AlgorithmBlocks(ctx, segments)); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+	if got := blockSpans(algorithmBlocks(ctx, segments)); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("noend blocks by print = %v, want %v", got, want)
 	}
 
 	ctx, segments = nestCtx(nil, true)
-	if got := blockSpans(AlgorithmBlocks(ctx, segments)); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+	if got := blockSpans(algorithmBlocks(ctx, segments)); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("blocks by ticks = %v, want %v", got, want)
 	}
 
 	ctx, segments = nestCtx(nil, false)
-	if blocks := AlgorithmBlocks(ctx, segments); blocks != nil {
+	if blocks := algorithmBlocks(ctx, segments); blocks != nil {
 		t.Errorf("noend blocks without print = %v, want none", blockSpans(blocks))
 	}
 
 	// Line 5 at 148 stands past the 26pt bar's foot (138) by more than half its distance from line 4.
 	ctx, segments = nestCtx([]float64{100, 112, 124, 136, 148}, false)
-	if got := blockSpans(AlgorithmBlocks(ctx, segments)); len(got) != 2 || got[0] != [2]int{1, 3} {
+	if got := blockSpans(algorithmBlocks(ctx, segments)); len(got) != 2 || got[0] != [2]int{1, 3} {
 		t.Errorf("blocks = %v, want lines 2-4 first", got)
 	}
 }
@@ -106,7 +106,7 @@ func TestAlgorithmBlocksFromPrintAndTicks(t *testing.T) {
 // forced break stands beside a block.
 func TestNestedLinesMarkup(t *testing.T) {
 	ctx, segments := nestCtx([]float64{100, 112, 124, 136, 148}, true)
-	blocks := AlgorithmBlocks(ctx, segments)
+	blocks := algorithmBlocks(ctx, segments)
 	got := nestedLines([]string{"one", "two", "three", "four", "five"}, blocks)
 	block := "#context block(above: par.spacing, below: par.spacing, stroke: (left: 0.4pt + black), inset: (left: 1em))["
 	tick := "#place(bottom + left, dx: -1em, line(length: 5pt, stroke: 0.4pt + black))"
@@ -173,13 +173,13 @@ func floatOf(contents [][]*paperdoc.Span, tops []float64) (*core.Ctx, []Segment)
 func TestAlgorithmBlocksUnreadable(t *testing.T) {
 	ctx, segments := floatOf([][]*paperdoc.Span{{textSpan("1 for do"), barSpan(12)}, {textSpan("2 x;")}, {textSpan("3 if then"), barSpan(4)}},
 		[]float64{100, 112, 124})
-	if blocks := AlgorithmBlocks(ctx, segments); blocks != nil {
+	if blocks := algorithmBlocks(ctx, segments); blocks != nil {
 		t.Errorf("bar on the last line: blocks = %v, want none", blockSpans(blocks))
 	}
 	// Line 1's 2pt bar covers line 2 only; line 2's bar opens a block at line 3, outside it.
 	ctx, segments = floatOf([][]*paperdoc.Span{{textSpan("1 for do"), barSpan(2)}, {textSpan("2 if then"), barSpan(30)}, {textSpan("3 x;")}, {textSpan("4 y;")}},
 		[]float64{100, 112, 124, 136})
-	if blocks := AlgorithmBlocks(ctx, segments); blocks != nil {
+	if blocks := algorithmBlocks(ctx, segments); blocks != nil {
 		t.Errorf("bar ending its enclosing block: blocks = %v, want none", blockSpans(blocks))
 	}
 }
@@ -188,7 +188,7 @@ func TestAlgorithmBlocksUnreadable(t *testing.T) {
 // the print (at 138) while line 4's two ticks close both blocks there.
 func TestAlgorithmBlocksTicksOverrulePrint(t *testing.T) {
 	ctx, segments := nestCtx([]float64{100, 112, 124, 136, 140}, true)
-	if got := blockSpans(AlgorithmBlocks(ctx, segments)); len(got) != 2 || got[0] != [2]int{1, 3} || got[1] != [2]int{3, 3} {
+	if got := blockSpans(algorithmBlocks(ctx, segments)); len(got) != 2 || got[0] != [2]int{1, 3} || got[1] != [2]int{3, 3} {
 		t.Errorf("blocks = %v, want the ticks' lines 2-4 and 4", got)
 	}
 }
@@ -210,7 +210,7 @@ func TestAlgorithmBlocksMathLine(t *testing.T) {
 	ctx.Page.Printed = pagesetup.NewPrintedPages(pages).
 		WithTops(map[string]float64{"la": 100, "lc": 124, "ld": 136, "le": 152, "f2": 102}).
 		WithBaselines(map[string]float64{"f2": 112})
-	if got := blockSpans(AlgorithmBlocks(ctx, segments)); len(got) != 1 || got[0] != [2]int{1, 3} {
+	if got := blockSpans(algorithmBlocks(ctx, segments)); len(got) != 1 || got[0] != [2]int{1, 3} {
 		t.Errorf("blocks = %v, want lines 2-4", got)
 	}
 }
@@ -235,8 +235,19 @@ func TestAlgorithmBlocksIfElse(t *testing.T) {
 		{textSpan("1 if then"), barSpan(4)}, {textSpan("2 x;")},
 		{textSpan("3 else"), barSpan(4)}, {textSpan("4 y;"), tickSpan()}, {textSpan("5 z;")},
 	}, []float64{100, 112, 124, 136, 148})
-	blocks := AlgorithmBlocks(ctx, segments)
+	blocks := algorithmBlocks(ctx, segments)
 	if got := blockSpans(blocks); len(got) != 2 || got[0] != [2]int{1, 1} || got[1] != [2]int{3, 3} || blocks[0].tick != nil || blocks[1].tick == nil {
 		t.Errorf("blocks = %v, want line 2 (no tick) and line 4 (its tick)", got)
+	}
+}
+
+// The colour behind the text of a box takes no room: it is no frame line.
+func TestABackgroundIsNoFrameLine(t *testing.T) {
+	width, back, height, depth, none, ink := int64(20138549), int64(-20138549), int64(893162), int64(0), int64(0), "#cfd3d4"
+	ground := &paperdoc.Span{Type: "rule", WidthSP: &width, HeightSP: &height, DepthSP: &depth, MarginLeftSP: &none, MarginRightSP: &back, Color: &ink}
+	line := *ground
+	line.MarginRightSP = &none
+	if flatRule(ground) || !flatRule(&line) {
+		t.Errorf("background %v, line %v", flatRule(ground), flatRule(&line))
 	}
 }

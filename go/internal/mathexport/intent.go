@@ -27,6 +27,11 @@ func ProjectPageTyped(root *Node, authorTeX, annotationTeX string, macros mathin
 	projected, _ := projectFormulaTyped(root, authorTeX, annotationTeX, macros, nil)
 	softFences(projected)
 	labelsRight(projected)
+	leaveItalicRoom(projected)
+	tuckSubscripts(projected)
+	markPairs(projected)
+	fullTexts(projected)
+	heardOnPage(projected)
 	return projected.String()
 }
 
@@ -39,29 +44,55 @@ func AppliedSpeechHints(root *Node, authorTeX string, macros mathintent.Macros) 
 }
 
 func projectFormulaTyped(root *Node, authorTeX, annotationTeX string, macros mathintent.Macros, speech []mathintent.Speech) (*Node, []string) {
+	return projectFormulaMeanings(root, authorTeX, annotationTeX, macros, speech, meaningPass{})
+}
+
+// meaningPass is the formula hash and meaning drafts a projection applies after cloning, and
+// where to leave what became of them when a caller asks.
+type meaningPass struct {
+	hash   string
+	drafts []MeaningDraft
+	report *MeaningReport
+}
+
+// projectFormulaMeanings projects a formula, applying meaning drafts on the fresh clone right
+// after cloning, where the draft node paths still match the collector's MathML.
+func projectFormulaMeanings(root *Node, authorTeX, annotationTeX string, macros mathintent.Macros, speech []mathintent.Speech, pass meaningPass) (*Node, []string) {
 	copied := root.Clone()
-	applyVariant(copied, "", false)
+	var report MeaningReport
+	if len(pass.drafts) > 0 {
+		report = ApplyMeaningsHashed(copied, pass.hash, pass.drafts)
+	}
+	joinStruck(copied)
+	joinArrows(copied)
+	rowLimitSigns(copied)
+	operatorLetters(copied)
+	styleFormula(copied)
 	var reading mathintent.Reading
 	if authorTeX != "" {
 		reading = mathintent.Read(authorTeX, macros, speech...)
 	}
 	symbols := hintedSymbols(copied, reading)
-	cleanSpeechRows(copied, &accentNames{}, symbols)
+	cleanSpeechWith(copied, symbols)
 	if annotationTeX != "" {
 		annotate(copied, annotationTeX)
 	}
 	// Intent reads the author's own TeX only: the formula TeX is the MathML again and states
 	// no meaning the MathML does not. After the annotation, so new rows go inside its
-	// presentation and never become it.
+	// presentation and never become it. The author's intent wins over any meaning.
 	var keys []string
 	if authorTeX != "" {
-		keys = ApplyIntent(copied, reading)
+		keys = applyIntentWith(copied, reading, report.override())
 		for i, key := range keys {
 			if command, ok := symbols[key]; ok {
 				keys[i] = command
 			}
 		}
 	}
+	if pass.report != nil {
+		*pass.report = report
+	}
+	moveNameLimits(copied)
 	return copied, keys
 }
 
@@ -125,10 +156,11 @@ var intentRules = []intentRule{
 	{mathintent.Bra, bras},
 }
 
-// ApplyIntent gives the formula's constructs the intent its source reading
-// states and returns the printed names of operators that took speech hints.
-func ApplyIntent(math *Node, reading mathintent.Reading) []string {
-	names := &argNames{}
+// applyIntentWith gives the formula's constructs the intent its source reading
+// states and returns the printed names of operators that took speech hints;
+// override, when set, records meaning writes so the author's intent wins.
+func applyIntentWith(math *Node, reading mathintent.Reading, override *meaningOverride) []string {
+	names := &argNames{meaning: override}
 	for _, rule := range intentRules {
 		count := reading.Count(rule.concept)
 		if count == 0 {
@@ -272,12 +304,15 @@ func speechIntent(operator *Node, name string, speech mathintent.Speech, names *
 		return false
 	}
 	row := wrap(unit.Parent, unit, argument)
-	row.SetAttribute("intent", concept+"($"+names.of(argument)+")")
+	names.set(row, concept+"($"+names.of(argument)+")")
 	return true
 }
 
 // argNames hands out the formula's argument names: a1, a2...
-type argNames struct{ next int }
+type argNames struct {
+	next    int
+	meaning *meaningOverride
+}
 
 // of is the node's argument name, given it now when it has none. A row of the formula gets a new
 // mrow around it to carry the name: only new rows carry intent or arg, so the acceptance can tell
@@ -287,9 +322,27 @@ func (a *argNames) of(node *Node) string {
 		node = wrap(node.Parent, node, node)
 	}
 	if name, ok := node.Attribute("arg"); ok {
-		return name
+		if a.meaning == nil || !a.meaning.args[node] {
+			return name
+		}
+		delete(a.meaning.args, node)
+		node.RemoveAttribute("arg")
 	}
 	return a.assign(node)
+}
+
+// set gives node the author's intent, replacing one a meaning wrote and clearing the meaning's
+// argument names below it.
+func (a *argNames) set(node *Node, intent string) {
+	if node.Has("intent") {
+		if a.meaning == nil || !a.meaning.intents[node] {
+			return
+		}
+	}
+	node.SetAttribute("intent", intent)
+	if a.meaning != nil {
+		a.meaning.clearBelow(node)
+	}
 }
 
 // assign gives the node the next argument name.

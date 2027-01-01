@@ -7,6 +7,7 @@ import (
 	"github.com/sarielhp/relatex/internal/typstsource/core"
 	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
 	"github.com/sarielhp/relatex/internal/typstsource/text"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -47,6 +48,42 @@ func recordedWidthsArg(grid *paperdoc.Grid, cells []*paperdoc.Cell, columns int,
 	if body != nil {
 		if gap, present := body.vFake[len(widths)]; present {
 			parts = append(parts, text.FormatPoints(gap))
+		}
+	}
+	return "(" + strings.Join(parts, ", ") + ",)"
+}
+
+// blankColumnsArg is the columns argument of a table with a column that prints nothing, the space between two parts of
+// its head: that column at its recorded width, every other as wide as its content. As wide as its content it was gone,
+// and the rules under the parts ran into one another (papers6/0618 Table 1). Empty when the table has no such column.
+func blankColumnsArg(grid *paperdoc.Grid, cells []*paperdoc.Cell, columns int, body *tableBody) string {
+	widths, ok := recordedColumnWidths(grid, cells, columns)
+	if !ok {
+		return ""
+	}
+	filled := make([]bool, columns)
+	for _, cell := range cells {
+		column := ReqInt(cell.Column, "column")
+		if ReqInt(cell.Colspan, "colspan") == 1 && column >= 0 && column < columns && (cellHasContent(cell) || len(cell.Children) > 0) {
+			filled[column] = true
+		}
+	}
+	if !slices.Contains(filled, false) {
+		return ""
+	}
+	parts := []string{}
+	for column := range columns + 1 {
+		if body != nil {
+			if gap, present := body.vFake[column]; present {
+				parts = append(parts, text.FormatPoints(gap))
+			}
+		}
+		switch {
+		case column == columns:
+		case filled[column]:
+			parts = append(parts, "auto")
+		default:
+			parts = append(parts, text.FormatPoints(widths[column]))
 		}
 	}
 	return "(" + strings.Join(parts, ", ") + ",)"
@@ -147,14 +184,47 @@ func sumsToGridWidth(grid *paperdoc.Grid, widths []float64) bool {
 // tableWraps reports whether a grid has a wrapping column: a cell the model
 // marks wrap (a p/m/b or X column's cell, whatever text it holds), or a
 // wrapping column type in the preamble the model records (p{...}, X, ...).
+// Where the preamble has none, a cell that holds only formulas does not count in
+// a table LaTeX printed past its own width: the label of a \rdelim stands out of
+// its narrow column there, and a table stretched to the text took the label off
+// the page (slides/0018).
 func tableWraps(grid *paperdoc.Grid, cells []*paperdoc.Cell) bool {
-	for _, cell := range cells {
-		if wrapping, ok := cell.Extra["wrap"].(bool); ok && wrapping {
-			return true
-		}
-	}
 	preamble, _ := grid.Extra["native_preamble"].(string)
-	return preambleWraps(preamble)
+	if preambleWraps(preamble) {
+		return true
+	}
+	outside := printsPastWidth(grid)
+	return slices.ContainsFunc(cells, func(cell *paperdoc.Cell) bool {
+		wrapping, _ := cell.Extra["wrap"].(bool)
+		return wrapping && !(outside && onlyFormulas(cell))
+	})
+}
+
+// onlyFormulas reports whether a cell holds formulas and nothing else.
+func onlyFormulas(cell *paperdoc.Cell) bool {
+	return len(cell.Content) > 0 && len(cell.Children) == 0 &&
+		!slices.ContainsFunc(cell.Content, func(span *paperdoc.Span) bool { return span.Type != "math" })
+}
+
+// printsPastWidth reports whether the glyphs LaTeX printed for the grid on one page take more than its recorded width.
+func printsPastWidth(grid *paperdoc.Grid) bool {
+	width := rubynum.Float(grid.Extra["width_sp"])
+	fragments, _ := grid.Extra["native_fragments"].([]any)
+	return width > 0 && slices.ContainsFunc(fragments, func(raw any) bool {
+		fragment, _ := raw.(map[string]any)
+		glyphs, _ := fragment["glyphs"].([]any)
+		left, right := math.Inf(1), math.Inf(-1)
+		for _, item := range glyphs {
+			glyph, _ := item.(map[string]any)
+			baseline, _ := glyph["baseline_sp"].([]any)
+			if len(baseline) == 0 {
+				continue
+			}
+			at := rubynum.Float(baseline[0])
+			left, right = min(left, at), max(right, at+rubynum.Float(glyph["width_sp"]))
+		}
+		return right-left > width
+	})
 }
 
 // preambleWraps reports whether a recorded tabular preamble names a wrapping
@@ -352,6 +422,32 @@ func cellTextSP(cells []*paperdoc.Cell) (int64, float64) {
 	return mode, float64(counts[mode]) / float64(total)
 }
 
+// nativeTextSP is cellTextSP by the glyphs LaTeX printed, formulas among them: the cells of a table of measured values
+// ($63.00 \pm 5.85$) record no text to read a size from (papers5/1364 Table 2). The scripts of its formulas, smaller
+// than their line, do not count against a size.
+func nativeTextSP(grid *paperdoc.Grid) (int64, float64) {
+	counts := map[int64]int64{}
+	fragments, _ := grid.Extra["native_fragments"].([]any)
+	for _, raw := range fragments {
+		fragment, _ := raw.(map[string]any)
+		glyphs, _ := fragment["glyphs"].([]any)
+		for _, item := range glyphs {
+			glyph, _ := item.(map[string]any)
+			counts[int64(rubynum.Float(glyph["size_sp"]))]++
+		}
+	}
+	mode, total := pagesetup.ModalSizeSP(counts), int64(0)
+	for size, count := range counts {
+		if size >= mode {
+			total += count
+		}
+	}
+	if total == 0 {
+		return 0, 0
+	}
+	return mode, float64(counts[mode]) / float64(total)
+}
+
 // minUniformShare is the share of a grid's sized characters its commonest size
 // must hold for the grid to be set at that size. Over the 14 items of the W7
 // compare, all 59 data tables whose cells LaTeX set smaller than the body were
@@ -369,10 +465,14 @@ const minUniformShare = 0.9
 // Zero when the cells or the body record no size, the cells are not smaller
 // than the body, or no one size holds the cells (minUniformShare): such a
 // table keeps the body size, as before.
-func reducedTableSize(ctx *core.Ctx, cells []*paperdoc.Cell) float64 {
-	cell, share := cellTextSP(cells)
+func reducedTableSize(ctx *core.Ctx, grid *paperdoc.Grid, cells []*paperdoc.Cell) float64 {
 	body := recordedBodySP(ctx)
-	if cell <= 0 || body <= 0 || cell >= body || share < minUniformShare {
+	reduced := func(cell int64, share float64) bool { return cell > 0 && cell < body && share >= minUniformShare }
+	cell, share := cellTextSP(cells)
+	if !reduced(cell, share) {
+		cell, share = nativeTextSP(grid)
+	}
+	if !reduced(cell, share) {
 		return 0
 	}
 	typst := typstBodyPt

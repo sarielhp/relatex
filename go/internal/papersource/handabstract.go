@@ -21,8 +21,9 @@ var frontLabel = regexp.MustCompile(`\A(?i:key\s*words?|keywords?|index\s+terms|
 
 // handSetAbstract declares an abstract set by hand, in no role, by its full printed text: the first paragraph before
 // the first heading that opens with the label "Abstract" (papers/0130 `\textbf{Abstract}. Hu et. al …`, papers/0139
-// `{\uno Abstract}.`) and every paragraph after it up to a heading, a block that is no paragraph or a paragraph a
-// front-matter label opens ("Key words.", "PACS:"), each formula as the formula mark ("; printed abstract «…»",
+// `{\uno Abstract}.`) and every paragraph after it up to a heading, a block that is no paragraph and no display formula
+// or a paragraph a front-matter label opens ("Key words.", "PACS:"). A display formula inside the abstract does not end
+// it (papers6/0965): the paragraphs after it are named too. Each formula as the formula mark ("; printed abstract «…»",
 // frontmatter.PrintedAbstract); "" when there is none. The record does not type it (no role marks it): it is declared
 // frontmatter.abstract_missing, and the observed check accepts the loss only when the declared text is the printed
 // abstract in full (author's ruling, 2026-11-22).
@@ -32,7 +33,8 @@ var frontLabel = regexp.MustCompile(`\A(?i:key\s*words?|keywords?|index\s+terms|
 // followed by the abstract: the paragraphs after it are named.
 func handSetAbstract(document *paperdoc.Document) string {
 	if start := handSetAbstractStart(document.Nodes, document.BlockOrder); start >= 0 {
-		return frontmatter.PrintedAbstract(abstractParagraphs(document.Nodes, document.BlockOrder[start:]))
+		texts, _ := abstractParagraphs(document.Nodes, document.BlockOrder[start:])
+		return frontmatter.PrintedAbstract(texts)
 	}
 	return ""
 }
@@ -70,7 +72,8 @@ func handSetFrontLines(document *paperdoc.Document) []string {
 		return nil
 	}
 	lines := []string{}
-	for _, id := range document.BlockOrder[start+len(abstractParagraphs(document.Nodes, document.BlockOrder[start:])):] {
+	_, length := abstractParagraphs(document.Nodes, document.BlockOrder[start:])
+	for _, id := range document.BlockOrder[start+length:] {
 		node := document.Nodes[id]
 		if node == nil {
 			continue
@@ -89,22 +92,26 @@ func handSetFrontLines(document *paperdoc.Document) []string {
 	return lines
 }
 
-// abstractParagraphs are the printed texts of the abstract's paragraphs: the first block and the paragraphs after it,
-// up to a heading, a block that is no paragraph, an empty paragraph or one a front-matter label opens.
-func abstractParagraphs(nodes map[string]*paperdoc.Node, order []string) []string {
-	texts := []string{blockText(nodes[order[0]])}
-	for _, id := range order[1:] {
+// abstractParagraphs are the printed texts of the abstract's paragraphs (the first block and the paragraphs after it,
+// up to a heading, a block that is no paragraph and no display formula, an empty paragraph or one a front-matter label
+// opens), and the number of blocks of order up to the last of them.
+func abstractParagraphs(nodes map[string]*paperdoc.Node, order []string) (texts []string, length int) {
+	texts, length = []string{blockText(nodes[order[0]])}, 1
+	for index, id := range order[1:] {
 		node := nodes[id]
-		if node == nil {
+		if node != nil && node.Type == "display_math" {
+			continue
+		}
+		if node == nil || node.Type != "paragraph" {
 			break
 		}
 		text := blockText(node)
-		if node.Type != "paragraph" || text == "" || frontLabel.MatchString(text) {
+		if text == "" || frontLabel.MatchString(text) {
 			break
 		}
-		texts = append(texts, text)
+		texts, length = append(texts, text), index+2
 	}
-	return texts
+	return texts, length
 }
 
 // blockText is the text a block prints, each formula as the formula mark.

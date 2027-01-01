@@ -2,9 +2,12 @@ package pdftag
 
 import (
 	"bytes"
+	"maps"
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/glyphnames"
 
 	"github.com/sarielhp/relatex/internal/pdffonts"
 )
@@ -21,18 +24,68 @@ func TestSpellingsTakeTheDocumentsSymbols(t *testing.T) {
 		refs = append(refs, glyphRef{2, index})
 	}
 	want := expectedText{text: "d‖x–y.", caps: []bool{true, false, false, false, false, false}}
-	got := spellLeaf(painted, refs, want)
+	got := spellLeaf(painted, refs, want, glyphnames.Table{})
 	if len(got) != 2 || got[glyphRef{2, 1}] != "‖" || got[glyphRef{2, 4}] != "–" {
 		t.Fatalf("spelled %v", got)
 	}
-	if got := spellLeaf(painted, refs, expectedText{text: "d‖z–y."}); got != nil {
+	if got := spellLeaf(painted, refs, expectedText{text: "d‖z–y."}, glyphnames.Table{}); got != nil {
 		t.Fatalf("a different letter respelled: %v", got)
 	}
-	if got := spellLeaf(painted, refs, expectedText{text: "D∥xy."}); got != nil {
+	if got := spellLeaf(painted, refs, expectedText{text: "D∥xy."}, glyphnames.Table{}); got != nil {
 		t.Fatalf("an agreeing leaf respelled: %v", got)
 	}
 	if linkHost("n-1#a12") != "n-1" || linkHost("n-1#title") != "n-1#title" || linkHost("n-1#a") != "n-1#a" {
 		t.Fatal("linkHost")
+	}
+}
+
+// TestAnAccentIsReadWithItsLetter: an accent painted by itself over a letter is read with it, in a line of the contents with its
+// leader dots too; not where the document has another letter, nor one that stands beside the letter.
+func TestAnAccentIsReadWithItsLetter(t *testing.T) {
+	line := func(texts ...string) (glyphs []paintedGlyph) {
+		x := 10.0
+		for _, text := range texts {
+			switch text {
+			case "`":
+				glyphs = append(glyphs, paintedGlyph{text: text, baseline: [2]float64{x + 1, 100}, advance: 3})
+				continue
+			case " ":
+				x += 5
+				continue
+			case ".":
+				x += 5
+			}
+			glyphs = append(glyphs, paintedGlyph{text: text, baseline: [2]float64{x, 100}, advance: 5})
+			x += 5
+		}
+		return glyphs
+	}
+	accented := map[glyphRef]string{{1, 1}: "", {1, 2}: "à"}
+	apart := line("t", "`", "a")
+	apart[1].baseline[0] -= 4
+	after := line("c", "`", "t")
+	after[1].text, after[1].baseline[0] = "¸", 11
+	for _, test := range []struct {
+		glyphs []paintedGlyph
+		model  string
+		want   map[glyphRef]string
+	}{
+		{line("t", "`", "a"), "tà", accented},
+		{line("t", "`", "\u0131"), "tì", map[glyphRef]string{{1, 1}: "", {1, 2}: "ì"}},
+		{line("t", "`", "a", ".", ".", ".", " ", "5"), "tà5", accented},
+		{line("t", "`", "a"), "tá", nil},
+		{apart, "tà", nil},
+		{line("t", "`", "a", "b", "c"), "xytà", accented},
+		{line("t", "`", "a", "b", "c"), "xyàtbc", nil},
+		{after, "çt", map[glyphRef]string{{1, 0}: "ç", {1, 1}: ""}},
+	} {
+		var refs []glyphRef
+		for index := range test.glyphs {
+			refs = append(refs, glyphRef{1, index})
+		}
+		if got := spellLeaf(map[int][]paintedGlyph{1: test.glyphs}, refs, expectedText{text: test.model}, glyphnames.Table{}); !maps.Equal(got, test.want) {
+			t.Errorf("%s: %v, want %v", test.model, got, test.want)
+		}
 	}
 }
 
@@ -44,7 +97,7 @@ func TestSpellingsLeaveDifferentSymbolsAlone(t *testing.T) {
 		glyphs := []paintedGlyph{{text: "a"}, {text: c.glyph}, {text: "b"}}
 		refs := []glyphRef{{1, 0}, {1, 1}, {1, 2}}
 		want := expectedText{text: "a" + c.model + "b"}
-		if got := spellLeaf(map[int][]paintedGlyph{1: glyphs}, refs, want); got != nil {
+		if got := spellLeaf(map[int][]paintedGlyph{1: glyphs}, refs, want, glyphnames.Table{}); got != nil {
 			t.Errorf("%s for %s respelled: %v", c.glyph, c.model, got)
 		}
 		read := glyphText(glyphs, newGlyphRoles(glyphs), []int{0, 1, 2})
@@ -60,9 +113,9 @@ func TestActualTextIsWrittenAndReadBack(t *testing.T) {
 	items := interpretTest(t, "BT /F1 10 Tf 100 700 Td (a|b) Tj ET")
 	tags := &pageTags{leafOf: func(int) string { return "p" }, objects: map[int]string{},
 		roleOf:  func(string) string { return "P" },
-		spelled: func(ordinal int) string { return map[int]string{1: "‖"}[ordinal] }}
+		spelled: func(ordinal int) (string, bool) { return "‖", ordinal == 1 }}
 	content, marks := rewrite(items, tags)
-	want := "/P <</MCID 0>> BDC\n[<61>] TJ\n/Span <</ActualText <FEFF2016>>> BDC\n[<7C> ] TJ\nEMC\n[<62>] TJ\nEMC\n"
+	want := "/P <</MCID 0>> BDC\n[(a)] TJ\n/Span <</ActualText <FEFF2016>>> BDC\n[(|) ] TJ\nEMC\n[(b)] TJ\nEMC\n"
 	if !strings.Contains(string(content), want) || len(marks) != 1 {
 		t.Fatalf("content %q, marks %v", content, marks)
 	}
@@ -121,8 +174,8 @@ func TestStretchedGlyphIsScaledToItsOldAdvance(t *testing.T) {
 	var out bytes.Buffer
 	writeCompensated(&out, show, nil, stretched)
 	got := out.String()
-	if !strings.HasPrefix(got, "[<41> ] TJ\n105.769231 Tz\n[<20> -8.333333 ] TJ\n110 Tz\n") || !strings.Contains(got, "111.310996 Tz\n[<4D> 0.090741 ] TJ\n110 Tz\n") ||
-		!strings.HasSuffix(got, "110 Tz\n[-50 <41> ] TJ\n") {
+	if !strings.HasPrefix(got, "[(A) ] TJ\n105.769231 Tz\n[( ) -8.333333 ] TJ\n110 Tz\n") || !strings.Contains(got, "111.310996 Tz\n[(M) 0.090741 ] TJ\n110 Tz\n") ||
+		!strings.HasSuffix(got, "110 Tz\n[-50 (A) ] TJ\n") {
 		t.Fatalf("content %q", got)
 	}
 	for _, code := range []byte{'M', ' '} {
@@ -142,4 +195,44 @@ func TestStretchedGlyphIsScaledToItsOldAdvance(t *testing.T) {
 
 func interpretResources() pdfDict {
 	return pdfDict{"/Font": pdfDict{"/F1": pdfDict{"/Subtype": pdfStringValue("/Type1")}}}
+}
+
+// latexsym's \Box reads "2" by the PDF's ToUnicode; the font names the glyph, and the table gives the name the
+// square the model holds (papers 0182). Without that evidence the digit is never respelled.
+func TestSpellLeafByTheFontsGlyphName(t *testing.T) {
+	painted := map[int][]paintedGlyph{1: {{text: "."}, {text: "2", font: "LASY10", glyph: "a50"}}}
+	refs, want := []glyphRef{{1, 0}, {1, 1}}, expectedText{text: ".\u25a1"}
+	names := glyphnames.Table{Fonts: map[string]map[string]string{"lasy10": {"a50": "\u25a1"}}}
+	if got := spellLeaf(painted, refs, want, names); got[glyphRef{1, 1}] != "\u25a1" {
+		t.Fatalf("respelled %v", got)
+	}
+	if got := spellLeaf(painted, refs, want, glyphnames.Table{}); got != nil {
+		t.Fatalf("respelled without the name: %v", got)
+	}
+}
+
+// A bitmap font names no glyph: ifsym10's \Telephone, slot 40, reads "(" (papers6/0584). Its glyph gets the model's
+// symbol when a font the table names by slot has it there; another symbol, and a named font's glyph, stay.
+func TestSpellLeafByABitmapFontsSlot(t *testing.T) {
+	names := glyphnames.Table{Fonts: map[string]map[string]string{"ifsym10": {"40": "\u260e", "0": "\u2709"}}}
+	refs := []glyphRef{{1, 0}}
+	for _, c := range []struct{ font, slot, want, respelled string }{
+		{"F26", "40", "\u260e", "\u260e"}, {"F26", "0", "\u260e", ""}, {"F26", "40", "\u2709", ""}, {"CMR10", "40", "\u260e", ""},
+	} {
+		painted := map[int][]paintedGlyph{1: {{text: "(", font: c.font, glyph: c.slot}}}
+		if got := spellLeaf(painted, refs, expectedText{text: c.want}, names); got[refs[0]] != c.respelled {
+			t.Errorf("%s slot %s for %s: respelled %v", c.font, c.slot, c.want, got)
+		}
+	}
+}
+
+// A sign printed on its side is the one it looks like, which the document has (papers3/0726); upright it is not.
+func TestASignOnItsSideIsSpelledAsItLooks(t *testing.T) {
+	for fall, want := range map[float64]string{9: "◀", 0: ""} {
+		painted := map[int][]paintedGlyph{1: {{text: "a", advance: 5}, {text: "▲", fall: fall, advance: 9 - fall}}}
+		got := spellLeaf(painted, []glyphRef{{1, 0}, {1, 1}}, expectedText{text: "a◀"}, glyphnames.Table{})
+		if got[glyphRef{1, 1}] != want {
+			t.Errorf("fall %v: %v", fall, got)
+		}
+	}
 }

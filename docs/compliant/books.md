@@ -1,6 +1,6 @@
-[Walkthrough](walkthrough.md) · [Start](README.md) · [Beamer Slides](slides.md) · [Notes & Homeworks](notes-and-homeworks.md) · **Books** · [Reference Manual](../guide/index.md)
-
 # Quickstart: Multi-Chapter Course Notes & Textbooks
+
+[All pages for instructors](README.md)
 
 For documents with `\chapter` (`book`, `report` or `memoir`). Official guidance: [Documents Guide](https://digitalaccessibility.illinois.edu/guides/documents).
 
@@ -12,7 +12,7 @@ From the folder holding `notes.tex`:
 relatex notes.tex --accessible
 ```
 
-reLaTeX splits the HTML into one linked page per chapter, with a contents page, index and cross-chapter links. File names and checks: [books reference](../guide/books.md).
+reLaTeX splits the HTML into one linked page per chapter, with a contents page, links between chapters, and the book's index if it prints one. File names and checks: [books reference](../guide/books.md).
 
 ## What to check
 

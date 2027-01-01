@@ -13,6 +13,7 @@ import (
 // insetFloats places a table inside a parent float with page space reserved.
 type insetFloats struct{}
 
+func (insetFloats) BeginPass()                                    {}
 func (insetFloats) WideFloatOptions(*paperdoc.Node) string        { return "" }
 func (insetFloats) ParentFloatedIn(string, string, core.Env) bool { return true }
 func (insetFloats) WholeTableReserveFor(string, core.Env) float64 { return 0 }
@@ -66,7 +67,7 @@ func TestTallTableTextEdgesMatchModelHeight(t *testing.T) {
 		t.Fatalf("model height = %v, want 504", modelHeight)
 	}
 	out := Table(ctx, core.Env{TableFloat: &paperdoc.Node{}}, grid)
-	geometry := tableGeometryFor(grid, grid.Cells, 8, false, nil, true)
+	geometry := tableGeometryFor(grid, grid.Cells, 8, false, nil)
 	if geometry == nil || !geometry.hasDefault || !geometry.hasStrut {
 		t.Fatalf("tall table got no default inset/strut (geometry %+v)", geometry)
 	}
@@ -101,7 +102,7 @@ func TestZeroInsetOverridesNonzeroDefault(t *testing.T) {
 		insetCell(1, 1, 1, 550500, 235932, 3*65536),
 	}
 	grid := insetGrid(2, cells...)
-	geometry := tableGeometryFor(grid, cells, 2, false, nil, true)
+	geometry := tableGeometryFor(grid, cells, 2, false, nil)
 	if geometry == nil {
 		t.Fatal("short table got no geometry")
 	}
@@ -132,7 +133,7 @@ func TestShortTableKeepsRecordedRecordedInsetAndOverrides(t *testing.T) {
 		insetCell(1, 1, 1, 5*65536, 2*65536, 3*65536),
 	}
 	grid := insetGrid(2, cells...)
-	geometry := tableGeometryFor(grid, cells, 2, false, nil, true)
+	geometry := tableGeometryFor(grid, cells, 2, false, nil)
 	if geometry == nil {
 		t.Fatal("short table got no geometry")
 	}
@@ -160,7 +161,7 @@ func TestWrappedOnlyTableHasNoStrut(t *testing.T) {
 	ctx := sizeCtx(sizeDoc())
 	cell := insetCell(0, 0, 1, 550500, 4769870, 3*65536)
 	grid := insetGridPreamble("@{}l@{}", 1, cell)
-	geometry := tableGeometryFor(grid, []*paperdoc.Cell{cell}, 1, false, nil, true)
+	geometry := tableGeometryFor(grid, []*paperdoc.Cell{cell}, 1, false, nil)
 	if geometry == nil {
 		t.Fatal("wrapped-only table got no geometry")
 	}
@@ -187,7 +188,7 @@ func TestBreakableTableUsesRecordedStrut(t *testing.T) {
 			grid.Cells = append(grid.Cells, insetCell(row, column, 1, 550500, 235932, 393216))
 		}
 	}
-	geometry := tableGeometryFor(grid, grid.Cells, 8, false, nil, true)
+	geometry := tableGeometryFor(grid, grid.Cells, 8, false, nil)
 	if geometry == nil {
 		t.Fatal("long table got no geometry")
 	}
@@ -226,7 +227,7 @@ func TestWrappedColumnRowHeightMatchesModel(t *testing.T) {
 	body.Content = []*paperdoc.Span{sizedSpan("soldier, town, attack, group", 717619)}
 	cells := []*paperdoc.Cell{singleLine, header, wrapped, body}
 	grid := insetGridPreamble("@{}lX@{}", 2, cells...)
-	geometry := tableGeometryFor(grid, cells, 2, false, nil, true)
+	geometry := tableGeometryFor(grid, cells, 2, false, nil)
 	if geometry == nil || !geometry.hasStrut {
 		t.Fatalf("wrapped column table got no strut: %+v", geometry)
 	}
@@ -259,7 +260,7 @@ func TestFittedTableScalesInsetAndStrut(t *testing.T) {
 	}
 	grid := insetGrid(2, cells...)
 	grid.Extra["width_sp"] = int64(600 * 65536)
-	fit := tableFit(ctx, grid, cells, 2)
+	fit := tableFit(ctx, core.Env{}, grid, cells, 2)
 	if fit == nil {
 		t.Fatal("600pt grid at the text width got no fit")
 	}
@@ -267,7 +268,7 @@ func TestFittedTableScalesInsetAndStrut(t *testing.T) {
 	if math.Abs(fit.scale-expectedScale) > 1e-6 {
 		t.Fatalf("fit scale = %v, want %v", fit.scale, expectedScale)
 	}
-	geometry := tableGeometryFor(grid, cells, 2, false, fit, true)
+	geometry := tableGeometryFor(grid, cells, 2, false, fit)
 	if geometry == nil || !geometry.hasStrut {
 		t.Fatalf("fitted table got no strut geometry: %+v", geometry)
 	}
@@ -323,7 +324,7 @@ func TestUnparseablePreambleGivesNoGeometry(t *testing.T) {
 	}
 	for _, preamble := range []string{"", "S[table-format=1.2", "@{}c@{"} {
 		grid := insetGridPreamble(preamble, 2, cells...)
-		if geometry := tableGeometryFor(grid, cells, 2, false, nil, true); geometry != nil {
+		if geometry := tableGeometryFor(grid, cells, 2, false, nil); geometry != nil {
 			t.Errorf("preamble %q gave geometry %+v, want nil", preamble, geometry)
 		}
 		out := Table(ctx, core.Env{}, grid)
@@ -346,7 +347,7 @@ func TestOneLineCellsShareRowBaselineEdges(t *testing.T) {
 		insetCell(1, 1, 1, 11*65536, 3*65536, 3*65536),
 	}
 	grid := insetGrid(2, cells...)
-	geometry := tableGeometryFor(grid, cells, 2, false, nil, true)
+	geometry := tableGeometryFor(grid, cells, 2, false, nil)
 	if geometry == nil {
 		t.Fatal("baseline table got no geometry")
 	}
@@ -384,7 +385,7 @@ func TestTableStrutPrefersSmallestRepeatedRow(t *testing.T) {
 		cells = append(cells, insetCell(row, 0, 1, 10*65536, 3*65536, 3*65536))
 	}
 	grid := insetGrid(1, cells...)
-	geometry := tableGeometryFor(grid, cells, 1, false, nil, true)
+	geometry := tableGeometryFor(grid, cells, 1, false, nil)
 	if geometry == nil || !geometry.hasStrut {
 		t.Fatalf("script-heavy table got no strut: %+v", geometry)
 	}
@@ -418,7 +419,7 @@ func TestRowsKeepRecordedHeightWithoutOwnMetrics(t *testing.T) {
 	spacer2.Content = nil
 	cells := []*paperdoc.Cell{noMetrics, sibling, empty, missing, spacer, spacer2}
 	grid := insetGrid(2, cells...)
-	geometry := tableGeometryFor(grid, cells, 2, false, nil, true)
+	geometry := tableGeometryFor(grid, cells, 2, false, nil)
 	if geometry == nil {
 		t.Fatal("sparse table got no geometry")
 	}
@@ -450,15 +451,15 @@ func TestModalInsetTieBreak(t *testing.T) {
 		insetCell(1, 1, 1, 8*65536, 3*65536, 3*65536),
 	}
 	grid := insetGrid(2, cells...)
-	geometry := tableGeometryFor(grid, cells, 2, false, nil, true)
+	geometry := tableGeometryFor(grid, cells, 2, false, nil)
 	if geometry == nil || geometry.defaultInset != (cellInset{left: 3, right: 3}) {
 		t.Errorf("tied modal inset = %+v, want 3/3", geometry)
 	}
 }
 
-// A top-level table directly holding a nested grid (a Fitch proof) keeps T8's
-// zero-vertical inset geometry without emitting #box(height: ...) row struts.
-func TestTableHoldingNestedGridSkipsVerticalRowStruts(t *testing.T) {
+// In a top-level table directly holding a nested grid (a Fitch proof) the text beside the nested grid keeps the strut;
+// the row of the nested grid, whose height is its content, takes no recorded height.
+func TestTableHoldingNestedGridKeepsTheStrutOfItsText(t *testing.T) {
 	ctx := sizeCtx(sizeDoc())
 	innerCell := insetCell(0, 0, 1, 10*65536, 4*65536, 3*65536)
 	inner := insetGrid(1, innerCell)
@@ -469,14 +470,36 @@ func TestTableHoldingNestedGridSkipsVerticalRowStruts(t *testing.T) {
 	textCell := insetCell(1, 1, 1, 11*65536, 3*65536, 3*65536)
 	outer := insetGrid(2, nested, empty, textCell)
 	out := Table(ctx, core.Env{}, outer)
-	if strings.Contains(out, "#box(height:") {
-		t.Errorf("outer nested-grid table emitted row height box:\n%s", out)
+	if !strings.Contains(out, "#set text(top-edge: 14pt, bottom-edge: -3pt)") {
+		t.Errorf("text beside a nested grid has no strut:\n%s", out)
 	}
-	if strings.Contains(out, "top-edge:") {
-		t.Errorf("outer nested-grid table emitted strut text rules:\n%s", out)
-	}
-	geom := tableGeometryFor(outer, outer.Cells, 2, false, nil, true)
+	geom := tableGeometryFor(outer, outer.Cells, 2, false, nil)
 	if geom != nil && geom.rowBox(0) != "" {
 		t.Errorf("rowBox(0) on nested row = %q, want empty", geom.rowBox(0))
+	}
+}
+
+// A fixed-width cell of several lines keeps the strut on each of them though its recorded depth is no larger than
+// its height: an m column is centred on the baseline (papers3/0578).
+func TestCentredCellOfSeveralLinesTakesTheStrut(t *testing.T) {
+	cells := []*paperdoc.Cell{
+		insetCell(0, 0, 1, 8*65536, 3*65536, 3*65536),
+		insetCell(1, 0, 1, 30*65536, 27*65536, 3*65536),
+		insetCell(2, 0, 1, 30*65536, 27*65536, 3*65536),
+	}
+	words := strings.Repeat("several words ", 20)
+	short, long := cells[0], cells[2]
+	cells[1].Content = []*paperdoc.Span{{Type: "text", Text: &words}}
+	long.Content = cells[1].Content
+	for _, cell := range cells {
+		cell.Extra["wrap"], cell.Extra["width_sp"] = true, int64(90*65536)
+	}
+	grid := insetGrid(1, cells...)
+	geometry := tableGeometryFor(grid, cells, 1, false, nil)
+	if top, bottom, ok := geometry.cellTextEdges(long); !ok || top != 8 || bottom != 3 {
+		t.Errorf("edges of the long cell = %v/%v ok=%v, want the strut 8/3", top, bottom, ok)
+	}
+	if cellWraps(short) {
+		t.Error("a short cell was read as wrapped")
 	}
 }

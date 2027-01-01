@@ -34,10 +34,16 @@ type miniPanel struct {
 	subcapAnchors bool             // place subcapOwner's labels before this segment
 	width         float64          // the image's fitted width, in points
 	anchors       bool             // carries its row paragraph's labels (its first panel)
+	beside        bool             // LaTeX printed it beside the panel before it (besidePrevious)
+}
+
+// captioned: a subcaption of its own paragraph follows the picture's.
+func (p *miniPanel) captioned() bool {
+	return len(p.subcapParas) > 0 || p.subcapSpans != nil
 }
 
 func (p *miniPanel) hasSubcap() bool {
-	if len(p.subcapParas) > 0 || p.subcapSpans != nil {
+	if p.captioned() {
 		return true
 	}
 	for _, span := range p.inlineSpans {
@@ -117,6 +123,7 @@ func splitSpansByMarker(spans []*paperdoc.Span) ([][]*paperdoc.Span, []string) {
 	current := []*paperdoc.Span{}
 	label := ""
 	expect := ""
+	words := spansPlainText(spans)
 	for _, span := range spans {
 		if span.Type != "text" {
 			current = append(current, span)
@@ -137,7 +144,7 @@ func splitSpansByMarker(spans []*paperdoc.Span) ([][]*paperdoc.Span, []string) {
 			segments = append(segments, current)
 			labels = append(labels, label)
 			label = text[loc[0]:loc[1]]
-			expect = nextSubcapLabel(label)
+			expect = nextSubcapLabel(label, words)
 			current = []*paperdoc.Span{markup.WithText(span, label)}
 			text = text[loc[1]:]
 			if text == "" {
@@ -176,10 +183,14 @@ func acceptedMarker(text string, expect string, current []*paperdoc.Span) []int 
 var romanLabels = []string{"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv"}
 
 // nextSubcapLabel is the label after "(a)"-style marker: the next letter,
-// number or roman numeral; "" when the form is unknown (no further split).
-func nextSubcapLabel(marker string) string {
+// number or roman numeral; "" when the form is unknown (no further split). (i), (v) and (x) are letters and numerals: words, the whole
+// text, tells which by the label that follows.
+func nextSubcapLabel(marker, words string) string {
 	inner := strings.TrimSuffix(strings.TrimPrefix(marker, "("), ")")
+	roman := nextRomanLabel(inner)
 	switch {
+	case roman != "" && len(inner) == 1 && strings.Contains(words, roman) && !strings.Contains(words, "("+string(inner[0]+1)+")"):
+		return roman
 	case len(inner) == 1 && inner[0] >= 'a' && inner[0] < 'z':
 		return "(" + string(inner[0]+1) + ")"
 	case len(inner) == 1 && inner[0] >= 'A' && inner[0] < 'Z':
@@ -190,14 +201,16 @@ func nextSubcapLabel(marker string) string {
 			return ""
 		}
 		return "(" + strconv.Itoa(number+1) + ")"
-	default:
-		for index, label := range romanLabels {
-			if inner == label && index+1 < len(romanLabels) {
-				return "(" + romanLabels[index+1] + ")"
-			}
-		}
 	}
-	return ""
+	return roman
+}
+
+func nextRomanLabel(numeral string) string {
+	at := slices.Index(romanLabels, numeral)
+	if at < 0 || at+1 == len(romanLabels) {
+		return ""
+	}
+	return "(" + romanLabels[at+1] + ")"
 }
 
 func isAllDigits(text string) bool {
@@ -234,7 +247,7 @@ func usableSegments(segments [][]*paperdoc.Span, labels []string) ([][]*paperdoc
 // or T13's single short caption paragraph where no marker opens it.
 func miniLonePanel(ctx *core.Ctx, env core.Env, facts *Facts, parts []*paperdoc.Node, index int, skipID string) (*miniPanel, int, bool) {
 	node := parts[index]
-	images, eligible := panelParagraph(env, facts, node)
+	images, eligible := panelParagraph(ctx, env, facts, node)
 	if !eligible || len(images) != 1 {
 		return nil, 0, false
 	}
@@ -253,7 +266,7 @@ func miniLonePanel(ctx *core.Ctx, env core.Env, facts *Facts, parts []*paperdoc.
 		consumed++
 	}
 	if len(panel.subcapParas) == 0 {
-		if caption := panelCaption(env, facts, parts, index, skipID); caption != nil {
+		if caption := panelCaption(ctx, env, facts, parts, index, skipID); caption != nil {
 			panel.subcapParas = append(panel.subcapParas, caption)
 			consumed = 2
 		}
@@ -268,7 +281,7 @@ func miniLonePanel(ctx *core.Ctx, env core.Env, facts *Facts, parts []*paperdoc.
 // after the row (the same paper's Fig. 2 and Fig. 10).
 func miniRowPanelGroup(ctx *core.Ctx, env core.Env, facts *Facts, parts []*paperdoc.Node, index int, skipID string) ([]*miniPanel, int, bool) {
 	node := parts[index]
-	images, eligible := panelParagraph(env, facts, node)
+	images, eligible := panelParagraph(ctx, env, facts, node)
 	if !eligible || len(images) < 2 {
 		return nil, 0, false
 	}
@@ -280,6 +293,10 @@ func miniRowPanelGroup(ctx *core.Ctx, env core.Env, facts *Facts, parts []*paper
 	if index+1 < len(parts) {
 		next := parts[index+1]
 		if next.ID != skipID && next.Type != "float_caption" && miniSubcapPara(env, facts, next) {
+			if rows, ok := placedRows(ctx, facts, node, images); ok && len(rows) == len(images) {
+				miniAssignSubcaps(panels[len(panels)-1:], next) // a column of pictures has its caption under the last
+				return panels, 2, true
+			}
 			miniAssignSubcaps(panels, next)
 			return panels, 2, true
 		}
@@ -291,7 +308,7 @@ func miniRowPanelGroup(ctx *core.Ctx, env core.Env, facts *Facts, parts []*paper
 func miniRowPanels(ctx *core.Ctx, node *paperdoc.Node) []*miniPanel {
 	panels := []*miniPanel{}
 	for _, fp := range rowPanels(ctx, node) {
-		panel := &miniPanel{node: node, inlineSpans: fp.spans, width: fp.width, anchors: fp.anchors}
+		panel := &miniPanel{node: node, inlineSpans: fp.spans, width: fp.width, anchors: fp.anchors, beside: fp.beside}
 		for _, span := range fp.spans {
 			if span.Type == "image" {
 				panel.image = span
@@ -431,7 +448,7 @@ func miniRefWidth(ctx *core.Ctx, env core.Env, facts *Facts, first *paperdoc.Nod
 // Typst text width. LaTeX breaks the line before a panel that would overflow
 // it, so no tolerance is added: six 0.26\textwidth subfigures are LaTeX's two
 // rows of three, not four and two. Full-width panels (each the text width)
-// stay one per row, as LaTeX set them.
+// stay one per row, as LaTeX set them. A panel LaTeX printed beside the one before it stays in its row.
 func packMiniLone(panels []*miniPanel, ref float64) [][]*miniPanel {
 	rows := [][]*miniPanel{}
 	row := []*miniPanel{}
@@ -440,8 +457,8 @@ func packMiniLone(panels []*miniPanel, ref float64) [][]*miniPanel {
 		// Widths and ref are rounded to the hundredth of a point (ImageWidthPt, miniRefWidth):
 		// allow half a hundredth per rounded operand, so a row whose recorded widths sum exactly
 		// to the recorded reference (two 261.765pt halves of 523.53pt) does not split on rounding.
-		slack := 0.005*float64(len(row)+2) + floatSlack
-		if len(row) > 0 && width+panel.width > ref+slack {
+		slack := float64(0.005*float64(len(row)+2)) + floatSlack
+		if len(row) > 0 && !panel.beside && width+panel.width > ref+slack {
 			rows = append(rows, row)
 			row, width = nil, 0
 		}
@@ -485,6 +502,7 @@ func miniParseGroup(ctx *core.Ctx, env core.Env, facts *Facts, parts []*paperdoc
 			continue
 		}
 		if panel, count, ok := miniLonePanel(ctx, env, facts, parts, at, skipID); ok {
+			panel.beside = len(lone) > 0 && besidePrevious(ctx, lone[len(lone)-1], panel)
 			lone = append(lone, panel)
 			group.panels++
 			at += count
@@ -493,6 +511,7 @@ func miniParseGroup(ctx *core.Ctx, env core.Env, facts *Facts, parts []*paperdoc
 		break
 	}
 	flush()
+	placeMiniRows(ctx, facts, group)
 	group.consumed = at - index
 	return group, at, group.panels > 0
 }

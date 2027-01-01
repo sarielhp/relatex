@@ -1,9 +1,11 @@
 package pdffonts
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/sarielhp/relatex/internal/glyphnames"
 )
@@ -14,7 +16,8 @@ const replacement = "FFFD"
 
 // completeMap gives every code the pages show a usable ToUnicode value: one the map lacks, or
 // whose value is U+0000, U+FEFF, U+FFFE or private use, is spelled from its glyph name by the
-// tables, else U+FFFD. A font without a map gets one when a validator could not read a shown
+// tables, else U+FFFD; so is every wrong value of a font whose names do not say what it paints, for TeX makes its map
+// from the names (mathabx's ∞ reads "8", misread). A font without a map gets one when a validator could not read a shown
 // glyph through its name (a symbolic font, a name the Adobe Glyph List lacks).
 func (x *Fixer) completeMap(f *font, use Use, names map[int]string) {
 	mapped, width := map[int]string{}, 1
@@ -36,7 +39,7 @@ func (x *Fixer) completeMap(f *font, use Use, names map[int]string) {
 		if f.drawing && value == replacement {
 			continue
 		}
-		if !f.drawing && ((ok && !Unusable(value)) || (!hasMap && names[code] == "" && !x.unnamedTrueType(f))) {
+		if !f.drawing && ((ok && !Unusable(value) && !x.misread(f, names[code], value)) || (!hasMap && names[code] == "" && !x.unnamedTrueType(f))) {
 			continue // readable, or left to the font: no map and no name to spell
 		}
 		mapped[code] = x.spell(f, code, names[code])
@@ -54,6 +57,13 @@ func (x *Fixer) completeMap(f *font, use Use, names map[int]string) {
 	x.Report.Fonts++
 	x.Report.Codes += added
 	x.Report.Replaced += replaced
+}
+
+// misread reports whether a code's value is another character than its glyph paints, in a font that names its glyphs
+// otherwise.
+func (x *Fixer) misread(f *font, name, value string) bool {
+	painted, known := x.table.PaintedIn(baseName(f.dict["/BaseFont"]), name)
+	return known && name != "" && !strings.EqualFold(value, cmp.Or(glyphnames.UTF16Hex(painted), replacement))
 }
 
 // hintedTexts gives the identification of an unnamed embedded TrueType font the usable values its own
@@ -153,7 +163,7 @@ func (x *Fixer) needsMap(f *font, use Use, names map[int]string) bool {
 		return len(use.Codes) > 0
 	}
 	for code := range use.Codes {
-		if names[code] != "" && ((f.symbolic && known) || !x.table.Readable(names[code])) {
+		if names[code] != "" && ((f.symbolic && known) || x.misread(f, names[code], "") || !x.table.Readable(names[code])) {
 			return true
 		}
 	}

@@ -21,7 +21,7 @@ func (p *altReviewProduct) figure(key string) *figdesc.Figure {
 		place := newAltPlace(p.root, []string{p.directory}, p.output)
 		p.output = place.output
 		p.figures = make(map[string]*figdesc.Figure)
-		for _, figure := range figdesc.Figures(p.root, place.document()) {
+		for _, figure := range place.sidecar().NameWholes(figdesc.Figures(p.root, place.document())) {
 			if _, exists := p.figures[figure.Key]; exists {
 				p.figures[figure.Key] = nil
 				continue

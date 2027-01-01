@@ -55,13 +55,23 @@ function M.box_text(register)
   return text
 end
 
+-- A label written before the observer of \bibcite stood: multibib reads the auxiliary file of a second bibliography in the
+-- preamble (\newcites). LaTeX keeps it in \b@KEY, babel with a switch before it; only one of plain text is taken, and only with
+-- multibib: bibunits gives \b@KEY another number in each unit.
+local function defined_label(key)
+  if token.create('newcites').cmdname == 'undefined_cs' then return nil end
+  local label = (token.get_macro('b@' .. key) or ''):gsub('^\\@safe@activesfalse ', '')
+  if label ~= '' and not label:find('[\\{}$~^_]') then return label end
+end
+
 local active_link = false
 function M.native_link_begin(key)
-  local seen = M.printed(labels[key] or '')
-  if not labels[key] then active_link = true; return M.unidentified_link(key, 'no executed bibliography label') end
-  if seen and seen.tex == '' then seen.tex = labels[key] end
+  local label = labels[key] or defined_label(key)
+  local seen = M.printed(label or '')
+  if not label then active_link = true; return M.unidentified_link(key, 'no executed bibliography label') end
+  if seen and seen.tex == '' then seen.tex = label end
   active_link = true
-  M.link_begin(key, labels[key], seen)
+  M.link_begin(key, label, seen)
 end
 
 -- Classes such as named.bst/llncs replace \@citex and expand b@KEY directly, bypassing \@cite@ofmt.

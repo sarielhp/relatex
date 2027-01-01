@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/mathtokens"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
@@ -13,6 +14,9 @@ import (
 var variantCommands = map[string]string{"normal": "mathrm", "bold": "mathbf", "bold-italic": "boldsymbol",
 	"script": "mathcal", "double-struck": "mathbb", "fraktur": "mathfrak", "sans-serif": "mathsf",
 	"monospace": "mathtt", "italic": "mathit"}
+
+// boldCommands are the alphabets \boldsymbol makes bold, by the variant of the bold letters.
+var boldCommands = map[string]string{"bold-script": "mathcal", "bold-fraktur": "mathfrak", "bold-sans-serif": "mathsf"}
 
 // specials are ASCII characters TeX math writes escaped.
 var specials = map[string]string{"{": `\{`, "}": `\}`, "%": `\%`, "#": `\#`, "&": `\&`, "$": `\$`, "_": `\_`, `\`: `\backslash`}
@@ -25,6 +29,9 @@ func token(node *xmltree.Node) string {
 	}
 	if tex, ok := symbols[symbolKey{node.Name, text, node.Attrs["mathvariant"]}]; ok {
 		return tex
+	}
+	if signs := mathml.StruckSigns(text); len(signs) > 0 {
+		return join([]string{`\not`, token(&xmltree.Node{Name: node.Name, Attrs: node.Attrs, Children: []*xmltree.Node{{Text: signs[0]}}})})
 	}
 	if node.Name == "mo" {
 		return classed(node, operator(text))
@@ -110,6 +117,9 @@ func alphabetRun(text, variant string) string {
 		return body
 	case variant == "" || variant == "normal" && !plainLetters:
 		return body
+	}
+	if command, ok := boldCommands[variant]; ok {
+		return `\boldsymbol{\` + command + braced(body) + "}"
 	}
 	command, ok := variantCommands[variant]
 	if !ok {

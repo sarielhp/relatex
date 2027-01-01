@@ -12,7 +12,7 @@ import (
 	"github.com/sarielhp/relatex/internal/typstsource/text"
 )
 
-// tableFit is a table wider than the Typst text width fitted to it, as LaTeX
+// tableFit is a table wider than the room it has (tableRoom) fitted to it, as LaTeX
 // fitted it with \resizebox{\linewidth}: its columns keep the proportions the
 // model records (column_widths_sp) as fr tracks filling the width, and its
 // text is set at the cells' recorded size scaled by the same factor, so a
@@ -25,7 +25,7 @@ type tableFitResult struct {
 	widths []float64 // the recorded column widths, in points, per column
 }
 
-func tableFit(ctx *core.Ctx, grid *paperdoc.Grid, cells []*paperdoc.Cell, columns int) *tableFitResult {
+func tableFit(ctx *core.Ctx, env core.Env, grid *paperdoc.Grid, cells []*paperdoc.Cell, columns int) *tableFitResult {
 	widthSP := rubynum.Float(grid.Extra["width_sp"])
 	widths := []float64{}
 	if listed, ok := grid.Extra["column_widths_sp"].([]any); ok {
@@ -42,7 +42,15 @@ func tableFit(ctx *core.Ctx, grid *paperdoc.Grid, cells []*paperdoc.Cell, column
 		return nil
 	}
 	widthPt := geometry.SPToBP(widthSP)
-	if widthPt <= ctx.TextWidthPt() {
+	room, size := tableRoom(ctx, env), tableFontSize(cells)
+	if ctx.Page.Note != "" && size == 0 {
+		// A table of formulas in the narrower column of a paper LaTeX set in two (decision 211): Typst sets a formula
+		// up to 5% wider than LaTeX, and no line of it breaks (papers5/1407 Table VIII).
+		room /= pagesetup.FormulaSpread
+		native, _ := nativeTextSP(grid)
+		size = geometry.SPToBP(float64(native))
+	}
+	if widthPt <= room {
 		return nil
 	}
 	if len(widths) != columns {
@@ -51,13 +59,27 @@ func tableFit(ctx *core.Ctx, grid *paperdoc.Grid, cells []*paperdoc.Cell, column
 			widths[index] = widthPt / float64(columns)
 		}
 	}
-	scale := ctx.TextWidthPt() / widthPt
-	size := tableFontSize(cells)
+	scale := room / widthPt
+	if env.TableRoomPt > 0 {
+		scale /= pagesetup.FormulaSpread // no cell of tables fitted together breaks its line, nor does a formula wider in Typst
+	}
 	if size == 0 {
 		size = 11
 	}
 	size = text.RubyRound(size * scale)
 	return &tableFitResult{size: size, scale: scale, widths: widths}
+}
+
+// tableRoom is the width a top-level table may take: the text's, and for one in a float of one column of a two-column
+// page the column's. A table LaTeX shrank to its column ran at its own size into the gutter (papers3/0719 Table 6).
+func tableRoom(ctx *core.Ctx, env core.Env) float64 {
+	if env.TableRoomPt > 0 {
+		return env.TableRoomPt
+	}
+	if ctx.Page.Columns > 1 && env.FloatDepth > 0 && !env.Wide {
+		return ctx.MiniContainerWidth(env)
+	}
+	return ctx.TextWidthPt()
 }
 
 // tableFontSize is a grid's cells' commonest recorded text size, in points.
@@ -182,15 +204,27 @@ func wholeTablePlanFor(ctx *core.Ctx, env core.Env, grid *paperdoc.Grid) wholeTa
 // compensation in each branch: its strokes are emitted multiplied by
 // relatex-rule-scale (1 while measured, 1/f in the scaled copy) so a stroke
 // keeps its visual thickness after the uniform scale shrinks it by f.
+// Both copies have the width of the text: measured without one, columns that are shares of the width have none, every
+// letter is a line and the table is scaled to a black bar (papers5/1480 Table III).
 func (plan wholeTablePlan) wrap(ctx *core.Ctx, env core.Env, rendered string) string {
 	switch plan.mode {
 	case tableSetWhole:
 		return "#block(breakable: false)[" + rendered + "]"
 	case tableSetWholeScaled:
-		return "#block(breakable: false)[#layout(size => { let m = measure([#let relatex-rule-scale = 1; " + rendered +
-			"]); let lim = size.height - " + text.FormatPoints(ctx.Floats.WholeTableReserveFor(plan.anchor, env)) +
-			"; if m.height > lim { let f = lim / m.height; scale(x: f * 100%, y: f * 100%, reflow: true, [#let relatex-rule-scale = 1 / f; " +
-			rendered + "]) } else { [#let relatex-rule-scale = 1; " + rendered + "] } })]"
+		room, open, end := "size.height - "+text.FormatPoints(ctx.Floats.WholeTableReserveFor(plan.anchor, env)), "", ""
+		if ctx.Page.Columns > 1 {
+			// ltd-float gives a float of a two-column page a whole page to scale it in, whatever is left where it stands.
+			room = text.FormatPoints(plan.limit)
+		}
+		if env.TableFloat == nil && ctx.Page.Columns > 1 {
+			// The column of a table in the text may be one that a float across the columns shortened: the table takes
+			// the room of a whole column, and ltd-float moves it on to one (papers4/1117 Table B2).
+			open, end = "#ltd-float("+text.FormatPoints(textBlockHeight(ctx))+", placement: none)[", "]"
+		}
+		return open + "#block(breakable: false)[#layout(size => { let m = measure(block(width: size.width, [#let relatex-rule-scale = 1; " + rendered +
+			"])); let lim = " + room +
+			"; if m.height > lim { let f = lim / m.height; align(center, scale(x: f * 100%, y: f * 100%, reflow: true, block(width: size.width, [#let relatex-rule-scale = 1 / f; " +
+			rendered + "]))) } else { [#let relatex-rule-scale = 1; " + rendered + "] } })]" + end
 	default:
 		return ""
 	}

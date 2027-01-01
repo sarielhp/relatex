@@ -213,10 +213,10 @@ Accept the caption only after checking both line styles. The attestation uses th
 
 For the original example, the hashed text is exactly `Figure 1: The blue route is direct. The red route takes a detour.`, including the printed prefix. reLaTeX joins the text and references of each exported caption block, trims its ends, and joins nonempty blocks in reading order with one newline between blocks and none added at the end.
 
-For a noninteractive review, rerun lint after conversion. It prints the exact `colour_captions` entry, both for `relatex/hints.json` and as a source comment such as `%% relatex colour_captions: fig:routes = "<sha>"` that you can put at the top of the main file, before `\documentclass`. Either form closes the export finding for that caption on reconversion. Once a caption is attested and reconverted, source lint no longer lists it as an open item: it marks it `[attested]` and excludes it from the author-action count. Read the export’s `use_of_color` row to confirm the attestation. Editing the caption voids the old attestation. If you change the drawing, check the cue yourself even when the wording stays the same.
+For a noninteractive review, rerun lint after conversion. It prints the exact `colour_captions` entry, both for `relatex/hints.json` and as a source comment such as `%% relatex colour_captions: fig:routes = "<sha>"` that you can put at the top of the main file, before `\documentclass`. Either form closes the export finding for that caption on reconversion. Once a caption is attested and reconverted, source lint still lists it, with the mark `[attested]`, because it does not look at the export. Read the export’s `use_of_color` row to confirm the attestation. Editing the caption voids the old attestation. If you change the drawing, check the cue yourself even when the wording stays the same.
 
 In the table, “Route” and “Minutes” label columns. relatex already infers this header for the web page, because a row of words sits above numbers. The tagged PDF uses the model's header scopes too.
-The passing table needs no repair. To mark its header explicitly, you can put `\midrule` directly below `Route & Minutes \\` or declare the headers in a source comment:
+The table passes in the report, because reLaTeX inferred its header row. `relatex lint` before the first conversion still asks for one. To mark its header explicitly, you can put `\midrule` directly below `Route & Minutes \\` or declare the headers in a source comment:
 
 ```latex
 %% relatex tables: tab:times = "header_rows=1 header_columns=1"
@@ -241,18 +241,20 @@ relatex paper.tex --accessible
 relatex lint --accessibility . --main paper.tex
 ```
 
-For verified HTML and an EPUB without requesting tagged PDF, run `relatex paper.tex --html --epub --verify-browser`. Read the HTML and EPUB claim rows after conversion.
+The claims are made only with `--accessible`. `relatex paper.tex --html --epub --verify-browser` measures the page in the same way, but the report then says that nothing is claimed.
 
 - **HTML.** Open `html/accessibility.html`. The web claim requires both axe measurements, structural checks and no open items. “Nothing for the author to supply” from lint alone does not establish the claim.
-- **Tagged PDF.** Open `paper-tagged.pdf`. The PDF/UA-2 claim requires structure, reading order and page fidelity checks, a passing veraPDF result and the web claim. Without veraPDF you can still get a tagged file. The report explains a withheld claim. The Claims row's `pdf-ua/paper.pdf` is the same tagged PDF. [Tagged PDF](tagged-pdf.md)
+- **Tagged PDF.** Open `paper-tagged.pdf`. The PDF/UA-2 claim requires structure, reading order and page fidelity checks, a passing veraPDF result and the web claim. Without veraPDF you can still get a tagged file. The report explains a withheld claim.  [Tagged PDF](tagged-pdf.md)
 - **EPUB.** Open `paper.epub`. Its metadata can claim EPUB Accessibility 1.1 with WCAG 2.2 Level AA when the web claim holds, it has print page navigation and no figure descriptions remain open drafts.
   Run `unzip -p paper.epub EPUB/package.opf | grep dcterms:conformsTo` for the package's declaration; there is no unpacked `EPUB/` directory beside `paper.epub`. EPUBCheck and DAISY Ace can check the package separately. [EPUB](epub.md)
 
-`paper.epub` and `paper-tagged.pdf` are beside the main `.tex`; the reading page and `accessibility.html` are in `html/`.
+`paper.epub` and `paper-tagged.pdf` are in the directory you ran reLaTeX in; the reading page and `accessibility.html` are in its `html/`.
 
-“Perfect” is a conversion test grade. The export must retain its layout, undergo at least one independent check and pass every check run for it. For your paper, read the CLI's measured claims for each output. Only someone who understands the paper can tell whether a description states the right result, a header names the right quantity or a dashed line is distinguishable at reading size.
+A claim is the result of automatic checks. Only someone who understands the paper can tell whether a description states the right result, a header names the right quantity or a dashed line is distinguishable at reading size.
 
 ## 7. Listen to the result
+
+[Reading the result](reading.md) has the keys for every kind of thing, theorems, formulas and references included.
 
 - **NVDA on Windows.** Open `html/index.html` in a browser. In browse mode use H to reach “Travel time”, G to hear the figure and T to reach the table. Move between cells with Ctrl+Alt+arrow keys. Can you tell which route took eight minutes and what the number measures?
 - **VoiceOver on macOS.** Open the same page in Safari. Turn on VoiceOver with Command-F5. Use the web rotor (VoiceOver modifier+U) to find the heading. Read forward through the formula, figure description and caption. Navigate the table and listen for its headers.

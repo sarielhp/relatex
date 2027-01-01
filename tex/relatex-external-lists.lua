@@ -39,16 +39,45 @@ end
 -- \begin{list}: they are an algorithm's lines, no list (papers5:1263). The environment is recorded as a range,
 -- kind range (range algorithmic) begin {id} .. end {id}, in a float or not: its line numbers ("2:") are the
 -- algorithm's, no item labels (papers6/0819, papers5/1242, slides/0017, 0023 set it outside any float).
-local algorithms, algorithm_total, algorithm_open = 0, 0, {}
+local totals, open_ranges = {}, {}
+local function range(name, step, behind)
+  if not emit then return end
+  open_ranges[name] = open_ranges[name] or {}
+  local open = open_ranges[name]
+  if step > 0 then
+    totals[name] = (totals[name] or 0) + 1
+    open[#open + 1] = totals[name]
+    emit('range', {type = 'begin', range = name, id = totals[name], behind_paragraph = behind or nil})
+  elseif #open > 0 then
+    emit('range', {type = 'end', range = name, id = table.remove(open)})
+  end
+end
+
+local algorithms = 0
 function M.algorithm(step)
   algorithms = math.max(algorithms + step, 0)
-  if not emit then return end
+  range('algorithmic', step)
+end
+
+-- A quotation (quote, quotation; decision 268) is recorded alike: the paragraphs set between its two records are quoted. Its begin code ends
+-- the paragraph before it and then starts its one \item, where the record is made (quotation_item). The list the \item is of tells it, one
+-- level deeper than the environment began at: in beamer the environment at the \item is altenv.
+local quotations = {}
+function M.quotation(step, depth)
   if step > 0 then
-    algorithm_total = algorithm_total + 1
-    algorithm_open[#algorithm_open + 1] = algorithm_total
-    emit('range', {type = 'begin', range = 'algorithmic', id = algorithm_total})
-  elseif #algorithm_open > 0 then
-    emit('range', {type = 'end', range = 'algorithmic', id = table.remove(algorithm_open)})
+    quotations[#quotations + 1] = {depth = depth + 1}
+  elseif (table.remove(quotations) or {}).begun then
+    range('quotation', -1)
+  end
+end
+
+-- Without a depth: the block of the environment itself begins, in a document LaTeX tags (relatex-area-lists.sty). There the paragraph before
+-- it may be open still (behind): its record comes after this one.
+function M.quotation_item(depth, behind)
+  local open = quotations[#quotations]
+  if open and not open.begun and (depth or open.depth) == open.depth then
+    open.begun = true
+    range('quotation', 1, behind)
   end
 end
 
@@ -61,6 +90,17 @@ function M.begin(kind, depth)
   local raw = kind == 'list' and algorithms == 0 and not (core.in_caption and core.in_caption())
   frames[#frames + 1] = {kind=kind, base=base, depth=depth + 1, item=false, raw=raw}
   if base then core.enter(roles[base], base) end
+end
+
+-- A list of a document LaTeX tags itself, under a name no begin hook knows (latex-lab's \newlist, an environment that
+-- runs \itemize): latex-lab names its base kind (itemize, enumerate or description) as the block starts
+-- (relatex-area-lists.sty). False when the list's own begin hook has begun it.
+function M.begin_named(name, base, depth)
+  local open = frames[#frames]
+  if not roles[base] or open and open.kind == name and open.depth == depth + 1 then return false end
+  if not aliases[name] then M.alias(name, base) end
+  M.begin(name, depth)
+  return true
 end
 
 -- A raw list is ordered when its declarations called \usecounter (\if@nmbrlist, its counter \@listctr), and
@@ -76,6 +116,41 @@ local function raw_item(frame, numbered, counter, labelled)
   if frame.base then core.enter(roles[frame.base], 'list') end
 end
 
+-- The environments of the package tasks (relatex-mod-tasks.sty, decision 270): numbered lists that run no \item. Each \task is an item from
+-- its begin to its end. Its label is set behind its text, in a paragraph of its own: that is the range task_label.
+function M.begin_tasks()
+  frames[#frames + 1] = {kind='tasks', base='enumerate', item=false, labelled=false}
+  core.enter(roles.enumerate, 'list')
+end
+
+function M.begin_task()
+  local frame = frames[#frames]
+  if not frame or frame.kind ~= 'tasks' or frame.item then return end
+  core.enter('list_item')
+  frame.item = true
+end
+
+function M.task_label(step)
+  local frame = frames[#frames]
+  if frame and frame.item and frame.labelled ~= (step > 0) then
+    frame.labelled = step > 0
+    range('task_label', step)
+  end
+end
+
+function M.end_task()
+  local frame = frames[#frames]
+  if not frame or frame.kind ~= 'tasks' or not frame.item then return end
+  if frame.labelled then M.task_label(-1) end
+  core.leave('list_item')
+  frame.item = false
+end
+
+function M.finish_tasks()
+  local frame = frames[#frames]
+  if frame and frame.kind == 'tasks' then M.finish('tasks') end
+end
+
 -- The counter of an ordered item: the family's name and the item's depth among the open lists
 -- of the same family (enumii in an enumerate inside an enumerate).
 local function item_counter(frame)
@@ -87,6 +162,7 @@ local function item_counter(frame)
 end
 
 function M.item(kind, depth, numbered, counter, labelled)
+  M.quotation_item(depth)
   local frame = frames[#frames]
   if not frame then return end
   if frame.raw and kind == 'list' and depth == frame.depth then raw_item(frame, numbered, counter, labelled) end
@@ -107,9 +183,10 @@ function M.item(kind, depth, numbered, counter, labelled)
   end
 end
 
+-- Without a kind it ends the list begin_named began.
 function M.finish(kind)
   local frame = assert(table.remove(frames), 'Unbalanced list observation')
-  assert(frame.kind == kind, 'Mismatched list observation')
+  assert(not kind or frame.kind == kind, 'Mismatched list observation')
   if frame.item then core.leave('list_item') end
   if frame.base then core.leave(roles[frame.base]) end
 end

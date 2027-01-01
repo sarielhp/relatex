@@ -148,6 +148,18 @@ function M.identity(n)
 end
 -- Whether a font is a declared text font.
 function M.identity_of(id) return bindings[id] ~= nil end
+-- The face of a text font as the words of a formula name it (data-relatex-face, decision 227): generic family, series, shape. nil where
+-- the page needs no word of it: an unknown font, and Computer or Latin Modern's upright medium serif, or an unnamed family's, the
+-- face the mathematics of the page has already.
+function M.face(id)
+  local style = bindings[id]
+  if not style then return nil end
+  if style.series == 'm' and style.shape == 'n' and (style.generic == 'serif' or style.generic == 'unknown') then
+    local family = style.family
+    if style.generic == 'unknown' or family:match('^cm') or family:match('^lm') or family:match('^LatinModern') then return nil end
+  end
+  return table.concat({style.generic, style.series ~= '' and style.series or '-', style.shape ~= '' and style.shape or '-'}, ' ')
+end
 -- Whether a declared text font is monospaced (\tt, \texttt).
 function M.is_monospaced(id) return bindings[id] ~= nil and bindings[id].generic == 'monospace' end
 -- The declared text font whose interword space sets a glue (sets(id)): an upright medium serif

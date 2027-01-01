@@ -58,6 +58,9 @@ func (c *conversion) readPageList() []epub.PageMark {
 		if before, ok := entry["before"].(string); ok {
 			mark.Before = before
 		}
+		mark.Split, _ = entry["split"].(bool)
+		mark.Float, _ = entry["float"].(bool)
+		mark.Inside, _ = entry["inside"].(string)
 		marks = append(marks, mark)
 	}
 	return marks

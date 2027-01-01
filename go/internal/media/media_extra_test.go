@@ -109,6 +109,22 @@ func withViewport(in PlacementInput, viewport []float64) PlacementInput {
 	return in
 }
 
+// A saved drawing printed twice on a page has two places there, and one more on the next page.
+func TestASavedDrawingIsRenderedEachTime(t *testing.T) {
+	at := func(page, x int64) PositionRecord {
+		return PositionRecord{Context: "badge", Page: page, Box: "hlist", XSP: x, YSP: 100, WidthSP: 20, HeightSP: 20}
+	}
+	r := NewRenderedTyped([]PositionRecord{at(1, 0), at(1, 50), at(2, 0)})
+	for _, want := range []struct{ page, left int64 }{{1, 0}, {1, 50}, {2, 0}} {
+		if span, _ := r.SpanTyped("badge", want.page, nil); span == nil || span.RegionSP != [4]int64{want.left, 100, want.left + 20, 120} {
+			t.Errorf("page %d: %+v, want one at %d", want.page, span, want.left)
+		}
+	}
+	if span, inside := r.SpanTyped("badge", int64(1), nil); span != nil || !inside {
+		t.Errorf("a third place on page 1: %+v", span)
+	}
+}
+
 func TestRenderedTyped(t *testing.T) {
 	r := NewRenderedTyped([]PositionRecord{
 		{Context: "tikz1", Page: int64(1), Box: "hlist", XSP: 10, YSP: 100, WidthSP: 20, HeightSP: 5, DepthSP: 1},
@@ -122,7 +138,7 @@ func TestRenderedTyped(t *testing.T) {
 	if span == nil || inside || span.ID != "r1" || span.RegionSP != [4]int64{5, 38, 45, 105} {
 		t.Fatalf("first span = %+v, inside %v", span, inside)
 	}
-	if r.PendingTyped("tikz1", int64(1)) || r.PendingTyped("tikz1", int64(2)) {
+	if r.PendingTyped("tikz1", int64(1)) || !r.PendingTyped("tikz1", int64(2)) {
 		t.Fatal("PendingTyped is wrong after rendering")
 	}
 	if again, inside := r.SpanTyped("tikz1", int64(1), nil); again != nil || !inside {
@@ -141,10 +157,10 @@ func TestRenderedTyped(t *testing.T) {
 
 func TestImageSpanRecord(t *testing.T) {
 	raw := map[string]any{"use": int64(1), "resource": int64(2), "index": int64(3), "width": int64(4),
-		"height": int64(5), "depth": int64(6), "form": true, "reference": true}
+		"height": int64(5), "depth": int64(6), "form": true}
 	item := DecodeImageItem(raw)
 	if !item.hasUse || !item.hasResource || !item.hasIndex || !item.hasWidth || !item.hasHeight ||
-		!item.hasDepth || !item.hasForm || !item.hasReference {
+		!item.hasDepth || !item.hasForm {
 		t.Fatalf("decoded item = %+v", item)
 	}
 	if !hasField(raw, "use") || hasField(raw, "nope") || imageField(item.width, true, "width") != int64(4) {
@@ -226,9 +242,6 @@ func TestGraphicsLegacy(t *testing.T) {
 	if _, err := g.Image(DecodeImageItem(item), int64(4), true); err != nil {
 		t.Fatalf("second image rejected: %v", err)
 	}
-	withReference := map[string]any{"use": int64(1), "resource": int64(1), "index": int64(1),
-		"width": int64(100), "height": int64(100), "depth": int64(0), "reference": true}
-	panics(t, "Image cannot replace a reference token", func() { g.Span(withReference, owner) })
 	if _, err := g.Image(DecodeImageItem(map[string]any{"use": int64(9)}), int64(4), true); err == nil ||
 		err.Error() != "Dangling graphic use" {
 		t.Fatalf("dangling use error = %v", err)

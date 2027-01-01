@@ -39,6 +39,7 @@ var fixedMessages = map[string]string{
 	"formula_membership_untreed":        "formulas the print tree does not place read without their display's lines: a multline set in parts reads as several displays, unlabelled gather rows have no rows of their own, a label keeps the row it recorded",
 	"heading_membership_untreed":        "sectioning labels the print tree does not bind to their heading: each names the block of its counter's last heading context, which after an unnumbered heading or in a class's own sectioning may be another heading",
 	"list_membership_untreed":           "lists the print tree does not place: a list set inside a drawing is not declared drawn, so its loss is not named",
+	"equation_number_in_formula":        "the number of an equation reads as a part of its formula and does not stand at the edge of the line",
 	"unread_math_nodes":                 "formula nodes outside the reading flow print from the formula's MathML",
 	"citation_inside_math":              "citations inside a formula print in it, unlinked",
 	"unsupported_qed_definition":        "an end-of-proof mark other than the default prints as its own content, untyped",

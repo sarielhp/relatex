@@ -325,11 +325,10 @@ func (e *Evidence) ownSubfigureBlocks(label *LabelRecord) []*Block {
 	if number == nil {
 		return []*Block{}
 	}
-	mark := subfloatMark.FindStringSubmatch(*number)
-	if mark == nil {
+	opening := subfloatOpening(*number)
+	if opening == "" {
 		return []*Block{}
 	}
-	opening := "(" + mark[1] + ")"
 	return one(blocksWhere(blocks, func(block *Block) bool {
 		return slices.ContainsFunc(block.Content, func(span *Span) bool {
 			return span.Type == "text" && strings.TrimSpace(span.Text) == opening

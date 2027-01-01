@@ -108,7 +108,7 @@ func TestMatchingEntriesShipAStyledBibliography(t *testing.T) {
 	if strings.Contains(string(references), `\varepsilon`) {
 		t.Errorf("references.bib keeps the TeX formula: %s", references)
 	}
-	wantPlaced(t, e.ctx.Labels.Placements(), map[string]string{"cite:d4": markup.Element, "cite:a1": markup.Element, "cite:b2": markup.Element, "cite:c3": markup.Element})
+	wantPlaced(t, e.ctx.Labels.Placements(), map[string]string{"\x00cite:d4": markup.Element, "\x00cite:a1": markup.Element, "\x00cite:b2": markup.Element, "\x00cite:c3": markup.Element})
 }
 
 func TestDifferingEntryKeepsLiteralEntries(t *testing.T) {

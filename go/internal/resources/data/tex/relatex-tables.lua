@@ -79,6 +79,21 @@ function M.end_tblr(columns)
  current.preamble = M.modern.tblr_preamble(id, columns)
  M.end_table()
 end
+-- A Young tableau in running text (relatex-mod-ytableau.sty): a table whose cells count their own rows and columns, for ytableau's
+-- alignment has no preamble of its columns.
+function M.begin_young()
+ if not M.modern then return end
+ M.begin_table('young')
+ local current = contexts[tex.getattribute(attr)]
+ current.modern, current.young, current.row, current.column, current.columns = true, true, 1, 0, 0
+end
+function M.end_young()
+ local id = tex.getattribute(attr)
+ local current = M.modern and contexts[id]
+ if not (current and current.young) then return end
+ current.preamble = M.modern.tblr_preamble(id, current.columns)
+ M.end_table()
+end
 -- The end hook closes the innermost context only if it began in this group or a deeper one: a
 -- class that wraps \@tabular in a group of its own (revtex4-1's tabular*) ends that group first,
 -- and the group end has closed the context already (third cohort 599). A context from an outer

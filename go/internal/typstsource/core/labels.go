@@ -75,6 +75,9 @@ func (l *Labels) Reset() {
 // Define gives the label its Typst name.
 func (l *Labels) Define(name, typst string) { l.names[name] = typst }
 
+// CitationLabel is the name of a bibliography entry's label among the paper's own, which may be called "cite:" and the key as well.
+func CitationLabel(key string) string { return "\x00cite:" + key }
+
 // Target records that the label names the node.
 func (l *Labels) Target(target, name string) { l.byTarget[target] = append(l.byTarget[target], name) }
 

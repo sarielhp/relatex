@@ -120,8 +120,45 @@ func withoutAbstractHeading(text string) string {
 	return text
 }
 
-// AbstractSummaryTyped returns the normalized abstract text from its typed blocks.
+// AbstractSummaryTyped returns the normalized abstract text from its typed blocks, a formula as in a title (n^2, 1/2).
 func AbstractSummaryTyped(doc DocumentView, blocks []string) (string, error) {
+	joined, err := blocksJoinedTyped(doc, blocks, func(mathml string) (string, error) {
+		text, err := MathPlainTyped(mathml)
+		if err != nil {
+			return "", stagefail.Failure{Message: err.Error()}
+		}
+		return text, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if labelledBefore(doc, blocks) {
+		return nfc(stripSpace(squeezeSpace(joined, " "))), nil
+	}
+	return NormalizeAbstract(joined), nil
+}
+
+// labelledBefore: the class prints the word Abstract in a block of its own, so that an "Abstract" which opens the text is the author's
+// ("Abstract Syntax Trees …").
+func labelledBefore(doc DocumentView, blocks []string) bool {
+	if len(blocks) == 0 {
+		return false
+	}
+	for at := slices.Index(doc.BlockOrder, blocks[0]) - 1; at >= 0; at-- {
+		item, err := lookupNode(doc, doc.BlockOrder[at])
+		if err != nil {
+			return false
+		}
+		if !isRuleBlock(item) {
+			item.Type = "paragraph" // a heading too
+			return isAbstractLabelBlock(item)
+		}
+	}
+	return false
+}
+
+// earlierSummary is the abstract as versions before 0.3.129 wrote it, its formulas without the marks of scripts and fractions.
+func earlierSummary(doc DocumentView, blocks []string) (string, error) {
 	joined, err := blocksJoinedTyped(doc, blocks, func(mathml string) (string, error) {
 		text, err := extlinks.MathTextOf(mathml)
 		if err != nil {
@@ -137,14 +174,16 @@ func AbstractSummaryTyped(doc DocumentView, blocks []string) (string, error) {
 
 // BlocksTextTyped returns the squeezed text of blocks (with MathPlain for formulas).
 func BlocksTextTyped(doc DocumentView, blocks []string) (string, error) {
-	joined, err := blocksJoinedTyped(doc, blocks, MathPlainTyped)
+	joined, err := blocksJoinedTyped(doc, blocks, MathPlainTyped, "rule") // a title page may print a rule under the title
 	if err != nil {
 		return "", err
 	}
 	return nfc(stripSpace(squeezeSpace(joined, " "))), nil
 }
 
-func blocksJoinedTyped(doc DocumentView, blocks []string, mathText func(string) (string, error)) (string, error) {
+// blocksJoinedTyped is the text of blocks of words, formulas and note marks; a part of any other type is refused, unless it is one of
+// wordless, which print no text.
+func blocksJoinedTyped(doc DocumentView, blocks []string, mathText func(string) (string, error), wordless ...string) (string, error) {
 	parts := make([]string, len(blocks))
 	for index, id := range blocks {
 		item, err := lookupNode(doc, id)
@@ -168,7 +207,9 @@ func blocksJoinedTyped(doc DocumentView, blocks []string, mathText func(string) 
 				builder.WriteString(nfkc(rendered))
 			case "note_reference":
 			default:
-				return "", failError("Unsupported rich abstract content")
+				if !slices.Contains(wordless, span.Type) {
+					return "", failError("Unsupported rich abstract content")
+				}
 			}
 		}
 		parts[index] = builder.String()
@@ -186,6 +227,12 @@ func validateAbstractBlocksTyped(fm Frontmatter, doc DocumentView) error {
 	}
 	summary, err := AbstractSummaryTyped(doc, fm.AbstractBlocks)
 	if err != nil {
+		return err
+	}
+	if fm.Abstract == summary {
+		return nil
+	}
+	if summary, err = earlierSummary(doc, fm.AbstractBlocks); err != nil {
 		return err
 	}
 	if fm.Abstract != summary {
@@ -244,7 +291,7 @@ func ObservedAbstractTyped(doc DocumentView, marked map[string]bool) ([]string, 
 		if err != nil {
 			return nil, err
 		}
-		if last.Type == "paragraph" {
+		if last.Type == "paragraph" || last.Type == "display_math" {
 			break
 		}
 		blocks = blocks[:len(blocks)-1]

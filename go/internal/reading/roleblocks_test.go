@@ -79,3 +79,40 @@ func TestRoleBlocksStripARunInTitleSuffix(t *testing.T) {
 		t.Errorf("abstract blocks %v", got)
 	}
 }
+
+// The title's blocks are those that print it alone; a block that is half title, half authors is none.
+func TestTitleBlocksPrintTheTitleAlone(t *testing.T) {
+	facts := func(records []map[string]any) []*DiagnosticRecord { return testInput(records).RoleFacts("title") }
+	order := []string{"b1", "b2", "b3", "b4"}
+	if got := TitleBlocks(facts(append(roleStream(), roleFact("title", span(1, 2), span(2, 1)))), frontSlots(), order); len(got) != 1 || got[0] != "b1" {
+		t.Errorf("title blocks %v", got)
+	}
+	if got := TitleBlocks(facts(append(roleStream(), roleFact("title", span(2, 1)))), frontSlots(), order); got != nil {
+		t.Errorf("a block with other text is the title: %v", got)
+	}
+	if got := TitleBlocks(facts(roleStream()), frontSlots(), order); got != nil {
+		t.Errorf("no title role: %v", got)
+	}
+}
+
+// More than a note mark beside the title is another text, and the half that remains is no title.
+func TestATitleBesideOtherTextIsNone(t *testing.T) {
+	if wholeRole(20, 25) || !wholeRole(20, 22) || wholeRole(1, 2) {
+		t.Error("a few items without the mark: only two are a note mark")
+	}
+	records := append(roleStream(), roleFact("title", span(2, 1), span(1, 2)))
+	if got := TitleBlocks(testInput(records).RoleFacts("title"), frontSlots(), []string{"b2", "b1"}); got != nil {
+		t.Errorf("the second line of a title is the title: %v", got)
+	}
+}
+
+func TestATitlePrintedTwiceIsNotOneTitle(t *testing.T) {
+	for _, pair := range [][2]string{{"A Thesis of Two Pages", "A THESIS OF"}, {"On Trees", "On Trees"}, {"On Trees", "On Trees1"}} {
+		if !RepeatsTitle(pair[0], pair[1]) {
+			t.Errorf("%q does not begin %q again", pair[1], pair[0])
+		}
+	}
+	if RepeatsTitle("On Trees", "and Graphs") || RepeatsTitle("On Trees", "") || RepeatsTitle("On Trees", "On Trees and Graphs") {
+		t.Error("another line begins the title again")
+	}
+}

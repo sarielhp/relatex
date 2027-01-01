@@ -76,6 +76,7 @@ func loadLanguageProfile(root string) language.Profile {
 // 111, language.source "detected" with its evidence); else the default with a warning. Names the
 // table cannot map are reported; their spans carry no tag.
 func (b *builder) resolveLanguage(records []language.Record) language.Language {
+	b.declareReversedBrackets()
 	evidence := language.ReadRecords(records)
 	if len(evidence.Unknown) > 0 {
 		b.diagnostics.Add("language.unknown", fmt.Sprintf("language %s has no known BCP 47 tag; its text is not marked with a language",

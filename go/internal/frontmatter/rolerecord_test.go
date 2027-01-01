@@ -153,3 +153,59 @@ func TestRoleRecordBindsAddressesThatOpenWithTheirAuthorsName(t *testing.T) {
 		}
 	}
 }
+
+// \author{} prints nothing: no loss is declared. An authors role that ran and printed no name still declares it, and so
+// does one whose tap never ran though a value was set.
+func TestAnEmptyAuthorIsNoLoss(t *testing.T) {
+	for why, none := range map[string]bool{"empty value": true, "no glyphs": false, "tap not executed": false} {
+		record := RoleFront{Profile: "kernel", roles: map[string]roleState{"authors": {why: why}}}.Record()
+		declared := slices.ContainsFunc(record.Unobserved, func(line string) bool { return strings.HasPrefix(line, "authors:") })
+		if record.NoAuthors != none || declared == none {
+			t.Errorf("%s: NoAuthors %v, declared %q", why, record.NoAuthors, record.Unobserved)
+		}
+	}
+}
+
+// An author block a conference style prints as rows set by hand (lines "handset") proves no name: none is typed, and each
+// printed line is declared (papers3/0802 read "Wei Dong \quad Han Zhou" as one author).
+func TestAHandsetAuthorBlockTypesNoName(t *testing.T) {
+	records, _ := roleFixture(t, "role-store-papers2-0254.json")
+	for _, record := range records {
+		if record["role"] == "authors" {
+			record["lines"] = "handset"
+		}
+	}
+	shadow, _ := RoleShadow(records)
+	record := shadow.Record()
+	if len(shadow.authorLines) == 0 || len(record.Authors) != 0 || record.NoAuthors {
+		t.Fatalf("lines %q, authors %v, no authors %v", shadow.authorLines, record.Authors, record.NoAuthors)
+	}
+	declared := strings.Join(record.Unobserved, "\n")
+	for _, want := range append([]string{"no name is typed"}, shadow.authorLines...) {
+		if !strings.Contains(declared, markText(want)) {
+			t.Errorf("%q is not declared in %q", want, declared)
+		}
+	}
+}
+
+// A declared line is the line as printed: the comma inside a mark ("Wanli Ouyang" raised "1,2") is kept, so the observed
+// check finds the text (papers5/1524, whose names were declared as "Wanli Ouyang12" and refused as undeclared).
+func TestADeclaredAuthorLineKeepsTheCommaInAMark(t *testing.T) {
+	line := "Ada Byron" + markOpen + "1" + markComma + "2" + markClose + ", Emmy Noether" + markOpen + "2" + markClose
+	record := RoleRecord{}
+	record.declareAuthorLines(RoleFront{authorLines: []string{line}})
+	if want := "«Ada Byron1,2, Emmy Noether2»"; len(record.Unobserved) != 1 || !strings.Contains(record.Unobserved[0], want) {
+		t.Errorf("declared %q, want %s", record.Unobserved, want)
+	}
+}
+
+// No entry of the authors role is a text of the role (jmlr sets the name and the address behind it in one piece): the record says that no name is
+// typed, so that the title is typed alone.
+func TestWhenNoEntryIsANameTheRecordSaysSo(t *testing.T) {
+	front := RoleFront{Profile: "jmlr", Authors: []RoleAuthor{{Name: "A. Author Somewhere"}}, roles: map[string]roleState{}}
+	record := front.Record()
+	declared := strings.Join(record.Unobserved, "\n")
+	if len(record.Authors) != 0 || !strings.Contains(declared, "is no text of the authors role") || !strings.Contains(declared, "no name is typed") {
+		t.Errorf("authors %v, declared %q", record.Authors, record.Unobserved)
+	}
+}

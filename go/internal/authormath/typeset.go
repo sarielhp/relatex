@@ -15,8 +15,12 @@ import (
 )
 
 // restarts: TeX stops a run after 100 errors in one paragraph, or at an emergency stop; the
-// run then starts again after the candidate it stopped in, a few times at most.
-const restarts = 6
+// run then starts again after the candidate it stopped in. Each start leaves that candidate behind, so it comes to an end by itself; the
+// limit holds only for a paper that stops TeX all the time. All of the runs together have typesetTime.
+const (
+	restarts    = 60
+	typesetTime = 600 * time.Second
+)
 
 var (
 	stoppedFile   = regexp.MustCompile(`\((?:\./)?(c\d{5})\.tex`)
@@ -53,12 +57,13 @@ func (t *Typesetter) typeset(ids []string) map[string][]string {
 	results := map[string][]string{}
 	remaining := ids
 	fonts := texsandbox.NewFontGenerator(t.Doctor.Engine)
+	deadline := time.Now().Add(typesetTime)
 	for attempt := range restarts {
-		if len(remaining) == 0 {
+		if len(remaining) == 0 || !time.Now().Before(deadline) {
 			break
 		}
 		t.write(remaining)
-		t.run(attempt, fonts)
+		t.run(attempt, fonts, deadline)
 		maps.Copy(results, t.formulas(attempt))
 		stopped := t.stoppedIn()
 		if stopped == "" {
@@ -111,7 +116,7 @@ func (t *Typesetter) write(ids []string) {
 // 7): it typesets the author's own macros, so it may write only its directory, and openout_any is
 // the sandbox's, not the caller's. The collector (tex/) is shown read-only beside the TeX tree. On
 // Windows the run gets TeX's own limits instead (D1).
-func (t *Typesetter) run(attempt int, fonts *texsandbox.FontGenerator) {
+func (t *Typesetter) run(attempt int, fonts *texsandbox.FontGenerator, deadline time.Time) {
 	tex, _ := filepath.Abs(filepath.Join(t.ResourceRoot, "tex"))
 	environment := texsandbox.WithGeneratedFonts(map[string]string{"PATH": command.ToolPath(t.Doctor.Engine),
 		"TEXINPUTS": command.SearchList(".", tex, ""), "LUAINPUTS": command.SearchList(tex, ""),
@@ -124,7 +129,6 @@ func (t *Typesetter) run(attempt int, fonts *texsandbox.FontGenerator) {
 	arguments := []string{t.Doctor.Engine, "-fmt=lualatex", "-interaction=nonstopmode", "-no-shell-escape", "-jobname=paper",
 		"inject.tex"}
 	logPath := filepath.Join(t.Directory, "paper.run.log")
-	deadline := time.Now().Add(600 * time.Second)
 	runFontPass(fonts, logPath, deadline, t.Doctor, arguments, t.Directory, tex, environment)
 }
 

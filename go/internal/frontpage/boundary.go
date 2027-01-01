@@ -89,6 +89,19 @@ func decodeFrontmatter(value any, legacy bool) (*Frontmatter, error) {
 		Source: SourceRef{Path: path, SHA256: sha}, Language: decodeLanguage(data["language"]),
 		Decorations: decorations, Links: links, RoleFields: role,
 	}
+	if raw, hasBlocks := data["title_blocks"]; hasBlocks {
+		list, ok := raw.([]any)
+		if !ok || len(list) == 0 {
+			return nil, failError("Invalid association of the title with its blocks")
+		}
+		fm.TitleBlocks = anyToStrings(list)
+	}
+	if raw, marked := data[TitleInferredKey]; marked {
+		if raw != true {
+			return nil, failError(invalidInferredTitle)
+		}
+		fm.TitleInferred = true
+	}
 	if raw, hasBlocks := data["abstract_blocks"]; hasBlocks {
 		list, ok := raw.([]any)
 		if !ok {
@@ -101,6 +114,12 @@ func decodeFrontmatter(value any, legacy bool) (*Frontmatter, error) {
 
 func frontFields(data map[string]any, hasLegacy bool) (*RoleFields, []string, error) {
 	fields := []string{"status", "title", "authors", "language", "source", "decorations", "links"}
+	if _, ok := data["title_blocks"]; ok {
+		fields = append(fields, "title_blocks")
+	}
+	if _, ok := data[TitleInferredKey]; ok {
+		fields = append(fields, TitleInferredKey)
+	}
 	_, hasBlocks := data["abstract_blocks"]
 	_, hasAbstract := data["abstract"]
 	if hasBlocks || hasAbstract {
@@ -162,11 +181,14 @@ func decodeDocSpans(value any) ([]DocSpan, error) {
 	return spans, nil
 }
 
-// DecodeAuthors checks the JSON author shapes before validating email syntax.
+// DecodeAuthors checks the JSON author shapes before validating email syntax. An empty list is valid.
 func DecodeAuthors(value any) ([]Author, error) {
 	list, ok := value.([]any)
-	if !ok || len(list) == 0 {
+	if !ok {
 		return nil, failError("Missing structured authors")
+	}
+	if len(list) == 0 {
+		return make([]Author, 0), nil
 	}
 	out := make([]Author, len(list))
 	for i, item := range list {

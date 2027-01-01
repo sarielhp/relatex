@@ -93,8 +93,18 @@ func decodeRoleFact(record map[string]any) RoleFact {
 	return RoleFact{
 		Profile: profile, HasProfile: hasProfile, Role: role, Tap: tap, Case: caseStyle,
 		Lines: lines, Label: label, Unobserved: unobs, HasUnobserved: hasUnobs,
-		Spans: spans, Typed: typed,
+		Spans: spans, Typed: typed, Beside: groupList(record, "beside"), Behind: groupList(record, "behind"),
 	}
+}
+
+// groupList is a list of author groups in a role record.
+func groupList(record map[string]any, key string) []int64 {
+	raw, _ := record[key].([]any)
+	groups := make([]int64, len(raw))
+	for index, value := range raw {
+		groups[index] = int64Val(value)
+	}
+	return groups
 }
 
 func decodeNoteBody(record map[string]any) NoteBodyRec {

@@ -95,7 +95,7 @@ func TestBraceTablesAreUnderAndOverbrace(t *testing.T) {
 		`underbrace(x + y, "Branch")`)
 	// Refusal: a two-row table without a brace glyph stays a matrix.
 	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mtable><mtr><mtd><mi>𝑥</mi></mtd></mtr><mtr><mtd><mi>𝑦</mi></mtd></mtr></mtable></math>`,
-		`mat(delim: #none, x; y)`)
+		`display(mat(delim: #none, x; y))`)
 }
 
 // Bug 6: mathvariant="bold" is bold upright, not plain.
@@ -115,7 +115,7 @@ func TestBoldMathvariantIsBoldUpright(t *testing.T) {
 // rows, not one-row matrices; the manual number cell is the equation label.
 func TestAlignmentTablesAreEquationRows(t *testing.T) {
 	convertMathml(t, `<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><mtable class="eqnarray"><mtr><mtd intent=":equation-label"><mtext>(3)</mtext></mtd><mtd columnalign="right"><mrow><mtext>not enough food</mtext></mrow></mtd><mtd columnalign="center"><mrow><mi>≡</mi></mrow></mtd><mtd columnalign="left"><mrow><mi>𝑥</mi></mrow></mtd></mtr></mtable></math>`,
-		`"not enough food" & equiv & x`)
+		`"not enough food" & equiv &  & x`)
 	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mtable class="aligned"><mtr><mtd><mi>𝑥</mi></mtd><mtd><mo>=</mo></mtd><mtd><mi>𝑦</mi></mtd></mtr><mtr><mtd><mi>𝑎</mi></mtd><mtd><mo>=</mo></mtd><mtd><mi>𝑏</mi></mtd></mtr></mtable></math>`,
 		"x & = & y \\\n  a & = & b")
 	// An aligned nested in an align has no class, only alternating column alignment.
@@ -123,9 +123,9 @@ func TestAlignmentTablesAreEquationRows(t *testing.T) {
 		"x & = & y \\\n  a & = & b")
 	// Refusals: an unclassed table, and a uniformly centred matrix, stay matrices.
 	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mtable><mtr><mtd><mi>𝑥</mi></mtd><mtd><mi>𝑦</mi></mtd></mtr><mtr><mtd><mi>𝑎</mi></mtd><mtd><mi>𝑏</mi></mtd></mtr></mtable></math>`,
-		`mat(delim: #none, x, y; a, b)`)
+		`display(mat(delim: #none, x, y; a, b))`)
 	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mtable columnalign="center center"><mtr><mtd><mi>𝑥</mi></mtd><mtd><mi>𝑦</mi></mtd></mtr></mtable></math>`,
-		`mat(delim: #none, x, y)`)
+		`display(mat(delim: #none, x, y))`)
 }
 
 // Review fixes: each refusal reproduces the input the first version mangled.
@@ -148,9 +148,9 @@ func TestPhantomAccentNeedsNegativeSpaces(t *testing.T) {
 // plain fences instead of the first taking "[" as its delimiter.
 func TestDelimitedTableNeedsMatchingClose(t *testing.T) {
 	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mo>[</mo><mtable><mtr><mtd><mi>a</mi></mtd></mtr><mtr><mtd><mi>b</mi></mtd></mtr></mtable><mo>;</mo><mtable><mtr><mtd><mi>c</mi></mtd></mtr><mtr><mtd><mi>d</mi></mtd></mtr></mtable><mo>]</mo></math>`,
-		`[ mat(delim: #none, a; b) \; mat(delim: #none, c; d) ]`)
+		`[ display(mat(delim: #none, a; b)) \; display(mat(delim: #none, c; d)) ]`)
 	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mo>[</mo><mtable><mtr><mtd><mi>a</mi></mtd></mtr><mtr><mtd><mi>b</mi></mtd></mtr></mtable><mo>]</mo></math>`,
-		`mat(delim: "[", a; b)`)
+		`display(mat(delim: "[", a; b))`)
 }
 
 // The rows' equation labels (papers3/0846's multline tags): rows drops the cells,
@@ -186,6 +186,12 @@ func TestStackedAlignmentRowsAndCells(t *testing.T) {
 	// A phantom at a cell's start keeps its width inside the cell (books/0006).
 	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mpadded lspace="0pt" voffset="10pt"><mspace width="5pt"/></mpadded><mpadded lspace="0pt" voffset="10pt"><mi>x</mi></mpadded><mpadded lspace="20pt" voffset="10pt"><mi>y</mi></mpadded><mpadded lspace="0pt" voffset="0pt"><mi>a</mi></mpadded><mpadded lspace="20pt" voffset="0pt"><mi>b</mi></mpadded></mrow></math>`,
 		"thick x & y \\\n  a & b")
+	// Two boxes of display style, one over the other, are two lines of the display (papers3/0757 eq. (27)).
+	line := func(voffset, body string) string {
+		return `<mpadded lspace="0pt" voffset="` + voffset + `"><mpadded width="300pt"><mrow><mstyle displaystyle="true" scriptlevel="0"><mrow>` + body + `</mrow></mstyle></mrow></mpadded></mpadded>`
+	}
+	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow>`+line("20pt", `<mi>a</mi><mo>=</mo><mi>b</mi>`)+line("0pt", `<mi>c</mi><mo>=</mo><mi>d</mi>`)+`</mrow></math>`,
+		"display(a = b) \\\n  display(c = d)")
 	// Refusal: a two-row, one-column stack (a label under its base) stays flattened.
 	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mpadded lspace="0pt" voffset="10pt"><mi>a</mi></mpadded><mpadded lspace="0pt" voffset="0pt"><mi>b</mi></mpadded></mrow></math>`,
 		`a b`)
@@ -289,9 +295,15 @@ func TestOversetArrowKeepsItsWidth(t *testing.T) {
 		`attach(partial, t: <->, tr: "", b: "")^(mu)`)
 	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><msubsup><mover><mo lspace="0" rspace="0">∂</mo><mo lspace="0" rspace="0" stretchy="false">↔</mo></mover><mi>𝑖</mi><mi>𝜇</mi></msubsup></math>`,
 		`attach(partial, t: <->, tr: "", b: "")_i^(mu)`)
-	// Any fixed arrow accent keeps its width.
-	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mover><mi>𝑥</mi><mo stretchy="false">→</mo></mover></math>`,
-		`attach(x, t: ->, tr: "", b: "")`)
+	// Any fixed arrow of \overset keeps its width, and stands over a base with a script, not beside it.
+	const over = `<mo lspace="0" rspace="0" stretchy="false">→</mo></mover></math>`
+	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mover><mi>𝑥</mi>`+over, `attach(x, t: ->, tr: "", b: "")`)
+	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mover><msup><mi>𝑥</mi><mo>′</mo></msup>`+over,
+		`attach(limits(x'), t: ->, tr: "", b: "")`)
+	// \vec of unicode-math states no spaces: the short arrow close to its base (books/0003, \vec{w'}).
+	const vector = `<mo stretchy="false">→</mo></mover></math>`
+	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mover><mi>𝑥</mi>`+vector, `arrow(x)`)
+	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mover><msup><mi>𝑤</mi><mo>′</mo></msup>`+vector, `arrow(size: #0pt, w')`)
 	convertMathml(t, `<math xmlns="http://www.w3.org/1998/Math/MathML"><mover><mi>𝑥</mi><mo stretchy="false">←</mo></mover></math>`,
 		`attach(x, t: <-, tr: "", b: "")`)
 	// Non-arrow fixed marks keep the limits path (\overset{!}{=}, \overset{\sim}{}).
@@ -376,10 +388,10 @@ func TestCasesFollowedByPunctuation(t *testing.T) {
 	table := `<mo>{</mo><mtable><mtr><mtd><mi>𝑥</mi></mtd><mtd><mi>𝑦</mi></mtd></mtr></mtable>`
 	for _, entry := range [][2]string{{",", ","}, {".", "."}, {";", `\;`}} {
 		convertMathml(t, mathOpen+table+`<mo>`+entry[0]+`</mo></math>`,
-			`cases(x & y) `+entry[1])
+			`display(cases(x & quad y)) `+entry[1])
 	}
-	convertMathml(t, mathOpen+table+`<mo>}</mo></math>`, `mat(delim: "{", x, y)`)
-	convertMathml(t, mathOpen+table+`</math>`, `cases(x & y)`)
+	convertMathml(t, mathOpen+table+`<mo>}</mo></math>`, `display(mat(delim: "{", x, y))`)
+	convertMathml(t, mathOpen+table+`</math>`, `display(cases(x & quad y))`)
 }
 
 // ~ in math is escaped so Typst prints the tilde, not its non-breaking space or a
@@ -507,4 +519,14 @@ func TestStyledAlphabetsDecodeThroughMathtokens(t *testing.T) {
 			t.Errorf("script letterlike printed %q, want %q", got, want)
 		}
 	}
+}
+
+// An array with column distances of its own stands in a row between the spaces at its sides, and is still the table of its brace.
+func TestABraceBeforeATableBetweenSpaces(t *testing.T) {
+	table := `<mtable columnalign="left left"><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr><mtr><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable>`
+	brace := `<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow><mo stretchy="true">{</mo>`
+	convertMathml(t, brace+table+`</mrow></math>`, "display(cases(a & quad b, c & quad d))")
+	convertMathml(t, brace+`<mrow>`+table+`<mspace width="0.5000em"/></mrow></mrow></math>`, "display(cases(a & quad b, c & quad d))")
+	// A letter beside the table stays.
+	convertMathml(t, brace+`<mrow>`+table+`<mi>x</mi></mrow></mrow></math>`, "{ display(mat(delim: #none, & a, & b; & c, & d)) x")
 }

@@ -26,10 +26,7 @@ func NewLayout(model *Table) (*Layout, error) {
 	}
 	l.ColumnWidths = columnWidths(grid)
 	l.RowHeights = rowHeights(model)
-	for _, fragment := range grid.NativeFragments {
-		if fragment == nil || fragment.NilPlaceholder {
-			continue
-		}
+	for _, fragment := range l.fragmentsFlowing() {
 		if err := l.nativeRules(fragment); err != nil {
 			return nil, err
 		}
@@ -62,7 +59,7 @@ func columnWidths(grid *Grid) []any {
 }
 
 // rowHeights: each row's tallest cell (a spanning cell's share), a native row's own height,
-// 786432sp (12pt) for an empty row.
+// 786432sp (12pt) for an empty row; a row taken back has what the print leaves of it.
 func rowHeights(model *Table) []any {
 	heights := make([]any, model.Data.RowCount)
 	for row := range heights {
@@ -79,6 +76,9 @@ func rowHeights(model *Table) []any {
 		}
 		for _, native := range fragment.Rows {
 			heights[native.Row] = rubynum.Add(native.Height, native.Depth)
+			if native.TakenSP != nil {
+				heights[native.Row] = *native.TakenSP
+			}
 		}
 	}
 	for index, value := range heights {
@@ -157,27 +157,27 @@ func rowRoleTyped(cells []*Cell) string {
 }
 
 // DisplayRows returns the displayed rows in printed order.
-func (l *Layout) DisplayRows() ([]DisplayRow, error) {
-	fragments := l.Model.Data.NativeFragments
+func (l *Layout) DisplayRows() ([]DisplayRow, error) { return l.Model.DisplayRows() }
+
+// DisplayRows returns the table's rows in printed fragment order, its grid rows without fragments.
+func (t *Table) DisplayRows() ([]DisplayRow, error) {
+	fragments := t.Data.NativeFragments
 	result := []DisplayRow{}
 	if len(fragments) == 0 {
-		for row, cells := range l.Model.Rows {
+		for row, cells := range t.Rows {
 			result = append(result, DisplayRow{Row: row, Page: int64(0), Occurrence: 0, Role: rowRoleTyped(cells), Cells: cells})
 		}
 		return result, nil
 	}
 	counts := map[int]int{}
-	for _, fragment := range fragments {
-		if fragment == nil {
-			continue
-		}
+	for part, fragment := range t.printedParts() {
 		for _, item := range fragment.Rows {
 			row := int(item.Row)
-			if row < 0 || row >= len(l.Model.Rows) {
+			if row < 0 || row >= len(t.Rows) {
 				return nil, stagefail.Failure{Message: fmt.Sprintf("index %d outside of array bounds", row), Lookup: true}
 			}
-			cells := l.Model.Rows[row]
-			result = append(result, DisplayRow{Row: row, Page: fragment.Page, Occurrence: counts[row], Role: rowRoleTyped(cells), Cells: cells})
+			cells := t.Rows[row]
+			result = append(result, DisplayRow{Row: row, Page: fragment.Page, Part: part, Occurrence: counts[row], Role: rowRoleTyped(cells), Cells: cells})
 			counts[row]++
 		}
 	}
@@ -487,12 +487,17 @@ func (l *Layout) appendRule(cell *Cell, segment RuleSegment) {
 // minimumRuleSP is the shortest rule a browser can paint: a layout unit, 1/64 CSS px (about 771 sp).
 const minimumRuleSP = 771
 
-// hairline: whether the rule between the fractions first and last of the cell edge is shorter than a layout unit.
+// hairline: whether the rule between the fractions first and last of the cell edge is shorter than a layout unit. A rule beside
+// a row that has no height of its own (\\[-12pt] draws the next row over it) is: its length is a part of the row's height, and
+// the rows around it hold the rest of the line.
 func (l *Layout) hairline(cell *Cell, axis string, first, last any) bool {
 	rect := l.CellRect(cell)
 	extent := rubynum.Sub(rect.Right, rect.Left)
 	if axis == "vertical" {
 		extent = rubynum.Sub(rect.Bottom, rect.Top)
+	}
+	if axis == "vertical" && rubynum.Float(extent) < minimumRuleSP {
+		return true
 	}
 	return rubynum.Float(rubynum.Mul(rubynum.Sub(last, first), extent)) < minimumRuleSP
 }

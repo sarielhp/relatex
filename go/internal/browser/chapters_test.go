@@ -3,6 +3,7 @@ package browser
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -24,18 +25,18 @@ func decoded(t *testing.T, text string) ojson.Object {
 // continued, a link back into chapter 1) and the notes (a back link into chapter 2).
 func bookPages(t *testing.T) []pageInventory {
 	t.Helper()
-	frame := `{"blocks":[],"structures":[],"ids":["main","contents"],"pageBreaks":[],"brokenLinks":2,"nativeMath":true,
+	frame := `{"blocks":[],"structures":[],"ids":["main","contents"],"pageBreaks":[],"citationAnchors":[],"citationBacklinks":[],"brokenLinks":2,"nativeMath":true,
 "unsafeNodes":1,"resources":["https://relatex.local/preview.js"],"scripts":["preview.js"],
 "frontmatter":{"metadata":{"title":"A Book","authors":["A"]},"links":[{"id":"x","href":"https://example.org"}]}}`
 	chapter1 := `{"blocks":[{"id":"p1"}],"structures":[{"id":"d","type":"document","children":["s1"]},{"id":"s1","type":"section","children":["p1"]}],
-"ids":["main","contents","d","s1","p1"],"pageBreaks":[{"id":"page-1"}],"brokenLinks":1,"nativeMath":true,"unsafeNodes":1,
+"ids":["main","contents","d","s1","p1"],"pageBreaks":[{"id":"page-1"}],"citationAnchors":[],"citationBacklinks":[],"brokenLinks":1,"nativeMath":true,"unsafeNodes":1,
 "resources":["https://relatex.local/preview.js","https://relatex.local/figs/a.png"],"scripts":["preview.js"],
 "frontmatter":{"metadata":{"title":"A Book","authors":["A"]},"links":[{"id":"x","href":"https://example.org"}]}}`
 	chapter2 := `{"blocks":[{"id":"p2"}],"structures":[{"id":"","type":"document","children":[""]},{"id":"","type":"section","children":["s2"]},{"id":"s2","type":"section","children":["p2"]}],
-"ids":["main","contents","s2","p2"],"pageBreaks":[],"brokenLinks":3,"nativeMath":false,"unsafeNodes":2,
+"ids":["main","contents","s2","p2"],"pageBreaks":[],"citationAnchors":[],"citationBacklinks":[],"brokenLinks":3,"nativeMath":false,"unsafeNodes":2,
 "resources":["https://relatex.local/figs/a.png"],"scripts":["preview.js"],
 "frontmatter":{"metadata":{"title":"A Book","authors":["A"]},"links":[{"id":"x","href":"https://example.org"}]}}`
-	notes := `{"blocks":[{"id":"n1p"}],"structures":[],"ids":["main","contents","n1","n1p"],"pageBreaks":[],"brokenLinks":3,
+	notes := `{"blocks":[{"id":"n1p"}],"structures":[],"ids":["main","contents","n1","n1p"],"pageBreaks":[],"citationAnchors":[],"citationBacklinks":[],"brokenLinks":3,
 "nativeMath":true,"unsafeNodes":1,"resources":[],"scripts":["preview.js"],
 "frontmatter":{"metadata":{"title":"A Book","authors":["A"]},"links":[{"id":"x","href":"https://example.org"}]}}`
 	contents := `"#main","#p1","#s2"`
@@ -44,6 +45,15 @@ func bookPages(t *testing.T) []pageInventory {
 		{"chapter-1", decoded(t, chapter1), decoded(t, `{"continued":[null,null],"shells":[0,0],"links":[`+contents+`]}`)},
 		{"chapter-2", decoded(t, chapter2), decoded(t, `{"continued":["d","s1",null],"shells":[1,0,0],"links":[`+contents+`,"#p1","#n1"]}`)},
 		{"notes", decoded(t, notes), decoded(t, `{"continued":[],"shells":[],"links":[`+contents+`,"#p2"]}`)},
+	}
+}
+
+// The address in the notices of the first page is in neither count of links: with it a split book's pages did not join (code review 25).
+func TestTheMarksLeaveOutTheAddressesOfNotices(t *testing.T) {
+	body := `<div class="print-notices"><a href="https://example.org/notice">a</a></div><a href="#x">b</a><a href="https://example.org">c</a>`
+	marks := asMap(longPage(t, body, marksScript)[0])
+	if links := asListVal(marks["links"]); !equalValues(links, []any{"#x", "https://example.org"}) {
+		t.Errorf("links %v", links)
 	}
 }
 
@@ -63,7 +73,7 @@ func TestMergeInventoriesJoinsTheCheckPages(t *testing.T) {
 	asList(pages[1].inventory.Get("blocks"))[0].(ojson.Object).Set("id", "changed")
 	want := `{"blocks":[{"id":"p1"},{"id":"p2"},{"id":"n1p"}],` +
 		`"structures":[{"id":"d","type":"document","children":["s1"]},{"id":"s1","type":"section","children":["p1","s2"]},{"id":"s2","type":"section","children":["p2"]}],` +
-		`"ids":["main","contents","d","s1","p1","s2","p2","n1","n1p"],"pageBreaks":[{"id":"page-1"}],"brokenLinks":0,"nativeMath":false,"unsafeNodes":2,` +
+		`"ids":["main","contents","d","s1","p1","s2","p2","n1","n1p"],"pageBreaks":[{"id":"page-1"}],"citationAnchors":[],"citationBacklinks":[],"brokenLinks":0,"nativeMath":false,"unsafeNodes":2,` +
 		`"resources":["https://relatex.local/preview.js","https://relatex.local/figs/a.png"],"scripts":["preview.js"],` +
 		`"frontmatter":{"metadata":{"title":"A Book","authors":["A"]},"links":[{"id":"x","href":"https://example.org"}]}}`
 	if got := string(ojson.Marshal(merged)); got != want {
@@ -106,6 +116,115 @@ func TestMergeInventoriesRefusesPagesThatDoNotJoin(t *testing.T) {
 	merged, err := mergeInventories(pages)
 	if err != nil || merged.Get("brokenLinks") != int64(1) {
 		t.Errorf("a link no page resolves: %v, %v", merged.Get("brokenLinks"), err)
+	}
+}
+
+// citationPage is one check page of a citation book: the common frame fields and the page's
+// blocks, ids, citation anchors, back links and own broken-link count.
+func citationPage(t *testing.T, blocks, ids, anchors, backlinks string, broken int) ojson.Object {
+	t.Helper()
+	return decoded(t, fmt.Sprintf(`{"blocks":%s,"structures":[],"ids":%s,"pageBreaks":[],
+"citationAnchors":%s,"citationBacklinks":%s,"brokenLinks":%d,"nativeMath":true,"unsafeNodes":1,
+"resources":[],"scripts":[],"frontmatter":{"metadata":{"title":"A Book","authors":["A"]},"links":[]}}`,
+		blocks, ids, anchors, backlinks, broken))
+}
+
+// citationObjectList decodes a JSON array whose entries stay objects in the inventory's form.
+func citationObjectList(t *testing.T, text string) []any {
+	t.Helper()
+	return asList(decoded(t, `{"rows":`+text+`}`).Get("rows"))
+}
+
+// citationBookPages is a book whose chapter pages hold the citation anchors (entry a cited from
+// both chapters) and whose bibliography page holds the entry ids and back links.
+func citationBookPages(t *testing.T) []pageInventory {
+	t.Helper()
+	contents := `["#main","#p1","#p2"]`
+	marks := func(links string) ojson.Object {
+		return decoded(t, `{"continued":[],"shells":[],"links":`+links+`}`)
+	}
+	return []pageInventory{
+		{"frame", citationPage(t, `[]`, `["main","contents"]`, `[]`, `[]`, 2), marks(contents)},
+		{"chapter-1", citationPage(t, `[{"id":"p1"}]`, `["main","contents","p1"]`,
+			`[{"id":"cite-1","entry":"#e1"},{"id":"cite-2","entry":"#e2"}]`, `[]`, 3),
+			marks(`["#main","#p1","#p2","#e1","#e2"]`)},
+		{"chapter-2", citationPage(t, `[{"id":"p2"}]`, `["main","contents","p2"]`,
+			`[{"id":"cite-3","entry":"#e1"}]`, `[]`, 2),
+			marks(`["#main","#p1","#p2","#e1"]`)},
+		{"bibliography", citationPage(t, `[{"id":"bib"}]`, `["main","contents","e1","e2","bib"]`, `[]`,
+			`[{"entry":"#e1","href":"#cite-1"},{"entry":"#e1","href":"#cite-3"},{"entry":"#e2","href":"#cite-2"}]`, 5),
+			marks(`["#main","#p1","#p2","#cite-1","#cite-3","#cite-2"]`)},
+	}
+}
+
+// TestMergeInventoriesChecksCitationBacklinksJoinsTheBook: back links and citation anchors on
+// different check pages join, merge to no broken links, and the comparison accepts; a removed,
+// swapped or dangling back link and a cite id on two pages are each refused.
+func TestMergeInventoriesChecksCitationBacklinksJoinsTheBook(t *testing.T) {
+	merged, err := mergeInventories(citationBookPages(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if merged.Get("brokenLinks") != int64(0) {
+		t.Fatalf("brokenLinks = %v, want 0", merged.Get("brokenLinks"))
+	}
+	if message := failure(func() { verifyCitationBacklinks(readDOM(merged.Plain())) }); message != "" {
+		t.Fatalf("joined citation book refused: %s", message)
+	}
+	changes := map[string]struct {
+		change func([]pageInventory)
+		want   string
+	}{
+		"removed back link": {func(pages []pageInventory) {
+			pages[3].inventory = pages[3].inventory.Set("citationBacklinks",
+				citationObjectList(t, `[{"entry":"#e1","href":"#cite-3"},{"entry":"#e2","href":"#cite-2"}]`))
+		}, "Invalid citation back links"},
+		"swapped back links": {func(pages []pageInventory) {
+			pages[3].inventory = pages[3].inventory.Set("citationBacklinks",
+				citationObjectList(t, `[{"entry":"#e1","href":"#cite-3"},{"entry":"#e1","href":"#cite-1"},{"entry":"#e2","href":"#cite-2"}]`))
+		}, "Invalid citation back links"},
+		"dangling back link": {func(pages []pageInventory) {
+			pages[3].inventory = pages[3].inventory.Set("citationBacklinks",
+				citationObjectList(t, `[{"entry":"#e1","href":"#cite-99"},{"entry":"#e1","href":"#cite-3"},{"entry":"#e2","href":"#cite-2"}]`))
+		}, "Invalid citation back links"},
+		"duplicated citation anchor": {func(pages []pageInventory) {
+			pages[2].inventory = pages[2].inventory.Set("citationAnchors",
+				citationObjectList(t, `[{"id":"cite-1","entry":"#e1"}]`))
+		}, "Invalid or duplicated citation link anchor"},
+	}
+	for name, test := range changes {
+		pages := citationBookPages(t)
+		test.change(pages)
+		merged, err := mergeInventories(pages)
+		if err != nil {
+			t.Errorf("%s: merge failed: %v", name, err)
+			continue
+		}
+		if message := failure(func() { verifyCitationBacklinks(readDOM(merged.Plain())) }); message != test.want {
+			t.Errorf("%s: got %q, want %q", name, message, test.want)
+		}
+	}
+}
+
+// TestMergeInventoriesHoldsCitationAnchorsOnAPage: a page holding both an anchor and its back
+// link resolves the back link itself, so its own broken-link count agrees.
+func TestMergeInventoriesHoldsCitationAnchorsOnAPage(t *testing.T) {
+	marks := decoded(t, `{"continued":[],"shells":[],"links":["#main","#e1","#cite-1"]}`)
+	pages := []pageInventory{
+		{"frame", citationPage(t, `[]`, `["main"]`, `[]`, `[]`, 0),
+			decoded(t, `{"continued":[],"shells":[],"links":["#main"]}`)},
+		{"part", citationPage(t, `[]`, `["main","e1"]`,
+			`[{"id":"cite-1","entry":"#e1"}]`, `[{"entry":"#e1","href":"#cite-1"}]`, 0), marks},
+	}
+	merged, err := mergeInventories(pages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if merged.Get("brokenLinks") != int64(0) {
+		t.Fatalf("brokenLinks = %v, want 0", merged.Get("brokenLinks"))
+	}
+	if message := failure(func() { verifyCitationBacklinks(readDOM(merged.Plain())) }); message != "" {
+		t.Fatalf("citation page refused: %s", message)
 	}
 }
 

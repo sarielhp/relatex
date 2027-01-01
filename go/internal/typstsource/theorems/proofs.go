@@ -4,6 +4,7 @@ package theorems
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/paperdoc"
@@ -25,16 +26,64 @@ func Proof(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	options := []string{}
 	if last := lastProofPart(ctx, first); last != "" && last != node.ID {
 		options = append(options, "qed: false")
+	} else if filledMark(node) {
+		options = append(options, "mark: sym.square.filled")
 	}
 	parts := ctx.ChildNodes(node)
+	if end := markedEnd(parts); end < len(parts) {
+		proof := *node
+		proof.Children = idsOf(parts[:end])
+		return markup.JoinPresent("\n\n", Proof(ctx, env, &proof), ctx.Renderer().RenderNodes(ctx, idsOf(parts[end:]), env))
+	}
 	if continued {
 		return splitTallProof(ctx, env, parts, []string{"head: false"}, options, func(nodes []*paperdoc.Node) string {
-			return WithoutEndMark(ctx.Scope.Nested(func() string { return ctx.Renderer().RenderNodes(ctx, idsOf(nodes), env) }), options)
+			return ctx.Scope.Nested(func() string { return ctx.Renderer().RenderNodes(ctx, idsOf(nodes), env) })
 		})
 	}
 	if len(parts) == 0 {
-		return "#proof" + proofOptions(options) + "[" + ctx.Scope.Nested(func() string { return ctx.Renderer().RenderNodes(ctx, node.Children, env) }) + "]"
+		return proofBlock(options, ctx.Scope.Nested(func() string { return ctx.Renderer().RenderNodes(ctx, node.Children, env) }))
 	}
+	if before, rest := floatsBeforeHead(parts); before > 0 {
+		return markup.JoinPresent("\n\n", ctx.Renderer().RenderNodes(ctx, idsOf(parts[:before]), env), proofFrom(ctx, env, node, rest, options))
+	}
+	return proofFrom(ctx, env, node, parts, options)
+}
+
+// markedEnd is where a proof ends whose last paragraph prints the end mark: floats behind it stand after the proof, as printed. The number
+// of its parts otherwise.
+func markedEnd(parts []*paperdoc.Node) int {
+	end := len(parts)
+	for end > 0 && (parts[end-1].Type == "figure_float" || parts[end-1].Type == "table_float") {
+		end--
+	}
+	if end == 0 || parts[end-1].Type != "paragraph" {
+		return len(parts)
+	}
+	content := parts[end-1].Content
+	for _, span := range slices.Backward(content) {
+		text := strtext.Strip(strtext.PtrText(span.Text))
+		if strings.HasPrefix(strtext.PtrText(span.Name), "qed") || text == "□" || text == "∎" {
+			return end
+		}
+		if span.Type != "text" || text != "" {
+			break
+		}
+	}
+	return len(parts)
+}
+
+// floatsBeforeHead counts the floats before the head of a proof, a page break having set them at the top of the page the
+// proof begins on: they stand before the proof, as printed (books/0003, Figure 18.12). The rest is the proof.
+func floatsBeforeHead(parts []*paperdoc.Node) (int, []*paperdoc.Node) {
+	at := slices.IndexFunc(parts, func(part *paperdoc.Node) bool { return part.Type != "figure_float" && part.Type != "table_float" })
+	if at < 0 {
+		return 0, parts
+	}
+	return at, parts[at:]
+}
+
+// proofFrom is a proof whose parts begin with the one its head opens.
+func proofFrom(ctx *core.Ctx, env core.Env, node *paperdoc.Node, parts []*paperdoc.Node, options []string) string {
 	headPart := parts[0]
 	// The head may open the first item of a list that opens the proof (papers/0185):
 	// the list is then the body, without the head its first item opens with.
@@ -71,7 +120,6 @@ func Proof(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 		options = append(options, "qed: false")
 	}
 	outputs := proofOutputs(ctx, env, headPart, bodyParts, skip, inList, qedDisplay, qedMark, qedPart)
-	body := WithoutEndMark(markup.JoinPresent("\n\n", outputs...), options)
 	if headTitle != "" && headTitle != "Proof" {
 		options = append([]string{"title: [" + proofTitleMarkup(ctx, env, lead, headTitle) + "]"}, options...)
 	}
@@ -86,10 +134,10 @@ func Proof(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	// (proofHeadCount says how many of outputs the head takes).
 	if at := tallDisplayAt(ctx, env, bodyParts); at >= 0 && qedPart == "" && !inList {
 		return splitTallProofFrom(ctx, env, bodyParts, options, func([]*paperdoc.Node) string {
-			return WithoutEndMark(markup.JoinPresent("\n\n", outputs[at+proofHeadCount(inList):]...), options)
-		}, WithoutEndMark(markup.JoinPresent("\n\n", outputs[:at+proofHeadCount(inList)]...), withProofOption(options, "qed: false")))
+			return markup.JoinPresent("\n\n", outputs[at+proofHeadCount(inList):]...)
+		}, markup.JoinPresent("\n\n", outputs[:at+proofHeadCount(inList)]...))
 	}
-	return "#proof" + proofOptions(options) + "[" + body + "]"
+	return proofBlock(options, markup.JoinPresent("\n\n", outputs...))
 }
 
 // splitTallProofFrom: splitTallProof with the first part's body written by the caller (a part whose
@@ -98,10 +146,10 @@ func Proof(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 func splitTallProofFrom(ctx *core.Ctx, env core.Env, parts []*paperdoc.Node, options []string, renderSecond func([]*paperdoc.Node) string, firstBody string) string {
 	at := tallDisplayAt(ctx, env, parts)
 	if at < 0 {
-		return "#proof" + proofOptions(options) + "[" + firstBody + renderSecond(nil) + "]"
+		return proofBlock(options, firstBody+renderSecond(nil))
 	}
-	first := "#proof" + proofOptions(withProofOption(options, "qed: false")) + "[" + firstBody + "]"
-	second := "#proof" + proofOptions(withProofOption(options, "head: false")) + "[" + renderSecond(parts[at:]) + "]"
+	first := proofBlock(withProofOption(options, "qed: false"), firstBody)
+	second := proofBlock(withProofOption(options, "head: false"), renderSecond(parts[at:]))
 	return first + "\n\n" + second
 }
 
@@ -154,19 +202,15 @@ func displayRowsTall(ctx *core.Ctx, env core.Env, node *paperdoc.Node) bool {
 // holding the whole display trips Typst 0.15.1's PDF tag builder when a page
 // breaks inside it (papers6/1525). prefixOptions are this part's own options
 // (a continued part's "head: false"); render writes a slice of the part's
-// nodes as the part's body (the end mark already stripped where the part
-// strips it).
+// nodes as the part's body.
 func splitTallProof(ctx *core.Ctx, env core.Env, parts []*paperdoc.Node, prefixOptions, options []string, render func([]*paperdoc.Node) string) string {
 	joined := append(slices.Clone(prefixOptions), options...)
 	at := tallDisplayAt(ctx, env, parts)
 	if at < 0 {
-		return "#proof" + proofOptions(joined) + "[" + render(parts) + "]"
+		return proofBlock(joined, render(parts))
 	}
-	firstOptions := withProofOption(joined, "qed: false")
-	secondOptions := withProofOption(joined, "head: false")
-	firstRender, secondRender := render(parts[:at]), render(parts[at:])
-	first := "#proof" + proofOptions(firstOptions) + "[" + firstRender + "]"
-	second := "#proof" + proofOptions(secondOptions) + "[" + secondRender + "]"
+	first := proofBlock(withProofOption(joined, "qed: false"), render(parts[:at]))
+	second := proofBlock(withProofOption(joined, "head: false"), render(parts[at:]))
 	return first + "\n\n" + second
 }
 
@@ -220,11 +264,11 @@ func proofOutputs(ctx *core.Ctx, env core.Env, headPart *paperdoc.Node, bodyPart
 // "Proof of Theorem \ref{t}") is set from its spans, not from its text alone.
 func proofTitleMarkup(ctx *core.Ctx, env core.Env, lead *paperdoc.Node, title string) string {
 	if !strings.Contains(title, markup.Marker) {
-		return strtext.Escape(title)
+		return strtext.ProtectStart(strtext.Escape(title))
 	}
 	text := markup.Marked(lead)
 	start := strtext.RuneOffset(text, strings.Index(text, title))
-	return strtext.Strip(ctx.Inline(markup.TakeText(lead.Content, start+strtext.Size(title)), lead.ID, start, env))
+	return strtext.ProtectStart(strtext.Strip(ctx.Inline(markup.TakeText(lead.Content, start+strtext.Size(title)), lead.ID, start, env)))
 }
 
 // ProofHeadOf returns the marked characters a proof's head takes from its lead paragraph and
@@ -304,7 +348,9 @@ func qedhereMark(ctx *core.Ctx, node *paperdoc.Node) (string, bool) {
 	}
 	text := strtext.Strip(strtext.PtrText(mark.Text))
 	if mark.Type == "math" {
+		// A mark the paper set as a formula ($\Box$) stays one, as the other proofs of the paper print it.
 		text = strtext.Strip(ctx.MathText(mark))
+		return "$" + text + "$", text == "□" || text == "∎"
 	}
 	if text == "" && strtext.PtrText(mark.Name) == "qed_open_square" {
 		text = "□"
@@ -356,17 +402,17 @@ func TakeQedMark(ctx *core.Ctx) string {
 
 // QedEquation renders a block equation with the \qedhere mark at the right margin on its line,
 // as amsthm sets it: the mark is placed beside the equation (out of its flow, centred on
-// its height), so it is not a part of the formula. A numbered equation's mark stands left
-// of its printed tag.
+// its height), so it is not a part of the formula, and after it, as it is read. A numbered
+// equation's mark stands left of its printed tag. The helper of the preamble measures the
+// equation: over one as wide as the text the mark printed on its last sign (papers6/1032), so
+// there it stands on the line below.
 func QedEquation(element, mark string, printed *string, tagsLeft bool) string {
-	placed := "#place(right + horizon)[" + mark + "]"
-	// With the number at the right the mark stands a gap left of it; with the number at
-	// the left (eqnumbers.go) the mark keeps the right margin, opposite the tag.
+	tag := ""
+	// With the number at the left (eqnumbers.go) the mark keeps the right margin, opposite the tag.
 	if printed != nil && !tagsLeft {
-		// Measured: the mark stands a gap left of the printed tag's width.
-		placed = "#context place(right + horizon, dx: -(measure[" + strtext.Escape(*printed) + "].width + 0.8em))[" + mark + "]"
+		tag = ", tag: [" + strtext.Escape(*printed) + "]"
 	}
-	return "#block(width: 100%)[" + placed + "\n" + element + "]"
+	return "#ltd-end-marked([" + element + "], [" + mark + "]" + tag + ")"
 }
 
 // WithQedMark renders the equation element with a pending \qedhere mark on its line, at the
@@ -466,14 +512,51 @@ func isProofTitle(text string) bool {
 	return len(words) >= 1 && len(words) <= 8
 }
 
-// WithoutEndMark drops the printed end mark the template sets again; a part without the template's mark keeps it.
-// The mark may stand inside a styled wrapper the rendering closed after it (#text[… □]):
-// the wrapper's closing brackets stay, the mark before them goes (papers6/0785).
-func WithoutEndMark(body string, options []string) string {
-	if slices.Contains(options, "qed: false") {
-		return body
+// filledMark reports whether the document records that a proof's end mark is a black square drawn as a rule, as IEEEtran's is
+// (papers2/0477); the mark itself has no text.
+func filledMark(node *paperdoc.Node) bool {
+	if node.Semantics == nil {
+		return false
 	}
-	return markup.ProofEnd.ReplaceAllString(body, "$1")
+	filled, _ := node.Semantics.Extra["qed_filled"].(bool)
+	return filled
+}
+
+// proofBlock is one #proof: the end mark its body prints is taken from the body and set by the template, at the right
+// margin as LaTeX's \hfill sets it. The template's own mark is an open square; another one is its option. A part
+// without the template's mark ("qed: false") keeps what it prints. A line break before the mark ends the body then, and would escape the
+// closing bracket (papers6/0764).
+func proofBlock(options []string, body string) string {
+	if !slices.Contains(options, "qed: false") {
+		var mark string
+		body, mark = TakeEndMark(body)
+		drawn := slices.ContainsFunc(options, func(option string) bool { return strings.HasPrefix(option, "mark: ") })
+		if mark != "" && mark != "□" && !drawn {
+			options = append(slices.Clone(options), "mark: ["+mark+"]")
+		}
+	}
+	return "#proof" + proofOptions(options) + "[" + strtext.DropTrailingBreaks(body) + "]"
+}
+
+// emptyMarkLine is the right-aligned paragraph that held the end mark alone.
+var emptyMarkLine = regexp.MustCompile(`\n*#align\(right\)\[\s*\]\z`)
+
+// TakeEndMark parts a proof's body from the end mark it closes with ("" when it prints none). The mark may stand inside
+// a wrapper the rendering closed after it (#text[… □]): the wrapper's closing brackets stay, the mark before them goes
+// (papers6/0785).
+func TakeEndMark(body string) (string, string) {
+	match := markup.ProofEnd.FindStringSubmatchIndex(body)
+	if match == nil || match[4] >= 0 && !markShaped(body[match[4]:match[5]], body[match[6]:match[7]]) {
+		return body, ""
+	}
+	return emptyMarkLine.ReplaceAllString(body[:match[0]]+body[match[8]:match[9]], ""), body[match[2]:match[3]]
+}
+
+// markShaped tells an end mark drawn as a rule, about as wide as it is high, from a line.
+func markShaped(width, height string) bool {
+	wide, wideErr := strconv.ParseFloat(width, 64)
+	high, highErr := strconv.ParseFloat(height, 64)
+	return wideErr == nil && highErr == nil && wide <= 2*high && high <= 2*wide
 }
 
 func proofOptions(options []string) string {

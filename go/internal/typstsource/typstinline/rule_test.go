@@ -8,6 +8,7 @@ import (
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
 )
 
 // A recorded rule is a filled box of its width, height plus depth and baseline at its depth,
@@ -46,6 +47,10 @@ func TestInlineRuleDrawsRecordedBox(t *testing.T) {
 		MarginLeftSP: &fillLeft, MarginRightSP: &fillRight, Color: &fillInk}
 	if got := Inline(ctx, core.Env{}, []*paperdoc.Span{fill}, "p", 0); got != "" {
 		t.Errorf("fill rule = %q, want no foreground bar", got)
+	}
+	fillInk = "#000000"
+	if got := Inline(ctx, core.Env{}, []*paperdoc.Span{fill}, "p", 0); got != "" {
+		t.Errorf("black fill rule = %q, want no bar over the text set in black", got)
 	}
 }
 
@@ -174,5 +179,20 @@ func TestNestedAlgorithmLineDropsItsMarks(t *testing.T) {
 	want := "do#box(width: 0.4pt, height: 325.85pt, baseline: 317.48pt, fill: black)"
 	if got := Inline(ctx, core.Env{}, []*paperdoc.Span{{Type: "text", Text: &keyword}, bar}, "p", 0); got != want {
 		t.Errorf("flat algorithm line = %q, want %q", got, want)
+	}
+}
+
+// A rule longer than the only column of the page stops at its edge; in two columns it may stand in a float across both.
+func TestInlineRuleStopsAtTheOnlyColumn(t *testing.T) {
+	width, height, depth := int64(65536*488), int64(26214), int64(0)
+	span := &paperdoc.Span{Type: "rule", WidthSP: &width, HeightSP: &height, DepthSP: &depth}
+	ctx := core.New(core.DocFacts{}, nil)
+	ctx.Page = pagesetup.PageSetup{Width: 600, Left: 100, Right: 100, Columns: 1}
+	if got := Inline(ctx, core.Env{}, []*paperdoc.Span{span}, "p", 0); !strings.HasPrefix(got, "#box(width: 400pt, ") {
+		t.Errorf("rule in one column = %q, want 400pt", got)
+	}
+	ctx.Page.Columns, ctx.Page.Gutter = 2, 20
+	if got := Inline(ctx, core.Env{}, []*paperdoc.Span{span}, "p", 0); !strings.HasPrefix(got, "#box(width: 486.18pt, ") {
+		t.Errorf("rule in two columns = %q, want its own width", got)
 	}
 }

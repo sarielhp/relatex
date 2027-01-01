@@ -76,6 +76,11 @@ func (m *mathRows) target(label *LabelRecord, block *Block) (any, bool, error) {
 		}
 	}
 	number := referenceNumber(label.Number)
+	// A number the source reading cannot spell (\frac in a tag) is matched by what the collector
+	// saw it print.
+	if printed, ok := label.Printed.Number(); ok && number == nil {
+		number = &printed
+	}
 	if row == nil || number == nil {
 		return nil, false, nil
 	}

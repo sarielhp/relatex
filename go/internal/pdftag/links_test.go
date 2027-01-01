@@ -21,10 +21,10 @@ func linkLine(text string, x, top float64) []paintedGlyph {
 }
 
 // box is the link rectangle (in the layout's frame) over the glyphs from first for count: its top
-// above the line, its bottom below it, its x edges a little inside the line.
+// above the line, its bottom below it, its x edges half a point outside them.
 func box(glyphs []paintedGlyph, first, count int) bounds {
 	x, top := glyphs[first].baseline[0], glyphs[first].baseline[1]
-	return bounds{x - 0.5, top - 6, x + float64(count) - 0.5, top + 6}
+	return bounds{x - 0.5, top - 6, x + float64(count) + 0.5, top + 6}
 }
 
 // quadOf is a box as /QuadPoints writes it: four corners, each x then y, in the annotation's
@@ -102,7 +102,7 @@ func TestLinkHoldsItsGlyphs(t *testing.T) {
 }
 
 // A link over a glyph the owners bound to a formula leaves it there and makes no Link: the
-// annotation keeps its OBJR alone (linkAnnotations). A link over no glyph of a text leaf is the same.
+// annotation keeps its OBJR alone, beside the formula (linkAnnotations). A link over no glyph of a text leaf is the same.
 func TestLinkOverAFormulaIsOBJROnly(t *testing.T) {
 	glyphs := linkLine("x=1", 10, 100)
 	tagger := linkTagger(glyphs, []string{"p", "f", "f"}, map[string]string{"p": "P", "f": "Formula"})
@@ -248,9 +248,221 @@ func TestSecondLinkOverLinkedTextGoesToTheHost(t *testing.T) {
 	rect := pdfArray{number(x0), number(y0), number(x1), number(y1)}
 	root := &selem{role: "Document"}
 	second := &selem{role: "Link"}
-	(&treeWriter{t: tagger}).placeLink(second, 1, rect, frame, root)
+	if text := (&treeWriter{t: tagger}).placeLink(second, 1, rect, frame, root); text != "[12]" {
+		t.Errorf("the second link lies over %q", text)
+	}
 	host := tagger.builder.leaves["p"]
 	if len(root.kids) != 0 || len(host.kids) != 2 || host.kids[1] != second || second.first != (glyphRef{1, 4}) {
 		t.Fatalf("the second link went to %v (root %v)", host.kids, root.kids)
+	}
+}
+
+// Links over a formula's glyphs hold no text; they follow the formula, in their order, and their annotations are
+// described by the text they lie over. A link over nothing the tree holds goes to the document's end.
+func TestLinksOverAFormulaFollowIt(t *testing.T) {
+	glyphs := linkLine("x=1,2.", 10, 100)
+	tagger := linkTagger(glyphs, []string{"f", "f", "f", "f", "f", "p"}, map[string]string{"p": "P", "f": "Formula"})
+	formula, after := tagger.builder.leaves["f"], tagger.builder.leaves["p"]
+	formula.mcrs, after.mcrs = []mcr{{page: 1}}, []mcr{{page: 1, mcid: 1, first: 5}}
+	section := &selem{role: "Sect", kids: []*selem{formula, after}}
+	root := &selem{role: "Document", kids: []*selem{section}}
+	writer := &treeWriter{t: tagger}
+	frame := pageFrame{box: [4]float64{0, 0, 612, 792}}
+	place := func(b bounds) (*selem, string) {
+		x0, y0 := frame.user(b[0], b[1])
+		x1, y1 := frame.user(b[2], b[3])
+		var rect pdfArray
+		for _, value := range []float64{x0, y0, x1, y1} {
+			rect = append(rect, pdfNumber(strconv.FormatFloat(value, 'f', -1, 64)))
+		}
+		link := &selem{role: "Link", objr: &objectReference{}}
+		return link, writer.placeLink(link, 1, rect, frame, root)
+	}
+	one, text := place(box(glyphs, 2, 1))
+	two, second := place(bounds{13.8, 94, 15.2, 106}) // its margin reaches the full stop
+	nowhere, none := place(bounds{300, 300, 310, 310})
+	if text != "1" || second != "2" || none != "" {
+		t.Errorf("texts %q, %q, %q", text, second, none)
+	}
+	order(root)
+	if !slices.Equal(section.kids, []*selem{formula, one, two, after}) || !slices.Equal(root.kids, []*selem{section, nowhere}) {
+		t.Errorf("section %v, root %v", section.kids, root.kids)
+	}
+	// A glyph that the binding gave the paragraph and that a drawn picture holds is the picture's.
+	figure := tagger.builder.leaf("Figure", "g")
+	section.kids = append(section.kids, figure)
+	tagger.pictured = map[glyphRef]string{{1, 5}: "g"}
+	if drawn, _ := place(box(glyphs, 5, 1)); section.kids[len(section.kids)-1] != drawn {
+		t.Errorf("a link over a picture went to %v", section.kids)
+	}
+	if got := writer.linkText(pdfDict{}, "1"); got != "Go to 1" {
+		t.Errorf("description %q", got)
+	}
+}
+
+// TestLinkOverArtifacts: a link into the document over glyphs that are no leaf's, or over nothing painted as text, is an
+// artifact; one that leads out of it, one that also covers text of the document, one over a figure and one whose Link is known are not.
+func TestLinkOverArtifacts(t *testing.T) {
+	glyphs := linkLine("head text", 10, 100)
+	writer := &treeWriter{file: &pdfFile{patch: map[string]qpdfObject{}}, t: linkTagger(glyphs, []string{"", "", "", "", "", "p", "p", "p", "p"}, map[string]string{"p": "P"})}
+	frame := pageFrame{box: [4]float64{0, 0, 612, 792}}
+	figure := writer.t.builder.leaf("Figure", "g")
+	writer.t.prepared = []*prepared{{number: 1, mapper: &glyphMapper{frame: frame}, objects: map[int]string{0: figure.leaf},
+		items: []item{{boxed: true, box: bounds{400, 400, 450, 450}}}}}
+	link := func(b bounds, action string) pdfDict {
+		x0, y0 := frame.user(b[0], b[1])
+		x1, y1 := frame.user(b[2], b[3])
+		var rect pdfArray
+		for _, value := range []float64{x0, y0, x1, y1} {
+			rect = append(rect, pdfNumber(strconv.FormatFloat(value, 'f', -1, 64)))
+		}
+		return pdfDict{"/Rect": rect, "/A": pdfDict{"/S": pdfStringValue(action)}}
+	}
+	for index, test := range []struct {
+		annot pdfDict
+		want  bool
+	}{
+		{link(box(glyphs, 0, 4), "/GoTo"), true},
+		{link(box(glyphs, 0, 4), "/URI"), false},
+		{link(box(glyphs, 0, 9), "/GoTo"), false},
+		{link(bounds{300, 300, 310, 310}, "/GoTo"), true},
+		{link(bounds{300, 300, 310, 310}, "/Named"), true},
+		{link(bounds{440, 360, 460, 370}, "/GoTo"), false},
+		{link(bounds{440, 391, 460, 399}, "/GoTo"), true}, // the picture touches it
+	} {
+		writer.file.set("9 0 R", test.annot)
+		writer.t.linkElements = nil
+		if got := writer.overArtifacts("9 0 R", 1, frame); got != test.want {
+			t.Errorf("link %d: %t", index, got)
+		}
+		writer.t.linkElements = map[string]*selem{"9 0 R": figure}
+		if writer.overArtifacts("9 0 R", 1, frame) {
+			t.Errorf("link %d with its Link element known is an artifact", index)
+		}
+	}
+	// Over the running head a link out of the document is an artifact once a Link of the text leads there too.
+	address := func(uri string) pdfDict {
+		annot := link(box(glyphs, 0, 4), "/URI")
+		annot["/A"] = pdfDict{"/S": pdfStringValue("/URI"), "/URI": pdfStringValue(uri)}
+		return annot
+	}
+	writer.file.set("9 0 R", address("u:https://orcid.org/1"))
+	writer.t.linkElements = map[string]*selem{"8 0 R": figure}
+	for uri, want := range map[string]bool{"u:https://orcid.org/1": true, "u:https://orcid.org/2": false} {
+		writer.file.set("8 0 R", address(uri))
+		if got := writer.overArtifacts("9 0 R", 1, frame); got != want {
+			t.Errorf("the text's Link to %s: %t", uri, got)
+		}
+	}
+	icon := address("u:https://orcid.org/1") // drawn beside a name, with no words
+	icon["/Rect"] = link(bounds{300, 300, 310, 310}, "/URI")["/Rect"]
+	writer.file.set("8 0 R", address("u:https://orcid.org/1"))
+	writer.file.set("9 0 R", icon)
+	if writer.overArtifacts("9 0 R", 1, frame) {
+		t.Error("an icon that leads where the text does is an artifact")
+	}
+	icon["/Rect"] = link(bounds{}, "/URI")["/Rect"]
+	writer.file.set("9 0 R", icon)
+	if !writer.overArtifacts("9 0 R", 1, frame) {
+		t.Error("a box of no size that leads where the text does is a Link")
+	}
+}
+
+// TestLinkAroundALink: an annotation over part of a Link's text joins that Link when it leads to the same place, and is one
+// of its own when it leads elsewhere or lies over other text too.
+func TestLinkAroundALink(t *testing.T) {
+	glyphs := linkLine("see Claim 4 now", 10, 100)
+	frame := pageFrame{box: [4]float64{0, 0, 612, 792}}
+	annotation := func(b bounds, place string) pdfDict {
+		x0, y0 := frame.user(b[0], b[1])
+		x1, y1 := frame.user(b[2], b[3])
+		var rect pdfArray
+		for _, value := range []float64{x0, y0, x1, y1} {
+			rect = append(rect, pdfNumber(strconv.FormatFloat(value, 'f', -1, 64)))
+		}
+		return pdfDict{"/Rect": rect, "/A": pdfDict{"/S": pdfStringValue("/GoTo"), "/D": pdfStringValue(place)}}
+	}
+	tagger := linkTagger(glyphs, sameLeaves(glyphs, "p"), map[string]string{"p": "P"})
+	outer := tagger.bindLink(1, []bounds{box(glyphs, 4, 7)})
+	outer.objr = &objectReference{object: "9 0 R"}
+	writer := &treeWriter{t: tagger, file: &pdfFile{patch: map[string]qpdfObject{}}}
+	writer.file.set("9 0 R", annotation(box(glyphs, 4, 7), "u:claim.4"))
+	for index, test := range []struct {
+		annot pdfDict
+		want  *selem
+	}{
+		{annotation(box(glyphs, 10, 1), "u:claim.4"), outer},
+		{annotation(box(glyphs, 10, 1), "u:claim.5"), nil},
+		{annotation(box(glyphs, 10, 5), "u:claim.4"), nil},
+	} {
+		if got := writer.linkAround(test.annot, 1, frame); got != test.want {
+			t.Errorf("annotation %d joins %+v", index, got)
+		}
+	}
+}
+
+// linkTo is a link annotation that leads to a place.
+func linkTo(place string) pdfDict {
+	return pdfDict{"/A": pdfDict{"/S": pdfStringValue("/GoTo"), "/D": pdfStringValue(place)}}
+}
+
+// TestLinkInALink: the number of a theorem in a line of the contents, a link of its own over a part of the line's, stands in
+// the line's Link; one with the same target, or over the whole line, does not.
+func TestLinkInALink(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		first, count int
+		place        string
+		want         bool
+	}{{"a part", 6, 1, "u:thm.5", true}, {"the same target", 6, 1, "u:section.2", false}, {"the whole line", 0, 9, "u:thm.5", false}} {
+		glyphs := linkLine("Proof 5: ab 7", 10, 100)
+		tagger := linkTagger(glyphs, sameLeaves(glyphs, "p"), map[string]string{"p": "P"})
+		tagger.file = &pdfFile{}
+		line := tagger.bindLink(1, []bounds{box(glyphs, 0, 9)})
+		bound := map[string]pdfDict{line.leaf: linkTo("u:section.2")}
+		inner := tagger.bindInnerLink(1, []bounds{box(glyphs, test.first, test.count)}, linkTo(test.place), bound)
+		if got := inner != nil; got != test.want {
+			t.Fatalf("%s: a Link in the Link %t", test.name, got)
+		}
+		if inner == nil {
+			continue
+		}
+		if len(line.kids) != 1 || line.kids[0] != inner || inner.leaf != "p#a0#a0" || linkHost(inner.leaf) != "p" ||
+			tagger.binding.leafOf[glyphRef{1, 6}] != inner.leaf || tagger.binding.leafOf[glyphRef{1, 4}] != line.leaf {
+			t.Errorf("%s: %+v in %+v", test.name, inner, line)
+		}
+	}
+}
+
+// TestLinkBrokenOverANote: the piece of a broken link that TeX set over a line of a note, mark and all, is none of the
+// note's; a link as wide as its text in the note, or in another paragraph, is, and so is one with more of its line beside it.
+func TestLinkBrokenOverANote(t *testing.T) {
+	text, line := linkLine("long link", 10, 100), linkLine("1 a note", 16, 120)
+	wide := bounds{9, 114, 60, 126}
+	for _, test := range []struct {
+		name string
+		note bool
+		rect bounds
+		want bool
+	}{
+		{"a line of a note", true, wide, true},
+		{"a justified line of a note", true, box(line, 0, 8), true},
+		{"a link in a note", true, box(line, 2, 6), false},
+		{"another paragraph", false, wide, true},
+		{"a link in another paragraph", false, box(line, 0, 8), false},
+		{"an end without width", false, bounds{line[2].baseline[0] + 1, 114, line[2].baseline[0] + 1, 126}, true},
+		{"its own paragraph", false, box(text, 5, 4), false},
+	} {
+		glyphs := slices.Concat(text, line)
+		leaves := append(sameLeaves(text, "p"), slices.Repeat([]string{"n"}, len(line))...)
+		tagger := linkTagger(glyphs, leaves, map[string]string{"p": "P", "n": "P"})
+		if test.note {
+			tagger.builder.notesByID = map[string]*selem{"note": {role: "FENote", kids: []*selem{tagger.builder.leaves["n"]}}}
+		}
+		tagger.noted = tagger.builder.noteLeaves()
+		last := tagger.bindLink(1, []bounds{box(glyphs, 0, 4)})
+		if got := tagger.crossesOther(1, []bounds{test.rect}, last); got != test.want {
+			t.Errorf("%s: a piece of the broken link %t", test.name, got)
+		}
 	}
 }

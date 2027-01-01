@@ -194,6 +194,10 @@ func hasProvenanceKeys(record map[string]any, code string) bool {
 	if code == "note_body" && record["title"] == true {
 		size--
 	}
+	// foot: the number of the minipage at whose foot the body is set.
+	if foot, ok := record["foot"].(int64); code == "note_body" && ok && foot > 0 {
+		size--
+	}
 	expected := noteFields[code]
 	if size != len(expected) {
 		return false

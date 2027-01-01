@@ -59,13 +59,18 @@ func (e *Evidence) inFloat(entity any) bool {
 }
 
 // rehomedPicture reads a picture's graphic item in the float it was set in when the box shipping it is an
-// adjusted_hbox recorded in another context; true when it did (the item needs no other reading).
+// adjusted_hbox recorded in another context, or in the task it was set in (homed); true when it did (the item needs no other reading).
 func (e *Evidence) rehomedPicture(item *FlowItem, owner *FlowCandidate, page any) (bool, error) {
-	if item.Type != "graphic" || owner.Group != "adjusted_hbox" {
+	if item.Type != "graphic" {
 		return false, nil
 	}
-	home, ok := e.pictureHomes()[toS(item.Graphic)]
-	if !ok || equalValues(home, owner.Entity) {
+	rehomed := e.homed(owner)
+	if home, ok := e.pictureHomes()[toS(item.Graphic)]; ok && owner.Group == "adjusted_hbox" && !equalValues(home, owner.Entity) {
+		moved := *owner
+		moved.Entity = home
+		rehomed = &moved
+	}
+	if rehomed == owner {
 		return false, nil
 	}
 	if e.media == nil {
@@ -75,15 +80,13 @@ func (e *Evidence) rehomedPicture(item *FlowItem, owner *FlowCandidate, page any
 	if err != nil || !pending {
 		return true, err
 	}
-	rehomed := *owner
-	rehomed.Entity = home
-	block := e.newBlock("paragraph", &rehomed, page)
+	block := e.newBlock("paragraph", rehomed, page)
 	return true, e.appendRendered(block, item, page)
 }
 
-// recordFloatContext notes a float or caption context (inFloat).
+// recordFloatContext notes a float or caption context (inFloat), and that of a display set in a float (a circuit in \[…\], papers6/0004).
 func (e *Evidence) recordFloatContext(row *DiagnosticRecord) {
-	if row.Code == "float_context" || row.Code == "caption_context" {
+	if row.Code == "float_context" || row.Code == "caption_context" || row.Code == "equation_context" && positiveNumber(row.Float) {
 		e.floats[row.Entity] = true
 	}
 }

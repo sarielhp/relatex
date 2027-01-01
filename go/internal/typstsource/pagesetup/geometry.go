@@ -158,6 +158,9 @@ func blockExtent(body []LayoutPage, width float64) (numbers []int, minsX, maxsX,
 			ys1 = append(ys1, box[3])
 		}
 		if !math.IsInf(lo, 1) {
+			if !SlideSized(page.Width, page.Height) {
+				lo, hi = pageSides(page, lo, hi)
+			}
 			numbers = append(numbers, pageNumberOf(page, index))
 			minsX = append(minsX, lo)
 			maxsX = append(maxsX, hi)
@@ -200,7 +203,7 @@ func halfColumnBlock(body []LayoutPage, width, left, right float64) (newRight, g
 		return 0, 0, false
 	}
 	column := right - left
-	half := full / 2
+	half := float64(full / 2)
 	if column <= 0 || math.Abs(column-half) > 0.1*half {
 		return 0, 0, false
 	}
@@ -280,6 +283,7 @@ func SetupFromPages(pages []LayoutPage) (PageSetup, bool) {
 			setup.Gutter = gutter
 		}
 	}
+	setup.steadySides = steadySides(minsX, maxsX, left, right)
 	setup = SanePageSetup(setup)
 	return setup, true
 }
@@ -306,9 +310,9 @@ func SlideSized(width, height float64) bool {
 // its recorded side margins (a Beamer frame body column is asymmetric), is set in one
 // column and one-sided, and a bottom over a quarter of the page takes the top. Any other
 // page whose margins are under 30pt, whose text width is outside 0.45-0.9 of the page
-// width, or whose side margins differ by more than 2x, falls back to the default margins
-// (the page size, which comes from the page itself, and the columns, which come from the
-// gutter, stay); a single margin under 30pt falls back to the default alone, and so does
+// width, or whose side margins differ by more than 2x (unless most pages have them:
+// steadySides), falls back to the default margins (the page size, which comes from the page
+// itself, and the columns, which come from the gutter, stay); a single margin under 30pt falls back to the default alone, and so does
 // a top or bottom margin over a quarter of the page height.
 func SanePageSetup(setup PageSetup) PageSetup {
 	if SlideSized(setup.Width, setup.Height) {
@@ -323,7 +327,7 @@ func SanePageSetup(setup PageSetup) PageSetup {
 	}
 	ratio := setup.TextWidthPt() / setup.Width
 	low, high := math.Min(setup.Left, setup.Right), math.Max(setup.Left, setup.Right)
-	if ratio < minTextWidthRatio || ratio > maxTextWidthRatio || high > maxMarginRatio*low {
+	if ratio < minTextWidthRatio || ratio > maxTextWidthRatio || (high > maxMarginRatio*low && !setup.steadySides) {
 		setup.Left, setup.Right = DefaultMarginPt, DefaultMarginPt
 		setup.Fallback = true
 	}
@@ -515,6 +519,10 @@ func percentile(values []float64, p float64) float64 {
 	return sorted[index]
 }
 
+// OneColumnNote opens the comment above the #set page of a paper whose two columns became one (PageSetup.Note); the
+// Typst checks read it as the declaration of that change.
+const OneColumnNote = "// One column: "
+
 // PageLines are the #set page (and, for two columns, #set columns) lines for the setup.
 // Recorded page furniture (furniture.go) rides on the #set page line as header/footer.
 func (s PageSetup) PageLines() []string {
@@ -524,18 +532,52 @@ func (s PageSetup) PageLines() []string {
 	}
 	margin := "(" + sides + ", top: " + text.FormatPoints(s.Top) + ", bottom: " + text.FormatPoints(s.Bottom) + ")"
 	args := ", margin: " + margin + ", columns: " + itoa(s.Columns)
-	if s.headerExpr != "" {
-		args += ", header: " + s.headerExpr
+	header, footer := s.headerExpr, s.footerExpr
+	if s.Heads.Live() {
+		header, footer = s.Heads.header, s.Heads.footer
 	}
-	if s.footerExpr != "" {
-		args += ", footer: " + s.footerExpr
+	if header != "" {
+		args += ", header: " + header
+	}
+	if footer != "" {
+		args += ", footer: " + footer
 	}
 	line := "#set page(width: " + text.FormatPoints(s.Width) + ", height: " + text.FormatPoints(s.Height) + args + ")"
-	lines := []string{line}
+	lines := []string{}
+	if s.Note != "" {
+		lines = append(lines, OneColumnNote+s.Note+".")
+	}
+	if definitions := s.Heads.definitions(); definitions != "" {
+		lines = append(lines, definitions)
+	}
+	lines = append(lines, line)
 	if s.Columns > 1 {
 		lines = append(lines, "#set columns(gutter: "+text.FormatPoints(s.Gutter)+")")
 	}
 	return lines
+}
+
+// Tail is the last part of a two-column paper that its author set in one column (\onecolumn).
+type Tail struct {
+	First string   // its first block, a child of the document's root or of a section; "" for a paper without one
+	Rest  []string // its printed blocks, the first one included
+	Page  int      // LaTeX's page it begins
+}
+
+// OneColumnTail opens the comment above the #set page of the last part in one column; the acceptance checks read it.
+const OneColumnTail = "// One column from here, as LaTeX's from page "
+
+// Lines set the page of the part before its first block: Typst begins a page there, as \onecolumn does.
+func (t Tail) Lines() string {
+	return OneColumnTail + itoa(t.Page) + ".\n#set page(columns: 1)"
+}
+
+// InOneColumn is the page with one column between the same margins. What was read from the two columns to tell a float
+// of one from a float across both (its caption's place) goes with them: every float has the one column.
+func (s PageSetup) InOneColumn() PageSetup {
+	s.Columns, s.Gutter, s.HalfColumn, s.Tail = 1, 0, false, Tail{}
+	s.WideHeads, s.ColumnHeads, s.LeftHeads, s.RightHeads = "", "", "", ""
+	return s
 }
 
 func itoa(number int) string {

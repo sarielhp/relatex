@@ -49,7 +49,8 @@
    \@ifundefined{if@twoside}{nil}{\if@twoside true\else false\fi},%
    \@ifundefined{if@leqno}{nil}{\if@leqno true\else false\fi},%
    \@ifundefined{iftagsleft@}{nil}{\iftagsleft@ true\else false\fi},%
-   \@ifclassloaded{beamer}{true}{false})}%
+   \@ifclassloaded{beamer}{true}{false},%
+   \@ifundefined{if@fleqn}{nil}{\if@fleqn true\else false\fi})}%
  \@ifpackageloaded{totpages}{%
   \ifx\TotPages@putlabel\ltd@pages@plain
    \directlua{if ltd.page_totals.supported() then token.set_macro('ltd@pages@known','yes','global') end}%

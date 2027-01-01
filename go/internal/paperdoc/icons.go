@@ -39,6 +39,11 @@ func InferIconAlt(nodes map[string]*Node) int {
 	return named
 }
 
+// Icon reports whether the span is a picture as small as a letter, which stands in its line like one.
+func Icon(span *Span) bool {
+	return span != nil && span.Type == "image" && within(span, iconSP)
+}
+
 // iconAlt is the word a known icon's file name stands for, or "" for any other image (a drawn one has
 // no file name of its own).
 func iconAlt(image *Span) string {

@@ -57,12 +57,15 @@ func (m *MathWriter) breakableDisplay(nodes []*xmltree.Node) (string, bool) {
 	if width, recorded := recordedDisplayWidth(nodes); recorded && width <= m.textWidth() {
 		return "", false
 	}
+	display := func(rule []*xmltree.Node) string {
+		return m.sized(displaySize, func() string { return m.sequence(rule) })
+	}
 	parts := []string{}
 	gaps := []string{}
 	gapText := []string{}
 	start := 0
 	for _, point := range breakPoints {
-		part := m.sequence(nodes[start:point.at])
+		part := display(nodes[start:point.at])
 		if part == "" {
 			return "", false
 		}
@@ -72,7 +75,7 @@ func (m *MathWriter) breakableDisplay(nodes []*xmltree.Node) (string, bool) {
 		gapText = append(gapText, strtext.TypstString(digits+"pt"))
 		start = point.end
 	}
-	last := m.sequence(nodes[start:])
+	last := display(nodes[start:])
 	if last == "" {
 		return "", false
 	}

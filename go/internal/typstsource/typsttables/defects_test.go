@@ -131,7 +131,7 @@ func TestScaledWholeTableCompensatesStrokes(t *testing.T) {
 		t.Errorf("scaled whole table repeated its header:\n%s", out)
 	}
 	for _, want := range []string{
-		"#block(breakable: false)[#layout(size => { let m = measure([",
+		"#block(breakable: false)[#layout(size => { let m = measure(block(width: size.width, [",
 		"let relatex-rule-scale = 1;",
 		"let relatex-rule-scale = 1 / f;",
 		"0.4pt * relatex-rule-scale",
@@ -249,20 +249,46 @@ func TestSpacerDoubleRowRequiresEmptyRow(t *testing.T) {
 		})
 	}
 	emptyCells := []*paperdoc.Cell{empty(0, 0), empty(0, 1), empty(1, 0), empty(1, 1)}
-	dropped, gap := spacerDoubleRow(rules, layout, emptyCells)
+	dropped, gap := spacerDoubleRow(rules, layout, emptyCells, nil)
 	if dropped != 0 || gap <= 0 {
 		t.Errorf("empty spacer row: dropped=%d gap=%v, want row 0 with a gap", dropped, gap)
 	}
 
 	filled := []*paperdoc.Cell{empty(0, 0), empty(1, 1)}
 	filled[0].Content = []*paperdoc.Span{sizedSpan("keep", 10*65536)}
-	if dropped, _ := spacerDoubleRow(rules, layout, filled); dropped != -1 {
+	if dropped, _ := spacerDoubleRow(rules, layout, filled, nil); dropped != -1 {
 		t.Errorf("content-filled spacer row was dropped at %d", dropped)
 	}
 
 	spanning := []*paperdoc.Cell{multipleRowCell(0, 0), empty(1, 1)}
-	if dropped, _ := spacerDoubleRow(rules, layout, spanning); dropped != -1 {
+	if dropped, _ := spacerDoubleRow(rules, layout, spanning, nil); dropped != -1 {
 		t.Errorf("row crossed by a rowspan was dropped at %d", dropped)
+	}
+}
+
+// The empty row was moved up over the line above it, so the lines stand closer than its height (papers5/1210).
+func TestSpacerDoubleRowReadsThePrintedPlaces(t *testing.T) {
+	layout := &tablemodel.Layout{RowHeights: []any{int64(24 * 65536), int64(16 * 65536), int64(18 * 65536)}}
+	rules := []tableRule{
+		{axis: "horizontal", start: 0, end: 2, y: 1, thickness: 0.4, side: "bottom", offset: 0.2},
+		{axis: "horizontal", start: 0, end: 2, y: 2, thickness: 0.4, side: "top", offset: -1.8},
+	}
+	cells := []*paperdoc.Cell{}
+	for column := range 2 {
+		cells = append(cells, paperdoc.CellFromMap(map[string]any{
+			"id": fmt.Sprintf("c%d", column), "row": int64(1), "column": int64(column), "rowspan": int64(1), "colspan": int64(1),
+		}))
+	}
+	if dropped, _ := spacerDoubleRow(rules, layout, cells, nil); dropped != -1 {
+		t.Errorf("without places the lines are a row's height apart: dropped = %d", dropped)
+	}
+	places := map[int]printed{0: {row: 0, top: 68, bottom: 92}, 1: {row: 1, top: 85, bottom: 101}, 2: {row: 2, top: 95.9, bottom: 114}}
+	if dropped, gap := spacerDoubleRow(rules, layout, cells, places); dropped != 1 || gap != 1.5 {
+		t.Errorf("dropped = %d, gap = %v, want row 1 with 1.5pt between the lines", dropped, gap)
+	}
+	places[2] = printed{row: 2, top: 112, bottom: 130}
+	if dropped, _ := spacerDoubleRow(rules, layout, cells, places); dropped != -1 {
+		t.Errorf("lines a row apart are no double rule: dropped = %d", dropped)
 	}
 }
 
@@ -289,7 +315,7 @@ func TestCellTextSizingCountsRunesNotBytes(t *testing.T) {
 	if share < wantShare-0.001 || share > wantShare+0.001 || share >= minUniformShare {
 		t.Errorf("share = %v, want %v (9 runes of 11, below %v)", share, wantShare, minUniformShare)
 	}
-	if got := reducedTableSize(sizeCtx(sizeDoc()), []*paperdoc.Cell{cell}); got != 0 {
+	if got := reducedTableSize(sizeCtx(sizeDoc()), &paperdoc.Grid{}, []*paperdoc.Cell{cell}); got != 0 {
 		t.Errorf("mixed rune share reduced the table to %v, want 0", got)
 	}
 

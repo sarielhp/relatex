@@ -47,7 +47,7 @@
       \let\ltd@revtex@xarraycr\@xarraycr
       \def\@xarraycr{\directlua{ltd.tables.modern.core_row_end()}\ltd@revtex@xarraycr}%
       \let\ltd@revtex@multispan\@multispan
-      \def\@multispan#1{\ltd@revtex@multispan{#1}\directlua{ltd.tables.modern.core_span(\number#1)}}}{}}{}%
+      \def\@multispan#1{\ltd@revtex@multispan{#1}\directlua{ltd.tables.modern.core_span(tonumber(('\luaescapestring{\number#1}'):match('^-?[0-9]+')))}}}{}}{}%
     \fi}}
 % AASTeX 6's \tablehead: \zztablehead stores the head as \pt@head, which each deluxetable runs at the top of its
 % tabular. The head is bracketed by two row-level marks, so the rows between the class's spacer row and its closing
@@ -195,7 +195,7 @@
   \def\@mkpream##1{\directlua{ltd.tables.array('\luaescapestring{\unexpanded{##1}}')}\ltd@mdwtab@mkpream{##1}}}{}%
   \ltd@ifhookable\@multispan{*}{%
   \AddToHookWithArguments{cmd/@multispan/after}[relatex-kernel-table]{%
-    \directlua{ltd.tables.modern.core_span(tonumber('\luaescapestring{##1}'))}}}{}}
+    \directlua{ltd.tables.modern.core_span(tonumber(('\luaescapestring{\number##1}'):match('^-?[0-9]+')))}}}{}}
 % tabularray (tblr) builds no \halign: it measures every cell in trial passes, then builds each cell as boxes
 % (\__tblr_build_cell_background:NN, then \__tblr_build_cell_content:NN, row #1, column #2) in rows of plain hboxes,
 % inside $\vcenter{..}$. The final build is the one after \lTblrMeasuringBool turns false, just before

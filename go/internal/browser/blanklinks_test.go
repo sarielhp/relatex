@@ -61,8 +61,26 @@ func TestABlankTextLinkIsNoAnchorOnThePage(t *testing.T) {
 
 func TestABlankTextLinkIsNoBrokenLink(t *testing.T) {
 	document := blankLinkDocument()
-	inventory := map[string]any{"unsafeNodes": int64(0), "brokenLinks": int64(1), "resources": []any{}}
+	inventory := map[string]any{"unsafeNodes": int64(0), "brokenLinks": int64(1), "resources": []any{}, "images": []any{}}
 	if got := safeInventory(readDOM(inventory), readPaper("../../..", document), 0).brokenLinks.raw; !equalValues(got, int64(0)) {
 		t.Errorf("brokenLinks = %v, want 0 for the one anchored link", got)
+	}
+}
+
+func TestTheLinksOfNoticesLeadToWhatTheyPrint(t *testing.T) {
+	document := blankLinkDocument()
+	inventory := func(change map[string]any) map[string]any {
+		link := map[string]any{"href": "https://pos.sissa.it/", "text": "https://pos.sissa.it/", "rel": "noopener noreferrer", "visible": true}
+		page := frontmatterInventory(pageLinks(document, 2))
+		page["frontmatter"].(map[string]any)["notice_links"] = []any{mergeMaps(link, change)}
+		return page
+	}
+	if verifyFails(inventory(nil), document) {
+		t.Error("a notice with a link to the address it prints failed")
+	}
+	for _, change := range []map[string]any{{"href": "https://other.org/"}, {"rel": nil}, {"visible": false}, {"href": "javascript:x", "text": "javascript:x"}} {
+		if !verifyFails(inventory(change), document) {
+			t.Errorf("a notice with %v passed", change)
+		}
 	}
 }

@@ -2,7 +2,6 @@ package bookindex
 
 import (
 	"fmt"
-	"strings"
 	"unicode"
 )
 
@@ -35,6 +34,10 @@ func (p *projection) entry(entry Entry, path string, owners []int64, name string
 		locator := entry.Locators[index]
 		if locator.Kind != "page" {
 			locators[index] = PlacedLocator{Kind: locator.Kind, Target: locator.Target}
+			// A number in the term another entry is named by ("see also Part 1") is no page.
+			if start := lastStandalone(text[:cursor], []rune(locator.Target)); start >= 0 && locator.Target != "" {
+				cursor = start
+			}
 			continue
 		}
 		row := PlacedLocator{Kind: "page", Text: locator.Text, Page: locator.Page, Anchors: p.anchorsOn(path, locator.Page, name)}
@@ -114,10 +117,8 @@ func place(segments []segment, start, length int) (placement, bool) {
 
 func (p *projection) anchorsOn(path, page, name string) []string {
 	result := []string{}
-	for _, a := range p.byPath[path] {
-		if a.page == page && (a.name == "" || a.name == name || strings.TrimSuffix(a.name, ".idx") == name) {
-			result = append(result, a.id)
-		}
+	for _, a := range onPage(p.byPath[path], page, name) {
+		result = append(result, a.id)
 	}
 	return result
 }

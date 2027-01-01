@@ -95,15 +95,21 @@ func (s *Source) PageList(document *paperdoc.Document, owners *glyphowner.Owners
 			at = slices.IndexFunc(blocks[cursor:], func(b pageBlock) bool { return slices.Min(b.pages) > page })
 		}
 		if at < 0 {
+			// No block left holds it: the page is marked at the end of the text, unless it resumes a paragraph.
+			entries = append(entries, PageEntry{Page: page, Label: pageLabel(labels, page), Node: ""})
 			continue
 		}
 		cursor += at
 		entry := PageEntry{Page: page, Label: pageLabel(labels, page), Node: blocks[cursor].node}
 		if start, ok := blocks[cursor].starts[page]; ok && (start.Offset > 0 || start.Before != "") && slices.Min(blocks[cursor].pages) < page {
-			entry.TextOffset, entry.Word, entry.Before = start.Offset, start.Word, start.Before
+			entry.TextOffset, entry.Word, entry.Before, entry.Split = start.Offset, start.Word, start.Before, start.Split
+			if start.Split {
+				s.diagnostics.Add("pagelist.split_formula", fmt.Sprintf("page %d begins inside formula %s", page, start.Before), nil)
+			}
 		}
 		entries = append(entries, entry)
 	}
+	s.resumePastFloats(document, owners, blocks, entries)
 	return PageList{SchemaVersion: PageListVersion, Labels: kind, Pages: entries}
 }
 

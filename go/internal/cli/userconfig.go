@@ -3,13 +3,13 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/authordir"
-	"github.com/sarielhp/relatex/internal/fspath"
+	"github.com/sarielhp/relatex/internal/globalconfig"
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // UserConfig: the user's defaults for conversions, ~/.config/relatex/config.jsonc
@@ -52,6 +52,10 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
   "jobs": 2,
   // Link the paper's own fonts in HTML and Markdown.
   "source_fonts": true,
+  // Your own macros that take a picture's description as an argument they do not print, each with the
+  // number of that argument in the macro's definition (#2 is 2; an optional argument is #1): with
+  // {"mypicture": 2}, \mypicture{file}{A red square.} describes its picture as "A red square."
+  "description_macros": {},
   // The browser that verifies the HTML (--verify-browser). Without an endpoint relatex starts the
   // local Chromium; an endpoint is a remote Chrome's DevTools address, by IP, such as
   // "http://192.0.2.10:9223" (RELATEX_BROWSER_ENDPOINT overrides it). "sessions" caps the
@@ -73,6 +77,10 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
   // file, yours alone (chmod 600), so this file can be shared; relatex checks that file's mode
   // and never reads it. Global file only: a paper's file may not set it.
   "alt_text": {"command": null, "uploads": true, "model": null, "timeout_seconds": 120},
+  // Math meanings (relatex math draft): the describing service's settings for math, the same keys
+  // as alt_text. Each unset key falls back to alt_text's value; "models" defaults to the math model.
+  // Global file only: a paper's file may not set it.
+  "math_meanings": {},
   // Programs relatex starts, by path, when PATH and TeX Live's own directory do not find them
   // (on Windows "C:\\Users\\me\\mupdf\\mutool.exe": backslashes doubled). null finds the program
   // as usual; a path that names no program is missing, never replaced by another one. "verapdf" is the
@@ -91,49 +99,32 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
   // The TeX Live tree, the directory holding bin/ and texmf-dist/. null is the tree of the lualatex in
   // "tools", else ~/.texlive (on Windows the tree of the lualatex on PATH, else the newest texlive\\YYYY).
   // RELATEX_TEXLIVE overrides it. Global file only.
-  "texlive": null
+  "texlive": null,
+  // Stop when the computer is overloaded (Linux). When it is "enabled", relatex looks at the computer once a
+  // second and before every program it starts, and stops, with an explanation and exit status 75, as soon as
+  // the load average over the last minute is above "load_per_core" for each processor (2.5 on 20 processors:
+  // above 50) or less than "free_memory_percent" of the memory is available. null leaves one of the two out.
+  // It also does not start until both are fine again. Global file only.
+  "overload_stop": {"enabled": false, "load_per_core": 2.5, "free_memory_percent": 12}
 }
 `
 
 // configDefaults is UserConfig::DEFAULTS, in its order.
 func configDefaults() ojson.Object {
 	return ojson.Object{{"main", ojson.Object{{"ignore", []any{"prefix.tex", "prelim.tex"}}}}, {"formats", []any{"html", "epub", "markdown"}},
-		{"author_math", nil}, {"output", "."}, {"work", "cache"}, {"jobs", int64(2)}, {"source_fonts", true},
+		{"author_math", nil}, {"output", "."}, {"work", "cache"}, {"jobs", int64(2)}, {"source_fonts", true}, {describerSetting, ojson.Object{}},
 		{"browser", ojson.Object{{"endpoint", nil}, {"sessions", nil}, {"token_file", nil}, {"ace_endpoint", nil}}},
 		{"alt_text", ojson.Object{{"command", nil}, {"uploads", true}, {"model", nil}, {"timeout_seconds", int64(120)}}},
-		{"tools", toolDefaults()}, {"cache", nil}, {"texlive", nil}}
+		{"math_meanings", ojson.Object{}},
+		{"tools", toolDefaults()}, {"cache", nil}, {"texlive", nil}, {overload.Setting, overloadDefaults()}}
 }
 
 // globalConfigPath is UserConfig.global_path.
-func globalConfigPath() string {
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if _, set := os.LookupEnv("XDG_CONFIG_HOME"); !set {
-		base = defaultConfigBase()
-	}
-	return filepath.Join(expandPath(base), "relatex", "config.jsonc")
-}
+func globalConfigPath() string { return globalconfig.Path() }
 
-// defaultConfigBase is the user's configuration directory: ~/.config on Unix, %APPDATA% on
-// Windows (decision 129).
-func defaultConfigBase() string {
-	if runtime.GOOS == "windows" {
-		if base, err := os.UserConfigDir(); err == nil {
-			return base
-		}
-	}
-	return "~/.config"
-}
+func expandPath(path string) string { return globalconfig.ExpandPath(path) }
 
-// expandPath is File.expand_path: ~ is the home directory, relative paths are under the
-// working directory.
-func expandPath(path string) string {
-	path = fspath.ExpandHome(path)
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return path
-	}
-	return absolute
-}
+func stripComments(content string) string { return globalconfig.StripComments(content) }
 
 // projectHeader opens a paper's relatex/config.jsonc.
 const projectHeader = `// relatex settings for this paper. They override the global configuration
@@ -143,8 +134,8 @@ const projectHeader = `// relatex settings for this paper. They override the glo
 
 // globalComments open the global template's global-only settings, and globalKeys close them.
 var (
-	globalComments = []string{"// Figure descriptions", "// Programs relatex starts", "// The directory relatex keeps", "// The TeX Live tree"}
-	globalKeys     = []string{`"alt_text"`, `"tools"`, `"cache"`, `"texlive"`}
+	globalComments = []string{"// Figure descriptions", "// Math meanings", "// Programs relatex starts", "// The directory relatex keeps", "// The TeX Live tree", "// Stop when the computer is overloaded"}
+	globalKeys     = []string{`"alt_text"`, `"math_meanings"`, `"tools"`, `"cache"`, `"texlive"`, `"overload_stop"`}
 )
 
 // projectTemplate is the global template with every setting commented out: a paper's file
@@ -206,8 +197,10 @@ func loadConfig(directory string) (ojson.Object, []any) {
 		values := readConfig(path)
 		if path != candidates[0] {
 			refuseProjectAltText(values, path)
+			refuseProjectMathMeanings(values, path)
 			refuseProjectTools(values, path)
 			refuseProjectDirectories(values, path)
+			refuseProjectOverload(values, path)
 		}
 		settings = mergeSettings(settings, values)
 	}
@@ -259,6 +252,7 @@ var configChecks = []struct {
 	{"work", `"cache" or "output"`, func(value any) bool { return value == "cache" || value == "output" }},
 	{"jobs", "a number from 1 to 8", func(value any) bool { number, ok := value.(int64); return ok && number >= 1 && number <= 8 }},
 	{"source_fonts", "true or false", func(value any) bool { return value == true || value == false }},
+	{describerSetting, describerExpected, validDescriptionMacros},
 }
 
 func validateConfig(values ojson.Object, path string) {
@@ -281,10 +275,16 @@ func validateConfig(values ojson.Object, path string) {
 	if values.Has("alt_text") {
 		validateAltText(values.Get("alt_text"), path)
 	}
+	if values.Has("math_meanings") {
+		validateMathMeanings(values.Get("math_meanings"), path)
+	}
 	if values.Has("tools") {
 		validateTools(values.Get("tools"), path)
 	}
 	validateDirectory(values, path)
+	if values.Has(overload.Setting) {
+		validateOverload(values.Get(overload.Setting), path)
+	}
 	for _, pair := range values {
 		for _, check := range configChecks {
 			if check.name == pair.Key() && !check.test(pair.Value()) {
@@ -329,75 +329,4 @@ func mergeSettings(base, override ojson.Object) ojson.Object {
 		merged = merged.Set(pair.Key(), pair.Value())
 	}
 	return merged
-}
-
-// stripComments is UserConfig.strip_comments: JSONC to JSON in one pass that tracks strings,
-// a comma held until the next significant character shows it was trailing.
-func stripComments(content string) string {
-	var out strings.Builder
-	inString, escaped, pendingComma := false, false, false
-	characters := []rune(content)
-	for index := 0; index < len(characters); {
-		character := characters[index]
-		if inString {
-			out.WriteRune(character)
-			switch {
-			case escaped:
-				escaped = false
-			case character == '\\':
-				escaped = true
-			case character == '"':
-				inString = false
-			}
-			index++
-			continue
-		}
-		if skip := commentEnd(characters, index); skip >= 0 {
-			index = skip
-			continue
-		}
-		if pendingComma && !rubyWhitespace(character) {
-			if character != '}' && character != ']' {
-				out.WriteByte(',')
-			}
-			pendingComma = false
-		}
-		if character == ',' {
-			pendingComma = true
-		} else {
-			inString = character == '"'
-			out.WriteRune(character)
-		}
-		index++
-	}
-	if pendingComma {
-		out.WriteByte(',')
-	}
-	return out.String()
-}
-
-func rubyWhitespace(character rune) bool { return strings.ContainsRune(" \t\n\v\f\r", character) }
-
-// commentEnd is where a comment starting at index ends, or -1.
-func commentEnd(characters []rune, index int) int {
-	if index+1 >= len(characters) || characters[index] != '/' {
-		return -1
-	}
-	switch characters[index+1] {
-	case '/':
-		for end := index; end < len(characters); end++ {
-			if characters[end] == '\n' {
-				return end
-			}
-		}
-		return len(characters)
-	case '*':
-		for end := index + 2; end+1 < len(characters); end++ {
-			if characters[end] == '*' && characters[end+1] == '/' {
-				return end + 2
-			}
-		}
-		return len(characters)
-	}
-	return -1
 }

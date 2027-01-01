@@ -22,7 +22,7 @@ import (
 
 // Version names the serializer's output: a change to what Write writes for some MathML changes it,
 // so cached outcomes of the old serializer are not used.
-const Version = "4"
+const Version = "5"
 
 func digest(text string) string {
 	sum := sha256.Sum256([]byte(text))

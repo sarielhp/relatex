@@ -19,7 +19,7 @@ func TestTitleWithInlineMathPrecedesAuthors(t *testing.T) {
 
 	output, _ := renderTest(t, document)
 	const titleText = "Production of $Z_c ( 3900 )$"
-	const formatted = "#align(center, text(size: 17pt, strong[" + titleText + "]))"
+	const formatted = "#align(center, block(above: ltd-room, below: 20pt, text(size: 17pt, strong[" + titleText + "])))"
 	beforeAuthors, authors, found := strings.Cut(output, "#align(center)[A. Author]")
 	if !found || !strings.Contains(beforeAuthors, formatted) || strings.Count(output, "Production of ") != 1 || strings.Contains(output, "#align(center, grid(") {
 		t.Errorf("want the formatted math title once, before the authors, got:\n%s", output)
@@ -64,7 +64,7 @@ func TestAuthorsCarryMarksAndAffiliationsOnce(t *testing.T) {
 	document := frontDocument([]map[string]any{paragraphOf("title", "A Study"), authorLine,
 		paragraphOf("aff1", "1 Engine Lab, London"), paragraphOf("aff2", "2 College, Cambridge")}, []map[string]any{markNode("m1", "1"), markNode("m2", "1,2")}, authors)
 	output, _ := renderTest(t, document)
-	for _, want := range []string{`#align(center)[Ada Lovelace#super[$""^(1)$], Alan Turing#super[$"1,2"$]]`,
+	for _, want := range []string{`#align(center)[Ada Lovelace$""^(1)$, Alan Turing#super[$"1,2"$]]`,
 		"#super[1] Engine Lab, London", "#super[2] College, Cambridge"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("want %q in:\n%s", want, output)
@@ -121,6 +121,32 @@ func TestGluedRunningHeadFieldsPart(t *testing.T) {
 	}
 }
 
+// Spans parting a word are no fields: an initial in a font of its own (papers4/1095), and the text of an abstract
+// (papers3/0781).
+func TestStyledInitialStaysOnItsWord(t *testing.T) {
+	spans := func(id, lead, initial string) map[string]any {
+		return map[string]any{"id": id, "type": "paragraph", "content": []any{
+			styledText(lead, "m", "n", 11), styledText(initial, "m", "it", 11), styledText("ubject", "m", "n", 11),
+		}}
+	}
+	document := frontDocument([]map[string]any{spans("class", "", "S"), spans("a", "One ", "RES")}, nil,
+		map[string]any{"title": "A Study of Things", "abstract_blocks": []any{"a"}})
+	output, _ := renderTest(t, document)
+	if !strings.Contains(output, "#emph[S]ubject") || !strings.Contains(output, "One #emph[RES]ubject") {
+		t.Errorf("a word is parted:\n%s", output)
+	}
+}
+
+// Running text before the first section of a class without a profile is no title line (papers6/1230).
+func TestEmphasizedLettersStayInTheirWordInOpeningText(t *testing.T) {
+	paragraph := styledParagraphOf("a", styledText(strings.Repeat("We propose a method. ", 12)+"The q", "m", "n", 11),
+		styledText("u", "b", "n", 11), styledText("ery method.", "m", "n", 11))
+	output, _ := renderTest(t, frontDocument([]map[string]any{paragraph}, nil, map[string]any{}))
+	if !strings.Contains(output, "The q#strong[u]ery method.") {
+		t.Errorf("a word is parted:\n%s", output)
+	}
+}
+
 func markMo(id, value string) map[string]any {
 	return map[string]any{"id": id, "type": "math", "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mo>` + value + `</mo></math>`}
 }
@@ -144,7 +170,7 @@ func TestIEEEtranSharedAffiliationMarksAndEmailLabel(t *testing.T) {
 	document := frontDocument([]map[string]any{paragraphOf("title", "A Study"), names, affs},
 		[]map[string]any{markMo("s1", "∗"), markMo("s2", "∗"), markMo("s3", "∗"), markMo("b1", "•")}, authors)
 	output, _ := renderTest(t, document)
-	for _, want := range []string{`#super[$""^(ast.op)$] CoreLab, Istanbul`, `#super[$""^(bullet)$] Faculty, Ankara`,
+	for _, want := range []string{`$""^(ast.op)$ CoreLab, Istanbul`, `$""^(bullet)$ Faculty, Ankara`,
 		`Email: #link("mailto:ada@x.org")[ada\@x.org]`, `#link("mailto:alan@x.org")[alan\@x.org]`} {
 		if !strings.Contains(output, want) {
 			t.Errorf("want %q to survive in:\n%s", want, output)
@@ -313,7 +339,8 @@ func orcidNode(id string) map[string]any {
 }
 
 // An ORCID iD in math after a name is a mark the model printed (llncs \orcidID,
-// papers3/0812): it prints with the name's marks, once. A long math word is no mark.
+// papers3/0812): it prints with the name's marks, once. A long math word is no mark: it prints
+// as it stands, not raised.
 func TestOrcidIDIsAnAuthorMark(t *testing.T) {
 	authors := map[string]any{"title": "A Study", "authors": []any{
 		map[string]any{"name": "Ada Lovelace", "affiliations": []any{"Engine Lab"}, "emails": []any{}},
@@ -326,10 +353,10 @@ func TestOrcidIDIsAnAuthorMark(t *testing.T) {
 	document := frontDocument([]map[string]any{paragraphOf("title", "A Study"), names,
 		paragraphOf("aff", "Engine Lab")}, []map[string]any{markNode("m1", "1"), orcidNode("oid"), longWord}, authors)
 	output, _ := renderTest(t, document)
-	if !strings.Contains(output, "Ada Lovelace#super[") || !strings.Contains(output, "0000") || !strings.Contains(output, "2159") {
+	if !strings.Contains(output, `Ada Lovelace$""^(1)$$""^([ 0000`) || !strings.Contains(output, "0000") || !strings.Contains(output, "2159") {
 		t.Errorf("the ORCID iD must print as a mark of its author:\n%s", output)
 	}
-	if strings.Count(output, "0000") != 1 || strings.Contains(output, "abcdefghij") {
+	if strings.Count(output, "0000") != 1 || !strings.Contains(output, `Alan Turing$"abcdefghij"$`) {
 		t.Errorf("the iD prints once and a long math word is no mark:\n%s", output)
 	}
 }
@@ -447,5 +474,44 @@ func TestPreTitleNoticeWithoutAuthorsAndLongParagraphLeftAlone(t *testing.T) {
 	longAt := strings.Index(output, "word word word")
 	if draft < 0 || draft > title || longAt < title {
 		t.Errorf("want draft < title < long (got %d, %d, %d):\n%s", draft, title, longAt, output)
+	}
+}
+
+// The authors under a supplement's own title, after the abstract, stay there: they are no second line of the author
+// block (papers3/0786). Authors a class records only after the abstract are the author block all the same.
+func TestAuthorsNamedAgainAfterTheAbstractStay(t *testing.T) {
+	authors := map[string]any{"title": "A Study", "abstract_blocks": []any{"abstract"}, "authors": []any{
+		map[string]any{"name": "Ada Lovelace", "affiliations": []any{"Engine Lab"}, "emails": []any{}},
+		map[string]any{"name": "Carl Dahl", "affiliations": []any{"Engine Lab"}, "emails": []any{}},
+	}}
+	title, names := paragraphOf("title", "A Study"), paragraphOf("names", "Ada Lovelace, Carl Dahl")
+	abstract, body := paragraphOf("abstract", "We study engines."), paragraphOf("body", "Engines have been studied for long.")
+	again := paragraphOf("again", "Ada Lovelace and Carl Dahl")
+	output, _ := renderTest(t, frontDocument([]map[string]any{title, names, abstract, body, again}, nil, authors))
+	if at := strings.Index(output, "Ada Lovelace and Carl Dahl"); at < strings.Index(output, "Engines have been") {
+		t.Errorf("the supplement's authors left their place (at %d):\n%s", at, output)
+	}
+	output, _ = renderTest(t, frontDocument([]map[string]any{title, abstract, names, body}, nil, authors))
+	if at := strings.Index(output, "Ada Lovelace"); at < 0 || at > strings.Index(output, "We study engines.") {
+		t.Errorf("authors recorded after the abstract print before it (at %d):\n%s", at, output)
+	}
+}
+
+// A document without sections (its headings are lines in a large font, papers5/1441) has a title page all the same,
+// which ends where the running text begins: the short paragraphs after that are no lines of it.
+func TestTitlePageOfADocumentWithoutSections(t *testing.T) {
+	front := map[string]any{"title": "A Study", "abstract_blocks": []any{"abstract"}}
+	document := frontDocument([]map[string]any{
+		paragraphOf("title", "A Study"), paragraphOf("date", "Revised in May"), paragraphOf("abstract", "We study engines."), paragraphOf("keywords", "Keywords: engines"),
+		paragraphOf("head", "1 The model"), paragraphOf("body", strings.Repeat("word ", 41)), paragraphOf("short", "Hence it turns."),
+	}, nil, front)
+	root := document["nodes"].(map[string]any)["root"].(map[string]any)
+	blocks := root["children"].([]any)
+	root["children"] = blocks[:len(blocks)-1] // the section
+	output, _ := renderTest(t, document)
+	for text, want := range map[string]int{"#align(center)[Revised": 0, "#align(center)[Keywords": 0, "#align(center)[1 The model": 0, "#align(center)[Hence": 0} {
+		if got := strings.Count(output, text); got != want {
+			t.Errorf("%q stands %d times, want %d:\n%s", text, got, want, output)
+		}
 	}
 }

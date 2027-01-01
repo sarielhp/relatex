@@ -148,7 +148,7 @@ func mergedRule(first, second []any) paintedRule {
 }
 
 // doublePairs maps the index of the first line of each double rule of the list to the index of its
-// second line.
+// second line. A row whose height the print takes back lies between no two.
 func doublePairs(fragment *NativeFragment, list []*NativeRule) (map[int]int, error) {
 	spans := []ruleSpan{}
 	for index, rule := range list {
@@ -163,7 +163,12 @@ func doublePairs(fragment *NativeFragment, list []*NativeRule) (map[int]int, err
 		numbers := [4]float64{rubynum.Float(rect[0]), rubynum.Float(rect[1]), rubynum.Float(rect[2]), rubynum.Float(rect[3])}
 		spans = append(spans, ruleSpan{index, numbers, numbers[2] < numbers[3]})
 	}
-	rows := rowExtents(fragment)
+	rows := [][2]float64{}
+	for index, extent := range rowExtents(fragment) {
+		if fragment.Rows[index].TakenSP == nil {
+			rows = append(rows, extent)
+		}
+	}
 	pairs := map[int]int{}
 	for _, vertical := range []bool{false, true} {
 		for _, group := range sameRectangles(spans, vertical) {

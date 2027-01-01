@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // The checks of the written file (decision 105 item 5): its structure tree read back in order
@@ -103,11 +104,11 @@ func (t *tagger) compare(found []readBack, expected []*selem) OrderCheck {
 	return check
 }
 
-// collectLeaves lists the elements with marked content in tree order. A Link is not one: its
+// collectLeaves lists the elements with marked content in tree order. A Link or Reference is not one: its
 // marked content is read as part of its host's text (decision 121 item 3). An element whose text
 // is all in its Link kids has no MCID of its own and is listed all the same.
 func collectLeaves(element *selem, into *[]*selem) {
-	if element.role != "Link" && holdsText(element) {
+	if !inlineText(element.role) && holdsText(element) {
 		*into = append(*into, element)
 	}
 	for _, kid := range element.kids {
@@ -121,7 +122,7 @@ func holdsText(element *selem) bool {
 		return true
 	}
 	for _, kid := range element.kids {
-		if kid.role == "Link" && holdsText(kid) {
+		if inlineText(kid.role) && holdsText(kid) {
 			return true
 		}
 	}
@@ -163,7 +164,7 @@ func (r *treeReader) walk(value pdfValue, depth int) error {
 	if err != nil {
 		return err
 	}
-	if marked && role != "/Link" && role != "" {
+	if marked && role != "" && !inlineText(role[1:]) {
 		r.found = append(r.found, readBack{role: role[1:], text: text})
 	}
 	for _, kid := range kids {
@@ -191,7 +192,7 @@ func (r *treeReader) content(kids pdfArray, depth int) (readText, bool, error) {
 			page := r.pageIndex[record.page]
 			text.add(r.texts[page][record.mcid])
 			marked = true
-		case record.role == "/Link" && depth < 200:
+		case record.role != "" && inlineText(record.role[1:]) && depth < 200:
 			link, ok, err := r.content(r.kids(record.kids), depth+1)
 			if err != nil {
 				return readText{}, false, err
@@ -215,7 +216,7 @@ func (r *treeReader) kids(value pdfValue) pdfArray {
 
 // mcidTexts is the normalized text of every MCID of every page, from the layout's glyphs.
 func (t *tagger) mcidTexts(file *pdfFile) (map[int]map[int]readText, error) {
-	texts := map[int]map[int]readText{}
+	texts, sources := map[int]map[int]readText{}, t.file.pages()
 	for index, p := range file.pages() {
 		number := index + 1
 		data, err := file.contentData(p)
@@ -226,7 +227,11 @@ func (t *tagger) mcidTexts(file *pdfFile) (map[int]map[int]readText, error) {
 		if err != nil {
 			return nil, fmt.Errorf("page %d: %w", number, err)
 		}
-		items, err := newInterpreter(file, p.resources).run(operations)
+		in := newInterpreter(file, p.resources)
+		if index < len(sources) {
+			in.added = t.addedCodes(sources[index].resources)
+		}
+		items, err := in.run(operations)
 		if err != nil {
 			return nil, fmt.Errorf("page %d: %w", number, err)
 		}
@@ -286,7 +291,7 @@ func checkAppearance(source, target string, pages int) AppearanceCheck {
 	defer func() { _ = os.RemoveAll(scratch) }()
 	for _, side := range []struct{ name, pdf string }{{"a", source}, {"b", target}} {
 		pattern := filepath.Join(scratch, side.name+"-%d.pnm")
-		output, err := exec.Command(mutool, command.MutoolDrawArgs("-r", "50", "-o", pattern, side.pdf)...).CombinedOutput()
+		output, err := overload.Command(mutool, command.MutoolDrawArgs("-r", "50", "-o", pattern, side.pdf)...).CombinedOutput()
 		// Content MuPDF cannot read (papers3/0786's shading) is left out of both PDFs' pages alike.
 		var exit *exec.ExitError
 		if _, recovered := command.Recovered(output); err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1 && recovered) {

@@ -26,6 +26,8 @@ func TestChapterHeadingPageBreak(t *testing.T) {
 		{"no preceding page", chapter, map[string][]int{"h": {5}}, false, ""},
 		{"not printed", chapter, nil, false, ""},
 		{"one-sided odd page", chapter, map[string][]int{"p": {4}, "h": {5}}, true, "#pagebreak()"},
+		{"a part with its own page", "part", map[string][]int{"p": {4}, "h": {6}, "b": {7}}, true, "#pagebreak()"},
+		{"a part above text", "part", map[string][]int{"p": {4}, "h": {6}, "b": {6}}, true, ""},
 		{"not a chapter", section, map[string][]int{"p": {4}, "h": {5}}, false, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -33,8 +35,9 @@ func TestChapterHeadingPageBreak(t *testing.T) {
 			nodes := map[string]*paperdoc.Node{
 				"p": {ID: "p", Type: "paragraph"},
 				"h": {ID: "h", Type: "heading", Semantics: &paperdoc.Semantics{Counter: &counter}},
+				"b": {ID: "b", Type: "paragraph"},
 			}
-			doc := &paperdoc.Document{Nodes: nodes, MainBlockOrder: []string{"p", "h"}}
+			doc := &paperdoc.Document{Nodes: nodes, MainBlockOrder: []string{"p", "h", "b"}}
 			ctx := core.New(core.DocFacts{Document: doc, Nodes: nodes}, nil)
 			ctx.Page.Printed = pagesetup.NewPrintedPages(test.pages)
 			ctx.Page.TwoSided = !test.oneSided

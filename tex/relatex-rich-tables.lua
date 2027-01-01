@@ -34,6 +34,7 @@ local effective_glue
 -- 2pt: a painted rectangle thicker than this in both directions is an area fill, not a rule.
 local fill_thickness = 131072
 local hlist, vlist, glyph, rule, disc = node.id('hlist'), node.id('vlist'), node.id('glyph'), node.id('rule'), node.id('disc')
+local math_node = node.id('math')
 local alignment, cell
 for key, name in pairs(node.subtypes(hlist)) do
   if name == 'alignment' then alignment = key elseif name == 'cell' then cell = key end
@@ -339,7 +340,7 @@ function M.begin_cell(row, column, kind, colspan, padding)
   if not context or not context.modern then return end
   snapshot_rule_meta(context)
   mark_enclosing_cells_nested(id)
-  if not context.tblr then row, column = own_coordinates(context, row, column, colspan) end
+  if not (context.tblr or context.young) then row, column = own_coordinates(context, row, column, colspan) end
   if context.raw_row ~= row then
     context.raw_row = row
     local assigned = math.max(row, (context.max_row or 0) + 1)
@@ -383,6 +384,19 @@ function M.begin_tblr_cell(row, column, halign, colspan, rowspan, middle, paddin
   local declaration = cells[serial]
   declaration.rowspan = rowspan
   if rowspan > 1 then declaration.vertical_align = tblr_middle[middle] or 'top' end
+end
+-- A box of a Young tableau, or an empty place of it: the next column of its row (relatex-mod-ytableau.sty).
+function M.begin_young_cell()
+  local context = contexts[tex.getattribute(table_attr)]
+  if not (context and context.young) then return end
+  context.column = context.column + 1
+  context.columns = math.max(context.columns, context.column)
+  M.begin_cell(context.row, context.column, 'c', 1, 0)
+  cells[serial].vertical_align = 'middle'
+end
+function M.young_row_end()
+  local context = contexts[tex.getattribute(table_attr)]
+  if context and context.young then context.row, context.column = context.row + 1, 0 end
 end
 -- A tabularray table's preamble: each column's alignment, that of the first cell declared in it alone (l when none is).
 function M.tblr_preamble(id, columns)
@@ -958,7 +972,12 @@ local function row_snapshot(row, page)
       local width = n.width
       if n.stretch_order == row.glue_order and row.glue_sign == 1 then width = width + n.stretch * row.glue_set end
       if n.shrink_order == row.glue_order and row.glue_sign == 2 then width = width - n.shrink * row.glue_set end
-      if remaining > 0 then spanning.width = spanning.width + width end
+      if remaining > 0 then spanning.width = spanning.width + width
+      elseif width < 0 and contexts[own] and contexts[own].young and #result.cells > 0 then
+        -- The boxes of a Young tableau share the line between them: each one's last line is the next column's.
+        local last = result.cells[#result.cells]
+        last.width = last.width + width
+      end
       left = left + width
     elseif n.id == node.id('kern') then
       local k = kern_width(n)
@@ -1176,6 +1195,8 @@ end
 local function solid_column(leader)
   if leader.id == rule and leader.subtype == 0 and leader.width > 0 then return leader.width end
 end
+-- The part of a longtable (its head, its foot) a line was set in, from the attribute TeX gave it; nil in the body.
+local function part_of(n) return ltd.tree and ltd.tree.table_part(n) or nil end
 local function leader_paint(n, parent, x, y, state, in_row, table_id, cell_id)
   local leader = n.leader
   -- An extensible arrow (\xrightarrow, \overrightarrow) repeats a box of its bar glyph with
@@ -1195,7 +1216,7 @@ local function leader_paint(n, parent, x, y, state, in_row, table_id, cell_id)
     if in_row then tally.row_rules = tally.row_rules + 1 end
     emit('rich_table', {type = 'rule', source = 'native-array-cells', table = table_id, page = state.page,
       rect_sp = {x + (leader.id == vlist and leader.shift or 0), y, thickness, length},
-      native_leader = true, glue_subtype = n.subtype,
+      native_leader = true, glue_subtype = n.subtype, part = part_of(n),
       width = thickness, height = leader.height, depth = leader.depth,
       box_height = parent.height, box_depth = parent.depth, box_kind = 'vlist', in_row = not not in_row, math = false,
       rule_style = shape and shape.rule_style, dash_sp = shape and shape.dash_sp, gap_sp = shape and shape.gap_sp})
@@ -1214,7 +1235,7 @@ local function leader_paint(n, parent, x, y, state, in_row, table_id, cell_id)
       if in_row then tally.row_rules = tally.row_rules + 1 end
       emit('rich_table', {type = 'rule', source = 'native-array-cells', table = table_id, page = state.page,
         rect_sp = {x, base + piece.top, width, piece.rule.height + piece.rule.depth},
-        native_leader = true, glue_subtype = n.subtype,
+        native_leader = true, glue_subtype = n.subtype, part = part_of(n),
         width = piece.rule.width, height = piece.rule.height, depth = piece.rule.depth,
         box_height = leader.height, box_depth = leader.depth, box_kind = 'vlist', in_row = not not in_row, math = false})
     end
@@ -1247,9 +1268,12 @@ local function leader_paint(n, parent, x, y, state, in_row, table_id, cell_id)
   end
   emit('rich_table', {type = 'rule', source = 'native-array-cells', table = table_id, page = state.page,
     rect_sp = {x, y + parent.height - height, width, height + depth},
-    native_leader = true, glue_subtype = n.subtype,
+    native_leader = true, glue_subtype = n.subtype, part = part_of(n),
     width = leader.width, height = leader.height, depth = leader.depth,
-    box_height = parent.height, box_depth = parent.depth, box_kind = node.type(parent.id), in_row = not not in_row, math = false,
+    box_height = parent.height, box_depth = parent.depth, box_kind = node.type(parent.id), in_row = not not in_row,
+    -- The line in a box of a formula in the cell (a rule of inference), no line of the table. TeX sets a whole tabular in a
+    -- formula, so only one that begins in the row counts. An \hrulefill right in the formula is none of its MathML and stays here.
+    math = in_row and state.formula_box == true,
     -- A leader that is no fill (a \cline, a dashed rule) carries the colour it is painted in, as a plain rule does.
     cell = color and fill or nil,
     color = color or (state.colors and require('relatex').flow.color_hex(state.colors[#state.colors]) or nil),
@@ -1291,6 +1315,7 @@ local function paint(head, parent, origin_x, origin_y, state, in_row, cell_id)
     local own_row = in_row and in_row == id
     local modern = contexts[id] and contexts[id].modern
     if state.colors then require('relatex').flow.color_step(state.colors, n) end
+    if n.id == math_node then state.formulas = (state.formulas or 0) + (n.subtype == 0 and 1 or -1) end
     transform_step(state, n, x, vertical and y or y + parent.height)
     local height, depth = extent(n, parent)
     local width = n.id == rule and n.width == -1073741824 and parent.width or n.width
@@ -1334,7 +1359,7 @@ local function paint(head, parent, origin_x, origin_y, state, in_row, cell_id)
         emit('rich_table', {type = 'rule', source = 'native-array-cells', table = id, page = state.page,
           rect_sp = {x, top, width, height + depth}, width = n.width, height = n.height, depth = n.depth,
           box_height = parent.height, box_depth = parent.depth, box_kind = node.type(parent.id), in_row = not not own_row,
-          owner = owner, slot = slot, math = node.has_attribute(n, formula) ~= nil,
+          owner = owner, slot = slot, part = part_of(n), math = node.has_attribute(n, formula) ~= nil,
           -- The fill the rule is painted in (the page's colour stack followed in paint order), #rrggbb: a running rule has
           -- no flow slot, so no rule_paint record (a table's \arrayrulecolor verticals, slides/0005).
           color = state.colors and require('relatex').flow.color_hex(state.colors[#state.colors]) or nil})
@@ -1344,12 +1369,15 @@ local function paint(head, parent, origin_x, origin_y, state, in_row, cell_id)
       local child_x = x + (vertical and n.shift or 0)
       local child_y = y + (vertical and 0 or parent.height - n.height + n.shift)
       local row = state.matched[node.direct.todirect(n)]
-      local outer_depth = state.row_transforms
+      local outer_depth, outer_formulas, outer_box = state.row_transforms, state.formulas, state.formula_box
+      state.formula_box = not row and (outer_box or (outer_formulas or 0) > 0)
+      state.formulas = 0
       if row then row.origin_sp, row.transform, state.row_transforms = {child_x, child_y}, transforms_copy(state), #state.transforms end
       local within = row and row.table or in_row
       if rule_boxes[node.direct.todirect(n)] then within = false end
       paint(n.head, n, child_x, child_y, state, within, cell_boxes[node.direct.todirect(n)] or cell_id)
       state.row_transforms = outer_depth
+      state.formulas, state.formula_box = outer_formulas, outer_box
     elseif n.id == disc then
       -- A retained discretionary replacement has real horizontal advance (for
       -- example the hyphens in authored case labels). Its glyphs and its width

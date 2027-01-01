@@ -111,7 +111,7 @@ function M.begin(environment)
   -- A nested display binds no rows of its own: the outer display's row holds it as one cell.
   if core.equation_nested() then stack[#stack + 1] = {nested = true}; return end
   local entity = core.current_context()
-  local context = {environment = environment, entity = entity, labels = {}, rows = 0}
+  local context = {environment = environment, entity = entity, labels = {}, rows = 0, color = require('relatex-math-colors').current()}
   contexts[entity] = context
   stack[#stack + 1] = context
 end
@@ -144,6 +144,79 @@ local function row_context(row)
   end
   return context
 end
+-- The space on both sides of the middle column of an eqnarray, \hskip 2\arraycolsep, with which its second and third cell begin (decision 222);
+-- none where a class begins both cells with their formula (iopart sets {{}={}} without a skip); nil where a package set the cells otherwise.
+local function column_space(cells)
+  local space
+  for index = 2, 3 do
+    local n, width = cells[index] and cells[index].head, nil
+    while n do
+      if n.id == glue_id then
+        if n.leader then return end
+        width = (width or 0) + n.width
+      elseif n.id == math_id then
+        width = width or 0
+        break
+      elseif n.id == node.id('kern') and n.kern ~= 0 then return
+      elseif n.id == glyph or n.id == hlist or n.id == vlist then break end
+      n = n.next
+    end
+    if not width or width < 0 or space and space ~= width then return end
+    space = width
+  end
+  return ('%.4fem'):format(space / (tex.getmath and tex.getmath('quad', 'text') or 655360))
+end
+-- An author's {}={} has the room of a relation inside its cell, where = alone has none: the page is told of it by spaces beside the sign.
+local function relation_room(box, tree)
+  local lone = #tree == 1 and type(tree[1]) == 'table' and tree[1]
+  if lone and lone[0] == 'mstyle' and #lone == 1 and type(lone[1]) == 'table' then tree, lone = lone, lone[1] end
+  if not lone or lone[0] ~= 'mo' and lone[0] ~= 'mi' then return end
+  local room, seen = {0, 0}, 1
+  local function walk(head)
+    for n in node.traverse(head) do
+      if n.id == glue_id or n.id == node.id('kern') then room[seen] = room[seen] + (n.width or n.kern)
+      elseif n.id == glyph then seen = 2
+      elseif n.id == hlist and n.head then walk(n.head) end
+    end
+  end
+  for n in node.traverse(box.head) do if n.id == hlist then walk(n.head) end end
+  if room[1] <= 0 or room[1] ~= room[2] then return end
+  local quad = tex.getmath and tex.getmath('quad', 'text') or 655360
+  local function space() return {[0] = 'mspace', width = ('%.3fem'):format(room[1] / quad)} end
+  if lone[0] == 'mo' then lone.lspace, lone.rspace = 0, 0 end
+  tree[1], tree[2], tree[3] = space(), lone, space()
+end
+-- Whether a formula is recorded with nothing in it but groups.
+local function void(tree)
+  for _, child in ipairs(tree) do
+    if type(child) ~= 'table' or child[0] ~= 'mrow' and child[0] ~= 'mstyle' or not void(child) then return false end
+  end
+  return true
+end
+-- The space an entry consists of, &\quad&: in its formula are skips and empty boxes alone, and its record is void. A box counts as wide as it
+-- is set (\hphantom). The width is one in bp called pt, as beside a sign: the size in force at shipout is not that of the row.
+local kern_id, rule_id = node.id('kern'), node.id('rule')
+local function skips(head, inside)
+  local width = 0
+  for n in node.traverse(head) do
+    if n.id == math_id then inside = n.subtype == 0
+    elseif n.id == glyph or n.id == vlist and n.width > 0 or n.id == rule_id and n.width > 0 and n.height + n.depth ~= 0
+      or n.id == glue_id and n.leader or n.id == hlist and graphic_box(n) then return
+    elseif n.id == hlist then
+      local own = skips(n.head, inside)
+      if not own then return end
+      width = width + (inside and n.width or own)
+    elseif inside and n.id == glue_id and n.stretch_order == 0 then width = width + n.width
+    elseif inside and n.id == kern_id then width = width + n.kern
+    elseif inside and n.id == rule_id then width = width + n.width end
+  end
+  return width
+end
+local function lone_space(box)
+  local width = skips(box.head, false)
+  if not width or width <= 0 then return end
+  return {[0] = 'mspace', width = ('%.3fpt'):format(width / 65536 * 72 / 72.27)}
+end
 local function row_tree(row, context)
   local cells, children, adopted = {}, {}, {}
   for column in node.traverse(row.head) do
@@ -166,6 +239,8 @@ local function row_tree(row, context)
     local tree = count == 1 and arrays.tree(found) or {[0] = 'mrow'}
     if not tree then return end
     tree[0], tree.display, tree.xmlns = 'mrow', nil, nil
+    if family == 'eqnarray' and index == 2 then relation_room(cells[index], tree) end
+    if void(tree) then tree[1] = lone_space(cells[index]) or tree[1] end
     xml[#xml + 1] = {[0] = 'mtd', columnalign = (alignments[family] or {'center'})[(index - 1) % #(alignments[family] or {'center'}) + 1], tree}
     if found then
       if adopted[found] then return end
@@ -192,7 +267,7 @@ local function row_tree(row, context)
   if not label then return end
   table.insert(xml, 1, label)
   return {[0] = 'math', xmlns = 'http://www.w3.org/1998/Math/MathML', display = 'block',
-    {[0] = 'mtable', class = family, xml}}, children, table.concat(tag)
+    {[0] = 'mtable', class = family, columnspacing = family == 'eqnarray' and column_space(cells) or nil, xml}}, children, table.concat(tag)
 end
 local function family_of(context)
   return (aligned(context.environment):gsub('%*$', ''))
@@ -219,6 +294,19 @@ local function loose_text(head, result)
   end
   return true
 end
+-- The side to which \shoveleft or \shoveright moved a line of a multline: amsmath takes the centring of that side back with a \hfilneg
+-- before the line, and that of the other with one behind it.
+local FIL, FILNEG = 2, -65536
+local function shoved(head)
+  local begun, formula, line = false, false, nil
+  for n in node.traverse(head) do
+    if n.id == glue_id and n.stretch == FILNEG and n.stretch_order == FIL then return begun and 'right' or 'left' end
+    begun = begun or (n.id == glyph or n.id == hlist or n.id == vlist or n.id == rule_id) and n.width > 0
+    formula, line = formula or n.id == math_id, line or n.id == hlist and n.width > 0 and n
+  end
+  -- The line is a box in the cell of the row.
+  return not formula and line and shoved(line.head) or nil
+end
 -- One multline line: its one cell holds at most one formula and, on the last line, the number.
 local function multline_line(row)
   local cells = {}
@@ -235,7 +323,7 @@ local function multline_line(row)
   tree[0], tree.display, tree.xmlns = 'mrow', nil, nil
   local tag = {}
   if not loose_text(cells[1].head, tag) then return end
-  return {tree = tree, child = found, tag = table.concat(tag), head = row.head}
+  return {tree = tree, child = found, tag = table.concat(tag), head = row.head, side = shoved(cells[1].head)}
 end
 local function collect_multline(multlines, row, context)
   context.rows = context.rows + 1
@@ -253,7 +341,7 @@ local function multline_tree(lines)
       children[#children + 1], adopted[line.child] = line.child, true
     end
     if line.tag ~= '' then tag = line.tag end
-    local align = index == 1 and 'left' or (index == #lines and 'right' or 'center')
+    local align = index == 1 and 'left' or (index == #lines and 'right' or line.side or 'center')
     rows[#rows + 1] = {[0] = 'mtr',
       {[0] = 'mtd', intent = ':equation-label', {[0] = 'mtext', line.tag}},
       {[0] = 'mtd', columnalign = align, line.tree}}
@@ -306,7 +394,7 @@ local function finish_multline(context)
   end
   local tags = {}
   for index, line in ipairs(lines) do tags[index] = line and line.tag or nil end
-  local formula = ltd_external_math.native_row(tree, children, heads, context.entity, first_row, tags)
+  local formula = ltd_external_math.native_row(tree, children, heads, context.entity, first_row, tags, context.color)
   if #ahead > 0 then context.formula = formula end
   core.external_equation_row({environment = family_of(context),
     entity = context.entity, row = context.rows + #ahead, formula = formula})
@@ -345,7 +433,7 @@ function M.shipout(head)
       context.rows = context.rows + 1
     end
     if tree then
-      local formula = ltd_external_math.native_row(tree, children, n.head, context.entity, context.rows, {tag})
+      local formula = ltd_external_math.native_row(tree, children, n.head, context.entity, context.rows, {tag}, context.color)
       core.external_equation_row({environment = aligned(context.environment),
         entity = context.entity, row = context.rows, formula = formula})
       local label = context.labels[context.rows]

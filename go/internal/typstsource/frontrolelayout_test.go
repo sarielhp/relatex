@@ -34,7 +34,7 @@ func TestRoleMarkAcceptedWithoutLengthHeuristic(t *testing.T) {
 	output, _ := renderTest(t, document)
 	for _, want := range []string{
 		`Ada Lovelace#super[$"1,2,3,4"$]`,
-		`#super[$"1,2,3,4"$] Engine Lab#super[$""^(9)$]`,
+		`#super[$"1,2,3,4"$] Engine Lab$""^(9)$`,
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("want %q in:\n%s", want, output)
@@ -69,11 +69,11 @@ func TestPerAuthorGridFromRoleLayoutWithoutFirstWords(t *testing.T) {
 		},
 	})
 	output, _ := renderTest(t, document)
-	if !strings.Contains(output, "#grid(columns: (1fr, 1fr)") {
-		t.Errorf("want 2-column padded grid from role_layout:\n%s", output)
+	if !strings.Contains(output, "#align(center)[#grid(columns: 2, ") {
+		t.Errorf("want a row of two from role_layout:\n%s", output)
 	}
-	if !strings.Contains(output, "[]") {
-		t.Errorf("want padded empty leading cell for short second row:\n%s", output)
+	if !strings.Contains(output, "#align(center)[#grid(columns: 1, ") {
+		t.Errorf("want the short second row on its own:\n%s", output)
 	}
 }
 

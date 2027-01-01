@@ -3,8 +3,12 @@ package reading
 import (
 	"github.com/sarielhp/relatex/internal/evidence"
 	"github.com/sarielhp/relatex/internal/fold"
+	"html"
 	"regexp"
 	"strings"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 func (e *Evidence) resolveReferences() {
@@ -17,6 +21,7 @@ func (e *Evidence) resolveReferences() {
 	linkedSpans := map[any]*Span{}
 	e.resolveBlockReferences(targets, split, linked, linkedSpans)
 	e.resolveMathReferences(targets, split, linked, linkedSpans)
+	e.markUses()
 }
 
 // resolveBlockReferences resolves the reference spans in the reading's blocks.
@@ -46,6 +51,7 @@ func (e *Evidence) resolveMathReferences(targets map[any]*Target, split map[any]
 			if !e.continuedLink(linked, span) {
 				e.resolveReference(targets, span, true)
 				e.linkMathNumber(targets, entry, span)
+				e.linkBracketedReference(targets, entry, span)
 			} else if enclosing, ok := e.enclosingLinks[entry.Occurrence]; ok && equalValues(enclosing.reference, span.Reference) {
 				linkFormula(enclosing.span, linkedSpans[span.Reference])
 			}
@@ -62,18 +68,55 @@ func referenceNumber(number string) *string {
 	return evidence.TagMathNumber(number)
 }
 
-// linkMathNumber: a formula that is wholly the printed math number of a resolved reference
-// (\eqref{A} prints the A of \tag{$A$} as math) or wholly inside a named \hyperref to
-// an unnumbered target keeps its MathML and links to the target.
+// linkMathNumber: a formula set wholly inside one resolved reference's text (the A of \tag{$A$}
+// that \eqref prints, \hyperref[x]{$k$}, $\ref{x}$) keeps its MathML and links to the target.
 func (e *Evidence) linkMathNumber(targets map[any]*Target, entry *MathReferenceEntry, span *Span) {
-	target := targets[span.Target]
 	enclosing, ok := e.enclosingLinks[entry.Occurrence]
-	if target == nil || !ok || !equalValues(enclosing.reference, span.Reference) || unlinked(span) {
+	if targets[span.Target] == nil || !ok || !equalValues(enclosing.reference, span.Reference) || unlinked(span) {
 		return
 	}
-	if evidence.LiteralNumber(target.Number) == nil {
-		linkFormula(enclosing.span, span)
+	linkFormula(enclosing.span, span)
+}
+
+// linkBracketedReference: a formula in running text that prints one reference and only brackets
+// or punctuation beside it ($(\ref{x})$) is one link to the target.
+func (e *Evidence) linkBracketedReference(targets map[any]*Target, entry *MathReferenceEntry, span *Span) {
+	if !entry.inline || len(entry.Content) != 1 || entry.math.Link != nil || targets[span.Target] == nil || unlinked(span) {
+		return
 	}
+	source, err := e.formulaMathMLFor(entry.math.Formula)
+	if err != nil {
+		return
+	}
+	if bracketed(visibleText(source), visible(span.Text)) {
+		linkFormula(entry.math, span)
+	}
+}
+
+// bracketed: shown is the printed number with only punctuation, some, around it.
+func bracketed(shown, printed string) bool {
+	before, after, found := strings.Cut(shown, printed)
+	notPunctuation := func(r rune) bool { return !unicode.IsPunct(r) }
+	return found && printed != "" && before+after != "" && strings.IndexFunc(before+after, notPunctuation) < 0
+}
+
+// visible drops spaces and the invisible operators (U+2061 to U+2064), and reads a math letter as the
+// plain one the reference holds: a tag NLS$_a$ prints an italic a.
+func visible(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || r >= 0x2061 && r <= 0x2064 {
+			return -1
+		}
+		return r
+	}, norm.NFKC.String(text))
+}
+
+// mathMarkup is what a formula's MathML holds beside its token texts: the TeX annotation, the tags.
+var mathMarkup = regexp.MustCompile(`(?s)<annotation[ >].*?</annotation>|<[^>]*>`)
+
+// visibleText is what a formula's MathML shows.
+func visibleText(source string) string {
+	return visible(html.UnescapeString(mathMarkup.ReplaceAllString(source, "")))
 }
 
 // linkFormula: a formula set wholly inside a \hyperref text whose words are linked ("$c$-packed")
@@ -124,6 +167,7 @@ func (e *Evidence) resolveReference(targets map[any]*Target, span *Span, inMath 
 	}
 	if selector == pageSelector || selector == namedPageSelector {
 		e.resolvePageReference(targets, span, selector == namedPageSelector)
+		span.Page = true
 		return
 	}
 	if target == nil {

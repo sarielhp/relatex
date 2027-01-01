@@ -18,7 +18,7 @@ local SLACK = 10
 -- coordinates of the box holding n.
 function M.positions(n, x, width)
   local size, kind = n.leader.width, kinds[n.subtype]
-  if size <= 0 then return {} end
+  if size <= 0 or width <= 0 then return {} end -- hlist_out paints no leader in a glue without room
   local edge, gap, at = x + width + SLACK, 0, x
   if kind == 'leaders' then
     at = size * (x // size)
@@ -36,6 +36,38 @@ function M.positions(n, x, width)
   return result
 end
 
+-- Whether a leader draws the line of decorated words (relatex.decoration): ulem's \uwave and \xout set copies of a small box
+-- below or over them, with a negative glue at each end by which the line reaches into what is beside it. Without that glue a box set
+-- in underlined words is text (\underline{town\cleaders\copy0\hskip\wd0 country}, a comma in the box).
+local glue = node.id('glue')
+function M.decorates(n)
+  local attribute = luatexbase.attributes['relatex.decoration']
+  if not attribute or not node.has_attribute(n, attribute) then return false end
+  for _, beside in ipairs({n.prev or false, n.next or false}) do
+    if beside and beside.id == glue and beside.width < 0 then return true end
+  end
+  return false
+end
+
+-- Whether the macro of this name is one of ulem's: it opens a group and hands its argument to ulem's code.
+function M.ulem_macro(name)
+  local body = token.get_macro(name)
+  return body ~= nil and body:find('\\bgroup', 1, true) ~= nil and body:find('\\UL', 1, true) ~= nil
+end
+
+-- Whether a negative glue is the overlap of such a line: it reaches a little into what is beside it, half a small box of \uwave
+-- or \dotuline at each end, and takes back no word space. Nor does a \hidewidth (-1000pt plus 1fill), by which a row stands
+-- out of its column: cancel centers the stroke over a formula with it.
+local HIDDEN = -65536000
+function M.overlaps(n)
+  if n.id ~= glue then return false end
+  if n.width <= HIDDEN and (n.stretch_order or 0) > 0 then return true end
+  for _, beside in ipairs({n.prev or false, n.next or false}) do
+    if beside and beside.id == n.id and beside.leader and M.decorates(beside) then return true end
+  end
+  return false
+end
+
 -- A box leader of fixed width that holds exactly one copy of its box is that box set once (acmart's
 -- affiliation comma, \cleaders\copy\@ACM@commabox\hskip\wd\@ACM@commabox): its text is read like any
 -- other box's. A fill (\dotfill, a table of contents' dots) stretches and repeats, and stays a gap
@@ -44,7 +76,7 @@ end
 function M.single_copy(n, box)
   local leader = n.leader
   if not leader or (leader.id ~= node.id('hlist') and leader.id ~= node.id('vlist')) then return nil end
-  if n.stretch ~= 0 or n.shrink ~= 0 then return nil end
+  if n.stretch ~= 0 or n.shrink ~= 0 or M.decorates(n) then return nil end
   local x = 0
   if kinds[n.subtype] == 'leaders' then
     if not box or box.id ~= node.id('hlist') then return nil end

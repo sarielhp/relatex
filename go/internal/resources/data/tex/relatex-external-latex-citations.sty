@@ -63,6 +63,10 @@
   \let\bibcite\ltd@bibcite}
 \AddToHook{begindocument/end}[relatex-latex-citations]{%
   \ltd@detect@citex
+  % The copy of \@citex that multibib and bibunits took at \begin{document}, before the hook, is taken again behind it, when it
+  % is this macro and not one that a package loaded later has changed (natmove, showkeys, backref).
+  \let\ltd@citex@again\relax
+  \ifdefined\std@@citex\ifx\std@@citex\@citex\def\ltd@citex@again{\let\std@@citex\@citex}\fi\fi
   % Guarded (step B): a class \@citex the kernel cannot patch (no parameters, or a nested parameter first in its
   % body) is hook_unattached, not a build stopped at the patch.
   \ltd@ifhookable\@citex{*}{%
@@ -76,6 +80,7 @@
         ltd.citations.sorted('\luaescapestring{\detokenize{#2}}')}}%
   \fi
   \AddToHook{cmd/@citex/after}{\directlua{ltd.citations.finish_call()}}}{}%
+  \ltd@citex@again
   % The ACL family's styles (lrec, acl, coling) print \newcite through a citex of their own,
   % \@citexb[#1]#2, which no \@citex runs: the call is observed at it, as at \@citex, so the
   % cite.KEY links its values print belong to a call (papers4/1538).

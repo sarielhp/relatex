@@ -3,6 +3,7 @@ package assets
 import (
 	_ "embed"
 
+	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/links"
 )
 
@@ -42,5 +43,6 @@ func applyOrcid(spans []renderedSpan, files map[string][]byte) []renderedSpan {
 // larger side of the picture's box (height counting the depth) sets it, centred on that box.
 func orcidPlacement(width, height, depth int64) map[string]any {
 	side := max(width, height, 1)
-	return makePlacement(orcidSizeBP, orcidSizeBP, side, side, depth+(side-height)/2)
+	scale := geometry.SPToBP(float64(side)) / orcidSizeBP
+	return makePlacement(orcidSizeBP, orcidSizeBP, side, side, depth+(side-height)/2, []any{scale, 0.0, 0.0, scale, 0.0, 0.0})
 }

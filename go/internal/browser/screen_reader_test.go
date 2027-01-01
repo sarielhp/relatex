@@ -45,7 +45,7 @@ func TestBlocksCompareLanguageAndHiddenText(t *testing.T) {
 			"structures": []any{}, "math": []any{}}
 	}
 	marked := mergeMaps(hidden, map[string]any{"aria_hidden": "true"})
-	verifyBlocksAndMath("../../..", readDOM(page(span, marked)), nil, blocks, nil, map[string]any{}, nil, 0)
+	verifyBlocksAndMath("../../..", readDOM(page(span, marked)), nil, blocks, nil, map[string]any{}, nil, 0, nil, nil, nil)
 	for name, inventory := range map[string]map[string]any{
 		"no lang":      page(map[string]any{"type": "text", "text": "English"}, marked),
 		"other lang":   page(mergeMaps(span, map[string]any{"lang": "de"}), marked),
@@ -53,7 +53,7 @@ func TestBlocksCompareLanguageAndHiddenText(t *testing.T) {
 		"hidden shown": page(mergeMaps(span, map[string]any{"aria_hidden": "true"}), marked),
 	} {
 		if message := failure(func() {
-			verifyBlocksAndMath("../../..", readDOM(inventory), nil, blocks, nil, map[string]any{}, nil, 0)
+			verifyBlocksAndMath("../../..", readDOM(inventory), nil, blocks, nil, map[string]any{}, nil, 0, nil, nil, nil)
 		}); message != "Browser changed paper blocks" {
 			t.Errorf("%s: %q", name, message)
 		}

@@ -92,6 +92,33 @@ func TestFloatMemberJoinsTheFloatsContainer(t *testing.T) {
 	}
 }
 
+// A figure behind a listing stands beside it; between two lines of one it stays where the lines are read.
+func TestFloatStandsBehindAnEndedListing(t *testing.T) {
+	records := []map[string]any{{"kind": "header", "protocol": "0.6"}, context(2, 1, 0, "section"), context(3, 2, 1, "code"),
+		context(4, 3, 1, "paragraph"), {"kind": "float", "type": "context", "entity": int64(3), "parent": int64(1)}}
+	for name, c := range map[string]struct {
+		blocks []map[string]any
+		want   string
+	}{
+		"after":  {[]map[string]any{block("a", 2), block("figure", 3), block("text", 1)}, `{"content":[{"structure":2},{"block":"figure"},{"block":"text"}],"id":1,"role":"section"}`},
+		"last":   {[]map[string]any{block("a", 2), block("figure", 3)}, `{"content":[{"structure":2},{"block":"figure"}],"id":1,"role":"section"}`},
+		"inside": {[]map[string]any{block("a", 2), block("figure", 3), block("b", 2)}, `{"content":[{"block":"a"},{"block":"figure"},{"block":"b"}],"id":2,"role":"code"}`},
+	} {
+		var got map[string]any
+		err := func() (err error) {
+			defer stagefail.Recover(&err)
+			got = Report(records, floats.New(nil, nil), c.blocks)
+			return nil
+		}()
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if nodes, _ := canonjson.Marshal(got["nodes"]); !strings.Contains(string(nodes), c.want) {
+			t.Errorf("%s: nodes = %s", name, nodes)
+		}
+	}
+}
+
 // A proof a section interrupted (a block_part record of type continued, papers2/0268) is one node per part: the later part, in the new
 // section, continues the first part's node; a continuation of a part without a node, or of another role, names none.
 func TestContinuedProofNamesItsFirstPart(t *testing.T) {

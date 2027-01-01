@@ -112,7 +112,8 @@ func reusedSeed(directory, key string) *Seed {
 func verifiedSeed(directory string, recorded settledState) *Seed {
 	seed := &Seed{files: map[string]string{}}
 	for _, name := range slices.Sorted(maps.Keys(recorded.Files)) {
-		if filepath.Base(name) != name || !seedFiles.MatchString(name) {
+		// Any list may be among them (writtenLists): which ones the build before wrote is on record.
+		if filepath.Base(name) != name || (!seedFiles.MatchString(name) && !listName(name)) {
 			return nil
 		}
 		path := filepath.Join(directory, "build", name)
@@ -162,6 +163,7 @@ func (p *Probe) settleBuild(directory string) build {
 	for _, extension := range stale {
 		check(os.RemoveAll(filepath.Join(p.workingIn(source), job+"."+extension)))
 	}
+	p.stageTagOff(filepath.Join(source, "_relatex_probe"))
 	check(os.WriteFile(filepath.Join(output, "inject.tex"), []byte(p.wrapper("control")), 0o644))
 	return build{strategy: "settle", source: source, output: output, collector: filepath.Join(source, "_relatex_probe"), job: job,
 		working: p.workingIn(source)}
@@ -218,6 +220,7 @@ func collectSeed(b build, supplied bool) *Seed {
 	check(err)
 	slices.Sort(matches)
 	recorded, hasRecord := recordedNames(filepath.Join(b.output, b.job+".fls"))
+	lists := writtenLists(b)
 	seed := &Seed{files: map[string]string{}}
 	for _, path := range matches {
 		if supplied && filepath.Base(path) == b.job+".bbl" {
@@ -226,7 +229,7 @@ func collectSeed(b build, supplied bool) *Seed {
 		if hasRecord && !recorded[filepath.Base(path)] {
 			continue
 		}
-		if isFile(path) && seedFiles.MatchString(path) {
+		if isFile(path) && (seedFiles.MatchString(path) || lists[filepath.Base(path)] != "") {
 			seed.files[filepath.Base(path)] = path
 			seed.names = append(seed.names, filepath.Base(path))
 		}
@@ -330,6 +333,9 @@ func (p *Probe) layerInputs() []Dependency {
 	return files
 }
 
+// layerDigest is what every source but the body of the main file is.
+func (p *Probe) layerDigest() string { return seedDigest(dependencyPairs(p.layerInputs())) }
+
 func (p *Probe) preambleDigest(whole string) string {
 	data, err := os.ReadFile(filepath.Join(p.Directory, "input", "files", p.main))
 	if err != nil || bytes.Count(data, []byte(`\begin{document}`)) != 1 {
@@ -349,10 +355,16 @@ func (p *Probe) keptSeed(directory string) *Seed {
 	}
 	// A changed source can switch bibliography backends without changing any
 	// database. Let the first pass make its own processor request from fresh
-	// control files, while starting cross-reference convergence from the .aux.
+	// control files, while starting cross-reference convergence from the .aux. An edit of the
+	// body switches no backend: TeX reads the last bibliography, and the processor, which runs
+	// all the same, asks for another pass only when it writes a different one.
 	partial := p.options.SearchHintOnly || recorded.Key != p.settleKey()
 	if partial {
-		maps.DeleteFunc(recorded.Files, func(name, _ string) bool { return processorFile(name) })
+		kept := ""
+		if recorded.Layer != "" && recorded.Layer == p.layerDigest() {
+			kept = JobName(p.main) + ".bbl"
+		}
+		maps.DeleteFunc(recorded.Files, func(name, _ string) bool { return processorFile(name) && name != kept })
 		if len(recorded.Files) == 0 && len(recorded.Compatibility) == 0 {
 			return nil
 		}
@@ -394,6 +406,7 @@ func (p *Probe) keepSeed() {
 		Bibliography:     p.bibliographyInputs(),
 		Compatibility:    p.compatibility,
 		CompatibilityKey: p.keptLayerKey(p.compatibility),
+		Layer:            p.layerDigest(),
 		Files:            files,
 	})
 }

@@ -1,6 +1,7 @@
 package collectbundle
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,6 +32,12 @@ type SealOptions struct {
 	FLSProjectRoot  string
 	FLSExtraRoots   []string
 	Degradations    []Degradation
+	TexSearchPath   string
+	// ExtraDeps are dependencies hashed outside the .fls, checked by
+	// IsReusable like the others (the staged bibliography style).
+	ExtraDeps []Dependency
+	// Kept is what a later run compares before it uses the bundle again; nil for a bundle that is not kept.
+	Kept *Kept
 }
 
 // Seal copies the stage-01 archive and stage-02 probe outputs into a temporary sibling directory,
@@ -70,6 +77,7 @@ func Seal(opts SealOptions) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	deps = append(deps, opts.ExtraDeps...)
 	files, err := inventoryFiles(stage)
 	if err != nil {
 		return nil, err
@@ -92,6 +100,8 @@ func Seal(opts SealOptions) (*Bundle, error) {
 		Artifacts:              artifacts,
 		Files:                  files,
 		Degradations:           opts.Degradations,
+		TexSearchPath:          opts.TexSearchPath,
+		Kept:                   opts.Kept,
 	}
 	if err := writeManifest(filepath.Join(stage, ManifestFile), manifest); err != nil {
 		return nil, err
@@ -421,6 +431,8 @@ type ReuseOptions struct {
 	AuthorMath      bool
 	Main            string
 	InputSHA256     string
+	// Changed says what else the bundle was made from is no longer as it was, "" when nothing is.
+	Changed func(*Bundle) string
 }
 
 // IsReusable opens and validates dir, verifies matching build/collector identity, search
@@ -434,21 +446,42 @@ func IsReusable(dir string, opts ReuseOptions) (*Bundle, bool, string) {
 	if reason := matchReuseMetadata(bundle.Manifest, opts); reason != "" {
 		return nil, false, reason
 	}
-	if opts.InputSHA256 != "" {
-		if bundle.Manifest.InputSHA256 != opts.InputSHA256 {
-			return nil, false, "archive input sha256 changed"
-		}
-		_ = Touch(bundle.Dir)
-		return bundle, true, ""
-	}
-	if len(bundle.Manifest.FLSDeps) == 0 {
-		return nil, false, "bundle has no recorded .fls dependencies"
-	}
-	if ok, reason := DependenciesMatch(bundle.Manifest.FLSDeps); !ok {
+	if reason := changedInputs(bundle, opts); reason != "" {
 		return nil, false, reason
 	}
 	_ = Touch(bundle.Dir)
 	return bundle, true, ""
+}
+
+// InPlace is whether the directory still holds this bundle and not one another conversion sealed since.
+func (b *Bundle) InPlace() bool {
+	now, err := Open(b.Dir)
+	if err != nil {
+		return false
+	}
+	ours, oursErr := json.Marshal(b.Manifest)
+	found, foundErr := json.Marshal(now.Manifest)
+	return oursErr == nil && foundErr == nil && bytes.Equal(ours, found)
+}
+
+// changedInputs names the first input of the bundle that is no longer as it was, "" when all are.
+func changedInputs(bundle *Bundle, opts ReuseOptions) string {
+	if opts.InputSHA256 != "" {
+		if bundle.Manifest.InputSHA256 != opts.InputSHA256 {
+			return "archive input sha256 changed"
+		}
+	} else {
+		if len(bundle.Manifest.FLSDeps) == 0 {
+			return "bundle has no recorded .fls dependencies"
+		}
+		if ok, reason := DependenciesMatch(bundle.Manifest.FLSDeps); !ok {
+			return reason
+		}
+	}
+	if opts.Changed == nil {
+		return ""
+	}
+	return opts.Changed(bundle)
 }
 
 func matchReuseMetadata(manifest Manifest, opts ReuseOptions) string {

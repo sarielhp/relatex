@@ -55,7 +55,7 @@ func TestBreakableMergedDisplaysCompile(t *testing.T) {
 		for index := 1; index <= count; index++ {
 			tag := `"(` + strconv.Itoa(index) + `)"`
 			p = append(p, "a_"+strconv.Itoa(index)+" &= "+cell)
-			g = append(g, "a_"+strconv.Itoa(index)+" &= "+cell+" & #h(pad) "+tag)
+			g = append(g, "#h(lead) a_"+strconv.Itoa(index)+" &= "+cell+" & #h(pad) "+tag)
 			tags = append(tags, tag)
 		}
 		return strings.Join(p, " \\\n"), strings.Join(g, " \\\n"), tags
@@ -66,7 +66,7 @@ func TestBreakableMergedDisplaysCompile(t *testing.T) {
 	merged := func(cell string, count int) string {
 		plain, tagged, tags := rows(cell, count)
 		return breakable("#ltd-aligned-tags((" + strings.Join(tags, ", ") + ",), math.equation(block: true, numbering: none, $ " +
-			plain + " $), pad => [$ " + tagged + " $ <ltd-aligned>])")
+			plain + " $), (lead, pad) => [$ " + tagged + " $ <ltd-aligned>])")
 	}
 	cases := []struct {
 		name, body string
@@ -82,5 +82,35 @@ func TestBreakableMergedDisplaysCompile(t *testing.T) {
 		if test.breaks && pages < 2 {
 			t.Errorf("%s: %d page(s), want the display broken across pages", test.name, pages)
 		}
+	}
+}
+
+// The lines of a numbered gather stand in the middle of the line one by one: the helper reads them off the plain formula.
+func TestGatheredLinesHaveAMiddleEach(t *testing.T) {
+	typst, err := exec.LookPath("typst")
+	if err != nil {
+		t.Skip("typst is not installed")
+	}
+	source := tagClearance + `
+#set page(width: 10cm, height: 6cm, margin: 0cm)
+#ltd-aligned-tags(("(1)",), math.equation(block: true, numbering: none, $ a \
+  b + c + d + e + f + g + h $), gathered: true, (lead, pad) => [#metadata(lead.map(it => it / 1pt)) <leads>])
+`
+	file := filepath.Join(t.TempDir(), "main.typ")
+	if err = os.WriteFile(file, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output, err := exec.Command(typst, "query", file, "<leads>", "--field", "value", "--one").Output()
+	if err != nil {
+		t.Fatalf("typst query: %v\n%s", err, output)
+	}
+	leads := regexp.MustCompile(`[\d.]+`).FindAllString(string(output), -1)
+	if len(leads) != 2 {
+		t.Fatalf("leads = %s, want one for each of the two lines", output)
+	}
+	first, _ := strconv.ParseFloat(leads[0], 64)
+	second, _ := strconv.ParseFloat(leads[1], 64)
+	if first <= second+20 || second < 50 {
+		t.Errorf("leads = %v and %v, want the short line farther in than the long one", first, second)
 	}
 }

@@ -65,6 +65,7 @@ type collectTarget struct {
 	mainFile       string
 	canonicalInput string
 	authorMath     bool
+	describers     []string // the setting description_macros
 	explicitOutput bool
 	wantArchive    bool
 	cacheRoot      string
@@ -83,6 +84,7 @@ func resolveCollectTarget(words []string, req collectRequest) (collectTarget, fu
 		opts.main = new(req.main)
 	}
 	input = texFileInput(input, opts)
+	settings, _ := loadConfig(input)
 	mainFile := strVal(opts.main)
 	canonicalInput := realpath(input)
 	authorMath := true
@@ -117,6 +119,7 @@ func resolveCollectTarget(words []string, req collectRequest) (collectTarget, fu
 		mainFile:       mainFile,
 		canonicalInput: canonicalInput,
 		authorMath:     authorMath,
+		describers:     descriptionMacros(settings, input),
 		explicitOutput: explicitOutput,
 		wantArchive:    wantArchive,
 		cacheRoot:      cacheRoot,
@@ -126,13 +129,14 @@ func resolveCollectTarget(words []string, req collectRequest) (collectTarget, fu
 	}, cleanup
 }
 
-func collectSearchEnv(hermetic bool) (texInputs, bibInputs, bstInputs, hash string) {
+func collectSearchEnv(hermetic bool, describers []string) (texInputs, bibInputs, bstInputs, hash string) {
 	if !hermetic {
 		texInputs = os.Getenv("TEXINPUTS")
 		bibInputs = os.Getenv("BIBINPUTS")
 		bstInputs = os.Getenv("BSTINPUTS")
 	}
-	return texInputs, bibInputs, bstInputs, pipeline.SearchEnvHash(hermetic, texInputs, bibInputs, bstInputs, true)
+	return texInputs, bibInputs, bstInputs, pipeline.SearchEnv{Hermetic: hermetic, TexInputs: texInputs, BibInputs: bibInputs, BstInputs: bstInputs, SourceFonts: true,
+		DescriptionMacros: describers}.Hash()
 }
 
 func finishCollectResult(report ojson.Object, sealed *collectbundle.Bundle, target collectTarget, noCache bool) ojson.Object {
@@ -158,11 +162,29 @@ func finishCollectResult(report ojson.Object, sealed *collectbundle.Bundle, targ
 func runCollect(resourceRoot string, words []string, req collectRequest) ojson.Object {
 	target, cleanup := resolveCollectTarget(words, req)
 	defer cleanup()
+	if target.explicitOutput {
+		destination := target.bundleDir
+		if target.wantArchive {
+			destination = target.archiveOut
+		}
+		if err := collectbundle.CheckDestination(destination, target.wantArchive); err != nil {
+			failRuntime("%v", err)
+		}
+	}
 	version := programVersion(resourceRoot)
 	collectorDigest := pipeline.CollectorDigest(resourceRoot)
-	texInputs, bibInputs, bstInputs, searchEnvHash := collectSearchEnv(req.hermetic)
+	texInputs, bibInputs, bstInputs, searchEnvHash := collectSearchEnv(req.hermetic, target.describers)
+	exclusions := []string{target.bundleDir, target.cacheRoot}
+	if target.archiveOut != "" {
+		exclusions = append(exclusions, target.archiveOut)
+	}
+	state, err := pipeline.ReadPaperState(pipeline.Options{Root: resourceRoot, Input: target.input, Engine: req.engine,
+		Records: outputRecordsRoot(target.input), Cache: req.cache, SnapshotExclusions: exclusions, TexInputs: texInputs, BibInputs: bibInputs, BstInputs: bstInputs})
+	if err != nil {
+		panic(err)
+	}
 	if !target.explicitOutput && !req.noCache {
-		if existing, ok, _ := collectbundle.IsReusable(target.bundleDir, collectbundle.ReuseOptions{
+		hit := reusedCollection(target.bundleDir, collectbundle.ReuseOptions{
 			RelatexVersion:  version,
 			CollectorDigest: collectorDigest,
 			SearchEnvHash:   searchEnvHash,
@@ -170,15 +192,10 @@ func runCollect(resourceRoot string, words []string, req collectRequest) ojson.O
 			AuthorMath:      target.authorMath,
 			Main:            target.mainFile,
 			InputSHA256:     archiveFileSHA256(target.canonicalInput),
-		}); ok {
-			return ojson.Object{
-				{"status", "complete"},
-				{"collector_bundle", existing.Dir},
-				{"collector_schema_version", existing.Manifest.CollectorSchemaVersion},
-				{"collector_digest", existing.Manifest.CollectorDigest},
-				{"bundle_cache", "hit"},
-				{"fls_dependencies", int64(len(existing.Manifest.FLSDeps))},
-			}
+			Changed:         state.Changed,
+		})
+		if hit != nil {
+			return hit
 		}
 	}
 	stageCache := req.cache
@@ -187,9 +204,9 @@ func runCollect(resourceRoot string, words []string, req collectRequest) ojson.O
 	} else if stageCache == "" {
 		stageCache = "auto"
 	}
-	exclusions := []string{target.bundleDir, target.cacheRoot}
-	if target.archiveOut != "" {
-		exclusions = append(exclusions, target.archiveOut)
+	exclusions = state.Exclusions()
+	if target.explicitOutput {
+		state = nil // a bundle to carry away is not used again
 	}
 	authorMath := target.authorMath
 	sealed, report, err := pipeline.Collect(pipeline.CollectOptions{
@@ -202,8 +219,10 @@ func runCollect(resourceRoot string, words []string, req collectRequest) ojson.O
 		RelatexVersion:       version,
 		Jobs:                 req.jobs,
 		AuthorMath:           &authorMath,
+		DescriptionMacros:    target.describers,
 		FormulaTeXProjectDir: projectScratch(target.input),
 		SnapshotExclusions:   exclusions,
+		State:                state,
 		Cache:                stageCache,
 		Hermetic:             req.hermetic,
 		TexInputs:            texInputs,
@@ -214,6 +233,28 @@ func runCollect(resourceRoot string, words []string, req collectRequest) ojson.O
 		panic(err)
 	}
 	return finishCollectResult(report, sealed, target, req.noCache)
+}
+
+// reusedCollection is the report on a kept bundle that still serves, nil without one. No conversion replaces it
+// while it is read.
+func reusedCollection(directory string, options collectbundle.ReuseOptions) ojson.Object {
+	release, err := collectbundle.Hold(directory)
+	if err != nil {
+		failRuntime("%v", err)
+	}
+	defer release()
+	existing, ok, _ := collectbundle.IsReusable(directory, options)
+	if !ok {
+		return nil
+	}
+	return ojson.Object{
+		{"status", "complete"},
+		{"collector_bundle", existing.Dir},
+		{"collector_schema_version", existing.Manifest.CollectorSchemaVersion},
+		{"collector_digest", existing.Manifest.CollectorDigest},
+		{"bundle_cache", "hit"},
+		{"fls_dependencies", int64(len(existing.Manifest.FLSDeps))},
+	}
 }
 
 func collectHuman(result ojson.Object) string {
@@ -248,6 +289,7 @@ func exportCollectorBundle(resourceRoot, bundlePath string, request exportReques
 	}
 	opts := pipeline.ExportOptions{
 		Root:          resourceRoot,
+		Origin:        realpath(bundlePath),
 		Output:        workspace,
 		Product:       filepath.Join(workspace, "_product"),
 		Work:          work,
@@ -273,6 +315,10 @@ func shouldChainCollectExport(options *convertOptions) bool {
 }
 
 func runChainedConversion(resourceRoot string, hermetic bool, input string, o pipeline.Options, work string) (ojson.Object, error) {
+	var err error
+	if o.OutputChecked, err = pipeline.CheckOutput(o); err != nil {
+		return nil, err
+	}
 	cacheDisabled := o.Cache == "off"
 	forceCollect := slices.Contains(o.Force, "input") || slices.Contains(o.Force, "engine")
 	cacheRoot := collectbundle.CacheRoot("", command.CacheRoot())
@@ -287,10 +333,18 @@ func runChainedConversion(resourceRoot string, hermetic bool, input string, o pi
 	if tempBundle {
 		defer func() { _ = os.RemoveAll(bundleDir) }()
 	}
-	bundle, collectReport, cacheStatus, err := acquireCollectorBundle(o, hermetic, bundleDir, version, authorMath, canonicalInput, cacheDisabled, forceCollect)
+	state, err := pipeline.ReadPaperState(o)
 	if err != nil {
 		return nil, err
 	}
+	o.SnapshotExclusions = state.Exclusions()
+	collected, err := collection{options: o, state: state, hermetic: hermetic, directory: bundleDir, version: version, authorMath: authorMath,
+		archiveSHA256: archiveFileSHA256(canonicalInput), reuse: !cacheDisabled && !forceCollect, make: collection.collect}.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer collected.release()
+	bundle, collectReport, cacheStatus := collected.bundle, collected.report, collected.cache
 	if !cacheDisabled && !tempBundle && cacheStatus == "miss" {
 		_, _ = collectbundle.PruneLRU(cacheRoot, collectbundle.CacheMaxBytes())
 	}
@@ -298,6 +352,7 @@ func runChainedConversion(resourceRoot string, hermetic bool, input string, o pi
 		Root:          o.Root,
 		Output:        o.Output,
 		Records:       o.Records,
+		OutputChecked: o.OutputChecked,
 		Product:       o.Product,
 		Work:          o.Work,
 		Formats:       o.Formats,
@@ -310,6 +365,7 @@ func runChainedConversion(resourceRoot string, hermetic bool, input string, o pi
 		CompileTypst:  o.CompileTypst,
 		VerifyBrowser: o.VerifyBrowser,
 		Accessible:    o.Accessible,
+		TagOff:        o.TagOff,
 		WebReport:     o.WebReport,
 		Synctex:       o.Synctex,
 		Cache:         o.Cache,
@@ -317,6 +373,7 @@ func runChainedConversion(resourceRoot string, hermetic bool, input string, o pi
 		AuthorMath:    o.AuthorMath,
 		Split:         o.Split,
 		AuthorDir:     authorDirIfLocal(o.Input),
+		Origin:        canonicalInput,
 		Capabilities:  o.Capabilities,
 		Started:       o.Started,
 	}
@@ -331,6 +388,9 @@ func runChainedConversion(resourceRoot string, hermetic bool, input string, o pi
 	}
 	attachCollectLayers(report, collectReport, bundle, cacheStatus)
 	report = mergeCollectReport(report, collectReport, o, bundle, cacheStatus)
+	if collected.reason != "" {
+		report = report.Set("bundle_cache_reason", collected.reason)
+	}
 	if exportDir := toString(report.Get("directory")); exportDir != "" {
 		_ = ojson.WriteFile(filepath.Join(exportDir, "run.json"), report)
 	}
@@ -348,53 +408,150 @@ func chooseBundleDir(cacheRoot, canonicalInput, mainFile, work string, cacheDisa
 	return collectbundle.CacheDir(cacheRoot, canonicalInput, mainFile), false, nil
 }
 
-func acquireCollectorBundle(o pipeline.Options, hermetic bool, bundleDir, version string, authorMath bool, canonicalInput string, cacheDisabled, forceCollect bool) (*collectbundle.Bundle, ojson.Object, string, error) {
-	collectorDigest := pipeline.CollectorDigest(o.Root)
-	searchEnvHash := pipeline.SearchEnvHash(hermetic, o.TexInputs, o.BibInputs, o.BstInputs, o.SourceFonts)
-	if !cacheDisabled && !forceCollect {
-		if existing, ok, _ := collectbundle.IsReusable(bundleDir, collectbundle.ReuseOptions{
-			RelatexVersion:  version,
-			CollectorDigest: collectorDigest,
-			SearchEnvHash:   searchEnvHash,
-			Engine:          o.Engine,
-			AuthorMath:      authorMath,
-			Main:            o.Main,
-			InputSHA256:     archiveFileSHA256(canonicalInput),
-		}); ok {
-			return existing, nil, "hit", nil
+// collection is one request for a paper's collector bundle: what it is made from, where it is kept, and
+// whether a kept one may serve.
+type collection struct {
+	options            pipeline.Options
+	state              *pipeline.PaperState
+	hermetic           bool
+	directory, version string
+	authorMath         bool
+	archiveSHA256      string // "" for a directory
+	reuse              bool
+	make               func(collection) (*collectbundle.Bundle, ojson.Object, error)
+}
+
+// collected is the bundle a conversion exports from: its collection's report (nil for a kept bundle), how
+// the cache served it, and why a kept one did not. Until release no other conversion replaces the bundle.
+type collected struct {
+	bundle        *collectbundle.Bundle
+	report        ojson.Object
+	cache, reason string
+	release       func()
+}
+
+// acquire is the kept bundle when nothing it was made from has changed, else a new one. Another conversion of
+// the paper, with other options perhaps, may put its own in the place between the collection and the hold on it:
+// then the search begins anew, once. After a second time the bundle is made in a directory of its own.
+func (r collection) acquire() (collected, error) {
+	result := collected{cache: "miss"}
+	if r.options.Cache == "off" {
+		result.cache = "disabled"
+	}
+	for range 2 {
+		held, err := r.search(&result)
+		if held || err != nil {
+			return result, err
+		}
+		if result.bundle, result.report, err = r.make(r); err != nil {
+			return collected{}, err
 		}
 	}
-	collectOpts := pipeline.CollectOptions{
+	if held, err := r.hold(&result); held || err != nil {
+		return result, err
+	}
+	private, _, err := chooseBundleDir("", "", "", r.options.Work, true)
+	if err != nil {
+		return collected{}, err
+	}
+	r.directory = private
+	result.release = func() { _ = os.RemoveAll(private) }
+	if result.bundle, result.report, err = r.make(r); err != nil {
+		result.release()
+		return collected{}, err
+	}
+	return result, nil
+}
+
+// hold keeps the bundle that was just made, when it is still in its place.
+func (r collection) hold(result *collected) (held bool, err error) {
+	if result.bundle == nil {
+		return false, nil
+	}
+	release, err := collectbundle.Hold(r.directory)
+	if err != nil {
+		return false, err
+	}
+	if !result.bundle.InPlace() {
+		release()
+		return false, nil
+	}
+	result.release = release
+	return true, nil
+}
+
+// search holds the bundle in the place when it is the one just made, or a kept one that may serve.
+func (r collection) search(result *collected) (held bool, err error) {
+	if held, err = r.hold(result); held || err != nil || !r.reuse {
+		return held, err
+	}
+	release, err := collectbundle.Hold(r.directory)
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		if !held {
+			release()
+		}
+	}()
+	kept, reusable, reason := r.kept()
+	if !reusable {
+		result.reason = reason
+		return false, nil
+	}
+	*result = collected{bundle: kept, cache: "hit", release: release}
+	return true, nil
+}
+
+// kept is the bundle of an earlier run, and whether it may serve this one or why not.
+func (r collection) kept() (*collectbundle.Bundle, bool, string) {
+	o := r.options
+	return collectbundle.IsReusable(r.directory, collectbundle.ReuseOptions{
+		RelatexVersion:  r.version,
+		CollectorDigest: pipeline.CollectorDigest(o.Root),
+		SearchEnvHash: pipeline.SearchEnv{Hermetic: r.hermetic, TexInputs: o.TexInputs, BibInputs: o.BibInputs, BstInputs: o.BstInputs,
+			SourceFonts: o.SourceFonts, TagOff: o.TagOff, MainIgnore: o.MainIgnore,
+			DescriptionMacros: o.DescriptionMacros}.Hash(),
+		Engine:      o.Engine,
+		AuthorMath:  r.authorMath,
+		Main:        o.Main,
+		InputSHA256: r.archiveSHA256,
+		Changed:     r.state.Changed,
+	})
+}
+
+func (r collection) collect() (*collectbundle.Bundle, ojson.Object, error) {
+	o := r.options
+	return pipeline.Collect(pipeline.CollectOptions{
 		Root:                 o.Root,
 		Input:                o.Input,
 		Work:                 o.Work,
 		Main:                 o.Main,
 		Engine:               o.Engine,
-		BundleDir:            bundleDir,
-		RelatexVersion:       version,
+		BundleDir:            r.directory,
+		RelatexVersion:       r.version,
 		Jobs:                 o.Jobs,
 		SourceFonts:          &o.SourceFonts,
-		AuthorMath:           &authorMath,
+		AuthorMath:           &r.authorMath,
 		FormulaTeXProjectDir: papersource.FormulaTeXProjectDir,
-		SnapshotExclusions:   append(slices.Clone(o.SnapshotExclusions), bundleDir),
+		SnapshotExclusions:   append(slices.Clone(o.SnapshotExclusions), r.directory),
 		Cache:                o.Cache,
 		Force:                o.Force,
 		MainIgnore:           o.MainIgnore,
+		DescriptionMacros:    o.DescriptionMacros,
 		Host:                 o.Host,
-		Hermetic:             hermetic,
+		Hermetic:             r.hermetic,
 		TexInputs:            o.TexInputs,
 		BstInputs:            o.BstInputs,
 		BibInputs:            o.BibInputs,
-	}
-	sealed, report, err := pipeline.Collect(collectOpts)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	status := "miss"
-	if cacheDisabled {
-		status = "disabled"
-	}
-	return sealed, report, status, nil
+		TagOff:               o.TagOff,
+		Output:               o.Output,
+		Records:              o.Records,
+		OutputChecked:        o.OutputChecked,
+		Product:              o.Product,
+		Formats:              o.Formats,
+		State:                r.state,
+	})
 }
 
 // attachCollectLayers preserves layers/01-input and layers/02-engine inside the export attempt

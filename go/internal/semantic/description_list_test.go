@@ -25,6 +25,13 @@ func TestDescriptionListRendersMarkdownAndTypst(t *testing.T) {
 	if !strings.Contains(dlMD, `<dl id="dl1">`) || !strings.Contains(dlMD, `<div id="item1">`) || !strings.Contains(dlMD, `<dd>`) {
 		t.Fatalf("unexpected Markdown description list:\n%s", dlMD)
 	}
+	// The name of an item is its term, and stands there alone.
+	doc.Nodes["item1"].ItemLabel = &paperdoc.ItemLabel{Characters: 4}
+	md = &markdown{export: &export{doc: doc}}
+	md.w = md
+	if item := md.renderNode("item1", 0); !strings.Contains(item, "<dt>\n\nTerm\n\n</dt>") || !strings.Contains(item, "</a>\n\ndefinition.\n\n</dd>") {
+		t.Fatalf("unexpected item with a term:\n%s", item)
+	}
 	ty := &typst{export: &export{doc: doc}}
 	dlTypst := ty.renderGroup(doc.Nodes["dl1"], []string{"Term definition."})
 	if !strings.HasPrefix(dlTypst, "#list(marker: []") {

@@ -16,9 +16,13 @@ const (
 	Right = "right"
 	// alignTolerance is how far (bp) a line's centre or right edge may be from its column's.
 	alignTolerance = 1.5
+	// endSpace is how far (bp) a space at the end of a centred line moves its centre.
+	endSpace = 3.0
 	// ParagraphRoom is the least space (bp) a line must leave at the column's left edge: a paragraph
 	// indent is not an alignment.
 	ParagraphRoom = 24.0
+	// CaptionRoom is the least for the one line of a caption: longer than an indent in most classes, and its other end is as far from the edge.
+	CaptionRoom = 15.0
 	// TableRoom is the least for a table's box, which has no indent to mistake.
 	TableRoom = 6.0
 	// columnLines is how many identical full lines make a text column.
@@ -43,6 +47,15 @@ func TextColumns(paragraphs [][]Extent) []Extent {
 			columns = append(columns, column)
 		}
 	}
+	// Two columns side by side make one of the whole page, for a title and a picture over both.
+	if len(columns) > 0 {
+		page := Hull(columns)
+		if slices.ContainsFunc(columns, func(one Extent) bool {
+			return slices.ContainsFunc(columns, func(other Extent) bool { return one.Right < other.Left })
+		}) && !slices.Contains(columns, page) {
+			columns = append(columns, page)
+		}
+	}
 	slices.SortFunc(columns, func(a, b Extent) int {
 		if a.Left != b.Left {
 			return int(a.Left - b.Left)
@@ -58,7 +71,7 @@ func Alignment(lines, columns []Extent, room float64) string {
 	if len(lines) == 0 || justified(lines) {
 		return ""
 	}
-	narrowest := tightest(lines, columns)
+	narrowest := Tightest(lines, columns)
 	for _, column := range columns {
 		if !within(lines, column) {
 			continue
@@ -67,12 +80,10 @@ func Alignment(lines, columns []Extent, room float64) string {
 		if !spare {
 			continue
 		}
-		if all(lines, func(line Extent) bool {
-			return math.Abs(float64((line.Left+line.Right)/2)-float64((column.Left+column.Right)/2)) <= alignTolerance
-		}) {
+		if centredOn(lines, column, alignTolerance) {
 			return Centred
 		}
-		// A right margin is the right edge of the tightest column holding the lines: a wider extent shared by
+		// A right margin is the right edge of the Tightest column holding the lines: a wider extent shared by
 		// centred lines (one straddling the gutter) is no margin (ason V-C: a short bullet read as right-aligned).
 		if column == narrowest && all(lines, func(line Extent) bool {
 			return math.Abs(line.Right-column.Right) <= alignTolerance && line.Left-column.Left > room
@@ -83,8 +94,15 @@ func Alignment(lines, columns []Extent, room float64) string {
 	return ""
 }
 
-// tightest is the narrowest of the columns holding all the lines (the zero Extent when none does).
-func tightest(lines, columns []Extent) Extent {
+// centredOn is whether every line's centre is that of the column, but for the tolerance.
+func centredOn(lines []Extent, column Extent, tolerance float64) bool {
+	return all(lines, func(line Extent) bool {
+		return math.Abs(float64((line.Left+line.Right)/2)-float64((column.Left+column.Right)/2)) <= tolerance
+	})
+}
+
+// Tightest is the narrowest of the columns holding all the lines (the zero Extent when none does).
+func Tightest(lines, columns []Extent) Extent {
 	best := Extent{}
 	for _, column := range columns {
 		if within(lines, column) && (best == (Extent{}) || column.Right-column.Left < best.Right-best.Left) {

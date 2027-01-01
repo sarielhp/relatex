@@ -18,8 +18,9 @@ import (
 //  2. A file another candidate inputs or includes is a part of that one, not a main file.
 //  3. A candidate in the paper's root directory over those in subdirectories (copies, archives).
 
+// A name without braces stands apart from the command, or begins with no letter (\input./part): \includeonly and \includegraphics input nothing.
 var (
-	inputCommand = regexp.MustCompile(`\\(?:input|include)\s*(?:\{([^}\n]+)\}|([^\s{}\\%]+))`)
+	inputCommand = regexp.MustCompile(`\\(?:input|include)(?:\s*\{([^}\n]+)\}|\s*([^\s{}\\%A-Za-z][^\s{}\\%]*)|\s+([^\s{}\\%]+))`)
 	readmeLine   = regexp.MustCompile(`^\s*([^\s:]+)\s*:?\s+toplevelfile\b`)
 )
 
@@ -144,7 +145,7 @@ func inputTargets(text string) []string {
 	targets := []string{}
 	for line := range strings.SplitSeq(text, "\n") {
 		for _, match := range inputCommand.FindAllStringSubmatch(stripComment(line), -1) {
-			targets = append(targets, strings.TrimSpace(match[1]+match[2]))
+			targets = append(targets, strings.TrimSpace(match[1]+match[2]+match[3]))
 		}
 	}
 	return targets

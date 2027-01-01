@@ -28,6 +28,7 @@
     },
     "bin": [
         "relatex.exe",
+        "relatex-ui.exe",
         "rlx.exe"
     ]
 }

@@ -32,6 +32,13 @@ func TestTextPaintRecordsTheBackdropsOfFaintText(t *testing.T) {
 	if canvas != "" || !reflect.DeepEqual(backdrops, want) {
 		t.Errorf("canvas %q, backdrops %v", canvas, backdrops)
 	}
+	if unread := traceProof([]byte(backdropTrace), false).UnreadGrounds; len(unread) != 1 || !unread["#ffffff"] {
+		t.Errorf("unread grounds %v", unread) // the letters on the image and on the translucent box
+	}
+	onPaper := strings.Replace(strings.Replace(backdropTrace, `<fill_image transform="40 0 0 40 0 0"/>`, "", 1), ` alpha=".5"`, "", 1)
+	if unread := traceProof([]byte(onPaper), false).UnreadGrounds; len(unread) != 0 {
+		t.Errorf("unread grounds without them %v", unread)
+	}
 	// the canvas, a fill the ink is invisible on and one it reads worse on than on paper are none
 	reader := &backdropReader{}
 	reader.texts = map[[2]string]*strings.Builder{}
@@ -42,5 +49,40 @@ func TestTextPaintRecordsTheBackdropsOfFaintText(t *testing.T) {
 	kept := reader.backdrops("#000000")
 	if len(kept) != 1 || kept[0].Fill != "#000080" {
 		t.Errorf("kept %v", kept)
+	}
+}
+
+// A faint letter over a mark that is no opaque fill may be seen: over a thick line, a pattern, a letter in a large size, and a
+// coloured band under a white shape. Beside them, and in a frame of thin lines, it stands on the paper.
+func TestFaintTextOverAMarkHasAnUnreadGround(t *testing.T) {
+	const white = `<fill_text colorspace="DeviceGray" color="1" transform="1 0 0 1 0 0"><span trm="10 0 0 10"><g unicode="x" x="20" y="20" adv=".5"/></span></fill_text>`
+	line := func(width, y string) string {
+		return `<stroke_path linewidth="` + width + `" colorspace="DeviceRGB" color="0 0 1" transform="1 0 0 1 0 ` + y + `"><moveto x="0" y="0"/><lineto x="80" y="0"/></stroke_path>`
+	}
+	fill := func(color, corners string) string {
+		return `<fill_path colorspace="DeviceRGB" color="` + color + `" transform="1 0 0 1 0 0">` + corners + `</fill_path>`
+	}
+	const band = `<moveto x="0" y="15"/><lineto x="80" y="15"/><lineto x="80" y="30"/><closepath/>`
+	for name, item := range map[string]struct {
+		marks  string
+		unread bool
+	}{
+		"bare paper":                    {"", false},
+		"a thick line":                  {line("12", "23"), true},
+		"a line above":                  {line("12", "40"), false},
+		"a pattern":                     {`<clip_path transform="1 0 0 1 0 0">` + band + `</clip_path><tile id="0"></tile><pop_clip/>`, true},
+		"a pattern beside":              {`<clip_path transform="1 0 0 1 0 50">` + band + `</clip_path><tile id="0"></tile><pop_clip/>`, false},
+		"a large letter":                {`<fill_text colorspace="DeviceRGB" color="0 0 1" transform="1 0 0 1 0 0"><span trm="60 0 0 60"><g unicode="O" x="5" y="5" adv=".8"/></span></fill_text>`, true},
+		"a letter of the text":          {`<fill_text colorspace="DeviceRGB" color="0 0 1" transform="1 0 0 1 0 0"><span trm="10 0 0 10"><g unicode="O" x="20" y="20" adv=".8"/></span></fill_text>`, false},
+		"a filled circle under a digit": {`<fill_text colorspace="DeviceRGB" color="0 0 1" transform="1 0 0 1 0 0"><span trm="14 0 0 14"><g unicode="●" x="18" y="18" adv=".8"/></span></fill_text>`, true},
+		"a band under white":            {fill("0 0 1", band) + fill("1 1 1", band), true},
+		"white alone":                   {fill("1 1 1", band), false},
+		"a frame": {`<stroke_path linewidth=".4" colorspace="DeviceRGB" color="1 0 0" transform="1 0 0 1 0 0"><moveto x="5" y="5"/><lineto x="60" y="5"/>` +
+			`<lineto x="60" y="60"/><lineto x="5" y="60"/><closepath/></stroke_path>`, false},
+	} {
+		trace := `<page number="1" mediabox="0 0 100 100">` + item.marks + white + `</page>`
+		if unread := traceProof([]byte(`<document>`+trace+`</document>`), false).UnreadGrounds["#ffffff"]; unread != item.unread {
+			t.Errorf("%s: unread %v", name, unread)
+		}
 	}
 }

@@ -50,9 +50,61 @@
     "metadata": {
       "oneOf": [
         {
-          "const": {
-            "status": "unavailable"
-          }
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "unavailable"
+            },
+            "pdf_title": {
+              "type": "string"
+            },
+            "inferred_authors": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "inferred_headings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "block": {
+                    "type": "string"
+                  },
+                  "level": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "block",
+                  "level"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "title_fallback": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "source"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false
         },
         {
           "type": "object",
@@ -62,6 +114,51 @@
             },
             "source_page_total": {
               "type": "string"
+            },
+            "pdf_title": {
+              "type": "string"
+            },
+            "inferred_authors": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "inferred_headings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "block": {
+                    "type": "string"
+                  },
+                  "level": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "block",
+                  "level"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "title_fallback": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "source"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -237,6 +334,10 @@
                   "type": "integer",
                   "minimum": 1
                 }
+              },
+              "section": {
+                "type": "integer",
+                "minimum": 1
               }
             },
             "additionalProperties": false
@@ -268,6 +369,10 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "section": {
+                "type": "integer",
+                "minimum": 1
               }
             },
             "additionalProperties": false
@@ -963,12 +1068,88 @@
       "type": "object"
     },
     "frontmatter": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "title_blocks": {"type": "array", "items": {"type": "string"}},
+        "title_inferred": {"const": true},
+        "decorations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "links": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["start", "end", "href"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "start": {"type": "integer", "minimum": 0},
+                    "end": {"type": "integer", "minimum": 1},
+                    "href": {"type": "string"}
+                  }
+                }
+              },
+              "images": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["asset", "alt", "width_sp", "height_sp"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "asset": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    "alt": {"type": "string"},
+                    "href": {"type": "string"},
+                    "source": {"type": "string"},
+                    "width_sp": {"type": "integer", "minimum": 1, "maximum": 1073741823},
+                    "height_sp": {"type": "integer", "minimum": 1, "maximum": 1073741823},
+                    "depth_sp": {"type": "integer"},
+                    "placement": {"type": "object"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "page_decorations": {
       "type": "array",
       "items": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["start", "end", "href"],
+              "additionalProperties": false,
+              "properties": {
+                "start": {"type": "integer", "minimum": 0},
+                "end": {"type": "integer", "minimum": 1},
+                "href": {"type": "string"}
+              }
+            }
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["asset", "alt", "width_sp", "height_sp"],
+              "additionalProperties": false,
+              "properties": {
+                "asset": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "alt": {"type": "string"},
+                "href": {"type": "string"},
+                "source": {"type": "string"},
+                "width_sp": {"type": "integer", "minimum": 1, "maximum": 1073741823},
+                "height_sp": {"type": "integer", "minimum": 1, "maximum": 1073741823},
+                "depth_sp": {"type": "integer"},
+                "placement": {"type": "object"}
+              }
+            }
+          }
+        }
       }
     },
     "page_geometry": {
@@ -1007,6 +1188,8 @@
         "two_column": { "type": "boolean" },
         "two_side": { "type": "boolean" },
         "tags_left": { "type": "boolean" },
+        "display_indent_sp": { "type": "integer" },
+        "eqnarray_indent_sp": { "type": "integer" },
         "beamer": { "type": "boolean" },
         "deltas": {
           "type": "array",
@@ -1260,6 +1443,62 @@
       "type": "object",
       "additionalProperties": {
         "type": "string"
+      }
+    },
+    "math_former": {
+      "description": "Math nodes whose formula an entry of relatex/math-meanings.toml names in the form of an earlier export (a root with an index and a struck relation in parts): node id to the MathML in that form (decision 207).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "math_meanings": {
+      "description": "Model-drafted and confirmed math meanings exported as MathML intent (decision 207).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "formula",
+          "concept",
+          "node",
+          "args",
+          "confidence",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "formula": {
+            "type": "string"
+          },
+          "concept": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "drafted",
+              "confirmed",
+              "corrected"
+            ]
+          }
+        }
       }
     }
   }

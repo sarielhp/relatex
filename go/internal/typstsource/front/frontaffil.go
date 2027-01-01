@@ -14,7 +14,8 @@ import (
 // Affiliation labelling (frontaffil.go, split from front.go): the distinct affiliations in
 // printed order, each with the mark the model printed with it in the author blocks.
 
-// affiliationList: the distinct affiliations in the order their first author prints them, each
+// affiliationList: the distinct affiliations in the order the author blocks print them (the front matter lists them
+// author by author: papers6/1253's first author is of 1, 2 and 3 and lists 2, 3, 1), each
 // with the mark the model printed with it (none when the model gives none: a label is never
 // computed). An affiliation that only repeats an author's name (amsart's address block names) is
 // no affiliation.
@@ -28,7 +29,27 @@ func affiliationList(ctx *core.Ctx) (order []string, labels map[string][]markPar
 			}
 		}
 	}
-	return order, affiliationMarks(ctx, order)
+	return inPrintedOrder(ctx, order), affiliationMarks(ctx, order)
+}
+
+// inPrintedOrder: the affiliations by where the author blocks first print them; one they do not print as a whole
+// follows the one it was listed after.
+func inPrintedOrder(ctx *core.Ctx, order []string) []string {
+	var text strings.Builder
+	for _, id := range fm(ctx).authorBlocks {
+		text.WriteString(markup.ComparableText(remainingText(markup.BlockSpans(ctx.Node(id)))))
+	}
+	places := map[string]int{}
+	last := 0
+	for _, affiliation := range order {
+		if at := strings.Index(text.String(), markup.ComparableText(affiliation)); at >= 0 {
+			last = at
+		}
+		places[affiliation] = last
+	}
+	sorted := slices.Clone(order)
+	slices.SortStableFunc(sorted, func(a, b string) int { return places[a] - places[b] })
+	return sorted
 }
 
 // isAuthorName: the line is an author's name (with a title or a colon), not an affiliation.

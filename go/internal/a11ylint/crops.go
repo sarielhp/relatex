@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	runtimetools "github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/overload"
 	"github.com/sarielhp/relatex/internal/sourcemap"
 )
 
@@ -72,7 +72,7 @@ type Poppler struct{}
 // arguments, under a cropTimeout. The caller lowers this process's priority first, so the
 // program inherits it (go/internal/cli's lowerPriority, as relatex synctex does).
 func (Poppler) Render(pdf, output string, page int, region PixelRegion) error {
-	ctx, cancel := context.WithTimeout(context.Background(), cropTimeout)
+	ctx, cancel := overload.WithRunningTime(context.Background(), cropTimeout)
 	defer cancel()
 	// -singlefile without the extension writes exactly output's .png.
 	base := strings.TrimSuffix(output, ".png")
@@ -84,7 +84,7 @@ func (Poppler) Render(pdf, output string, page int, region PixelRegion) error {
 	if tool == "" {
 		return errors.New("pdftocairo not found (RELATEX_PDFTOCAIRO, PATH)")
 	}
-	cmd := exec.CommandContext(ctx, tool, arguments...)
+	cmd := overload.CommandContext(ctx, tool, arguments...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

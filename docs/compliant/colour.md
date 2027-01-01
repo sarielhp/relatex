@@ -1,6 +1,6 @@
-[Walkthrough](walkthrough.md) · [1. Language](language.md) · [2. Alt Text](alt-text.md) · [3. Tables](tables.md) · **4. Colour**
-
 # 4. Handle Colour-Only Captions
+
+[All pages for instructors](README.md)
 
 Accessibility standards generally prohibit relying on colour alone ("the red curve", "highlighted in blue"). For official guidance, see [UIUC: Color & Contrast](https://digitalaccessibility.illinois.edu/getting-started/accessibility-fundamentals/use-color). `relatex` flags any caption that names a colour so you can verify a non-colour cue exists.
 
@@ -25,7 +25,7 @@ If you later edit the caption text, its hash changes and `relatex` automatically
 
 ## Step 3: Reconvert once more
 
-Run `relatex FILE.tex --accessible` and confirm `use_of_color` is closed in `html/accessibility.html`.
+Run `relatex FILE.tex --accessible` and confirm that `html/accessibility.html` no longer lists **Colour not the only signal**.
 
 ---
 **Previous:** [3. Table Headers](tables.md) · **Next:** [Publishing Outputs](publishing.md)

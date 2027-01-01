@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/figures"
 	"github.com/sarielhp/relatex/internal/fontmodel"
 	"github.com/sarielhp/relatex/internal/htmlkit"
@@ -93,7 +94,7 @@ func writeDocument(doc *paperdoc.Document, raw map[string]any, directory string,
 		metadata.Access.Diagnostic = true
 		metadata.Access.Claim = ""
 	}
-	metadata = assemble(p, documents, staging, unshownFiles(options.Root, raw, p), metadata, options,
+	metadata, floatPages := assemble(p, documents, staging, unshownFiles(options.Root, raw, p), metadata, options,
 		filepath.Join(directory, file))
 	split := "sections"
 	if chapters {
@@ -102,7 +103,7 @@ func writeDocument(doc *paperdoc.Document, raw map[string]any, directory string,
 	if whole != "" {
 		split = "whole: " + whole
 	}
-	return ojson.Object{{"status", "success"}, {"file", file}, {"losses", []any{}}, {"content_documents", int64(len(documents))},
+	return ojson.Object{{"status", "success"}, {"file", file}, {"losses", []any{}}, {"split_formula_pages", splitFormulaPages(options.Pages)}, {"float_pages", floatPages}, {"content_documents", int64(len(documents))},
 		{"split", split}, {"identifier", metadata.Identifier}, {"modified", metadata.Modified},
 		{"accessibility", accessibilityReport(metadata.Access)},
 		{"adjustments", ojson.Object{{"intents_as_data", int64(p.adjustments.IntentsAsData)},
@@ -114,8 +115,8 @@ func writeDocument(doc *paperdoc.Document, raw map[string]any, directory string,
 // page list, the navigation, the files beside the page (staging) but those left out, and the
 // package document with the metadata completed by what the files establish (identifier, pages).
 func assemble(p *page, documents []contentDocument, staging string, left map[string]bool, metadata Metadata, options Options,
-	path string) Metadata {
-	pages := markPages(documents, options.Pages)
+	path string) (Metadata, []any) {
+	pages, floats := markPages(documents, options.Pages)
 	files, items, spine := packageFiles(p, documents, pages, staging, left)
 	metadata.Identifier = identifier(options.Source, files)
 	metadata.Access.Pages = len(pages)
@@ -130,7 +131,7 @@ func assemble(p *page, documents []contentDocument, staging string, left map[str
 		entries = append(entries, entry{PackageDirectory + "/" + it.href, files[it.href]})
 	}
 	writeArchive(path, entries)
-	return metadata
+	return metadata, floats
 }
 
 func accessibilityReport(access Accessibility) ojson.Object {
@@ -189,6 +190,13 @@ func unshownFiles(root string, document map[string]any, p *page) map[string]bool
 		if source, ok := n.Attr("src"); ok {
 			shown[source] = true
 		}
+		if srcset, ok := n.Attr("srcset"); ok {
+			for candidate := range strings.SplitSeq(srcset, ",") {
+				if fields := strings.Fields(candidate); len(fields) > 0 {
+					shown[fields[0]] = true
+				}
+			}
+		}
 	})
 	left := map[string]bool{}
 	for _, files := range []map[string]string{displayed, originals} {
@@ -229,6 +237,7 @@ func publicationMetadata(doc *paperdoc.Document, p *page, options Options) Metad
 	metadata := Metadata{Title: p.title(), Language: htmlkit.DocumentLanguageOf(doc), Modified: options.Modified,
 		Access: evidence(p)}
 	metadata.Access.Claim = options.Claim
+	metadata.Access.ChosenInks = p.chosenInks
 	metadata.Access.FallbackTitle = !htmlkit.HasRealTitle(doc, metadata.Title)
 	metadata.Access.Drafts = imagesWithProvenance(doc, "model")
 	metadata.Access.Sampled = imagesWithProvenance(doc, "sampled")
@@ -249,6 +258,9 @@ func publicationMetadata(doc *paperdoc.Document, p *page, options Options) Metad
 				metadata.Creators = append(metadata.Creators, strings.Join(strings.Fields(name), " "))
 			}
 		}
+	}
+	if len(metadata.Creators) == 0 {
+		metadata.Creators = doc.InferredAuthors()
 	}
 	return metadata
 }
@@ -326,16 +338,19 @@ func spansWithProvenance(spans []*paperdoc.Span, provenance string, depth int) i
 	return count
 }
 
-// described tells whether an image has a text alternative: a real description, or an empty
-// one on an image marked decorative. The page flags a placeholder alternative with
+// described tells whether an image has a text alternative: one with visible text, or an
+// empty one on an image marked decorative. Labels with only zero-width controls, combining
+// marks or Braille blanks count as empty. The page flags a placeholder alternative with
 // data-undescribed, which is not a description however it reads.
 func described(image *pagetree.Node, alt string) bool {
-	role, _ := image.Attr("role")
-	if strings.TrimSpace(alt) == "" {
+	if _, placeholder := image.Attr(htmlkit.UndescribedAttribute); placeholder {
+		return false
+	}
+	if !figdesc.HasText(alt) {
+		role, _ := image.Attr("role")
 		return role == "presentation" || role == "none"
 	}
-	_, placeholder := image.Attr(htmlkit.UndescribedAttribute)
-	return !placeholder
+	return true
 }
 
 // identifier is a URN that names the publication: a name-based UUID of the sources' digest alone,

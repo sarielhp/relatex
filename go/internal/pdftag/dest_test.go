@@ -14,10 +14,16 @@ func destinationFixture(rotation pdfNumber) *destResolver {
 		"obj:4 0 R": {value: pdfNumber("192")},
 	}, patch: qpdfObjects{}}
 	p := page{ref: "3 0 R", dict: pdfDict{"/Rotate": rotation}}
-	return &destResolver{
-		w:         &treeWriter{file: file, pages: []page{p}},
+	refs, places := map[*selem]string{}, &elementPlaces{parents: map[*selem]*selem{}, spots: map[int][]spot{}}
+	for ref, top := range map[string]float64{"10 0 R": 50, "11 0 R": 350, "12 0 R": 620} {
+		element := &selem{role: "P"}
+		refs[element] = ref
+		places.spots[1] = append(places.spots[1], spot{element: element, box: bounds{0, top, 612, top + 10}})
+	}
+	return &destResolver{known: func(string, string) knownTarget { return knownTarget{} },
+		w:         &treeWriter{file: file, pages: []page{p}, refs: refs},
 		pageIndex: map[string]int{p.ref: 0},
-		placed:    map[int][]placedElement{1: {{50, "10 0 R"}, {350, "11 0 R"}, {620, "12 0 R"}}},
+		places:    places,
 	}
 }
 
@@ -52,7 +58,7 @@ func TestStructureDestinationCoordinates(t *testing.T) {
 			r := destinationFixture(tc.rotate)
 			dest := append(pdfArray{pdfStringValue("3 0 R")}, tc.tail...)
 			link := pdfDict{"/Dest": dest}
-			if !r.retarget(link) {
+			if !r.retarget("", link) {
 				t.Fatal("unresolved destination")
 			}
 			action := r.w.file.dict(link["/A"])
@@ -70,7 +76,7 @@ func TestNamedStructureDestination(t *testing.T) {
 	r.w.file.set("1 0 R", pdfDict{"/Dests": pdfDict{"/note": pdfDict{"/D": target}}})
 	action := pdfDict{"/S": pdfStringValue("/GoTo"), "/D": pdfStringValue("/note")}
 	item := pdfDict{"/A": action}
-	if !r.retarget(item) {
+	if !r.retarget("", item) {
 		t.Fatal("named destination not found")
 	}
 	updated := r.w.file.dict(item["/A"])
@@ -78,7 +84,7 @@ func TestNamedStructureDestination(t *testing.T) {
 		t.Fatal(updated)
 	}
 	uri := pdfDict{"/A": pdfDict{"/S": pdfStringValue("/URI"), "/URI": pdfStringValue("u:https://example.org")}}
-	if r.retarget(uri) || r.w.file.dict(uri["/A"])["/SD"] != nil {
+	if r.retarget("", uri) || r.w.file.dict(uri["/A"])["/SD"] != nil {
 		t.Fatal("changed an external action")
 	}
 }
@@ -108,14 +114,16 @@ func TestStructureDestinationsSurvivePDFWrite(t *testing.T) {
 	catalog := file.refDict(file.root())
 	structure := file.dict(catalog["/StructTreeRoot"])
 	kids := file.array(structure["/K"])
-	first := &selem{mcrs: []mcr{{page: 1, first: 0}}}
-	second := &selem{mcrs: []mcr{{page: 1, first: 1}}}
+	first := &selem{role: "H1", leaf: "first"}
+	second := &selem{role: "H2", leaf: "second"}
 	root := &selem{kids: []*selem{first, second}}
 	writer := &treeWriter{file: file, pages: pages,
 		refs:     map[*selem]string{first: textOf(kids[0]), second: textOf(kids[1])},
 		linkRefs: []string{textOf(file.array(pages[0].dict["/Annots"])[0])},
-		t: &tagger{prepared: []*prepared{{number: 1, mapper: &glyphMapper{mapping: []int{0, 1}}}},
-			painted: map[int][]paintedGlyph{1: {{baseline: [2]float64{50, 50}}, {baseline: [2]float64{50, 620}}}}},
+		t: &tagger{prepared: []*prepared{{number: 1, items: []item{{kind: kindShow, count: 2, points: 10}}, mapper: &glyphMapper{mapping: []int{0, 1}}}},
+			painted: map[int][]paintedGlyph{1: {{baseline: [2]float64{50, 50}}, {baseline: [2]float64{50, 620}}}},
+			binding: &binding{leafOf: map[glyphRef]string{{1, 0}: "first", {1, 1}: "second"}},
+			builder: &builder{doc: &document{}, leaves: map[string]*selem{"first": first, "second": second}}},
 	}
 	writer.destinations(root)
 	output := filepath.Join(dir, "links.pdf")
@@ -154,7 +162,7 @@ func TestDestinationUsesInheritedRotationAndCrop(t *testing.T) {
 	file.set("3 0 R", pdfDict{"/Type": pdfStringValue("/Page")})
 	r.w.pages = file.pages()
 	// x=400 is 300 points down after cropping and rotation, before the middle heading.
-	got := r.element(pdfArray{pdfStringValue("3 0 R"), pdfStringValue("/FitV"), pdfNumber("400")})
+	got := r.element(pdfArray{pdfStringValue("3 0 R"), pdfStringValue("/FitV"), pdfNumber("400")}, knownTarget{})
 	if len(got) == 0 || textOf(got[0]) != "11 0 R" {
 		t.Fatalf("wrong heading in inherited frame: %v", got)
 	}

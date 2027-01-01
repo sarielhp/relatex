@@ -27,7 +27,8 @@ type renderedItem struct {
 	label      *itemLabelForm
 	labelText  string
 	mathMarker string
-	// mathLabel: the item opens with a math label of its own ($(i=1)$ …): the label
+	// mathLabel: the item opens with a math label of its own ($(i=1)$ …), or with one the
+	// document names that no list prints (recordedLabel), or it has none: the label
 	// stays in the body, only the list's bullet goes.
 	mathLabel bool
 }
@@ -54,6 +55,9 @@ func List(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	// ninth letter, where "(i), (ii), (iii)" is roman (papers/0198).
 	if pattern, start, ok := explicitEnum(items); ok {
 		return "#enum(numbering: " + pattern + ", start: " + start + ", " + itemBodies(items) + ")"
+	}
+	if slices.ContainsFunc(items, func(item renderedItem) bool { return item.mathLabel }) {
+		return orderedMarkedList(items)
 	}
 	first := itemLabelForm{close: ".", kind: numbering.Arabic}
 	startValue := int64(1)
@@ -257,15 +261,23 @@ func listItem(ctx *core.Ctx, env core.Env, item *paperdoc.Node, ordered, explici
 		text = string([]rune(text)[base:])
 	}
 	displayFollows := len(rest) > 0 && rest[0].Type == "display_math"
-	match, label, labelText := itemLabelMatch(text, ordered, explicit, displayFollows)
+	match, label, labelText, mathLabelItem, recorded := recordedLabel(item, first, paperdoc.NamesItemLabels(ctx.Doc.Nodes), ordered, explicit)
+	if base > 0 {
+		mathLabelItem, recorded = false, false
+	}
+	if !recorded {
+		match, label, labelText = itemLabelMatch(text, ordered, explicit, displayFollows)
+	}
 	skip := base
 	mathMarker := ""
-	mathLabelItem := false
+	if description := !ordered && !explicit; description { // its term stands in the text, also "*" and "–"
+		match, recorded, mathLabelItem = nil, true, false
+	}
 	if match != nil && (label != nil || !ordered) {
 		skip += strtext.RuneOffset(text, match[1])
-	} else if !ordered {
-		if bulletSkip, marker, ok := mathBulletSkip(ctx, first, base); ok {
-			skip, mathMarker = bulletSkip, marker
+	} else if !ordered && !recorded {
+		if bulletSkip, marker, ok := mathBulletSkip(ctx, first, base, item.ItemLabel != nil); ok {
+			skip, mathMarker, mathLabelItem = bulletSkip, marker, false
 		} else if explicit && labelText == "" && mathLabel(ctx, first, base, displayFollows) {
 			mathLabelItem = true
 		}
@@ -328,7 +340,8 @@ func itemLabelMatch(text string, ordered, explicit, displayFollows bool) ([]int,
 func mathLabel(ctx *core.Ctx, first *paperdoc.Node, base int, displayFollows bool) bool {
 	significant := []*paperdoc.Span{}
 	for _, span := range markup.DropText(first.Content, base) {
-		if span.Type == "text" && strtext.Strip(strtext.PtrText(span.Text)) == "" {
+		// Behind a theorem's head the room before the label is made of wide spaces (papers/0229).
+		if span.Type == "text" && strings.TrimSpace(strtext.PtrText(span.Text)) == "" {
 			continue
 		}
 		significant = append(significant, span)

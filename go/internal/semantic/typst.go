@@ -3,6 +3,7 @@ package semantic
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -85,6 +86,10 @@ func (t *typst) renderGroup(node *paperdoc.Node, children []string) string {
 		return "#" + function + ", " + strings.Join(items, ", ") + ") " + label(id)
 	}
 	body := strings.Join(children, "\n\n")
+	if kind == "framed" && strings.HasSuffix(node.Provenance.InspectionKey, "/frame") {
+		// A \framebox around code (papersource/frames.go): the frame the PDF draws.
+		return "#block(stroke: 0.5pt, inset: 6pt)[#set align(left);" + body + "] " + label(id)
+	}
 	if role, _ := roles.Lookup(kind); role.Typst == "" {
 		fail("Unsupported Typst structure: %s", kind)
 	}
@@ -94,7 +99,7 @@ func (t *typst) renderGroup(node *paperdoc.Node, children []string) string {
 func (t *typst) block(node *paperdoc.Node, body string) string {
 	kind := node.Type
 	if kind == "heading" {
-		return "#heading(level: 2)[" + body + "] " + label(node.ID)
+		return "#heading(level: " + strconv.Itoa(t.headingLevel()) + ")[" + body + "] " + label(node.ID)
 	}
 	if kind != "paragraph" && kind != "display_math" {
 		fail("Unsupported Typst block: %s", kind)

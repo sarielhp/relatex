@@ -62,7 +62,7 @@ func TestMarkupBecomesXHTML(t *testing.T) {
 			t.Errorf("unexpected %q in\n%s", unwanted, document)
 		}
 	}
-	if p.style != "p > span { color: red; }" {
+	if p.style != "p > span { color: red; }"+readerRules {
 		t.Errorf("stylesheet %q", p.style)
 	}
 	if p.title() != "A & B" {
@@ -88,7 +88,7 @@ func TestForeignContentKeepsCaseAndNamespaces(t *testing.T) {
 
 func TestSplitBySectionsRewritesLinks(t *testing.T) {
 	p := preparePage(samplePage)
-	documents, reason := splitPage(p)
+	documents, reason := splitPage(p, nil)
 	if reason != "" || len(documents) != 3 {
 		t.Fatalf("split into %d (%q)", len(documents), reason)
 	}
@@ -127,19 +127,19 @@ func TestSplitBySectionsRewritesLinks(t *testing.T) {
 
 func TestSplitKeepsOneDocumentForCrossSectionIDReferences(t *testing.T) {
 	page := strings.Replace(samplePage, `<p id="p2">`, `<p id="p2" aria-describedby="p1">`, 1)
-	documents, reason := splitPage(preparePage(page))
+	documents, reason := splitPage(preparePage(page), nil)
 	if len(documents) != 1 || !strings.Contains(reason, "#p1") {
 		t.Fatalf("documents %d, reason %q", len(documents), reason)
 	}
 	single := `<html><head><title>t</title></head><body><main><div data-structure="document"><section id="a"></section></div></main></body></html>`
-	if documents, reason := splitPage(preparePage(single)); len(documents) != 1 || reason == "" {
+	if documents, reason := splitPage(preparePage(single), nil); len(documents) != 1 || reason == "" {
 		t.Fatalf("one section split into %d (%q)", len(documents), reason)
 	}
 }
 
 func TestNavigationContentsAndLandmarks(t *testing.T) {
 	p := preparePage(samplePage)
-	documents, _ := splitPage(p)
+	documents, _ := splitPage(p, nil)
 	nav := navigation(p, documents, nil, p.title())
 	wellFormed(t, "nav", nav)
 	for _, want := range []string{`<nav epub:type="toc" role="doc-toc" id="toc" tabindex="-1">`, `<a href="section-1.xhtml#h1">One</a>`,
@@ -151,7 +151,7 @@ func TestNavigationContentsAndLandmarks(t *testing.T) {
 		}
 	}
 	bare := preparePage(`<html><head><title>Plain</title></head><body><p>text</p></body></html>`)
-	documents, _ = splitPage(bare)
+	documents, _ = splitPage(bare, nil)
 	nav = navigation(bare, documents, nil, bare.title())
 	if !strings.Contains(nav, `<ol><li><a href="index.xhtml">Plain</a></li></ol>`) || strings.Contains(nav, "bibliography") {
 		t.Errorf("navigation without headings:\n%s", nav)
@@ -172,6 +172,21 @@ func TestDescribedKeysOnThePlaceholderFlag(t *testing.T) {
 	if !described(image(pagetree.Attribute{Name: "alt", Value: ""},
 		pagetree.Attribute{Name: "role", Value: "presentation"}), "") {
 		t.Errorf("a decorative image needs no text alternative")
+	}
+}
+
+func TestInvisibleLabelCannotSupplyTextOnlyAccess(t *testing.T) {
+	page := preparePage(`<html><head><title>Map</title></head><body>` +
+		`<img alt="&#x200b;" src="map.png"/><svg data-kind="image" aria-label="&#x2800;"></svg>` +
+		`<img alt="" role="presentation" src="border.png"/></body></html>`)
+	access := evidence(page)
+	if access.Images != 3 || access.Described != 1 {
+		t.Fatalf("want only the decorative image covered, got %+v", access)
+	}
+	meta := accessibilityMetadata(access)
+	if slices.Contains(meta, [2]string{"schema:accessModeSufficient", "textual"}) ||
+		slices.Contains(meta, [2]string{"schema:accessibilityFeature", "alternativeText"}) {
+		t.Errorf("EPUB metadata promises unavailable alternative text: %v", meta)
 	}
 }
 
@@ -407,6 +422,14 @@ func TestStandardPageClaimFollowsTheReport(t *testing.T) {
 	}
 }
 
+func TestInvisibleTitleWithholdsConformance(t *testing.T) {
+	page := strings.Replace(samplePage, "<title>A &amp; B</title>", "<title>&#8203;&#x2800;</title>", 1)
+	opf, _ := noticePackage(t, page, htmlkit.WCAGClaim)
+	if strings.Contains(opf, "dcterms:conformsTo") || strings.Contains(opf, "a11y:certifiedBy") || !strings.Contains(opf, "no descriptive title") {
+		t.Errorf("invisible title did not prevent certification:\n%s", opf)
+	}
+}
+
 func TestFallbackTitleWithholdsConformance(t *testing.T) {
 	access := Accessibility{Claim: htmlkit.WCAGClaim, Pages: 3, FallbackTitle: true}
 	if got := conformance(access); got != "" {
@@ -539,6 +562,20 @@ func TestReadClaim(t *testing.T) {
 	}
 }
 
+// A meaning the page carries as MathML 4 intent and arg travels to EPUB as data-intent and
+// data-arg through the same path as an author intent (decision 109, decision 207).
+func TestMeaningIntentTravelsAsDataIntent(t *testing.T) {
+	p := preparePage(`<html><head><title>t</title></head><body>` +
+		`<math><msup intent="transpose($m1)"><mi arg="m1">A</mi><mi>T</mi></msup></math></body></html>`)
+	document := p.xhtml(contentDocument{name: FirstDocument, body: p.body.Children})
+	if !strings.Contains(document, `<msup data-intent="transpose($m1)"><mi data-arg="m1">A</mi>`) {
+		t.Errorf("meaning intent missing from EPUB markup:\n%s", document)
+	}
+	if p.adjustments.IntentsAsData != 1 {
+		t.Errorf("adjustments %+v", p.adjustments)
+	}
+}
+
 func TestConformToEPUBContentModels(t *testing.T) {
 	p := preparePage(`<html><head><title>t</title></head><body>` +
 		`<math><mtable><mtr><mtd intent=":equation-label"><mtext>(1)</mtext></mtd></mtr></mtable>` +
@@ -547,7 +584,7 @@ func TestConformToEPUBContentModels(t *testing.T) {
 		`<figure><p>a</p><figcaption id="c">Caption</figcaption><p>b</p></figure>` +
 		`<figure><p>c</p><figcaption>Kept</figcaption></figure></body></html>`)
 	document := p.xhtml(contentDocument{name: FirstDocument, body: p.body.Children})
-	for _, want := range []string{`<mtd data-intent=":equation-label"><mtext>(1)</mtext></mtd>`, `<mrow data-intent="norm($v)"><mo>‖</mo><mi data-arg="v">v</mi>`,
+	for _, want := range []string{"<mtd data-intent=\":equation-label\"><mtext>\u00a0(1)</mtext></mtd>", `<mrow data-intent="norm($v)"><mo>‖</mo><mi data-arg="v">v</mi>`,
 		`<mspace style="width:1px;background-color:currentColor"></mspace>`,
 		`<mspace mathbackground="#000000"></mspace>`, `<mo data-fence="true" data-symmetric="true">⌊</mo>`, `<figure aria-labelledby="c"><p>a</p><div id="c" class="figcaption">Caption</div>`, `<figcaption>Kept</figcaption>`} {
 		if !strings.Contains(document, want) {
@@ -566,7 +603,7 @@ func TestDisplaysAreFocusable(t *testing.T) {
 		`<mi>f</mi><mo>+</mo><mi>g</mi><mo>+</mo><mi>h</mi><mo>+</mo><mi>i</mi><mo>+</mo><mi>j</mi><mo>+</mo><mi>k</mi><mo>+</mo>` +
 		`<mi>l</mi><mo>+</mo><mi>m</mi><mo>+</mo><mi>n</mi><mo>+</mo><mi>o</mi><mo>+</mo><mi>p</mi><mo>+</mo><mi>q</mi><mo>+</mo>` +
 		`<mi>r</mi><mo>+</mo><mi>s</mi><mo>+</mo><mi>t</mi><mo>+</mo><mi>u</mi><mo>+</mo><mi>v</mi></mrow></math>`
-	wideMatrix := `<math><mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable></math>`
+	wideMatrix := `<math><mtable><mtr><mtd><mi>abcdefghijklmno</mi></mtd><mtd><mi>abcdefghijklmno</mi></mtd><mtd><mi>abcdefghijklmno</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable></math>`
 	p := preparePage(`<html><head><title>t</title></head><body>` +
 		`<div id="narrow" data-block="display_math" class="display_math"><span data-kind="math"><math><mi>x</mi></math></span><span data-kind="text">(1)</span></div>` +
 		`<div id="d1" data-block="display_math" class="display_math"><span data-kind="math">` + wideMath + `</span><span data-kind="text">(3)</span></div>` +
@@ -575,8 +612,8 @@ func TestDisplaysAreFocusable(t *testing.T) {
 	if strings.Contains(document, `id="narrow" data-block="display_math" class="display_math" tabindex="0"`) {
 		t.Errorf("narrow display should not receive tabindex=0:\n%s", document)
 	}
-	for _, want := range []string{`tabindex="0" role="group" aria-label="Equation (3), scrollable"`,
-		`tabindex="0" role="group" aria-label="Display formula, scrollable"`} {
+	for _, want := range []string{`tabindex="0" role="group" aria-label="Equation (3)"`,
+		`tabindex="0" role="group" aria-label="Display formula"`} {
 		if !strings.Contains(document, want) {
 			t.Errorf("missing %q in\n%s", want, document)
 		}
@@ -587,7 +624,7 @@ func TestSectionLinkTargetsTheNamedTableCell(t *testing.T) {
 	page := strings.Replace(samplePage, `href="#p2"`, `href="#entry"`, 1)
 	page = strings.Replace(page, `<p id="p2">`, `<table id="grid"><tbody><tr><td>Other</td><td id="entry">Target</td></tr></tbody></table><p id="p2">`, 1)
 	p := preparePage(page)
-	sections, reason := splitPage(p)
+	sections, reason := splitPage(p, nil)
 	if reason != "" || len(sections) != 3 {
 		t.Fatalf("sections %d: %s", len(sections), reason)
 	}
@@ -634,7 +671,7 @@ func TestImageHeadingInNavigation(t *testing.T) {
 		page := strings.Replace(samplePage, "<math><mi>y</mi></math>", image, 1)
 		page = strings.Replace(page, `href="#h2"></a>`, `href="#h2" aria-label="Heading"></a>`, 1)
 		p := preparePage(page)
-		docs, _ := splitPage(p)
+		docs, _ := splitPage(p, nil)
 		nav := navigation(p, docs, nil, p.title())
 		wellFormed(t, "nav", nav)
 		if !strings.Contains(nav, `<a href="section-2.xhtml#h2">Methods &amp; results</a>`) {

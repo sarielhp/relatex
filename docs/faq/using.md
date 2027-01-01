@@ -15,8 +15,8 @@ Details: [Installing](../guide/install.md) and [doctor](../guide/doctor.md).
 <a id="convert"></a>
 ## 2.2 How do I convert my paper?
 
-Open a terminal in the paper's folder and run `relatex paper.tex`. That writes Markdown and HTML into `markdown/`
-and `html/`. Add `--epub` for an EPUB, `--all` for every format, or `--accessible` for HTML, EPUB and tagged PDF
+Open a terminal in the paper's folder and run `relatex paper.tex`. That writes a web page (`html/`), an
+EPUB and Markdown. Name a format to get only that one (`--html`), or use `--all` for every format, or `--accessible` for HTML, EPUB and tagged PDF
 with an accessibility report. Your source files are never changed.
 
 Details: [Converting a paper](../guide/converting.md).
@@ -57,3 +57,34 @@ that reads SyncTeX can then jump from a clicked word to its place in the source 
 Whether the column reaches your editor depends on the viewer.
 
 Details: [Word-level SyncTeX and rlx](../guide/rlx.md).
+
+<a id="macos"></a>
+## 2.7 Does it run on a Mac?
+
+Not directly. The conversion needs Linux or Windows; on a Mac, use a Linux virtual machine and copy the finished files out of it. The results
+can be read on any Mac, iPhone or iPad.
+
+Details: [Installing by hand](../guide/install-manual.md#macos).
+
+<a id="bibliography"></a>
+## 2.8 Do I have to run BibTeX or Biber first?
+
+No. reLaTeX builds your document as often as it needs, and runs BibTeX, Biber and the index program in between.
+`relatex doctor paper.tex` says which of them your document needs and whether it is installed.
+
+Details: [`relatex doctor`](../guide/doctor.md).
+
+<a id="many"></a>
+## 2.9 Can I convert all files of a course at once?
+
+With a small loop, yes. The page on many files has one for Linux and one for Windows, and says how to see which documents still need work.
+
+Details: [Many files, Makefiles and CI](../guide/many-files.md).
+
+<a id="publish"></a>
+## 2.10 How do I put the page on my web site?
+
+Copy the whole folder `html/`, with everything in it, and link to its `index.html`. It needs nothing else: no server program, no
+files from other sites. For a course page, see the steps for Canvas.
+
+Details: [Publishing](../compliant/publishing.md).

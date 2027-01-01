@@ -2,9 +2,7 @@ package assets
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -13,6 +11,7 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/diagnostics"
 	"github.com/sarielhp/relatex/internal/mediamodel"
+	"github.com/sarielhp/relatex/internal/pdfpage"
 )
 
 // A citation TeX sets inside a picture cropped from the PDF (an Inkscape pdf_tex label's
@@ -39,7 +38,6 @@ type pdfCitation struct {
 
 var (
 	citationDestination = regexp.MustCompile(`\Acite\.(?:[0-9]+@)?(.+)\z`)
-	pdfReference        = regexp.MustCompile(`\A\d+ \d+ R\z`)
 )
 
 // linkReach is how far outside an annotation's rectangle a glyph's origin may lie and still
@@ -148,7 +146,7 @@ func readCitationAnnotations(pdf string) (annotations []pdfCitation, ok bool, re
 	if tool == "" {
 		return nil, false, "qpdf not found"
 	}
-	data, found := runQpdfJSON(tool, pdf)
+	data, found := pdfpage.JSON(tool, pdf)
 	if !found {
 		return nil, false, "qpdf failed to read the PDF"
 	}
@@ -159,34 +157,17 @@ func readCitationAnnotations(pdf string) (annotations []pdfCitation, ok bool, re
 	return annotations, true, ""
 }
 
-// runQpdfJSON is qpdf's JSON on stdout. qpdf exits 3 (warnings repaired, JSON written) for
-// PDFs whose included figures duplicate a dictionary key; that output is as good as exit
-// 0's, as the checker's PdfLinks reads it.
-func runQpdfJSON(tool, pdf string) ([]byte, bool) {
-	cmd := exec.Command(tool, "--json=2", "--json-stream-data=none", pdf)
-	cmd.Env = command.Environment(nil)
-	out, err := cmd.Output()
-	if err == nil {
-		return out, true
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 3 && len(out) > 0 {
-		return out, true
-	}
-	return nil, false
-}
-
 func parseCitationAnnotations(data []byte) ([]pdfCitation, error) {
 	var document map[string]any
 	if err := json.Unmarshal(data, &document); err != nil {
 		return nil, fmt.Errorf("qpdf JSON: %w", err)
 	}
-	objects, err := qpdfObjects(document)
+	objects, err := pdfpage.Objects(document)
 	if err != nil {
 		return nil, err
 	}
 	deref := func(value any) any {
-		if ref, isRef := value.(string); isRef && pdfReference.MatchString(ref) {
+		if ref, isRef := value.(string); isRef && pdfpage.Reference.MatchString(ref) {
 			if object, found := objects["obj:"+ref].(map[string]any); found {
 				return object["value"]
 			}
@@ -201,30 +182,18 @@ func parseCitationAnnotations(data []byte) ([]pdfCitation, error) {
 	return annotations, nil
 }
 
-func qpdfObjects(document map[string]any) (map[string]any, error) {
-	parts, _ := document["qpdf"].([]any)
-	if len(parts) < 2 {
-		return nil, errors.New("qpdf JSON: no objects")
-	}
-	objects, _ := parts[1].(map[string]any)
-	if objects == nil {
-		return nil, errors.New("qpdf JSON: objects are not an object")
-	}
-	return objects, nil
-}
-
 // pageCitationAnnotations is the cite annotations of one qpdf page, in shown coordinates.
 func pageCitationAnnotations(raw any, deref func(any) any) []pdfCitation {
 	page, _ := raw.(map[string]any)
-	number := int(pdfNumber(page["pageposfrom1"]))
-	dict := pdfDict(deref(page["object"]))
+	number := int(pdfpage.Number(page["pageposfrom1"]))
+	dict := pdfpage.Dict(deref(page["object"]))
 	if dict == nil || number == 0 {
 		return nil
 	}
 	box := inheritedBox(dict, deref)
 	rotation := inheritedRotation(dict, deref)
 	annotations := []pdfCitation{}
-	for _, ref := range pdfArray(deref(dict["/Annots"])) {
+	for _, ref := range pdfpage.Array(deref(dict["/Annots"])) {
 		if annotation, found := annotationCitation(ref, number, box, rotation, deref); found {
 			annotations = append(annotations, annotation)
 		}
@@ -234,7 +203,7 @@ func pageCitationAnnotations(raw any, deref func(any) any) []pdfCitation {
 
 // annotationCitation is one annotation as a pdfCitation when it is a cite.KEY link.
 func annotationCitation(ref any, page int, box [4]float64, rotation int, deref func(any) any) (pdfCitation, bool) {
-	annotation := pdfDict(deref(ref))
+	annotation := pdfpage.Dict(deref(ref))
 	if annotation == nil || annotation["/Subtype"] != "/Link" {
 		return pdfCitation{}, false
 	}
@@ -242,39 +211,18 @@ func annotationCitation(ref any, page int, box [4]float64, rotation int, deref f
 	if !found {
 		return pdfCitation{}, false
 	}
-	rect, found := pdfRect(pdfArray(deref(annotation["/Rect"])), deref)
+	rect, found := pdfpage.Rect(pdfpage.Array(deref(annotation["/Rect"])), deref)
 	if !found {
 		return pdfCitation{}, false
 	}
 	return pdfCitation{page: page, key: key, rect: shownRect(box, rotation, rect)}, true
 }
 
-func pdfDict(value any) map[string]any {
-	dict, _ := value.(map[string]any)
-	return dict
-}
-
-func pdfArray(value any) []any {
-	list, _ := value.([]any)
-	return list
-}
-
-func pdfNumber(value any) float64 {
-	switch number := value.(type) {
-	case float64:
-		return number
-	case string:
-		parsed, _ := strconv.ParseFloat(number, 64)
-		return parsed
-	}
-	return 0
-}
-
 // inheritedBox is a page's CropBox, else its MediaBox, each inherited from its parents as
 // PDF allows, dereferenced to four numbers.
 func inheritedBox(page map[string]any, deref func(any) any) [4]float64 {
 	for _, key := range []string{"/CropBox", "/MediaBox"} {
-		if rect, found := pdfRect(pdfArray(inheritedValue(page, key, deref)), deref); found {
+		if rect, found := pdfpage.Rect(pdfpage.Array(pdfpage.Inherited(page, key, deref)), deref); found {
 			return rect
 		}
 	}
@@ -282,7 +230,7 @@ func inheritedBox(page map[string]any, deref func(any) any) [4]float64 {
 }
 
 func inheritedRotation(page map[string]any, deref func(any) any) int {
-	value := inheritedValue(page, "/Rotate", deref)
+	value := pdfpage.Inherited(page, "/Rotate", deref)
 	if number, isNumber := value.(float64); isNumber {
 		return normalizeRotation(int(number))
 	}
@@ -298,32 +246,11 @@ func normalizeRotation(degrees int) int {
 	return rotation
 }
 
-func inheritedValue(page map[string]any, key string, deref func(any) any) any {
-	for node := page; node != nil; {
-		if value := deref(node[key]); value != nil {
-			return value
-		}
-		node = pdfDict(deref(node["/Parent"]))
-	}
-	return nil
-}
-
-func pdfRect(values []any, deref func(any) any) ([4]float64, bool) {
-	if len(values) != 4 {
-		return [4]float64{}, false
-	}
-	var rect [4]float64
-	for index, value := range values {
-		rect[index] = pdfNumber(deref(value))
-	}
-	return rect, true
-}
-
 // citationKey is the KEY of an annotation's cite.KEY (or biblatex's cite.0@KEY) destination.
 func citationKey(annotation map[string]any, deref func(any) any) (string, bool) {
 	dest, _ := deref(annotation["/Dest"]).(string)
 	if dest == "" {
-		if action := pdfDict(deref(annotation["/A"])); action != nil {
+		if action := pdfpage.Dict(deref(annotation["/A"])); action != nil {
 			dest, _ = action["/D"].(string)
 		}
 	}
@@ -503,17 +430,17 @@ var identityAffine = svgMatrix{1, 0, 0, 1, 0, 0}
 // composeAffine is parent after child: the transform of a glyph under transformed ancestors.
 func composeAffine(parent, child svgMatrix) svgMatrix {
 	return svgMatrix{
-		parent[0]*child[0] + parent[2]*child[1],
-		parent[1]*child[0] + parent[3]*child[1],
-		parent[0]*child[2] + parent[2]*child[3],
-		parent[1]*child[2] + parent[3]*child[3],
-		parent[0]*child[4] + parent[2]*child[5] + parent[4],
-		parent[1]*child[4] + parent[3]*child[5] + parent[5],
+		float64(parent[0]*child[0]) + float64(parent[2]*child[1]),
+		float64(parent[1]*child[0]) + float64(parent[3]*child[1]),
+		float64(parent[0]*child[2]) + float64(parent[2]*child[3]),
+		float64(parent[1]*child[2]) + float64(parent[3]*child[3]),
+		float64(parent[0]*child[4]) + float64(parent[2]*child[5]) + parent[4],
+		float64(parent[1]*child[4]) + float64(parent[3]*child[5]) + parent[5],
 	}
 }
 
 func (matrix svgMatrix) apply(x, y float64) (float64, float64) {
-	return matrix[0]*x + matrix[2]*y + matrix[4], matrix[1]*x + matrix[3]*y + matrix[5]
+	return float64(matrix[0]*x) + float64(matrix[2]*y) + matrix[4], float64(matrix[1]*x) + float64(matrix[3]*y) + matrix[5]
 }
 
 // nodeMatrix is an element's own transform, identity when it has none; ok is false for a

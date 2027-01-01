@@ -100,7 +100,7 @@ func floatWideByWidth(s PageSetup, node *paperdoc.Node) bool {
 	if s.Columns <= 1 || col <= 0 || node == nil || node.Semantics == nil || node.Semantics.WidthSP == nil || *node.Semantics.WidthSP <= 0 {
 		return false
 	}
-	return geometry.SPToBP(float64(*node.Semantics.WidthSP)) > col+s.Gutter/2
+	return geometry.SPToBP(float64(*node.Semantics.WidthSP)) > col+float64(s.Gutter/2)
 }
 
 // WideByCaption reports whether the float is a wide two-column float (starred or wider than a

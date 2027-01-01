@@ -203,9 +203,11 @@ type Notes struct {
 	mainBlocks  []*Block
 	formulaText map[int64]string
 	callOwners  map[*Span]int64
-	membership  *Membership
-	untreed     map[int64]bool
-	floats      *floats.Floats
+	// printedMarks are the marks the blocks print.
+	printedMarks map[int64]bool
+	membership   *Membership
+	untreed      map[int64]bool
+	floats       *floats.Floats
 }
 
 // NewTyped constructs Notes from typed StreamData and print-tree entities.
@@ -284,6 +286,7 @@ func (n *Notes) ProjectTyped(input []*Block) (Report, error) {
 		return Report{}, err
 	}
 	n.splitPrintedLabels()
+	n.printedMarks = marksPrinted(blocks)
 	called := map[int64]bool{}
 	for _, block := range blocks {
 		n.dropRepeatedMark(block, called)
@@ -443,6 +446,7 @@ func (n *Notes) inventory() error {
 			return err
 		}
 	}
+	n.returnTitleMarks()
 	var linkErr error
 	n.bodies.Each(func(id int64, body BodyRec) {
 		if linkErr != nil {

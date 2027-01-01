@@ -477,7 +477,7 @@ func bibliographySource(ctx *core.Ctx, entries []bibEntry) string {
 	for index, entry := range entries {
 		label := "none"
 		if entry.cited {
-			label = strtext.TypstString(ctx.Labels.Typst("cite:" + entry.key))
+			label = strtext.TypstString(ctx.Labels.Typst(core.CitationLabel(entry.key)))
 		}
 		pairs[index] = strtext.TypstString(entry.bibKey) + ": " + label
 	}
@@ -535,12 +535,12 @@ func StyledItem(ctx *core.Ctx, id string) string {
 		return ""
 	}
 	for key := range styled.keys {
-		if _, ok := ctx.Labels.Lookup("cite:" + key); ok {
+		if _, ok := ctx.Labels.Lookup(core.CitationLabel(key)); ok {
 			placement := markup.Anchor
 			if styled.numbered && styled.elements[key] {
 				placement = markup.Element
 			}
-			ctx.Labels.Place("cite:"+key, placement)
+			ctx.Labels.Place(core.CitationLabel(key), placement)
 		}
 	}
 	return "#ltd-bibliography()"

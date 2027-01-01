@@ -9,6 +9,9 @@
 \PushDefaultHookLabel{relatex-external}
 \AddToHook{env/longtable/begin}[relatex-tree]{\directlua{if ltd.tree then ltd.tree.longtable_begin() end}}
 \AddToHook{env/longtable/end}[relatex-tree]{\directlua{if ltd.tree then ltd.tree.longtable_end() end}}
+% longtable* (ltcaption, revtex) runs \longtable itself, not \begin{longtable} (decision 255).
+\AddToHook{env/longtable*/begin}[relatex-tree]{\directlua{if ltd.tree then ltd.tree.longtable_begin() end}}
+\AddToHook{env/longtable*/end}[relatex-tree]{\directlua{if ltd.tree then ltd.tree.longtable_end() end}}
 \AddToHookWithArguments{cmd/LT@end@hd@ft/before}[relatex-tree]{%
   \directlua{if ltd.tree then ltd.tree.longtable_part('\luaescapestring{\string#1}') end}}
 \PopDefaultHookLabel

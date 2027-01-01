@@ -141,22 +141,23 @@ const (
   const markup = n => n.nodeType === Node.ELEMENT_NODE ? {tag: n.localName,
     attributes: Object.fromEntries([...n.attributes].map(a => [a.name, a.value])),
     children: [...n.childNodes].filter(kept).map(markup)} : n.textContent;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
   const images = [...document.querySelectorAll('main img[data-kind="image"], main svg[data-kind="image"]')].map(e => {
     window.scrollBy(0, e.getBoundingClientRect().top);
     const box = e.getBoundingClientRect();
     const visible = getComputedStyle(e).visibility === 'visible' && box.width > 0 && box.height > 0;
     if (e.localName === 'svg') return {
       id: e.id, asset: e.dataset.asset, src: e.dataset.src, inline: true,
-      width: box.width, height: box.height,
+      width: box.width, height: box.height, rem,
       style: e.getAttribute('style'),
       attributes: [...e.attributes].map(a => a.name).sort(), visible,
       root: Object.fromEntries([...e.attributes].map(a => [a.name, a.value])),
       content: [...e.childNodes].filter(kept).map(markup)
     };
     return {
-      id: e.id, asset: e.dataset.asset, src: e.getAttribute('src'), current: e.currentSrc,
+      id: e.id, asset: e.dataset.asset, src: e.getAttribute('src'), current: e.currentSrc, ...(e.hasAttribute('srcset') ? {srcset: e.getAttribute('srcset')} : {}),
       complete: e.complete, natural_width: e.naturalWidth, natural_height: e.naturalHeight,
-      width: box.width, height: box.height,
+      width: box.width, height: box.height, rem,
       style: e.getAttribute('style'),
       attributes: [...e.attributes].map(a => a.name).sort(), visible
     };
@@ -192,9 +193,11 @@ type checker struct {
 	allFonts bool
 }
 
-// CheckPaper verifies the offline page and records its browser session. Fatal marks a failed check.
+// CheckPaper verifies the offline page and records its browser session. Fatal marks a page that is not
+// known to be safe, Differs a safe one that is not the document's.
 func CheckPaper(resourceRoot, htmlRoot string, document map[string]any) (_ Verification, _ Measurement, err error) {
-	defer verificationError(&err)
+	safe := false
+	defer judged(&err, &safe)
 	page, err := os.ReadFile(filepath.Join(htmlRoot, "index.html"))
 	if err != nil {
 		return Verification{}, Measurement{}, err
@@ -203,7 +206,7 @@ func CheckPaper(resourceRoot, htmlRoot string, document map[string]any) (_ Verif
 		return Verification{}, Measurement{}, gated
 	}
 	result, session, err := withPage(htmlRoot, func(browser *connection) checkedPage {
-		return (&checker{browser: browser, resourceRoot: resourceRoot}).check(htmlRoot, readPaper(resourceRoot, document))
+		return (&checker{browser: browser, resourceRoot: resourceRoot}).check(htmlRoot, readPaper(resourceRoot, document), &safe)
 	})
 	if err != nil {
 		return Verification{}, Measurement{}, err
@@ -221,9 +224,11 @@ type checkedPage struct {
 	measurement  Measurement
 }
 
-func (c *checker) check(directory string, document paperView) checkedPage {
-	verifyImageFiles(document, directory)
+func (c *checker) check(directory string, document paperView, safe *bool) checkedPage {
 	c.browser.goTo(pageURL("index.html"))
+	c.verifySafety()
+	*safe = true
+	verifyImageFiles(document, directory)
 	result := verifyInventory(directory, c.inventory(), document)
 	return checkedPage{result, c.measureAccessibility()}
 }
@@ -338,14 +343,19 @@ func verifyPaper(inventory *domSnapshot, observedMath []any, document paperView)
 	blocks := []projectedNode{}
 	hidden, backdrops := contrast.Hidden(document.record), contrast.DocumentBackdrops(document.record)
 	for _, id := range document.blocks() {
-		block := readNode(nodeByID(nodes, id), "content")
+		node := nodeByID(nodes, id)
+		block := readNode(node, "content")
 		block.body.raw = hiddenMarks(block.body.list(), hidden, backdrops)
+		if asMap(node)["type"] == "heading" {
+			block.body.raw = headingRuleMarks(block.body.list())
+		}
 		blocks = append(blocks, block)
 	}
 	structures := orderedStructures(document)
 	validateLists(inventory, structures, nodes)
 	validateFloats(document.resourceRoot, inventory, structures, nodes)
-	verifyBlocksAndMath(document.resourceRoot, inventory, observedMath, blocks, structures, nodes, mathintent.MacrosOf(document.record), stylemodel.BaseSize(document.record))
+	inventory.blocks.raw = verifyGrounds(inventory.blocks.list(), blocks, document.record)
+	verifyBlocksAndMath(document.resourceRoot, inventory, observedMath, blocks, structures, nodes, mathintent.MacrosOf(document.record), stylemodel.BaseSize(document.record), mathexport.MeaningsOf(document.record), hidden, htmlkit.NewReferenceNames(paperdoc.FromMap(document.record)).FormulaLink)
 	backlinks := verifyNotes(inventory, document)
 	verifyPageTotals(inventory, document)
 	callsites := make([]string, len(backlinks))
@@ -354,7 +364,10 @@ func verifyPaper(inventory *domSnapshot, observedMath []any, document paperView)
 	}
 	imageIDs, shownImages := validateImages(inventory, document)
 	tableIDs, cells := validateTables(inventory, document)
-	ids := append(append(append(append(sortedKeys(nodes), callsites...), imageIDs...), tableIDs...), pageAnchors(document)...)
+	ids := append(append(append(append(shownNodes(document), callsites...), imageIDs...), tableIDs...), pageAnchors(document)...)
+	verifySmallFormulas(inventory, document.nodes())
+	verifyCloseLines(inventory, document.nodes())
+	verifyPanels(inventory, document.nodes())
 	validateRendering(safeInventory(inventory, document, shownImages), ids, hiddenFormulas(blocks))
 	return cells
 }
@@ -374,14 +387,37 @@ func hiddenMarks(content []any, hidden map[string]bool, backdrops contrast.Backd
 	return marked
 }
 
-func verifyBlocksAndMath(root string, inventory *domSnapshot, observedMath []any, blocks, structures []projectedNode, nodes map[string]any, macros mathintent.Macros, base int64) {
+// headingRuleMarks projects the screen-reader mark of a heading's drawn rules: decoration, hidden.
+func headingRuleMarks(content []any) []any {
+	marked := make([]any, len(content))
+	for index, value := range content {
+		span := asMap(value)
+		if span["type"] == "rule" {
+			span = mergeMaps(span, map[string]any{"aria_hidden": "true"})
+		}
+		marked[index] = span
+	}
+	return marked
+}
+
+func verifyBlocksAndMath(root string, inventory *domSnapshot, observedMath []any, blocks, structures []projectedNode, nodes map[string]any, macros mathintent.Macros, base int64, meanings mathexport.Meanings, hidden map[string]bool, names func(label, target, text string) string) {
 	expectedMath := []any{}
+	recorded := []formulaRuns{}
 	projected := []any{}
+	sets := paperSets(nodes)
 	for _, block := range blocks {
-		for _, shown := range inline.FlatShown(root, block.body.list()) {
-			if shown.Span["type"] == "math" {
-				expectedMath = append(expectedMath, shownMath(mathInventory(nodeByID(nodes, shown.Span["node"]), macros, base), shown.Repeat))
+		for _, formula := range formulasOf(root, block.body.list(), hidden) {
+			node := nodeByID(nodes, formula.Span["node"])
+			expected := mathInventory(node, macros, base, meanings, sets, formula.hidden, names)
+			if formula.Span["link_target"] != nil || formula.Span["external_link"] != nil {
+				expected = slices.DeleteFunc(expected, func(pair ojson.Pair) bool { return pair.Key() == "cellLinks" })
 			}
+			expectedMath = append(expectedMath, shownMath(expected, formula.Repeat))
+			var runs formulaRuns
+			if asMap(node)["math_colors"] != nil {
+				runs = recordedRuns(node, formula.hidden)
+			}
+			recorded = append(recorded, runs)
 		}
 		content := []any{}
 		for _, span := range block.body.list() {
@@ -396,8 +432,9 @@ func verifyBlocksAndMath(root string, inventory *domSnapshot, observedMath []any
 		records[i] = n.record()
 	}
 	expectEqual(inventory.structures.list(), records, "Browser changed paper structures")
-	observed := inventory.math.list()
+	observed := withoutMarkNames(inventory.math.list())
 	if equalValues(observed, ojson.Plain(expectedMath)) {
+		verifyMathColors(observed, recorded)
 		return
 	}
 	index := 0
@@ -410,6 +447,31 @@ func verifyBlocksAndMath(root string, inventory *domSnapshot, observedMath []any
 	}
 	fail("Browser changed paper MathML (formula %d): %s for %s", index, prefix(generate(at(observedMath, index)), 300),
 		prefix(generate(at(expectedMath, index)), 300))
+}
+
+// shownFormula is a formula where the page shows it, with the inks hidden there.
+type shownFormula struct {
+	inline.Shown
+	hidden map[string]bool
+}
+
+// formulasOf are the formulas of a block in the page's order. An ink the author hid is hidden on the page's paper only:
+// on an author's fill it is painted (a table's inks are never hidden).
+func formulasOf(root string, content []any, hidden map[string]bool) []shownFormula {
+	formulas := []shownFormula{}
+	fills := contrast.Behind(content)
+	for index, value := range content {
+		inks := hidden
+		if fills[index] != "" {
+			inks = nil
+		}
+		for _, shown := range inline.FlatShown(root, []any{value}) {
+			if shown.Span["type"] == "math" {
+				formulas = append(formulas, shownFormula{shown, inks})
+			}
+		}
+	}
+	return formulas
 }
 
 func at(list []any, index int) any {
@@ -436,17 +498,42 @@ func shownMath(inventory ojson.Object, repeat bool) ojson.Object {
 	return slices.Clone(inventory).Set("id", "").Set("rows", []any{})
 }
 
-func mathInventory(node map[string]any, macros mathintent.Macros, base int64) ojson.Object {
+// paperSets are the letters the document uses as sets.
+func paperSets(nodes map[string]any) mathexport.PaperLetters {
+	formulas := []string{}
+	for _, node := range nodes {
+		if source, ok := asMap(node)["mathml"].(string); ok {
+			formulas = append(formulas, source)
+		}
+	}
+	return mathexport.PaperLettersOf(formulas)
+}
+
+// mathInventory is the browser's expected inventory of one formula node, its parts in the colours the document records
+// (an ink the author hid is not shown).
+func mathInventory(node map[string]any, macros mathintent.Macros, base int64, meanings mathexport.Meanings, sets mathexport.PaperLetters, hidden map[string]bool, names func(label, target, text string) string) ojson.Object {
 	root := mathexport.ParsePaper(fetchString(node, "mathml"))
+	hash := mathexport.MeaningHash(root)
 	if alt := mathexport.AltText(root); alt != "" {
 		root.SetAttribute("alttext", alt)
 	}
 	mathexport.FitToPage(root, base)
-	projected := mathexport.ParseRaw(mathexport.ProjectPage(root, node, macros))
+	recorded := paperdoc.NodeFromMap(node)
+	mathexport.SetFrameSizes(root, recorded.FrameSizes, base)
+	mathexport.SetInks(root, recorded.MathColors)
+	mathexport.SetGrounds(root, recorded.MathGrounds)
+	mathexport.SetArrayRows(root, recorded.ArrayRows)
+	mathexport.MarkPaperLetters(root, sets)
+	projected := mathexport.ParseRaw(mathexport.ProjectPageMeanings(root, node, macros, hash, meanings, func(ink string) string {
+		if hidden[ink] {
+			return ""
+		}
+		return ink
+	}))
 	result := ojson.Object{{"id", fetch(node, "id")}, {"tree", mathTree(projected)}, {"rows", fetch(node, "children")}}
 	content, _ := node["content"].([]any)
 	var links []any
-	for _, link := range mathexport.CellReferences(projected, content) {
+	for _, link := range mathexport.CellReferences(projected, content, names) {
 		links = append(links, ojson.Object{{"href", "#" + link.Target}, {"text", link.Text}, {"label", link.Box}, {"focusable", true}})
 	}
 	if len(links) > 0 {
@@ -456,7 +543,7 @@ func mathInventory(node map[string]any, macros mathintent.Macros, base int64) oj
 }
 
 // mathTree is BrowserCheck#math_tree: as the browser inventory's trim(), a text of Unicode
-// space (the no-break space included) is dropped.
+// space (the no-break space included) is dropped, and a colour is read apart from its element's style.
 func mathTree(element *mathexport.Node) ojson.Object {
 	children := []any{}
 	for _, child := range element.Children {
@@ -468,12 +555,22 @@ func mathTree(element *mathexport.Node) ojson.Object {
 			children = append(children, value)
 		}
 	}
-	attributes := ojson.Object{}
+	attributes, color := ojson.Object{}, ""
 	for _, attribute := range element.Attrs {
-		attributes = attributes.Set(attribute.Expanded(), attribute.Value())
+		value := attribute.Value()
+		if attribute.Expanded() == "style" {
+			value, color = mathexport.CutInk(value)
+			if value == "" {
+				continue
+			}
+		}
+		attributes = attributes.Set(attribute.Expanded(), value)
 	}
-	return ojson.Object{{"tag", element.Name}, {"attributes", attributes},
-		{"children", children}}
+	result := ojson.Object{{"tag", element.Name}, {"attributes", attributes}, {"children", children}}
+	if color != "" {
+		result = result.Set("color", color)
+	}
+	return result
 }
 
 // Only formula IDs with verified hidden ink in the document may disappear.
@@ -491,6 +588,25 @@ func hiddenFormulas(blocks []projectedNode) []string {
 	return ids
 }
 
+// unlike names the first elements that do not show although they should, or show although their ink is hidden; "" when there are none.
+func unlike(invisible, hidden []string) string {
+	var named []string
+	for _, id := range invisible {
+		if !slices.Contains(hidden, id) {
+			named = append(named, id)
+		}
+	}
+	for _, id := range hidden {
+		if !slices.Contains(invisible, id) {
+			named = append(named, id+" (shown, but hidden in the document)")
+		}
+	}
+	if len(named) == 0 {
+		return ""
+	}
+	return ": " + strings.Join(named[:min(len(named), 5)], ", ")
+}
+
 func validateRendering(inventory *domSnapshot, ids, hidden []string) {
 	observed := []string{}
 	for _, id := range inventory.ids.list() {
@@ -501,14 +617,20 @@ func validateRendering(inventory *domSnapshot, ids, hidden []string) {
 	rejectIf(!slices.Equal(observed, ids), "Browser changed or duplicated anchors")
 	verifyPageBreaks(inventory, ids)
 	expectEqual(inventory.brokenLinks.required(), int64(0), "Broken browser references")
+	verifyCitationBacklinks(inventory)
+	verifyContentsLinks(inventory)
+	verifyRowLinks(inventory)
 	var invisible []string
 	for _, id := range inventory.invisible.list() {
 		invisible = append(invisible, toS(id))
 	}
-	rejectIf(!slices.Equal(invisible, hidden), "Invisible browser content")
+	rejectIf(!slices.Equal(invisible, hidden), "Invisible browser content"+unlike(invisible, hidden))
 	rejectIf(!truthy(inventory.nativeMath.required()) || !truthy(inventory.mathNamespaces.required()), "Native MathML unavailable or invalid")
 	for _, fraction := range inventory.fractions.list() {
 		rejectIf(!truthy(fraction), "Fraction layout failed")
+	}
+	for _, stroke := range inventory.strokes.list() {
+		rejectIf(!truthy(stroke), "Stroke layout failed")
 	}
 	if len(inventory.resources.list()) == 0 && equalValues(inventory.unsafeNodes.required(), int64(0)) {
 		return

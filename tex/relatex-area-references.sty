@@ -44,6 +44,23 @@
       \def\ltd@hyperref@selector{\string\autopageref}%
       \ltd@HyRef@autopageref{#1}%
       \def\ltd@hyperref@selector{\string\hyperref}}}{}}}
+% A link set by hand, \hyperlink{name}{text} to \hypertarget{name}{text}, is to a reader what \hyperref is to a label without a number: the
+% target is recorded as such a label at the anchor hyperref sets (decision 266). The names of the two never meet: a label's has no such prefix.
+% hyperref's own names of pages (the page numbers of an index) are no target an author has set, their links are found at the numbers.
+% beamer has commands of its own under these names, with overlays, and builds its navigation from them.
+\AddToHook{begindocument/end}[relatex-external-hyperref]{\@ifclassloaded{beamer}{}{%
+  \@ifundefined{hyperlink}{}{\ltd@ifhookable\hyperlink{12}{%
+    \let\ltd@hyperlink\hyperlink
+    \protected\def\hyperlink#1#2{%
+      \directlua{if ('\luaescapestring{#1}'):sub(1, 5) \string~= 'page.' then
+        ltd.flow.reference_begin('hypertarget:\luaescapestring{#1}', '\luaescapestring{\string\hyperref}') end}%
+      \ltd@hyperlink{#1}{#2}%
+      \directlua{if ('\luaescapestring{#1}'):sub(1, 5) \string~= 'page.' then ltd.flow.reference_end() end}}}{}}%
+  \@ifundefined{hypertarget}{}{\ltd@ifhookable\hypertarget{12}{%
+    \let\ltd@hypertarget\hypertarget
+    \protected\long\def\hypertarget#1#2{%
+      \directlua{ltd.label('hypertarget:\luaescapestring{#1}', '', '', '\luaescapestring{#1}', '', 0, '')}\ltd@no@number
+      \ltd@hypertarget{#1}{#2}}}{}}}}
 % Text-mode \underline{X} is X in an \hbox over an \hrule (the kernel's \underline@text since
 % LaTeX 2025-11): X reads as underlined text and the rule as its decoration (relatex-flow,
 % text_underline). The wrapper only sets attributes; the box and the PDF are the kernel's.
@@ -69,5 +86,27 @@
     \let\ltd@textsubscript\@textsubscript
     \protected\long\def\@textsubscript#1{%
       \ltd@textsubscript{\directlua{ltd.flow.text_script(2)}#1}}}{}}}
+% The caption package sets the anchor of a float at its start and gives a \label before the \caption no number: a \hyperref to it leads
+% to the float. With hyperref such a label is recorded without a number and without a counter, whose last caption is an earlier float's (decision 233).
+\ExplSyntaxOn
+% Its number is not observed: the record is written at once, with a void box in place of the probe's.
+\cs_new_protected:Npn \ltd@no@number { \directlua { ltd.label_printed('',~\int_eval:n { \c_empty_box }) } }
+\cs_set_protected:Npn \ltd@unlesscaptionplaceholder #1
+  {
+    \tl_if_in:NnTF \@currentlabel { \caption@xref }
+      {
+        \tl_if_empty:NF \@currentHref
+          {
+            \group_begin:
+              \tl_clear:N \@currentlabel
+              \tl_clear:N \@currentcounter
+              \cs_set_eq:NN \ltd@probe@label \ltd@no@number
+              #1
+            \group_end:
+          }
+      }
+      {#1}
+  }
+\ExplSyntaxOff
 \PopDefaultHookLabel
 \endinput

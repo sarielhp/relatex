@@ -7,8 +7,18 @@ import (
 	"github.com/sarielhp/relatex/internal/evidence"
 )
 
-// subfloatMark reads a subfigure number (1b, 1(b), IIIc) for its printed mark.
-var subfloatMark = regexp.MustCompile(`\A(?:[0-9]+|[IVXLCDM]+)\(?([a-z])\)?\z`)
+// subfloatNumber reads a subfigure number (1b, 1(b), 1B, IIIc, and with its section's or appendix's part 1.1b, A.1b, S1b) for
+// its own part, the letter of its printed mark.
+var subfloatNumber = regexp.MustCompile(`\A(?:(?:[A-Z]+\.?)?[0-9]+(?:\.[0-9]+)*\(?([A-Za-z])\)?|[IVXLCDM]+\(?([a-z])\)?)\z`)
+
+// subfloatOpening is the mark a subfigure's number is printed with under its picture, "(b)" for 1.1b; "" for another number.
+func subfloatOpening(number string) string {
+	letters := subfloatNumber.FindStringSubmatch(number)
+	if letters == nil {
+		return ""
+	}
+	return "(" + letters[1] + letters[2] + ")"
+}
 
 // printedFloatBlocks: a label whose recorded caption does not print its number names another
 // numbered part of its own float:
@@ -32,8 +42,7 @@ func (e *Evidence) printedFloatBlocks(label *LabelRecord, blocks []*Block) []*Bl
 		return rich
 	}
 	float := e.floatBlocks(label.Entity)
-	if mark := subfloatMark.FindStringSubmatch(*number); mark != nil {
-		opening := "(" + mark[1] + ")"
+	if opening := subfloatOpening(*number); opening != "" {
 		marked := blocksWhere(float, func(block *Block) bool {
 			return strings.HasPrefix(strings.TrimLeft(leadingText(block), " \t\n\v\f\r"), opening)
 		})

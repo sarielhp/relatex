@@ -19,19 +19,23 @@ import (
 // spPerBP is RenderedGraphics::SP_PER_BP (a literal, as in Ruby).
 const spPerBP = 65_781.76
 
-var pageSize = regexp.MustCompile(`(?m)^Page\s+(\d+) size:\s+([\d.]+) x ([\d.]+) pts`)
+var (
+	pageSize     = regexp.MustCompile(`(?m)^Page\s+(\d+) size:\s+([\d.]+) x ([\d.]+) pts`)
+	pageRotation = regexp.MustCompile(`(?m)^Page\s+(\d+) rot:\s+(-?\d+)`)
+)
 
 // ApplyRendered is RenderedGraphics.apply!: each rendered graphic is cropped out of the
 // reference PDF and its reading span becomes an ordinary PDF image, in place. It returns
 // the cropped PDFs by reading filename.
 func ApplyRendered(reading map[string]any, pdf string, diags *diagnostics.Diagnostics) map[string][]byte {
-	files, _ := CropRendered(reading, pdf, diags)
+	files, _ := CropRendered(reading, pdf, nil, diags)
 	return files
 }
 
 // CropRendered is ApplyRendered that also returns each cropped picture's page and box, by reading
-// filename in reading order: the tagged PDF finds the picture's painting there (glyphowner.Picture).
-func CropRendered(reading map[string]any, pdf string, diags *diagnostics.Diagnostics) (map[string][]byte, map[string][]DrawnPicture) {
+// filename in reading order: the tagged PDF finds the picture's painting there (glyphowner.Picture). glyphs tells the
+// text around the pictures from their own (neighbourink.go); nil: nothing is known of it.
+func CropRendered(reading map[string]any, pdf string, glyphs PageGlyphs, diags *diagnostics.Diagnostics) (map[string][]byte, map[string][]DrawnPicture) {
 	files, pictures := map[string][]byte{}, map[string][]DrawnPicture{}
 	spans := applyOrcid(decodeRenderedSpans(reading), files)
 	if len(spans) == 0 {
@@ -44,17 +48,21 @@ func CropRendered(reading map[string]any, pdf string, diags *diagnostics.Diagnos
 	sizes := pageSizes(pdf, pages)
 	directory := command.Scratch("rendered-graphics-")
 	boxes := make([][4]int64, len(spans))
+	unturned := make([][4]int64, len(spans))
 	for index, span := range spans {
 		page := pages[index]
 		size, ok := sizes[page]
 		if !ok {
 			lookupFail("key not found: %d", page)
 		}
-		boxes[index] = cropBox(span.requireRegionFloat(), size.height)
+		boxes[index] = shownCropBox(span.requireRegionFloat(), size)
+		unturned[index] = cropBox(span.requireRegionFloat(), size.height)
 	}
+	sources := cutSources(pdf, pages, unturned, sizes, glyphs, directory)
 	// Each crop is a pdftocairo and a qpdf run on its own files: they run side by side, and the first
 	// failing crop in order is the one raised.
 	crops := make([][]byte, len(spans))
+	printed := make([]string, len(spans))
 	failures := make([]any, len(spans))
 	limit := make(chan struct{}, runtime.NumCPU())
 	var group sync.WaitGroup
@@ -63,7 +71,11 @@ func CropRendered(reading map[string]any, pdf string, diags *diagnostics.Diagnos
 			limit <- struct{}{}
 			defer func() { <-limit }()
 			defer func() { failures[index] = recover() }()
-			crops[index] = crop(pdf, pages[index], span.requireID(), boxes[index], sizes[pages[index]].landscape(), directory)
+			landscape := sizes[pages[index]].landscape()
+			crops[index] = crop(sources[index].pdf, sources[index].page, span.requireID(), boxes[index], landscape, directory)
+			if sources[index].pdf != pdf {
+				printed[index] = hexDigest(crop(pdf, pages[index], span.requireID()+"-printed", boxes[index], landscape, directory))
+			}
 		})
 	}
 	group.Wait()
@@ -73,15 +85,19 @@ func CropRendered(reading map[string]any, pdf string, diags *diagnostics.Diagnos
 		}
 	}
 	for index, span := range spans {
-		data, box := crops[index], boxes[index]
+		data := crops[index]
 		page := pages[index]
-		height := sizes[page].height
-		region, depth := span.requireRegionAndDepth()
+		size := sizes[page]
+		box := boxes[index]
+		_, depth := span.requireRegionAndDepth()
 		// The baseline keeps its distance from the box bottom; rounding outward lowers the crop.
-		lowered := region[1] - int64(math.Round((height-float64(box[1])-float64(box[3]))*spPerBP))
+		lowered := shownLowered(span.requireRegionFloat(), size)
+		if lowered < 0 { // its foot is below the page, and so may its baseline be: it stands on the line
+			lowered = max(lowered, -depth)
+		}
 		placement := renderedPlacement(box[2], box[3], depth+lowered)
 		placementID, _ := placement["id"].(string)
-		drawn := DrawnPicture{Page: int(page), Box: pictureBox(span.requireRegionFloat(), height), PlacementID: placementID}
+		drawn := DrawnPicture{Page: int(page), Box: pictureBox(span.requireRegionFloat(), size), PlacementID: placementID, Printed: printed[index]}
 		name := span.replaceWithRendered(data, placement)
 		files[name], pictures[name] = data, append(pictures[name], drawn)
 	}
@@ -90,30 +106,51 @@ func CropRendered(reading map[string]any, pdf string, diags *diagnostics.Diagnos
 }
 
 // pictureBox is a drawn picture's region (left, bottom, right, top in sp from the page's lower-left
-// corner) as left, top, right, bottom in bp from the top-left corner, to the hundredth: where the
+// corner) as left, top, right, bottom in bp from the shown page's top-left corner, to the hundredth: where the
 // tagged PDF's route 2 finds its painting (glyphowner.Picture).
-func pictureBox(region [4]float64, pageHeight float64) [4]float64 {
-	bp := func(index int) float64 { return region[index] / spPerBP }
+func pictureBox(region [4]float64, page pageBox) [4]float64 {
+	shown := shownRect(page.userBox(), page.rotation, regionRect(region))
 	round := func(value float64) float64 { return math.Round(value*100) / 100 }
-	return [4]float64{round(bp(0)), round(pageHeight - bp(3)), round(bp(2)), round(pageHeight - bp(1))}
+	return [4]float64{round(shown[0]), round(shown[1]), round(shown[2]), round(shown[3])}
 }
 
 // DrawnPicture is a rendered graphic's page and box (left, top, right, bottom in bp from the
-// top-left corner). PlacementID is the id of the media placement this placement of the
+// shown page's top-left corner). PlacementID is the id of the media placement this placement of the
 // picture displays under (its display SVG's placement), so a display can be matched to the
-// placement whose annotations it carries.
+// placement whose annotations it carries. Printed is the SHA-256 of the same cut with the text around the picture
+// in it, "" where none was taken out.
 type DrawnPicture struct {
 	Page        int
 	Box         [4]float64
 	PlacementID string
+	Printed     string
 }
 
-// pageBox is a page's size in bp, as pdfinfo prints it.
-type pageBox struct{ width, height float64 }
+// pageBox is a page's size and rotation in bp, as pdfinfo prints them.
+type pageBox struct {
+	width, height float64
+	rotation      int
+}
 
-// landscape: pdftocairo turns the paper of a page wider than tall, so a crop of such a page names
+// userBox is the page box in PDF user space, bottom-left origin.
+func (box pageBox) userBox() [4]float64 {
+	return [4]float64{0, 0, box.width, box.height}
+}
+
+// shown is the page's width and height as displayed after its rotation.
+func (box pageBox) shown() (float64, float64) {
+	if box.rotation%180 != 0 {
+		return box.height, box.width
+	}
+	return box.width, box.height
+}
+
+// landscape: pdftocairo turns the paper of a page wider than tall as shown, so a crop of such a page names
 // its paper height first.
-func (box pageBox) landscape() bool { return box.width > box.height }
+func (box pageBox) landscape() bool {
+	width, height := box.shown()
+	return width > height
+}
 
 func pageSizes(pdf string, pages []int64) map[int64]pageBox {
 	tool := command.Resolve("pdfinfo")
@@ -133,12 +170,30 @@ func pageSizes(pdf string, pages []int64) map[int64]pageBox {
 		if err != nil || widthErr != nil {
 			fail("invalid value for Float(): %q", match[0])
 		}
-		sizes[page] = pageBox{width, height}
+		sizes[page] = pageBox{width: width, height: height}
+	}
+	for _, match := range pageRotation.FindAllStringSubmatch(output, -1) {
+		page, _ := strconv.ParseInt(match[1], 10, 64)
+		degrees, err := strconv.Atoi(match[2])
+		if err != nil {
+			fail("invalid value for Integer(): %q", match[0])
+		}
+		box, found := sizes[page]
+		if !found {
+			continue
+		}
+		box.rotation = normalizeRotation(degrees)
+		sizes[page] = box
 	}
 	return sizes
 }
 
-// cropBox is the box in bp, rounded outward to whole points (pdftocairo takes integers).
+// regionRect is a region (left, bottom, right, top in sp) as bp in PDF user space.
+func regionRect(region [4]float64) [4]float64 {
+	return [4]float64{region[0] / spPerBP, region[1] / spPerBP, region[2] / spPerBP, region[3] / spPerBP}
+}
+
+// cropBox is the unturned box in bp, rounded outward to whole points (pdftocairo takes integers).
 func cropBox(region [4]float64, pageHeight float64) [4]int64 {
 	left := region[0] / spPerBP
 	bottom := region[1] / spPerBP
@@ -147,6 +202,40 @@ func cropBox(region [4]float64, pageHeight float64) [4]int64 {
 	x := int64(math.Floor(left))
 	y := int64(math.Floor(pageHeight - top))
 	return [4]int64{x, y, max(int64(math.Ceil(right))-x, 1), max(int64(math.Ceil(pageHeight-bottom))-y, 1)}
+}
+
+// shownCropBox is the box in bp of the page as pdftocairo cuts it (turned by the page's rotation),
+// rounded outward to whole points: what the page shows of it.
+func shownCropBox(region [4]float64, page pageBox) [4]int64 {
+	shown := onPage(shownRect(page.userBox(), page.rotation, regionRect(region)), page)
+	x := int64(math.Floor(shown[0]))
+	y := int64(math.Floor(shown[1]))
+	return [4]int64{x, y, max(int64(math.Ceil(shown[2]))-x, 1), max(int64(math.Ceil(shown[3]))-y, 1)}
+}
+
+// onPage is the part of a box in the shown frame that is on the page, the whole box where none is. A picture with an empty part
+// below the page (a point far below its drawing) was cut with that part above the drawing: pdftocairo sets a cut that leaves
+// the page at its foot (slides/0016).
+func onPage(shown [4]float64, page pageBox) [4]float64 {
+	width, height := page.shown()
+	cut := [4]float64{max(shown[0], 0), max(shown[1], 0), shown[2], shown[3]}
+	if math.Ceil(cut[2]) > math.Ceil(width) {
+		cut[2] = math.Floor(width)
+	}
+	if math.Ceil(cut[3]) > math.Ceil(height) {
+		cut[3] = math.Floor(height)
+	}
+	if cut[2]-cut[0] < 1 || cut[3]-cut[1] < 1 {
+		return shown
+	}
+	return cut
+}
+
+// shownLowered is how far the rounded-outward crop reaches below its region in the shown frame, in sp: less than nothing where the
+// region leaves the page at its foot.
+func shownLowered(region [4]float64, page pageBox) int64 {
+	shown := shownRect(page.userBox(), page.rotation, regionRect(region))
+	return int64(math.Round((math.Ceil(onPage(shown, page)[3]) - shown[3]) * spPerBP))
 }
 
 func crop(pdf string, pageNum int64, id string, box [4]int64, landscape bool, directory string) []byte {
@@ -227,5 +316,5 @@ func onlyDuplicateKeyWarnings(text string) bool {
 }
 
 func renderedPlacement(width, height, depth int64) map[string]any {
-	return makePlacement(width, height, roundSP(width), roundSP(height), depth)
+	return makePlacement(width, height, roundSP(width), roundSP(height), depth, []any{1.0, 0.0, 0.0, 1.0, 0.0, 0.0})
 }

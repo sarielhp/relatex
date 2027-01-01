@@ -26,6 +26,8 @@
 % An environment entry's paired commands (\abstract ... \endabstract, in and out of the environment) once: the
 % periphery module relatex-role-paircmd (its macros and Lua), loaded here so its hooks keep their order.
 \RequirePackage{relatex-role-paircmd}
+% Author blocks set by switches (jmlr2e's \name, \email, \addr): relatex-role-switches.
+\RequirePackage{relatex-role-switches}
 \protected\def\ltd@role@step{\directlua{ltd.roles.step()}}
 % \ltd@role@typed{entry}{\macro}: a class that changes the case of a value as it prints it (amsart's \uppercasenonmath
 % \@title, \MakeUppercase{\authors}) prints no letter of the author's own case, so the value is typed once more as the
@@ -76,6 +78,22 @@
       \noexpand\ltd@role@leave}%
     \expandafter\let\csname ltd@wrapped@#1\endcsname#3%
   \fi\fi\fi}
+% \ltd@role@wrapslotplain: the value itself between two tokens that no \expandafter opens and no \uppercase changes, so a class
+% that takes the value apart (\uppercase\expandafter{\@title}) reads the text the author gave.
+\newluafunction\ltd@role@plainleavefn
+\directlua{lua.get_functions_table()[\number\ltd@role@plainleavefn] = function() ltd.roles.leave_entry() end}
+\protected\luadef\ltd@role@plainleave=\ltd@role@plainleavefn
+\newluafunction\ltd@role@plainenterfn
+\protected\luadef\ltd@role@plainenter=\ltd@role@plainenterfn
+\def\ltd@role@wrapslotplain#1#2{%
+  \ifx#2\@empty\else\ifx#2\relax\else\ifx#2\ltd@role@emptyvalue\else
+    \directlua{lua.get_functions_table()[\number\ltd@role@plainenterfn] = function() ltd.roles.enter_entry(#1) end}%
+    \ltd@role@keep{#1}#2%
+    \edef#2{\ltd@role@spaces\noexpand\ltd@role@plainenter
+      \unexpanded\expandafter\expandafter\expandafter{\csname ltd@slot@#1\endcsname}\noexpand\ltd@role@plainleave}%
+    \ltd@role@leavebeforerow#2%
+    \expandafter\let\csname ltd@wrapped@#1\endcsname#2%
+  \fi\fi\fi}
 % \ltd@role@unwrapslot: at the end of \maketitle a slot the class kept (IEEEtran keeps \@title and \@author for its
 % peer review title page) holds its own value again; one the class emptied or changed stays as the class left it.
 \def\ltd@role@unwrapslot#1#2{%
@@ -106,6 +124,9 @@
   \fi\fi\fi}
 \ExplSyntaxOn
 \tl_new:N \ltd@role@spaces
+% A \\ that ends a plain value ends a row in a table; the mark's end stands before it, for a token behind it would begin a row of its own.
+\cs_new_protected:Npn \ltd@role@leavebeforerow #1
+  { \regex_replace_once:nnN { (\c{\\} \*? (?:\[[^\]]*\])? \s*) (\c{ltd@role@plainleave}) \Z } { \2\1 } #1 }
 \cs_new_protected:Npn \ltd@role@keep #1#2
   {
     \cs_set_eq:cN { ltd@orig@#1 } #2

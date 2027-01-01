@@ -10,6 +10,8 @@ import (
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/typstsource/code"
 	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/footnotes"
+	"github.com/sarielhp/relatex/internal/typstsource/inks"
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
 	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 	"github.com/sarielhp/relatex/internal/typstsource/theorems"
@@ -31,9 +33,15 @@ var (
 // prints is unchanged: the same element, centred in the block's full width
 // (a shrink-to-fit block would left-align it). A display taller than the
 // limit stays breakable: an unbreakable block taller than its page overflows.
+// One set by a helper of the document stands in a block of its own too, which has the
+// room of a display above and below: the helper's own block has that of a paragraph
+// (papers2/0252, equation (6)).
 func keepTogether(element, body string) string {
 	if rows := strings.Count(body, "\\\n") + 1; rows > 1 && rows <= markup.MaxKeptRows {
-		return "#block(breakable: false, width: 100%)[" + element + "]"
+		return "#block(breakable: false, width: 100%, spacing: ltd-room)[" + element + "]"
+	}
+	if strings.HasPrefix(element, "#ltd-") {
+		return "#block(width: 100%, spacing: ltd-room)[" + element + "]"
 	}
 	return element
 }
@@ -45,7 +53,7 @@ func keepTogether(element, body string) string {
 // display in a float, a table or a note never breaks (GroupBreaks).
 func keepMerged(ctx *core.Ctx, env core.Env, group []*paperdoc.Node, element, body string) string {
 	if ctx.GroupBreaks(env, group) {
-		return "#[#show math.equation: set block(breakable: true)\n" + element + "]"
+		return "#[#show math.equation: set block(breakable: true)\n" + keepTogether(element, "") + "]"
 	}
 	return keepTogether(element, body)
 }
@@ -54,6 +62,9 @@ func keepMerged(ctx *core.Ctx, env core.Env, group []*paperdoc.Node, element, bo
 // sticky. Typst moves a whole sticky paragraph to the next page, leaving a
 // gap at the foot, where TeX moves only its last line(s).
 const maxStickyRunes = 160
+
+// inkMarkup opens a coloured word; it is no part of a paragraph's length.
+var inkMarkup = regexp.MustCompile(`#text\(fill: rgb\("#[0-9a-fA-F]{6}"\)\)`)
 
 // StickyLeadIn wraps the paragraph leading into a display sticky, so
 // Typst keeps it with the display that follows: as TeX's \predisplaypenalty
@@ -66,7 +77,7 @@ func StickyLeadIn(ctx *core.Ctx, env core.Env, output, id, nextID string) string
 	if output == "" || nextID == "" || ctx.Consumed(nextID) {
 		return output
 	}
-	if utf8.RuneCountInString(output) > maxStickyRunes {
+	if utf8.RuneCountInString(inkMarkup.ReplaceAllString(output, "")) > maxStickyRunes {
 		return output
 	}
 	node, next := ctx.Node(id), ctx.Node(nextID)
@@ -112,27 +123,24 @@ func StickyLeadIn(ctx *core.Ctx, env core.Env, output, id, nextID string) string
 
 // NextSibling returns the sibling following id in its parent's sequence, or "".
 func NextSibling(ctx *core.Ctx, id string) string {
-	parentID, ok := ctx.Parents.ID(id)
-	if !ok {
-		return ""
-	}
-	siblings := ctx.Node(parentID).Children
-	if at := slices.Index(siblings, id); at >= 0 && at+1 < len(siblings) {
-		return siblings[at+1]
-	}
-	return ""
+	return ctx.Parents.Next(id)
 }
 
-// Display is a display equation's markup, its labels and tags, in env.
+// Display is a display equation's markup, its labels, tags and drawings, in env.
 func Display(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
-	if group := ctx.AlignmentGroup(node); len(group) > 1 {
+	if group := ctx.AlignmentGroup(node); len(group) > 1 || sideBySide(ctx, group) {
 		if output, ok := mergedDisplay(ctx, env, group); ok {
 			for _, follower := range group[1:] {
 				ctx.Consume(follower.ID)
 			}
-			return output
+			return withStrayPictures(ctx, group, output)
 		}
 	}
+	return withStrayPictures(ctx, []*paperdoc.Node{node}, singleDisplay(ctx, env, node))
+}
+
+// singleDisplay is the markup of a display no alignment merges.
+func singleDisplay(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	spans := node.Content
 	index := ctx.DisplayFormula(spans)
 	if index < 0 {
@@ -159,31 +167,26 @@ func Display(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	tag := displayTag(ctx, node, math, tagged, spans, index)
 	candidates := displayCandidates(ctx, node, rows)
 	label := pickLabel(ctx, candidates, tag)
-	return markup.JoinPresent("\n", Equation(ctx, env, displayBody(ctx, math), tag, label), ctx.AnchorPlacer().AnchorsOf(candidates, ""))
+	numbered := equationTag(ctx, env, node, index, tag)
+	equation := Equation(ctx, env, displayBody(ctx, math)+footnotes.OfDisplay(ctx, env, spans), numbered, label)
+	return markup.JoinPresent("\n", inInk(displayInk(ctx, env, spans[index], node.ID, numbered != nil), equation), ctx.AnchorPlacer().AnchorsOf(candidates, ""))
 }
 
-// displayTag: a display's printed tag, first source winning: its tag paragraph's, a tagged
-// row's, a text span's, a neighbouring math span's, or its formula's equation-label cells.
-func displayTag(ctx *core.Ctx, node, math *paperdoc.Node, taggedRows []*paperdoc.Node, spans []*paperdoc.Span, index int) *string {
-	tags := slices.Clone(ctx.Tags.Of(node.ID))
-	for _, row := range taggedRows {
-		tags = append(tags, rowTag(row))
+// displayInk is the colour of a display's formula, "" for the text's own; what that leaves out is recorded as lost.
+func displayInk(ctx *core.Ctx, env core.Env, span *paperdoc.Span, id string, numbered bool) string {
+	ink := inks.Display(ctx, env, span, numbered)
+	if ink.Loss != "" {
+		ctx.Losses.LoseOnce(id, ink.Loss)
 	}
-	for _, span := range spans {
-		if text := strtext.Strip(strtext.PtrText(span.Text)); span.Type == "text" && markup.IsTagText(text) {
-			tags = append(tags, text)
-		}
+	return ink.Color
+}
+
+// inInk is a display in its colour.
+func inInk(ink, equation string) string {
+	if ink == "" {
+		return equation
 	}
-	tags = append(tags, mathTags(ctx, spans, index)...)
-	for _, text := range ctx.Math.LabelTags(markup.ReqStr(math.MathML, "mathml")) {
-		if text != "" {
-			tags = append(tags, text)
-		}
-	}
-	if len(tags) > 0 {
-		return &tags[0]
-	}
-	return nil
+	return "#[#set text(fill: rgb(" + strtext.TypstString(ink) + "))\n" + equation + "]"
 }
 
 // displayCandidates: the labels a display may carry: its own, its tag paragraph's ((16) set
@@ -214,32 +217,11 @@ func pickLabel(ctx *core.Ctx, candidates []string, tag *string) string {
 	return free[0]
 }
 
-// mathTags: the spans before or after the display formula that hold a formula and print "(…)"
-// are a tag typeset with math, read as its characters ((A) for \tag{$A$}).
-func mathTags(ctx *core.Ctx, spans []*paperdoc.Span, display int) []string {
-	tags := []string{}
-	for _, part := range [][]*paperdoc.Span{spans[:display], spans[display+1:]} {
-		if !slices.ContainsFunc(part, func(span *paperdoc.Span) bool { return span.Type == "math" }) {
-			continue
-		}
-		if tag, ok := ctx.TagText(part); ok {
-			tags = append(tags, tag)
-		}
-	}
-	return tags
-}
-
-// rowTag: a math row's recorded tag as LaTeX printed it: a bare tag (\qedhere's □, a
-// \tag* symbol) stays bare; only a tag recorded with its parentheses keeps them.
-func rowTag(row *paperdoc.Node) string {
-	return strtext.Strip(strtext.PtrText(row.Tag))
-}
-
 // displayRows: a multi-row display whose rows carry their own numbers is one display:
 // Typst numbers whole equations, so each row's tag prints as a final alignment cell and
 // the equation itself is unnumbered; the rows' labels are link targets after it.
 func displayRows(ctx *core.Ctx, env core.Env, node, math *paperdoc.Node, rows []*paperdoc.Node) string {
-	cells, ok := ctx.MathRows(math.ID, markup.ReqStr(math.MathML, "mathml"))
+	cells, ok := ctx.MathRows(math.ID, ctx.Math.WithPictures(math.ID, markup.ReqStr(math.MathML, "mathml")))
 	candidates := displayCandidates(ctx, node, rows)
 	// A pending \qedhere mark rides on the last row's line only.
 	qedMark := ctx.Qed.Pending()
@@ -504,38 +486,55 @@ func standaloneBracket(cell string, i int) bool {
 // False when a display's MathML does not give its rows one by one, or its row count
 // disagrees with its recorded rows: the caller then prints each display as before.
 func mergedDisplay(ctx *core.Ctx, env core.Env, group []*paperdoc.Node) (string, bool) {
-	rows, plain, tagTexts := []string{}, []string{}, []string{}
+	if !merges(ctx, group) {
+		return "", false
+	}
+	rows, plain, spread, rowTags, tagTexts := []string{}, []string{}, []string{}, []string{}, []string{}
 	candidates := []string{}
 	quoter := newBracketQuoter()
+	counts := []int{} // the cells of each row
 	for _, display := range group {
-		cells, mathRows, spans, index, ok := mergedRows(ctx, display)
-		if !ok {
-			return "", false
-		}
+		cells, mathRows, spans, index, _ := mergedRows(ctx, display)
+		displayInk(ctx, env, spans[index], display.ID, true) // its rows keep the text's colour: declared
+		cells = rowsWithNotes(ctx, env, display, cells)
 		tags := mergedRowTags(ctx, display, spans, index, mathRows)
+		written := writtenTags(ctx, env, display, index, tags)
 		own := displayCandidates(ctx, display, mathRows)
 		candidates = append(candidates, own...)
 		recordMergedLabels(ctx, own, mathRows, tags)
 		for i, row := range cells {
-			tagged, bare := mergedRowText(ctx, row, tags[i], quoter)
-			rows, plain = append(rows, tagged), append(plain, bare)
+			tagged, bare := mergedRowText(ctx, row, written[i], quoter)
+			rows, plain, counts = append(rows, tagged), append(plain, bare), append(counts, len(row))
+			spread = append(spread, joinCells(spreadCells(row), 0))
+			rowTags = append(rowTags, written[i])
 			if tags[i] != "" {
-				tagTexts = append(tagTexts, typstmath.Quote(tags[i]))
+				tagTexts = append(tagTexts, strings.TrimPrefix(written[i], "#"))
 			}
 		}
 	}
-	body := strings.Join(rows, " \\\n  ")
+	gathered := gatheredRows(ctx, group, plain, counts)
+	options := tagsOptions(ctx, gathered)
+	if len(tagTexts) == 0 {
+		rows = plain // no number, no column for one
+	} else if ctx.Page.TagsLeft {
+		centreRows(rows, counts)
+	} else {
+		rows = numberedRows(plain, rowTags, counts, gathered)
+	}
+	body := typstmath.JoinLines(rows)
 	// <ltd-aligned> marks a merged display for the acceptance checker, whose marker
 	// build splits it back into per-row segments by that label alone (an element
 	// keeps only its last label, so it cannot also carry <ltd-nonumber>; the
 	// preamble suppresses numbering for <ltd-aligned> instead).
 	display := "$ " + body + " $ <ltd-aligned>"
-	if len(tagTexts) > 0 {
+	if pairs, flush := spreadPairs(group, counts); pairs > 0 {
+		display = spreadDisplay(ctx, spread, plain, rowTags, counts, pairs, flush)
+	} else if len(tagTexts) > 0 {
 		// The numbers stand at the edge LaTeX sets them (the right, or the left for a leqno
 		// document): ltd-aligned-tags pads the tag column to the block's width (the marker
 		// build turns it off), the tag cell first when the numbers are on the left.
 		display = "#ltd-aligned-tags((" + strings.Join(tagTexts, ", ") + ",), math.equation(block: true, numbering: none, $ " +
-			strings.Join(plain, " \\\n  ") + " $), pad => [" + display + "])"
+			typstmath.JoinLines(plain) + " $)" + options + ", (lead, pad) => [" + display + "])"
 	}
 	return markup.JoinPresent("\n", keepMerged(ctx, env, group, display, body), ctx.AnchorPlacer().AnchorsOf(candidates, "")), true
 }
@@ -580,12 +579,7 @@ func mergedRowTags(ctx *core.Ctx, display *paperdoc.Node, spans []*paperdoc.Span
 				list = append(list, tag)
 			}
 		}
-		for _, span := range spans {
-			if text := strtext.Strip(strtext.PtrText(span.Text)); span.Type == "text" && markup.IsTagText(text) {
-				list = append(list, text)
-			}
-		}
-		list = append(list, mathTags(ctx, spans, index)...)
+		list = append(list, spanTags(ctx, spans, index)...)
 		if len(list) > 0 {
 			tags[0] = list[0]
 		}
@@ -615,50 +609,57 @@ func recordMergedLabels(ctx *core.Ctx, own []string, mathRows []*paperdoc.Node, 
 	}
 }
 
-// mergedRowText: one row's cells joined by &, its tag (if any) as a quoted cell at the
-// edge LaTeX sets it: the final cell, padded to the block's right edge, or the first
-// cell with the pad in the formula's first cell when the numbers are on the left
-// (eqnumbers.go). A tag can carry words (a \tag annotation), which bare in math would be
+// centreRows puts the other half of a left number's pad (mergedRowText) after the last column of every row, so the
+// formula stands in the middle of the line, as LaTeX sets it.
+func centreRows(rows []string, counts []int) {
+	columns := slices.Max(counts)
+	for index := range rows {
+		rows[index] += strings.Repeat(" &", columns-counts[index]) + " #h(pad / 2)"
+	}
+}
+
+// mergedRowText: one row's cells joined by &, its written tag (writtenTags, if any) as a cell at the
+// edge LaTeX sets it: the final cell, padded to the block's right edge, or, when the
+// numbers are on the left (eqnumbers.go), a pair of columns before the formula's, which
+// every row has: the columns of a Typst alignment are set right and left in turn, so
+// one more, or one in the numbered rows alone, threw the formula's lines apart to the
+// two edges (papers/0191 eq. (24)). A tag can carry words (a \tag annotation), which bare in math would be
 // unknown variables; as a string it prints the same glyphs the old numbering
 // function printed.
 func mergedRowText(ctx *core.Ctx, row []string, tag string, quoter *bracketQuoter) (tagged, plain string) {
 	for j, cell := range row {
 		row[j] = quoter.quote(cell)
 	}
-	plain = strings.Join(row, " & ")
-	if tag == "" {
-		return plain, plain
-	}
+	plain = joinCells(row, 0)
 	if ctx.Page.TagsLeft {
-		if plain == "" {
-			return typstmath.Quote(tag), plain
+		if tag != "" {
+			if plain == "" {
+				return "& " + tag, plain
+			}
+			tag += " #h(pad / 2) "
 		}
-		return typstmath.Quote(tag) + " & #h(pad) " + plain, plain
+		return "& " + tag + "& " + joinCells(row, 2), plain
 	}
-	tagged = plain
-	if tagged != "" {
-		tagged += " & "
-	}
-	return tagged + "#h(pad) " + typstmath.Quote(tag), plain
+	return plain, plain
 }
 
 func displayBody(ctx *core.Ctx, math *paperdoc.Node) (body string) {
 	defer ctx.Lost(math.ID, &body)
-	mathml := markup.ReqStr(math.MathML, "mathml")
+	mathml := ctx.Math.WithPictures(math.ID, markup.ReqStr(math.MathML, "mathml"))
 	if alignment.MatchString(mathml) {
 		if rows, ok := ctx.Math.Rows(mathml); ok {
 			joined := make([]string, len(rows))
 			for index, row := range rows {
-				joined[index] = strings.Join(row, " & ")
+				joined[index] = joinCells(row, 0)
 			}
-			return strings.Join(joined, " \\\n  ")
+			return typstmath.JoinLines(joined)
 		}
 	}
 	return ctx.Math.Convert(mathml)
 }
 
 // Equation is a display equation's markup in env, numbered as LaTeX printed its tag.
-func Equation(ctx *core.Ctx, env core.Env, body string, tag *string, label string) string {
+func Equation(ctx *core.Ctx, env core.Env, body string, tag *Tag, label string) string {
 	if tag == nil {
 		if mark := theorems.TakeQedMark(ctx); mark != "" {
 			return theorems.QedEquation("#math.equation(block: true, numbering: none, $"+body+"$) <ltd-nonumber>", mark, nil, ctx.Page.TagsLeft)
@@ -670,7 +671,7 @@ func Equation(ctx *core.Ctx, env core.Env, body string, tag *string, label strin
 		}
 		return keepTogether(theorems.WithQedMark(ctx, "$ "+body+" $ <ltd-nonumber>"), body)
 	}
-	directive := ctx.Counters.Equations().Next(*tag)
+	directive := ctx.Counters.Equations().Next(tag.Text)
 	lines := []string{}
 	if directive.Mode != nil {
 		ctx.Scope.SwitchInside()
@@ -688,19 +689,19 @@ func Equation(ctx *core.Ctx, env core.Env, body string, tag *string, label strin
 	// it, the hoisted sets of one block collapse into the last, so each equation carries its own
 	// (papers6/1404: (i) and (ii) in one lemma).
 	override := directive.Override
-	if override == nil && (env.NoteDepth > 0 || ctx.ScopeReader().Switched()) {
-		override = tag
+	if override == nil && (tag.Markup != "" || env.NoteDepth > 0 || ctx.ScopeReader().Switched()) {
+		override = &tag.Text
 	}
 	if label != "" {
 		ctx.Labels.MarkEquation(label)
-		ctx.Labels.SetNumber(label, strings.TrimSuffix(strings.TrimPrefix(*tag, "("), ")"))
+		ctx.Labels.SetNumber(label, strings.TrimSuffix(strings.TrimPrefix(tag.Text, "("), ")"))
 		// A numbering function prints the whole tag, parentheses included, where a reference
 		// to it is set: (@eq) would print ((5a)).
 		if override != nil {
 			ctx.Labels.SetNumber(label, *override)
 		}
 	}
-	suffix := ctx.LabelSuffix(label, true, tag)
+	suffix := ctx.LabelSuffix(label, true, &tag.Text)
 	// A \qedhere mark's element already sits in its own block or grid: it is
 	// not wrapped again (numberedElement takes the mark).
 	qed := ctx.Qed.Pending() != ""
@@ -714,16 +715,16 @@ func Equation(ctx *core.Ctx, env core.Env, body string, tag *string, label strin
 
 // numberedElement: a numbered equation as markup. A \qedhere mark waiting is
 // printed beside the equation, left of its tag.
-func numberedElement(ctx *core.Ctx, env core.Env, body string, tag, override *string, suffix string) string {
+func numberedElement(ctx *core.Ctx, env core.Env, body string, tag *Tag, override *string, suffix string) string {
+	shown := tag
+	if override != nil && *override != tag.Text {
+		shown = &Tag{Text: *override}
+	}
 	switch {
 	case ctx.Qed.Pending() != "":
-		shown := tag
-		if override != nil {
-			shown = override
-		}
-		return theorems.QedEquation("#math.equation(block: true, numbering: _ => "+strtext.TypstString(*shown)+", $"+body+"$)"+suffix, theorems.TakeQedMark(ctx), shown, ctx.Page.TagsLeft)
+		return theorems.QedEquation("#math.equation(block: true, numbering: _ => "+shown.numbering()+", $"+body+"$)"+suffix, theorems.TakeQedMark(ctx), &shown.Text, ctx.Page.TagsLeft)
 	case override != nil:
-		return "#math.equation(block: true, numbering: _ => " + strtext.TypstString(*override) + ", $" + body + "$)" + suffix
+		return "#math.equation(block: true, numbering: _ => " + shown.numbering() + ", $" + body + "$)" + suffix
 	case env.TheoremDepth > 0:
 		return "#math.equation(block: true, $" + body + "$)" + suffix
 	}

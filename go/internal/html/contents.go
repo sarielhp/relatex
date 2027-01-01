@@ -1,7 +1,6 @@
 package html
 
 import (
-	"slices"
 	"strings"
 	"unicode"
 
@@ -10,52 +9,66 @@ import (
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
-// headingLevels are the ranks of the sectioning counters; the table of contents starts at the
-// highest rank the paper uses (a paper's sections, a book's parts or chapters).
-var headingLevels = map[string]int{"part": 0, "chapter": 1, "section": 2, "subsection": 3, "subsubsection": 4, "paragraph": 5}
-
-// headings are the main text's headings with their depth and link. The lines of one heading
-// (a chapter's "Chapter 1" above its title) are one entry.
+// headings are the main text's headings with their depth and link, the depth that their own levels on the page have (headingTag, runinLevel):
+// a chapter stands under its part, and one of the back matter beside it. With them go the numbered run-in titles (a subsection of the AMS
+// classes), which alone make no list. The lines of one heading (a chapter's "Chapter 1" above its title) are one entry.
 func (p *Paper) headings() (levels []int, links []string) {
+	levels, links, _, _ = p.headingEntries()
+	return levels, links
+}
+
+// headingEntries are the headings with their ids and words too.
+func (p *Paper) headingEntries() (levels []int, links, ids, texts []string) {
 	var entities []*int64
-	var texts []string
-	var ids []string
-	previous := -2
+	var htmls []string
+	previous, parts := -2, 0
 	for index, id := range p.doc.MainBlockOrder {
 		node := p.node(id)
-		if node.Type != "heading" {
-			continue
+		var text, html string
+		if node.Type == "heading" {
+			text = p.headingText(node)
+			html = p.headingContentsHTML(node)
+			parts++
+		} else {
+			text = p.numberedRunin(node)
+			if text == "" {
+				continue
+			}
+			html = p.numberedRuninHTML(node)
 		}
-		text := p.headingText(node)
 		var entity *int64
-		counter := ""
 		if node.Semantics != nil {
 			entity = node.Semantics.Entity
-			if node.Semantics.Counter != nil {
-				counter = *node.Semantics.Counter
-			}
 		}
 		if entity != nil && previous == index-1 && len(entities) > 0 && entities[len(entities)-1] != nil && *entities[len(entities)-1] == *entity {
 			texts[len(texts)-1] += " " + text
+			htmls[len(htmls)-1] += " " + html
 			previous = index
 			continue
 		}
 		previous = index
-		level, ranked := headingLevels[counter]
-		if !ranked {
-			level = headingLevels["section"]
-		}
-		levels = append(levels, level)
+		levels = append(levels, p.contentsDepth(id, node.Type == "heading"))
 		entities = append(entities, entity)
 		texts = append(texts, text)
+		htmls = append(htmls, html)
 		ids = append(ids, id)
 	}
-	top := slices.Min(append(slices.Clone(levels), headingLevels["section"]))
-	for index := range levels {
-		levels[index] -= top - 1
-		links = append(links, "<a href=\"#"+ids[index]+"\""+p.contentsName(texts[index], ids[index])+">"+htmlkit.Escape(texts[index])+"</a>")
+	if parts == 0 {
+		return nil, nil, nil, nil
 	}
-	return levels, links
+	for index := range levels {
+		links = append(links, "<a href=\"#"+ids[index]+"\""+p.contentsName(texts[index], ids[index])+">"+htmls[index]+"</a>")
+	}
+	return levels, links, ids, texts
+}
+
+// contentsDepth is how deep a heading or a numbered run-in title stands in the paper, 1 for one under no other.
+func (p *Paper) contentsDepth(identifier string, heading bool) int {
+	p.headingTag(identifier)
+	if heading {
+		return max(p.headingDepths[identifier], 1)
+	}
+	return p.headingDepths[identifier] + 1
 }
 
 // headingText is the text a contents entry shows for a heading: its words, image alternatives and, where the heading
@@ -78,6 +91,25 @@ func (p *Paper) headingText(node *paperdoc.Node) string {
 	return text.String()
 }
 
+// headingContentsHTML is headingText formatted as inline HTML for <nav id="contents">, keeping
+// subscripts and superscripts of heading formulas as <sub> and <sup>.
+func (p *Paper) headingContentsHTML(node *paperdoc.Node) string {
+	var out strings.Builder
+	for _, span := range node.Content {
+		switch {
+		case span.Type == "image":
+			if span.ExternalLink == nil && (span.Decorative == nil || !*span.Decorative) && !htmlkit.UndescribedSpan(span) {
+				out.WriteString(htmlkit.Escape(*span.Alt))
+			}
+		case span.Text != nil:
+			out.WriteString(htmlkit.Escape(*span.Text))
+		case span.Type == "math":
+			out.WriteString(p.mathContentsHTML(mustString(span.Node, "node")))
+		}
+	}
+	return out.String()
+}
+
 func (p *Paper) mathAltText(id string) string {
 	node := p.node(id)
 	if node != nil && node.MathML != nil {
@@ -86,6 +118,16 @@ func (p *Paper) mathAltText(id string) string {
 		}
 	}
 	return visibleText(p.renderMath(id))
+}
+
+func (p *Paper) mathContentsHTML(id string) string {
+	node := p.node(id)
+	if node != nil && node.MathML != nil {
+		if html := mathexport.AltHTML(mathexport.ParsePaper(*node.MathML)); html != "" {
+			return html
+		}
+	}
+	return htmlkit.Escape(visibleText(p.renderMath(id)))
 }
 
 // contentsName is the aria-label of a contents entry whose heading has no text, only a formula
@@ -163,31 +205,38 @@ func (p *Paper) contentsLink() string {
 	return `<p class="page-links"><a href="#` + htmlkit.ContentsID + `">Contents</a></p>`
 }
 
-// contents is the table of contents after the text: the headings as nested lists by depth.
+// contents is the table of contents after the text: the headings as nested lists by depth. Headings of one level stand in one list, also
+// where the paper skips a level above them (papers/0116).
 func (p *Paper) contents() string {
 	levels, links := p.headings()
 	if len(levels) == 0 {
 		return ""
 	}
+	// A nested list may move into its own chapter's English navigation.
+	// Mark each list so its entries keep their language after the split.
+	openList := "<ol>"
+	nav := `<nav id="` + htmlkit.ContentsID + `" aria-label="Contents" tabindex="-1"`
+	if !p.english() {
+		openList = `<ol lang="` + htmlkit.Escape(htmlkit.DocumentLanguageOf(p.doc)) + `">`
+		nav += ` lang="en"`
+	}
 	var list strings.Builder
-	depth := 0
+	var open []int // the levels of the lists that are open, the innermost last
 	for index, link := range links {
-		level := min(levels[index], depth+1)
-		for depth > level {
+		level := levels[index]
+		for len(open) > 1 && open[len(open)-2] >= level {
 			list.WriteString("</li></ol>")
-			depth--
+			open = open[:len(open)-1]
 		}
-		if depth == level {
-			list.WriteString("</li>")
+		if len(open) == 0 || open[len(open)-1] < level {
+			list.WriteString(openList)
+			open = append(open, level)
 		} else {
-			list.WriteString("<ol>")
-			depth++
+			list.WriteString("</li>")
+			open[len(open)-1] = level
 		}
 		list.WriteString("<li>" + link)
 	}
-	for depth > 0 {
-		list.WriteString("</li></ol>")
-		depth--
-	}
-	return `<nav id="` + htmlkit.ContentsID + `" aria-label="Contents" tabindex="-1"><h2>Contents</h2>` + list.String() + "</nav>"
+	list.WriteString(strings.Repeat("</li></ol>", len(open)))
+	return nav + `><h2>Contents</h2>` + list.String() + "</nav>"
 }

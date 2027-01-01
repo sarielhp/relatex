@@ -20,7 +20,7 @@ func (m *MathWriter) binomAt(nodes []*xmltree.Node, index int) (string, int, boo
 		return "", 0, false
 	}
 	frac := nodes[index+1]
-	return "binom(" + argument(m.child(frac, 0)) + ", " + argument(m.child(frac, 1)) + ")", 3, true
+	return "binom(" + argument(m.partOf(frac, 0)) + ", " + argument(m.partOf(frac, 1)) + ")", 3, true
 }
 
 func isBinom(frac *xmltree.Node) bool {
@@ -42,6 +42,12 @@ func (m *MathWriter) casesStackAt(nodes []*xmltree.Node, index int) (string, int
 	}
 	if stack >= len(nodes) || nodes[stack].Name != "mpadded" {
 		return "", 0, false
+	}
+	if _, drawn := m.ruleDrawing(nodes[stack]); drawn {
+		return "", 0, false // a tableau after a brace, in a set of tableaux
+	}
+	if grid, ok := m.arrayOf(nodes[stack]); ok {
+		return grid.cases(), stack - index + 1, true
 	}
 	rows, ok := m.stackRows(nodes[stack])
 	if !ok || len(rows) < 2 {
@@ -115,18 +121,29 @@ func dropTrailingSpaceTokens(tokens []string) []string {
 	return tokens
 }
 
+func with(set map[*xmltree.Node]bool, node *xmltree.Node) map[*xmltree.Node]bool {
+	if set == nil {
+		set = map[*xmltree.Node]bool{}
+	}
+	set[node] = true
+	return set
+}
+
 // spaceRunAt: a run of consecutive mspace siblings is one space of the summed width
 // (papers/0060 align continuations: 18 and 29 mspaces of 2.491pt printed as repeated
 // "med"). A single wide mspace is exact too; a run carrying a negative width (a cursor
 // move, a phantom accent's glue) or a mathbackground keeps the per-node path.
 func (m *MathWriter) spaceRunAt(nodes []*xmltree.Node, index int) (string, int, bool) {
-	if nodes[index].Name != "mspace" {
+	if nodes[index].Name != "mspace" || m.noRun[nodes[index]] {
 		return "", 0, false
 	}
 	width := 0.0
 	end := index
 	for end < len(nodes) && nodes[end].Name == "mspace" {
 		if _, ok := nodes[end].Attrs["mathbackground"]; ok || negativeSpace(nodes[end]) {
+			for _, node := range nodes[index : end+1] {
+				m.noRun = with(m.noRun, node)
+			}
 			return "", 0, false
 		}
 		width += Length(nodes[end].Attrs["width"])
@@ -147,25 +164,94 @@ func (m *MathWriter) spaceRunAt(nodes []*xmltree.Node, index int) (string, int, 
 // papers4/1035): rows by voffset, cells by the lspace columns non-space chunks start
 // in most rows. Space-only chunks join the cell they fall in, so a phantom keeps its
 // width inside its cell. Only a real alignment takes this path: at least two segments
-// in some row, or at least three rows, so a two-row stack (an underbrace's label, a
-// script below its base) converts exactly as before.
+// in some row, at least three rows, or the lines of a display (displayLines), so another two-row stack (an
+// underbrace's label, a script below its base) converts exactly as before.
 func (m *MathWriter) stackedAlignment(nodes []*xmltree.Node) (string, bool) {
 	chunks, rowCount, ok := m.stackedChunks(nodes)
 	if !ok || rowCount < 2 {
 		return "", false
 	}
+	lines := displayLines(chunks)
 	boundaries, ok := columnBoundaries(chunks, rowCount)
+	if lines {
+		boundaries, ok = lineBoundaries(chunks, boundaries), true
+	}
 	if !ok {
 		return "", false
 	}
-	if !alignmentMulti(chunks, boundaries, rowCount) {
-		return "", false
+	if !lines && !alignmentMulti(chunks, boundaries, rowCount) {
+		// A row may start left of the column the rows share: the left side of an equation, over its second line.
+		if boundaries = lineBoundaries(chunks, boundaries); !alignmentMulti(chunks, boundaries, rowCount) {
+			return "", false
+		}
 	}
 	return joinStackedRows(stackedCells(chunks, boundaries, rowCount), boundaries)
 }
 
+// displayLines: whether the printed chunks are the lines of a display: every one is a box of its own in display style,
+// which no label or script over another is. LuaMML records so an equation its author broke by hand or with split; run
+// together its lines were scaled down until they fitted one (papers3/0757 eq. (27)).
+func displayLines(chunks []stackChunk) bool {
+	return !slices.ContainsFunc(chunks, func(entry stackChunk) bool { return !entry.isSpace && !entry.display })
+}
+
+// lineBoundaries: where the columns of display lines start: one more where a line starts left of the lines' common
+// column (the left side of a split, printed once), and a single one for lines with no common column.
+func lineBoundaries(chunks []stackChunk, boundaries []float64) []float64 {
+	if len(boundaries) == 0 {
+		return []float64{0}
+	}
+	for _, entry := range chunks {
+		if !entry.isSpace && entry.lspace < boundaries[0] {
+			return slices.Insert(boundaries, 0, 0)
+		}
+	}
+	return boundaries
+}
+
+// baselineSpread is how far apart, in points, the voffsets of two boxes of one row may be: a bare accented letter is
+// recorded 2.5 points above the box beside it (papers2/0433 eq. (22)).
+const baselineSpread = 4.0
+
+// stackRowsAt numbers the rows of a stack: a chunk that prints is in the row of its voffset, or in the row of the
+// printing chunk before it when it stands to its right on the same baseline.
+type stackRowsAt struct {
+	byOffset map[float64]int
+	count    int
+	last     *xmltree.Node
+	lastRow  int
+}
+
+func (rows *stackRowsAt) add(node *xmltree.Node) int {
+	offset := Length(node.Attrs["voffset"])
+	at, seen := rows.byOffset[offset]
+	if !seen {
+		at = rows.count
+		if rows.last != nil && Length(node.Attrs["lspace"]) > Length(rows.last.Attrs["lspace"]) &&
+			sameRow(rise(rows.last), rise(node), offset-Length(rows.last.Attrs["voffset"])) {
+			at = rows.lastRow
+		} else {
+			rows.count++
+		}
+		rows.byOffset[offset] = at
+	}
+	rows.last, rows.lastRow = node, at
+	return at
+}
+
+// nearest is the row next to a voffset: the row of a space, which prints nothing and makes no row.
+func (rows *stackRowsAt) nearest(offset float64) int {
+	row, best := 0, math.Inf(1)
+	for at, index := range rows.byOffset {
+		if gap := math.Abs(at - offset); gap < best || gap == best && index < row {
+			row, best = index, gap
+		}
+	}
+	return row
+}
+
 // stackChunk: one positioned piece of a stacked display: its row (by voffset
-// first appearance), its lspace column start, its printed text, or a
+// first appearance, stackRowsAt), its lspace column start, its printed text, or a
 // space-only chunk's width.
 type stackChunk struct {
 	row     int
@@ -173,46 +259,37 @@ type stackChunk struct {
 	text    string
 	width   float64
 	isSpace bool
+	display bool // a box of its own in display style
 }
 
 func (m *MathWriter) stackedChunks(nodes []*xmltree.Node) ([]stackChunk, int, bool) {
-	if len(nodes) < 2 {
+	if len(nodes) < 2 || slices.ContainsFunc(nodes, func(node *xmltree.Node) bool { return !positionedChunk(node) }) {
 		return nil, 0, false
 	}
-	for _, node := range nodes {
-		if !positionedChunk(node) {
-			return nil, 0, false
-		}
-	}
 	chunks := []stackChunk{}
-	rowAt := map[string]int{}
-	rowCount := 0
+	spaces := map[int]float64{}
+	rows := stackRowsAt{byOffset: map[float64]int{}}
 	for _, node := range nodes {
 		content := unwrapSingle(node)
 		entry := stackChunk{lspace: Length(node.Attrs["lspace"])}
 		if content.Name == "mspace" {
 			entry.isSpace = true
-			entry.width = Length(content.Attrs["width"])
-			if entry.width < 0 {
-				entry.width = 0
-			}
-		} else {
-			entry.text = m.node(content)
-			if entry.text == "" {
-				continue
-			}
+			entry.width = max(Length(content.Attrs["width"]), 0)
+			spaces[len(chunks)] = Length(node.Attrs["voffset"])
+			chunks = append(chunks, entry)
+			continue
 		}
-		key := strconv.FormatFloat(Length(node.Attrs["voffset"]), 'f', 3, 64)
-		at, seen := rowAt[key]
-		if !seen {
-			at = rowCount
-			rowAt[key] = at
-			rowCount++
+		if entry.text = m.node(content); entry.text == "" {
+			continue
 		}
-		entry.row = at
+		entry.display = content.Name == "mstyle" && content.Attrs["displaystyle"] == "true"
+		entry.row = rows.add(node)
 		chunks = append(chunks, entry)
 	}
-	return chunks, rowCount, true
+	for index, offset := range spaces {
+		chunks[index].row = rows.nearest(offset)
+	}
+	return chunks, rows.count, true
 }
 
 // columnBoundaries: the lspace values where a non-space chunk starts in at
@@ -360,10 +437,10 @@ func joinStackedRows(cells [][]string, boundaries []float64) (string, bool) {
 	if len(rows) < 2 {
 		return "", false
 	}
-	return strings.Join(rows, " \\\n  "), true
+	return JoinLines(rows), true
 }
 
-// stackRows: positioned mpadded chunks grouped by voffset (a row), ordered by lspace within
+// stackRows: positioned mpadded chunks grouped into rows (stackRowsAt), ordered by lspace within
 // the row, first-appearance order of rows; pure-space chunks are filler and drop out.
 func (m *MathWriter) stackRows(stack *xmltree.Node) ([][]string, bool) {
 	node := unwrapSingle(stack)
@@ -376,7 +453,7 @@ func (m *MathWriter) stackRows(stack *xmltree.Node) ([][]string, bool) {
 		text   string
 	}
 	rows := [][]placed{}
-	rowAt := map[string]int{}
+	numbered := stackRowsAt{byOffset: map[float64]int{}}
 	for _, chunk := range chunks {
 		if chunk.Name != "mpadded" {
 			return nil, false
@@ -385,15 +462,12 @@ func (m *MathWriter) stackRows(stack *xmltree.Node) ([][]string, bool) {
 		if content.Name == "mspace" {
 			continue
 		}
-		text := m.node(content)
+		text := m.sized(m.size.part(), func() string { return m.node(content) })
 		if text == "" {
 			continue
 		}
-		key := chunk.Attrs["voffset"]
-		at, seen := rowAt[key]
-		if !seen {
-			at = len(rows)
-			rowAt[key] = at
+		at := numbered.add(chunk)
+		if at == len(rows) {
 			rows = append(rows, nil)
 		}
 		rows[at] = append(rows[at], placed{Length(chunk.Attrs["lspace"]), text})
@@ -421,12 +495,17 @@ func (m *MathWriter) stackRows(stack *xmltree.Node) ([][]string, bool) {
 	return result, len(result) > 0
 }
 
-// unwrapSingle: descend mpadded/mrow wrappers that hold exactly one element.
+// unwrapSingle: descend mpadded/mrow wrappers that hold exactly one element, and the mstyle around a formula in a box in a script, which
+// states no size for Typst (decision 246: the periods of a small \vdots, papers/0097).
 func unwrapSingle(node *xmltree.Node) *xmltree.Node {
-	for (node.Name == "mpadded" || node.Name == "mrow") && len(node.Elements()) == 1 {
+	for (node.Name == "mpadded" || node.Name == "mrow" || levelOnly(node)) && len(node.Elements()) == 1 {
 		node = node.Elements()[0]
 	}
 	return node
+}
+
+func levelOnly(node *xmltree.Node) bool {
+	return node.Name == "mstyle" && len(node.Attrs) == 1 && node.Attrs["scriptlevel"] == "0"
 }
 
 // alignmentClasses are the mtable classes LuaMML gives alignment environments: their rows
@@ -466,16 +545,30 @@ func isAlignedColumns(columnalign string) bool {
 func (m *MathWriter) alignmentRows(table *xmltree.Node) string {
 	rows := []string{}
 	for _, row := range table.Elements() {
-		cells := []string{}
-		for _, cell := range row.Elements() {
-			if intent, ok := cell.Attrs["intent"]; ok && intent == ":equation-label" {
-				continue
-			}
-			cells = append(cells, m.sequence(cell.Elements()))
-		}
-		rows = append(rows, strings.Join(cells, " & "))
+		rows = append(rows, strings.Join(m.rowCells(row), " & "))
 	}
-	return strings.Join(rows, " \\\n  ")
+	return JoinLines(rows)
+}
+
+// rowCells: the cells of one equation row, its :equation-label cell dropped. Typst sets the columns of an alignment
+// right and left in turn. An eqnarray has three, right, centre and left: its third would be set right, each line of it
+// away from its sign (papers5/1352 eq. (6.26)), so an empty column stands before it.
+func (m *MathWriter) rowCells(row *xmltree.Node) []string { return m.rowCellsBy(row, m.alignedCell) }
+
+// rowCellsBy is rowCells with each cell written by write.
+func (m *MathWriter) rowCellsBy(row *xmltree.Node, write func(*xmltree.Node) string) []string {
+	cells, centred := []string{}, false
+	for _, cell := range row.Elements() {
+		if cell.Attrs["intent"] == ":equation-label" {
+			continue
+		}
+		if centred && cell.Attrs["columnalign"] == "left" && len(cells)%2 == 0 {
+			cells = append(cells, "")
+		}
+		centred = cell.Attrs["columnalign"] == "center"
+		cells = append(cells, write(cell))
+	}
+	return cells
 }
 
 // braceTable: an underbrace/overbrace LuaMML draws as a two-row table whose one row is the
@@ -514,7 +607,7 @@ func (m *MathWriter) braceTable(table *xmltree.Node) (string, string, string, bo
 	for _, cand := range nested {
 		if inner := soleElement(cand.cell); inner != nil && inner.Name == "mtable" {
 			if name, content, _, labelled, ok := m.braceTable(inner); ok && !labelled && name == cand.want {
-				return name, content, m.sequence(cand.label.Elements()), true, true
+				return name, content, m.sized(m.size.script(), func() string { return m.sequence(cand.label.Elements()) }), true, true
 			}
 		}
 	}
@@ -548,7 +641,7 @@ func (m *MathWriter) braceLimits(base, under, over *xmltree.Node) (string, bool)
 	if mark == nil {
 		mark = over
 	}
-	if label := m.node(mark); label != "" {
+	if label := m.script(mark); label != "" {
 		return name + "(" + argument(content) + ", " + argument(label) + ")", true
 	}
 	return name + "(" + argument(content) + ")", true

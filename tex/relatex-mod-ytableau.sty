@@ -1,0 +1,35 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-ytableau}[2026/12/25 collector module: ytableau]
+% A collector module (tex/relatex-modules.json): loaded only when the document uses ytableau.
+% A Young tableau in running text is a table of boxes (decision 53): \ytableau sets one alignment, whose cells are its boxes and its
+% empty places (\none). The table opens before the alignment and ends when its box is complete, so that the box of a tableau set over
+% another one (\ydiagram*) follows it. Each cell states its row and column. A tableau in a formula stays a part of that formula.
+% Only attributes are set, and nothing is added to a list: boxes and PDF are ytableau's.
+\newif\ifltd@young
+\protected\def\ltd@young@begin{%
+  \ifmmode\ltd@youngfalse\else\ltd@youngtrue\directlua{ltd.tables.begin_young()}\fi}
+\protected\def\ltd@young@end{\ifltd@young\ltd@youngfalse\directlua{ltd.tables.end_young()}\fi}
+\protected\def\ltd@young@cell{\ifltd@young\directlua{ltd.tables.modern.begin_young_cell()}\fi}
+\protected\def\ltd@young@cellend{\ifltd@young\directlua{ltd.tables.modern.end_cell()}\fi}
+\protected\def\ltd@young@row{\ifltd@young\directlua{ltd.tables.modern.young_row_end()}\fi}
+\ExplSyntaxOn
+\cs_new_protected:Npn \ltd@young@install
+  {
+    \tl_put_left:Nn \ytableau { \ltd@young@begin }
+    \tl_put_left:Nn \startbox@@YT { \ltd@young@cell }
+    \tl_put_right:Nn \endbox@YT { \ltd@young@cellend }
+    \tl_put_right:Nn \cr@YT { \noalign { \ltd@young@row } }
+    \tl_replace_once:Nnn \endytableau { \ifnum \wd \thistableau@YT > } { \ltd@young@end \ifnum \wd \thistableau@YT > }
+  }
+\AddToHook{begindocument/end}[relatex-ytableau]
+  {
+    \bool_lazy_all:nT
+      { {\cs_if_exist_p:N \ytableau} {\cs_if_exist_p:N \startbox@@YT} {\cs_if_exist_p:N \endbox@YT} {\cs_if_exist_p:N \cr@YT} }
+      { \ltd@young@install }
+  }
+\ExplSyntaxOff
+\endinput

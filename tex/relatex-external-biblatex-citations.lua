@@ -18,9 +18,9 @@ end
 -- \hyper@natlinkstart, whether it opened a citation link.
 local depth, current, opened = 0, nil, {}
 
-function M.biblatex_begin(raw)
+function M.biblatex_begin(raw, section)
   if raw ~= '' then
-    M.begin(raw)
+    M.begin(raw, section)
     depth = depth + 1
   end
 end

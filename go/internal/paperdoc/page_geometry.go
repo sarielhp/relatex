@@ -47,6 +47,9 @@ type PageGeometry struct {
 	LightRuleWidthSP *int64
 	CmidRuleWidthSP  *int64
 	NormalSizeSP     *int64
+	// DisplayIndentSP and EqnarrayIndentSP are there when the class sets the displays of amsmath, or an eqnarray, at the left: how far in.
+	DisplayIndentSP  *int64
+	EqnarrayIndentSP *int64
 	TwoColumn        *bool
 	TwoSide          *bool
 	TagsLeft         *bool
@@ -82,6 +85,7 @@ func (g *PageGeometry) intSlots() []geomIntSlot {
 		{"foot_rule_width_sp", &g.FootRuleWidthSP}, {"heavy_rule_width_sp", &g.HeavyRuleWidthSP},
 		{"light_rule_width_sp", &g.LightRuleWidthSP}, {"cmidrule_width_sp", &g.CmidRuleWidthSP},
 		{"normal_size_sp", &g.NormalSizeSP},
+		{"display_indent_sp", &g.DisplayIndentSP}, {"eqnarray_indent_sp", &g.EqnarrayIndentSP},
 	}
 }
 

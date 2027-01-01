@@ -5,6 +5,7 @@
 -- This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
 -- Version-pinned latex-lab formula IDs, with copied scalar attributes only.
 local M = {}
+local colors = require('relatex-math-colors')
 local formula_attr = luatexbase.new_attribute('relatex.math.formula')
 local fragment_attr = luatexbase.new_attribute('relatex.math.fragment')
 local position_attr = luatexbase.new_attribute('relatex.math.position')
@@ -234,7 +235,10 @@ local function capture(head, only_attributed, line)
   mark(head, id, positions, only_attributed)
   if positions.count > 0 then
     local width, height, depth = node.dimensions(head)
-    fragment_metrics[fragment] = {formula=id, nodes=positions.count, width=width, height=height, depth=depth}
+    -- size: of the symbols font, while the formula's own fonts are still set.
+    local symbols = font.getfont(tex.getfontoffamily(2, 0))
+    fragment_metrics[fragment] = {formula=id, nodes=positions.count, width=width, height=height, depth=depth,
+      size=symbols and symbols.size > 0 and symbols.size or nil}
     local measuring, truth = token.create('ifmeasuring@'), token.create('iftrue')
     local trial = measuring.command == truth.command and measuring.mode == truth.mode
     emit('math_fragment', {formula = id, fragment = fragment, nodes = positions.count, trial = trial})
@@ -269,6 +273,7 @@ function M.retained(n, runs)
   if not M.is_ink(n) then return false end
   local id = node.has_attribute(n, fragment_attr)
   if not id then return false end
+  colors.shipped(n, node.has_attribute(n, formula_attr), emit)
   local position = node.has_attribute(n, position_attr)
   local last = runs[#runs]
   if last and last.fragment == id and last.last + 1 == position then

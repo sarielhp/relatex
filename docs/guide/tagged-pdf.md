@@ -56,8 +56,8 @@ the PDF is still tagged, but `verapdf.status` says it was not found and the file
 
 ## `relatex tag-pdf`
 
-`relatex tag-pdf [OUTPUT_DIRECTORY]` tags the PDF of a finished conversion again, from the
-conversion's saved model and layout, and writes `pdf-ua2/NAME.pdf` and `export.json` beside them:
+`relatex tag-pdf` tags the PDF of the last conversion again, from its saved model and layout, and writes
+`pdf-ua2/NAME.pdf` and `export.json` beside them. Give a directory to name another product; it must hold one PDF:
 
 ```text
 $ relatex tag-pdf
@@ -71,7 +71,7 @@ Tagged .../product/pdf-ua2/sums.pdf (PDF/UA-2, conforming)
   tagged PDF is written.
 - `--web-report accessibility.json` is the web page's measurement from an earlier conversion. The
   PDF/UA-2 identification is kept only when the page's claim is held too
-  ([details](accessibility.md)). A conversion with HTML supplies it by itself.
+  ([the accessibility workflow](accessibility.md)). A conversion with HTML supplies it by itself.
 - `--report` prints the JSON report instead of the text.
 
 For the reasoning behind this route and the one LaTeX's own tagging takes, see the

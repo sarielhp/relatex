@@ -8,6 +8,7 @@
 package split
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/htmlkit"
@@ -85,7 +86,7 @@ func DivideDocument(doc *paperdoc.Document, body *pagetree.Node) (*Division, str
 	}
 	before, after := contentsToEnd(body.Children[:mainIndex], body.Children[mainIndex+1:])
 	division := &Division{Before: before, After: after}
-	assigned := assignNotes(pieces, main.Children[wrapperIndex+1:])
+	assigned := assignNotes(pieces, main.Children[wrapperIndex+1:], NoteSections(doc))
 	division.printed = printedNumbers(doc)
 	names := newNamer(division.printed)
 	for index, p := range pieces {
@@ -130,6 +131,30 @@ func headingCounters(doc *paperdoc.Document) map[string]string {
 		counters[id] = *node.Semantics.Counter
 	}
 	return counters
+}
+
+// NoteSections are the sections the margin notes were set in, by note: the context TeX recorded.
+func NoteSections(doc *paperdoc.Document) map[string]string {
+	sections := map[string]string{}
+	if doc == nil || len(doc.NoteOrder) == 0 {
+		return sections
+	}
+	opened := map[string]string{}
+	for id, node := range doc.Nodes {
+		if node != nil && node.Type == "section" {
+			key := node.Provenance.InspectionKey
+			if read, ok := node.Extra["provenance"].(map[string]any); ok && key == "" { // a document read back from its file
+				key, _ = read["inspection_key"].(string)
+			}
+			opened[key] = id
+		}
+	}
+	for _, id := range doc.NoteOrder {
+		if note := doc.Nodes[id]; note != nil && note.SourceParent != nil {
+			sections[id] = opened["main/structure:"+strconv.FormatInt(*note.SourceParent, 10)]
+		}
+	}
+	return sections
 }
 
 // printedNumbers are the numbers the collector saw the main text's headings print, by node id (the semantics'
@@ -292,13 +317,20 @@ func shell(element *pagetree.Node, opens bool) *pagetree.Node {
 	return &pagetree.Node{Name: element.Name, Attrs: append(attrs, pagetree.Attribute{Name: ContinuedAttribute, Value: id})}
 }
 
-// assignNotes gives each element after the document element (the notes) to the unit of the first
-// link to it, never to a unit before the previous note's, so the notes keep their order.
-func assignNotes(pieces []*piece, notes []*pagetree.Node) [][]*pagetree.Node {
-	referrer := map[string]int{}
+// notePlaces returns the unit of the first link to each target, and the unit of each element.
+func notePlaces(pieces []*piece) (referrer, places map[string]int) {
+	referrer, places = map[string]int{}, map[string]int{}
 	for index, p := range pieces {
+		if p.kind == "part" {
+			if id, ok := p.part.Attr("id"); ok {
+				places[id] = index
+			}
+		}
 		for _, n := range concat(p.lead, p.content, p.trail) {
 			n.Walk(func(element *pagetree.Node) {
+				if id, ok := element.Attr("id"); ok {
+					places[id] = index
+				}
 				if href, ok := element.Attr("href"); ok && element.Name == "a" && strings.HasPrefix(href, "#") {
 					if _, seen := referrer[href[1:]]; !seen {
 						referrer[href[1:]] = index
@@ -307,13 +339,23 @@ func assignNotes(pieces []*piece, notes []*pagetree.Node) [][]*pagetree.Node {
 			})
 		}
 	}
+	return referrer, places
+}
+
+// assignNotes gives each element after the document element (the notes) to the unit of the first
+// link to it, a margin note, which nothing links to, to the unit of its section (sections, by note), never to a unit before the previous
+// note's, so the notes keep their order.
+func assignNotes(pieces []*piece, notes []*pagetree.Node, sections map[string]string) [][]*pagetree.Node {
+	referrer, places := notePlaces(pieces)
 	assigned := make([][]*pagetree.Node, len(pieces))
 	current := 0
 	for _, note := range notes {
 		if id, ok := note.Attr("id"); ok {
-			if at, known := referrer[id]; known && at > current {
-				current = at
+			at, known := referrer[id]
+			if !known {
+				at = places[sections[id]]
 			}
+			current = max(current, at)
 		}
 		assigned[current] = append(assigned[current], note)
 	}

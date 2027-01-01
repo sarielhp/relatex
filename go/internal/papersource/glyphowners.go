@@ -63,8 +63,16 @@ type glyphPictureColumn []int64
 
 // glyphMapPage is the part of a glyph map page the owners read.
 type glyphMapPage struct {
-	Page   int `json:"page"`
-	Glyphs struct {
+	Page     int       `json:"page"`
+	Height   int64     `json:"height"`
+	Pictures [][]int64 `json:"pictures"`
+	// Images are the boxes of all graphics and pictures, in shipout order.
+	Images [][]int64 `json:"images"`
+	// Drawings are the boxes of the pictures without a letter, each with the number of the images before it.
+	Drawings [][]int64 `json:"drawings"`
+	Rasters  [][]int64 `json:"rasters"`
+	Leaders  [][]int64 `json:"leaders"`
+	Glyphs   struct {
 		Text      []string           `json:"text"`
 		DX        []int64            `json:"dx"`
 		DY        []int64            `json:"dy"`
@@ -77,9 +85,15 @@ type glyphMapPage struct {
 		Char      []int64            `json:"char"`
 		BoxEntity []int64            `json:"box_entity"`
 		Picture   glyphPictureColumn `json:"picture"`
+		Copy      []int64            `json:"copy"`
 	} `json:"glyphs"`
 	// Metrics is each glyph's {width, height, depth} in sp before expansion, by "font:char".
 	Metrics map[string][]int64 `json:"metrics"`
+	// Fonts are TeX's names of the page's fonts and their sizes in sp, by id.
+	Fonts map[string]struct {
+		Name string `json:"name"`
+		Size int64  `json:"size"`
+	} `json:"fonts"`
 	// Matrices holds the glyphs (1-based) drawn under a graphicx transform.
 	Matrices map[string]any `json:"matrices"`
 }
@@ -603,9 +617,21 @@ type ownerHints struct {
 	decorations map[reading.SlotKey]bool
 	tags        map[int64][]string
 	qedAliases  map[int64][]slotRef
+	qedFilled   map[slotRef]bool
 	// noteCalls are the (owner, slot) flow items carrying a note mark, read-owner hints by flow
 	// item (no page: a candidate ships on the pages its occurrences print).
 	noteCalls map[[2]int64]bool
+	// mathPlaces is where the source of each formula is, for the declarations about it.
+	mathPlaces map[int64]string
+	// program says which paragraphs are the lines of an algorithm (programlines.go).
+	program programHints
+	// quotations tells what stands in a quotation (quotations.go).
+	quotations quotationHints
+	hungLabels map[int64]hungLabel // by the item, of the package tasks (hunglabels.go)
+	// contents are the lists of contents each paragraph owner was set in.
+	contents map[int64][]int64
+	// parents are the contexts (lists, items, theorems, floats) with the one each was opened in.
+	parents map[int64]int64
 }
 
 func readOwnerHints(records []OwnerStreamRecord) ownerHints {
@@ -613,19 +639,34 @@ func readOwnerHints(records []OwnerStreamRecord) ownerHints {
 		decorations: map[reading.SlotKey]bool{},
 		tags:        map[int64][]string{},
 		qedAliases:  map[int64][]slotRef{},
+		qedFilled:   map[slotRef]bool{},
 		noteCalls:   map[[2]int64]bool{},
+		mathPlaces:  map[int64]string{},
+		program:     readProgramHints(records),
+		quotations:  readQuotations(records),
+		hungLabels:  readHungLabels(records),
+		parents:     map[int64]int64{},
 	}
+	hints.contents, _ = ownersWithin(records, contentsRange)
 	qedSources := map[int64]qedBox{}
+	qedNames := map[int64]bool{}
 	var lastBox qedBox
 	for _, record := range records {
 		switch {
+		case record.Kind == contextRecord:
+			hints.parents[record.Owner] = record.Parent
+		case record.Kind == "math":
+			hints.mathPlaces[record.Formula] = record.Place
 		case record.Code == "excluded_page_decoration":
 			if record.HasOwner && record.HasSlot && record.HasPage {
 				hints.decorations[reading.SlotKey{Owner: record.Owner, Slot: record.Slot, Page: record.Page}] = true
 			}
 		case record.Kind == "symbol_candidate" && record.Name == "qed":
-			if record.HasSymbol && record.Symbol > 0 && lastBox.owner > 0 {
-				qedSources[record.Symbol] = lastBox
+			if record.HasSymbol && record.Symbol > 0 {
+				qedNames[record.Symbol] = true
+				if lastBox.owner > 0 {
+					qedSources[record.Symbol] = lastBox
+				}
 			}
 			lastBox = qedBox{}
 		case record.Kind == "flow_candidate":
@@ -634,6 +675,7 @@ func readOwnerHints(records []OwnerStreamRecord) ownerHints {
 			}
 			addNoteCalls(hints.noteCalls, record)
 			addQEDAliases(hints.qedAliases, qedSources, record)
+			addQEDFilled(hints.qedFilled, qedNames, record)
 			lastBox = qedBoxCandidate(record)
 		}
 	}

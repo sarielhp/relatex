@@ -300,6 +300,7 @@ func decodeCitationEvent(read *recordReader, row map[string]any) CitationEvent {
 	ev.Citation, _ = citationInt(row["citation"])
 	ev.CitationLink, ev.HasCitationLink = citationInt(row["citation_link"])
 	ev.Bibliography, _ = citationInt(row["bibliography"])
+	ev.Section, _ = citationInt(row["section"])
 	ev.Entry, _ = citationInt(row["entry"])
 	ev.Owner, _ = citationInt(row["owner"])
 	ev.First, _ = citationInt(row["first"])
@@ -310,6 +311,11 @@ func decodeCitationEvent(read *recordReader, row map[string]any) CitationEvent {
 	ev.Requested, _ = row["requested"].(string)
 	ev.Number, _ = row["number"].(string)
 	return ev
+}
+
+// citationOptional are the fields that a record has only in some documents: the link, and biblatex's reference section.
+var citationOptional = map[string]string{
+	"citation_retained": "citation_link", "citation_call": "section", "bibliography_begin": "section",
 }
 
 func validateCitationMap(row map[string]any, code string) string {
@@ -328,8 +334,8 @@ func validateCitationMap(row map[string]any, code string) string {
 		}
 		checked = withoutMapKey(row, "printed")
 	}
-	if _, linked := checked["citation_link"]; code == "citation_retained" && linked {
-		optional = []string{"citation_link"}
+	if field, may := citationOptional[code]; may && checked[field] != nil {
+		optional = []string{field}
 	}
 	expected := append(append([]string{"seq", "kind", "code", "source"}, fields...), optional...)
 	sort.Strings(expected)

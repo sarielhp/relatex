@@ -1,0 +1,79 @@
+%% relatex-tagoff.tex -- switch LaTeX tagging off altogether.
+%%
+%% Purpose: author decision 2026-12-20 (--tag-off). Tagging makes LuaLaTeX 2.5-4x slower and relatex
+%% never needs it: relatex itself never tags, the tagged PDF is built afterwards from the ordinary
+%% PDF. Input before \documentclass (the engine wrapper's inject.tex), this file keeps a document
+%% that asks for tagging from getting it:
+%%   * \DocumentMetadata keeps its one-time kernel semantics and still runs, so the language, the PDF
+%%     version and the PDF management stay, but the keys that switch tagging on are dropped first:
+%%       tagging, tagging-setup,
+%%       testphase = latest | tagpdf | phase-I | phase-II | phase-III (each implies tagging=on),
+%%       pdfstandard items that claim tagged output (UA-1, UA-2, A-2A, A-3A).
+%%     All other keys (lang, pdfversion, other pdfstandard items, the other testphase modules,
+%%     debug, ...) pass unchanged. With no key left the kernel call is still made, empty.
+%%   * \tagpdfsetup is a no-op (\def) once the kernel or \usepackage{tagpdf} has defined it (they
+%%     define it with \NewDocumentCommand, so it must stay undefined until then).
+\makeatletter
+\ifx\relatex@tagoff@loaded\@undefined
+\let\relatex@tagoff@loaded\relax
+\ExplSyntaxOn
+\tl_new:N \l__relatex_tagoff_keys_tl
+\clist_new:N \l__relatex_tagoff_std_clist
+\cs_new_protected:Npn \__relatex_tagoff_add:nn #1#2
+  { \tl_put_right:Nn \l__relatex_tagoff_keys_tl { #1 = {#2} , } }
+\cs_new_protected:Npn \__relatex_tagoff_single:n #1
+  { \tl_put_right:Nn \l__relatex_tagoff_keys_tl { #1 , } }
+\cs_new_protected:Npn \__relatex_tagoff_standard:n #1
+  {
+    \str_case:enF { \str_lowercase:n {#1} }
+      { { ua-1 } { } { ua-2 } { } { a-2a } { } { a-3a } { } }
+      { \clist_put_right:Nn \l__relatex_tagoff_std_clist {#1} }
+  }
+\cs_new_protected:Npn \__relatex_tagoff_pair:nn #1#2
+  {
+    \str_case:enF { \str_lowercase:n {#1} }
+      {
+        { tagging } { }
+        { tagging-setup } { }
+        { testphase }
+          {
+            \str_case:enF { \str_lowercase:n {#2} }
+              {
+                { latest } { } { tagpdf } { }
+                { phase-i } { } { phase-ii } { } { phase-iii } { }
+              }
+              { \__relatex_tagoff_add:nn {#1} {#2} }
+          }
+        { pdfstandard }
+          {
+            \clist_clear:N \l__relatex_tagoff_std_clist
+            \clist_map_function:nN {#2} \__relatex_tagoff_standard:n
+            \clist_if_empty:NF \l__relatex_tagoff_std_clist
+              { \exp_args:NnV \__relatex_tagoff_add:nn {#1} \l__relatex_tagoff_std_clist }
+          }
+      }
+      { \__relatex_tagoff_add:nn {#1} {#2} }
+  }
+\cs_new_protected:Npn \__relatex_tagoff_bare:n #1
+  {
+    \str_case:enF { \str_lowercase:n {#1} }
+      { { tagging } { } { tagging-setup } { } }
+      { \__relatex_tagoff_single:n {#1} }
+  }
+\cs_if_exist:NT \DocumentMetadata
+  {
+    \cs_set_eq:NN \relatex@tagoff@DocumentMetadata \DocumentMetadata
+    \cs_set_protected:Npn \DocumentMetadata #1
+      {
+        \tl_clear:N \l__relatex_tagoff_keys_tl
+        \keyval_parse:NNn \__relatex_tagoff_bare:n \__relatex_tagoff_pair:nn {#1}
+        \exp_args:NV \relatex@tagoff@DocumentMetadata \l__relatex_tagoff_keys_tl
+        \def\tagpdfsetup##1{}
+      }
+  }
+\ExplSyntaxOff
+\AddToHook{package/tagpdf-base/after}{\def\tagpdfsetup#1{}}
+\AddToHook{package/tagpdf/after}{\def\tagpdfsetup#1{}}
+\fi
+\makeatother
+\endinput

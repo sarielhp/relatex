@@ -63,12 +63,18 @@ type Options struct {
 	ExternalOnly bool
 	// CompatibilityKey identifies the rlx toolchain, runtime resources and search trees.
 	CompatibilityKey string
-	SearchHintOnly   bool // Broad host paths permit a seeded pass, but cannot certify processor output.
+	// SourceDate identifies the build date an rlx build is pinned to: files kept from another date are no settled build of this one.
+	SourceDate     string
+	SearchHintOnly bool // Broad host paths permit a seeded pass, but cannot certify processor output.
 	// Host, when given, is the author's own build the builds reproduce (decision 101).
 	Host *Host
 	// Origin is the input's real path: the settled build is kept per paper, so papers that share their
 	// file names (every one-file main.tex) never share one.
 	Origin string
+	// TagOff builds with the document's own tagging switched off (--tag-off).
+	TagOff bool
+	// DescriptionMacros are the author's macros with a picture's description in an argument, NAME=ARGUMENT (decision 277).
+	DescriptionMacros []string
 }
 
 // Probe is one SourceProbe: the attempt directory with the paper's builds.
@@ -84,6 +90,7 @@ type Probe struct {
 	seedDir      string
 	lock         sync.Mutex
 	degradations []Degradation
+	unsettled    bool // the last pass still changed the files the next one would read
 	// compatibility are the shims of the compatibility layer applied, each with its cause (decision 082).
 	compatibility []CompatRequest
 	// hookFallbacks are the hook classes the crash fallback switched off, each with its cause (architecture plan step B3).
@@ -109,7 +116,7 @@ func NewProbe(options Options, work string) (_ *Probe, err error) {
 		fail("Build jobs must be between 1 and 8")
 	}
 	manifest := readManifest(filepath.Join(options.Archive, "inventory.json"))
-	p := &Probe{doctor: doctor, options: options, manifest: manifest, deadline: time.Now().Add(900 * time.Second),
+	p := &Probe{doctor: doctor, options: options, manifest: manifest, deadline: time.Now().Add(attemptLimit),
 		main: manifest.Main, degradations: []Degradation{}}
 	p.options.Host = options.Host.clone()
 	if !safeMainName.MatchString(p.main) {
@@ -162,17 +169,13 @@ func succeeded(stage Stage) bool {
 	return stage.HasExit && stage.Exit == 0 && !stage.Timeout
 }
 
-// passSeconds bounds one engine pass: a long paper's instrumented pass may take minutes on a busy
-// machine (second cohort 482: 63 pages, 95 s); the attempt deadline bounds the total.
-const passSeconds = 300
-
-// remaining is SourceProbe#remaining_timeout: at most passSeconds, within the attempt's deadline.
+// remaining is SourceProbe#remaining_timeout: at most passLimit, within the attempt's deadline.
 func (p *Probe) remaining() time.Duration {
 	left := time.Until(p.deadline)
 	if left <= 0 {
 		fail("Attempt deadline exceeded")
 	}
-	return min(passSeconds*time.Second, left)
+	return min(passLimit, left)
 }
 
 // strategies are the builds this probe makes: the ordinary one and the instrumented one, or the instrumented one alone.
@@ -277,7 +280,7 @@ func Run(options Options, root string) (_ ProbeReport, err error) {
 			fail("%s", engineFailure(probe.Directory, report.Results))
 		}
 	}
-	if probe.options.ExternalOnly {
+	if probe.options.ExternalOnly && !probe.unsettled {
 		probe.keepSeed()
 	}
 	products := probe.Products()

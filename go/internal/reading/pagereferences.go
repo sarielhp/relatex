@@ -86,7 +86,8 @@ func printsPage(printed string, pages []any, named bool) bool {
 	return false
 }
 
-// targetPages are the printed numbers of the pages the target's element is set on.
+// targetPages are the printed numbers of the pages the target's element is set on: those of the block a link leads to, and
+// those of the element's other blocks when its label stands in it (at the end of a theorem that ends on a later page).
 func (e *Evidence) targetPages(target *Target) []any {
 	if e.printedPages == nil {
 		return []any{}
@@ -95,12 +96,19 @@ func (e *Evidence) targetPages(target *Target) []any {
 	if block == nil {
 		return []any{}
 	}
+	blocks := []*Block{block}
+	if label := target.record; label != nil && positive(label.Entity) && equalValues(label.Entity, label.TargetEntity) &&
+		equalValues(label.Entity, block.Entity) {
+		blocks = e.blocksWhere(func(other *Block) bool { return equalValues(other.Entity, label.Entity) })
+	}
 	printed := []any{}
-	for _, page := range block.Pages {
-		index, _ := page.(int64)
-		number, known := e.printedPages[index]
-		if known && !slices.Contains(printed, any(number)) {
-			printed = append(printed, number)
+	for _, block := range blocks {
+		for _, page := range block.Pages {
+			index, _ := page.(int64)
+			number, known := e.printedPages[index]
+			if known && !slices.Contains(printed, any(number)) {
+				printed = append(printed, number)
+			}
 		}
 	}
 	return printed

@@ -1,6 +1,7 @@
 package epub
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -40,7 +41,7 @@ func navigation(p *page, documents []contentDocument, pages []pageEntry, title s
 	builder.WriteString(`</nav>`)
 	builder.WriteString(`<nav epub:type="landmarks" id="landmarks" hidden="hidden"` + english + `><h2>Landmarks</h2><ol>` +
 		`<li><a epub:type="toc" href="` + NavigationName + `#toc">Contents</a></li>` +
-		`<li><a epub:type="bodymatter" href="` + FirstDocument + `">Start of content</a></li>`)
+		`<li><a epub:type="bodymatter" href="` + attributeEscaper.Replace(startOfContent(pages)) + `">Start of content</a></li>`)
 	if target := bibliographyTarget(documents, owner); target != "" {
 		builder.WriteString(`<li><a epub:type="bibliography" href="` + attributeEscaper.Replace(target) + `">Bibliography</a></li>`)
 	}
@@ -48,6 +49,22 @@ func navigation(p *page, documents []contentDocument, pages []pageEntry, title s
 	writePageList(&builder, pages, english)
 	builder.WriteString("</body></html>\n")
 	return builder.String()
+}
+
+var romanLabel = regexp.MustCompile(`^[ivxlcdm]+$`)
+
+// startOfContent is where the main matter begins: the first page with another number behind those with Roman ones, a book's front matter;
+// the first document without them.
+func startOfContent(pages []pageEntry) string {
+	front := false
+	for _, page := range pages {
+		if romanLabel.MatchString(page.label) {
+			front = true
+		} else if front {
+			return page.href
+		}
+	}
+	return FirstDocument
 }
 
 // writePageList writes the page-list navigation: each page of the print edition, by its label,
@@ -189,7 +206,7 @@ func containerID(path []*pagetree.Node) string {
 		if !ok {
 			continue
 		}
-		if node.Name == "section" {
+		if role, _ := node.Attr("role"); node.Name == "section" || role == "doc-bibliography" {
 			return id
 		}
 		if nearest == "" {

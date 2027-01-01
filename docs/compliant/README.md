@@ -1,5 +1,3 @@
-[Walkthrough](walkthrough.md) · **Start** · [What is covered](scope.md) · [Publishing](publishing.md) · [Policies](policies.md) · [Reference Manual](../guide/index.md)
-
 # Making Course Materials Accessible
 
 This section is for instructors. It says what to run, what to look at, what to fix and when you are done, without option lists; the details live in the [Reference Manual](../guide/index.md).

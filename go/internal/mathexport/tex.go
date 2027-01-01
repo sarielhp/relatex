@@ -9,7 +9,7 @@ var texStyles = map[string]string{"normal": "mathrm", "italic": "mathit", "bold"
 // accents and underAccents are MathExport::ACCENTS and UNDER_ACCENTS.
 var (
 	accents = map[string]string{"~": "tilde", "˜": "tilde", "¯": "bar", "−": "bar", "^": "hat",
-		"ˆ": "hat", "→": "vec", "˙": "dot", "¨": "ddot", "ˇ": "check", "˘": "breve", "‾": "overline"}
+		"ˆ": "hat", "→": "vec", "˙": "dot", "¨": "ddot", "ˇ": "check", "˘": "breve", "˚": "mathring", "‾": "overline"}
 	underAccents = map[string]string{"_": "underline", "¯": "underline", "‾": "underline",
 		"−": "underline", "⏟": "underbrace", "⎵": "underbrace", "→": "underrightarrow"}
 )
@@ -180,7 +180,8 @@ func (t *TeX) matrix(node *Node) string {
 	if len(columns) != len(first) {
 		fail("Matrix alignment width differs")
 	}
-	return "\\begin{array}{" + strings.Join(columns, "") + "}" + strings.Join(lines, " \\\\ ") + "\\end{array}"
+	letters, body := texLines(tableLines(node), columns, lines)
+	return "\\begin{array}{" + letters + "}" + body + "\\end{array}"
 }
 
 func (t *TeX) space(node *Node) string {

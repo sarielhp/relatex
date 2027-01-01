@@ -27,6 +27,7 @@ var (
 
 // inferProofs wraps each hand-written proof in a proof node and returns how many it found.
 func (b *builder) inferProofs(root string) int {
+	b.closeProofs(root)
 	found := 0
 	var visit func(id string)
 	visit = func(id string) {
@@ -40,6 +41,56 @@ func (b *builder) inferProofs(root string) int {
 	}
 	visit(root)
 	return found
+}
+
+// closeProofs takes the end mark of a proof into it. The code behind \end{proof} of a hand-made environment prints the mark: at the end of
+// the last words it is in their paragraph, but behind a display or a list it begins a paragraph of its own, behind the end of the proof
+// (papers/0157).
+func (b *builder) closeProofs(id string) {
+	node := b.nodes[id]
+	if node == nil {
+		return
+	}
+	kept := make([]string, 0, len(node.Children))
+	for _, child := range node.Children {
+		if last := len(kept) - 1; last >= 0 && b.markAlone(b.nodes[child]) && b.openProof(b.nodes[kept[last]]) {
+			proof := b.nodes[kept[last]]
+			proof.Children = append(slices.Clone(proof.Children), child)
+			continue
+		}
+		kept = append(kept, child)
+	}
+	node.Children = kept
+	for _, child := range node.Children {
+		b.closeProofs(child)
+	}
+}
+
+// openProof: a proof whose last block is a display or a list, so that no mark ends it.
+func (b *builder) openProof(node *Node) bool {
+	if node == nil || node.Type != "proof" || len(node.Children) == 0 {
+		return false
+	}
+	last := b.nodes[node.Children[len(node.Children)-1]]
+	return last != nil && last.Type != "paragraph" && proofSiblings[last.Type]
+}
+
+// markAlone: a paragraph of nothing but an end mark.
+func (b *builder) markAlone(node *Node) bool {
+	if node == nil || node.Type != "paragraph" {
+		return false
+	}
+	marks := slices.DeleteFunc(slices.Clone(node.Content), BlankSpan)
+	if len(marks) != 1 || !b.endsWithMark(marks) {
+		return false
+	}
+	switch mark := marks[0]; mark.Type {
+	case "text":
+		return utf8.RuneCountInString(strings.TrimSpace(textOf(mark.Text))) == 1
+	case "symbol":
+		return strings.HasPrefix(textOf(mark.Name), "qed")
+	}
+	return true
 }
 
 // proofRuns rebuilds a run of siblings with each hand-written proof wrapped, a proof nested in another (a

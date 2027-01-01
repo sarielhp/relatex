@@ -3,6 +3,8 @@ package figscan
 import (
 	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/nativetrace"
 )
 
 func textNode(text string, x, y float64, size string) *Node {
@@ -67,7 +69,7 @@ func TestPrintedLabelsOnIpeFigure(t *testing.T) {
 func TestTraceLabelScripts(t *testing.T) {
 	r := &traceReader{scale: 1, extent: [4]float64{-100, -100, 100, 100}}
 	at := func(text string, x, y, size float64) glyph {
-		return glyph{text: text, at: Point{x, y}, end: Point{x + 0.5*size, y}, dir: Point{1, 0}, size: size, color: "black"}
+		return glyph{text: text, at: Point{x, y}, end: Point{x + 0.5*size, y}, mid: Point{x + 0.25*size, y}, dir: Point{1, 0}, size: size, color: "black"}
 	}
 	first := r.glyph(at("x", 0, 0, 10))
 	for _, g := range []glyph{at("1", 5, -2, 7), at("=", 11, 0, 10), at("y", 18, 0, 10), at("2", 23, 3.5, 7)} {
@@ -84,6 +86,27 @@ func TestTraceLabelScripts(t *testing.T) {
 	}
 }
 
+// A label that the box of the figure cuts (viewport= and clip of \includegraphics) is what is shown of it: "100" cut behind its first digit is no 100.
+func TestLabelCutByTheBox(t *testing.T) {
+	for _, test := range []struct {
+		from, to float64
+		want     string
+	}{{0, 6, "1"}, {4, 100, "00"}, {-5, 100, "100"}} {
+		r := &traceReader{scale: 1, extent: [4]float64{test.from, -5, test.to, 100}}
+		labels := []*Node{}
+		for index, digit := range []string{"1", "0", "0"} {
+			x := float64(5 * index)
+			g := glyph{text: digit, at: Point{x, 0}, end: Point{x + 5, 0}, mid: Point{x + 2.5, 3}, dir: Point{1, 0}, size: 10, color: "black"}
+			if node := r.glyph(g); node != nil {
+				labels = append(labels, node)
+			}
+		}
+		if len(labels) != 1 || labels[0].Text != test.want {
+			t.Errorf("%v to %v: %d labels, want %q", test.from, test.to, len(labels), test.want)
+		}
+	}
+}
+
 // TestSmallCapsFont: small-caps font names by their marks, regular fonts not.
 func TestSmallCapsFont(t *testing.T) {
 	for name, want := range map[string]bool{
@@ -91,8 +114,8 @@ func TestSmallCapsFont(t *testing.T) {
 		"LMRoman10-CapsRegular": true, "SourceSerif-smcp": true,
 		"SOTZTZ+rtxr": false, "WPOQGB+NimbusRomNo9L-ReguItal": false, "CMR10": false, "Helvetica": false, "Script": false,
 	} {
-		if got := smallCapsFont(name); got != want {
-			t.Errorf("smallCapsFont(%q) = %v", name, got)
+		if got := nativetrace.SmallCapsFont(name); got != want {
+			t.Errorf("nativetrace.SmallCapsFont(%q) = %v", name, got)
 		}
 	}
 }

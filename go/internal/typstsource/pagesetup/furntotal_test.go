@@ -44,22 +44,24 @@ func TestArticleNumberFootPrintsWhole(t *testing.T) {
 	}
 }
 
-func TestArticleNumberFootWithoutRecordUnchanged(t *testing.T) {
+func TestArticleNumberFootWithoutRecord(t *testing.T) {
+	// Without a last page the folio is the word that counts the pages (furncounted.go).
 	pages := furnTotalPages(5, 0, articleFoot(5))
-	if got := furnitureFromPages(pages, furnSetup(), nil, 0).bandExpr("foot"); got != "" {
-		t.Errorf("foot expr without a record = %q, want none", got)
+	want := "[Article number, page #context counter(page).display() of #context counter(page).final().first()]"
+	if got := furnitureFromPages(pages, furnSetup(), nil, 0).bandExpr("foot"); !strings.Contains(got, want) {
+		t.Errorf("foot expr without a record = %q, want %q", got, want)
 	}
 }
 
-func TestFolioOfOtherNumberKeepsFolioAlone(t *testing.T) {
-	// "3 of 7" in a document whose last recorded page is 5: 7 is no page total, so the
-	// segment keeps its folio alone, as without a record.
+func TestFolioOfOtherNumberPrintsThePageCount(t *testing.T) {
+	// "3 of 7" in a document whose last recorded page is 5: the page count of an earlier LaTeX run,
+	// printed as Typst's own count, with a record as without one.
 	foot := func(folio int) []string { return []string{strconv.Itoa(folio), "of", "7"} }
 	pages := furnTotalPages(5, 0, foot)
 	without := furnitureFromPages(pages, furnSetup(), nil, 0).bandExpr("foot")
 	with := furnitureFromPages(pages, furnSetup(), nil, 5).bandExpr("foot")
-	if with != without || strings.Contains(with, "final") || !strings.Contains(with, "counter(page).display()") {
-		t.Errorf("foot expr = %q, want the folio alone %q", with, without)
+	if with != without || !strings.Contains(with, "counter(page).display() of #context counter(page).final().first()") {
+		t.Errorf("foot expr = %q, want the folio and the page count, as without a record: %q", with, without)
 	}
 }
 
@@ -84,12 +86,12 @@ func TestFolioOfTotalWithOffset(t *testing.T) {
 	}
 }
 
-func TestFolioOfStaleTotalKeepsEarlierReading(t *testing.T) {
+func TestFolioOfStaleTotalPrintsThePageCount(t *testing.T) {
 	// LaTeX printed a stale total (4 on a 5-page document, as papers2/0414 printed 21 on
-	// its 22 pages): no total is read.
+	// its 22 pages): the line prints whole, with Typst's page count.
 	pages := furnTotalPages(5, 0, articleFoot(4))
-	if got := furnitureFromPages(pages, furnSetup(), nil, 5).bandExpr("foot"); got != "" {
-		t.Errorf("foot expr = %q, want none", got)
+	if got := furnitureFromPages(pages, furnSetup(), nil, 5).bandExpr("foot"); !strings.Contains(got, "page #context counter(page).display() of #context counter(page).final().first()") {
+		t.Errorf("foot expr = %q, want the page count", got)
 	}
 }
 
@@ -139,10 +141,10 @@ func TestShortDocumentDifferingFootKeepsFolio(t *testing.T) {
 	}
 }
 
-func TestShortDocumentOtherNumberKeepsFolio(t *testing.T) {
+func TestShortDocumentStaleTotal(t *testing.T) {
 	foot := func(folio int) []string { return []string{strconv.Itoa(folio), "of", "7"} }
 	got := furnitureFromPages(furnRightFootPages(3, foot), furnSetup(), nil, 3).bandExpr("foot")
-	if want := "align(right)[#context counter(page).display()]"; got != want {
+	if want := "align(right)[#context counter(page).display() of #context counter(page).final().first()]"; got != want {
 		t.Errorf("foot expr = %q, want %q", got, want)
 	}
 }
@@ -272,5 +274,29 @@ func TestLoneOddPageAlternatingSidesKeepsFolio(t *testing.T) {
 	}
 	if even := furnLinesExpr(pattern.byClass["even"]["foot"], pattern.body, 0); !strings.Contains(even, "align(left)[Article number") {
 		t.Errorf("even foot = %q, want the whole line on the left", even)
+	}
+}
+
+// "Spin 1/2" on page 1 is a fraction: a total that is not the document's needs two pages that count (Codex's review of 2026-12-29).
+func TestAFractionIsNoPageOfTwo(t *testing.T) {
+	refs := []furnSegRef{{0, &furnSegment{words: []string{"Spin", "1/2"}, folio: -1}}, {1, &furnSegment{words: []string{"Spin", "1/2"}, folio: -1}}}
+	totals := furnTotalsOf(refs, 0, 9, 0)
+	furnMarkSegment(refs[0].segment, 0, 0, totals)
+	if totals.counting || refs[0].segment.words[1] != "1/2" || refs[0].segment.folio != -1 {
+		t.Errorf("counting %v, segment %+v", totals.counting, *refs[0].segment)
+	}
+	refs[1].segment.words[1] = "2/2"
+	if !furnTotalsOf(refs, 0, 9, 0).counting {
+		t.Error("two pages that count, and none found")
+	}
+}
+
+// The number behind a page number is the total only where "of" or a stroke joins the two: "Page 3 Revision 5" is a revision.
+func TestAnotherNumberIsNoTotal(t *testing.T) {
+	for text, want := range map[string]int{"3 of 5": 2, "3 / 5": 2, "3 out of 5": 3, "3 5": 1, "3 Revision 5": -1, "3 of Section 5": -1} {
+		segment := &furnSegment{words: strings.Fields(text)}
+		if got := furnTotalAfter(segment, 0, 5); got != want {
+			t.Errorf("%s: %d, want %d", text, got, want)
+		}
 	}
 }

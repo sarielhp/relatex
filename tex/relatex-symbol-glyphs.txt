@@ -482,9 +482,9 @@ arrowaxisright;none
 arrowaxisleft;none
 Orogate;none
 orogate;none
-Mapstochar;none
-mapsfromchar;none
-Mapsfromchar;none
+Mapstochar;2907
+mapsfromchar;21A4
+Mapsfromchar;2906
 lessornotsimilar;22E6
 greaterornotsimilar;22E7
 subsetornoteql;2ACB
@@ -844,6 +844,18 @@ Perpendicular;2AEB
 universalAlt;2200
 existentialAlt;2203
 arrowvert;23D0
+# MnSymbol's one-piece braces over and under a formula (\downbrace, \upbrace; .alt1 to .alt4 their wider sizes): the wide ones
+# are three pieces (ucurlyleft, ucurlymid, ucurlyright), no character each, which relatex-math-arrows joins.
+ucurly;23DE
+ucurly.alt1;23DE
+ucurly.alt2;23DE
+ucurly.alt3;23DE
+ucurly.alt4;23DE
+dcurly;23DF
+dcurly.alt1;23DF
+dcurly.alt2;23DF
+dcurly.alt3;23DF
+dcurly.alt4;23DF
 # MathType's Euclid Extra (figures exported from Word): its arrow without side bearings is the arrow,
 # the extender of its combining arrows the horizontal line extension (as bracehext).
 arrowrightnosp;2192
@@ -1239,3 +1251,667 @@ radicallow;221A
 # (the checks read the PDF's own map first, which leaves the brackets without an entry).
 llbracket;27E6
 rrbracket;27E7
+# The ifsym package's fonts are METAFONT programs without glyph names (papers6/0584, \Letter), so a glyph is named by its slot,
+# as the PDF's bitmap font names it, and holds for that font alone. Reviewed by the painted glyph and ifsym.sty's command on
+# the slot: ifsym10 (\Letter, \PaperPortrait, \Cube, \Irritant, \Fire, \Radiation, the mountains, \SurveySign, the flags, \Tent,
+# \Telephone, \SpinUp, \SpinDown, a display's digits, the tally strokes), ifwea10 (\wind's cover of the sky, \Thermo, the sun, fog,
+# snow, lightning and clouds, a filled cloud like its outline), ifgeo10 (a shape's big, normal and small forms 16 slots apart,
+# outlined from 32, filled from 80; crosses, shadowed squares, bars, half-filled diamonds) and ifclk10 (\showclock at the full and
+# half hours, the stop watches, \Wecker). Any other slot has no character: a pulse, a mountain hut, the lines of rain. The bold,
+# slanted, narrow and wide fonts share the layouts.
+font:ifsymb10=ifsym10
+font:ifsymi10=ifsym10
+font:ifsymbi10=ifsym10
+font:ifweab10=ifwea10
+font:ifclkb10=ifclk10
+font:ifgeob10=ifgeo10
+font:ifgeon10=ifgeo10
+font:ifgeobn10=ifgeo10
+font:ifgeow10=ifgeo10
+font:ifgeobw10=ifgeo10
+tfm:ifsym10/0;2709
+tfm:ifsym10/3;1F5CE
+tfm:ifsym10/5;2680
+tfm:ifsym10/6;2681
+tfm:ifsym10/7;2682
+tfm:ifsym10/8;2683
+tfm:ifsym10/9;2684
+tfm:ifsym10/10;2685
+tfm:ifsym10/11;2716
+tfm:ifsym10/12;1F525
+tfm:ifsym10/14;2622
+tfm:ifsym10/20;25B2
+tfm:ifsym10/21;26F0
+tfm:ifsym10/22;1F3D4
+tfm:ifsym10/23;26F0
+tfm:ifsym10/24;1F3D4
+tfm:ifsym10/25;25EC
+tfm:ifsym10/27;2691
+tfm:ifsym10/28;26FA
+tfm:ifsym10/29;2691
+tfm:ifsym10/30;25B3
+tfm:ifsym10/40;260E
+tfm:ifsym10/41;2191
+tfm:ifsym10/42;2193
+tfm:ifsym10/45;002D
+tfm:ifsym10/46;002E
+tfm:ifsym10/48;0030
+tfm:ifsym10/49;0031
+tfm:ifsym10/50;0032
+tfm:ifsym10/51;0033
+tfm:ifsym10/52;0034
+tfm:ifsym10/53;0035
+tfm:ifsym10/54;0036
+tfm:ifsym10/55;0037
+tfm:ifsym10/56;0038
+tfm:ifsym10/57;0039
+tfm:ifsym10/58;1D377
+tfm:ifsym10/59;1D378
+tfm:ifwea10/0;25CB
+tfm:ifwea10/1;25D4
+tfm:ifwea10/2;25D3
+tfm:ifwea10/4;25CF
+tfm:ifwea10/5;1F321
+tfm:ifwea10/6;1F321
+tfm:ifwea10/7;1F321
+tfm:ifwea10/8;1F321
+tfm:ifwea10/9;1F321
+tfm:ifwea10/10;1F321
+tfm:ifwea10/11;1F321
+tfm:ifwea10/16;263C
+tfm:ifwea10/18;25CF
+tfm:ifwea10/19;1F32B
+tfm:ifwea10/20;1F32B
+tfm:ifwea10/25;2744
+tfm:ifwea10/26;1F5F2
+tfm:ifwea10/27;2601
+tfm:ifwea10/28;1F327
+tfm:ifwea10/29;1F327
+tfm:ifwea10/30;26C5
+tfm:ifwea10/31;1F328
+tfm:ifwea10/32;2601
+tfm:ifwea10/33;1F327
+tfm:ifwea10/34;1F327
+tfm:ifwea10/35;26C5
+tfm:ifwea10/36;1F328
+tfm:ifgeo10/0;2751
+tfm:ifgeo10/1;274F
+tfm:ifgeo10/2;2751
+tfm:ifgeo10/13;2715
+tfm:ifgeo10/14;2715
+tfm:ifgeo10/15;2715
+tfm:ifgeo10/26;2500
+tfm:ifgeo10/27;2500
+tfm:ifgeo10/28;2500
+tfm:ifgeo10/29;2502
+tfm:ifgeo10/30;2502
+tfm:ifgeo10/31;2502
+tfm:ifgeo10/32;2B1C
+tfm:ifgeo10/33;25B3
+tfm:ifgeo10/34;25C1
+tfm:ifgeo10/35;25BD
+tfm:ifgeo10/36;25B7
+tfm:ifgeo10/37;25EF
+tfm:ifgeo10/38;25C7
+tfm:ifgeo10/47;2B17
+tfm:ifgeo10/48;25A1
+tfm:ifgeo10/49;25B3
+tfm:ifgeo10/50;25C1
+tfm:ifgeo10/51;25BD
+tfm:ifgeo10/52;25B7
+tfm:ifgeo10/53;25CB
+tfm:ifgeo10/54;25C7
+tfm:ifgeo10/63;2B17
+tfm:ifgeo10/64;25AB
+tfm:ifgeo10/65;25B5
+tfm:ifgeo10/66;25C3
+tfm:ifgeo10/67;25BF
+tfm:ifgeo10/68;25B9
+tfm:ifgeo10/69;26AC
+tfm:ifgeo10/70;22C4
+tfm:ifgeo10/79;2B17
+tfm:ifgeo10/80;2B1B
+tfm:ifgeo10/81;25B2
+tfm:ifgeo10/82;25C0
+tfm:ifgeo10/83;25BC
+tfm:ifgeo10/84;25B6
+tfm:ifgeo10/85;2B24
+tfm:ifgeo10/86;25C6
+tfm:ifgeo10/95;2B19
+tfm:ifgeo10/96;25A0
+tfm:ifgeo10/97;25B2
+tfm:ifgeo10/98;25C0
+tfm:ifgeo10/99;25BC
+tfm:ifgeo10/100;25B6
+tfm:ifgeo10/101;25CF
+tfm:ifgeo10/102;25C6
+tfm:ifgeo10/111;2B19
+tfm:ifgeo10/112;25AA
+tfm:ifgeo10/113;25B4
+tfm:ifgeo10/114;25C2
+tfm:ifgeo10/115;25BE
+tfm:ifgeo10/116;25B8
+tfm:ifgeo10/117;2022
+tfm:ifgeo10/118;2B29
+tfm:ifgeo10/127;2B19
+tfm:ifclk10/0;1F55B
+tfm:ifclk10/6;1F567
+tfm:ifclk10/12;1F550
+tfm:ifclk10/18;1F55C
+tfm:ifclk10/24;1F551
+tfm:ifclk10/30;1F55D
+tfm:ifclk10/36;1F552
+tfm:ifclk10/42;1F55E
+tfm:ifclk10/48;1F553
+tfm:ifclk10/54;1F55F
+tfm:ifclk10/60;1F554
+tfm:ifclk10/66;1F560
+tfm:ifclk10/72;1F555
+tfm:ifclk10/78;1F561
+tfm:ifclk10/84;1F556
+tfm:ifclk10/90;1F562
+tfm:ifclk10/96;1F557
+tfm:ifclk10/102;1F563
+tfm:ifclk10/108;1F558
+tfm:ifclk10/114;1F564
+tfm:ifclk10/120;1F559
+tfm:ifclk10/126;1F565
+tfm:ifclk10/132;1F55A
+tfm:ifclk10/138;1F566
+tfm:ifclk10/151;23F1
+tfm:ifclk10/152;23F1
+tfm:ifclk10/154;23F0
+# Signs of four packages that read as unreadable, or as the letter of their slot (2026-12-25): every math command of the Comprehensive
+# LaTeX Symbol List whose sign has a character, or is painted as two signs that have one each (\boxright: □→), each judged on a printed
+# sheet beside its command. stmaryrd: \merge is two crossed wedges; the bar pieces read as their short arrow (relatex-math-arrows joins them).
+merge;2A55
+inplus;2A2D
+niplus;2A2E
+# txfonts: the names notprecedesorequal and notfollowsorequal are exchanged against the glyphs, which paint \nsuccapprox and
+# \nprecapprox.
+colonapprox;2236 2248
+coloncolonapprox;2237 2248
+colonsim;2236 223C
+coloncolonsim;2237 223C
+Barcolon;2212 2237
+Equalcolon;003D 2237
+idotintegdisplay;222B 22EF 222B
+notprecedesorequal;2AB8 0338
+notfollowsorequal;2AB7 0338
+Diamonddot;27D0
+squareright;25A1 2192
+squareleft;2190 25A1
+squareRight;25A1 21D2
+squareLeft;21D0 25A1
+squaredotright;22A1 2192
+squaredotleft;2190 22A1
+squaredotRight;22A1 21D2
+squaredotLeft;21D0 22A1
+Diamondright;25C7 2192
+Diamondleft;2190 25C7
+DiamondRight;25C7 21D2
+DiamondLeft;21D0 25C7
+Diamonddotright;27D0 2192
+Diamonddotleft;2190 27D0
+DiamonddotRight;27D0 21D2
+DiamonddotLeft;21D0 27D0
+circleright;25CB 2192
+circleleft;2190 25CB
+circledotright;2299 2192
+circledotleft;2190 2299
+tfm:txmia/phi;03D5
+tfm:txmia/phi1;03C6
+mapsfrom;21A4
+Mapsfrom;2906
+# mathabx by command, for its fonts name no glyph: the big forms read as the plain sign, as \bigotimes does.
+tfm:mathabx/Asterisk;2731
+tfm:mathabx/divdot;2A2A
+tfm:mathabx/dotdiv;2238
+tfm:mathabx/sqdoublecap;2A4E
+tfm:mathabx/sqdoublecup;2A4F
+tfm:mathabx/bigvarstar;2736
+tfm:mathabx/blackdiamond;2B25
+tfm:mathabx/convolution;2733
+tfm:mathabx/boxslash;29C4
+tfm:mathabx/boxbackslash;29C5
+tfm:mathabx/boxasterisk;29C6
+tfm:mathabx/boxcoasterisk;29C6
+tfm:mathabx/boxcirc;29C7
+tfm:mathabx/boxvoid;25A1
+tfm:mathabx/obackslash;29B8
+tfm:mathabx/ovoid;25CB
+tfm:mathabx/ocoasterisk;229B
+tfm:mathabx/blacktriangleup;25B4
+tfm:mathabx/smalltriangledown;25BF
+tfm:mathabx/smalltriangleup;25B5
+tfm:mathabx/bigcurlyvee;22CE
+tfm:mathabx/bigcurlywedge;22CF
+tfm:mathabx/bigboxslash;29C4
+tfm:mathabx/bigboxbackslash;29C5
+tfm:mathabx/bigboxtimes;22A0
+tfm:mathabx/bigboxasterisk;29C6
+tfm:mathabx/bigboxcoasterisk;29C6
+tfm:mathabx/bigboxvoid;25A1
+tfm:mathabx/bigboxcirc;29C7
+tfm:mathabx/bigboxdot;22A1
+tfm:mathabx/bigboxminus;229F
+tfm:mathabx/bigboxplus;229E
+tfm:mathabx/bigoslash;2298
+tfm:mathabx/bigobackslash;29B8
+tfm:mathabx/bigoasterisk;229B
+tfm:mathabx/bigocoasterisk;229B
+tfm:mathabx/bigovoid;25EF
+tfm:mathabx/bigocirc;229A
+tfm:mathabx/bigodiv;2A38
+tfm:mathabx/bigominus;2296
+tfm:mathabx/bigobot;29BA
+tfm:mathabx/bigplus;002B
+tfm:mathabx/bigcomplementop;2201
+tfm:mathabx/divides;2223
+tfm:mathabx/notdivides;2224
+tfm:mathabx/botdoteq;2A66
+tfm:mathabx/topdoteq;2250
+tfm:mathabx/Bumpedeq;224E
+tfm:mathabx/bumpedeq;224F
+tfm:mathabx/corresponds;2259
+tfm:mathabx/ggcurly;2ABC
+tfm:mathabx/llcurly;2ABB
+tfm:mathabx/notperp;27C2 0338
+tfm:mathabx/ncurlyeqprec;22DE 0338
+tfm:mathabx/ncurlyeqsucc;22DF 0338
+tfm:mathabx/nprecapprox;2AB7 0338
+tfm:mathabx/nsuccapprox;2AB8 0338
+tfm:mathabx/nprecsim;227E 0338
+tfm:mathabx/nsuccsim;227F 0338
+tfm:mathabx/nDashv;2AE4 0338
+tfm:mathabx/ndashV;2AE3 0338
+tfm:mathabx/nDashV;2AE5 0338
+tfm:mathabx/ndashv;22A3 0338
+tfm:mathabx/nVvash;22AA 0338
+tfm:mathabx/notasymp;226D
+tfm:mathabx/nsqsubset;228F 0338
+tfm:mathabx/nsqsupset;2290 0338
+tfm:mathabx/nSubset;22D0 0338
+tfm:mathabx/nSupset;22D1 0338
+tfm:mathabx/varsqsubsetneq;22E4
+tfm:mathabx/varsqsupsetneq;22E5
+tfm:mathabx/varsubsetneq;228A
+tfm:mathabx/varsupsetneq;228B
+tfm:mathabx/varsubsetneqq;2ACB
+tfm:mathabx/varsupsetneqq;2ACC
+tfm:mathabx/nsubseteqq;2AC5 0338
+tfm:mathabx/nsupseteqq;2AC6 0338
+tfm:mathabx/ngtrapprox;2A86 0338
+tfm:mathabx/nlessapprox;2A85 0338
+tfm:mathabx/gvertneqq;2269
+tfm:mathabx/lvertneqq;2268
+tfm:mathabx/nleqq;2266 0338
+tfm:mathabx/ngeqq;2267 0338
+tfm:mathabx/neqslantgtr;2A96 0338
+tfm:mathabx/neqslantless;2A95 0338
+tfm:mathabx/vargeq;2A7E
+tfm:mathabx/varleq;2A7D
+tfm:mathabx/nvargeq;2A7E 0338
+tfm:mathabx/nvarleq;2A7D 0338
+tfm:mathabx/vartriangleleft;22B2
+tfm:mathabx/vartriangleright;22B3
+tfm:mathabx/curvearrowbotright;293B
+tfm:mathabx/dlsh;21B2
+tfm:mathabx/drsh;21B3
+tfm:mathabx/barleftharpoon;296B
+tfm:mathabx/barrightharpoon;296D
+tfm:mathabx/leftbarharpoon;296A
+tfm:mathabx/rightbarharpoon;296C
+tfm:mathabx/leftleftharpoons;2962
+tfm:mathabx/rightrightharpoons;2964
+tfm:mathabx/upupharpoons;2963
+tfm:mathabx/downdownharpoons;2965
+tfm:mathabx/updownharpoons;296E
+tfm:mathabx/downupharpoons;296F
+tfm:mathabx/leftrightharpoon;294A
+tfm:mathabx/rightleftharpoon;294B
+tfm:mathabx/barin;22F6
+tfm:mathabx/ownsbar;22FD
+tfm:mathabx/varnotin;2209
+tfm:mathabx/varnotowner;220C
+tfm:mathabx/notowner;220C
+tfm:mathabx/nottop;22A4 0338
+tfm:mathabx/notbot;22A5 0338
+tfm:mathabx/partialslash;2202 0338
+tfm:mathabx/degree;00B0
+tfm:mathabx/hash;0023
+tfm:mathabx/varhash;0023
+tfm:mathabx/mapsfromchar;21A4
+tfm:mathabx/Mapsfromchar;2906
+tfm:mathabx/Mapstochar;2907
+# MnSymbol; a name with _uni0338 is the struck form of the name before it.
+bowtie;22C8
+dtimes;2A31
+diamonddots;2058
+pentagram;26E4
+boxvert;25EB
+leftmodels;2AE4
+leftModels;2AE5
+leftVdash;2AE3
+downmodels;2AEA
+upmodels;2AEB
+backeqsim;22CD
+leqdot;2A7F
+geqdot;2A80
+lesseqgtrslant;22DA FE00
+gtreqlessslant;22DB FE00
+lhooknearrow;2924
+rhooknwarrow;2923
+rhooksearrow;2925
+lhookswarrow;2926
+lhookleftarrow;21A9
+rhookrightarrow;21AA
+rightrsquigarrow;21DD
+leftlsquigarrow;21DC
+rcurvearrowright;293B
+# The signs of the four packages without a character: relatex-math-sign-words.txt has the words they are said by.
+moo;none
+nplus;none
+oblong;none
+ovee;none
+varovee;none
+curlyveedownarrow;none
+owedge;none
+varowedge;none
+curlyveeuparrow;none
+curlywedgedownarrow;none
+Ydown;none
+sswarrow;none
+Yleft;none
+Yright;none
+Hugenplus;none
+subsetpluseq;none
+supsetpluseq;none
+leftrightarroweq;none
+squareintersectmulti;none
+squareunionmulti;none
+intersectsqmultidisplay;none
+unionsqmultidisplay;none
+squareconttplintegdisplay;none
+squarecontdblintegdisplay;none
+varclclwtplcontintegdisp;none
+varcntrclclwtplcontintegdisp;none
+clclwtplcontintegdisp;none
+varclclwdblcontintegdisp;none
+cntrclclwtplcontintegdisp;none
+varcntrclclwdblcontintegdisp;none
+clclwdblcontintegdisp;none
+cntrclclwdblcontintegdisp;none
+opentrans;none
+solidmultimap;none
+solidmultimapboth;none
+strictboth;none
+topopentrans;none
+topsolidtrans;none
+solidtrans;none
+solidmultimapinv;none
+dashedarrowboth;none
+Mmapsfrom;none
+Mmapsto;none
+mmapsfrom;none
+mmapsto;none
+righttherefore;none
+backslashdiv;none
+rightY;none
+downY;none
+slashdiv;none
+fivedots;none
+capplus;none
+hbipropto;none
+sqcapdot;none
+hdotdot;none
+sqcapplus;none
+closedcurlyvee;none
+sqcupdot;none
+closedcurlywedge;none
+lefttherefore;none
+sqcupplus;none
+leftY;none
+udotdot;none
+curlyveedot;none
+upY;none
+utimes;none
+curlywedgedot;none
+vbipropto;none
+ddotdot;none
+medvertdot;none
+dotmedvert;none
+neswbipropto;none
+vertdiv;none
+nwsebipropto;none
+doublecurlyvee;none
+doublecurlywedge;none
+otriangle;none
+diamondbackslash;none
+diamonddiamond;none
+diamondminus;none
+diamondplus;none
+diamondslash;none
+diamondtimes;none
+diamondvert;none
+downslice;none
+upslice;none
+rightpropto;none
+hcrossing;none
+backapprox;none
+leftfootline;none
+backapproxeq;none
+leftfree;none
+sefootline;none
+sefree;none
+seModels;none
+backtriplesim;none
+semodels;none
+separated;none
+seVdash;none
+sevdash;none
+nefootline;none
+closedequal;none
+nefree;none
+closedprec;none
+neModels;none
+closedsucc;none
+nemodels;none
+Neswline;none
+neVdash;none
+nevdash;none
+nwfootline;none
+swfootline;none
+nwfree;none
+swfree;none
+downfootline;none
+nwmodels;none
+swModels;none
+nwModels;none
+swmodels;none
+nwsecrossing;none
+swVdash;none
+downModels;none
+Nwseline;none
+swvdash;none
+downpropto;none
+nwvdash;none
+nwVdash;none
+eqbump;none
+upfootline;none
+upfree;none
+upModels;none
+uppropto;none
+equalclosed;none
+rightfootline;none
+rightfree;none
+equivclosed;none
+vcrossing;none
+neswcrossing;none
+sqsubsetneqq;none
+Sqsupset;none
+sqsupseteqq;none
+Sqsubset;none
+sqsupsetneqq;none
+sqsubseteqq;none
+gtrneqqless;none
+lessneqqgtr;none
+curvearrowdownup;none
+curvearrowleftright;none
+rhookuparrow;none
+curvearrownesw;none
+curvearrownwse;none
+curvearrowrightleft;none
+curvearrowsenw;none
+curvearrowswne;none
+curvearrowupdown;none
+dashednearrow;none
+dashednwarrow;none
+nearrowtail;none
+dashedsearrow;none
+nelsquigarrow;none
+dashedswarrow;none
+nemapsto;none
+searrowtail;none
+nenearrows;none
+selsquigarrow;none
+nersquigarrow;none
+semapsto;none
+senwarrows;none
+downarrowtail;none
+Neswarrow;none
+sersquigarrow;none
+neswarrows;none
+sesearrows;none
+downlsquigarrow;none
+squigarrowdownup;none
+downrsquigarrow;none
+nwarrowtail;none
+squigarrownesw;none
+nwlsquigarrow;none
+squigarrownwse;none
+lcirclearrowdown;none
+nwmapsto;none
+squigarrowrightleft;none
+nwnwarrows;none
+squigarrowsenw;none
+nwrsquigarrow;none
+squigarrowswne;none
+squigarrowupdown;none
+Nwsearrow;none
+lcurvearrowleft;none
+nwsearrows;none
+lcurvearrowne;none
+swarrowtail;none
+lcurvearrownw;none
+swlsquigarrow;none
+swmapsto;none
+lcurvearrowse;none
+swnearrows;none
+lcurvearrowsw;none
+swrsquigarrow;none
+lcurvearrowup;none
+swswarrows;none
+rcirclearrowdown;none
+twoheadnearrow;none
+twoheadnwarrow;none
+twoheadsearrow;none
+twoheadswarrow;none
+rcurvearrowne;none
+rcurvearrownw;none
+lhookdownarrow;none
+uparrowtail;none
+rcurvearrowse;none
+rcurvearrowsw;none
+rcurvearrowup;none
+rhookdownarrow;none
+uplsquigarrow;none
+uprsquigarrow;none
+lhookuparrow;none
+neswharpoons;none
+seharpoondown;none
+neswharpoonsenw;none
+senwharpoons;none
+nwharpoonup;none
+swharpoonup;none
+nwharpoondown;none
+swharpoondown;none
+senwharpoonnesw;none
+swneharpoons;none
+nwseharpoons;none
+nwseharpoonswne;none
+neharpoonup;none
+neharpoondown;none
+neswharpoonnwse;none
+seharpoonup;none
+downfilledspoon;none
+nwfilledspoon;none
+nwspoon;none
+leftfilledspoon;none
+rightfilledspoon;none
+sefilledspoon;none
+sespoon;none
+nefilledspoon;none
+swfilledspoon;none
+nespoon;none
+swspoon;none
+upfilledspoon;none
+rightpitchfork;none
+leftpitchfork;none
+sepitchfork;none
+swpitchfork;none
+nepitchfork;none
+nwpitchfork;none
+doublefrown;none
+smileeq;none
+doublefrowneq;none
+smileeqfrown;none
+doublesmile;none
+doublesmileeq;none
+smilefrowneq;none
+eqfrown;none
+sqdoublefrown;none
+eqsmile;none
+sqdoublefrowneq;none
+sqdoublesmile;none
+frowneq;none
+sqdoublesmileeq;none
+frowneqsmile;none
+sqeqfrown;none
+frownsmile;none
+sqeqsmile;none
+frownsmileeq;none
+sqfrown;none
+sqfrowneq;none
+sqfrowneqsmile;none
+sqfrownsmile;none
+sqsmile;none
+sqsmileeq;none
+sqsmileeqfrown;none
+sqsmilefrown;none
+sqtriplefrown;none
+sqtriplesmile;none
+triplefrown;none
+triplesmile;none
+Leftrightline;none
+neswline;none
+nwseline;none
+squigarrowleftright;none
+downuparrows;none
+updownarrows;none
+updownharpoonleftright;none
+updownharpoonrightleft;none
+intersectsqmultitext;none
+unionsqmultitext;none
+squareconttplintegtext;none
+idotintegtext;222B 22EF 222B
+squarecontdblintegtext;none
+varclclwtplcontintegtext;none
+varcntrclclwtplcontintegtext;none
+clclwtplcontintegtext;none
+varclclwdblcontintegtext;none
+cntrclclwtplcontintegtext;none
+varcntrclclwdblcontintegtext;none
+clclwdblcontintegtext;none
+cntrclclwdblcontintegtext;none
+hugenplus;none

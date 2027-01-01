@@ -79,15 +79,11 @@ func (t *tagger) tableCells(owners *glyphowner.Owners, report *TableCells) cellI
 	for _, p := range owners.Pages {
 		pages[p.Number] = newPositionIndex(p)
 	}
+	t.learnTurns(pages)
 	index := cellIndex{}
 	var fixes []sequenceFix
 	for _, grid := range t.builder.grids {
-		cells := map[int]string{}
-		for _, cell := range grid.Cells {
-			if cell.SourceCell != nil && !pictureCell(cell) {
-				cells[*cell.SourceCell] = cell.ID
-			}
-		}
+		cells := gridCells(grid)
 		block := gridBlock(t.builder, cells)
 		for _, fragment := range grid.NativeFragments {
 			if fix := t.placeCellsFragment(fragment, pages, cells, block, owners, index, report); fix != nil {
@@ -101,6 +97,42 @@ func (t *tagger) tableCells(owners *glyphowner.Owners, report *TableCells) cellI
 		}
 	}
 	return index
+}
+
+// gridCells are the leaves of a grid's cells, by the number TeX's alignment gave the cell.
+func gridCells(grid *tableGrid) map[int]string {
+	cells := map[int]string{}
+	for _, cell := range grid.Cells {
+		if cell.SourceCell != nil && !pictureCell(cell) {
+			cells[*cell.SourceCell] = cell.ID
+		}
+	}
+	return cells
+}
+
+// learnTurns gives each page of several table fragments the direction its longest one lies in, which the others are tried in first:
+// two digits alone, turned the other way round, are also found in another number (the 50 of papers3/0829 in 2005).
+func (t *tagger) learnTurns(pages map[int]*positionIndex) {
+	longest, count := map[int][]nativeGlyph{}, map[int]int{}
+	for _, grid := range t.builder.grids {
+		cells := gridCells(grid)
+		for _, fragment := range grid.NativeFragments {
+			glyphs, _ := cellGlyphs(fragment, cells)
+			count[fragment.Page]++
+			if len(glyphs) > len(longest[fragment.Page]) {
+				longest[fragment.Page] = glyphs
+			}
+		}
+	}
+	for number, glyphs := range longest {
+		page := pages[number]
+		if page == nil || count[number] < 2 {
+			continue
+		}
+		if at, ok := page.placement(glyphs, nil, nil); ok {
+			page.turn = at.turn
+		}
+	}
 }
 
 // placeCellsFragment places one rich table fragment's glyphs in the owners' glyphs, counting it and
@@ -245,6 +277,7 @@ type positionIndex struct {
 	page    glyphowner.Page
 	text    []string // the glyphs' text, normalized
 	buckets map[[2]int][]int
+	turn    int // the quarters the page's longest table fragment is turned by, tried first
 }
 
 func newPositionIndex(p glyphowner.Page) *positionIndex {
@@ -333,48 +366,62 @@ func (p *positionIndex) nearest(indices []int, point [2]float64) {
 // on an owners' glyph of its text, else the scale and offset that put one of its first and one of
 // its last glyphs on two such glyphs, under which nearly all of its glyphs meet owners' glyphs of
 // their text; ok is false when there is none. near, when given, is where the fragment's own
-// placement put it: a run's candidates are tried from the one nearest that.
+// placement put it: a run's candidates are tried from the one nearest that. A fragment is tried in its own size in every direction
+// before any scale: in a table on its side, two digits of a cell in a box of its own would otherwise lie on those of two rows
+// (papers3/0829).
 func (p *positionIndex) placement(glyphs []nativeGlyph, skip map[int]bool, near *placement) (placement, bool) {
-	for quarters := range 4 {
-		at, ok := p.placeTurned(glyphs, quarters, skip, near)
-		if ok {
-			at.turn = quarters
-			return at, true
+	var searches [4]*placementSearch
+	for step := range searches {
+		searches[step] = p.turnedSearch(glyphs, (p.turn+step)%len(searches), skip)
+		if searches[step].unscaled(glyphs, near) {
+			return searches[step].best, true
+		}
+	}
+	for _, search := range searches {
+		if search.anyScale() {
+			return search.best, true
 		}
 	}
 	return placement{}, false
 }
 
-// placeTurned is placement for the fragment's glyphs turned by quarters (a table set sideways on the
+// turnedSearch is the search for the fragment's glyphs turned by quarters (a table set sideways on the
 // page, as the owners' positions have it).
-func (p *positionIndex) placeTurned(fragment []nativeGlyph, quarters int, skip map[int]bool, near *placement) (placement, bool) {
+func (p *positionIndex) turnedSearch(fragment []nativeGlyph, quarters int, skip map[int]bool) *placementSearch {
 	glyphs := make([]nativeGlyph, len(fragment))
 	for index, glyph := range fragment {
 		glyph.Baseline = turned(glyph.Baseline, quarters)
 		glyphs[index] = glyph
 	}
-	search := &placementSearch{index: p, glyphs: glyphs, skip: skip, tried: map[placement]bool{}}
-	first := glyphs[:min(anchors, len(glyphs))]
-	for index, anchor := range first {
-		candidates := p.spelling(anchor, skip)
+	return &placementSearch{index: p, glyphs: glyphs, skip: skip, turn: quarters, tried: map[placement]bool{}}
+}
+
+// unscaled tries the places where one of the first glyphs lies on an owners' glyph of its text, nearest to near first.
+func (s *placementSearch) unscaled(fragment []nativeGlyph, near *placement) bool {
+	for index, anchor := range s.glyphs[:min(anchors, len(s.glyphs))] {
+		candidates := s.index.spelling(anchor, s.skip)
 		if near != nil {
-			p.nearest(candidates, near.apply(fragment[index].Baseline))
+			s.index.nearest(candidates, near.apply(fragment[index].Baseline))
 		}
 		for _, at := range candidates {
-			if search.try(placement{scale: [2]float64{1, 1}, offset: p.offset(anchor, at, [2]float64{1, 1})}) {
-				return search.best, true
+			if s.try(placement{scale: [2]float64{1, 1}, offset: s.index.offset(anchor, at, [2]float64{1, 1})}) {
+				return true
 			}
 		}
 	}
-	last := glyphs[max(len(glyphs)-anchors, 0):]
-	for _, from := range first {
-		for _, to := range last {
-			if search.scaled(from, to, skip) {
-				return search.best, true
+	return false
+}
+
+// anyScale tries those where one of the first and one of the last glyphs do so.
+func (s *placementSearch) anyScale() bool {
+	for _, from := range s.glyphs[:min(anchors, len(s.glyphs))] {
+		for _, to := range s.glyphs[max(len(s.glyphs)-anchors, 0):] {
+			if s.scaled(from, to, s.skip) {
+				return true
 			}
 		}
 	}
-	return placement{}, false
+	return false
 }
 
 // offset is the offset that puts glyph, scaled, on the owners' glyph at.
@@ -390,6 +437,7 @@ type placementSearch struct {
 	index  *positionIndex
 	glyphs []nativeGlyph
 	skip   map[int]bool
+	turn   int // the quarters its glyphs are turned by
 	tried  map[placement]bool
 	best   placement
 }
@@ -404,6 +452,7 @@ func (s *placementSearch) try(at placement) bool {
 		return false
 	}
 	s.best = at
+	s.best.turn = s.turn
 	return true
 }
 

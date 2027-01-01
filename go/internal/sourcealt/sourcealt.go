@@ -48,10 +48,13 @@ type AltRecord struct {
 	Artifact      bool
 	HasFigure     bool
 	Figure        int64
+	Sub           int64 // 0 means not inside a subfigure
 	Drawing       string
 	Files         int64
 	Ranks         int64
 	FEN           string
+	// Described is the description in an argument of the author's macro that places the graphic (decision 277).
+	Described string
 }
 
 // FigureDescRecord is one figure_description record (acmart \Description).
@@ -69,11 +72,13 @@ type FigureAltRecord struct {
 
 // StreamRow is one typed collector record relevant to sourcealt.
 type StreamRow struct {
-	Code        string
-	HasUse      bool
-	Use         int64
-	HasFigure   bool
-	Figure      int64
+	Code      string
+	HasUse    bool
+	Use       int64
+	HasFigure bool
+	Figure    int64
+	// Sub is the subfigure number of a figure_alt or figure_description record (0 outside subfigures).
+	Sub         int64
 	HasGraphic  bool
 	Graphic     int64
 	HasContext  bool
@@ -93,12 +98,15 @@ type StreamRow struct {
 	HasFEN      bool
 }
 
+// figureKey is the figure and subfigure of a \relatexalt or \Description (Sub 0 outside subfigures).
+type figureKey struct{ Figure, Sub int64 }
+
 // Evidence is the collector's records: each graphic use's keys and figure, each figure's
-// \Description, each graphic use's place in the source.
+// and subfigure's \Description, each graphic use's place in the source.
 type Evidence struct {
 	uses     map[int64]AltRecord
-	figures  map[int64]FigureDescRecord
-	macros   map[int64]FigureAltRecord // each figure's \relatexalt
+	figures  map[figureKey]FigureDescRecord
+	macros   map[figureKey]FigureAltRecord // each figure's \relatexalt
 	pictures map[int64]AltRecord
 	origins  map[int64]Origin
 	// drawings are where each picture TeX drew (TikZ, picture) begins, by its context number.
@@ -109,8 +117,8 @@ type Evidence struct {
 func ReadRecords(rows []StreamRow) *Evidence {
 	evidence := &Evidence{
 		uses:     map[int64]AltRecord{},
-		figures:  map[int64]FigureDescRecord{},
-		macros:   map[int64]FigureAltRecord{},
+		figures:  map[figureKey]FigureDescRecord{},
+		macros:   map[figureKey]FigureAltRecord{},
 		pictures: map[int64]AltRecord{},
 		origins:  map[int64]Origin{},
 		drawings: map[int64]Origin{},
@@ -123,11 +131,11 @@ func ReadRecords(rows []StreamRow) *Evidence {
 			}
 		case "figure_description":
 			if row.HasFigure {
-				evidence.figures[row.Figure] = row.FigureDesc
+				evidence.figures[figureKey{row.Figure, row.Sub}] = row.FigureDesc
 			}
 		case "figure_alt":
 			if row.HasFigure {
-				evidence.macros[row.Figure] = row.FigureAlt
+				evidence.macros[figureKey{row.Figure, row.Sub}] = row.FigureAlt
 			}
 		case "picture_alternative":
 			if row.HasGraphic {
@@ -156,6 +164,12 @@ func mergeAltRecord(base AltRecord, row StreamRow) AltRecord {
 	}
 	if row.Alt.HasFigure {
 		base.HasFigure, base.Figure = true, row.Alt.Figure
+	}
+	if row.Alt.Sub != 0 {
+		base.Sub = row.Alt.Sub
+	}
+	if row.Alt.Described != "" {
+		base.Described = row.Alt.Described
 	}
 	if row.HasDrawing {
 		base.Drawing = row.Alt.Drawing
@@ -243,15 +257,28 @@ func (e *Evidence) describeRecord(row AltRecord, descriptions bool) (Description
 	if actual := Normalize(row.ActualText); actual != "" {
 		return Description{Alt: actual}, true
 	}
+	if described, ok := Split("", row.Described); ok {
+		return described, true
+	}
 	if !row.HasFigure {
 		return Description{}, false
 	}
-	if macroRec, ok := e.macros[row.Figure]; ok {
+	if row.Sub != 0 {
+		if macroRec, ok := e.macros[figureKey{row.Figure, row.Sub}]; ok {
+			if macro, found := MacroFromRecord(macroRec); found {
+				return macro, true
+			}
+		}
+	}
+	if macroRec, ok := e.macros[figureKey{row.Figure, 0}]; ok {
 		if macro, found := MacroFromRecord(macroRec); found {
 			return macro, true
 		}
 	}
-	described, ok := e.figures[row.Figure]
+	described, ok := e.figures[figureKey{row.Figure, row.Sub}]
+	if !ok {
+		described, ok = e.figures[figureKey{row.Figure, 0}]
+	}
 	if !ok || !descriptions {
 		return Description{}, false
 	}

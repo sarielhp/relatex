@@ -154,6 +154,9 @@ func TestSealOpenValidateAndOverwrite(t *testing.T) {
 	if opened.PDFPath() != filepath.Join(dest, filepath.FromSlash(b.Manifest.PDFRel)) {
 		t.Fatalf("PDFPath mismatch: %s", opened.PDFPath())
 	}
+	if refused := CheckDestination(dest, false); refused != nil {
+		t.Errorf("an earlier bundle is refused: %v", refused)
+	}
 	// Overwrite existing bundle directory atomically.
 	b2, err := Seal(SealOptions{
 		DestDir:        dest,

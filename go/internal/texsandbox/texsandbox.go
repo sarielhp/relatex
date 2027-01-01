@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -26,6 +25,7 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/lockfile"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 func fail(format string, args ...any) { panic(Failure{fmt.Errorf(format, args...)}) }
@@ -131,7 +131,7 @@ func identity(path, flag string) map[string]any {
 
 // inventory is Doctor#package_inventory: one kpsewhich start for every package.
 func inventory(kpse string) map[string]any {
-	cmd := exec.Command(kpse, append([]string{"-engine=luahbtex"}, packages...)...)
+	cmd := overload.Command(kpse, append([]string{"-engine=luahbtex"}, packages...)...)
 	cmd.Env = command.Environment(nil)
 	out, _ := cmd.Output()
 	found := map[string][]string{}
@@ -209,7 +209,7 @@ func FirstLine(path, flag string) *string {
 		}
 		_ = os.Remove(cached)
 	}
-	cmd := exec.Command(path, flag)
+	cmd := overload.Command(path, flag)
 	cmd.Env = command.Environment(nil)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
@@ -356,10 +356,10 @@ func sandboxTemporary(environment map[string]string, output string) string {
 	if temporary := environment["TMPDIR"]; temporary != "" {
 		return temporary
 	}
-	if command.Workspace != "" {
+	if root := command.Workspace(); root != "" {
 		absolute, _ := filepath.Abs(output)
 		digest := sha256.Sum256([]byte(absolute))
-		return filepath.Join(command.Workspace, "_tmp", "build-"+hex.EncodeToString(digest[:6]))
+		return filepath.Join(root, "_tmp", "build-"+hex.EncodeToString(digest[:6]))
 	}
 	variable, _ := filepath.Abs(environment["TEXMFVAR"])
 	return filepath.Join(filepath.Dir(variable), "tmp")

@@ -168,3 +168,32 @@ func TestTagsOnLeft(t *testing.T) {
 		t.Errorf("no pages and no setup: want no tagsOnLeft")
 	}
 }
+
+// The pages decide the side of the numbers, not TeX's switch, which says nothing of a number set by hand with \eqno or
+// \leqno; too few numbers leave the switch's side.
+func TestPrintedTagSide(t *testing.T) {
+	page := func(from, to float64, count int) LayoutData {
+		words := []LayoutWord{}
+		for line := 1; line <= count; line++ {
+			y := float64(100 + 50*line)
+			words = append(words, eqWord("(1."+string(rune('0'+line))+")", from, to, y, line), eqWord("x", 250, 260, y, 10+line))
+		}
+		return LayoutData{First: []LayoutPage{eqPage(words...)}}
+	}
+	atLeft, atRight := eqSetupOneColumn, eqSetupOneColumn
+	atLeft.TagsLeft = true
+	for name, test := range map[string]struct {
+		data  LayoutData
+		setup PageSetup
+		want  bool
+	}{
+		"numbers at the right edge": {page(491, 509.5, 3), atLeft, false},
+		"numbers at the left edge":  {page(86, 104.5, 3), atRight, true},
+		"numbers in the text":       {page(300, 318.5, 3), atLeft, true},
+		"two at the right edge":     {page(491, 509.5, 2), atLeft, true},
+	} {
+		if got := test.data.withPrintedTagSide(test.setup, 0).TagsLeft; got != test.want {
+			t.Errorf("%s: numbers on the left = %v, want %v", name, got, test.want)
+		}
+	}
+}

@@ -57,6 +57,16 @@ func (o *outlineFont) advance(gid int) float64 {
 	return float64(binary.BigEndian.Uint16(hmtx[4*min(gid, o.metrics-1):])) / o.upem
 }
 
+// blank is a glyph without outline and width; false when the program has none. Glyph 0 stands for a missing one.
+func (o *outlineFont) blank() (int, bool) {
+	for glyph := 1; glyph < o.glyphs; glyph++ {
+		if o.advance(glyph) == 0 && o.glyphData(glyph) == nil {
+			return glyph, true
+		}
+	}
+	return 0, false
+}
+
 // glyphData is a glyph's glyf entry, nil for an empty one or one outside the table.
 func (o *outlineFont) glyphData(gid int) []byte {
 	loca, glyf := o.tables["loca"], o.tables["glyf"]

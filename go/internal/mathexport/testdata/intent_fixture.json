@@ -702,7 +702,7 @@
       },
       "mathml": "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mo lspace=\"0\" rspace=\"0\" stretchy=\"false\">{</mo><mi>𝑦</mi><mo lspace=\"0.278em\" rspace=\"0.278em\">:</mo><mi>𝑦</mi><mo lspace=\"0.278em\" rspace=\"0.278em\">&lt;</mo><mn>1</mn><mo lspace=\"0\" rspace=\"0\" stretchy=\"false\">}</mo></math>",
       "intents": [],
-      "projected": "<math xmlns='http://www.w3.org/1998/Math/MathML'><semantics><mrow><mo lspace='0' rspace='0' stretchy='false'>{</mo><mi>𝑦</mi><mo lspace='0.278em' rspace='0.278em'>:</mo><mi>𝑦</mi><mo lspace='0.278em' rspace='0.278em'>&lt;</mo><mn>1</mn><mo lspace='0' rspace='0' stretchy='false'>}</mo></mrow><annotation encoding='application/x-tex'>\\{ y : y &lt; 1\\}</annotation></semantics></math>"
+      "projected": "<math xmlns='http://www.w3.org/1998/Math/MathML'><semantics><mrow><mo lspace='0' rspace='0' stretchy='false'>{</mo><mi>𝑦</mi><mo lspace='0.278em' rspace='0.278em'>:</mo><mrow><mi>𝑦</mi><mo lspace='0.278em' rspace='0.278em'>&lt;</mo><mn>1</mn></mrow><mo lspace='0' rspace='0' stretchy='false'>}</mo></mrow><annotation encoding='application/x-tex'>\\{ y : y &lt; 1\\}</annotation></semantics></math>"
     },
     {
       "tex": {
@@ -712,7 +712,7 @@
       },
       "mathml": "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mo lspace=\"0\" rspace=\"0\" stretchy=\"false\">{</mo><mi>𝑥</mi><mo lspace=\"0.278em\" rspace=\"0.278em\" stretchy=\"false\">|</mo><mi>𝑥</mi><mo lspace=\"0.278em\" rspace=\"0.278em\">&gt;</mo><mn>0</mn><mo lspace=\"0\" rspace=\"0\" stretchy=\"false\">}</mo></math>",
       "intents": [],
-      "projected": "<math xmlns='http://www.w3.org/1998/Math/MathML'><semantics><mrow><mo lspace='0' rspace='0' stretchy='false'>{</mo><mi>𝑥</mi><mo lspace='0.278em' rspace='0.278em' stretchy='false'>|</mo><mi>𝑥</mi><mo lspace='0.278em' rspace='0.278em'>&gt;</mo><mn>0</mn><mo lspace='0' rspace='0' stretchy='false'>}</mo></mrow><annotation encoding='application/x-tex'>\\{x \\mid x &gt; 0\\}</annotation></semantics></math>"
+      "projected": "<math xmlns='http://www.w3.org/1998/Math/MathML'><semantics><mrow><mo lspace='0' rspace='0' stretchy='false'>{</mo><mi>𝑥</mi><mo lspace='0.278em' rspace='0.278em' stretchy='false'>|</mo><mrow><mi>𝑥</mi><mo lspace='0.278em' rspace='0.278em'>&gt;</mo><mn>0</mn></mrow><mo lspace='0' rspace='0' stretchy='false'>}</mo></mrow><annotation encoding='application/x-tex'>\\{x \\mid x &gt; 0\\}</annotation></semantics></math>"
     },
     {
       "tex": {

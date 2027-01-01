@@ -129,13 +129,21 @@ type ReadingView struct {
 
 // OwnerFlowItem is one flow item inside an OwnerStreamRecord.
 type OwnerFlowItem struct {
-	Type        string
-	Text        string
-	Symbol      int64
-	HasSymbol   bool
-	Tag         bool
-	NoteMark    int64
-	HasNoteMark bool
+	Type string
+	Text string
+	// Of a formula: its number, and which of its parts the item is.
+	Formula, Position int64
+	Symbol            int64
+	HasSymbol         bool
+	Tag               bool
+	NoteMark          int64
+	HasNoteMark       bool
+	Box               *ownerSymbolBox
+}
+
+// ownerSymbolBox holds the rule geometry recorded on a drawn symbol flow item.
+type ownerSymbolBox struct {
+	Width, Height, Depth, Rules int64
 }
 
 // OwnerStreamRecord holds the typed stream fields read by glyph owner hints.
@@ -155,6 +163,13 @@ type OwnerStreamRecord struct {
 	HasSymbol bool
 	BoxEntity int64
 	Items     []OwnerFlowItem
+	Formula   int64  // of a math record
+	Place     string // of a math record: where its source is (formulaPlaces)
+	Parent    int64  // of a context: the one it was opened in, the entity of the context being the owner
+	Context   int64  // of a flow candidate: the context it was set in
+	First     int64  // of an occurrence: the glyphs of a candidate printed next, by their number in it (the candidate being the owner)
+	Last      int64  // of an occurrence, and of a candidate: how many glyphs it has
+	Behind    bool   // of a range: the paragraph before it is recorded after its beginning
 }
 
 // PrintedShadowReport holds one shadow comparison's diagnostic summary and disagreements.
@@ -218,6 +233,12 @@ type PageEntry struct {
 	TextOffset int64
 	Word       string
 	Before     string
+	// Split: Before is a formula TeX broke across the previous page and this one.
+	Split bool
+	// Float: the page holds only floats set inside a running paragraph (pagefloat.go).
+	Float bool
+	// Inside is the paragraph the page's text offset is in, when it is not Node.
+	Inside string
 }
 
 // PageList is the typed representation of page-list.json.

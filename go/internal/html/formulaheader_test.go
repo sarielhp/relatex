@@ -73,7 +73,9 @@ func TestMixedMathAndTextHeaderCellNamesFormulasInOrder(t *testing.T) {
 		"m3": map[string]any{"id": "m3", "type": "math",
 			"mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>z</mi></math>`, "children": []any{}},
 	}
-	page := testPaper(nil, nodes).richTableSpan(testSpan(tableSpan("t", grid)))
+	paper := testPaper(nil, nodes)
+	paper.doc.Language = map[string]any{"tag": "en", "source": "babel"}
+	page := paper.richTableSpan(testSpan(tableSpan("t", grid)))
 	if strings.Count(page, "data-header-name") != 1 {
 		t.Fatalf("data-header-name count = %d, want 1 (only unlinked math in mixed th); page=%s",
 			strings.Count(page, "data-header-name"), page)
@@ -86,8 +88,8 @@ func TestMixedMathAndTextHeaderCellNamesFormulasInOrder(t *testing.T) {
 	if nameAt < 0 || unitAt < 0 || nameAt >= unitAt {
 		t.Errorf("inline header name should precede trailing unit text (nameAt=%d, unitAt=%d)", nameAt, unitAt)
 	}
-	if !strings.Contains(page, `>b_a</span></span><span data-kind="text"> [m/s2]</span>`) {
-		t.Errorf("expected clipped b_a inside math span before [m/s2]; got %s", page)
+	if !strings.Contains(page, `>b sub a </span></span><span data-kind="text"> [m/s2]</span>`) {
+		t.Errorf("expected clipped b sub a inside math span before [m/s2]; got %s", page)
 	}
 }
 
@@ -134,6 +136,7 @@ func TestFormulaHeaderKeepsNamedLinksVisible(t *testing.T) {
 			}
 			p := testPaper(nil, map[string]any{"m": node, "z": map[string]any{"id": "z", "type": "math",
 				"mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>z</mi></math>`}})
+			p.doc.Language = map[string]any{"tag": "en", "source": "babel"}
 			if kind == "external" {
 				p.described = true
 				p.descriptors = []map[string]any{{"math_node": "m", "href": target, "id": "ext"}}

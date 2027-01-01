@@ -35,11 +35,12 @@ stock viewer passes the column on to the editor depends on the viewer. In your s
    for it.
 2. Configure the viewer's inverse search to call your editor with the file and line as usual. A
    viewer that passes the column on to the editor puts the cursor on the word; one that passes
-   only the line works as before.
+   only the line works as before. For Emacs, for example, the command is `emacsclient +%l:%c %f`, or `emacsclient +%l %f` where the viewer
+   has no column.
 3. For forward search, the viewer asks for a source position. It can reach a word when the file
    has the matching range and the viewer uses it.
 
-The same lookups are in `relatex sync` ([below](#relatex-sync)).
+The same lookups are in `relatex sync` ([how to ask it](#relatex-sync)).
 
 ## rlx
 
@@ -60,12 +61,12 @@ up to date: sums.pdf, sums.synctex.gz
   nothing.
 - It copies `sums.bbl` when there is a bibliography.
 - It reads `TEXINPUTS` as `lualatex` does, so a shared styles directory is found the same way;
-  `--hermetic` builds with the paper's own files only ([details](texinputs.md)).
+  `--hermetic` builds with the paper's own files and the TeX tree only ([TeX search paths](texinputs.md)).
 - `--synctex-native` writes TeX's own file instead, `--no-synctex` none, `--report` prints the JSON
   run report, `--no-publish` skips copying the build products beside the main file.
 - Deleting a product or editing a source rebuilds. Exit status 0 when the products were written, even with warnings.
 - Naming a format (`rlx --html`) runs a full conversion too, into `html/` and the other format entries, and still publishes the PDF beside the main file.
-- `relatex` itself writes a SyncTeX file only when asked: `--synctex`, `--synctex-native` or `--no-synctex` ([SyncTeX files](outputs.md#synctex-files)).
+- `relatex` itself writes a SyncTeX file only when asked, with `--synctex` or `--synctex-native` ([SyncTeX files](outputs.md#synctex-files)).
 
 ## `relatex synctex`: a PDF another tool built
 

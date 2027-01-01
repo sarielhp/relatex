@@ -13,9 +13,7 @@ import (
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/diagnostics"
-	"github.com/sarielhp/relatex/internal/notes"
 	"github.com/sarielhp/relatex/internal/paperdoc"
-	"github.com/sarielhp/relatex/internal/reading"
 )
 
 func testDiagnostics(t *testing.T, root string) *diagnostics.Diagnostics {
@@ -56,7 +54,7 @@ func TestMissingMathVerificationWithoutEngineRefuses(t *testing.T) {
 		t.Fatalf("formulaTeX = %v, want ErrMissingMathVerification", err)
 	}
 	// New must not silently replace an explicit empty Engine with DefaultEngine().
-	reopened, err := New(source.Root, source.directory, Options{Areas: reading.Areas{Notes: notes.NewTyped}}, testDiagnostics(t, source.Root))
+	reopened, err := New(source.Root, source.directory, Options{Areas: testAreas()}, testDiagnostics(t, source.Root))
 	if err != nil {
 		t.Fatal(err)
 	}

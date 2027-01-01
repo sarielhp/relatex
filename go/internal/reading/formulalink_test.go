@@ -69,3 +69,22 @@ func TestMathNumberFormulaLinksToItsLabel(t *testing.T) {
 		}
 	}
 }
+
+// TestBracketedReferenceFormulaIsOneLink: $\eqref{x}$ of an equation tagged \tag{NLS$_a$} prints brackets
+// and a math letter; the formula is the link. Anything but punctuation beside the number leaves it unlinked.
+func TestBracketedReferenceFormulaIsOneLink(t *testing.T) {
+	for source, linked := range map[string]bool{
+		`<math><mtext>(NLS</mtext><msub><mrow/><mi>𝑎</mi></msub><mtext>)</mtext></math>`: true,
+		`<math><mtext>(NLS</mtext><msub><mrow/><mi>𝑏</mi></msub><mtext>)</mtext></math>`: false,
+		`<math><mi>𝑥</mi><mtext>(NLS</mtext><mi>𝑎</mi><mtext>)</mtext></math>`:           false,
+	} {
+		math := &Span{Type: "math", Occurrence: "m1", Formula: int64(1)}
+		number := &Span{Type: "reference", Reference: int64(3), Text: "NLSa", HasText: true, Target: "e", TargetBlock: "b1", HasTargetBlock: true}
+		entry := &MathReferenceEntry{Occurrence: "m1", Content: []*Span{number}, math: math, inline: true}
+		e := &Evidence{formulaMathML: map[any]string{int64(1): source}}
+		e.linkBracketedReference(map[any]*Target{"e": {Label: "e", Block: "b1"}}, entry, number)
+		if (math.Link != nil) != linked {
+			t.Errorf("linked = %v for %s", math.Link != nil, source)
+		}
+	}
+}

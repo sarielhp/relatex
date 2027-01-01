@@ -102,7 +102,7 @@ func TestImageSizeTieKeepsPaintOrder(t *testing.T) {
 		box := scale.times(origin).rectangle(0, 0, 1, 1)
 		page.items = append(page.items, item{kind: kindObject, xobject: "Image", boxed: true, box: box})
 	}
-	if got, ok := page.claim([2]float64{bigPoints(3729363), bigPoints(3729443)}); !ok || got != 0 {
+	if got, ok := page.claim(imagePiece{size: [2]float64{bigPoints(3729363), bigPoints(3729443)}}); !ok || got != 0 {
 		t.Errorf("first picture matched object %d, want 0", got)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/sarielhp/relatex/internal/typstsource/core"
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
 	"github.com/sarielhp/relatex/internal/typstsource/numbering"
+	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
 	"github.com/sarielhp/relatex/internal/typstsource/slides"
 	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 	"maps"
@@ -26,9 +27,9 @@ func headingBreak(ctx *core.Ctx, node *paperdoc.Node, level int) string {
 
 // chapterBreak is the recorded page break before a chapter heading: a new page when the
 // heading's printed page follows the preceding content's, odd-page when it was odd and the
-// page setup is two-sided (a one-sided book's chapters open on any page).
+// page setup is two-sided (a one-sided book's chapters open on any page). The title of a part that has a page of its own is like one.
 func chapterBreak(ctx *core.Ctx, id string, level int) string {
-	chapter := false
+	chapter := level == 1 && partPage(ctx, id)
 	for node := ctx.Node(id); level == 1 && node != nil; node = parentOf(ctx, node) {
 		if node.Semantics != nil && strtext.PtrText(node.Semantics.Counter) == "chapter" {
 			chapter = true
@@ -42,26 +43,77 @@ func chapterBreak(ctx *core.Ctx, id string, level int) string {
 	if len(pages) == 0 {
 		return ""
 	}
-	order := ctx.Doc.Document.MainBlockOrder
-	if len(order) == 0 {
-		order = ctx.Doc.Document.BlockOrder
-	}
-	before := 0
-	for _, block := range order {
-		if block == id {
-			break
-		}
-		if blockPages := ctx.Page.Printed.Of(block); len(blockPages) > 0 {
-			before = max(before, blockPages[len(blockPages)-1])
-		}
-	}
+	before := pageBefore(ctx, id)
 	if before == 0 || pages[0] <= before {
 		return ""
 	}
-	if ctx.Page.TwoSided && pages[0]%2 == 1 {
-		return "#pagebreak(to: \"odd\")"
+	mark := ""
+	if id == ctx.Page.MainHeading {
+		mark = "\n" + pagesetup.MainMark
 	}
-	return "#pagebreak()"
+	if ctx.Page.TwoSided && pages[0]%2 == 1 {
+		if behindPart(ctx, id) && !pagesetup.Decorated(ctx.Doc.Document, pages[0]-1) {
+			return "#page(header: none, footer: none)[]\n#pagebreak(weak: true, to: \"odd\")" + mark
+		}
+		return "#pagebreak(to: \"odd\")" + mark
+	}
+	return "#pagebreak()" + mark
+}
+
+// partPage tells whether the block is the title of a part with nothing below it on its page but another line of the title.
+func partPage(ctx *core.Ctx, id string) bool {
+	node := ctx.Node(id)
+	if node == nil || node.Semantics == nil || strtext.PtrText(node.Semantics.Counter) != "part" {
+		return false
+	}
+	own := ctx.Page.Printed.Of(id)
+	order := ctx.Doc.Document.MainBlockOrder
+	for _, next := range order[slices.Index(order, id)+1:] {
+		pages := ctx.Page.Printed.Of(next)
+		if len(own) == 0 || len(pages) == 0 {
+			continue
+		}
+		if below := pages[0] <= own[len(own)-1]; !below || ctx.Node(next).Type != "heading" {
+			return !below
+		}
+	}
+	return false
+}
+
+// behindPart tells whether the heading stands two pages behind the title page of a part, whose back is blank.
+func behindPart(ctx *core.Ctx, id string) bool {
+	order := ctx.Doc.Document.MainBlockOrder
+	at := slices.Index(order, id)
+	for at--; at >= 0; at-- {
+		if pages := ctx.Page.Printed.Of(order[at]); len(pages) > 0 {
+			return partPage(ctx, order[at]) && ctx.Page.Printed.Of(id)[0] == pages[len(pages)-1]+2
+		}
+	}
+	return false
+}
+
+// pageBefore is the last page that something before the block is printed on, 0 for none.
+func pageBefore(ctx *core.Ctx, id string) int {
+	state := headings(ctx)
+	if state.pagesBefore == nil {
+		state.pagesBefore = map[string]int{}
+		order := ctx.Doc.Document.MainBlockOrder
+		if len(order) == 0 {
+			order = ctx.Doc.Document.BlockOrder
+		}
+		last := 0
+		for _, block := range order {
+			state.pagesBefore[block] = last
+			if pages := ctx.Page.Printed.Of(block); len(pages) > 0 {
+				last = max(last, pages[len(pages)-1])
+			}
+		}
+		state.pagesBefore[""] = last
+	}
+	if before, ok := state.pagesBefore[id]; ok {
+		return before
+	}
+	return state.pagesBefore[""]
 }
 
 // runinTitle: a run-in heading's title as the paragraph sets it: the title spans' own styling
@@ -145,7 +197,10 @@ func headingTitle(ctx *core.Ctx, env core.Env, node *paperdoc.Node, info *headin
 // wraps the last run, so the stop is gone even when that run is italic or raw.
 func dropTrailingTitleStop(spans []*paperdoc.Span) {
 	for _, span := range slices.Backward(spans) {
-		if span.Type != "text" || span.LineBreak || span.Text == nil {
+		switch {
+		case span.Type == "math", span.Type == "image", span.Type == "reference", span.Type == "citation":
+			return // "0.$5$": the stop is none of the title's end
+		case span.Type != "text" || span.LineBreak || span.Text == nil:
 			continue
 		}
 		if trimmed, found := strings.CutSuffix(*span.Text, "."); found {
@@ -175,7 +230,7 @@ func headingLine(ctx *core.Ctx, info *headingInfo, directive numbering.HeadingDi
 	if directive.Shifted != nil && info.printed != nil {
 		return shiftedHeadingLine(ctx, info, directive, title, label)
 	}
-	if directive.Unnumbered && headingNumberingActive(ctx) {
+	if directive.Unnumbered && headings(ctx).numbered {
 		return fmt.Sprintf("#heading(level: %d, numbering: none)[%s]%s", info.level, title, ctx.LabelSuffix(label, false, nil))
 	}
 	return strings.Repeat("=", info.level) + " " + title + ctx.LabelSuffix(label, headingLabel(ctx, label, info), nil)
@@ -192,7 +247,7 @@ func shiftedHeadingLine(ctx *core.Ctx, info *headingInfo, directive numbering.He
 	for index, item := range directive.Shifted {
 		values[index] = item.String()
 	}
-	line := fmt.Sprintf("#heading(level: %d, numbering: _ => %s)[%s]", info.level, strtext.TypstString(printed), title)
+	line := fmt.Sprintf("#heading(level: %d, numbering: (..) => %s)[%s]", info.level, strtext.TypstString(printed), title)
 	suffix := ctx.LabelSuffix(label, headingLabel(ctx, label, info), nil)
 	if suffix != "" {
 		headings(ctx).shiftedLabels[ctx.Labels.Typst(label)] = strtext.TypstString(printed)
@@ -313,15 +368,6 @@ func splitKeeping(text string) []string {
 	return tokens
 }
 
-func headingNumberingActive(ctx *core.Ctx) bool {
-	for _, directive := range headings(ctx).headingPlan {
-		if directive.Numbering != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // sectionReset: a new top-level section: section-relative series start again.
 func sectionReset(ctx *core.Ctx, info *headingInfo) { ctx.Counters.EnterSection(info.number) }
 
@@ -395,8 +441,14 @@ func runinReset(info *headingInfo) []string {
 	if info.level != 1 {
 		return nil
 	}
-	return []string{"#context { for c in ltd-reset.get() { c.update(0) } }"}
+	return []string{runinRestart}
 }
+
+const runinRestart = "#context { for c in ltd-reset.get() { c.update(0) } }"
+
+// WithoutRestarts is the text of a document with no series that a section restarts: its run-in headings restart nothing, and the
+// state that names the series is not defined.
+func WithoutRestarts(body string) string { return strings.ReplaceAll(body, runinRestart+"\n", "") }
 
 // RunIn reports whether the heading is run in (its paragraph continues on its line).
 func (s *headingState) RunIn(id string) bool {

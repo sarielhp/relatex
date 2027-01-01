@@ -31,7 +31,7 @@ func TestDocumentAssemblyRefusesMissingReadingAndInvalidDocument(t *testing.T) {
 }
 
 func TestCropsAndPictureTextReturnMalformedEvidence(t *testing.T) {
-	_, err := assets.ReadCrops(nil, "", nil)
+	_, err := assets.ReadCrops(nil, "", nil, nil)
 	exactRefusal(t, err, `key not found: "blocks"`, true)
 	err = assets.AddPictureText("", nil, nil, nil, "", nil)
 	exactRefusal(t, err, `key not found: "assets"`, true)
@@ -174,7 +174,7 @@ func TestFrontMatterAdaptersReturnRefusals(t *testing.T) {
 	doc.Extra = map[string]any{"external_links": map[string]any{"items": []any{}}}
 	_, err := frontMailtos(doc, nil)
 	exactRefusal(t, err, "expected an object, got []interface {}", false)
-	record := &frontRecord{frontpage.Frontmatter{Authors: []frontpage.Author{{Emails: []string{"invalid"}}}}}
+	record := &frontRecord{Frontmatter: frontpage.Frontmatter{Authors: []frontpage.Author{{Emails: []string{"invalid"}}}}}
 	if err = record.relink("../../..", doc); err == nil {
 		t.Fatal("invalid email declaration was accepted")
 	}

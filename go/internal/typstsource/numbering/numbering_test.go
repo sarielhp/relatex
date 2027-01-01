@@ -279,3 +279,13 @@ func TestInvalidRomanNumeralsDoNotPanic(t *testing.T) {
 		}
 	}
 }
+
+// "01" is no 1: a counter does not print it.
+func TestANumberWithAZeroInFrontIsPrintedAsItIs(t *testing.T) {
+	if got, ok := ParseComponent("01"); ok {
+		t.Errorf("01 is %v", got)
+	}
+	if _, ok := ParseComponent("0"); !ok {
+		t.Error("0 is no number")
+	}
+}

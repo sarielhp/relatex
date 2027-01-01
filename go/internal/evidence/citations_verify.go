@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -8,6 +9,15 @@ import (
 
 	"github.com/sarielhp/relatex/internal/omap"
 )
+
+// errSeveralLists: nothing tells to which of several lists a key leads.
+var errSeveralLists = failError("A key of several bibliographies")
+
+// citedKey is a key of a citation.
+type citedKey struct {
+	citation int64
+	key      string
+}
 
 func (c *citationEvidence) bibliography() error {
 	frames, err := c.index("bibliography_begin", "bibliography")
@@ -41,7 +51,9 @@ func (c *citationEvidence) bibliography() error {
 		return err
 	}
 	c.byKey = map[string]bibTarget{}
+	c.sameKey = map[string][]bibTarget{}
 	c.numbers = map[int64]string{}
+	c.bySection = sectionsMatter(c.entries, frames)
 	var bibErr error
 	c.entries.Each(func(id int64, entry CitationEvent) {
 		if bibErr != nil {
@@ -90,9 +102,39 @@ func (c *citationEvidence) checkBibEntry(id int64, entry CitationEvent, anchors,
 			Code: "bibliography_key_repeated", Key: entry.Key, Entry: id, Shadowed: previous.entry,
 		})
 	}
-	c.byKey[entry.Key] = bibTarget{entry: id, number: number, counter: normalizedLabel(counters[id])}
+	target := bibTarget{entry: id, bibliography: entry.Bibliography, section: c.listed(frame.Section), number: number, counter: normalizedLabel(counters[id])}
+	c.byKey[entry.Key] = target
+	c.sameKey[entry.Key] = append(c.sameKey[entry.Key], target)
 	c.numbers[id] = number
 	return nil
+}
+
+// sectionsMatter reports whether biblatex's reference sections are needed to tell where a key leads: there are lists of several sections, or a
+// key stands in several lists (a list of the books and one of all works).
+func sectionsMatter(entries, frames *omap.Map[int64, CitationEvent]) bool {
+	first, matter := int64(0), false
+	lists := map[string]int64{}
+	entries.Each(func(_ int64, entry CitationEvent) {
+		frame, _ := frames.Get(entry.Bibliography)
+		if frame.Section == 0 {
+			return
+		}
+		if first == 0 {
+			first = frame.Section
+		}
+		list, known := lists[entry.Key]
+		matter = matter || frame.Section != first || known && list != entry.Bibliography
+		lists[entry.Key] = entry.Bibliography
+	})
+	return matter
+}
+
+// listed is a reference section where the sections matter, else 0.
+func (c *citationEvidence) listed(section int64) int64 {
+	if !c.bySection {
+		return 0
+	}
+	return section
 }
 
 func (c *citationEvidence) mergedNumbers(anchors *omap.Map[int64, CitationEvent], printed bool) (map[int64]string, error) {
@@ -113,6 +155,8 @@ func (c *citationEvidence) mergedNumbers(anchors *omap.Map[int64, CitationEvent]
 		recorded := anchor.Number
 		number := &recorded
 		switch {
+		case recorded == "" && anchor.Source == biblatexSource:
+			// Every entry of biblatex has the label its style gives it; an author-year or author-title style gives none.
 		case recorded == "":
 			number = previous[entry.Bibliography]
 			if printed && number != nil && *number == "" {
@@ -161,19 +205,10 @@ func (c *citationEvidence) checkHyperlink(id int64, link CitationEvent, ends *om
 	if !slices.Contains(keys, link.Key) {
 		return failError("Hyperlink key outside citation cluster")
 	}
-	target, err := c.target(link.Key)
-	if err != nil {
-		return err
-	}
-	number := target.counter
-	if numberedLabel.MatchString(number) {
-		number = strings.TrimSuffix(number, ".")
-	}
-	if number != normalizedLabel(link.Number) {
-		c.warnings = append(c.warnings, CitationWarning{
-			Code: "citation_link_number_differs", CitationLink: id, Key: link.Key,
-			Recorded: link.Number, Bibliography: number,
-		})
+	if !c.nowhere(link.Citation, link.Key) {
+		if err = c.checkLinkNumber(id, link); err != nil {
+			return err
+		}
 	}
 	end, err := fetchEvent(ends, id)
 	if err != nil {
@@ -192,12 +227,90 @@ func (c *citationEvidence) checkHyperlink(id int64, link CitationEvent, ends *om
 	return nil
 }
 
+// checkLinkNumber warns of a link that printed another number than its entry has.
+func (c *citationEvidence) checkLinkNumber(id int64, link CitationEvent) error {
+	target, err := c.targetOf(link.Citation, link.Key)
+	if errors.Is(err, errSeveralLists) || c.unclear[citedKey{link.Citation, link.Key}] {
+		return nil // the citation loses this link (verify)
+	}
+	if err != nil {
+		return err
+	}
+	number := target.counter
+	if numberedLabel.MatchString(number) {
+		number = strings.TrimSuffix(number, ".")
+	}
+	if number != normalizedLabel(link.Number) {
+		c.warnings = append(c.warnings, CitationWarning{
+			Code: "citation_link_number_differs", CitationLink: id, Key: link.Key,
+			Recorded: link.Number, Bibliography: number,
+		})
+	}
+	return nil
+}
+
 func (c *citationEvidence) target(key string) (bibTarget, error) {
 	target, ok := c.byKey[key]
 	if !ok {
 		return bibTarget{}, LookupError{Message: "key not found: \"" + key + "\""}
 	}
 	return target, nil
+}
+
+// targetOf is the entry a citation leads to with a key: the last one of the key, as in the whole document. A key that stands in several
+// bibliographies leads to the one of its reference section (biblatex); otherwise (multibib, bibunits) it is refused unless the citation printed the number of that entry and no other one has it.
+func (c *citationEvidence) targetOf(citation int64, key string) (bibTarget, error) {
+	if entry, found := c.inSection(citation, key); found {
+		return entry, nil
+	}
+	last, err := c.target(key)
+	elsewhere := func(entry bibTarget) bool { return entry.bibliography != last.bibliography }
+	if err != nil || c.links == nil || !slices.ContainsFunc(c.sameKey[key], elsewhere) {
+		return last, err
+	}
+	printed, others := false, false
+	c.links.Each(func(_ int64, link CitationEvent) {
+		if link.Citation != citation || link.Key != key {
+			return
+		}
+		printed = true
+		for _, entry := range c.sameKey[key] {
+			others = others || (entry.counter == normalizedLabel(link.Number)) != (entry == last)
+		}
+	})
+	if !printed || others {
+		return bibTarget{}, errSeveralLists
+	}
+	return last, nil
+}
+
+func (c *citationEvidence) callSection(citation int64) int64 {
+	if c.calls == nil {
+		return 0
+	}
+	call, _ := c.calls.Get(citation)
+	return c.listed(call.Section)
+}
+
+// inSection is the entry of a key in the reference section of a citation: the first one, where biblatex puts the link's target.
+func (c *citationEvidence) inSection(citation int64, key string) (bibTarget, bool) {
+	section := c.callSection(citation)
+	at := slices.IndexFunc(c.sameKey[key], func(entry bibTarget) bool { return section != 0 && entry.section == section })
+	if at < 0 {
+		return bibTarget{}, false
+	}
+	return c.sameKey[key][at], true
+}
+
+// nowhere reports whether a citation leads to no entry with a key: its reference section has none, and the lists of several others do. The
+// link of the ordinary PDF is dead there too.
+func (c *citationEvidence) nowhere(citation int64, key string) bool {
+	entries := c.sameKey[key]
+	if c.callSection(citation) == 0 || len(entries) == 0 {
+		return false
+	}
+	_, found := c.inSection(citation, key)
+	return !found && slices.ContainsFunc(entries, func(entry bibTarget) bool { return entry.bibliography != entries[0].bibliography })
 }
 
 func (c *citationEvidence) undefinedKey(key string) bool {
@@ -323,20 +436,36 @@ func (c *citationEvidence) verify() (CitationReportResult, error) {
 			return CitationReportResult{}, LookupError{Message: "key not found: " + itoa(id)}
 		}
 		for _, key := range keys {
-			if c.undefinedKey(key) {
-				c.warnings = append(c.warnings, CitationWarning{Code: "citation_key_undefined", Citation: id, Key: key})
-				continue
-			}
-			target, tErr := c.target(key)
-			if tErr != nil {
-				return CitationReportResult{}, tErr
-			}
-			if !slices.Contains(retainedEntries, target.entry) {
-				return CitationReportResult{}, failError("Citation target is not retained")
+			if err := c.checkRetainedKey(id, key, retainedEntries); err != nil {
+				return CitationReportResult{}, err
 			}
 		}
 	}
 	return c.summary(citations, bibliography, retainedCalls, retainedEntries)
+}
+
+// checkRetainedKey warns where a key of a retained citation has no retained entry, and returns an error where its entry cannot be told at all.
+func (c *citationEvidence) checkRetainedKey(id int64, key string, retainedEntries []int64) error {
+	if c.undefinedKey(key) {
+		c.warnings = append(c.warnings, CitationWarning{Code: "citation_key_undefined", Citation: id, Key: key})
+		return nil
+	}
+	if c.nowhere(id, key) {
+		c.warnings = append(c.warnings, CitationWarning{Code: "citation_key_not_in_section", Citation: id, Key: key})
+		return nil
+	}
+	target, tErr := c.targetOf(id, key)
+	if c.unclear[citedKey{id, key}] {
+		tErr = errSeveralLists
+	}
+	if tErr != nil && !errors.Is(tErr, errSeveralLists) {
+		return tErr
+	}
+	if tErr != nil || !slices.Contains(retainedEntries, target.entry) {
+		c.unclear[citedKey{id, key}] = true
+		c.warnings = append(c.warnings, CitationWarning{Code: "citation_key_unclear", Citation: id, Key: key})
+	}
+	return nil
 }
 
 func uniqueIdentities(slots []citationSlot) []int64 {
@@ -377,6 +506,9 @@ func (c *citationEvidence) summary(citations, bibliography []citationSlot, retai
 			continue
 		}
 		seen[slot.link] = true
+		if event, _ := c.links.Get(slot.link); c.nowhere(event.Citation, event.Key) || c.unclear[citedKey{event.Citation, event.Key}] {
+			continue
+		}
 		link, err := c.citationLink(slot.link)
 		if err != nil {
 			return CitationReportResult{}, err
@@ -422,10 +554,10 @@ func (c *citationEvidence) citationCall(id int64) (CitationCallResult, error) {
 	keys, _ := c.keys.Get(id)
 	keyValues, targets := []string{}, []int64{}
 	for _, key := range keys {
-		if c.undefinedKey(key) {
+		if c.undefinedKey(key) || c.nowhere(id, key) || c.unclear[citedKey{id, key}] {
 			continue
 		}
-		target, err := c.target(key)
+		target, err := c.targetOf(id, key)
 		if err != nil {
 			return CitationCallResult{}, err
 		}
@@ -433,7 +565,7 @@ func (c *citationEvidence) citationCall(id int64) (CitationCallResult, error) {
 		targets = append(targets, target.entry)
 	}
 	return CitationCallResult{
-		ID: id, Keys: keyValues, Targets: targets,
+		ID: id, Keys: keyValues, Targets: targets, Section: c.callSection(id),
 		Ranges: c.retainedRanges("citation_retained", "citation", id),
 	}, nil
 }
@@ -443,8 +575,14 @@ func (c *citationEvidence) bibliographyEntry(id int64) (BibliographyEntryResult,
 	if err != nil {
 		return BibliographyEntryResult{}, err
 	}
+	section := int64(0)
+	for _, same := range c.sameKey[entry.Key] {
+		if same.entry == id {
+			section = same.section
+		}
+	}
 	return BibliographyEntryResult{
-		ID: id, Key: entry.Key, Number: c.numbers[id],
+		ID: id, Key: entry.Key, Number: c.numbers[id], Section: section,
 		Ranges: c.retainedRanges("bibliography_retained", "entry", id),
 	}, nil
 }
@@ -454,7 +592,7 @@ func (c *citationEvidence) citationLink(id int64) (CitationLinkResult, error) {
 	if err != nil {
 		return CitationLinkResult{}, err
 	}
-	target, err := c.target(link.Key)
+	target, err := c.targetOf(link.Citation, link.Key)
 	if err != nil {
 		return CitationLinkResult{}, err
 	}

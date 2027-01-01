@@ -37,7 +37,8 @@ type edit struct {
 type annotation struct {
 	sidecar  *figdesc.Sidecar
 	keys     bool
-	commands *regexp.Regexp // \includegraphics and the commands passing their options on to it
+	commands *regexp.Regexp   // \includegraphics and the commands passing their options on to it
+	presets  map[string]macro // the paper's commands, for the options one sets when it is given none
 }
 
 // annotateFile is file's source with the comment line of each mark before its line and each
@@ -145,6 +146,10 @@ func placeholderEdit(file *File, mark *Mark, context annotation) (edit, bool) {
 	options, after, has := argument(file.Text, end, '[', ']')
 	if !has {
 		mark.Placeholder, mark.Fix = key, fix
+		// The options that a command of the paper sets when it is given none stay in force: \newcommand{\pic}[2][width=12mm]{...}.
+		if preset := strings.TrimSpace(context.presets[commandName.FindStringSubmatch(file.Text[mark.Offset:])[1]].defaultArg); preset != "" {
+			key = preset + ", " + key
+		}
 		return edit{offset: end, text: "[" + key + "]"}, true
 	}
 	if _, given := keyValues(options)["alt"]; given {

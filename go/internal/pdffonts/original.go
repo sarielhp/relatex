@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/glyphnames"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // matchTolerance is how far (in em) two anchor points of "the same" outline may lie apart: a
@@ -113,7 +113,7 @@ func listFonts() []fcEntry {
 	if program == "" {
 		return nil
 	}
-	out, err := exec.Command(program, "-f", "%{file}\t%{family}\t%{style}\t%{postscriptname}\t%{index}\n").Output()
+	out, err := overload.Command(program, "-f", "%{file}\t%{family}\t%{style}\t%{postscriptname}\t%{index}\n").Output()
 	if err != nil {
 		return nil
 	}

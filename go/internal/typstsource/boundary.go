@@ -2,7 +2,10 @@ package typstsource
 
 import (
 	"os"
+	"strconv"
 
+	"github.com/sarielhp/relatex/internal/canonjson"
+	"github.com/sarielhp/relatex/internal/frontpage"
 	"github.com/sarielhp/relatex/internal/glyphowner"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/stagefail"
@@ -11,6 +14,7 @@ import (
 	"github.com/sarielhp/relatex/internal/typstsource/front"
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
 	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
+	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 )
 
 // Write is TypstSourceExport.new(document, directory:).write! and its losses: main.typ, its
@@ -43,17 +47,30 @@ func WriteWithLayout(document, layout map[string]any, owners, directory, root st
 }
 
 func reportToMap(r Report) map[string]any {
-	anchors := make([]any, len(r.AnchorLabels))
-	for index, name := range r.AnchorLabels {
-		anchors[index] = name
-	}
 	m := map[string]any{
 		"labels":                r.Labels,
 		"frozen_references":     r.FrozenReferences,
 		"unexpressed_citations": r.UnexpressedCitations,
 		"losses":                r.Losses,
 		"collapsed_displays":    r.CollapsedDisplays,
-		"anchor_labels":         anchors,
+		"anchor_labels":         canonjson.Strings(r.AnchorLabels),
+	}
+	if len(r.TitleBars) > 0 {
+		m["title_bars"] = canonjson.Strings(r.TitleBars)
+	}
+	if r.HeadsLeftOut != nil {
+		m["heads_left_out"] = map[string]any{"pages": int64(len(r.HeadsLeftOut.Pages)), "reason": r.HeadsLeftOut.String()}
+	}
+	if len(r.SystemFont) > 0 {
+		m["system_font"] = map[string]any{"characters": int64(len(r.SystemFont)), "reason": r.SystemFont.reason()}
+	}
+	if r.OneColumn != nil {
+		m["one_column"] = map[string]any{
+			"displays": int64(r.OneColumn.Displays), "widest_pt": strtext.RubyRound(r.OneColumn.Widest),
+			"needed_pt": strtext.RubyRound(r.OneColumn.Needed),
+			"column_pt": strtext.RubyRound(r.OneColumn.Column), "width_pt": strtext.RubyRound(r.OneColumn.Width),
+			"reason": r.OneColumn.String(),
+		}
 	}
 	if r.Bibliography != nil {
 		m["bibliography"] = bibReportToMap(r.Bibliography)
@@ -143,16 +160,25 @@ func decodeCitations(doc *paperdoc.Document) *core.Citations {
 			Blocks:     blocks,
 		})
 	}
-	return core.NewCitations(calls, entries)
+	links := map[int64]string{}
+	for _, value := range sliceOf(doc.Citations["links"]) {
+		link := markup.Object(value)
+		if id, err := strconv.ParseInt(markup.JSONToS(markup.Field(link, "id")), 10, 64); err == nil {
+			links[id] = markup.JSONToS(markup.Field(link, "key"))
+		}
+	}
+	return core.NewCitations(calls, entries).Linked(links)
 }
 
 func decodeFrontmatter(doc *paperdoc.Document) front.MatterData {
 	record, ok := doc.FrontmatterRecord()
-	if !ok {
+	// A title set by hand (decision 216) stays where the text prints it, in its own letters.
+	if !ok || record[frontpage.TitleInferredKey] == true {
 		return front.MatterData{}
 	}
 	data := front.MatterData{
 		Title:          markup.JSONToS(record["title"]),
+		TitleBlocks:    stringListAny(record["title_blocks"]),
 		AbstractBlocks: stringListAny(record["abstract_blocks"]),
 	}
 	for _, value := range sliceOf(record["authors"]) {
@@ -219,7 +245,7 @@ func printedPages(directory string) *pagesetup.PrintedPages {
 				tally.pages[owner] = append(tally.pages[owner], page.Number)
 			}
 			if index < len(page.Y) {
-				glyphs[owner] = append(glyphs[owner], pagesetup.Glyph{Page: page.Number, X: page.X[index], Y: page.Y[index]})
+				glyphs[owner] = append(glyphs[owner], pagesetup.Glyph{Page: page.Number, X: page.X[index], Y: page.Y[index], Text: glyphText(page, index)})
 				if tally.pages[owner][0] == page.Number {
 					tally.firstPageGlyph(owner, page.Y[index])
 				}
@@ -232,6 +258,14 @@ func printedPages(directory string) *pagesetup.PrintedPages {
 	}
 	return pagesetup.NewPrintedPages(tally.pages).WithTops(tally.tops).WithBaselines(dominantBaselines(tally.counts)).
 		WithGlyphs(glyphs).WithPictures(pictures)
+}
+
+// glyphText is the printed text of a page's glyph, "" when it has none.
+func glyphText(page glyphowner.Page, index int) string {
+	if index >= len(page.Text) {
+		return ""
+	}
+	return page.Text[index]
 }
 
 // printTally gathers, per owning node, its print pages and its glyph baselines on its first page.

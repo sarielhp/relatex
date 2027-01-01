@@ -20,6 +20,13 @@ func TestSeriesFollowTheSection(t *testing.T) {
 	if line := counters.ResetBySection("counter(x)"); line != "#ltd-reset.update(a => a + (counter(x),))" || !counters.Sectioned() {
 		t.Fatalf("ResetBySection = %q", line)
 	}
+	// \counterwithout: the sections restart it no more, and the document still has the list of those they restart.
+	if line := counters.KeepOverSections("counter(y)"); line != "" {
+		t.Fatalf("a counter no section restarts: %q", line)
+	}
+	if line := counters.KeepOverSections("counter(x)"); line != "#ltd-reset.update(a => a.filter(c => c != counter(x)))" || !counters.Sectioned() {
+		t.Fatalf("KeepOverSections = %q", line)
+	}
 }
 
 // A lone V after IV is roman; outside any section nothing matches a prefix, and Reset forgets the section.

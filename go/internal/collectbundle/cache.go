@@ -59,20 +59,55 @@ func lockPath(dir string) string {
 
 // WithDirLock executes fn while holding an exclusive lock beside dir.
 func WithDirLock(dir string, fn func() error) error {
-	path := lockPath(dir)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create lock parent %s: %w", filepath.Dir(path), err)
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	release, err := lockDir(dir, lockfile.Lock)
 	if err != nil {
-		return fmt.Errorf("open lock %s: %w", path, err)
-	}
-	defer func() { _ = file.Close() }()
-	if err := lockfile.Lock(file); err != nil {
 		return err
 	}
-	defer func() { _ = lockfile.Unlock(file) }()
+	defer release()
 	return fn()
+}
+
+// Hold keeps the bundle in dir as it is until release: a conversion reads it for as long as it exports, and
+// another conversion of the paper, or the pruning of the cache, waits or passes over it.
+func Hold(dir string) (release func(), err error) { return lockDir(dir, lockfile.LockShared) }
+
+// lockDir takes the lock beside dir. Pruning removes the lock file with its bundle, so a lock obtained on a
+// file that is gone meanwhile protects nothing, and is taken again on the new one.
+func lockDir(dir string, lock func(*os.File) error) (release func(), err error) {
+	path := lockPath(dir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("create lock parent %s: %w", filepath.Dir(path), err)
+	}
+	for {
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+		if err != nil {
+			return nil, fmt.Errorf("open lock %s: %w", path, err)
+		}
+		if err := lock(file); err != nil {
+			_ = file.Close()
+			return nil, err
+		}
+		if isAt(file, path) {
+			return func() { unlockAndClose(file) }, nil
+		}
+		unlockAndClose(file)
+	}
+}
+
+// unlockAndClose ends the lock first: Windows may keep the lock of a closed file for a while.
+func unlockAndClose(file *os.File) {
+	_ = lockfile.Unlock(file)
+	_ = file.Close()
+}
+
+// isAt is whether the open file is still the one its path names.
+func isAt(file *os.File, path string) bool {
+	held, err := file.Stat()
+	if err != nil {
+		return false
+	}
+	named, err := os.Stat(path)
+	return err == nil && os.SameFile(held, named)
 }
 
 // Touch updates dir's access and modification timestamps to now for LRU tracking.
@@ -187,6 +222,9 @@ func tryRemoveBundle(dir string) (bool, error) {
 		return false, nil
 	}
 	defer func() { _ = lockfile.Unlock(file) }()
+	if !isAt(file, path) {
+		return false, nil
+	}
 	if err := os.RemoveAll(dir); err != nil {
 		return false, fmt.Errorf("remove cached bundle %s: %w", dir, err)
 	}

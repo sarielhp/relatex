@@ -12,7 +12,7 @@ import (
 func TestFailedConversionSetsAsideStaleProducts(t *testing.T) {
 	parent := t.TempDir()
 	output := filepath.Join(parent, "output")
-	putFile(t, output, "manifest.json", "old")
+	putFile(t, output, "manifest.json", listOf("accessibility.json", "accessibility.html"))
 	putFile(t, output, "accessibility.json", `{"claim":"WCAG 2.2 AA"}`)
 	putFile(t, output, "accessibility.html", "old report")
 	putFile(t, output, "_work/attempt/log", "work")

@@ -32,7 +32,7 @@ that another candidate `\input`s or `\include`s; prefer candidates in the paper'
 The choice is recorded as `selection` in the input inventory (`layers/01-input/input/inventory.json`). Supply `--main FILE` if the paper
 and a separate supplement both remain candidates.
 
-**"No .tex file begins a document".** No `.tex` file has `\begin{document}` outside a comment;
+**"No .tex file … begins a document".** No `.tex` file has `\begin{document}` outside a comment;
 check the directory, or name the file with `--main`.
 
 **"Selected TeX installation lacks makeindex" (or bibtex, biber).** The TeX Live reLaTeX uses

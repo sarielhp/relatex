@@ -9,6 +9,9 @@ func validateLineBreak(span *Span) {
 		}
 		return
 	}
+	if span.BoxEnd && !span.LineBreak {
+		fail("Invalid end of a box")
+	}
 	if span.LineBreak && (span.Type != "text" || textOf(span.Text) != " ") {
 		fail("Invalid heading line break")
 	}

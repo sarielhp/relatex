@@ -45,11 +45,12 @@ func NewMembership(entities []printtree.Entity, leaves []printtree.Leaf) *Member
 		return m
 	}
 	tree := printtree.Build(entities, leaves, 0)
-	rows := rowCells{last: map[rowCopy]int64{}, pending: map[rowCopy][]slotRef{}, places: m.places}
+	rows := &rowCells{last: map[rowCopy]int64{}, pending: map[rowCopy][]slotRef{}, open: map[rowCopy]*textRun{}, places: m.places}
 	for _, i := range leafOrder(leaves) {
 		m.readLeaf(tree, leaves[i], rows)
 	}
 	m.clearPending(rows)
+	m.settleInsertions(tree, rows.runs)
 	return m
 }
 
@@ -67,7 +68,7 @@ func leafOrder(leaves []printtree.Leaf) []int {
 }
 
 // readLeaf records the place of one shipped glyph.
-func (m *Membership) readLeaf(tree *printtree.Tree, leaf printtree.Leaf, rows rowCells) {
+func (m *Membership) readLeaf(tree *printtree.Tree, leaf printtree.Leaf, rows *rowCells) {
 	found, ok := nearest(tree, leaf.BoxEntity)
 	if !ok || leaf.Owner == 0 {
 		return
@@ -93,12 +94,13 @@ func (m *Membership) readLeaf(tree *printtree.Tree, leaf printtree.Leaf, rows ro
 		if place.Cell == 0 {
 			rows.pending[shipped] = append(rows.pending[shipped], ref)
 		}
+		rows.print(shipped, found.entity, ref, leaf.Text)
 	}
 	m.places[ref] = place
 }
 
 // clearPending leaves a row's own text the table's own when no cell printed beside it.
-func (m *Membership) clearPending(rows rowCells) {
+func (m *Membership) clearPending(rows *rowCells) {
 	for _, refs := range rows.pending {
 		for _, ref := range refs {
 			place := m.places[ref]
@@ -108,15 +110,21 @@ func (m *Membership) clearPending(rows rowCells) {
 	}
 }
 
-// rowCells follows, per shipped row, the last of its cells that printed, and the row's own text waiting for its first.
+// rowCells follows, per shipped row, the last of its cells that printed, the row's own text waiting for its first, and the runs of that text.
 type rowCells struct {
 	last    map[rowCopy]int64
 	pending map[rowCopy][]slotRef
+	open    map[rowCopy]*textRun
+	runs    []*textRun
 	places  map[slotRef]areas.TablePlace
 }
 
 // enter: a glyph of cell (or of a table nested in it) printed in the shipped row; the row's own text before it joins it.
-func (r rowCells) enter(shipped rowCopy, cell int64) {
+func (r *rowCells) enter(shipped rowCopy, cell int64) {
+	if run := r.open[shipped]; run != nil {
+		run.next = cell
+		delete(r.open, shipped)
+	}
 	r.last[shipped] = cell
 	for _, waiting := range r.pending[shipped] {
 		inserted := r.places[waiting]
@@ -124,6 +132,17 @@ func (r rowCells) enter(shipped rowCopy, cell int64) {
 		r.places[waiting] = inserted
 	}
 	delete(r.pending, shipped)
+}
+
+// print adds a glyph of the row's own to the run of such text that is open in the shipped row.
+func (r *rowCells) print(shipped rowCopy, row *printtree.Entity, ref slotRef, text string) {
+	run := r.open[shipped]
+	if run == nil {
+		run = &textRun{row: row, before: r.last[shipped]}
+		r.open[shipped] = run
+		r.runs = append(r.runs, run)
+	}
+	run.refs, run.texts = append(run.refs, ref), append(run.texts, text)
 }
 
 // nearest walks the box chain up from a glyph's box entity to the nearest cell, row or table; a note ends it.

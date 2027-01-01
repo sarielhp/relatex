@@ -1,0 +1,11 @@
+---
+title: All pages
+---
+<h1>All pages</h1>
+<p>Every page of this site, by part.</p>
+{% for part in site.data.nav.parts %}
+<h2>{{ part.title }}</h2>
+<ul>
+{% for item in part.pages %}<li><a href="{{ item.url | relative_url }}">{{ item.title }}</a></li>
+{% endfor %}</ul>
+{% endfor %}

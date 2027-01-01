@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 const (
@@ -153,6 +155,21 @@ func DescribeFigure(cfg DescribeConfig, prompt, imagePath string) (DescribeResul
 	if err != nil {
 		return DescribeResult{}, err
 	}
+	return completeWithRetries(cfg, content, "described the figure")
+}
+
+// AskText sends prompt as one text-only user message to the configured OpenAI-compatible
+// endpoint, with the same retries and model fallback as DescribeFigure.
+func AskText(cfg DescribeConfig, prompt string) (DescribeResult, error) {
+	if len(cfg.Models) == 0 {
+		return DescribeResult{}, errors.New("no models configured for alt describe")
+	}
+	content := []any{map[string]any{"type": "text", "text": prompt}}
+	return completeWithRetries(cfg, content, "answered")
+}
+
+// completeWithRetries runs the attempts and model fallback over one message content.
+func completeWithRetries(cfg DescribeConfig, content []any, action string) (DescribeResult, error) {
 	client := cfg.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 300 * time.Second}
@@ -173,7 +190,7 @@ func DescribeFigure(cfg DescribeConfig, prompt, imagePath string) (DescribeResul
 		}
 		return DescribeResult{Text: ans, AnsweredBy: try.model, AttemptErrors: errs}, nil
 	}
-	return DescribeResult{AttemptErrors: errs}, fmt.Errorf("no model described the figure (%s)", strings.Join(errs, "; "))
+	return DescribeResult{AttemptErrors: errs}, fmt.Errorf("no model %s (%s)", action, strings.Join(errs, "; "))
 }
 
 func buildAttempts(models []string, firstEffort string) []describeAttempt {
@@ -359,7 +376,7 @@ func isPlainRaster(path, ext string) bool {
 	if ext == ".pdf" || ext == ".svg" {
 		return false
 	}
-	out, err := exec.Command("identify", "-format", "%w %h %A", path+"[0]").CombinedOutput()
+	out, err := overload.Command("identify", "-format", "%w %h %A", path+"[0]").CombinedOutput()
 	if err != nil {
 		return true
 	}
@@ -440,7 +457,7 @@ func findMagick() (string, error) {
 }
 
 func runTool(name string, args ...string) error {
-	out, err := exec.Command(name, args...).CombinedOutput()
+	out, err := overload.Command(name, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s failed: %s", name, strings.TrimSpace(truncateText(string(out), 200)))
 	}

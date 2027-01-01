@@ -55,6 +55,7 @@ func validateRecord(root string, data map[string]any) error {
 	}
 	doc := FromMap(data)
 	validateTyped(doc)
+	validateRuleAfterDoc(doc)
 	return validateRawExtras(root, data, nodes, doc)
 }
 
@@ -104,6 +105,7 @@ func BuildTyped(input BuildInput) (_ *Document, err error) {
 func ValidateTyped(doc *Document) (err error) {
 	defer returnFailure(&err)
 	validateTyped(doc)
+	validateRuleAfterDoc(doc)
 	return nil
 }
 

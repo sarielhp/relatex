@@ -7,7 +7,6 @@ import (
 	_ "image/jpeg" // decodes JPEG figures for OCR
 	_ "image/png"  // decodes PNG figures for OCR
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -16,6 +15,8 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/figscan"
+	"github.com/sarielhp/relatex/internal/overload"
+	"github.com/sarielhp/relatex/internal/pdfpage"
 )
 
 // What a draft rested on (decision 123 point 5): the figure's embedded Ipe source, a trace of its
@@ -122,7 +123,7 @@ func scanPDFPicture(data []byte, figure *figdesc.Figure, temp string) *figscan.F
 	}
 	defer func() { _ = os.RemoveAll(directory) }()
 	path, target := filepath.Join(directory, "figure.pdf"), filepath.Join(directory, "figure")
-	if os.WriteFile(path, data, 0o600) != nil || exec.Command(tool, rasterArgs(figure, path, target)...).Run() != nil {
+	if os.WriteFile(path, pdfpage.WholePaper(data, max(1, figure.Page)), 0o600) != nil || overload.Command(tool, rasterArgs(figure, path, target)...).Run() != nil {
 		return nil
 	}
 	rendered, err := os.ReadFile(target + ".png")
@@ -171,7 +172,7 @@ func filePageBox(path string, page int, name string) (figscan.Box, bool) {
 		return figscan.Box{}, false
 	}
 	number := strconv.Itoa(page)
-	output, err := exec.Command(tool, "-box", "-f", number, "-l", number, path).Output()
+	output, err := overload.Command(tool, "-box", "-f", number, "-l", number, path).Output()
 	if err != nil {
 		return figscan.Box{}, false
 	}

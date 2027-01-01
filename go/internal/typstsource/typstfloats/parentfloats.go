@@ -376,6 +376,11 @@ func WideFloatOptions(ctx *core.Ctx, node *paperdoc.Node) string {
 	if images >= 1 && stack > tallHeight {
 		return ", placement: auto"
 	}
+	// With a long caption a shorter image does the same; placed at the bottom, Typst moves it on to a
+	// column with room where auto and top run it off the page (papers4/0952 Fig. 3).
+	if images >= 1 && stack+floatCaptionHeight(ctx, node) > tallHeight {
+		return ", placement: bottom"
+	}
 	// A non-image float the model records as floating (a text figure or table) takes the
 	// placement LaTeX gave it too: Typst's default pins it in the column flow.
 	if recordedFloatPlacement(node) && images == 0 {
@@ -570,7 +575,7 @@ func floatBodyHeightLimit(ctx *core.Ctx, caption *paperdoc.Node) float64 {
 		return 0
 	}
 	if caption != nil {
-		textHeight -= floatLinePt(ctx, caption)
+		textHeight -= max(floatLinePt(ctx, caption), printedHeight(ctx, caption))
 	}
 	if textHeight <= 0 {
 		return 0
@@ -578,16 +583,16 @@ func floatBodyHeightLimit(ctx *core.Ctx, caption *paperdoc.Node) float64 {
 	return textHeight
 }
 
-// capFloatBodyHeight keeps a single-image float's image within the recorded page text height
+// capFloatBodyHeight keeps a float's images within the recorded page text height
 // under its caption: when the image's recorded displayed height exceeds that limit, the body is
 // set in an unbreakable layout that scales it down to the limit; a fitting figure is unchanged.
 func capFloatBodyHeight(ctx *core.Ctx, parts []*paperdoc.Node, caption *paperdoc.Node, wide bool, body string) string {
-	span := floatBodyImage(parts, caption)
-	if span == nil {
+	limit := floatBodyHeightLimit(ctx, caption)
+	if limit <= 0 {
 		return body
 	}
-	limit := floatBodyHeightLimit(ctx, caption)
-	if limit <= 0 || floatImageDisplayHeight(ctx, span, wide) <= limit {
+	span := floatBodyImage(parts, caption)
+	if span == nil && !stackTooTall(ctx, parts, caption, limit) || span != nil && floatImageDisplayHeight(ctx, span, wide) <= limit {
 		return body
 	}
 	if len(body) < 2 || body[0] != '[' || body[len(body)-1] != ']' {

@@ -69,9 +69,9 @@ func TestCaptureTrimsAndKeepsTheRawOutput(t *testing.T) {
 	expectPanic(t, "Capture", func() { Capture(commandHelper("stderr")...) })
 }
 func TestEnvironmentClearsTheTeXSearchVariables(t *testing.T) {
-	old := Workspace
-	t.Cleanup(func() { Workspace = old })
-	Workspace = t.TempDir()
+	old := Workspace()
+	t.Cleanup(func() { SetWorkspace(old) })
+	SetWorkspace(t.TempDir())
 	t.Setenv("TEXINPUTS", "leaked")
 	t.Setenv("BIBINPUTS", "leaked")
 	t.Setenv("KEEP_ME", "kept")
@@ -82,13 +82,13 @@ func TestEnvironmentClearsTheTeXSearchVariables(t *testing.T) {
 	}
 	_, leaked := values["BIBINPUTS"]
 	if leaked || values["TEXINPUTS"] != "mine" || values["EXTRA"] != "value" || values["KEEP_ME"] != "kept" ||
-		values["XDG_CACHE_HOME"] != filepath.Join(Workspace, "_cache") || values["XDG_CONFIG_HOME"] != filepath.Join(Workspace, "_config") {
+		values["XDG_CACHE_HOME"] != filepath.Join(Workspace(), "_cache") || values["XDG_CONFIG_HOME"] != filepath.Join(Workspace(), "_config") {
 		t.Fatalf("environment = %v", values)
 	}
-	if values[temporaryVariables()[0]] != filepath.Join(Workspace, "_tmp") {
+	if values[temporaryVariables()[0]] != filepath.Join(Workspace(), "_tmp") {
 		t.Fatalf("temporary directory = %v", values)
 	}
-	if info, err := os.Stat(filepath.Join(Workspace, "_cache")); err != nil || !info.IsDir() {
+	if info, err := os.Stat(filepath.Join(Workspace(), "_cache")); err != nil || !info.IsDir() {
 		t.Fatalf("workspace cache directory: %v", err)
 	}
 }
@@ -178,17 +178,17 @@ func TestToolIdentityAndDigests(t *testing.T) {
 	expectPanic(t, "FileDigest", func() { FileDigest(absent) })
 }
 func TestScratchLivesInTheWorkspaceOrTheRunsDirectory(t *testing.T) {
-	old := Workspace
-	t.Cleanup(func() { Workspace = old })
-	Workspace = t.TempDir()
+	old := Workspace()
+	t.Cleanup(func() { SetWorkspace(old) })
+	SetWorkspace(t.TempDir())
 	directory := Scratch("stage")
-	if filepath.Dir(directory) != filepath.Join(Workspace, "_scratch") || !strings.HasPrefix(filepath.Base(directory), "stage") {
+	if filepath.Dir(directory) != filepath.Join(Workspace(), "_scratch") || !strings.HasPrefix(filepath.Base(directory), "stage") {
 		t.Fatalf("Scratch = %q", directory)
 	}
 	runs := t.TempDir()
 	t.Setenv("RELATEX_RUNS_DIR", runs)
 	t.Setenv("RELATEX_CACHE_ROOT", "")
-	Workspace = ""
+	SetWorkspace("")
 	if directory, err := ReadScratch("stage"); err != nil || filepath.Dir(directory) != runs {
 		t.Fatalf("ReadScratch = %q, %v", directory, err)
 	}
@@ -198,7 +198,7 @@ func TestScratchLivesInTheWorkspaceOrTheRunsDirectory(t *testing.T) {
 	if directory, err := ReadScratch("stage"); err != nil || filepath.Dir(directory) != filepath.Join(cache, "tmp") {
 		t.Fatalf("ReadScratch = %q, %v", directory, err)
 	}
-	Workspace = writeFile(t)
+	SetWorkspace(writeFile(t))
 	if _, err := ReadScratch("stage"); err == nil {
 		t.Fatal("a scratch under a file was accepted")
 	}

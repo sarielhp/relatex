@@ -52,6 +52,8 @@ type DecorationGlyph struct {
 	HasText      bool
 	HasCandidate bool
 	HasPosition  bool
+	// Owner and Slot name the flow item that printed the glyph.
+	Owner, Slot int64
 }
 
 // DecorationCandidate is one candidate record referenced by decoration glyphs.
@@ -79,6 +81,8 @@ type Decoration struct {
 	Text      string
 	Runs      []DecorationRun
 	HasRuns   bool
+	Links     []DecorationLink
+	Images    []DecorationImage
 	Invalid   bool
 }
 
@@ -98,7 +102,8 @@ func decorationRows(glyphs []DecorationGlyph) (kept, unowned []DecorationGlyph) 
 }
 
 // decorationsOf types the kept decoration glyphs into one Decoration per (page, source, candidate).
-func decorationsOf(inputSHA256 string, candidates []DecorationCandidate, fonts []FontDeclaration, rows []DecorationGlyph, newStyles func() (TypedStyles, error)) ([]Decoration, error) {
+func decorationsOf(inputSHA256 string, candidates []DecorationCandidate, fonts []FontDeclaration, rows []DecorationGlyph, targets map[itemPlace]itemLink,
+	newStyles func() (TypedStyles, error)) ([]Decoration, error) {
 	byCandidate := map[int64][]DecorationCandidate{}
 	for _, cand := range candidates {
 		byCandidate[cand.Candidate] = append(byCandidate[cand.Candidate], cand)
@@ -136,6 +141,7 @@ func decorationsOf(inputSHA256 string, candidates []DecorationCandidate, fonts [
 			buildErr = err
 			return
 		}
+		dec.Links = decorationLinks(dec.Text, observed, targets)
 		result = append(result, dec)
 	})
 	return result, buildErr
@@ -312,6 +318,9 @@ func validateDecorationsTyped(decorations []Decoration, doc DocumentView) error 
 		}
 		if row.ID != wantID {
 			return failError("Page-decoration identity binding differs")
+		}
+		if err := validateNoticeMedia(row); err != nil {
+			return err
 		}
 		if row.HasRuns {
 			if err := validateDecorationRunsTyped(row); err != nil {

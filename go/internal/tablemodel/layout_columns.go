@@ -25,7 +25,14 @@ func (l *Layout) HeaderColumns() []int {
 		return *l.columns
 	}
 	columns, source := authorColumnIndices(l.Model.Data)
+	if columns == nil && describedTogether(l.Model.Data) {
+		l.columns, l.columnSource = &[]int{}, ""
+		return *l.columns
+	}
 	if columns == nil {
+		columns, source = l.cornerHeaderColumns(), HeaderFirstColumnCorner
+	}
+	if len(columns) == 0 && source != HeaderAuthor {
 		columns, source = l.ruledHeaderColumns(), HeaderFirstColumnRule
 	}
 	if len(columns) == 0 && source != HeaderAuthor {
@@ -36,6 +43,9 @@ func (l *Layout) HeaderColumns() []int {
 	}
 	if len(columns) == 0 && source != HeaderAuthor {
 		columns, source = l.inferredHeaderColumns(), HeaderFirstColumnInferred
+	}
+	if len(columns) == 0 && source != HeaderAuthor {
+		columns, source = l.pairColumns(), HeaderFirstColumnPairs
 	}
 	if len(columns) == 0 || !l.textual(source, l.headerColumnCell(columns)) {
 		columns, source = []int{}, ""
@@ -83,7 +93,7 @@ func (l *Layout) ruledHeaderColumns() []int {
 	bottom := rubynum.Float(rubynum.Sum(l.RowHeights))
 	boundaries := l.axisRules(verticalAxis)
 	full := func(boundary int) bool { return covers(boundaries[boundary], top, bottom) }
-	if !full(1) {
+	if !full(1) || l.proseColumn(0) {
 		return nil
 	}
 	if columns == 2 {

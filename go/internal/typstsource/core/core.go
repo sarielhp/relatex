@@ -29,20 +29,29 @@ type Env struct {
 	// AlgorithmFloat counts the algorithm floats whose body is being written.
 	AlgorithmFloat int
 	// AlgorithmNesting: the algorithm float's blocks are written as nested blocks with their bars and end
-	// ticks (code.AlgorithmBlocks), so a line's own bar and tick spans print nothing (code.NestingMark).
+	// ticks (code.algorithmBlocks), so a line's own bar and tick spans print nothing (code.NestingMark).
 	AlgorithmNesting bool
+	// AlgorithmFrame: the algorithm float draws the rules above and below its lines itself (code.AlgorithmSegments), so
+	// the line that holds one of them prints nothing for it.
+	AlgorithmFrame bool
 	// Wide: the float being rendered spans both columns.
 	Wide bool
 	// FloatWidthPt: recorded TeX container width of the enclosing float in bp, 0 when unknown.
 	FloatWidthPt float64
+	// TableRoomPt: the width a table has beside others in one row, 0 for one with the line to itself.
+	TableRoomPt float64
 	// ColorText and Upright: the text is set in a colour, or upright inside a slanted context.
 	ColorText, Upright bool
+	// Ground is the colour of the table cell the text is set on (contrast.CellFillOf), "" on the paper.
+	Ground string
 	// TableFloat is the table float whose body is being written, nil at the top level: wholeTable reads its caption
 	// and its recorded page span from it.
 	TableFloat *paperdoc.Node
 	// PageFloat: a page-wide float is being written (a two-column title block or abstract); Typst prints no note set
 	// in it, so a note called there is written after it (typstinline.ReleaseFloatNotes).
 	PageFloat bool
+	// UncalledNote: the page prints no mark where the note being written is set: its mark opens its entry only.
+	UncalledNote bool
 }
 
 // consumedNodes records the nodes that print nothing because another node printed them (a tag paragraph beside its

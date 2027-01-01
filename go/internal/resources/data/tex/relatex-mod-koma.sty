@@ -12,7 +12,8 @@
 % 875: its subsections were paragraphs). The levels below \section are observed there.
 \renewcommand{\ltd@komaheadings}{%
   \NewCommandCopy\ltd@scrstartsection\scr@startsection
-  \RenewDocumentCommand\scr@startsection{mmmmmm s o m}{%
+  \protected\def\scr@startsection##1##2##3##4##5##6{\ltd@heading@read{\ltd@scrstartsection@run{##1}{##2}{##3}{##4}{##5}{##6}}}%
+  \def\ltd@scrstartsection@run##1##2##3##4##5##6##7##8##9{%
     \ltd@flushpar
     \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',false,
       \ltd@afterskip@negative)}\ltd@pdfstring{##7}{##1}{##8}{##9}\fi
@@ -20,7 +21,7 @@
       {\ltd@scrstartsection{##1}{##2}{##3}{##4}{##5}{##6}*{##9}}
       {\IfNoValueTF{##8}
         {\ltd@scrstartsection{##1}{##2}{##3}{##4}{##5}{##6}{##9}}
-        {\ltd@scrstartsection{##1}{##2}{##3}{##4}{##5}{##6}[##8]{##9}}}%
+        {\ltd@scrstartsection{##1}{##2}{##3}{##4}{##5}{##6}[{##8}]{##9}}}%
     \ifnum##2>\@ne\ltd@afterskip@sign{##5}\directlua{ltd.heading('\luaescapestring{##1}-@startsection',true,
       \ltd@afterskip@negative)}\fi}}
 \PopDefaultHookLabel

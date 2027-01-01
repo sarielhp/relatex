@@ -3,6 +3,7 @@ package reading
 import (
 	"github.com/sarielhp/relatex/internal/area/tables"
 	"github.com/sarielhp/relatex/internal/areas"
+	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/notes"
 	"github.com/sarielhp/relatex/internal/printtree"
 )
@@ -16,7 +17,13 @@ type Areas struct {
 	Formulas areas.FormulasReader
 	Lists    areas.ListsReader
 	Headings areas.HeadingsReader
+	// WordInks is the page writer's and no construct's: papersource.New refuses to run without it.
+	WordInks WordInksReader
 }
+
+// WordInksReader makes black the words and numbers of a formula in several colours that the page writes as one element,
+// and says whether there was any; base is the document's text size in scaled points.
+type WordInksReader func(source string, colors []mathml.Ink, base int64) (inks []mathml.Ink, mixed bool)
 
 // ReadFloats reads float membership using the stream's context boxes.
 func (a Areas) ReadFloats(tree []printtree.Entity, contextBoxes map[int64]int64) areas.Floats {

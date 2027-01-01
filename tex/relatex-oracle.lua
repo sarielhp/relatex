@@ -323,9 +323,14 @@ function M.note_mark_hooks()
   -- A prefix wrapper, not a generic hook: LaTeX refuses cmd hooks on some classes' \@makefntext
   -- (revtex4: "Generic hooks cannot be added"), which stopped the build (papers/0087, 0210).
   if token.create('@makefntext').cmdname:match('call$') then
-    tex.sprint(luatexbase.registernumber('catcodetable@atletter'),
-      '\\let\\ltd@oracle@makefntext\\@makefntext' ..
-      '\\def\\@makefntext{\\directlua{require("relatex-oracle").note_text()}\\ltd@oracle@makefntext}')
+    local wrap = '\\let\\ltd@oracle@makefntext\\@makefntext' ..
+      '\\def\\@makefntext{\\directlua{require("relatex-oracle").note_text()}\\ltd@oracle@makefntext}'
+    -- A tagged document's footnote tagging (latex-lab-footnotes) replaces or patches \@makefntext at
+    -- begindocument and stops the build when it finds this wrapper: wrap its result afterwards.
+    if token.create('fnote_makefntext:n').cmdname:match('call$') then
+      wrap = '\\AddToHook{begindocument/end}{' .. wrap .. '}'
+    end
+    tex.sprint(luatexbase.registernumber('catcodetable@atletter'), wrap)
   end
   local command = token.create('@makefnmark')
   if not command.cmdname:match('call$') then

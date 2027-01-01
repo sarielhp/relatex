@@ -19,6 +19,7 @@ var All = []Role{
 	{Name: "list_item", Context: true, ReadingBlock: false, StructureNode: true, Document: "container", BlockAs: "", HTML: "special", Markdown: "li", Typst: "block", TypstSource: "children"},
 	{Name: "code", Context: true, ReadingBlock: false, StructureNode: true, Document: "container", BlockAs: "", HTML: "special", Markdown: "div", Typst: "block", TypstSource: "special"},
 	{Name: "framed", Context: true, ReadingBlock: true, StructureNode: true, Document: "container", BlockAs: "paragraph", HTML: "div", Markdown: "div", Typst: "block", TypstSource: "children"},
+	{Name: "quote", Context: false, ReadingBlock: false, StructureNode: false, Document: "container", BlockAs: "", HTML: "blockquote", Markdown: "blockquote", Typst: "block", TypstSource: "special"},
 	{Name: "figure_float", Context: false, ReadingBlock: false, StructureNode: false, Document: "container", BlockAs: "", HTML: "special", Markdown: "figure", Typst: "block", TypstSource: "special"},
 	{Name: "table_float", Context: false, ReadingBlock: false, StructureNode: false, Document: "container", BlockAs: "", HTML: "special", Markdown: "figure", Typst: "block", TypstSource: "special"},
 	{Name: "float_caption", Context: false, ReadingBlock: false, StructureNode: false, Document: "container", BlockAs: "", HTML: "special", Markdown: "figcaption", Typst: "block", TypstSource: "children"},

@@ -22,9 +22,9 @@ func (s *Source) bindThinSpaces(candidates map[reading.KernSlot]reading.ThinSpac
 				break
 			}
 			key := reading.KernSlot{Owner: owner, Slot: g.Slot[at]}
-			if candidate, known := candidates[key]; known {
-				gap, measured := page.gapAfter(at)
-				match := measured && gap == candidate.Width
+			if candidate, known := candidates[key]; known && !page.sameItem(at) {
+				gap, measured := page.gapAfter(at, candidate.Formula)
+				match := measured && (gap == candidate.Width || candidate.Formula && gap > candidate.Width && gap < 3*candidate.Width)
 				prior, seen := proved[key]
 				proved[key] = match && (!seen || prior) // each shipped copy must agree
 			}
@@ -42,12 +42,19 @@ func (s *Source) bindThinSpaces(candidates map[reading.KernSlot]reading.ThinSpac
 	return nil
 }
 
+// sameItem is whether the next glyph is of the same item: a formula is one, of many glyphs.
+func (p *glyphMapPage) sameItem(at int) bool {
+	g, next := &p.Glyphs, at+1
+	return next < min(len(g.Owner), len(g.Slot)) && g.Owner[next] == g.Owner[at] && g.Slot[next] == g.Slot[at]
+}
+
 // gapAfter is the distance, in sp, from the glyph at to the next flow item's
-// glyph, when both are unwarped neighbours of the same owner on one baseline.
-func (p *glyphMapPage) gapAfter(at int) (int64, bool) {
+// glyph, when both are unwarped neighbours of the same owner on one baseline; a formula may begin or end with a script.
+func (p *glyphMapPage) gapAfter(at int, formula bool) (int64, bool) {
+	const scriptStep = 10 << 16
 	g, next := &p.Glyphs, at+1
 	if next >= min(len(g.DX), len(g.DY), len(g.Owner), len(g.Slot), len(g.Flags), len(g.Font), len(g.Char), len(g.EX)) ||
-		g.Owner[next] != g.Owner[at] || g.Slot[next] != g.Slot[at]+1 || g.DY[next] != 0 ||
+		g.Owner[next] != g.Owner[at] || g.Slot[next] != g.Slot[at]+1 || !formula && g.DY[next] != 0 || max(g.DY[next], -g.DY[next]) > scriptStep ||
 		g.Flags[at]&(unknownPosition|lineEnd) != 0 || g.Flags[next]&unknownPosition != 0 {
 		return 0, false
 	}

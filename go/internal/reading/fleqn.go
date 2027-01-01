@@ -9,7 +9,7 @@ import (
 )
 
 // tagFormula is the MathML of a display that holds only an equation's printed number.
-var tagFormula = regexp.MustCompile(`\A<math[^>]*><mtext>([^<]*)</mtext></math>\z`)
+var tagFormula = regexp.MustCompile(`\A<math[^>]*><mtext(?: data-relatex-face="[^"]*")?>([^<]*)</mtext></math>\z`)
 
 // attachFlushLeftNumbers joins the number of a flush-left equation to its formula. With
 // amsmath's fleqn, the display is one line box: the formula is an inline formula of its own,
@@ -21,6 +21,8 @@ var tagFormula = regexp.MustCompile(`\A<math[^>]*><mtext>([^<]*)</mtext></math>\
 // alignment (\emdf@Ra, \emdf@La): no display math list exists, and the number is a text paragraph
 // of the equation's entity below (or, tags left, above) the formula's (fifth cohort 1354).
 func (e *Evidence) attachFlushLeftNumbers() {
+	e.attachQEDTagNumbers()
+	e.attachBarredNumbers()
 	tags := e.tagFormulas()
 	equations := e.equationEntities()
 	result := make([]*Block, 0, len(e.blocks))
@@ -397,7 +399,8 @@ var singleDisplays = map[string]bool{"equation": true, "equation*": true, "displ
 // promoteUnnumberedDisplays: a flush-left display too wide for its line and given a tag that
 // prints nothing (ntheorem's thmmarks end mark on an equation*) is set as a row of a display
 // alignment like an equation whose number does not fit, with no number row: its formula is a
-// prose block of the equation's entity, alone, and the display it is (the book 0003, 12 displays).
+// prose block of the equation's entity, alone, and the display it is (the book 0003, 12 displays). With ntheorem's amsmath option the
+// number below such a display comes in one paragraph with it (books/0004, (45.2)).
 func (e *Evidence) promoteUnnumberedDisplays() {
 	displays := map[string]bool{}
 	for _, record := range e.input.Diagnostics {
@@ -406,7 +409,7 @@ func (e *Evidence) promoteUnnumberedDisplays() {
 		}
 	}
 	for _, block := range e.blocks {
-		if displays[toS(block.Entity)] && flushLeftFormula(block, block) {
+		if displays[toS(block.Entity)] && (flushLeftFormula(block, block) || numberedFormula(block)) {
 			displayFormula(block)
 		}
 	}
@@ -468,6 +471,20 @@ func flushLeftFormula(formula, number *Block) bool {
 		}
 	}
 	return maths == 1
+}
+
+// numberedFormula is whether a paragraph is one formula and a number behind or before it, and nothing else.
+func numberedFormula(block *Block) bool {
+	formula, number := *block, *block
+	formula.Content, number.Content = nil, nil
+	for _, span := range block.Content {
+		if span.Type == "math" {
+			formula.Content = append(formula.Content, span)
+		} else {
+			number.Content = append(number.Content, span)
+		}
+	}
+	return flushLeftFormula(&formula, block) && isEquationNumber(&number)
 }
 
 func withoutSpaces(block *Block) []*Span {

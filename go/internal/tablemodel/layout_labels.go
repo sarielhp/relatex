@@ -59,10 +59,45 @@ func (l *Layout) inferredHeaderRows() []int {
 		written += boolCount(!blankCell(cell))
 		numbers += boolCount(numberCell(cell))
 	}
-	if labels < 2 || numbers < 2 || numbers*2 < written {
+	if labels < 2 || (numbers < 2 || numbers*2 < written) && !l.wordsOverFormulas() {
 		return nil
 	}
 	return []int{0}
+}
+
+// quantityPattern begins a number, with or without a unit ("5.11 MeV").
+var quantityPattern = regexp.MustCompile(`^[+\-−–±<>~≈]?[\s\p{Zs}]*[$€£]?\d`)
+
+// quantityText: text that begins with a number.
+func quantityText(cell *Cell) bool {
+	text, ok := cellText(cell)
+	return ok && quantityPattern.MatchString(text)
+}
+
+// wordsOverFormulas: some column of three or more has words in the first row and nothing but formulas, or formulas and
+// quantities, below it, two at least: a list of symbols under the names of its columns (papers6/0538), the parameters of several
+// objects (papers2/0349).
+func (l *Layout) wordsOverFormulas() bool {
+	columns := int(l.Model.Data.ColumnCount)
+	head, formulas, quantities, others := make([]bool, columns), make([]int, columns), make([]int, columns), make([]int, columns)
+	for _, cell := range l.Model.Data.Cells {
+		switch {
+		case cell.Row == 0:
+			head[cell.Column] = textCell(cell)
+		case FormulaCell(cell):
+			formulas[cell.Column]++
+		case quantityText(cell):
+			quantities[cell.Column]++
+		case !blankCell(cell):
+			others[cell.Column]++
+		}
+	}
+	for column := range columns {
+		if columns >= 3 && head[column] && formulas[column] > 0 && formulas[column]+quantities[column] >= 2 && others[column] == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // inferredHeaderColumns is [0] when the first column below the header rows is all words or formulas
@@ -75,7 +110,7 @@ func (l *Layout) inferredHeaderColumns() []int {
 	rows := l.HeaderRows()
 	labels, numbers, written := 0, 0, 0
 	for _, cell := range l.Model.Data.Cells {
-		if slices.Contains(rows, int(cell.Row)) {
+		if slices.Contains(rows, int(cell.Row)) || !l.writtenRow(int(cell.Row)) {
 			continue
 		}
 		if cell.Column == 0 {

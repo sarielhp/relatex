@@ -18,6 +18,9 @@ func nextStepHint(result ojson.Object, colour bool) string {
 	if hint == "" {
 		return ""
 	}
+	if uiInstalled() {
+		hint += " (or run relatex-ui)"
+	}
 	return paint("  Next:     "+hint, "2", colour) + "\n"
 }
 
@@ -25,21 +28,21 @@ func selectNextStep(result ojson.Object) string {
 	lines := diagnosticLines(result)
 	for _, line := range lines {
 		if strings.Contains(line, "[alt.unreviewed]") {
-			return "review figure drafts with relatex alt review (or run relatex-ui)"
+			return "review figure drafts with relatex alt review"
 		}
 	}
 	for _, line := range lines {
 		if strings.Contains(line, "[accessibility.violations]") {
-			return "open accessibility.html for open items (or run relatex-ui)"
+			return "open accessibility.html for open items"
 		}
 	}
 	for _, line := range lines {
 		if strings.Contains(line, "[accessibility.unmeasured]") {
-			return "certify in a browser with relatex --accessible (or run relatex-ui)"
+			return "certify in a browser with relatex --accessible"
 		}
 	}
 	if uncertifiedAccessibilityBuild(result) {
-		return "draft/review alt text or certify with relatex --accessible (or run relatex-ui)"
+		return "draft/review alt text or certify with relatex --accessible"
 	}
 	return ""
 }

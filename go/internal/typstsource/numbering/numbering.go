@@ -91,6 +91,9 @@ var (
 func ParseComponent(text string) (Component, bool) {
 	switch {
 	case digitsPattern.MatchString(text):
+		if len(text) > 1 && text[0] == '0' {
+			return Component{}, false // Typst counts 1, not 01
+		}
 		number, _ := new(big.Int).SetString(text, 10)
 		return Component{Value: Value{Number: number, Valid: true}, Kind: Arabic}, true
 	case (RomanPattern.MatchString(text) && len(text) > 1) || text == "I":
@@ -207,8 +210,19 @@ func (s *Series) SetSection(printed *string) {
 // Seen is Series#seen?: a number this series printed before (a restated theorem).
 func (s *Series) Seen(printed string) bool { return slices.Contains(s.Printed, stripRuby(printed)) }
 
-// Next is Series#next: the directives for the next element printed with printed.
+// Next is the directives for the next element printed with printed. The number 0 stands on its element as it is: the counter would have to
+// stand at -1 before it, which Typst has not.
 func (s *Series) Next(printed string) SeriesDirective {
+	if inner, ok := s.unwrap(printed); ok && !s.exactTag(printed) && inner[len(inner)-1].Value.Equal(intValue(0)) && s.modeFor(inner) != nil {
+		s.Printed = append(s.Printed, stripRuby(printed))
+		s.Value = s.Value.plus(1)
+		return SeriesDirective{Override: &printed}
+	}
+	return s.NextNote(printed)
+}
+
+// NextNote is Next for a footnote, which steps its counter itself (footnotes).
+func (s *Series) NextNote(printed string) SeriesDirective {
 	s.Printed = append(s.Printed, stripRuby(printed))
 	inner, ok := s.unwrap(printed)
 	var found *Mode
@@ -581,7 +595,10 @@ func startsSegment(entry parsedHeading, segment NumeralKind, topLevel int, recor
 		return true
 	}
 	kinds, known := recorded[entry.level]
-	return known && len(kinds) == len(entry.components) && kinds[len(kinds)-1] != entry.components[len(entry.components)-1].Kind
+	// A lone letter below sections numbered 5.1 is a short form too: an appendix whose subsections print
+	// "A", "B" under an unnumbered "Appendices" title (papers6/1124 printed them "6.3").
+	sameShape := len(entry.components) == 1 || len(kinds) == len(entry.components)
+	return known && sameShape && kinds[len(kinds)-1] != entry.components[len(entry.components)-1].Kind
 }
 
 // stepState: Typst steps a level: deeper levels go, missing ones are 0, this one counts up.

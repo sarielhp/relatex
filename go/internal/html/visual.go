@@ -26,7 +26,8 @@ const darkTheme = `color-scheme: dark; --bg: #1b1d22; --ink: #e9e6df; --muted: #
 //     outline, which changes no text colour.
 //   - forced-colors (Windows high contrast): the focus ring is the system Highlight; rules drawn in
 //     the text colour (TeX rules without a colour of their own, table rules), which are painted
-//     backgrounds the forced palette would drop, become CanvasText; structure borders
+//     backgrounds the forced palette would drop, become CanvasText; an author's box in
+//     a table cell, which stands behind text of the system's colour, is an outline; structure borders
 //     CanvasText; figures keep their own colours on white; text the author hid stays hidden.
 const visualStyle = `main [aria-hidden="true"][data-kind="math"], main [aria-hidden="true"][data-kind="text"] { visibility: hidden; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -36,6 +37,7 @@ a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px s
 	`.theorem, .proof, .theorem[class*="block-"] { border-left-color: CanvasText; } ` +
 	`[data-kind="rule"]:not([data-color]), [data-rule], [data-rich-rule] { forced-color-adjust: none; background: CanvasText !important; } ` +
 	`[data-rich-rule][data-rule-style] { background: var(--rule-image) !important; color: CanvasText; } ` +
+	`[data-area-fill] { background: Canvas !important; outline: 1px solid CanvasText; outline-offset: -1px; } ` +
 	`img, svg[data-kind="image"] { forced-color-adjust: none; background: #fff; } ` +
 	`main [aria-hidden="true"][data-kind="math"], main [aria-hidden="true"][data-kind="text"] { forced-color-adjust: none; color: transparent !important; } }
 `

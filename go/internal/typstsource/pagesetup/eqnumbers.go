@@ -3,6 +3,7 @@ package pagesetup
 import (
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 )
 
@@ -39,40 +40,64 @@ const (
 // setup's derived edges), isolated from what follows it (and, alone on its line, sharing
 // its baseline with the display), on at least eqTagsLeftMin lines.
 func tagsOnLeft(pages []LayoutPage, setup PageSetup) bool {
-	return tagCount(pages, setup) >= eqTagsLeftMin
+	left, _ := tagCount(pages, setup)
+	return left >= eqTagsLeftMin
 }
 
-// tagCount is the number of qualifying left-edge tags among the pages.
-func tagCount(pages []LayoutPage, setup PageSetup) int {
-	count := 0
+// tagCount is the number of qualifying tags among the pages at a column's left edge, and at its right edge.
+func tagCount(pages []LayoutPage, setup PageSetup) (left, right int) {
 	for index, page := range pages {
 		lefts := setup.columnLeftsFor(pageNumberOf(page, index))
 		for _, line := range pageLines(page) {
-			first := line[0]
-			if !eqTagNumber.MatchString(first.Text) || !atColumnLeft(eqWordSpan(first).lo, lefts) {
-				continue
+			first, last := line[0], line[len(line)-1]
+			if eqTagNumber.MatchString(first.Text) && standsApart(page, line, first, 1) &&
+				slices.ContainsFunc(lefts, func(edge float64) bool { return atEdge(eqWordSpan(first).lo - edge) }) {
+				left++
 			}
-			if len(line) > 1 && eqWordSpan(line[1]).lo-eqWordSpan(first).hi < eqTagMinGapPt {
-				continue
+			if eqTagNumber.MatchString(last.Text) && standsApart(page, line, last, -1) &&
+				slices.ContainsFunc(lefts, func(edge float64) bool { return atEdge(edge + setup.ColumnWidthPt() - eqWordSpan(last).hi) }) {
+				right++
 			}
-			if len(line) == 1 && !hasBaselinePartner(page, line[0]) {
-				continue
-			}
-			count++
 		}
 	}
-	return count
+	return left, right
 }
 
-// tagsOnLeft reads the body pages from mainStart one part at a time until enough
-// left-edge tags decide the side, so a tag after the margin sample window is still read.
-func (d LayoutData) tagsOnLeft(setup PageSetup, mainStart int) bool {
-	count := 0
+// standsApart: the tag ends its line on that side (1: it stands before the line's words, -1: after them) at a
+// distance no words of a sentence have, or alone in it beside the display on its baseline.
+func standsApart(page LayoutPage, line []LayoutWord, tag LayoutWord, side float64) bool {
+	if len(line) == 1 {
+		return hasBaselinePartner(page, tag, side)
+	}
+	next := line[1]
+	if side < 0 {
+		next = line[len(line)-2]
+	}
+	return eqGap(eqWordSpan(tag), eqWordSpan(next), side) >= eqTagMinGapPt
+}
+
+// eqGap is the room between the tag and a word on that side of it, negative where the word stands on the other side.
+func eqGap(tag, word eqSpan, side float64) float64 {
+	if side < 0 {
+		return tag.lo - word.hi
+	}
+	return word.lo - tag.hi
+}
+
+// withPrintedTagSide is the setup with the side on which the body pages from mainStart print their equation numbers,
+// as far as enough of them say so. The pages decide before TeX's own switch: a formula numbered by hand (\eqno, \leqno) has its number on
+// that side whatever amsmath and the class say (papers/0218, papers5/1441).
+func (d LayoutData) withPrintedTagSide(setup PageSetup, mainStart int) PageSetup {
+	onLeft, onRight := 0, 0
 	d.eachPage(mainStart, 0, func(page LayoutPage) bool {
-		count += tagCount([]LayoutPage{page}, setup)
-		return count >= eqTagsLeftMin
+		more, others := tagCount([]LayoutPage{page}, setup)
+		onLeft, onRight = onLeft+more, onRight+others
+		return max(onLeft, onRight) >= eqTagsLeftMin && onLeft != onRight
 	})
-	return count >= eqTagsLeftMin
+	if max(onLeft, onRight) >= eqTagsLeftMin && onLeft != onRight {
+		setup.TagsLeft = onLeft > onRight
+	}
+	return setup
 }
 
 // TagsLeftInPages reports whether the recorded pages print equation numbers at their
@@ -164,31 +189,26 @@ func eqWordSpan(word LayoutWord) eqSpan {
 	return span
 }
 
-// atColumnLeft is x at a column's left edge, within the slack above.
-func atColumnLeft(x float64, lefts []float64) bool {
-	for _, left := range lefts {
-		if edge := x - left; edge >= -2 && edge <= eqTagLeftSlackPt {
-			return true
-		}
-	}
-	return false
+// atEdge is a word so far inside a column's edge standing at it, within the slack above.
+func atEdge(inside float64) bool {
+	return inside >= -2 && inside <= eqTagLeftSlackPt
 }
 
 // eqBaselineSlackPt is how far a display's glyphs may sit from the tag's baseline.
 const eqBaselineSlackPt = 4.0
 
 // hasBaselinePartner reports whether another recorded line holds a word on the tag's
-// baseline to its right: a left-hand equation number is alone on its own line yet shares its
+// baseline on that side of it (1: to its right): a left-hand equation number is alone on its own line yet shares its
 // baseline with the display's math, while a list label or a caption word alone at the
 // edge has nothing beside it.
-func hasBaselinePartner(page LayoutPage, tag LayoutWord) bool {
+func hasBaselinePartner(page LayoutPage, tag LayoutWord, side float64) bool {
 	span := eqWordSpan(tag)
 	for _, word := range page.Words {
 		if word.Line == tag.Line || len(word.Boxes) == 0 {
 			continue
 		}
 		other := eqWordSpan(word)
-		if other.lo >= span.hi+eqTagMinGapPt && math.Abs(other.hiY-span.hiY) <= eqBaselineSlackPt {
+		if eqGap(span, other, side) >= eqTagMinGapPt && math.Abs(other.hiY-span.hiY) <= eqBaselineSlackPt {
 			return true
 		}
 	}

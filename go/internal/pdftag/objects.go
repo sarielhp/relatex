@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // pdfFile is a PDF as qpdf's JSON (version 2) shows it: every object by its key ("obj:N 0 R"),
@@ -42,7 +44,7 @@ type page struct {
 // listed before it in the patch refers to it (papers4 1005: a figure's CIDFont kept no
 // CIDToGIDMap). The copy draws the same; only its object numbers differ from the original's.
 func readCopy(qpdf, path, copyPath string) (*pdfFile, error) {
-	output, err := exec.Command(qpdf, "--object-streams=disable", path, copyPath).CombinedOutput()
+	output, err := overload.Command(qpdf, "--object-streams=disable", path, copyPath).CombinedOutput()
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 3) {
 		_ = os.Remove(copyPath)
@@ -355,7 +357,7 @@ func (f *pdfFile) write(output, scratch string) (string, error) {
 	if err = os.WriteFile(patchFile, data, 0o644); err != nil {
 		return "", fmt.Errorf("write %s: %w", patchFile, err)
 	}
-	run := exec.Command(f.qpdf, f.path, "--update-from-json="+patchFile, "--force-version=2.0",
+	run := overload.Command(f.qpdf, f.path, "--update-from-json="+patchFile, "--force-version=2.0",
 		"--object-streams=generate", output)
 	message, err := run.CombinedOutput()
 	var exit *exec.ExitError

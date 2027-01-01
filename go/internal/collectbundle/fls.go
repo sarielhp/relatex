@@ -92,6 +92,19 @@ func recordFLSPath(raw string, seen map[string]bool, target *[]string) {
 	*target = append(*target, path)
 }
 
+// BuildRoots are the probe directory a build ran in and its copy of the paper's root, from the recorder's
+// working directory: TeX runs in the main file's directory, which may lie below the copy's root
+// (decision 093). False when the directory is no build's.
+func BuildRoots(pwd string) (probe, working string, found bool) {
+	slash := filepath.ToSlash(pwd)
+	at := strings.LastIndex(slash+"/", "/external/working/")
+	if at < 0 {
+		return "", "", false
+	}
+	probe = filepath.FromSlash(slash[:at])
+	return probe, filepath.Join(probe, "external", "working"), true
+}
+
 // HashFLSDependencies parses flsPaths and computes SHA-256 and byte size for every
 // readable input file belonging to the project or local trees.
 func HashFLSDependencies(flsPaths []string, opts FLSHashOptions) ([]Dependency, error) {
@@ -123,6 +136,12 @@ func collectFLSFile(flsPath, projectRoot, workingDir, probeRoot string, extraRoo
 	if err != nil {
 		return err
 	}
+	// The recorder may be of an earlier attempt whose build is used again: the copy it names, not the
+	// probe sealed now, is where the recorded paths lie.
+	buildProbe, copied, built := BuildRoots(parsed.PWD)
+	if !built {
+		buildProbe, copied = parsed.PWD, parsed.PWD
+	}
 	outputSet := make(map[string]bool, len(parsed.Outputs))
 	for _, out := range parsed.Outputs {
 		outputSet[resolveRecorderPath(out, parsed.PWD, workingDir)] = true
@@ -132,8 +151,8 @@ func collectFLSFile(flsPath, projectRoot, workingDir, probeRoot string, extraRoo
 		if resolved == "" || outputSet[resolved] {
 			continue
 		}
-		candidate := mapToProjectRoot(resolved, workingDir, parsed.PWD, projectRoot)
-		if isEphemeralProbePath(candidate, probeRoot, parsed.PWD) {
+		candidate := mapToProjectRoot(resolved, workingDir, copied, projectRoot)
+		if isEphemeralProbePath(candidate, probeRoot, buildProbe) {
 			continue
 		}
 		if !shouldHashDependency(candidate, projectRoot, extraRoots, includeExternal) {
@@ -153,11 +172,11 @@ func collectFLSFile(flsPath, projectRoot, workingDir, probeRoot string, extraRoo
 	return nil
 }
 
-func isEphemeralProbePath(path, probeRoot, pwd string) bool {
+func isEphemeralProbePath(path, probeRoot, buildProbe string) bool {
 	if probeRoot != "" && isWithin(probeRoot, path) {
 		return true
 	}
-	return pwd != "" && isWithin(cleanAbs(pwd), path)
+	return buildProbe != "" && isWithin(cleanAbs(buildProbe), path)
 }
 
 func resolveRecorderPath(raw, pwd, workingDir string) string {
@@ -180,14 +199,14 @@ func resolveRecorderPath(raw, pwd, workingDir string) string {
 
 // mapToProjectRoot maps a file read from the engine's temporary working copy back to the
 // canonical source tree so edits to the author's files invalidate the cached bundle.
-func mapToProjectRoot(resolved, workingDir, pwd, projectRoot string) string {
+func mapToProjectRoot(resolved, workingDir, copied, projectRoot string) string {
 	if projectRoot == "" {
 		return resolved
 	}
 	if isWithin(projectRoot, resolved) {
 		return resolved
 	}
-	for _, base := range []string{workingDir, pwd} {
+	for _, base := range []string{workingDir, copied} {
 		if base == "" || !isWithin(base, resolved) {
 			continue
 		}
@@ -215,10 +234,11 @@ func shouldHashDependency(path, projectRoot string, extraRoots []string, include
 	if !includeExternal {
 		return false
 	}
-	return !isSystemTeXPath(path)
+	return !IsSystemTeXPath(path)
 }
 
-func isSystemTeXPath(path string) bool {
+// IsSystemTeXPath is whether a file belongs to an installed TeX tree or the system, not to the author.
+func IsSystemTeXPath(path string) bool {
 	slash := filepath.ToSlash(path)
 	for _, prefix := range []string{"/usr/", "/lib/", "/lib64/", "/opt/texlive/", "/etc/texmf/"} {
 		if strings.HasPrefix(slash, prefix) {

@@ -18,6 +18,8 @@ local positioned_attr = luatexbase.new_attribute('relatex.graphic.positioned')
 -- Beamer's shrink (M.shrink_picture) marks the literals of the pgfpicture that scales a frame's text as moving
 -- text: the glyph map trusts them (relatex-glyph-map.lua trusted_literal, state 5) and reads the scale.
 local shrink_state = 5
+-- accsupp's literals open and close a marked span and paint nothing (relatex-mod-accsupp.sty, decision 234).
+local span_state = 6
 local state_attr
 local function state_attribute()
   state_attr = state_attr or (luatexbase.attributes and luatexbase.attributes['relatex.graphic.state'])
@@ -238,6 +240,34 @@ function M.finish_picture()
   if tree and frame.id then tree.close_box('picture') end
   if frame.id then M.text_only(frame.id) end
 end
+-- PiCTeX fills its picture with copies of boxes made outside it (its plot symbol, a tree's node and leaf boxes):
+-- every node of the picture's list, still open when \endpicture begins, is the picture's, so that no dot or label of
+-- it reads as prose.
+local function claim(head, id)
+  for n in node.traverse(head) do
+    node.set_attribute(n, attr, id)
+    if n.id == hlist or n.id == vlist then claim(n.head, id) end
+  end
+end
+-- A PiCTeX picture (relatex-graphics.sty). An error here costs the picture its figure, never the document.
+local drawings = {}
+local function guarded(what, call, ...)
+  local ok, err = pcall(call, ...)
+  if not ok then texio.write_nl('term and log', 'relatex: PiCTeX picture, ' .. what .. ': ' .. tostring(err)) end
+  return ok
+end
+function M.begin_drawing()
+  local depth = #stack
+  guarded('begin', M.begin, 'pictex')
+  drawings[#drawings + 1] = #stack > depth
+end
+function M.claim_drawing()
+  local id = drawings[#drawings] and stack[#stack].id
+  if id then guarded('claim', function() claim(tex.nest[tex.nest.ptr].head, id) end) end
+end
+function M.finish_drawing()
+  if table.remove(drawings) and not guarded('finish', M.finish_picture) then tex.setattribute(attr, -0x7FFFFFFF) end
+end
 -- The picture being drawn: its context number, nil outside a picture or in a frame's drawing.
 function M.current()
   local frame = stack[#stack]
@@ -296,7 +326,8 @@ function M.retained(n, page)
   -- Beamer's shrink picture: its literals only place the frame's text (checked after graphic contexts so a
   -- real pgfpicture/TikZ figure nested inside a shrunk frame still records its retained graphic source).
   local state = state_attribute()
-  if state and node.has_attribute(n, state) == shrink_state then return end
+  local role = state and node.has_attribute(n, state)
+  if role == shrink_state or role == span_state then return end
   -- Some LuaTeX builds return the lookup key "data" for token-backed PDF
   -- literals (get_pdf_literal_direct_value has a duplicated type branch).
   -- That is not evidence of an empty/state-only literal. Reject uninspectable

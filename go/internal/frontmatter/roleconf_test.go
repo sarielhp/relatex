@@ -22,7 +22,7 @@ func TestRoleRecordDeclaresNamesSetApartBySpace(t *testing.T) {
 // reader's front matter of a run made before the class had a profile.
 
 // papers/0017 (ieeeconf, IEEEtran 1.6b): the addresses are \thanks notes labelled by the names' numbers; each author
-// gets the address of its number, and the note's e-mails, as many as the authors sharing it.
+// gets the address of its number; the addresses of the note's e-mail list are dealt out to them.
 func TestRoleRecordIeeeconfTypesTheNumberedNoteAddresses(t *testing.T) {
 	record := storeRecord(t, "papers-0017")
 	typed := typedFront(record)

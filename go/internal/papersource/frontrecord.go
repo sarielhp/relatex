@@ -12,6 +12,8 @@ import (
 
 type frontRecord struct {
 	frontpage.Frontmatter
+	// unboundEmails are the printed addresses of no author, which are links too.
+	unboundEmails []string
 }
 
 func buildMarkedFrontRecord(records []map[string]any, sha, title, mainPath string, authors []frontmatter.FrontAuthor) (*frontRecord, int, error) {
@@ -19,10 +21,10 @@ func buildMarkedFrontRecord(records []map[string]any, sha, title, mainPath strin
 	if err != nil {
 		return nil, 0, err
 	}
-	front := &frontRecord{frontpage.Frontmatter{
+	front := &frontRecord{Frontmatter: frontpage.Frontmatter{
 		Status: "source_bound", Language: frontpage.DefaultLanguage, Title: title,
 		Source: frontpage.SourceRef{Path: mainPath, SHA256: sha}, Decorations: rows,
-		Authors: slices.Clone(authors),
+		Authors: append([]frontmatter.FrontAuthor{}, authors...),
 	}}
 	return front, unowned, nil
 }
@@ -50,12 +52,16 @@ func (f *frontRecord) summary() FrontSummary {
 }
 
 func (f *frontRecord) relink(root string, document *paperdoc.Document) error {
-	declarations, err := frontpage.EmailDeclarationsTyped(f.Authors)
+	declarations, err := frontpage.EmailDeclarationsTyped(append(slices.Clone(f.Authors), frontmatter.FrontAuthor{Emails: f.unboundEmails}))
 	if err != nil {
 		return err
 	}
-	f.Links, err = document.ProjectFrontpageLinks(root, declarations)
-	return err
+	links, err := document.ProjectFrontpageLinks(root, declarations)
+	if err != nil {
+		return err
+	}
+	f.Links = links
+	return nil
 }
 
 func (f *frontRecord) applyNoteEmails(roles frontmatter.StreamData) (bool, []string, []string) {

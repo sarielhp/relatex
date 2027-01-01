@@ -143,6 +143,9 @@ func (r *cmdRunner) execAndStream(ctx context.Context, dir, bin string, args []s
 	r.broadcast("done", map[string]any{"exit_code": code, "ok": code == 0})
 }
 
+// longestLine is how much of a line of output, in bytes, is shown as one.
+const longestLine = 64 * 1024
+
 // execOne runs one command synchronously, printing and streaming its output like start does, and
 // returns the last 200 output lines and its error. The caller prints "$ cmd" and the [done] line.
 func (r *cmdRunner) execOne(ctx context.Context, dir, bin string, args []string) ([]string, error) {
@@ -160,21 +163,25 @@ func (r *cmdRunner) execOne(ctx context.Context, dir, bin string, args []string)
 		return []string{msg}, err
 	}
 	var lines []string
-	doneScan := make(chan struct{})
+	doneReading := make(chan struct{})
 	go func() {
-		scanner := bufio.NewScanner(pr)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		for scanner.Scan() {
-			line := scanner.Text()
+		defer close(doneReading)
+		// A line longer than the buffer comes in pieces: the pipe is read to its end, or the command would wait at it for ever.
+		output := bufio.NewReaderSize(pr, longestLine)
+		for {
+			piece, _, err := output.ReadLine()
+			if err != nil {
+				return
+			}
+			line := string(piece)
 			fmt.Println("  " + line)
 			r.broadcast("line", map[string]any{"text": line})
 			lines = appendCappedLine(lines, line)
 		}
-		close(doneScan)
 	}()
 	err := cmd.Wait()
 	_ = pw.Close()
-	<-doneScan
+	<-doneReading
 	_ = pr.Close()
 	return lines, err
 }

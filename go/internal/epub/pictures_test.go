@@ -41,3 +41,26 @@ func TestPackageLeavesOutFilesNoImgShows(t *testing.T) {
 		t.Errorf("left out %v (shown %s, inline %s)", left, shownFile, inlineFile)
 	}
 }
+
+// TestPackageIncludesSrcset1xCopyInManifest: a 1x downscaled PNG written beside its figure in
+// staging and named by srcset is carried into the EPUB manifest and archive, while the source
+// original stays out.
+func TestPackageIncludesSrcset1xCopyInManifest(t *testing.T) {
+	original := mediamodel.Encoded([]byte("orig-png-bytes"), "image/png")
+	shown := mediamodel.Encoded([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>`), "image/svg+xml")
+	asset := map[string]any{"schema_version": mediamodel.MediaVersion, "sha256": original["sha256"],
+		"representations": map[string]any{"original": original, "html": shown}}
+	document := map[string]any{
+		"block_order": []any{"b"},
+		"nodes": map[string]any{"b": map[string]any{"id": "b", "content": []any{
+			map[string]any{"type": "image", "id": "i1", "asset": original["sha256"], "source": "figs/box.png"},
+		}}},
+		"assets": map[string]any{"items": map[string]any{ojson.ToS(original["sha256"]): asset}},
+	}
+	p := preparePage(`<!DOCTYPE html><html lang="en"><head><title>T</title></head><body><main><p>` +
+		`<img src="figs/box.svg" srcset="figs/box-1x.png 1x, figs/box.svg 1.5x" alt="Box"/></p></main></body></html>`)
+	left := unshownFiles("../../..", document, p)
+	if left["figs/box.svg"] || left["figs/box-1x.png"] || !left["figs/box.png"] {
+		t.Fatalf("unexpected unshownFiles %v", left)
+	}
+}

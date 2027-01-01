@@ -11,67 +11,55 @@ import (
 	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 )
 
-// emailLine: one address as a mail link, with the mark the model printed before it; false when
-// the author blocks did not print it or an author's note already prints it.
-func emailLine(ctx *core.Ctx, env core.Env, author AuthorInfo, email string) (string, bool) {
-	marks, printed := fm(ctx).emailMarks[email]
-	if !(printed || printedInAuthorBlocks(ctx, email)) || emailInNotes(ctx, author, email) {
-		return "", false
-	}
+// printsEmail: whether the generated author block prints the address: the author blocks printed it, and no note of
+// the author does already.
+func printsEmail(ctx *core.Ctx, author AuthorInfo, email string) bool {
+	_, printed := fm(ctx).emailMarks[email]
+	return (printed || printedInAuthorBlocks(ctx, email)) && !emailInNotes(ctx, author, email)
+}
+
+// emailLine: one address as a mail link, with the mark the model printed before it.
+func emailLine(ctx *core.Ctx, env core.Env, email string) string {
 	line := "#link(" + strtext.TypstString("mailto:"+email) + ")[" + strtext.Escape(email) + "]"
-	if len(marks) > 0 {
-		line = "#super[" + renderMarks(ctx, env, marks) + "] " + line
+	if marks := fm(ctx).emailMarks[email]; len(marks) > 0 {
+		line = renderMarks(ctx, env, marks) + " " + line
 	}
-	return line, true
+	return line
 }
 
 var emailLabel = regexp.MustCompile(`(?i)\be-?mail\s*:`)
 
-// emailParts: the addresses the author blocks printed and no note prints, each with its mark.
-// Where the blocks print them under one label ("Email: a@x, b@y"), they print together under
-// that label, in the printed order, as LaTeX prints them.
-type emailItem struct {
-	author AuthorInfo
-	email  string
-}
-
-func emailParts(ctx *core.Ctx, env core.Env) []string {
-	list := []emailItem{}
+// emailLines: the addresses the author blocks printed and no note prints, a line each. Where the blocks print them
+// under one label ("Email: a@x, b@y"), they print together under that label, in the printed order, as LaTeX prints
+// them.
+func emailLines(ctx *core.Ctx) []authorLine {
+	list := []authorPiece{}
 	for _, author := range fm(ctx).authors {
 		for _, email := range author.Emails {
-			if _, ok := emailLine(ctx, env, author, email); ok {
-				list = append(list, emailItem{author, email})
+			if printsEmail(ctx, author, email) {
+				list = append(list, emailPiece(author, email))
 			}
 		}
 	}
-	parts := []string{}
+	lines := []authorLine{}
 	grouped := map[string]bool{}
 	if label, group := emailLabelGroup(ctx, list); label != "" {
-		rendered := []string{}
 		for _, item := range group {
-			if line, ok := emailLine(ctx, env, item.author, item.email); ok {
-				rendered = append(rendered, line)
-				grouped[item.email] = true
-			}
+			grouped[item.text] = true
 		}
-		if len(rendered) > 0 {
-			parts = append(parts, "#align(center)["+strtext.Escape(label)+" "+strings.Join(rendered, ", ")+"]")
-		}
+		lines = append(lines, authorLine{lead: strtext.Escape(label) + " ", pieces: group})
 	}
 	for _, item := range list {
-		if grouped[item.email] {
-			continue
-		}
-		if line, ok := emailLine(ctx, env, item.author, item.email); ok {
-			parts = append(parts, "#align(center)["+line+"]")
+		if !grouped[item.text] {
+			lines = append(lines, authorLine{pieces: []authorPiece{item}})
 		}
 	}
-	return parts
+	return lines
 }
 
 // emailLabelGroup: the label the author blocks print before a list of the eligible addresses
 // ("Email: f@x, g@y" inside the affiliation block), and those addresses in printed order.
-func emailLabelGroup(ctx *core.Ctx, list []emailItem) (string, []emailItem) {
+func emailLabelGroup(ctx *core.Ctx, list []authorPiece) (string, []authorPiece) {
 	for _, id := range fm(ctx).authorBlocks {
 		var text strings.Builder
 		for _, span := range markup.BlockSpans(ctx.Node(id)) {
@@ -85,23 +73,17 @@ func emailLabelGroup(ctx *core.Ctx, list []emailItem) (string, []emailItem) {
 			continue
 		}
 		rest := joined[loc[1]:]
-		group := []emailItem{}
+		group := []authorPiece{}
 		for _, item := range list {
-			if strings.Contains(rest, item.email) {
+			if strings.Contains(rest, item.text) {
 				group = append(group, item)
 			}
 		}
 		if len(group) == 0 {
 			continue
 		}
-		slices.SortStableFunc(group, func(a, b emailItem) int {
-			switch {
-			case strings.Index(rest, a.email) < strings.Index(rest, b.email):
-				return -1
-			case strings.Index(rest, a.email) > strings.Index(rest, b.email):
-				return 1
-			}
-			return 0
+		slices.SortStableFunc(group, func(a, b authorPiece) int {
+			return strings.Index(rest, a.text) - strings.Index(rest, b.text)
 		})
 		return joined[loc[0]:loc[1]], group
 	}
@@ -118,6 +100,7 @@ func emailLabelGroup(ctx *core.Ctx, list []emailItem) (string, []emailItem) {
 func indexEmailLines(ctx *core.Ctx) {
 	fm(ctx).emailLines = map[string]bool{}
 	fm(ctx).emailMarks = map[string][]markPart{}
+	fm(ctx).emailBlocks = nil
 	if len(fm(ctx).authorBlocks) == 0 {
 		return
 	}
@@ -135,6 +118,9 @@ func indexEmailLines(ctx *core.Ctx) {
 		}
 		if email, marks, ok := emailLineOf(ctx, node); ok {
 			fm(ctx).emailLines[id] = true
+			if !slices.Contains(fm(ctx).authorBlocks, id) {
+				fm(ctx).emailBlocks = append(fm(ctx).emailBlocks, id)
+			}
 			if len(fm(ctx).emailMarks[email]) == 0 {
 				fm(ctx).emailMarks[email] = marks
 			}
@@ -155,9 +141,19 @@ func emailLineOf(ctx *core.Ctx, node *paperdoc.Node) (email string, marks []mark
 	return "", nil, false
 }
 
+// holdsGrid: a paragraph with a table in it. Behind the abstract its words are data, though an author be called Green.
+func holdsGrid(node *paperdoc.Node) bool {
+	return slices.ContainsFunc(node.Content, func(span *paperdoc.Span) bool { return span.Type == "table_grid" })
+}
+
+// printsWords: a span with something to read: behind the address of an author's mail line there is none.
+func printsWords(span *paperdoc.Span) bool {
+	return span.Type != "text" && span.Type != "symbol" || strtext.Strip(strtext.PtrText(span.Text)) != ""
+}
+
 func marksBefore(ctx *core.Ctx, node *paperdoc.Node, address string) ([]markPart, bool) {
 	marks := []markPart{}
-	for _, span := range node.Content {
+	for at, span := range node.Content {
 		switch span.Type {
 		case "math":
 			marks = append(marks, markPart{text: strtext.Strip(ctx.MathText(span)), span: span})
@@ -169,7 +165,7 @@ func marksBefore(ctx *core.Ctx, node *paperdoc.Node, address string) ([]markPart
 			}
 			marks = appendTokens(marks, tokens)
 			if found {
-				return marks, strtext.Strip(after) == ""
+				return marks, strtext.Strip(after) == "" && !slices.ContainsFunc(node.Content[at+1:], printsWords)
 			}
 		default:
 			return nil, false

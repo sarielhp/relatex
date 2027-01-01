@@ -71,14 +71,16 @@ func TestCaseTwinFiguresWarn(t *testing.T) {
 	}
 }
 
-// A paper directory's snapshot leaves out the figure descriptions and the AI review verdicts beside
-// them (decision 202), so writing either reruns only the export.
+// A paper directory's snapshot leaves out the figure descriptions, the AI review verdicts beside
+// them (decision 202) and the model-drafted math meanings (decision 207), so writing any of them
+// reruns only the export.
 func TestReviewFilesAreLeftOutOfTheSnapshot(t *testing.T) {
 	directory := t.TempDir()
 	c := &conversion{input: directory}
 	files := c.reviewFiles()
-	if len(files) != 2 || filepath.Base(files[0]) != "alt.toml" || filepath.Base(files[1]) != "judge.toml" ||
-		filepath.Dir(files[0]) != filepath.Dir(files[1]) {
+	if len(files) != 3 || filepath.Base(files[0]) != "alt.toml" || filepath.Base(files[1]) != "judge.toml" ||
+		filepath.Base(files[2]) != "math-meanings.toml" || filepath.Dir(files[0]) != filepath.Dir(files[1]) ||
+		filepath.Dir(files[0]) != filepath.Dir(files[2]) {
 		t.Fatalf("files = %v", files)
 	}
 }

@@ -49,9 +49,13 @@ func pictureInventory(t *testing.T, document map[string]any, edit func(string) s
 		t.Fatal("the picture is not inline")
 	}
 	// The markup html.Paper.imageSpan writes (html's TestPictureWithLabelsIsInlineSVG).
+	content := picture.Content
+	if !picture.HasLinks {
+		content = `<g aria-hidden="true">` + content + `</g>`
+	}
 	figure := `<svg` + picture.PictureAttributes() + ` id="n-0-image" data-kind="image" data-asset="` + toS(span["asset"]) +
 		`" data-width-sp="1966080" data-height-sp="1310720" data-src="` + htmlkit.ImageSource("../../..", document, span) + `" style="width:39.850560px;height:26.567040px" ` +
-		`role="img" aria-label="A segment labelled a and an ampersand.">` + picture.Content + `</svg>`
+		`role="img" aria-label="A segment labelled a and an ampersand.">` + content + `</svg>`
 	page := `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title></head><body><main><p>` +
 		edit(figure) + `</p></main></body></html>`
 	if err := os.WriteFile(filepath.Join(directory, "index.html"), []byte(page), 0o644); err != nil {
@@ -99,6 +103,7 @@ func TestInlinePictureCatchesChangedMarkup(t *testing.T) {
 	document := pictureDocument(labelledPicture)
 	for edit, problem := range map[[2]string]string{
 		{`<tspan x="2">a</tspan>`, `<tspan x="2">b</tspan>`}:                   "Browser changed inline figure markup",
+		{`<g aria-hidden="true">`, `<g>`}:                                      "Browser changed inline figure markup",
 		{`url(#n-0-image-clip_1)`, `url(#clip_1)`}:                             "Browser changed inline figure markup",
 		{`viewBox="0 0 30 20" xmlns:xlink`, `viewBox="0 0 30 21" xmlns:xlink`}: "Browser changed inline figure root viewBox",
 		{`role="img" `, ``}: "Unexpected paper image attributes",

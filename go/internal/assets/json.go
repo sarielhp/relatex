@@ -371,11 +371,10 @@ func (s renderedSpan) replaceWithRendered(data []byte, placement map[string]any)
 	return filename
 }
 
-func makePlacement(sourceWidth, sourceHeight, widthSP, heightSP, depthSP int64) map[string]any {
-	identity := []any{1.0, 0.0, 0.0, 1.0, 0.0, 0.0}
+func makePlacement(sourceWidth, sourceHeight, widthSP, heightSP, depthSP int64, matrix []any) map[string]any {
 	box := []any{int64(0), int64(0), sourceWidth, sourceHeight}
 	data := map[string]any{"schema_version": mediamodel.PlacementVersion, "page": int64(1), "pagebox": "mediabox",
-		"source_box_bp": box, "viewport_bp": box, "clip": false, "matrix": identity,
+		"source_box_bp": box, "viewport_bp": box, "clip": false, "matrix": matrix,
 		"width_sp": widthSP, "height_sp": heightSP, "depth_sp": depthSP, "operations": []any{}}
 	id, err := canonjson.Digest(data)
 	if err != nil {

@@ -46,12 +46,23 @@ func BuildTableHeaderMap(tableID string, display []tablemodel.DisplayRow, layout
 	headers := map[string]string{}
 	for _, entry := range display {
 		for _, cell := range entry.Cells {
-			if list := associatedHeaderIDs(cell, layout.CellScope(cell), colHeaders, rowHeaders, ids); list != "" {
+			if list := associatedHeaderIDs(cell, layout.CellScope(cell), headersOver(layout, cell, colHeaders), rowHeaders, ids); list != "" {
 				headers[cell.ID] = list
 			}
 		}
 	}
 	return &TableHeaderMap{IDs: ids, Headers: headers}
+}
+
+// headersOver are the column headers of the head the cell stands under, when the table sets its head again further down.
+func headersOver(layout *tablemodel.Layout, cell *tablemodel.Cell, headers []*tablemodel.Cell) []*tablemodel.Cell {
+	start, own := layout.HeadStart(cell.Row), []*tablemodel.Cell{}
+	for _, header := range headers {
+		if layout.HeadStart(header.Row) == start {
+			own = append(own, header)
+		}
+	}
+	return own
 }
 
 // CellAttrs formats the id and headers HTML attributes for one cell.

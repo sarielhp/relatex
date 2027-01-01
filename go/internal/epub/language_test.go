@@ -13,7 +13,7 @@ func TestEPUBLanguagesAcrossChapterBoundaries(t *testing.T) {
 		`<math><mi>x</mi></math>`, `<math xml:lang="la"><mi>x</mi></math><svg xml:lang="pt"><text>Olá</text></svg>`,
 	).Replace(samplePage)
 	page := preparePage(input)
-	docs, _ := splitPage(page)
+	docs, _ := splitPage(page, nil)
 	section := page.xhtml(docs[1])
 	wellFormed(t, "first section", section)
 	for _, want := range []string{

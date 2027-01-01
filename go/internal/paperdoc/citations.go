@@ -18,6 +18,8 @@ type CitationEntry struct {
 	Key    string
 	Number string
 	Blocks []string
+	// Section is biblatex's reference section, counted from one, in a document with lists of several sections; else 0.
+	Section int64
 }
 
 // CitationCall is one citation cluster in a projected citation graph.
@@ -25,6 +27,7 @@ type CitationCall struct {
 	ID      int64
 	Keys    []string
 	Targets []int64
+	Section int64 // see CitationEntry
 }
 
 // CitationLink is one citation hyperlink in a projected citation graph.
@@ -52,11 +55,11 @@ func (g *CitationGraph) Map() map[string]any {
 	}
 	entries := make([]any, len(g.Entries))
 	for i, e := range g.Entries {
-		entries[i] = map[string]any{"id": e.ID, "key": e.Key, "number": e.Number, "blocks": anyList(e.Blocks)}
+		entries[i] = withSection(map[string]any{"id": e.ID, "key": e.Key, "number": e.Number, "blocks": anyList(e.Blocks)}, e.Section)
 	}
 	calls := make([]any, len(g.Calls))
 	for i, c := range g.Calls {
-		calls[i] = map[string]any{"id": c.ID, "keys": anyList(c.Keys), "targets": anyList(c.Targets)}
+		calls[i] = withSection(map[string]any{"id": c.ID, "keys": anyList(c.Keys), "targets": anyList(c.Targets)}, c.Section)
 	}
 	links := make([]any, len(g.Links))
 	for i, l := range g.Links {
@@ -69,6 +72,21 @@ func (g *CitationGraph) Map() map[string]any {
 		"calls":     calls,
 		"links":     links,
 	}
+}
+
+func withSection(row map[string]any, section int64) map[string]any {
+	if section != 0 {
+		row["section"] = section
+	}
+	return row
+}
+
+// intIn is a number a row may state, 0 where it does not.
+func intIn(row map[string]any, name string) int64 {
+	if value, has := row[name]; has {
+		return asInt(value)
+	}
+	return 0
 }
 
 // CitationGraphFromMap decodes a citation graph object into a typed CitationGraph.
@@ -84,10 +102,11 @@ func CitationGraphFromMap(m map[string]any) *CitationGraph {
 		for _, v := range raw {
 			em := asMap(v)
 			g.Entries = append(g.Entries, &CitationEntry{
-				ID:     asInt(em["id"]),
-				Key:    asString(em["key"]),
-				Number: asString(em["number"]),
-				Blocks: stringSlice(em["blocks"]),
+				ID:      asInt(em["id"]),
+				Key:     asString(em["key"]),
+				Number:  asString(em["number"]),
+				Blocks:  stringSlice(em["blocks"]),
+				Section: intIn(em, "section"),
 			})
 		}
 	}
@@ -98,6 +117,7 @@ func CitationGraphFromMap(m map[string]any) *CitationGraph {
 				ID:      asInt(cm["id"]),
 				Keys:    stringSlice(cm["keys"]),
 				Targets: intSlice(cm["targets"]),
+				Section: intIn(cm, "section"),
 			})
 		}
 	}
@@ -157,21 +177,13 @@ func projectCitationsTyped(evidence *CitationInput, nodes map[string]*Node, orde
 		reattachClosingPunctuationTyped(typedNode(nodes, id).Content)
 	}
 	entries := make([]*CitationEntry, 0, len(evidence.Entries))
+	owned := entryBlocks(nodes, order)
 	for _, entry := range evidence.Entries {
-		blocks := []string{}
-		for _, id := range order {
-			for _, span := range typedNode(nodes, id).Content {
-				if span.BibliographyEntry != nil && *span.BibliographyEntry == entry.ID {
-					blocks = append(blocks, id)
-					break
-				}
-			}
-		}
-		entries = append(entries, &CitationEntry{ID: entry.ID, Key: entry.Key, Number: entry.Number, Blocks: blocks})
+		entries = append(entries, &CitationEntry{ID: entry.ID, Key: entry.Key, Number: entry.Number, Section: entry.Section, Blocks: append([]string{}, owned[entry.ID]...)})
 	}
 	calls := make([]*CitationCall, 0, len(evidence.Calls))
 	for _, call := range evidence.Calls {
-		calls = append(calls, &CitationCall{ID: call.ID, Keys: slices.Clone(call.Keys), Targets: slices.Clone(call.Targets)})
+		calls = append(calls, &CitationCall{ID: call.ID, Keys: slices.Clone(call.Keys), Targets: slices.Clone(call.Targets), Section: call.Section})
 	}
 	links := make([]*CitationLink, 0, len(evidence.Links))
 	for _, link := range evidence.Links {
@@ -237,7 +249,6 @@ type citationGraph struct {
 	entryIDs []int64
 	callIDs  []int64
 	linkIDs  []int64
-	cited    map[string]int64
 }
 
 // ValidateCitationsTyped validates a typed citation graph against typed document nodes.
@@ -306,12 +317,7 @@ func fetchCitationID[T any](index map[int64]T, id int64) T {
 }
 
 func (g *citationGraph) validateEntries() {
-	// A key may name several items (a repeated or empty \bibitem key): LaTeX numbers its
-	// citations with the last of them, so that item is the key's only target.
-	g.cited = map[string]int64{}
-	for _, id := range g.entryIDs {
-		g.cited[g.entries[id].Key] = id
-	}
+	owned := entryBlocks(g.nodes, g.order)
 	for _, id := range g.entryIDs {
 		entry := g.entries[id]
 		// An entry's number is its printed label (decision 196, citations rule 2): empty for an item
@@ -320,7 +326,7 @@ func (g *citationGraph) validateEntries() {
 			fail("Invalid paper bibliography number")
 		}
 		expected := []string{}
-		for _, block := range g.order {
+		for _, block := range owned[id] {
 			if g.ownsEntry(block, id, entry) {
 				expected = append(expected, block)
 			}
@@ -329,6 +335,22 @@ func (g *citationGraph) validateEntries() {
 			fail("Bibliography target coverage differs")
 		}
 	}
+}
+
+// entryBlocks are the blocks with words of each bibliography entry, in order.
+func entryBlocks(nodes map[string]*Node, order []string) map[int64][]string {
+	owned := map[int64][]string{}
+	for _, id := range order {
+		for _, span := range typedNode(nodes, id).Content {
+			if span.BibliographyEntry == nil {
+				continue
+			}
+			if blocks := owned[*span.BibliographyEntry]; len(blocks) == 0 || blocks[len(blocks)-1] != id {
+				owned[*span.BibliographyEntry] = append(blocks, id)
+			}
+		}
+	}
+	return owned
 }
 
 // ownsEntry: entries merged under one number (REVTeX \cite{a,*b}) share their item's block. An
@@ -358,13 +380,31 @@ func (g *citationGraph) ownsEntry(block string, id int64, entry *CitationEntry) 
 	return true
 }
 
+// cited is the only entry that a call may lead to with a key. A key may name several items (a repeated or empty \bibitem key): LaTeX
+// numbers its citations with the last of them. In a document with the lists of several reference sections it is the first one of the
+// call's own section, where biblatex puts the target of its link.
+func (g *citationGraph) cited(call *CitationCall, key string) int64 {
+	last := int64(0)
+	for _, id := range g.entryIDs {
+		entry := g.entries[id]
+		if entry.Key != key {
+			continue
+		}
+		if call.Section != 0 && entry.Section == call.Section {
+			return id
+		}
+		last = id
+	}
+	return last
+}
+
 func (g *citationGraph) validateCalls() {
 	for _, id := range g.callIDs {
 		call := g.calls[id]
 		actual := make([]string, 0, len(call.Targets))
 		for _, target := range call.Targets {
 			key := fetchCitationID(g.entries, target).Key
-			if g.cited[key] != target {
+			if g.cited(call, key) != target {
 				fail("Citation targets an item its key no longer names")
 			}
 			actual = append(actual, key)
@@ -382,7 +422,7 @@ func (g *citationGraph) validateLinks() {
 		call := fetchCitationID(g.calls, link.Citation)
 		entry := fetchCitationID(g.entries, link.Entry)
 		if !slices.Contains(call.Keys, link.Key) || entry.Key != link.Key ||
-			entry.Number != link.Number || g.cited[link.Key] != link.Entry {
+			entry.Number != link.Number || g.cited(call, link.Key) != link.Entry {
 			fail("Citation hyperlink target mismatch")
 		}
 	}
@@ -484,6 +524,7 @@ func (b *builder) pruneUnlinkedCitationsTyped() {
 			targetless[call.ID] = true
 		}
 	}
+	b.unlinkNowhere(deepSpans(all))
 	calls, links := map[int64]bool{}, map[int64]bool{}
 	for _, span := range deepSpans(all) {
 		if span.Citation != nil && targetless[*span.Citation] && span.CitationLink == nil {
@@ -511,6 +552,31 @@ func (b *builder) pruneUnlinkedCitationsTyped() {
 	b.citations.Calls, b.citations.Links = keptCalls, keptLinks
 }
 
+// unlinkNowhere takes the links off the citations whose reference section has no such entry, or of whose entry nothing is sure: the evidence
+// names no target for them.
+func (b *builder) unlinkNowhere(spans []*Span) {
+	nowhere, led := map[int64]bool{}, map[int64]bool{}
+	for _, warning := range b.citations.Warnings {
+		if warning.Code == keyNotInSection || warning.Code == keyUnclear {
+			nowhere[warning.Citation] = true
+		}
+	}
+	for _, link := range b.citations.Links {
+		led[link.ID] = true
+	}
+	for _, span := range spans {
+		if span.Citation != nil && span.CitationLink != nil && nowhere[*span.Citation] && !led[*span.CitationLink] {
+			span.CitationLink = nil
+		}
+	}
+}
+
+// keyNotInSection warns of a citation whose reference section (biblatex) prints no entry of its key, while several others do.
+const keyNotInSection = "citation_key_not_in_section"
+
+// keyUnclear warns of a key of which the records do not tell the entry: it stands in several lists, or its item is not in the document.
+const keyUnclear = "citation_key_unclear"
+
 func (b *builder) citationEvidenceTyped(retention *CitationInput, reason string, events bool) *CitationInput {
 	if reason == "" && retention != nil && retention.Status != "verified" {
 		reason = fmt.Sprintf("%d unresolved bibliography numbers", retention.DiagnosticsCount)
@@ -526,16 +592,22 @@ func (b *builder) citationEvidenceTyped(retention *CitationInput, reason string,
 		return nil
 	}
 	repeated := map[string]bool{}
+	bySection := slices.ContainsFunc(retention.Entries, func(entry CitationEntry) bool { return entry.Section != 0 })
 	for _, warning := range retention.Warnings {
 		switch warning.Code {
 		case "bibliography_key_repeated":
-			if !repeated[warning.Key] {
+			if !repeated[warning.Key] && !bySection {
 				b.diagnostics.Add("citation.repeated_key", fmt.Sprintf("Bibliography key %q names more than one item; its citations link to the last, as LaTeX numbers them",
 					warning.Key), nil)
 			}
 			repeated[warning.Key] = true
 		case "citation_key_undefined":
 			b.diagnostics.Add("citation.undefined", fmt.Sprintf("Citation key %q is undefined (no bibliography item): TeX printed «?» for it, kept as unlinked text",
+				warning.Key), nil)
+		case keyUnclear:
+			b.diagnostics.Add("citation.unclear", fmt.Sprintf("The bibliography entry of citation key %q is not certain; kept as unlinked text", warning.Key), nil)
+		case keyNotInSection:
+			b.diagnostics.Add("citation.not_in_section", fmt.Sprintf("Citation key %q has no item in the bibliography of its section, but in several others; kept as unlinked text",
 				warning.Key), nil)
 		default:
 			b.diagnostics.Add("citation.link_number_differs", fmt.Sprintf("Citation link to %s records number %s; the bibliography numbers it %s",

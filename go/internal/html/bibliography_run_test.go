@@ -34,8 +34,8 @@ func TestBibliographyRunIsAWrappedLandmark(t *testing.T) {
 	if strings.Contains(page, `aria-labelledby=`) {
 		t.Errorf("the section became a landmark:\n%s", page)
 	}
-	if !strings.Contains(page, `<div id="bibliography" role="doc-bibliography" aria-label="References"><p id="e1"`) ||
-		!strings.Contains(page, `</p></div></section>`) {
+	if !strings.Contains(page, `<div id="bibliography" role="doc-bibliography" aria-label="References"><div role="list"><div role="listitem"><p id="e1"`) ||
+		!strings.Contains(page, `</p></div></div></div></section>`) {
 		t.Errorf("the run is not wrapped:\n%s", page)
 	}
 	if strings.Count(page, `role="doc-bibliography"`) != 1 {
@@ -50,7 +50,7 @@ func TestBibliographyRunIsEnglishOnly(t *testing.T) {
 		t.Errorf("a German page got the English wrapper:\n%s", page)
 	}
 	if !strings.Contains(page, `<section id="s2" data-structure="section" class="section"><h2 id="h2"`) ||
-		!strings.Contains(page, `<p id="e1" data-block="paragraph" class="paragraph">`) {
+		!strings.Contains(page, `<div role="list"><div role="listitem"><p id="e1" data-block="paragraph" class="paragraph">`) {
 		t.Errorf("the entries changed:\n%s", page)
 	}
 }

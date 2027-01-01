@@ -49,7 +49,7 @@ func PDFMedia(document map[string]any) bool {
 	return false
 }
 
-// SpanColors returns the distinct fill colors of the document's text spans, sorted.
+// SpanColors returns the distinct fill colors of the document's text spans and formulas, sorted.
 func SpanColors(document map[string]any) ([]string, error) {
 	var read recordReader
 	nodes := readRecord(&read, document, "nodes")
@@ -60,6 +60,7 @@ func SpanColors(document map[string]any) ([]string, error) {
 		if read.err != nil {
 			return nil, read.err
 		}
+		addMathColors(seen, node)
 		err := inline.WalkDeep(content, func(span map[string]any) {
 			if color, ok := span["color"].(string); ok && span["type"] != "rule" {
 				seen[color] = true
@@ -78,6 +79,17 @@ func SpanColors(document map[string]any) ([]string, error) {
 	}
 	slices.Sort(list)
 	return list, nil
+}
+
+// addMathColors adds the colours of a formula's parts; black is the text paint itself.
+func addMathColors(seen map[string]bool, node map[string]any) {
+	parts, _ := node["math_colors"].([]any)
+	for _, value := range parts {
+		part, _ := value.(map[string]any)
+		if color, ok := part["color"].(string); ok && color != "#000000" {
+			seen[color] = true
+		}
+	}
 }
 
 // ValidateText checks the native text paint proof against the document it belongs to.

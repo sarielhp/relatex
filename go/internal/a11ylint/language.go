@@ -15,7 +15,7 @@ var (
 	babelPackage     = regexp.MustCompile(`\\usepackage\s*(?:\[([^\]]*)\])?\s*\{babel\}`)
 	polyglossiaUse   = regexp.MustCompile(`\\usepackage\s*(?:\[[^\]]*\])?\s*\{polyglossia\}`)
 	polyglossia      = regexp.MustCompile(`\\set(?:default|main)language\s*(?:\[[^\]]*\])?\s*\{[^}]+\}`)
-	babelProvide     = regexp.MustCompile(`\\babelprovide\s*\[[^\]]*main[^\]]*\]`)
+	babelProvide     = regexp.MustCompile(`\\babelprovide\s*\[([^\]]*)\]\s*\{([^}]*)\}`)
 	metadataLang     = regexp.MustCompile(`\\DocumentMetadata\s*\{[^}]*\blang\s*=`)
 	documentMetadata = regexp.MustCompile(`\\DocumentMetadata\s*\{`)
 	beginDocument    = regexp.MustCompile(`\\begin\s*\{document\}`)
@@ -33,7 +33,7 @@ func languageItems(files []*File) []Item {
 	main := firstMatching(files, documentClass)
 	options := []string{}
 	for _, file := range files {
-		if metadataLang.MatchString(file.Text) || polyglossia.MatchString(file.Text) || babelProvide.MatchString(file.Text) {
+		if metadataLang.MatchString(file.Text) || polyglossia.MatchString(file.Text) || babelMainProvide(file.Text) {
 			return nil
 		}
 		if match := babel.FindStringSubmatch(file.Text); match != nil {
@@ -57,6 +57,30 @@ func languageItems(files []*File) []Item {
 	return []Item{languageNote(item, main, detectLanguage(files))}
 }
 
+// Only a top-level main option declares a language for the document.
+func babelMainProvide(source string) bool {
+	for _, match := range babelProvide.FindAllStringSubmatch(source, -1) {
+		if strings.TrimSpace(match[2]) != "" && babelMainOption(match[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// Preserve the difference between a bare main flag and an empty assignment.
+func babelMainOption(options string) bool {
+	depth := 0
+	main := false
+	for part := range strings.SplitSeq(options, ",") {
+		key, value, assigned := strings.Cut(part, "=")
+		if depth == 0 && strings.TrimSpace(key) == "main" {
+			main = !assigned || strings.TrimSpace(value) == "true"
+		}
+		depth += strings.Count(part, "{") - strings.Count(part, "}")
+	}
+	return main
+}
+
 // firstMatching is the first file (in reading order) the pattern matches, else the main file.
 func firstMatching(files []*File, pattern *regexp.Regexp) *File {
 	for _, file := range files {
@@ -73,22 +97,25 @@ func firstMatching(files []*File, pattern *regexp.Regexp) *File {
 func languageNote(item Item, main *File, language detected) Item {
 	item.Place = PlaceAfter
 	if match := documentMetadata.FindStringIndex(main.Text); match != nil {
-		keys, _, _ := argument(main.Text, match[1]-1, '{', '}')
-		item.Suggestion = `\DocumentMetadata{lang=` + language.tag + `}`
-		if strings.TrimSpace(keys) != "" {
-			item.Suggestion = `\DocumentMetadata{lang=` + language.tag + `, ` + strings.Join(strings.Fields(keys), " ") + `}`
+		added := "lang=" + language.tag
+		if keys, _, _ := argument(main.Text, match[1]-1, '{', '}'); strings.TrimSpace(keys) != "" {
+			added += ", "
 		}
-		item.NoteLine, item.Place = main.Line(match[0]), PlaceInstead
+		item.Suggestion, item.NoteLine = main.lineWith(match[1], added)
+		item.Place = PlaceInstead
 		item.Note = "add lang=" + language.tag + " to \\DocumentMetadata on this line: " + item.Suggestion + "; " + language.evidence()
 		return item
 	}
 	if match := babelPackage.FindStringSubmatchIndex(main.Text); match != nil {
-		given := ""
+		at, added := match[1]-len("{babel}"), "["+language.babel+"]"
 		if match[2] >= 0 {
-			given = strings.TrimSpace(main.Text[match[2]:match[3]])
+			at, added = match[3], language.babel
+			if given := strings.TrimSpace(main.Text[match[2]:match[3]]); given != "" && !strings.HasSuffix(given, ",") {
+				added = "," + added
+			}
 		}
-		item.Suggestion = `\usepackage[` + strings.TrimPrefix(given+","+language.babel, ",") + `]{babel}`
-		item.NoteLine, item.Place = main.Line(match[0]), PlaceInstead
+		item.Suggestion, item.NoteLine = main.lineWith(at, added)
+		item.Place = PlaceInstead
 		item.Note = "babel is loaded without a language: make this line " + item.Suggestion + "; " + language.evidence()
 		return item
 	}
@@ -99,6 +126,17 @@ func languageNote(item Item, main *File, language detected) Item {
 		return item
 	}
 	return classOptionNote(item, main, language)
+}
+
+// lineWith is the source line that holds an offset with a text added there, and its number: whatever else stands on the line stays.
+func (f *File) lineWith(offset int, added string) (string, int) {
+	number := f.Line(offset)
+	start, end := f.lines[number-1], len(f.Source)
+	if number < len(f.lines) {
+		end = f.lines[number]
+	}
+	line := strings.TrimRight(f.Source[start:offset]+added+f.Source[offset:end], " \t\r\n")
+	return line, number
 }
 
 // classOptionNote names the language as a class option on the \documentclass line: a global option

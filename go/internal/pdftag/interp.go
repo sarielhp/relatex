@@ -49,12 +49,14 @@ type item struct {
 	placed   bool       // origin is known
 	xobject  string     // Do: Image or Form
 	ref      string     // Do: the object's reference
+	key      string     // Do: the source of the document it is (picturesource.go), "" when none or not known
 	size     [2]float64 // Do: the object's width and height on the page
 	painted  int        // glyphs painted on the page before this item
 	mcid     int        // the MCID of the innermost marked content around it, -1 without one
 	// actual is the innermost open /ActualText around it (actualtext.go); its sequence 0 without one.
 	actual actualText
 	text   textState // show operators: the text state they show with
+	points float64   // show operators: the font size on the page, in bp
 	font   string    // show operators: the font's object reference, "" for a direct dictionary
 	box    bounds    // paints and objects: the device box they paint in (pictures.go)
 	boxed  bool      // box is known
@@ -106,6 +108,7 @@ type interpreter struct {
 	buffered  int                      // the rendering mode of the text not flushed yet
 	path      bounds                   // the device box of the path being built
 	clipping  bool                     // the path being built is a clip (W, W*)
+	added     map[string]map[int]bool  // codes to pass over, by the font's name in the resources (wordspaces.go)
 	forms     map[formKey]*interpreter // the form XObjects interpreted, by reference, CTM, rendering mode and clip (formGlyphs)
 }
 
@@ -178,7 +181,7 @@ func (in *interpreter) step(entry *item) error {
 	case pathPaints[op.operator]:
 		entry.kind = kindPaint
 		entry.box, entry.boxed = in.endPath()
-		entry.stroke = in.state.lineWidth * math.Sqrt(math.Abs(in.state.ctm[0]*in.state.ctm[3]-in.state.ctm[1]*in.state.ctm[2]))
+		entry.stroke = in.state.lineWidth * math.Sqrt(math.Abs(float64(in.state.ctm[0]*in.state.ctm[3])-float64(in.state.ctm[1]*in.state.ctm[2])))
 	case op.operator == "BT":
 		entry.kind, in.tm, in.tlm, in.tmKnown = kindTextBegin, identity, identity, true
 		in.pending = glyphCode{}
@@ -330,6 +333,8 @@ func (in *interpreter) show(entry *item) error {
 	}
 	entry.clip = in.state.render >= 4
 	entry.text = textState{size: in.state.size, scale: in.state.scale, charSpace: in.state.charSpace, wordSpace: in.state.wordSpace}
+	shown := in.tm.times(in.state.ctm)
+	entry.points = math.Abs(in.state.size) * math.Hypot(shown[2], shown[3])
 	if len(op.operands) == 0 {
 		return errors.New("no operand")
 	}
@@ -373,7 +378,9 @@ func (in *interpreter) element(entry *item, part token, length int, shift *float
 	data := stringBytes(part)
 	codes := make([][]byte, 0, len(data)/length)
 	for i := 0; i+length <= len(data); i += length {
-		codes = append(codes, data[i:i+length])
+		if code := data[i : i+length]; !in.added[in.state.font][codeNumber(code)] {
+			codes = append(codes, code)
+		}
 	}
 	if entry.count == 0 && len(codes) > 0 && in.tmKnown {
 		at := matrix{1, 0, 0, 1, *shift, in.state.rise}.times(in.tm).times(in.state.ctm)

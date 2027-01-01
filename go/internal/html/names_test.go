@@ -43,7 +43,8 @@ func citationPaper(entryText string) *Paper {
 			"entries": []any{map[string]any{"id": int64(2), "key": "k", "blocks": []any{"b"}}},
 		},
 	}
-	nodes := map[string]any{"b": map[string]any{"content": []any{map[string]any{"type": "text", "text": entryText}, map[string]any{"type": "math", "node": "m"}}}}
+	nodes := map[string]any{"b": map[string]any{"content": []any{map[string]any{"type": "text", "text": entryText}, map[string]any{"type": "math", "node": "m"}}},
+		"m": map[string]any{"mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><mrow></mrow></math>`}}
 	return testPaper(document, nodes)
 }
 
@@ -71,6 +72,27 @@ func TestNamelessCitationLinksNameTheirEntry(t *testing.T) {
 	}
 }
 
+// The raised number an entry opens with is no part of the name behind it.
+func TestARaisedNumberIsNoPartOfTheName(t *testing.T) {
+	document := map[string]any{"citations": map[string]any{"entries": []any{map[string]any{"id": int64(2), "key": "k", "blocks": []any{"b"}}}}}
+	raised := map[string]any{"type": "text", "text": "27", "script": "super"}
+	name := map[string]any{"type": "text", "text": "H. A. Haus, Fields."}
+	paper := testPaper(document, map[string]any{"b": map[string]any{"content": []any{raised, name}}})
+	entry := map[string]any{"key": "k", "blocks": []any{"b"}}
+	if got := paper.labelledName(entry, "27").name; got != "Reference 27: H. A. Haus, Fields." {
+		t.Errorf("raised number: %s", got)
+	}
+	paper.inHead = true
+	if got := paper.labelledName(entry, "27"); got.name != "Reference 27" || got.excerpt {
+		t.Errorf("in a head of a table: %v", got)
+	}
+	paper.inHead = false
+	delete(raised, "script")
+	paper = testPaper(document, map[string]any{"b": map[string]any{"content": []any{raised, name}}})
+	if got := paper.entryText(entry); got != "27H. A. Haus, Fields." {
+		t.Errorf("a number on the line: %s", got)
+	}
+}
 func textLinkPaper(span map[string]any, links ...map[string]any) *Paper {
 	document := map[string]any{
 		"nodes":       map[string]any{"b": map[string]any{"content": []any{span}}},
@@ -94,6 +116,8 @@ func TestBlankTextLinksAreNotAnchors(t *testing.T) {
 	}{{"trailing space", "arXiv: 1101.0003 ", 16, " ", false},
 		{"text", "here", 0, "here", true},
 		{"blank edges", " x ", 0, " x ", true},
+		{"silent fragment", "x\u200b\u0301", 1, "\u200b\u0301", false},
+		{"visible with joiner", "می\u200cخواهم", 0, "می\u200cخواهم", true},
 		{"no-break space", "\u00a0", 0, "\u00a0", false}} {
 		span := map[string]any{"type": "text", "text": row.text}
 		link := map[string]any{"id": "n-x", "href": "https://arxiv.org/abs/1101.0003", "text": row.linkText,
@@ -202,5 +226,21 @@ func TestRebuiltLinkedImageFindsItsDescriptorByKey(t *testing.T) {
 	}
 	if got := p.imageExternalLinks(testSpan(map[string]any{"type": "image"})); len(got) != 0 {
 		t.Errorf("unlinked image has links: %v", got)
+	}
+}
+
+// A control character cannot name a citation. Keep it in the rendered text while
+// the link list receives either the bibliography entry or its key.
+func TestInvisibleCitationUsesEntryOrKey(t *testing.T) {
+	const silent = "\u200b"
+	span := testSpan(map[string]any{"type": "text", "text": silent, "citation": int64(1), "citation_link": int64(3)})
+	for _, test := range []struct{ entry, want string }{
+		{"Smith & Lee", "Reference: Smith &amp; Lee"},
+		{"\u2800", "Reference k"},
+	} {
+		got := citationPaper(test.entry).citationSpan(`<span data-kind="text">`+silent+`</span>`, span)
+		if !strings.Contains(got, `aria-label="`+test.want+`"`) || !strings.Contains(got, silent+"</a>") {
+			t.Errorf("citation with entry %q: %s", test.entry, got)
+		}
 	}
 }

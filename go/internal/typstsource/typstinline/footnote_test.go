@@ -21,7 +21,7 @@ func TestBareFootnotetextZeroMarkHasNoNegativeCounterUpdate(t *testing.T) {
 	ctx := core.New(core.DocFacts{Nodes: map[string]*paperdoc.Node{"n0": notes[0], "n1": notes[1]}}, nil)
 	ctx.NoteNumbers.Reset()
 	for _, note := range notes {
-		ctx.NoteNumbers.Plan(note.ID, ctx.NoteNumbers.Series().Next(core.PrintedMark(note)))
+		ctx.NoteNumbers.Plan(note.ID, core.PrintedMark(note))
 	}
 	first := Footnote(ctx, core.Env{}, notes[0])
 	if strings.Contains(first, "update(-") {
@@ -32,5 +32,15 @@ func TestBareFootnotetextZeroMarkHasNoNegativeCounterUpdate(t *testing.T) {
 	}
 	if second := Footnote(ctx, core.Env{}, notes[1]); second != "#footnote[]" {
 		t.Errorf("following footnote = %s, want #footnote[]", second)
+	}
+}
+
+// A called note without text is a \footnotemark: the mark alone (papers6/1236), no entry.
+func TestFootnotemarkPrintsItsMarkAlone(t *testing.T) {
+	mark := "*"
+	note := &paperdoc.Node{ID: "n", Type: "note", Number: &mark, HasNote: true, Callsites: []paperdoc.Callsite{{}}}
+	ctx := core.New(core.DocFacts{Nodes: map[string]*paperdoc.Node{"n": note}}, nil)
+	if got := Footnote(ctx, core.Env{}, note); got != `#super[\*]` {
+		t.Errorf("mark = %q", got)
 	}
 }

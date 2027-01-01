@@ -40,7 +40,7 @@ func (s *Semantics) clone() *Semantics {
 		WidthSP: clonePtr(s.WidthSP), HeightSP: clonePtr(s.HeightSP), Placement: clonePtr(s.Placement),
 		Numbered: clonePtr(s.Numbered), Runin: clonePtr(s.Runin), Starred: clonePtr(s.Starred),
 		NoteKind: s.NoteKind, HeadingParts: s.HeadingParts.clone(), CaptionParts: s.CaptionParts.clone(),
-		Extra: cloneRecord(s.Extra)}
+		Panels: clonePanelRefs(s.Panels), Extra: cloneRecord(s.Extra)}
 }
 
 func (s *Style) clone() *Style {

@@ -1,14 +1,16 @@
 relatex for Windows
 ===================
 
-relatex converts a LaTeX paper into HTML, EPUB 3, Markdown and Typst. This zip holds two copies of
-one program:
+relatex converts a LaTeX paper into HTML, EPUB 3, Markdown and Typst. This zip holds two
+programs, one of them under two names:
 
   relatex.exe   the converter: relatex PAPER-DIRECTORY writes output\ there
   rlx.exe       the same program run as rlx: like latexmk, it publishes the products beside the
                 main .tex file
 
-Put both in a folder on your PATH (or install through scoop, below).
+  relatex-ui.exe  the same work in a browser window: relatex-ui --accessibility paper.tex
+
+Put all three in a folder on your PATH (or install through scoop, below).
 
 What relatex needs
 ------------------

@@ -1,6 +1,6 @@
 # Curated zero-issue Go static analysis enforced by `tools/check_go --full`.
 # Production code only (`--tests=false`): complements `go vet`, `staticcheck`,
-# `go-audit --strict`, and `go-static-analysis --strict`.
+# `go-audit --strict`, and `go-static-analysis --strict` (which runs gocritic with the same rules, on the tests too).
 version: "2"
 
 run:
@@ -20,7 +20,6 @@ linters:
     - fatcontext
     - forcetypeassert
     - gocognit
-    - gocritic
     - gocyclo
     - ineffassign
     - mirror

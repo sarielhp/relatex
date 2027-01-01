@@ -27,25 +27,37 @@ import (
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/fspath"
+	"github.com/sarielhp/relatex/internal/overload"
 	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
 var searchVariable = regexp.MustCompile(`\A(?:TEX|BIB|BST|LUA|OSFONT|VFFONT|TFMFONT|T1FONT|TTFONT|OPENTYPE|ENCFONT)`)
 
-// Workspace is RunWorkspace.current's root, when the run has one: its scratch directories
-// and the TMPDIR and XDG directories of the programs it runs live there.
-var Workspace string
+var workspace atomic.Value
+
+// Workspace is the root of the current run, "" when it has none: its scratch directories and the TMPDIR and XDG directories
+// of the programs it runs live there. Programs may be running beside the change to another root.
+func Workspace() string {
+	root, _ := workspace.Load().(string)
+	return root
+}
+
+// SetWorkspace gives the run another root and returns the one it had.
+func SetWorkspace(root string) string {
+	previous, _ := workspace.Swap(root).(string)
+	return previous
+}
 
 // Environment is Command.clean_environment applied to this process's environment.
 func Environment(extra map[string]string) []string {
-	result := []string{}
+	result, own := []string{}, workspaceEnvironment()
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
-		if !searchVariable.MatchString(name) && !overridden(name, extra) {
+		if !searchVariable.MatchString(name) && !overridden(name, extra, own) {
 			result = append(result, entry)
 		}
 	}
-	for name, value := range workspaceEnvironment() {
+	for name, value := range own {
 		if _, ok := extra[name]; !ok {
 			result = append(result, name+"="+value)
 		}
@@ -56,21 +68,22 @@ func Environment(extra map[string]string) []string {
 	return result
 }
 
-func overridden(name string, extra map[string]string) bool {
+func overridden(name string, extra, own map[string]string) bool {
 	if _, ok := extra[name]; ok {
 		return true
 	}
-	_, ok := workspaceEnvironment()[name]
+	_, ok := own[name]
 	return ok
 }
 
 func workspaceEnvironment() map[string]string {
-	if Workspace == "" {
+	root := Workspace()
+	if root == "" {
 		return nil
 	}
-	values := map[string]string{"XDG_CACHE_HOME": filepath.Join(Workspace, "_cache"), "XDG_CONFIG_HOME": filepath.Join(Workspace, "_config")}
+	values := map[string]string{"XDG_CACHE_HOME": filepath.Join(root, "_cache"), "XDG_CONFIG_HOME": filepath.Join(root, "_config")}
 	for _, name := range temporaryVariables() {
-		values[name] = filepath.Join(Workspace, "_tmp")
+		values[name] = filepath.Join(root, "_tmp")
 	}
 	for _, directory := range values {
 		if err := os.MkdirAll(directory, 0o755); err != nil {
@@ -83,11 +96,13 @@ func workspaceEnvironment() map[string]string {
 // Capture is Command.capture: the program's standard output, stripped; a failure is a
 // stagefail.Failure with its standard error.
 func Capture(arguments ...string) string {
-	cmd := exec.Command(arguments[0], arguments[1:]...)
+	cmd := overload.Command(arguments[0], arguments[1:]...)
 	cmd.Env = Environment(nil)
 	var out, err bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &err
-	if runErr := cmd.Run(); runErr != nil {
+	runErr := cmd.Run()
+	overload.Hold()
+	if runErr != nil {
 		stagefail.Fail("%s: %s", arguments[0], strings.TrimSpace(err.String()))
 	}
 	return strings.Trim(out.String(), " \t\n\v\f\r\x00")
@@ -95,11 +110,13 @@ func Capture(arguments ...string) string {
 
 // CaptureBytes runs a program and returns its raw standard output.
 func CaptureBytes(arguments ...string) []byte {
-	cmd := exec.Command(arguments[0], arguments[1:]...)
+	cmd := overload.Command(arguments[0], arguments[1:]...)
 	cmd.Env = Environment(nil)
 	var out, err bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &err
-	if runErr := cmd.Run(); runErr != nil {
+	runErr := cmd.Run()
+	overload.Hold()
+	if runErr != nil {
 		stagefail.Fail("%s: %s", arguments[0], strings.TrimSpace(err.String()))
 	}
 	return out.Bytes()
@@ -178,9 +195,9 @@ func RunReceipt(arguments []string, directory, log string, timeout time.Duration
 			err = stagefail.Failure{Message: closeErr.Error()}
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := overload.WithRunningTime(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, arguments[0], arguments[1:]...)
+	cmd := overload.CommandContext(ctx, arguments[0], arguments[1:]...)
 	cmd.Dir = directory
 	cmd.Env = Environment(environment)
 	cmd.Stdout, cmd.Stderr = output, output
@@ -191,6 +208,7 @@ func RunReceipt(arguments []string, directory, log string, timeout time.Duration
 		leader.Store(group)
 		release := hold(cmd.Process.Pid, group)
 		runErr = cmd.Wait()
+		overload.Hold()
 		release()
 		group.Kill()
 		group.Close()
@@ -303,8 +321,9 @@ func Scratch(prefix string) string {
 
 // ReadScratch creates a scratch directory for a stage that returns errors.
 func ReadScratch(prefix string) (string, error) {
-	parent := filepath.Join(Workspace, "_scratch")
-	if Workspace == "" {
+	root := Workspace()
+	parent := filepath.Join(root, "_scratch")
+	if root == "" {
 		parent = os.Getenv("RELATEX_RUNS_DIR")
 		if parent == "" {
 			parent = filepath.Join(CacheRoot(), "tmp")

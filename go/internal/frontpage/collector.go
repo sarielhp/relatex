@@ -11,11 +11,17 @@ type DecorationEvidence struct {
 	Glyphs     []DecorationGlyph
 	Candidates []DecorationCandidate
 	Fonts      []FontDeclaration
+	items      map[itemPlace]itemLink
 }
 
 // DecodeDecorationEvidence decodes the decoration fields from the collector's JSON records.
 func DecodeDecorationEvidence(records []map[string]any) (DecorationEvidence, error) {
 	var evidence DecorationEvidence
+	items, err := decodeItemLinks(records)
+	if err != nil {
+		return DecorationEvidence{}, err
+	}
+	evidence.items = items
 	for _, row := range records {
 		if row["code"] == "excluded_page_decoration" {
 			evidence.Glyphs = append(evidence.Glyphs, decodeDecorationGlyph(row))
@@ -76,7 +82,10 @@ func decodeDecorationGlyph(row map[string]any) DecorationGlyph {
 	style, hasStyle := row["style"]
 	styleID, styleIsInt := style.(int64)
 	isMath, _ := row["math"].(bool)
+	owner, _ := row["owner"].(int64)
+	slot, _ := row["slot"].(int64)
 	return DecorationGlyph{
+		Owner: owner, Slot: slot,
 		Seq: seq, Page: page, Candidate: candidate, Position: position, Source: stringField(row, "source"), Text: text,
 		StyleID: styleID, HasStyle: hasStyle, StyleIsInt: styleIsInt, Math: isMath,
 		HasChar: hasChar, HasText: hasText, HasCandidate: hasCandidate, HasPosition: hasPosition,
@@ -87,6 +96,6 @@ func decodeDecorationGlyph(row map[string]any) DecorationGlyph {
 func ReadDecorations(evidence DecorationEvidence, inputSHA256 string, catalog func() (TypedStyles, error)) (_ []Decoration, _ int, err error) {
 	defer stagefail.Recover(&err)
 	kept, dropped := decorationRows(evidence.Glyphs)
-	rows, err := decorationsOf(inputSHA256, evidence.Candidates, evidence.Fonts, kept, catalog)
+	rows, err := decorationsOf(inputSHA256, evidence.Candidates, evidence.Fonts, kept, evidence.items, catalog)
 	return rows, len(dropped), err
 }

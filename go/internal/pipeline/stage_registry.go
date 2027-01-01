@@ -40,6 +40,7 @@ func (c *conversion) exportStage() {
 	c.pipeline.stage("export", ojson.Object{}, c.configuration(), false, func(root string) any {
 		c.exportRoot = root
 		c.applyAltText()
+		c.applyMathMeanings()
 		c.figureNameDiagnostics()
 		payload := c.payload()
 		bundle.Validate(c.options.Root, payload)
@@ -56,6 +57,7 @@ func (c *conversion) exportStage() {
 		results := c.exportFormats(writer, payload, root)
 		command.Trace("export: formats written")
 		c.bibliographyDiagnostic(results)
+		c.layoutDiagnostics(results)
 		if failure := <-written; failure != nil {
 			panic(failure)
 		}

@@ -47,6 +47,26 @@ func TestTypedMarkLinked(t *testing.T) {
 	}
 }
 
+// "Use \\texttt{*} to match every name": a sign of the text, whatever note has the same mark.
+func TestASignBetweenBlanksIsNoCall(t *testing.T) {
+	n, blocks, v := typedFixture("*", nil)
+	content := blocks[0].Content
+	content[0].Text, content[2].Text = "Use ", " to match"
+	if err := n.linkTypedMarks(blocks); err != nil {
+		t.Fatal(err)
+	}
+	if content[1].Type != "text" || len(v.callsites) != 0 {
+		t.Errorf("the sign was read as a call: %+v", content[1])
+	}
+	content[0].Text = "Use"
+	if err := n.linkTypedMarks(blocks); err != nil {
+		t.Fatal(err)
+	}
+	if content[1].Type != "note_reference" {
+		t.Errorf("the mark right behind a word was not read as a call: %+v", content[1])
+	}
+}
+
 func TestTypedMarkAmbiguousOrWrong(t *testing.T) {
 	n, blocks, v := typedFixture("1", nil)
 	if n.uncalledSymbol(v) == "" || len(n.typedCalls(blocks)["1"]) != 0 {
@@ -114,5 +134,36 @@ func TestTypedMarkTwoUncalledNotesAmbiguous(t *testing.T) {
 	}
 	if len(v.callsites) != 0 {
 		t.Errorf("two notes printing the same symbol must not link: %v", v.callsites)
+	}
+}
+
+// A bold sign of the text's own size is no call where a smaller, raised one is; that one may stand in the paragraph the note was made in.
+func TestTypedMarkSmallerThanItsText(t *testing.T) {
+	var styles StyleRecords
+	sized := func(size int64) StyleRef { return styles.Intern(map[string]any{"size_sp": size}) }
+	text, small := sized(655360), sized(458752)
+	n, blocks, v := typedFixture("*", nil)
+	bold := styles.Intern(map[string]any{"size_sp": int64(655360), "series": "b"})
+	for index, style := range []StyleRef{text, bold, text} {
+		blocks[0].Content[index].Style = style
+	}
+	raised := &Block{ID: "b3", Owner: 6, HasOwner: true, Content: []*Span{
+		{Type: "text", Text: "Estimated values", Style: text, HasStyle: true}, {Type: "text", Text: "*", Style: small, HasStyle: true},
+	}}
+	n.owners[6] = OwnerRec{Owner: 6, Seq: 22}
+	if err := n.linkTypedMarks(append(blocks, raised)); err != nil {
+		t.Fatal(err)
+	}
+	if blocks[0].Content[1].Type != "text" || raised.Content[1].Type != "note_reference" || len(v.callsites) != 1 {
+		t.Errorf("bold %q, raised %q, %d calls", blocks[0].Content[1].Type, raised.Content[1].Type, len(v.callsites))
+	}
+	n, _, v = typedFixture("*", nil)
+	raised.Content[1].Type = "text"
+	n.owners[6], n.owners[7] = OwnerRec{Owner: 6, Seq: 24}, OwnerRec{Owner: 7, Seq: 22}
+	if err := n.linkTypedMarks([]*Block{raised}); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.callsites) != 0 {
+		t.Error("a mark behind another paragraph calls the note before it")
 	}
 }

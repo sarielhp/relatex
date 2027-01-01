@@ -20,13 +20,16 @@ type pageTags struct {
 	objects   map[int]string  // item index → leaf, for images and forms
 	artifacts map[string]bool // placed decorations still reserve their own image objects
 	rules     map[int]string  // item index → leaf, for the rules that are the leaf's underscores (underscore.go)
+	signs     map[int]string  // item index → leaf, for the paths that draw the sign at a proof's end (proofmarks.go)
 	roleOf    func(leaf string) string
 	moved     map[string]map[int]float64          // width changes to undo, by font (internal/pdffonts Moved)
 	drawn     map[string]bool                     // drawing fonts, by reference (internal/pdffonts Drawn)
 	owns      func(leaf string) bool              // whether the paths among a leaf's glyphs are its own
 	pictures  []picture                           // drawn pictures: what is painted in their boxes is theirs
-	spelled   func(ordinal int) string            // TeX's character of a glyph the font spells otherwise, "" for none
+	spelled   func(ordinal int) (string, bool)    // TeX's character of a glyph the font spells otherwise, "" for none
 	stretched map[string]map[int]pdffonts.Stretch // codes to scale to a viewer's stretch, by font
+	jointOf   func(ordinal int) joint             // the space or soft hyphen written with a glyph (wordspaces.go)
+	reading   map[string]pdffonts.Reading         // the codes for them, by font
 }
 
 // drawingText is the marked content around a drawing font's glyphs: they read as no text (their
@@ -168,7 +171,11 @@ func (e *emitter) item(index int, entry item) {
 			e.rule(leaf, entry)
 			return
 		}
-		e.begin(e.tags.paintKey(entry), entry.painted)
+		key, sign := e.tags.signs[index]
+		if !sign {
+			key = e.tags.paintKey(entry)
+		}
+		e.begin(key, entry.painted)
 		e.out.Write(e.pending)
 		e.write(entry.op.raw)
 		e.pending = nil
@@ -233,7 +240,7 @@ func (e *emitter) show(entry item) {
 		e.write(entry.op.raw)
 		return
 	}
-	if e.uniform(entry) && !movesGlyphs(entry, e.tags.moved[entry.font]) && !e.anyLone(entry) {
+	if e.uniform(entry) && !movesGlyphs(entry, e.tags.moved[entry.font]) && !e.anyLone(entry) && !e.anyJoint(entry) {
 		e.begin(e.tags.keyOf(entry.font, entry.first), entry.first)
 		e.writeShow(entry.font, entry.op.raw)
 		return
@@ -256,53 +263,88 @@ func (e *emitter) uniform(entry item) bool {
 // so every glyph lands where it did.
 func (e *emitter) split(entry item) {
 	writeLineMove(&e.out, entry.op)
-	var group bytes.Buffer
-	key, first := "", entry.first
-	flush := func() {
-		if group.Len() > 0 {
-			e.begin(key, first)
-			e.writeShow(entry.font, fmt.Appendf(nil, "[%s] TJ", bytes.TrimSpace(group.Bytes())))
-			group.Reset()
-		}
-	}
+	s := &splitter{e: e, entry: entry, width: 1, first: entry.first}
 	ordinal := entry.first
-	moved := e.tags.moved[entry.font]
 	for _, part := range entry.elements {
 		if part.codes == nil {
-			group.Write(part.raw)
-			group.WriteByte(' ')
+			s.kern(string(part.raw) + " ")
 			continue
 		}
-		var run []byte
 		for _, code := range part.codes {
-			if next := e.tags.keyOf(entry.font, ordinal); next != key {
-				if len(run) > 0 {
-					group.WriteString(hexString(run) + " ")
-					run = nil
-				}
-				flush()
-				key, first = next, ordinal
-			}
-			if glyph, ok := e.tags.lone(entry, ordinal, code, key); ok {
-				group.Write(flushRun(&run))
-				flush()
-				e.begin(key, first)
-				writeLone(&e.out, entry, code, glyph, moved, func(show []byte) { e.writeShow(entry.font, show) })
-				ordinal++
-				continue
-			}
-			run = append(run, code...)
+			s.glyph(code, ordinal)
 			ordinal++
-			if kern := compensation(moved, code); kern != "" {
-				group.Write(flushRun(&run))
-				group.WriteString(kern)
-			}
 		}
-		if len(run) > 0 {
-			group.WriteString(hexString(run) + " ")
+		s.endRun()
+	}
+	s.flush()
+}
+
+// splitter gathers the elements of a TJ operator, group, and the codes of its open string, run.
+type splitter struct {
+	e     *emitter
+	entry item
+	group bytes.Buffer
+	run   []byte
+	width int    // the bytes of a code
+	key   string // the marked content the glyphs belong to
+	first int    // its first glyph
+}
+
+func (s *splitter) endRun() { s.group.Write(flushRun(&s.run, s.width)) }
+
+func (s *splitter) kern(number string) {
+	s.endRun()
+	s.group.WriteString(number)
+}
+
+// flush writes the operator gathered.
+func (s *splitter) flush() {
+	s.endRun()
+	if s.group.Len() > 0 {
+		s.e.begin(s.key, s.first)
+		s.e.writeShow(s.entry.font, fmt.Appendf(nil, "[%s] TJ", bytes.TrimSpace(s.group.Bytes())))
+		s.group.Reset()
+	}
+}
+
+// glyph adds one glyph, with the space or soft hyphen that belongs to it.
+func (s *splitter) glyph(code []byte, ordinal int) {
+	tags, moved := s.e.tags, s.e.tags.moved[s.entry.font]
+	s.width = len(code)
+	if next := tags.keyOf(s.entry.font, ordinal); next != s.key {
+		s.flush()
+		s.key, s.first = next, ordinal
+	}
+	mark, reading := tags.joint(s.entry.font, ordinal)
+	for range mark.before {
+		s.space(reading.Space)
+	}
+	if glyph, ok := tags.lone(s.entry, ordinal, code, s.key); ok {
+		s.flush()
+		s.e.begin(s.key, s.first)
+		writeLone(&s.e.out, s.entry, code, glyph, moved, func(show []byte) { s.e.writeShow(s.entry.font, show) })
+	} else {
+		s.run = append(s.run, shownCode(reading, mark, code)...)
+		if kern := compensation(moved, code); kern != "" {
+			s.kern(kern)
 		}
 	}
-	flush()
+	if mark.after {
+		s.space(reading.Space)
+	}
+}
+
+// space adds the space without width, and the kern that undoes the operator's character and word spacing, which a viewer
+// adds to it as to any code; there is none in what TeX writes.
+func (s *splitter) space(code []byte) {
+	s.run = append(s.run, code...)
+	spacing := s.entry.text.charSpace
+	if len(code) == 1 && code[0] == ' ' {
+		spacing += s.entry.text.wordSpace
+	}
+	if spacing != 0 && s.entry.text.size != 0 {
+		s.kern(decimal(float64(spacing*1000)/s.entry.text.size) + " ")
+	}
 }
 
 // writeLineMove writes what ' and " do before showing their string.

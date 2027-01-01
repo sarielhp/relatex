@@ -453,6 +453,21 @@ func indexOf(text string) textIndex {
 	return index
 }
 
+// openingWidth is the length of the delimiter a span begins with: the a of \begin{math}a\end{math} is not the one of its name.
+func openingWidth(source string, span *Span) int {
+	switch {
+	case source == span.Body: // a text macro stands without delimiters
+		return 0
+	case span.Environment != "":
+		return len(beginEnvironment.FindString(source))
+	case strings.HasPrefix(source, "$$"), strings.HasPrefix(source, `\(`), strings.HasPrefix(source, `\[`):
+		return 2
+	case strings.HasPrefix(source, "$"):
+		return 1
+	}
+	return 0
+}
+
 // BodyRange is the Unicode scalar range, in text, of a math span's body: what lies between
 // the delimiters (the \begin{..} and \end{..}, the dollars). ok is false when the body cannot
 // be found in the text.
@@ -461,9 +476,11 @@ func BodyRange(text string, span *Span) (start, stop int, ok bool) {
 	if first < 0 || last < first || span.Body == "" {
 		return 0, 0, false
 	}
-	within := strings.Index(text[first:last], span.Body)
+	opening := openingWidth(text[first:last], span)
+	within := strings.Index(text[first+opening:last], span.Body)
 	if within < 0 {
 		return 0, 0, false
 	}
+	within += opening
 	return scalarCount(text, first+within), scalarCount(text, first+within+len(span.Body)), true
 }

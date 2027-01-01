@@ -33,7 +33,8 @@
 %   * a macro with parameters whose body does not begin its first # with a nested parameter (a cmd hook with
 %     arguments: aaai20's \@lbibitem, \def\protect##1, stops the build with Missing number at \begin{document}
 %     under any cmd hook, papers6/0885);
-%   + the same, or a macro without parameters (a cmd hook without arguments).
+%   + the same, or a macro without parameters (a cmd hook without arguments), but not the beginning or end of an
+%     environment made with \NewDocumentEnvironment (wrapfig2's \wrapfigure), under which a cmd hook stops the build.
 % Under * and +, a target that is not a macro yet (undefined, \relax) is left to the kernel, which attaches the hook
 % when the command is defined, as an unguarded \AddToHook does. Under an explicit shape it is a mismatch, unless the
 % alternatives include ? ({12||?}: two arguments, none, or not a macro yet).
@@ -70,7 +71,8 @@
             { * } { \__ltd_hook_kernel:NTF #1 { \prg_return_true: } { \prg_return_false: } }
             { + }
               {
-                \tl_if_empty:NTF \l__ltd_hook_found_tl { \prg_return_true: }
+                \tl_if_empty:NTF \l__ltd_hook_found_tl
+                  { \__ltd_hook_environment:NTF #1 { \prg_return_false: } { \prg_return_true: } }
                   { \__ltd_hook_kernel:NTF #1 { \prg_return_true: } { \prg_return_false: } }
               }
           }
@@ -89,6 +91,17 @@
               { \prg_return_true: } { \prg_return_false: }
           }
       }
+  }
+\prg_new_protected_conditional:Npnn \__ltd_hook_environment:N #1 { TF }
+  {
+    \int_compare:nNnTF
+      {
+        \lua_now:e
+          {
+            local~body~=~'\lua_escape:e { \cs_replacement_spec:N #1 }'
+            tex.sprint((body:find('__cmd_start_env',1,true)~or~body:find('^.environment~.*~end~aux'))~and~'1'~or~'0')
+          }
+      } = 1 { \prg_return_true: } { \prg_return_false: }
   }
 \prg_new_protected_conditional:Npnn \__ltd_hook_kernel:N #1 { TF }
   {

@@ -133,3 +133,17 @@ func TestObservedAbstractSkipsRulesAndPreservesStandaloneAbstractDot(t *testing.
 		t.Errorf("heading stripped %q", got)
 	}
 }
+
+// The class prints its heading in a block of its own: an Abstract that opens the text is the author's.
+func TestAbstractKeepsItsOwnFirstWord(t *testing.T) {
+	document := abstractDocument()
+	document["nodes"].(map[string]any)["p1"] = block("paragraph", "r3", "Abstract Syntax Trees.")
+	if got, err := AbstractSummaryTyped(abstractView(t, document), []string{"p1"}); err != nil || got != "Abstract Syntax Trees." {
+		t.Errorf("summary %q %v", got, err)
+	}
+	delete(document["nodes"].(map[string]any), "h")
+	document["block_order"] = []any{"t", "p1", "p2", "s"}
+	if got, err := AbstractSummaryTyped(abstractView(t, document), []string{"p1"}); err != nil || got != "Syntax Trees." {
+		t.Errorf("run-in summary %q %v", got, err)
+	}
+}

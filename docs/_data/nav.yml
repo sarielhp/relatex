@@ -1,0 +1,102 @@
+# The navigation of the site: every page once, in reading order (test/public_site_test.rb checks it against the files).
+top:
+  - {title: "Install", url: /guide/install.html}
+  - {title: "Example", url: /example/}
+  - {title: "For instructors", url: /compliant/}
+  - {title: "Guide", url: /guide/}
+  - {title: "Questions", url: /faq/}
+parts:
+  - title: "Start here"
+    open: true
+    pages:
+      - {title: "Front page", url: /}
+      - {title: "An example, in every format", url: /example/}
+      - {title: "Install on Linux", url: /guide/install.html}
+      - {title: "Install on Windows", url: /guide/windows.html}
+      - {title: "Install by hand, and macOS", url: /guide/install-manual.html}
+      - {title: "Your first conversion", url: /guide/first-conversion.html}
+      - {title: "Many files, Makefiles and CI", url: /guide/many-files.html}
+      - {title: "Update and remove", url: /guide/update-remove.html}
+      - {title: "What is new", url: /whats-new.html}
+  - title: "For instructors"
+    pages:
+      - {title: "Start", url: /compliant/}
+      - {title: "Walkthrough in five steps", url: /compliant/walkthrough.html}
+      - {title: "What is covered and what is not", url: /compliant/scope.html}
+      - {title: "Beamer slides", url: /compliant/slides.html}
+      - {title: "Notes, syllabi, homeworks", url: /compliant/notes-and-homeworks.html}
+      - {title: "Books and course notes", url: /compliant/books.html}
+      - {title: "Habits for course templates", url: /compliant/template-habits.html}
+      - {title: "1. The language", url: /compliant/language.html}
+      - {title: "2. Figure descriptions", url: /compliant/alt-text.html}
+      - {title: "3. Table headers", url: /compliant/tables.html}
+      - {title: "4. Colour in captions", url: /compliant/colour.html}
+      - {title: "Publishing to students", url: /compliant/publishing.html}
+      - {title: "Outside: videos and course pages", url: /compliant/videos-and-lms.html}
+      - {title: "Outside: Office files and PDFs", url: /compliant/office-and-pdfs.html}
+      - {title: "Outside: tools and live class", url: /compliant/tools-and-classroom.html}
+      - {title: "Policies and links", url: /compliant/policies.html}
+  - title: "For readers"
+    pages:
+      - {title: "Reading the result, with and without a screen reader", url: /guide/reading.html}
+      - {title: "When formulas are silent", url: /guide/reading-formulas.html}
+  - title: "Convert"
+    pages:
+      - {title: "What you get", url: /guide/features.html}
+      - {title: "Converting a paper", url: /guide/converting.html}
+      - {title: "What reLaTeX writes", url: /guide/outputs.html}
+      - {title: "pdfLaTeX and XeLaTeX sources", url: /guide/engines.html}
+      - {title: "Books", url: /guide/books.html}
+      - {title: "Slides", url: /guide/slides.html}
+      - {title: "EPUB", url: /guide/epub.html}
+      - {title: "Tagged PDF", url: /guide/tagged-pdf.html}
+      - {title: "Markdown and Typst", url: /guide/markdown-typst.html}
+      - {title: "Reruns and the cache", url: /guide/reruns.html}
+      - {title: "TeX search paths", url: /guide/texinputs.html}
+      - {title: "Configuration", url: /guide/configuration.html}
+      - {title: "Command reference", url: /guide/command-reference.html}
+  - title: "Accessibility"
+    pages:
+      - {title: "Worked example", url: /guide/accessible-document.html}
+      - {title: "The workflow", url: /guide/accessibility.html}
+      - {title: "Items only you can supply", url: /guide/accessibility-items.html}
+      - {title: "What is checked", url: /guide/accessibility-checks.html}
+      - {title: "Figure descriptions", url: /guide/figure-descriptions.html}
+      - {title: "Descriptions in your LaTeX", url: /guide/alt-in-latex.html}
+      - {title: "What makes a good description", url: /guide/alt-good-descriptions.html}
+      - {title: "Drafting with a model", url: /guide/alt-drafting.html}
+      - {title: "Which model?", url: /guide/alt-models.html}
+      - {title: "Reviewing and accepting", url: /guide/alt-review.html}
+      - {title: "Descriptions: reference", url: /guide/alt-reference.html}
+  - title: "Click-to-source"
+    pages:
+      - {title: "Live demo", url: /demo/sync/}
+      - {title: "Word-level SyncTeX and rlx", url: /guide/rlx.html}
+      - {title: "With another build tool", url: /guide/synctex-other-build.html}
+  - title: "Problems"
+    pages:
+      - {title: "Troubleshooting", url: /guide/troubleshooting.html}
+      - {title: "The build stopped", url: /guide/troubleshooting-build.html}
+      - {title: "relatex doctor", url: /guide/doctor.html}
+      - {title: "Diagnostics", url: /guide/diagnostics.html}
+      - {title: "Every diagnostic code", url: /guide/diagnostic-codes.html}
+  - title: "Questions"
+    pages:
+      - {title: "All questions", url: /faq/}
+      - {title: "Basics", url: /faq/basics.html}
+      - {title: "Using it", url: /faq/using.html}
+      - {title: "The results", url: /faq/results.html}
+      - {title: "Accessibility", url: /faq/accessibility.html}
+      - {title: "Problems", url: /faq/problems.html}
+      - {title: "The project", url: /faq/project.html}
+      - {title: "Design", url: /faq/design.html}
+  - title: "Background"
+    pages:
+      - {title: "What leaves your computer", url: /guide/privacy.html}
+      - {title: "Glossary", url: /guide/glossary.html}
+      - {title: "Guide overview", url: /guide/}
+      - {title: "Why LuaLaTeX", url: /why-lualatex.html}
+      - {title: "How it works", url: /guide/how-it-works.html}
+      - {title: "The document model", url: /guide/document-model.html}
+      - {title: "About this site", url: /this-site.html}
+      - {title: "All pages on one page", url: /all-pages.html}

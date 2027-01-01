@@ -1,6 +1,8 @@
 package epub
 
 import (
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -68,28 +70,38 @@ func MarkWebPages(source string, marks []PageMark) string {
 // insertMarkers writes each element's markers before its start tag, and the marker style into
 // the page's first stylesheet.
 func insertMarkers(source string, order []string, before map[string]string) string {
-	written := false
+	marked := map[int]string{}
+	last := 0
 	for _, id := range order {
-		at := startTag(source, id)
+		at := startTag(source, id, last)
 		if at < 0 {
-			continue
+			at = startTag(source, id, 0)
 		}
-		source = source[:at] + before[id] + source[at:]
-		written = true
+		if at >= 0 {
+			marked[at] = before[id]
+			last = at
+		}
 	}
-	if !written {
+	if len(marked) == 0 {
 		return source
 	}
+	var builder strings.Builder
+	done := 0
+	for _, at := range slices.Sorted(maps.Keys(marked)) {
+		builder.WriteString(source[done:at] + marked[at])
+		done = at
+	}
+	source = builder.String() + source[done:]
 	if at := strings.Index(source, "</style>"); at >= 0 {
 		source = source[:at] + "\n" + PageBreakStyle + "\n" + source[at:]
 	}
 	return source
 }
 
-// startTag is the offset of the start tag that carries the id, -1 when there is none.
-func startTag(source, id string) int {
+// startTag is the offset of the start tag at or behind from that carries the id, -1 when there is none.
+func startTag(source, id string, from int) int {
 	attribute := ` id="` + htmlkit.Escape(id) + `"`
-	for from := 0; ; {
+	for {
 		found := strings.Index(source[from:], attribute)
 		if found < 0 {
 			return -1

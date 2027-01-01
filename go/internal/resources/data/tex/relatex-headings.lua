@@ -368,6 +368,22 @@ function H.install(M, K)
       M.section_begin(counter, runin)
     end
   end
+
+  -- A heading of a document LaTeX tags itself (relatex-area-headings.sty): the name latex-lab gives it and its template
+  -- instance's definition, which names the run-in template. The heading's end passes no name. A \part is a heading only
+  -- in a class with chapters, as \ltd@chapterheadings has it.
+  local lab_counters = {['chapter*'] = 'chapter', specialsection = 'section'}
+  local lab_heading, lab_runin
+  function M.lab_heading(name, instance)
+    if name then
+      local counter = name:gsub('%-@startsection$', '')
+      counter = lab_counters[counter] or counter
+      lab_heading, lab_runin = counter, instance:find('heading/runin', 1, true) ~= nil
+      if counter == 'part' and level_offset == 0 then lab_heading = nil end
+      if counter == 'chapter' then M.chapter_command() elseif counter ~= 'part' then lab_heading = counter .. '-@startsection' end
+    end
+    M.heading(lab_heading, not name, lab_runin)
+  end
 end
 
 return H

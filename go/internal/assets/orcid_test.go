@@ -2,6 +2,7 @@ package assets
 
 import (
 	"bytes"
+	"math"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/links"
@@ -31,5 +32,10 @@ func TestApplyOrcid(t *testing.T) {
 	}
 	if _, rendered := logo["rendered_from"]; rendered {
 		t.Fatal("the logo is not rendered from the PDF")
+	}
+	// The 16 bp of the logo fill the 7.6 bp of the picture.
+	matrix, _ := logo["placement"].(map[string]any)["matrix"].([]any)
+	if len(matrix) != 6 || math.Abs(matrix[0].(float64)*orcidSizeBP-7.6) > 0.01 || matrix[0] != matrix[3] {
+		t.Errorf("the logo is drawn by %v", matrix)
 	}
 }

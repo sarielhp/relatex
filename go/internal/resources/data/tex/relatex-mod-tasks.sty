@@ -1,0 +1,38 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-tasks}[2026/12/30 collector module: tasks]
+% A collector module (tex/relatex-modules.json): loaded only when the document uses tasks (decision 270).
+% An environment of tasks is a numbered list, set in columns with boxes of its own instead of \item. Each \task sets the box of its text
+% first and then hangs the box of its label at its left, so TeX's order is text, label: the paragraph of the label is recorded as a range
+% (task_label), and the document puts it before the text. Only attributes and records are made: boxes and PDF are those of tasks.
+\ExplSyntaxOn
+\cs_new_protected:Npn \ltd@tasks@label
+  { \directlua { ltd.external_lists.task_label(1) } }
+\cs_new_protected:Npn \ltd@tasks@install
+  {
+    \cs_gset_eq:NN \ltd@tasks@list \tasks_environment:nnnn
+    \cs_gset_protected:Npn \tasks_environment:nnnn ##1##2##3##4
+      {
+        \directlua { ltd.external_lists.begin_tasks() }
+        \ltd@tasks@list {##1} {##2} {##3} {##4}
+        \directlua { ltd.external_lists.finish_tasks() }
+      }
+    \cs_gset_eq:NN \ltd@tasks@task \__tasks_task:nnn
+    \cs_gset_protected:Npn \__tasks_task:nnn ##1##2##3
+      {
+        \directlua { ltd.external_lists.begin_task() }
+        \ltd@tasks@task { \ltd@tasks@label ##1 } {##2} {##3}
+        \directlua { ltd.external_lists.end_task() }
+      }
+  }
+\AddToHook{begindocument/end}[relatex-tasks]
+  {
+    \bool_lazy_and:nnT
+      { \cs_if_exist_p:N \tasks_environment:nnnn } { \cs_if_exist_p:N \__tasks_task:nnn }
+      { \ltd@tasks@install }
+  }
+\ExplSyntaxOff
+\endinput

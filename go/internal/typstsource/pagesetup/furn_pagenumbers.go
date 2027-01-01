@@ -130,9 +130,10 @@ func markFoliosWithNumbers(perPage []map[string][]furnLine, lastPage, deckTotal 
 	if matched == 0 || (matched < 2 && arabicSampled > 1) || otherOffsetExceeds(refs, offset, matched, effLast) {
 		return markFolios(perPage, effLast, deckTotal)
 	}
+	totals := furnTotalsOf(refs, offset, effLast, deckTotal)
 	for _, ref := range refs {
 		if pageHasArabicLabel(pageNumbers, ref.page, ref.page+1+offset) {
-			furnMarkSegment(ref.segment, ref.page, offset, effLast, deckTotal)
+			furnMarkSegment(ref.segment, ref.page, offset, totals)
 		}
 	}
 	return offset

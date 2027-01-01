@@ -2,12 +2,14 @@ package pipeline
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/input"
+	"github.com/sarielhp/relatex/internal/papersource"
 )
 
 func TestProductFilesAreBesideTheMainFile(t *testing.T) {
@@ -35,9 +37,32 @@ func TestSourceDateIsPartOfTheBuildIdentity(t *testing.T) {
 	}
 }
 
+// The date a caller pins is new for every build: it is no part of what the kept files are reused by, else no build would reuse any.
+func TestSourceDateIsNoPartOfTheCompatibilityKey(t *testing.T) {
+	t.Setenv("RELATEX_CACHE_ROOT", t.TempDir())
+	directory := t.TempDir()
+	write(t, filepath.Join(directory, "paper.tex"), "\\begin{document}\n")
+	c := productSnapshot(t, directory)
+	c.options.Engine = papersource.DefaultEngine()
+	if _, err := exec.LookPath(c.options.Engine); err != nil {
+		t.Skip("no engine installed")
+	}
+	t.Setenv("SOURCE_DATE_EPOCH", "1792357709")
+	key := c.rlxCompatibilityKey()
+	if key == "" {
+		t.Skip("the search tree cannot be identified here")
+	}
+	t.Setenv("SOURCE_DATE_EPOCH", "1793232000")
+	if c.rlxCompatibilityKey() != key {
+		t.Fatal("a new build date drops the kept files")
+	}
+}
+
 func TestProductsStampChecksShippedBibliographyAndCompatibilityEnvironment(t *testing.T) {
 	directory := t.TempDir()
 	t.Setenv("RELATEX_CACHE_ROOT", t.TempDir())
+	t.Setenv("SOURCE_DATE_EPOCH", "1792357709")
+	t.Setenv("FORCE_SOURCE_DATE", "1")
 	files := []any{map[string]any{"path": "paper.tex", "sha256": "source"}, map[string]any{"path": "paper.bbl", "sha256": "shipped"}}
 	c := &conversion{input: directory, compatibilityKey: "toolchain", archive: &input.Archive{Manifest: map[string]any{"main": "paper.tex", "files": files}}}
 	pdf := filepath.Join(directory, "paper.pdf")
@@ -46,6 +71,11 @@ func TestProductsStampChecksShippedBibliographyAndCompatibilityEnvironment(t *te
 	if !c.productsUpToDate() {
 		t.Fatal("matching products missed")
 	}
+	c.forced = []string{"engine"}
+	if c.productsUpToDate() {
+		t.Fatal("--force engine ran nothing")
+	}
+	c.forced = nil
 	c.searchHintOnly = true
 	if c.productsUpToDate() {
 		t.Fatal("a partial search fingerprint skipped TeX")
@@ -59,6 +89,18 @@ func TestProductsStampChecksShippedBibliographyAndCompatibilityEnvironment(t *te
 	c.compatibilityKey = "changed"
 	if c.productsUpToDate() {
 		t.Fatal("previous toolchain's products accepted")
+	}
+	c.compatibilityKey = "toolchain"
+	for name, other := range map[string]string{"SOURCE_DATE_EPOCH": "1793232000", "FORCE_SOURCE_DATE": "0"} {
+		pinned := os.Getenv(name)
+		t.Setenv(name, other)
+		if c.productsUpToDate() {
+			t.Fatalf("products of another %s accepted", name)
+		}
+		t.Setenv(name, pinned)
+	}
+	if !c.productsUpToDate() {
+		t.Fatal("the products of the same date missed")
 	}
 	c.compatibilityKey = ""
 	if c.productsUpToDate() {

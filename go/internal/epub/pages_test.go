@@ -15,13 +15,13 @@ const pagedPage = `<html lang="en"><head><title>Paged</title></head><body><main>
 
 func TestPageMarkersAndPageList(t *testing.T) {
 	p := preparePage(pagedPage)
-	documents, reason := splitPage(p)
+	documents, reason := splitPage(p, nil)
 	if reason != "" {
 		t.Fatalf("page stays whole: %s", reason)
 	}
 	marks := []PageMark{{Page: 1, Label: "i", Node: "front"}, {Page: 2, Label: "1", Node: "h1"}, {Page: 3, Label: "2", Node: "item"}, {Page: 4, Label: "3", Node: "d1"}, {Page: 5, Label: "4", Node: "cell"}, {Page: 6, Label: "5", Node: "infig"},
 		{Page: 7, Label: "6", Node: "missing"}, {Page: 8, Node: "infig"}, {Page: 9, Label: "7"}}
-	pages := markPages(documents, marks)
+	pages, _ := markPages(documents, marks)
 	// Every mark is listed (decision 130): the absent block's goes with the next mark, the page
 	// after the text at its end.
 	if len(pages) != 9 {
@@ -73,16 +73,21 @@ func TestPageMarkerInlineAtTheWord(t *testing.T) {
 	p := preparePage(`<html><head><title>t</title></head><body>` +
 		`<h2 id="head">Head word</h2>` +
 		`<p id="para">Alpha beta <em>gamma delta</em> epsilon zeta.</p>` +
-		`<p id="linkpara">one <a href="#x">two three</a> four.</p></body></html>`)
+		`<p id="linkpara">one <a href="#x">two three</a> four.</p>` +
+		`<p id="mark">structures<a href="#n"> 15</a>.</p>` +
+		`<p id="sign">before <em>it</em>, (<b>a</b>) after</p></body></html>`)
 	documents := []contentDocument{{name: FirstDocument, body: p.body.Children}}
 	marks := []PageMark{
 		{Page: 2, Label: "2", Node: "para", TextOffset: 17, Word: "delta"},
 		{Page: 3, Label: "3", Node: "linkpara", TextOffset: 8, Word: "three"},
 		{Page: 4, Label: "4", Node: "para", TextOffset: 17, Word: "omega"},
 		{Page: 5, Label: "5", Node: "head", TextOffset: 5, Word: "word"},
+		{Page: 6, Label: "6", Node: "mark", TextOffset: 11, Word: "15."},
+		{Page: 7, Label: "7", Node: "sign", TextOffset: 7, Word: "it,"},
+		{Page: 8, Label: "8", Node: "sign", TextOffset: 11, Word: "(a)"},
 	}
-	pages := markPages(documents, marks)
-	if len(pages) != 4 {
+	pages, _ := markPages(documents, marks)
+	if len(pages) != 7 {
 		t.Fatalf("entries %v", pages)
 	}
 	text := p.xhtml(documents[0])
@@ -94,6 +99,9 @@ func TestPageMarkerInlineAtTheWord(t *testing.T) {
 		span("3") + `<p id="linkpara">`,                    // inside a link: the block marker instead
 		span("4") + `<p id="para">`,                        // the word is not at the offset: the block marker
 		span("5") + `<h2 id="head">`,                       // a heading keeps the block marker
+		`structures` + span("6") + `<a href="#n"> 15</a>`,  // a link that begins the page: before it
+		`<em>` + span("7") + `it</em>, `,                   // the comma after it is part of the word
+		span("8") + `(<b>a</b>) after`,                     // a word of three elements
 		`Alpha beta <em>gamma ` + span("2") + `delta</em>`, // the text itself is unchanged
 	} {
 		if !strings.Contains(text, want) {
@@ -118,7 +126,7 @@ func TestPageMarkerOrderInOneBlock(t *testing.T) {
 		{Page: 3, Label: "3", Node: "para", TextOffset: 12, Word: "gamma", Before: "f1"},
 		{Page: 4, Label: "4", Node: "para", TextOffset: 18, Word: "delta"},
 	}
-	pages := markPages(documents, marks)
+	pages, _ := markPages(documents, marks)
 	if len(pages) != 4 {
 		t.Fatalf("entries %v", pages)
 	}
@@ -145,6 +153,23 @@ func TestPageMarkerOrderInOneBlock(t *testing.T) {
 	wellFormed(t, documents[0].name, text)
 }
 
+// A page of floats is declared where the paragraph that runs over it goes on ahead of its marker, not where the float stands in the section
+// before the paragraph: the page list is in order there (papers5/1553).
+func TestAPageOfFloatsIsDeclaredOnlyOutOfOrder(t *testing.T) {
+	const paragraph, float = `<p id="para">Alpha beta gamma.</p>`, `<figure id="float"><img alt="a" src="a.png"/></figure>`
+	for body, want := range map[string]int{paragraph + float: 1, float + paragraph: 0} {
+		p := preparePage(`<html><head><title>t</title></head><body>` + body + `</body></html>`)
+		_, declared := markPages([]contentDocument{{name: FirstDocument, body: p.body.Children}}, []PageMark{
+			{Page: 1, Label: "1", Node: "para"},
+			{Page: 2, Label: "2", Node: "float", Float: true},
+			{Page: 3, Label: "3", Node: "para", TextOffset: 6, Word: "beta", Inside: "para"},
+		})
+		if len(declared) != want {
+			t.Errorf("%s: declared %v", body, declared)
+		}
+	}
+}
+
 // A page beginning at a descendant element that is not in its block (no such element) has no
 // established place: it keeps the block marker before the block, ahead of an earlier page's
 // inline marker — an inversion the page-list check reports — and is never moved to the block's
@@ -157,7 +182,7 @@ func TestPageMarkerBeforeUnknownElementKeepsBlockMarker(t *testing.T) {
 		{Page: 1, Label: "1", Node: "para", TextOffset: 6, Word: "beta"},
 		{Page: 2, Label: "2", Node: "para", TextOffset: 17, Word: "delta", Before: "missing"},
 	}
-	pages := markPages(documents, marks)
+	pages, _ := markPages(documents, marks)
 	if len(pages) != 2 {
 		t.Fatalf("entries %v", pages)
 	}
@@ -181,7 +206,7 @@ func TestPageMarkerBeforeUnknownElementKeepsBlockMarker(t *testing.T) {
 func TestMarkerIDsAvoidTheDocumentsIDs(t *testing.T) {
 	p := preparePage(`<html><head><title>t</title></head><body><p id="page-1">a</p><p id="b">b</p></body></html>`)
 	documents := []contentDocument{{name: FirstDocument, body: p.body.Children}}
-	pages := markPages(documents, []PageMark{{Page: 1, Label: "1", Node: "b"}})
+	pages, _ := markPages(documents, []PageMark{{Page: 1, Label: "1", Node: "b"}})
 	if len(pages) != 1 || pages[0].href != "index.xhtml#page-1-2" {
 		t.Errorf("entries %v", pages)
 	}

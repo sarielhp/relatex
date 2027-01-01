@@ -31,11 +31,16 @@ func (t *TimedOut) Error() string {
 type Refused struct {
 	PDF    string
 	Reason string
+	Kept   string // relatex's own PDF, kept for comparison; empty when it could not be written
 }
 
 func (r *Refused) Error() string {
-	return fmt.Sprintf("refused: %s is not the PDF relatex built (%s); %s left as it was", filepath.Base(r.PDF), r.Reason,
-		filepath.Base(Path(r.PDF)))
+	kept := ""
+	if r.Kept != "" {
+		kept = "; relatex's own PDF kept at " + r.Kept
+	}
+	return fmt.Sprintf("refused: %s is not the PDF relatex built (%s)%s; %s left as it was", filepath.Base(r.PDF), r.Reason,
+		kept, filepath.Base(Path(r.PDF)))
 }
 
 // Await waits for another tool's PDF: written after started and the same size and time on two
@@ -77,7 +82,23 @@ func (b Built) Verify(pdf string) error {
 	if Same(theirs, b.PDF) {
 		return nil
 	}
-	return &Refused{PDF: pdf, Reason: b.difference(pdf)}
+	return &Refused{PDF: pdf, Reason: b.difference(pdf), Kept: b.keep()}
+}
+
+// RefusedPDF is the name of relatex's own PDF that a refused comparison keeps.
+const RefusedPDF = "refused.pdf"
+
+// keep writes relatex's own PDF to _synctex/refused.pdf in the scratch, for comparing; "" when it cannot.
+func (b Built) keep() string {
+	if b.Scratch == nil {
+		return ""
+	}
+	directory := filepath.Join(b.Scratch(), "_synctex")
+	path := filepath.Join(directory, RefusedPDF)
+	if os.MkdirAll(directory, 0o755) != nil || os.WriteFile(path, b.PDF, 0o644) != nil {
+		return ""
+	}
+	return path
 }
 
 // difference is why the PDFs differ, as far as it can tell: sources that changed while relatex
@@ -92,6 +113,9 @@ func (b Built) difference(pdf string) string {
 			}
 		}
 		return reason
+	}
+	if b.Scratch == nil || os.MkdirAll(b.Scratch(), 0o755) != nil {
+		return "the PDFs differ"
 	}
 	scratch, err := os.MkdirTemp(b.Scratch(), "synctex-compare-")
 	if err != nil {

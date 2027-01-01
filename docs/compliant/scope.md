@@ -1,17 +1,19 @@
-[Walkthrough](walkthrough.md) · [Start](README.md) · **What is covered** · [Publishing](publishing.md) · [Policies](policies.md) · [Reference Manual](../guide/index.md)
-
 # What Is Covered and What Is Not
+
+[All pages for instructors](README.md)
 
 reLaTeX helps with **LaTeX-authored documents** only. A compliant course also includes videos, LMS pages, non-LaTeX documents, third-party PDFs, interactive tools and live class. Official guidance and the status of these rules: [policies and links](policies.md).
 
 ## The four things only you can supply
 
-reLaTeX handles headings, MathML, reading order, links and contrast automatically. Four items depend on your intent and block accessibility claims; the report lists them under **Items in your source**:
+reLaTeX handles headings, MathML, reading order, links and contrast automatically. Four items depend on your intent and keep the outputs from being claimed as accessible; the report lists them under **Items in your source**:
 
 1. [Document language](language.md): one option in `\documentclass`.
 2. [Figure descriptions](alt-text.md): short plain text per informative figure, or mark logos decorative.
 3. [Table headers](tables.md): a rule under the header row.
 4. [Colour-only captions](colour.md): add a non-colour cue.
+
+The document also needs a title, which most have: `\\title{…}` with `\\maketitle`.
 
 Lint may also report bare links, bold-only pseudo-headings, complex figures or ambiguous math; each comes with a `fix:` line. After closing the items, convert again and reread the report.
 

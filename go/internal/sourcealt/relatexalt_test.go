@@ -72,6 +72,27 @@ func TestRelatexAltDescribesADrawnPicture(t *testing.T) {
 	}
 }
 
+// TestDescriptionOfASubfigure: a \Description inside a subfigure describes its pictures alone; the figure's own describes
+// those of the subfigures without one.
+func TestDescriptionOfASubfigure(t *testing.T) {
+	evidence := Read([]map[string]any{
+		{"code": "graphic_alternative", "use": int64(1), "figure": int64(1), "sub": int64(1)},
+		{"code": "graphic_alternative", "use": int64(2), "figure": int64(1), "sub": int64(2)},
+		{"code": "graphic_alternative", "use": int64(3), "figure": int64(1), "sub": int64(3)},
+		{"code": "graphic_alternative", "use": int64(4), "figure": int64(2), "sub": int64(1)},
+		{"code": "graphic_alternative", "use": int64(5), "figure": int64(2), "sub": int64(2)},
+		{"code": "figure_description", "figure": int64(1), "sub": int64(1), "description": "Left."},
+		{"code": "figure_description", "figure": int64(1), "sub": int64(2), "description": "Right."},
+		{"code": "figure_description", "figure": int64(1), "description": "The whole."},
+		{"code": "figure_description", "figure": int64(2), "sub": int64(1), "description": "One panel."},
+	})
+	for use, want := range map[int64]string{1: "Left.", 2: "Right.", 3: "The whole.", 4: "One panel.", 5: ""} {
+		if got, ok := evidence.For(use); got.Alt != want || ok != (want != "") {
+			t.Errorf("use %d: %+v %v, want %q", use, got, ok, want)
+		}
+	}
+}
+
 // TestApplyMarksTheMacrosProvenance: a \relatexalt description reaches the span with provenance
 // source_macro and its details, which the sidecar may replace (FromSource is false).
 func TestApplyMarksTheMacrosProvenance(t *testing.T) {

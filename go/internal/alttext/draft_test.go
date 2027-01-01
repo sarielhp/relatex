@@ -1,6 +1,7 @@
 package alttext
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -413,5 +414,23 @@ func TestDrafterWorksInTheRunsOwnTemporaryDirectory(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(base, "alt-draft-*")); len(left) != 0 {
 		t.Errorf("Run left its temporary directory: %v", left)
+	}
+}
+
+// The time limit ends what the command has started too: its curl held the output open, and the drafting waited for it.
+func TestTheTimeLimitEndsTheWholeCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell's child")
+	}
+	script, _ := stub(t, "sleep 20 &\nsleep 20")
+	drafter := &Drafter{Command: shellCommand(t, script), Model: "stub", Timeout: 300 * time.Millisecond, Today: "2026-12-30", Limit: 1}
+	sidecar := &figdesc.Sidecar{Entries: map[string]*figdesc.Entry{}}
+	started := time.Now()
+	outcome, err := drafter.Run(figureDocument(), sidecar)
+	if err != nil || len(outcome.Failed) != 1 || !strings.Contains(fmt.Sprint(outcome.Failed[0]["reason"]), "no answer within") {
+		t.Errorf("outcome %+v %v", outcome, err)
+	}
+	if took := time.Since(started); took > 10*time.Second {
+		t.Errorf("waited %s", took)
 	}
 }

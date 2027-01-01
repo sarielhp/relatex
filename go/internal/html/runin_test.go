@@ -1,6 +1,7 @@
 package html
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -38,6 +39,27 @@ func TestRuninTitleIsAHeadingInItsParagraph(t *testing.T) {
 	}
 	if strings.Contains(paper.RenderNode("p3"), "runin-heading") {
 		t.Errorf("a title of more spans than the paragraph has is no title")
+	}
+}
+
+// amsart's 2.1, 2.1.1 and a \paragraph open paragraphs of one section, and stand under each other as LaTeX ranks them.
+func TestRuninTitlesNestByTheirRank(t *testing.T) {
+	children, nodes := []any{"h"}, map[string]any{"h": map[string]any{"id": "h", "type": "heading", "content": []any{map[string]any{"type": "text", "text": "2 Theory"}}}}
+	for index, rank := range []int64{2, 3, 4, 3, 2, 4} {
+		id := "p" + strconv.Itoa(index)
+		children = append(children, id)
+		nodes[id] = map[string]any{"id": id, "type": "paragraph", "content": []any{map[string]any{"type": "text", "text": "Title."}, map[string]any{"type": "text", "text": " Text."}},
+			"semantics": map[string]any{"kind": "heading", "level": rank, "runin": true, "title_spans": int64(1)}}
+	}
+	nodes["root"] = map[string]any{"id": "root", "type": "document", "children": []any{"s"}}
+	nodes["s"] = map[string]any{"id": "s", "type": "section", "children": children}
+	page := testPaper(map[string]any{"root": "root", "main_block_order": children}, nodes).RenderNode("root")
+	got := ""
+	for _, part := range strings.Split(page, `aria-level="`)[1:] {
+		got += part[:1]
+	}
+	if got != "345434" {
+		t.Errorf("levels %s, want 345434", got)
 	}
 }
 

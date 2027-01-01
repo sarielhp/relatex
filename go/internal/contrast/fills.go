@@ -69,16 +69,17 @@ func floatValue(value any) float64 {
 func BehindSpans(content []*paperdoc.Span) []string { return BehindSpansOn(content, "", nil) }
 
 // BehindSpansOn is BehindSpans for a list set on base, a table cell's own fill (CellFillOf; "" for none), with
-// the PDF's backdrops (decision 113): a span no fill rule of the list covers is on the fill the PDF
-// paints behind its text (Backdrops.OfSpan), else on the cell's fill.
+// the PDF's backdrops (decision 113): a span no fill rule of the list covers is on the cell's fill, and
+// outside a filled cell on the fill the PDF paints behind its text (Backdrops.OfSpan). A backdrop is
+// matched by ink and words, not by position, so it never overrides a cell's own fill.
 func BehindSpansOn(content []*paperdoc.Span, base string, backdrops Backdrops) []string {
 	result := make([]string, len(content))
 	fill, width, pen := "", 0.0, 0.0
 	for index, span := range content {
 		advance := advanceOfSpan(span)
 		result[index] = base
-		if backdrop := backdrops.OfSpan(span); backdrop != "" {
-			result[index] = backdrop
+		if base == "" {
+			result[index] = backdrops.OfSpan(span)
 		}
 		if fill != "" && pen+float64(advance/2) <= width {
 			result[index] = fill
@@ -134,7 +135,8 @@ func CellFillOf(cell *paperdoc.Cell) string {
 
 // eachSpanList calls visit with a content list and with the content of every cell of its rich
 // tables, nested tables too, as inline.Deep reads them, each with the cell fill it is set on
-// (base): the cell's own, else that of the cell around its table ("" on the page).
+// (base): the box its whole content is on (CellBoxesOf; the cell's own fill is then visited with an empty list), else the
+// cell's own, else that of the cell around its table ("" on the page).
 func eachSpanList(content []*paperdoc.Span, visit func(list []*paperdoc.Span, base string), depth int, base string) {
 	if depth > 64 {
 		return
@@ -144,10 +146,15 @@ func eachSpanList(content []*paperdoc.Span, visit func(list []*paperdoc.Span, ba
 		if span == nil || span.Type != "table_grid" || !span.Grid.Rich() {
 			continue
 		}
+		boxes := CellBoxesOf(span.Grid)
 		for _, cell := range span.Grid.Cells {
 			fill := CellFillOf(cell)
 			if fill == "" {
 				fill = base
+			}
+			if cell != nil && cell.ID != nil && boxes[*cell.ID] != "" {
+				visit(nil, fill)
+				fill = boxes[*cell.ID]
 			}
 			eachSpanList(cell.Content, visit, depth+1, fill)
 		}
@@ -271,7 +278,7 @@ func CanvasOf(doc *paperdoc.Document) string {
 }
 
 // FillsOfDocument are the colours of the document's fills (FillOfSpan), table cell fills (CellFillOf), its
-// canvas (CanvasOf) and the PDF's backdrops behind text (decision 113), sorted: the page paints each in both themes and gives the PDF's own text
+// canvas (CanvasOf), the grounds of the boxes around blocks (Panel) and the PDF's backdrops behind text (decision 113), sorted: the page paints each in both themes and gives the PDF's own text
 // (black) on it an ink.
 func FillsOfDocument(doc *paperdoc.Document) []string {
 	found := []string{}
@@ -290,17 +297,24 @@ func FillsOfDocument(doc *paperdoc.Document) []string {
 		if node == nil {
 			continue
 		}
+		if node.Panel != nil {
+			found = withFill(found, node.Panel.Fill)
+		}
 		eachSpanList(node.Content, func(list []*paperdoc.Span, base string) {
-			if base != "" && !slices.Contains(found, base) {
-				found = append(found, base)
-			}
+			found = withFill(found, base)
 			for _, span := range list {
-				if fill := FillOfSpan(span); fill != "" && !slices.Contains(found, fill) {
-					found = append(found, fill)
-				}
+				found = withFill(found, FillOfSpan(span))
 			}
 		}, 0, "")
 	}
 	sort.Strings(found)
 	return found
+}
+
+// withFill adds a colour to those found, unless it is none ("") or one of them.
+func withFill(found []string, fill string) []string {
+	if fill == "" || slices.Contains(found, fill) {
+		return found
+	}
+	return append(found, fill)
 }

@@ -62,7 +62,12 @@ const reflowScript = `(async () => {
 const reflowLimit = 15 * time.Second
 
 // axeScript runs axe on the whole page and returns its violations as JSON, in the report's shape.
+//
+// label-content-name-mismatch drops a text node axe takes for an icon ligature. It draws the node's first UTF-16
+// unit alone, so every letter beyond U+FFFF (a formula's italic letter) looks like one. pixelThreshold 2 (no drawing
+// differs by more than all its pixels) drops fewer letters: more of the visible text is compared.
 var axeScript = `(async () => {
+  axe.configure({checks: [{id: 'label-content-name-mismatch', options: {pixelThreshold: 2, occurrenceThreshold: 3}}]});
   const result = await axe.run(document, {runOnly: {type: 'tag', values: %s}, resultTypes: ['violations']});
   return JSON.stringify(result.violations.map(v => ({id: v.id, impact: v.impact, tags: v.tags, help: v.help,
     count: v.nodes.length,

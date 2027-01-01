@@ -25,8 +25,8 @@ func TestFusedLetterMarksPrintOnTheAuthorLine(t *testing.T) {
 	document, words := fusedLetterDocument(t)
 	output := renderWithWords(t, document, words)
 	for _, want := range []string{
-		`Yunlong Zhu#super(typographic: false)[a], Zuling Chang#super(typographic: false)[a,b,$""^(ast.op)$], ` +
-			`Qiang Wang#super(typographic: false)[b,$""^(dagger)$], Bo Han]`,
+		`Yunlong Zhu#super(typographic: false)[a], Zuling Chang#super(typographic: false)[a,b,]$""^(ast.op)$, ` +
+			`Qiang Wang#super(typographic: false)[b,]$""^(dagger)$, Bo Han]`,
 		"#super(typographic: false)[a] School A, Zhengzhou", "#super(typographic: false)[b] School B, Ottawa",
 	} {
 		if !strings.Contains(output, want) {
@@ -197,7 +197,7 @@ func TestLinkedMathMarkFormulaStillRaises(t *testing.T) {
 	nodes["section"].(map[string]any)["children"] = []any{"body"}
 	document["labels"] = map[string]any{"eq:x": map[string]any{"target": "body", "number": "1"}}
 	output, _ := renderTest(t, document)
-	want := `Ada Lovelace#super[#link(<eq:x>)[$""^(1)$]]`
+	want := `Ada Lovelace#link(<eq:x>)[$""^(1)$]`
 	if !strings.Contains(output, want) {
 		t.Errorf("want linked raised formula %q in:\n%s", want, output)
 	}
@@ -222,7 +222,7 @@ func TestColouredMathMarkFormulaStillRaises(t *testing.T) {
 	e := hosted(core.DocFacts{Document: doc, Nodes: doc.Nodes, Directory: t.TempDir(), Root: testRoot}, &testWriter{})
 	indexDocument(e.ctx)
 	output := front.Matter(e.ctx, core.Env{ColorText: true})
-	want := `Ada Lovelace#super[#text(fill: rgb("#ff0000"))[$""^(1)$]]`
+	want := `Ada Lovelace#text(fill: rgb("#ff0000"))[$""^(1)$]`
 	if !strings.Contains(output, want) {
 		t.Errorf("want coloured raised formula %q in:\n%s", want, output)
 	}

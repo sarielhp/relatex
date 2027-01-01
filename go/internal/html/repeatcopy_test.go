@@ -6,6 +6,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/figures"
 	"github.com/sarielhp/relatex/internal/mediamodel"
+	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/tablemodel/tablefixture"
 )
 
@@ -115,5 +116,58 @@ func TestRepeatedPictureSharesOnlyTheDescription(t *testing.T) {
 			!strings.Contains(page, `xlink:href="#n-0-image-print-3-font_1_1"`)) {
 			t.Error("a printed SVG reused the first one's fragment IDs")
 		}
+	}
+}
+
+// A table nested in a head row printed twice records its row once per print: each printed head
+// shows it once, the first under the table's id, the copy naming it.
+func TestNestedTableInRepeatedHeadShowsItsRowsOncePerPrint(t *testing.T) {
+	nested := tablefixture.Grid([][]tablefixture.Cell{{{Text: "Inner"}}}, nil)
+	row := listOf(asMap(listOf(nested["native_fragments"])[0])["rows"])
+	nested["native_fragments"] = []any{
+		map[string]any{"page": int64(1), "rows": row, "rules": []any{}},
+		map[string]any{"page": int64(2), "rows": row, "rules": []any{}},
+	}
+	outer := repeatedHeadGrid([]int{0, 1}, []int{0, 2})
+	asMap(listOf(outer["cells"])[0])["content"] = []any{tableSpan("inner", nested)}
+	page := testPaper(nil, repeatedHeadNodes()).richTableSpan(testSpan(tableSpan("t", outer)))
+	for part, want := range map[string]int{">Inner<": 2, ` id="inner"`: 1, `data-repeat-of="inner"`: 1} {
+		if got := strings.Count(page, part); got != want {
+			t.Errorf("%s: %d, want %d", part, got, want)
+		}
+	}
+}
+
+// A nested table whose records do not give each print its rows is written once, in the first
+// print, and the copy marks what it leaves out: nothing is shown twice and the export goes on.
+func TestNestedTableWithoutOneRecordPerPrintIsWrittenOnce(t *testing.T) {
+	nested := tablefixture.Grid([][]tablefixture.Cell{{{Text: "Inner"}}}, nil)
+	row := listOf(asMap(listOf(nested["native_fragments"])[0])["rows"])
+	nested["native_fragments"] = []any{
+		map[string]any{"page": int64(1), "rows": row, "rules": []any{}},
+		map[string]any{"page": int64(3), "rows": row, "rules": []any{}},
+	}
+	outer := repeatedHeadGrid([]int{0, 1}, []int{0, 2})
+	asMap(listOf(outer["cells"])[0])["content"] = []any{tableSpan("inner", nested)}
+	page := testPaper(nil, repeatedHeadNodes()).richTableSpan(testSpan(tableSpan("t", outer)))
+	for part, want := range map[string]int{">Inner<": 1, ` id="inner"`: 1, "data-repeat-of": 0, `data-omitted-table="inner"`: 1} {
+		if got := strings.Count(page, part); got != want {
+			t.Errorf("%s: %d, want %d", part, got, want)
+		}
+	}
+}
+
+// The blocks of a cell (a paragraph, a list, a nested table) have their ids in the row's first print; a copy names them.
+func TestCellBlocksOfARepeatedRowHaveOneAnchor(t *testing.T) {
+	p := &Paper{doc: &paperdoc.Document{Nodes: map[string]*paperdoc.Node{
+		"p1": {ID: "p1", Type: "cell_paragraph", Range: []int64{0, 1}},
+	}}}
+	cell := &paperdoc.Cell{Children: []string{"p1"}, Content: []*paperdoc.Span{{Type: "text", Text: new("First")}}}
+	if shown := p.cellBlocks(cell); !strings.Contains(shown, `<p data-cell-block="paragraph" id="p1"`) {
+		t.Errorf("the first print has no anchor: %s", shown)
+	}
+	p.repeatCopy = true
+	if shown := p.cellBlocks(cell); strings.Contains(shown, ` id="`) || !strings.Contains(shown, `data-repeat-of="p1"`) {
+		t.Errorf("a copy repeats the anchor: %s", shown)
 	}
 }

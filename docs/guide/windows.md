@@ -2,25 +2,35 @@
 
 reLaTeX runs natively on Windows 10 and 11, on x86-64 and on arm64, with TeX Live for Windows.
 MiKTeX is not supported yet. Everything in the rest of this reference manual holds on Windows too; this page
-covers what differs: installing, checking the installation, and the known limits. The rules are
-in the [design FAQ](../design-faq.md#trusted-sources) (the sandbox) and [Go and Ruby](../design-faq.md#go-and-ruby).
+covers what differs: installing, checking the installation, and the known limits.
 
 ## Install
 
 ### 1. reLaTeX
 
-Either through [scoop](https://scoop.sh), with the manifest published beside the release zips
-(`relatex.json`):
+Download the ZIP file for your computer from the [latest release](https://github.com/sarielhp/relatex/releases/latest):
+
+- `relatex-VERSION-windows-amd64.zip` for most computers;
+- `relatex-VERSION-windows-arm64.zip` for one with a Snapdragon or other ARM processor.
+
+Unpack it into a folder of your own, for example `C:\Users\YOU\relatex`, and add that folder to your `PATH`: press the Windows key, type
+*environment*, open **Edit environment variables for your account**, select **Path**, **Edit**, **New**, and enter the folder. Open a new
+terminal afterwards (Windows key, type *terminal*). The ZIP file holds `relatex.exe`, `relatex-ui.exe` (the same work in a browser window),
+`rlx.exe`, a `README-windows.txt` and the licence.
+
+If you use [scoop](https://scoop.sh), this does the same and also installs the PDF tools of step 3:
 
 ```powershell
-scoop install https://RELEASE-URL/relatex.json
+scoop install https://github.com/sarielhp/relatex/releases/latest/download/relatex.json
 ```
 
-scoop then also installs MuPDF, qpdf and Poppler (the manifest's `depends`). Or from the release
-zip (`relatex-VERSION-windows-arm64.zip` or `-amd64.zip`): unpack it into a folder on your `PATH`.
-The zip holds `relatex.exe`, `rlx.exe` (the same program; it runs in the `rlx` mode by its name),
-`README-windows.txt` and the `LICENSE`. Take the arm64 zip on an arm64 machine (Surface Pro X,
-Snapdragon laptops) and the amd64 zip otherwise.
+If the latest release has no Windows files, build the programs yourself. It needs only [Go](https://go.dev/dl/):
+
+```powershell
+git clone https://github.com/sarielhp/relatex
+cd relatex\go
+go build -o ..\ .\cmd\relatex .\cmd\relatex-ui
+```
 
 ### 2. TeX Live
 
@@ -41,11 +51,12 @@ emulation. reLaTeX itself runs natively. See the measured example below for one 
 | MuPDF (`mutool`) **1.28.x** | layout capture, figures, table and text paint | `scoop install mupdf` |
 | qpdf | PDF normalization, tagging | `scoop install qpdf` |
 | Poppler (`pdfinfo`, `pdftotext`, `pdftoppm`, `pdftocairo`) | page images, figure geometry | `scoop install poppler` |
-| Typst (optional) | `--typst` PDF | `scoop install typst` |
+| Typst (optional) | the PDF of `--compile-typst` | `scoop install typst` |
 | zstd (optional) | cache compression | `scoop install zstd` |
 | rsvg-convert (optional) | check of redrawn SVG figures | `scoop install rsvg-convert` |
 | tesseract (optional) | OCR of text in bitmap figures | `scoop install tesseract` |
-| a browser (optional) | `--verify-browser` | Microsoft Edge, part of Windows |
+| a browser | the checks of the page, and with them every accessibility claim | Microsoft Edge, part of Windows |
+| veraPDF (optional) | the claim of the tagged PDF | from <https://verapdf.org/software/> (it needs Java); name it as `verapdf` in `tools` (step 4) |
 
 MuPDF must be a 1.28 release (1.28.0 to 1.28.x): a different series changes the structured text and
 the SVG forms reLaTeX reads, and `relatex doctor` warns about it. If scoop has moved on to a newer
@@ -87,7 +98,8 @@ reported as the program it starts.
 Then convert a paper as on Linux:
 
 ```powershell
-relatex C:\Users\me\papers\paper.zip --main paper.tex --html --epub
+cd C:\Users\me\papers\sums
+relatex sums.tex --accessible
 ```
 
 ## Where reLaTeX keeps its files
@@ -176,4 +188,4 @@ These differences were observed:
 
 The general [Troubleshooting](troubleshooting.md) page (evidence directories, logs, diagnostics)
 holds on Windows too. Follow the attempt path printed in the error. With the default cache it is
-under `%LOCALAPPDATA%\relatex\projects\NAME-HASH\_work\`.
+under `%LOCALAPPDATA%\relatex\p\`.

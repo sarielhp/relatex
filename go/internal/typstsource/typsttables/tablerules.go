@@ -50,6 +50,8 @@ type tableBody struct {
 	// scaled whole table sets that variable to 1/f so strokes keep their size.
 	strokeScale bool
 	defaults    tableRuleDefaults
+	// headEndsDouble: the repeated head ends with a double line, both halves its own (doubleUnderHead).
+	headEndsDouble bool
 }
 
 // strokeSeg is one fake row's stroked column range [start, end) in final
@@ -189,7 +191,9 @@ func typstTableBodyScaled(rules []tableRule, columns, cellRows int, cells []*pap
 // insertTrimmedRows gives each boundary carrying trimmed pieces (\cmidrule(lr),
 // \cline pieces LaTeX keeps apart) one 0pt inserted row, in which placeTrimmedPieces
 // draws every piece as a line at its recorded trims: level on the boundary and
-// separate, as LaTeX prints them, with no change to any row height.
+// separate, as LaTeX prints them, with no change to any row height. Pieces below
+// a wider line of their boundary (\toprule\cmidrule{3-8}, \hline\cline{1-2}) stand
+// as far below it as LaTeX has them.
 func (body *tableBody) insertTrimmedRows(merged []tableRule, nested bool) {
 	if nested {
 		return
@@ -197,15 +201,40 @@ func (body *tableBody) insertTrimmedRows(merged []tableRule, nested bool) {
 	body.trimLevel = map[int]int{}
 	for index := range merged {
 		rule := &merged[index]
-		if rule.axis != "horizontal" || rule.style == "double" || (rule.trimStart <= 0 && rule.trimEnd <= 0) {
+		if rule.axis != "horizontal" || rule.style == "double" {
+			continue
+		}
+		drop := dropBelowLine(merged, *rule)
+		if rule.trimStart <= 0 && rule.trimEnd <= 0 && drop <= 0 {
 			continue
 		}
 		rule.inRow = true
 		if _, ok := body.trimLevel[rule.y]; !ok {
+			if drop > 0 {
+				body.hFake[rule.y] = append(body.hFake[rule.y], drop)
+			}
 			body.hFake[rule.y] = append(body.hFake[rule.y], 0)
 			body.trimLevel[rule.y] = len(body.hFake[rule.y])
 		}
 	}
+}
+
+// stackedPT is how far below a line another one still belongs to its stack.
+const stackedPT = 4.5
+
+// dropBelowLine is how far a rule stands below the wider line of its boundary, in points: 0 for one that is below none.
+func dropBelowLine(rules []tableRule, rule tableRule) float64 {
+	drop := 0.0
+	for _, line := range rules {
+		if line.axis != rule.axis || line.y != rule.y || line.side != rule.side || line.style == "double" ||
+			line.start > rule.start || line.end < rule.end || line.end-line.start == rule.end-rule.start {
+			continue
+		}
+		if apart := round2(rule.offset - line.offset); apart > 0.05 && apart <= stackedPT && (drop == 0 || apart < drop) {
+			drop = apart
+		}
+	}
+	return drop
 }
 
 // placeTrimmedPieces records each trimmed piece as a line of its boundary's
@@ -479,7 +508,7 @@ func (body *tableBody) emitRule(rule tableRule, nested bool) {
 // top stroke; a line whose row above is an inserted (fake) row stands as that
 // row's bottom stroke over its columns; otherwise the span decomposes over
 // the real row above it: cells ending at this boundary carry their piece as
-// a bottom stroke, the rest keeps hlines.
+// a bottom stroke, the rest keeps hlines. A line over the repeated head is one of the head's own.
 func (body *tableBody) emitLine(rule tableRule, fb, start, end int, stroke string, line2 bool) {
 	if !body.scheme {
 		body.before[fb] = append(body.before[fb], hlineArg(fb, start, end, stroke))
@@ -495,7 +524,7 @@ func (body *tableBody) emitLine(rule tableRule, fb, start, end int, stroke strin
 		body.rowStrokes[above] = append(body.rowStrokes[above], strokeSeg{start, end, stroke, "bottom"})
 		return
 	}
-	if above < 0 {
+	if above < 0 || rule.overHead {
 		body.before[fb] = append(body.before[fb], hlineArg(fb, start, end, stroke))
 		return
 	}

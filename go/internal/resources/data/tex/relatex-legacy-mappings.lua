@@ -16,4 +16,7 @@ mappings.oml[0x3F] = 0x22C6
 -- OMS 0x0F is \bullet, glyph "bullet" (U+2022) in cmsy, lmsy and txsy alike, which LuaMML
 -- gives the bullet operator (U+2219).
 mappings.oms[0x0F] = 0x2022
+-- OMS 0x0D is \bigcirc, glyph "circlecopyrt", the large circle (U+25EF; the PDF spells it U+20DD), which LuaMML gives the
+-- smaller white circle (U+25CB).
+mappings.oms[0x0D] = 0x25EF
 return mappings

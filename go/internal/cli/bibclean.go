@@ -42,6 +42,7 @@ func bibcleanCommand(rest []string, selected *[]string, everything *bool, report
 	for i, arg := range rest {
 		paths[i] = expandPath(arg)
 	}
+	refuseReportOverInput(reportPath, paths)
 	cleaned, report, err := bibclean.CleanFiles(paths, bibclean.Options{Keys: keys, All: all})
 	if err != nil {
 		failRuntime("%v", err)
@@ -56,6 +57,19 @@ func bibcleanCommand(rest []string, selected *[]string, everything *bool, report
 		stderrText = formatBibcleanReport(report)
 	}
 	panic(&exitRequest{stdout: cleaned, stderr: stderrText, status: 0})
+}
+
+// refuseReportOverInput keeps the report off the databases it is about, by whatever name or link it reaches one.
+func refuseReportOverInput(report string, inputs []string) {
+	named, err := os.Stat(report)
+	if report == "" || err != nil {
+		return
+	}
+	for _, input := range inputs {
+		if held, err := os.Stat(input); err == nil && os.SameFile(held, named) {
+			fail(fmt.Sprintf("--report %s would replace the input %s: name another file", report, input))
+		}
+	}
 }
 
 func formatBibcleanReport(report bibclean.Report) string {

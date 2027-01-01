@@ -18,12 +18,12 @@ type Book struct {
 // CheckBook gates each page before opening the browser, verifies the joined inventory,
 // and measures accessibility separately on each published file.
 func CheckBook(resourceRoot, htmlRoot string, document map[string]any, book Book) (_ Verification, _ Measurement, err error) {
-	defer verificationError(&err)
+	safe := false
+	defer judged(&err, &safe)
 	if gateErr := gateBook(book); gateErr != nil {
 		return Verification{}, Measurement{}, gateErr
 	}
 	source := readPaper(resourceRoot, document)
-	verifyImageFiles(source, htmlRoot)
 	inventories := make([]pageInventory, 0, len(book.Pages))
 	var session Session
 	for _, page := range book.Pages {
@@ -31,6 +31,7 @@ func CheckBook(resourceRoot, htmlRoot string, document map[string]any, book Book
 			browser.servePage(page.Name, page.HTML)
 			browser.goTo(pageURL(page.Name))
 			checker := &checker{browser: browser, resourceRoot: resourceRoot, allFonts: true}
+			checker.verifySafety()
 			marks, _ := checker.evaluateJSON(marksScript).(ojson.Object)
 			return pageInventory{name: page.Name, inventory: checker.inventory(), marks: marks}
 		})
@@ -41,6 +42,8 @@ func CheckBook(resourceRoot, htmlRoot string, document map[string]any, book Book
 		session = used
 		inventories = append(inventories, read)
 	}
+	safe = len(book.Pages) > 0
+	verifyImageFiles(source, htmlRoot)
 	inventory, err := mergeInventories(inventories)
 	if err != nil {
 		fail("Browser check pages do not join into the page: %v", err)

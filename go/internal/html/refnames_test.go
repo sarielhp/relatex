@@ -13,11 +13,11 @@ func referencePaper(language string) *Paper {
 		"row":    map[string]any{"type": "math_row"},
 		"figure": map[string]any{"type": "figure_float"},
 		"table":  map[string]any{"type": "table_float"},
-		"th":     map[string]any{"type": "theorem", "semantics": map[string]any{"title": "Lemma"}, "children": []any{"thp"}},
+		"th":     map[string]any{"type": "theorem", "semantics": map[string]any{"title": "Lemma", "counter": "lemma"}, "children": []any{"thp"}},
 		"thp":    map[string]any{"type": "paragraph", "children": []any{}},
-		"thm":    map[string]any{"type": "theorem", "semantics": map[string]any{"title": "Theorem"}, "children": []any{"thmp"}},
+		"thm":    map[string]any{"type": "theorem", "semantics": map[string]any{"title": "Theorem", "counter": "theorem"}, "children": []any{"thmp"}},
 		"thmp":   map[string]any{"type": "paragraph", "children": []any{}},
-		"blank":  map[string]any{"type": "theorem", "semantics": map[string]any{"title": ""}, "children": []any{"blankp"}},
+		"blank":  map[string]any{"type": "theorem", "semantics": map[string]any{"title": "", "counter": "remark"}, "children": []any{"blankp"}},
 		"blankp": map[string]any{"type": "paragraph", "children": []any{}},
 		"head":   map[string]any{"type": "heading"},
 		"item":   map[string]any{"type": "list_item", "children": []any{"itemp"}},
@@ -28,15 +28,23 @@ func referencePaper(language string) *Paper {
 		"ep":     map[string]any{"type": "paragraph"},
 		"orphan": map[string]any{"type": "paragraph", "children": []any{}},
 	}
-	document := map[string]any{}
+	numbers := map[string]string{"math": "16", "row": "5", "figure": "2", "table": "3", "thp": "3.2", "thmp": "3.2", "head": "2",
+		"fp": "2", "ep": "3", "blankp": "1", "item": "1", "orphan": "1"}
+	labels := map[string]any{}
+	for target, counter := range map[string]string{"math": "equation", "row": "equation", "figure": "figure", "table": "table", "thp": "lemma",
+		"thmp": "theorem", "blankp": "remark", "head": "section", "item": "enumi", "fp": "footnote", "ep": "endnote", "orphan": ""} {
+		labels[target] = map[string]any{"target": target, "status": "verified", "number": numbers[target], "counter": counter}
+	}
+	document := map[string]any{"labels": labels}
 	if language != "" {
 		document["language"] = map[string]any{"tag": language}
 	}
 	return testPaper(document, nodes)
 }
 
+// referenceSpan is a reference to the target by the label of the same name.
 func referenceSpan(text, target string) map[string]any {
-	return map[string]any{"type": "reference", "label": "l", "text": text, "target": target}
+	return map[string]any{"type": "reference", "label": target, "text": text, "target": target}
 }
 
 // A cross-reference is named by its target's kind and its text, unless the sentence says the
@@ -54,6 +62,7 @@ func TestReferenceNames(t *testing.T) {
 		{"en", "table", "3", "", "Table 3"},
 		{"en", "thp", "3.2", "", "Lemma 3.2"},
 		{"en", "thp", "3.2", "by ", "Lemma 3.2"},
+		{"en", "thp", "81", "on page ", ""},
 		{"en", "thp", "3.2", "Lemma ", ""},
 		{"en", "thp", "3.2", "porosity (Lemma", ""},
 		{"en", "thmp", "Theorem 3.2", "", ""},
@@ -78,6 +87,19 @@ func TestReferenceNames(t *testing.T) {
 	}
 }
 
+// A reference that prints a page, equation 16 on page 16, is named by no kind, alone or in a run.
+func TestPageReferenceIsNotNamed(t *testing.T) {
+	paper := referencePaper("en")
+	page := referenceSpan("16", "math")
+	page["page"] = "true"
+	if got := paper.baseSpan(testSpan(page)); strings.Contains(got, "aria-label") {
+		t.Errorf("a page is named: %s", got)
+	}
+	if got := paper.referenceRunName(testSpans([]any{page}), []string{""}, "see "); got != "16" {
+		t.Errorf("a run with a page is named %q", got)
+	}
+}
+
 // A named reference keeps its text and address and gains only the name; an unnamed one keeps its
 // markup as it was.
 func TestReferenceMarkup(t *testing.T) {
@@ -88,7 +110,7 @@ func TestReferenceMarkup(t *testing.T) {
 	}
 	paper.previous = "Eq. ("
 	plain := paper.baseSpan(testSpan(referenceSpan("16", "math")))
-	want := `<a data-kind="reference" data-label="l" href="#math">16</a>`
+	want := `<a data-kind="reference" data-label="math" href="#math">16</a>`
 	if plain != want {
 		t.Errorf("unnamed reference %q, want %q", plain, want)
 	}
@@ -98,7 +120,7 @@ func TestLinkedParagraphFocus(t *testing.T) {
 	p := landmarkPaper()
 	p.doc.Labels = map[string]*paperdoc.Label{"result": {Target: "thp", Status: "verified"}}
 	p.doc.Citations = map[string]any{
-		"links": []any{map[string]any{"entry": int64(1)}},
+		"links": []any{map[string]any{"id": int64(4), "entry": int64(1)}},
 		"entries": []any{
 			map[string]any{"id": int64(1), "blocks": []any{"e1", "pfp"}},
 			map[string]any{"id": int64(2), "blocks": []any{"e2"}},

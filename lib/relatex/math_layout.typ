@@ -85,7 +85,7 @@
   math.lr(size: calc.min(upper, calc.max(lower, natural)), body)
 }
 #let l2d-matrix(rows, alignments: none, vertical-alignments: none,
-  column-gaps: ((0.5, "em", false),), row-gaps: ((0.3, "em", false),)) = context {
+  column-gaps: ((0.5, "em", false),), row-gaps: ((0.3, "em", false),), across: (), down: ()) = context {
   let rows = rows.map(row => row.map(cell => l2d-natural(cell)))
   let columns = rows.first().len()
   let metrics = rows.map(row => row.map(cell => l2d-metrics(cell)))
@@ -112,5 +112,20 @@
     }
   }
   let body = grid(columns: widths, column-gutter: column-spacing, row-gutter: row-spacing, ..cells)
-  box(baseline: horizon, body)
+  if across == () and down == () { return box(baseline: horizon, body) }
+  // The lines of an array stand halfway between the rows and columns, those around it at the same distance from it.
+  let middle(sizes, gaps, place) = {
+    let edge = if gaps.len() > 0 { gaps.first() / 2 } else { 0.25em.to-absolute() }
+    if place == 0 { -edge } else if place == sizes.len() { sizes.sum() + gaps.sum(default: 0pt) + edge }
+    else { sizes.slice(0, place).sum() + gaps.slice(0, place).sum() - gaps.at(place - 1) / 2 }
+  }
+  let heights = range(rows.len()).map(y => ascents.at(y) + descents.at(y))
+  let (left-end, right-end) = (0, columns).map(x => middle(widths, column-spacing, x))
+  let (top-end, bottom-end) = (0, rows.len()).map(y => middle(heights, row-spacing, y))
+  let stroke = 0.4pt
+  box(baseline: horizon, inset: (x: -left-end, y: -top-end))[
+    #body
+    #for y in across { place(top + left, dx: left-end, dy: middle(heights, row-spacing, y), line(length: right-end - left-end, stroke: stroke)) }
+    #for x in down { place(top + left, dx: middle(widths, column-spacing, x), dy: top-end, line(length: bottom-end - top-end, angle: 90deg, stroke: stroke)) }
+  ]
 }

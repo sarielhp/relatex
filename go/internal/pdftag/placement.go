@@ -3,6 +3,7 @@ package pdftag
 import (
 	"maps"
 	"math"
+	"slices"
 
 	"github.com/sarielhp/relatex/internal/pdffonts"
 )
@@ -108,6 +109,14 @@ func (t *tagger) leafOf(page *prepared, ordinal int) string {
 	return t.binding.leafOf[glyphRef{page.number, page.mapper.mapping[ordinal]}]
 }
 
+// leafAmong is the leaf of a glyph: the picture it is painted in, else the leaf it is bound to.
+func (t *tagger) leafAmong(page *prepared, pictures []picture, ordinal int) string {
+	if leaf := t.glyphPicture(page, pictures, ordinal); leaf != "" {
+		return leaf
+	}
+	return t.leafOf(page, ordinal)
+}
+
 // pageSpans are the content-ordinal ranges of the leaves whose paths are theirs (formulas,
 // labels, figures).
 func (t *tagger) pageSpans(page *prepared, leafOf func(int) string) []span {
@@ -137,7 +146,7 @@ func imageSequenceMatch(images []imagePiece, drawn map[string]bool, n int, entry
 	if n == len(images) || drawn[images[n].leaf] || images[n].size[0] <= 0 {
 		return false
 	}
-	diff, ok := sizeMatch(images[n].size, entry)
+	diff, ok := images[n].match(entry)
 	return ok && diff <= 0.05
 }
 
@@ -183,24 +192,166 @@ func placeImageSequence(pages []*prepared, images []imagePiece, drawn map[string
 	return true
 }
 
-// placeImages first checks the full sequence, then looks for the closest unclaimed object whose
-// size agrees within 1 bp, on the page its block was bound on first, then on the nearest page. A
-// drawn picture has no such placement: its box places it (pictures.go).
+// exactBP is how closely an object's size agrees with an image of its own size.
+const exactBP = 0.01
+
+// placeImages first checks the full sequence, then gives the images whose picture is known the objects of
+// that picture (placeKnown). Each of the others takes the closest unclaimed object whose size agrees, never
+// one known to be another picture, on the page its block was bound on first, then on the nearest page. Every
+// image takes an object of its own size before any takes one that only agrees within 1 bp: an image whose
+// block was bound far from its page took a near-sized neighbour's object, and so on down the line (books
+// 0003). A drawn picture has no such placement: its box places it (pictures.go). Images of one size bound to
+// one page, which nothing tells apart, keep document order (paintOrderTwins).
 func placeImages(pages []*prepared, images []imagePiece, drawn map[string]bool) {
 	if placeImageSequence(pages, images, drawn) {
 		return
 	}
+	placeKnown(pages, images, drawn)
+	placed := map[string]bool{}
+	for _, page := range pages {
+		for _, leaf := range page.objects {
+			placed[leaf] = true
+		}
+	}
+	var rest []imagePiece
 	for _, image := range images {
-		if image.size[0] <= 0 || drawn[image.leaf] {
+		if image.size[0] > 0 && !drawn[image.leaf] && !placed[image.leaf] {
+			rest = append(rest, image)
+		}
+	}
+	placeNearest(pages, rest, false)
+}
+
+// placeKnown gives the images whose picture is known the objects of the same picture: in document order when
+// there are as many of them and their sizes agree, else each the nearest of its size. As many as are then
+// left over are again taken in order, whatever their size: a table set at a factor scales its pictures.
+func placeKnown(pages []*prepared, images []imagePiece, drawn map[string]bool) {
+	uses := map[string][]imagePiece{}
+	var keys []string
+	for _, image := range images {
+		if image.key == "" || image.size[0] <= 0 || drawn[image.leaf] {
 			continue
 		}
-		for _, page := range pagesByDistance(pages, image.page) {
-			if index, ok := page.claim(image.size); ok {
-				page.objects[index] = image.leaf
-				break
+		if uses[image.key] == nil {
+			keys = append(keys, image.key)
+		}
+		uses[image.key] = append(uses[image.key], image)
+	}
+	spots := freeSpots(pages)
+	for _, key := range keys {
+		if !placeInOrder(uses[key], spots[key], true) {
+			left := placeNearest(pages, uses[key], true)
+			placeInOrder(left, slices.DeleteFunc(spots[key], (*imageSpot).taken), false)
+		}
+	}
+}
+
+// freeSpots are the unclaimed objects whose picture is known, in paint order, by their key.
+func freeSpots(pages []*prepared) map[string][]*imageSpot {
+	spots := map[string][]*imageSpot{}
+	for _, page := range pages {
+		for index, entry := range page.items {
+			spot := &imageSpot{page, index}
+			if page.failure == "" && imageObject(entry) && entry.key != "" && !spot.taken() {
+				spots[entry.key] = append(spots[entry.key], spot)
 			}
 		}
 	}
+	return spots
+}
+
+// placeInOrder gives each image the object at its place in paint order, when there are as many objects and,
+// if sized, each has its image's size.
+func placeInOrder(images []imagePiece, spots []*imageSpot, sized bool) bool {
+	if len(images) != len(spots) {
+		return false
+	}
+	for i, spot := range spots {
+		if _, ok := images[i].match(spot.page.items[spot.index]); sized && !ok {
+			return false
+		}
+	}
+	for i, spot := range spots {
+		spot.page.objects[spot.index] = images[i].leaf
+	}
+	return true
+}
+
+// placeNearest gives each image the closest object by page and size, exact sizes first, and returns the
+// images left without one. If known, only an object of the image's own picture will do.
+func placeNearest(pages []*prepared, images []imagePiece, known bool) []imagePiece {
+	placed := make([]*imageSpot, len(images))
+	for _, limit := range []float64{exactBP, math.Inf(1)} {
+		for index, image := range images {
+			if placed[index] == nil {
+				placed[index] = placeImage(pages, image, limit, known)
+			}
+		}
+		if limit == exactBP {
+			paintOrderTwins(images, placed)
+		}
+	}
+	var left []imagePiece
+	for index, image := range images {
+		if placed[index] == nil {
+			left = append(left, image)
+		}
+	}
+	return left
+}
+
+// imageSpot is the object an image took.
+type imageSpot struct {
+	page  *prepared
+	index int
+}
+
+// placeImage gives the image the nearest page's closest unclaimed object that agrees within limit, if known
+// one of its own picture.
+func placeImage(pages []*prepared, image imagePiece, limit float64, known bool) *imageSpot {
+	for _, page := range pagesByDistance(pages, image.page) {
+		if index, ok := page.claimWithin(image, limit, known); ok {
+			page.objects[index] = image.leaf
+			return &imageSpot{page, index}
+		}
+	}
+	return nil
+}
+
+// paintOrderTwins swaps the objects of two images that could as well have taken each other's, when both were
+// bound to one page past the objects and the earlier image in the document holds the later painted one:
+// searching back from that page took the later object first (books 0003).
+func paintOrderTwins(images []imagePiece, placed []*imageSpot) {
+	for i := range images {
+		for j := i + 1; j < len(images); j++ {
+			a, b := placed[i], placed[j]
+			if a == nil || b == nil || images[i].page != images[j].page || images[i].page <= a.page.number || !a.after(b) ||
+				!images[i].exactly(b) || !images[j].exactly(a) {
+				continue
+			}
+			a.page.objects[a.index], b.page.objects[b.index] = images[j].leaf, images[i].leaf
+			placed[i], placed[j] = b, a
+		}
+	}
+}
+
+// taken is whether an image has the object.
+func (s *imageSpot) taken() bool {
+	_, taken := s.page.objects[s.index]
+	return taken
+}
+
+func (s *imageSpot) after(other *imageSpot) bool {
+	if s.page.number != other.page.number {
+		return s.page.number > other.page.number
+	}
+	return s.index > other.index
+}
+
+// exactly is whether the object at the spot has the image's own size.
+func (p imagePiece) exactly(spot *imageSpot) bool {
+	diff, ok := p.match(spot.page.items[spot.index])
+	return ok && diff <= exactBP
 }
 
 // pagesByDistance orders the pages by their distance from a page.
@@ -220,26 +371,59 @@ func pagesByDistance(pages []*prepared, number int) []*prepared {
 }
 
 // claim finds the closest unclaimed image or form placement whose size agrees within 1 bp.
-func (page *prepared) claim(size [2]float64) (int, bool) {
+func (page *prepared) claim(image imagePiece) (int, bool) {
+	return page.claimWithin(image, math.Inf(1), false)
+}
+
+// claimWithin is claim for an object whose size differs by at most limit, if known one of the image's picture.
+func (page *prepared) claimWithin(image imagePiece, limit float64, known bool) (int, bool) {
 	if page.failure != "" {
 		return 0, false
 	}
 	best, bestDiff := -1, math.Inf(1)
 	for index, entry := range page.items {
-		if _, taken := page.objects[index]; taken || entry.kind != kindObject {
-			continue
-		}
-		if entry.xobject != "Image" && entry.xobject != "Form" {
+		if _, taken := page.objects[index]; taken || !imageObject(entry) || known && entry.key != image.key {
 			continue
 		}
 		// Translating the same rectangle can change the last bits of
 		// its measured dimensions. Preserve paint order on such ties.
 		const roundoffBP = 1e-9 // far below one TeX scaled point
-		if diff, ok := sizeMatch(size, entry); ok && diff < bestDiff-roundoffBP {
+		if diff, ok := image.match(entry); ok && diff <= limit && diff < bestDiff-roundoffBP {
 			best, bestDiff = index, diff
 		}
 	}
 	return best, best >= 0
+}
+
+// mayBe is false for an object known to be another picture of the document.
+func (p imagePiece) mayBe(entry item) bool { return entry.key == "" || entry.key == p.key }
+
+// match is how closely an object's size agrees with the image as TeX typeset it, or with the whole
+// graphic a trim or a bounding box without clip leaves painted (papers6 0418, slides 0016).
+func (p imagePiece) match(entry item) (float64, bool) {
+	if !p.mayBe(entry) {
+		return 0, false
+	}
+	diff, ok := sizeMatch(p.size, entry)
+	if p.whole == ([2]float64{}) {
+		return diff, ok
+	}
+	if whole, matched := sizeMatch(p.whole, entry); matched && (!ok || whole < diff) {
+		return whole, true
+	}
+	return diff, ok
+}
+
+// paintedWhole is the size in bp of an unclipped graphic's whole source box as placed, zero when clipped
+// or not recorded.
+func paintedWhole(set *imagePlacement) [2]float64 {
+	if set == nil || set.Clip || len(set.Matrix) < 4 || len(set.SourceBox) != 4 {
+		return [2]float64{}
+	}
+	width, height := set.SourceBox[2]-set.SourceBox[0], set.SourceBox[3]-set.SourceBox[1]
+	m := set.Matrix
+	return [2]float64{math.Abs(float64(m[0]*width)) + math.Abs(float64(m[2]*height)),
+		math.Abs(float64(m[1]*width)) + math.Abs(float64(m[3]*height))}
 }
 
 func sizeMatch(want [2]float64, entry item) (float64, bool) {
@@ -293,18 +477,19 @@ func (t *tagger) tagPage(page *prepared) pageResult {
 	}
 	tags := &pageTags{number: page.number, roleOf: t.roleOf, objects: page.objects, artifacts: t.builder.artifacts, moved: t.moved,
 		drawn: t.drawn, owns: t.ownsPaths, leafOf: func(ordinal int) string { return t.leafOf(page, ordinal) },
-		stretched: t.stretched}
+		stretched: t.stretched, reading: t.reading, jointOf: func(ordinal int) joint { return t.jointAt(page, ordinal) }}
 	if page.failure == "" {
-		tags.spelled = func(ordinal int) string { return t.spelledAt(page, ordinal) }
-		tags.pictures = t.pagePictures(page.number, page.mapper.frame)
+		tags.spelled = func(ordinal int) (string, bool) { return t.spelledAt(page, ordinal) }
+		tags.pictures = markBare(t.pagePictures(page.number, page.mapper.frame), page.items)
 		tags.leafOf = func(ordinal int) string {
 			if leaf := t.glyphPicture(page, tags.pictures, ordinal); leaf != "" {
+				t.pictured[glyphRef{page.number, page.mapper.mapping[ordinal]}] = leaf
 				return leaf
 			}
 			return t.leafOf(page, ordinal)
 		}
 		tags.spans = t.pageSpans(page, tags.leafOf)
-		tags.rules = t.pageRules(page)
+		tags.rules, tags.signs = t.pageRules(page), t.proofBoxes(page, tags.pictures)
 		t.formObjects(page, tags.leafOf)
 	}
 	result.content, result.marks = rewrite(page.items, tags)

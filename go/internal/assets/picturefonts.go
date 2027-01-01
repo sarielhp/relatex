@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/nativetrace"
 	"github.com/sarielhp/relatex/internal/sourcefonts"
 )
 
@@ -67,9 +68,12 @@ var texFaces = []texFace{
 }
 
 // drawingFonts are fonts whose glyphs are pieces of a drawing, not text (lowercase PostScript name
-// prefixes): the picture environment's line and circle segments and chess diagram fonts. Their glyphs
-// stay outlines.
-var drawingFonts = []string{"line10", "linew10", "lcircle10", "lcirclew10", "skak"}
+// prefixes): the picture environment's line and circle segments, xy-pic's arrow tips, tails,
+// squiggles, dashes and arcs (xyatip, xybtip, xybsql, xycirc, xydash, xyline and the Computer Modern,
+// Euler and Lucida tips xycmat ... xylubt), and chess diagram fonts. Their glyphs stay outlines.
+var drawingFonts = []string{"line10", "linew10", "lcircle10", "lcirclew10", "skak",
+	"xyatip", "xybtip", "xybsql", "xycirc", "xydash", "xyline",
+	"xycmat", "xycmbt", "xyeuat", "xyeubt", "xyluat", "xylubt"}
 
 // drawingFont: the font's glyphs draw, they do not write.
 func drawingFont(font string) bool {
@@ -97,8 +101,12 @@ func newPictureFonts(root string, items []documentFontItem) pictureFonts {
 	return fonts
 }
 
-// face is the font's face, false when no stack names it.
+// face is the font's face, false when no stack names it: a reader's font has no small capitals, which the glyphs of such a font print for
+// small letters.
 func (f pictureFonts) face(font string) (pictureFace, bool) {
+	if nativetrace.SmallCapsFont(font) {
+		return pictureFace{}, false
+	}
 	name := subsetTag.ReplaceAllString(font, "")
 	lower := strings.ToLower(name)
 	known, isTeX := texFaceOf(lower)

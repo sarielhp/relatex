@@ -10,6 +10,7 @@ import (
 	"github.com/sarielhp/clihelp"
 
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 func uiSpec() commandSpec {
@@ -55,7 +56,7 @@ func launchUI(target, output string, port int64, noOpen bool) ojson.Object {
 	}
 	args = append(args, target)
 
-	cmd := exec.Command(bin, args...)
+	cmd := overload.Command(bin, args...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -64,6 +65,12 @@ func launchUI(target, output string, port int64, noOpen bool) ojson.Object {
 	}
 	summary = "relatex-ui stopped"
 	return ojson.Object{{"status", "success"}}
+}
+
+// uiInstalled is whether relatex-ui, a program of its own, is there to be named.
+func uiInstalled() bool {
+	_, err := exec.LookPath(resolveUIBinary())
+	return err == nil
 }
 
 func resolveUIBinary() string {

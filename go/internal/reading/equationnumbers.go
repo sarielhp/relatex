@@ -65,8 +65,11 @@ func isEquationNumber(block *Block) bool {
 	return tag != rulePlaceholder && formulas <= maxTagFormulas && equationTag.MatchString(tag)
 }
 
+// numbers is whether a paragraph next to a display is its number: they stand in one entity, or TeX shipped them in one line and the display
+// is read where it was set (boxedformula.go).
 func numbers(display, number *Block) bool {
-	return display.Type == "display_math" && equalValues(display.Entity, number.Entity)
+	return display.Type == "display_math" &&
+		(equalValues(display.Entity, number.Entity) || number.Owner != nil && equalValues(display.Owner, number.Owner))
 }
 
 func join(display, number *Block, before bool) {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -17,6 +16,7 @@ import (
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/lockfile"
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/overload"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
@@ -450,7 +450,7 @@ func (c *StageCache) texResolution(names []string) []any {
 	}
 	arguments := append([]string{"-engine=luahbtex", "-progname=lualatex", "-must-exist", "-no-mktex=pk", "-no-mktex=mf",
 		"-no-mktex=tex", "-no-mktex=tfm", "--"}, names...)
-	cmd := exec.Command(c.kpsewhich, arguments...)
+	cmd := overload.Command(c.kpsewhich, arguments...)
 	cmd.Env = command.Environment(texsandbox.WithGeneratedFonts(map[string]string{
 		"TEXINPUTS": command.SearchList(c.tex, ""), "LUAINPUTS": command.SearchList(c.tex, "")}))
 	var output, errorOutput strings.Builder
@@ -627,7 +627,7 @@ func touch(path string) {
 }
 
 func rename(from, to string) {
-	if err := os.Rename(from, to); err != nil {
+	if err := fspath.Replace(from, to); err != nil {
 		fail("%v", err)
 	}
 }

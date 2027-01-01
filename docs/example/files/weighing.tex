@@ -1,0 +1,108 @@
+\documentclass[11pt,english]{article}
+\usepackage{babel,amsmath,amssymb,amsthm,booktabs,tikz,algorithm,algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\usepackage[margin=1.1in]{geometry}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\DeclareMathOperator{\weigh}{weigh}
+\title{Finding a Heavy Coin}
+\author{An Example Author\thanks{This note was written as an example for reLaTeX.}\\ University of Somewhere}
+\date{January 2027}
+\begin{document}
+\maketitle
+\begin{abstract}
+One of $n$ coins is heavier than the others. We show that $\lceil \log_3 n \rceil$ weighings on a balance find it, and that no method
+needs fewer in the worst case.
+\end{abstract}
+
+\section{The puzzle}
+\label{sec:puzzle}
+We have $n \ge 1$ coins that look alike. One of them is heavy, and the others weigh the same. A \emph{weighing} puts two sets of equally
+many coins on the two pans of a balance, and has one of three answers: left, right, or even. How many weighings find the heavy
+coin?\footnote{With a coin that may also be light, the puzzle is harder; see~\cite{dyson}.} Figure~\ref{fig:tree} shows the answer for nine coins,
+and Table~\ref{tab:few} the answer for a few more.
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[
+      % The description that a screen reader reads:
+      alt={A tree of two weighings for nine coins. The root weighs coins 1, 2, 3 against 4, 5, 6. Its three branches, left, even and right,
+        each lead to a weighing of one coin against another, and each of these has three branches to single coins: nine leaves, one for
+        each coin.},
+      level distance=13mm, every node/.style={font=\small},
+      level 1/.style={sibling distance=42mm}, level 2/.style={sibling distance=13mm}]
+    \node[draw] {$123 : 456$}
+      child {node[draw] {$1 : 2$} child {node {1}} child {node {3}} child {node {2}} edge from parent node[left=2mm] {left}}
+      child {node[draw] {$7 : 8$} child {node {7}} child {node {9}} child {node {8}} edge from parent node[right] {even}}
+      child {node[draw] {$4 : 5$} child {node {4}} child {node {6}} child {node {5}} edge from parent node[right=2mm] {right}};
+  \end{tikzpicture}
+  \caption{Two weighings are enough for nine coins.}
+  \label{fig:tree}
+\end{figure}
+
+\begin{table}[ht]
+  \centering
+  \caption{Coins and weighings}
+  \label{tab:few}
+  \begin{tabular}{rrr}
+    \toprule
+    Coins $n$ & Weighings & Answers $3^k$ \\
+    \midrule
+    3 & 1 & 3 \\
+    9 & 2 & 9 \\
+    27 & 3 & 27 \\
+    100 & 5 & 243 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{The answer}
+\begin{theorem}
+\label{thm:main}
+The heavy coin among $n$ coins is found with $\lceil \log_3 n \rceil$ weighings, and no method is always faster.
+\end{theorem}
+
+\begin{proof}
+Let $W(n)$ be the number of weighings Algorithm~\ref{alg:find} makes in the worst case. It keeps at most $\lceil n/3 \rceil$ coins after each
+weighing, so
+\begin{align}
+  W(n) &\le 1 + W\bigl(\lceil n/3 \rceil\bigr), \qquad W(1) = 0, \label{eq:step}\\
+  W(n) &\le \lceil \log_3 n \rceil. \label{eq:bound}
+\end{align}
+For the lower bound, $k$ weighings have at most $3^k$ different sequences of answers. Each coin needs one of its own, so $3^k \ge n$, which is
+\[
+  k \ge \log_3 n = \frac{\ln n}{\ln 3}.
+\]
+As $k$ is a whole number, $k \ge \lceil \log_3 n \rceil$.
+\end{proof}
+
+\begin{algorithm}[ht]
+\caption{Find the heavy coin in a set $S$}
+\label{alg:find}
+\begin{algorithmic}[1]
+\While{$|S| > 1$}
+  \State split $S$ into $A$, $B$, $C$ with $|A| = |B|$ and $\bigl| |A| - |C| \bigr| \le 1$
+  \If{$\weigh(A, B) = \text{left}$}
+    \State $S \gets A$
+  \ElsIf{$\weigh(A, B) = \text{right}$}
+    \State $S \gets B$
+  \Else
+    \State $S \gets C$
+  \EndIf
+\EndWhile
+\State \Return the coin in $S$
+\end{algorithmic}
+\end{algorithm}
+
+\section{Two remarks}
+\begin{enumerate}
+  \item The average number of weighings is not smaller by much: by~\eqref{eq:bound} it lies between $\log_3 n$ and $\log_3 n + 1$.
+  \item With $n$ coins of which each is heavy with probability $p_i$, the same argument gives the entropy
+  $H = -\sum_{i=1}^{n} p_i \log_3 p_i$ as a lower bound; see Section~\ref{sec:puzzle} for the rules and~\cite{shannon} for the reason.
+\end{enumerate}
+
+\begin{thebibliography}{9}
+\bibitem{dyson} F.~J. Dyson. The problem of the pennies. \emph{The Mathematical Gazette}, 30(291):231--234, 1946.
+\bibitem{shannon} C.~E. Shannon. A mathematical theory of communication. \emph{Bell System Technical Journal}, 27(3):379--423, 1948.
+\end{thebibliography}
+\end{document}

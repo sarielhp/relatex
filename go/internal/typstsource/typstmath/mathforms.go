@@ -19,8 +19,12 @@ import (
 // that base, its scripts outside: dot(x)^([i]).
 func (m *MathWriter) phantomAccentAt(nodes []*xmltree.Node, index int) (string, int, bool) {
 	name, negative, ok := phantomAccent(nodes[index])
+	struck := false
 	if !ok {
-		return "", 0, false
+		name, struck = struckPhantom(nodes[index])
+		if !struck {
+			return "", 0, false
+		}
 	}
 	j := index + 1
 	for j < len(nodes) && nodes[j].Name == "mspace" {
@@ -37,7 +41,9 @@ func (m *MathWriter) phantomAccentAt(nodes []*xmltree.Node, index int) (string, 
 	}
 	core, sub, sup, scripted := m.scriptParts(nodes[j])
 	coreText := m.node(core)
-	if coreText == "" {
+	// A struck bar pulled back over several nodes (\fcomd{\|x\|}) has no one base here; only a
+	// letter or number is taken.
+	if coreText == "" || struck && core.Name != "mi" && core.Name != "mn" {
 		return "", 0, false
 	}
 	accented := strings.Replace(name, accentHole, argument(coreText), 1)
@@ -72,6 +78,27 @@ func phantomAccent(node *xmltree.Node) (string, bool, bool) {
 		return phantomAccentMark(node)
 	}
 	return "", false, false
+}
+
+// struckPhantom: a \pmb row of one accent over phantom copies (\pmb{\overline{\phantom{a}}},
+// papers6/0519's \fcom): one heavy bar, accenting what the cursor is pulled back over.
+func struckPhantom(node *xmltree.Node) (string, bool) {
+	if node.Name != "mrow" {
+		return "", false
+	}
+	name, key, copies := "", "", 0
+	for _, element := range node.Elements() {
+		if element.Name == "mspace" {
+			continue
+		}
+		core := pmbCore(element)
+		mark, _, ok := phantomAccent(core)
+		if !ok || copies > 0 && coreKey(core) != key {
+			return "", false
+		}
+		name, key, copies = mark, coreKey(core), copies+1
+	}
+	return name, copies > 1
 }
 
 // phantomAccentRow: a row of a phantom accent and the mspaces that pull the cursor back.
@@ -147,13 +174,16 @@ func onlySpaces(node *xmltree.Node) bool {
 }
 
 // groupAt: a node group at a sequence position that prints as one token: \pmb's
-// overstruck copies (pmbAt) or an accent over phantom copies (phantomAccentAt).
+// overstruck copies (pmbAt), an accent over phantom copies (phantomAccentAt) or integral signs pulled together (integralsAt).
 func (m *MathWriter) groupAt(nodes []*xmltree.Node, index int) (string, int, bool) {
 	if text, consumed, ok := m.pmbAt(nodes, index); ok {
 		return text, consumed, true
 	}
 	if text, ok := m.bmOverstrike(nodes, index); ok {
 		return text, bmCopies, true
+	}
+	if text, consumed, ok := m.integralsAt(nodes, index); ok {
+		return text, consumed, true
 	}
 	return m.phantomAccentAt(nodes, index)
 }
@@ -189,7 +219,7 @@ func (m *MathWriter) bmOverstrike(nodes []*xmltree.Node, index int) (string, boo
 		return "", false
 	}
 	if bmOffset(first) != 0 || bmOffset(last) != 0 ||
-		math.Abs(bmOffset(middle)-bmRaise*gap) > bmRaise*bmKernPrecision {
+		math.Abs(bmOffset(middle)-float64(bmRaise*gap)) > bmRaise*bmKernPrecision {
 		return "", false
 	}
 	key := coreKey(pmbCore(last))
@@ -289,7 +319,7 @@ func (m *MathWriter) pmbAt(nodes []*xmltree.Node, index int) (string, int, bool)
 		// The pull-back takes back the copy's own declared width: a plain negative space
 		// between equal symbols (\int\!\int) is spacing, not an overstrike.
 		width := copyWidth(nodes[at-1])
-		if pull := -Length(nodes[at].Attrs["width"]); width <= 0 || math.Abs(pull-width) > 0.05*width+0.05 {
+		if pull := -Length(nodes[at].Attrs["width"]); width <= 0 || math.Abs(pull-width) > float64(0.05*width)+0.05 {
 			return "", 0, false
 		}
 		at++
@@ -376,9 +406,15 @@ func oneToken(text string) bool {
 		return false
 	}
 	depth := 0
-	quoted := false
+	quoted, escaped := false, false
 	for _, char := range text {
+		if escaped {
+			escaped = false
+			continue
+		}
 		switch {
+		case char == '\\' && !quoted:
+			escaped = true
 		case quoted:
 			if char == '"' {
 				quoted = false

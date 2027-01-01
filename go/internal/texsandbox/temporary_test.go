@@ -12,18 +12,18 @@ import (
 // A sandboxed program's TMPDIR is the run's own: Ghostscript (epstopdf) cannot start without a
 // writable one, and relatex's /tmp/USER/relatex does not exist inside the sandbox's /tmp.
 func TestSandboxTemporaryIsTheRunsOwn(t *testing.T) {
-	previous := command.Workspace
-	defer func() { command.Workspace = previous }()
-	command.Workspace = ""
+	previous := command.Workspace()
+	defer func() { command.SetWorkspace(previous) }()
+	command.SetWorkspace("")
 	attempt, _ := filepath.Abs(filepath.FromSlash("/attempt/eps"))
 	output := filepath.Join(attempt, "output")
 	if got := sandboxTemporary(map[string]string{"TEXMFVAR": filepath.Join(attempt, "texmf-var")}, output); got != filepath.Join(attempt, "tmp") {
 		t.Errorf("without a workspace: %q", got)
 	}
-	command.Workspace = filepath.FromSlash("/workspace")
+	command.SetWorkspace(filepath.FromSlash("/workspace"))
 	environment := map[string]string{"TEXMFVAR": "/attempt/eps/texmf-var"}
 	got := sandboxTemporary(environment, output)
-	if filepath.Dir(got) != filepath.Join(command.Workspace, "_tmp") {
+	if filepath.Dir(got) != filepath.Join(command.Workspace(), "_tmp") {
 		t.Errorf("with a workspace: %q", got)
 	}
 	if again := sandboxTemporary(environment, output); again != got {
@@ -35,9 +35,9 @@ func TestSandboxTemporaryIsTheRunsOwn(t *testing.T) {
 // builds' mktexpk would name $TMPDIR/mt3.tmp, and the loser of the mkdir removes the winner's on exit
 // (papers5/1289: I can't write on file `bbm9.log').
 func TestSandboxTemporaryIsEachBuildsOwn(t *testing.T) {
-	previous := command.Workspace
-	defer func() { command.Workspace = previous }()
-	command.Workspace = filepath.FromSlash("/workspace")
+	previous := command.Workspace()
+	defer func() { command.SetWorkspace(previous) }()
+	command.SetWorkspace(filepath.FromSlash("/workspace"))
 	environment := map[string]string{"TEXMFVAR": "/attempt/texmf-var"}
 	control := sandboxTemporary(environment, "/attempt/control/output")
 	external := sandboxTemporary(environment, "/attempt/external/output")
@@ -72,10 +72,10 @@ func TestWrapWithMountsExtraDirectoriesReadOnly(t *testing.T) {
 }
 
 func TestSandboxUsesVariantTemporaryInsideWorkspace(t *testing.T) {
-	previous := command.Workspace
-	command.Workspace = t.TempDir()
-	t.Cleanup(func() { command.Workspace = previous })
-	variant := filepath.Join(command.Workspace, "external")
+	previous := command.Workspace()
+	command.SetWorkspace(t.TempDir())
+	t.Cleanup(func() { command.SetWorkspace(previous) })
+	variant := filepath.Join(command.Workspace(), "external")
 	temporary := filepath.Join(variant, "tmp")
 	if got := sandboxTemporary(map[string]string{"TMPDIR": temporary}, filepath.Join(variant, "output")); got != temporary {
 		t.Fatalf("variant requested %q, sandbox used %q", temporary, got)

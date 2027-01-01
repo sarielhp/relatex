@@ -1,0 +1,37 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-ulem}[2026/12/29 collector module: ulem]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses ulem.
+% ulem's lines through and under words (decision 258): the words of \sout and \xout read as struck-out text
+% (relatex.decoration 3), those of its underlines as underlined text (1), as soul's do (relatex-mod-soul).
+% Each command opens a group and gives its argument to \UL@on, which runs the tokens \UL@hook in that group before
+% it takes the words apart: the mark is set there and ends with the group. The command says before which mark it is.
+% Inside another one of them ulem sets the argument in a box of its own and runs no hook: the mark stands in the
+% argument. A document's own macro of such a name, which does not end in ulem's code, stays as it is. In a formula nothing is marked: the lines of formulas are read from the print. Only attributes are set.
+\AddToHook{begindocument/end}[relatex-external-ulem]{%
+  \@ifundefined{UL@on}{}{%
+    \gdef\ltd@ulem@next{0}%
+    \def\ltd@ulem@set#1{\directlua{ltd.flow.text_underline(#1)}}%
+    \def\ltd@ulem@apply{%
+      \ifnum\ltd@ulem@next>\z@\ltd@ulem@set{\ltd@ulem@next}\gdef\ltd@ulem@next{0}\fi}%
+    \UL@hook\expandafter{\the\UL@hook\ltd@ulem@apply}%
+    \long\def\ltd@ulem@inner#1#2#3{#1{\ltd@ulem@set{#2}#3}}%
+    \def\ltd@ulem@text#1#2{%
+      \ifx\UL@on\UL@onin\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
+        {\ltd@ulem@inner#1{#2}}{\gdef\ltd@ulem@next{#2}#1}}%
+    \def\ltd@ulem@mark#1#2#3{%
+      \ifnum\directlua{tex.sprint(require('relatex-leaders').ulem_macro('\expandafter\@gobble\string#1') and 1 or 0)}=\@ne\let#2#1%
+        \protected\def#1{%
+          \ifmmode\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi{#2}{\ltd@ulem@text#2{#3}}}\fi}%
+    \ltd@ulem@mark\sout\ltd@ulem@sout{3}%
+    \ltd@ulem@mark\xout\ltd@ulem@xout{3}%
+    \ltd@ulem@mark\uline\ltd@ulem@uline{1}%
+    \ltd@ulem@mark\uuline\ltd@ulem@uuline{1}%
+    \ltd@ulem@mark\uwave\ltd@ulem@uwave{1}%
+    \ltd@ulem@mark\dotuline\ltd@ulem@dotuline{1}%
+    \ltd@ulem@mark\dashuline\ltd@ulem@dashuline{1}%
+  }}
+\endinput

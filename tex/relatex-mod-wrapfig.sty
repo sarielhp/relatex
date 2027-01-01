@@ -1,0 +1,45 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-wrapfig}[2026/12/30 collector module: wrapfig]
+% A collector module (tex/relatex-modules.json): loaded when wrapfig's own macros exist, in the package or a copy of it (decision 271).
+% \begin{wrapfigure} is a float by the hooks on the environment (relatex-external-floats). An environment of the author's own that runs
+% \wrapfigure and \endwrapfigure as commands is the same float: it opens here, unless a float is open already. It closes when
+% wrapfig has closed its box and calls \WF@floatstyhook, whatever name the end has; where float.sty's \restylefloat has taken that macro,
+% behind the command that ends it or at the end of the group. Either kind stands where the author set it, with the text beside it, unless
+% its letter is a capital, which lets it float.
+% wrapfig2's commands take no hook; its environments are recorded by theirs, so nothing is said to be missing.
+% HW is float.sty's H, at the place, and W for the text around it. Only records are made.
+\@ifundefined{ifWF@float}{\endinput}{}
+\@ifpackageloaded{wrapfig2}{\endinput}{}
+\let\ltd@wrap@id\@empty
+\let\ltd@wrap@floatsty\WF@floatstyhook
+\newcommand\ltd@wrap@open[2]{%
+  \edef\ltd@wrap@new{\directlua{tex.write(ltd.class_float_begin('#1',false) or '')}}%
+  \ifx\ltd@wrap@new\@empty\else
+    \let\ltd@wrap@id\ltd@wrap@new
+    \expandafter\xdef\csname ltd@wrap@end@\ltd@wrap@id\endcsname{\noexpand\ltd@wrap@close{\ltd@wrap@id}}%
+    \expandafter\aftergroup\csname ltd@wrap@end@\ltd@wrap@id\endcsname
+    \edef\WF@floatstyhook{\noexpand\ltd@wrap@floatsty\expandafter\noexpand\csname ltd@wrap@end@\ltd@wrap@id\endcsname}%
+    #2%
+  \fi}
+\newcommand\ltd@wrap@place{\ifWF@float\else HW\fi}
+\newcommand\ltd@wrap@close[1]{\directlua{ltd.other_float_end('#1','\ltd@wrap@place')}\let\ltd@wrap@id\@empty}
+\ltd@ifhookable\wrapfigure{+}{\AddToHook{cmd/wrapfigure/before}[relatex-wrapfig]{\ltd@wrap@open{figure}{\ltd@graphics@enter}}}{}
+\ltd@ifhookable\wraptable{+}{\AddToHook{cmd/wraptable/before}[relatex-wrapfig]{\ltd@wrap@open{table}{}}}{}
+\newcommand\ltd@wrap@ending{%
+  \ifx\ltd@wrap@id\@empty
+    \edef\ltd@wrap@new{\noexpand\in@{,\@currenvir,}{,wrapfigure,wraptable,}}\ltd@wrap@new
+    \ifin@\directlua{ltd.float_placement('\ltd@wrap@place')}\fi
+  \else\directlua{ltd.float_placement('\ltd@wrap@place') ltd.float_width()}\fi}
+\newcommand\ltd@wrap@ended{\ifx\ltd@wrap@id\@empty\else\ltd@wrap@close{\ltd@wrap@id}\fi}
+% Without a hook on the end the group closes the float, so a command no hook can stand on is no loss.
+\ltd@ifhookable\endwrapfigure{+}{%
+  \AddToHook{cmd/endwrapfigure/before}[relatex-wrapfig]{\ltd@wrap@ending}%
+  \AddToHook{cmd/endwrapfigure/after}[relatex-wrapfig]{\ltd@wrap@ended}}{\relax}
+\ltd@ifhookable\endwraptable{+}{%
+  \AddToHook{cmd/endwraptable/before}[relatex-wrapfig]{\ltd@wrap@ending}%
+  \AddToHook{cmd/endwraptable/after}[relatex-wrapfig]{\ltd@wrap@ended}}{\relax}
+\endinput

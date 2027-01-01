@@ -15,7 +15,7 @@ import (
 var inherited = []string{"mathvariant", "displaystyle", "scriptlevel", "mathsize", "mathcolor", "dir"}
 
 // accentGlyphs is MathPresentation::ACCENT_GLYPHS.
-var accentGlyphs = map[string]string{"accent": "~˜¯−^ˆ→˙¨ˇ˘‾", "accentunder": "_¯‾−⏟⎵→"}
+var accentGlyphs = map[string]string{"accent": "~˜¯−^ˆ→˙¨ˇ˘‾⏞⎴⏜", "accentunder": "_¯‾−⏟⎵⏝→"}
 
 var absoluteUnits = []string{"pt", "px", "pc", "in", "cm", "mm"}
 

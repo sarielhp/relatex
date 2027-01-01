@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -36,6 +37,20 @@ func TestRewriteSocketURL(t *testing.T) {
 	}
 	if _, err := rewriteSocketURL("ws://localhost/x", "https://chrome.example"); err == nil {
 		t.Error("only a plain http:// endpoint is supported")
+	}
+}
+
+// An address without a port has HTTP's (code review 25).
+func TestAnEndpointWithoutAPort(t *testing.T) {
+	for address, want := range map[string]string{"http://127.0.0.1": "127.0.0.1:80", "ws://127.0.0.1/devtools": "127.0.0.1:80",
+		"http://10.1.2.3:9223": "10.1.2.3:9223", "http://[::1]": "[::1]:80"} {
+		parsed, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := hostPort(parsed); got != want {
+			t.Errorf("%s: %q, want %q", address, got, want)
+		}
 	}
 }
 
@@ -281,6 +296,7 @@ func TestRemotePageIsServedThroughInterception(t *testing.T) {
 	browser.page("Page.navigate", ojson.Object{{"url", pageURL("index.html")}})
 	fulfilled, failed := waitFor(fake, "Fetch.fulfillRequest"), waitFor(fake, "Fetch.failRequest")
 	browser.close()
+	waitFor(fake, "Target.disposeBrowserContext")
 	if fulfilled["body"] != base64.StdEncoding.EncodeToString([]byte("<p>served</p>")) || fulfilled["requestId"] != "1" {
 		t.Errorf("index.html answered with %v", fulfilled)
 	}

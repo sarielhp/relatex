@@ -14,19 +14,20 @@ import (
 // places the last conversion recorded inside it) has a description from its keys, the author's or
 // a reviewed sidecar entry, or the conversion; and it shows at least one.
 func floatDescriber(file *File, paper Paper) func(offset int) bool {
-	ranges := figureRanges(file.Text)
+	ranges := hintedFigures(file, paper.hints)
 	return func(offset int) bool {
 		float := ranges.at(offset)
 		if float == nil {
 			return false
 		}
-		if float.described && isACM(file.Text) || float.macro {
+		acm := isACM(file.Text)
+		if float.described && acm || float.macro || float.hinted {
 			return true
 		}
 		shown, all := 0, true
 		for _, match := range graphic.FindAllStringIndex(file.Text[float.start:float.end], -1) {
 			shown++
-			all = all && graphicDescribed(file, float.start+match[1], paper)
+			all = all && (float.describesAt(float.start+match[0], acm) || graphicDescribed(file, float.start+match[1], paper))
 		}
 		first, last := file.Line(float.start), file.Line(max(float.start, float.end-1))
 		for _, place := range conversionPlaces(paper) {

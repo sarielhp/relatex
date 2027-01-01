@@ -59,8 +59,8 @@ type braceList struct {
 	holders []string
 }
 
-// bindBraces binds a brace list's e-mails to authors by order: to the authors of its entry when they are as many as
-// its e-mails, else to every typed author when they are; otherwise to none.
+// bindBraces binds a brace list's e-mails to the authors of its entry when they are as many as its e-mails, else to every
+// typed author when they are, otherwise to none: by order, unless the addresses spell the names in another one (listOwners).
 func (b noteBinder) bindBraces(list braceList) []boundEmail {
 	var authors []int
 	for _, name := range list.holders {
@@ -76,12 +76,10 @@ func (b noteBinder) bindBraces(list braceList) []boundEmail {
 			}
 		}
 	}
+	owners := b.ownersAmong(list.emails, authors)
 	bound := make([]boundEmail, len(list.emails))
 	for at, email := range list.emails {
-		bound[at] = boundEmail{email: email, author: -1}
-		if authors != nil {
-			bound[at].author = authors[at]
-		}
+		bound[at] = boundEmail{email: email, author: owners[at]}
 	}
 	return bound
 }

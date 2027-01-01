@@ -87,8 +87,23 @@ func localPageDirectory(t *testing.T) string {
 		t.Skip("no Chromium")
 	}
 	t.Setenv(EndpointVariable, "")
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	cache := t.TempDir()
+	shareFontCache(t, cache)
+	t.Setenv("XDG_CACHE_HOME", cache)
 	return t.TempDir()
+}
+
+// shareFontCache links the user's fontconfig cache into cache, which is private for the browser's
+// session slots: with an empty one every Chromium launch scans every font again (1.5 s a launch).
+func shareFontCache(t *testing.T, cache string) {
+	t.Helper()
+	user, err := os.UserCacheDir()
+	if err == nil {
+		err = os.Symlink(filepath.Join(user, "fontconfig"), filepath.Join(cache, "fontconfig"))
+	}
+	if err != nil {
+		t.Log("Chromium scans the fonts at each launch:", err)
+	}
 }
 
 func repositoryRoot(t *testing.T) string {

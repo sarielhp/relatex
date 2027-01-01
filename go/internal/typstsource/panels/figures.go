@@ -45,7 +45,7 @@ func panelRowChunks(widths []float64, ref float64) [][]int {
 	for index, width := range widths {
 		// Same rounding slack as packMiniLone: widths and ref are rounded to the
 		// hundredth of a point, so allow half a hundredth per rounded operand.
-		slack := 0.005*float64(len(current)+2) + floatSlack
+		slack := float64(0.005*float64(len(current)+2)) + floatSlack
 		if len(current) > 0 && currentWidth+width > ref+slack {
 			chunks = append(chunks, current)
 			current, currentWidth = nil, 0
@@ -70,7 +70,7 @@ func floatRecordedWidthPt(node *paperdoc.Node) float64 {
 // recordedRefWidth is the width a panel row packs against: its recorded container width
 // when available (plus a wider image in a column-spanning float), else its derived container.
 func recordedRefWidth(ctx *core.Ctx, facts *Facts, container float64, first *paperdoc.Node) float64 {
-	if first == nil {
+	if first == nil || facts.CellWidthPt > 0 {
 		return container
 	}
 	float := enclosingFloat(ctx, facts, first.ID)

@@ -16,7 +16,7 @@ func rootExamples() []clihelp.Example {
 	return []clihelp.Example{
 		example("paper.tex --typst", "Convert one paper to Typst; the result is in typst/ here"),
 		example("paper.tex --html --epub", "HTML and EPUB, and nothing else"),
-		example("paper.zip", "A ZIP archive as the input (an archive always builds from its own files); the configured formats, Markdown and HTML"),
+		example("paper.zip", "A ZIP archive as the input (an archive always builds from its own files); the configured formats (without a setting HTML, EPUB and Markdown)"),
 		example("paper/ --main main.tex", "A multi-file paper in a directory: name the main file when more than one .tex could be it"),
 		example("book.tex --html --split chapters", "A book (a document with \\chapter): a contents page and one HTML file per chapter"),
 		example("paper.tex --pdf-ua", "The tagged PDF (PDF/UA-2), validated by veraPDF when installed"),
@@ -94,13 +94,22 @@ func commandExamples() map[string][]clihelp.Example {
 			example("config paper/ --init-project", "Write paper/'s own configuration file, every setting commented out"),
 		},
 		"alt":    {example("alt review paper/", "Write the page of every figure with its description")},
+		"math":   {example("math draft paper/", "Draft meanings for ambiguous parts of the last conversion's formulas")},
 		"review": {example("review paper/", "Serve the page answering the AI review of paper/'s drafts and colour captions")},
 		"alt draft": {
 			example("alt draft paper/", "Draft descriptions for the figures that have none (needs alt_text.command)"),
 			example("alt draft paper/ --allow-upload --limit 5", "Approve sending the figures and draft at most five"),
 		},
-		"alt rank":   {example("alt rank paper/ --html", "List priorities and write an offline page with the figures"), example("alt rank paper/ --allow-upload --limit 3", "Send at most three figures and descriptions to the configured reviewer")},
-		"alt review": {example("alt review paper/", "Write alt-review.html here: the review page of the figures")},
+		"math draft": {
+			example("math draft paper/", "Draft meanings for ambiguous parts of the formulas"),
+			example("math draft paper/ --allow-upload --limit 5", "Approve sending formulas and context, and draft at most five"),
+		},
+		"math review":  {example("math review paper/", "Write the review page and list the drafted meanings with their names")},
+		"math confirm": {example("math confirm m1a2b3c4d5 paper/", "The drafted meaning is right")},
+		"math correct": {example("math correct m1a2b3c4d5 paper/ --concept adjoint", "Give the meaning the right concept")},
+		"math reject":  {example("math reject m1a2b3c4d5 paper/", "This is not what the part means; a later draft may suggest another meaning")},
+		"alt rank":     {example("alt rank paper/ --html", "List priorities and write an offline page with the figures"), example("alt rank paper/ --allow-upload --limit 3", "Send at most three figures and descriptions to the configured reviewer")},
+		"alt review":   {example("alt review paper/", "Write alt-review.html here: the review page of the figures")},
 		"alt accept": {
 			example("alt accept --all paper/", "Mark every draft reviewed"),
 			example("alt accept fig1 fig2 paper/", "Mark two drafts reviewed"),

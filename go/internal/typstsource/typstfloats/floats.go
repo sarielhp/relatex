@@ -69,6 +69,26 @@ type FloatItem struct {
 // this (wholeTable), a top-level one has no page-break tag to tag. A float's ids missing from the
 // node map (a hand-built page) carry no body, so they cannot hold a table.
 func FloatOrder(ctx *core.Ctx, env core.Env) ([]FloatItem, *FloatItem) {
+	items := floatItems(ctx)
+	if env.TableFloat == nil || env.TableFloat.ID == "" {
+		return items, nil
+	}
+	for at := range items {
+		if items[at].Block == env.TableFloat.ID {
+			return items, &items[at]
+		}
+	}
+	return items, nil
+}
+
+// floatItems is the list of FloatOrder, made once for each pass and page setup (a part of one column may end a document of two): every
+// table and algorithm asks for it.
+func floatItems(ctx *core.Ctx) []FloatItem {
+	memo := state(ctx)
+	page := [3]float64{float64(ctx.Page.Columns), ctx.Page.ColumnWidthPt(), ctx.Page.Height - ctx.Page.Top - ctx.Page.Bottom}
+	if memo.order != nil && memo.orderPage == page {
+		return memo.order
+	}
 	items := []FloatItem{}
 	ctx.Walk(ctx.Doc.Document.Root, func(node *paperdoc.Node) {
 		if node.Type != "figure_float" && node.Type != "table_float" {
@@ -81,15 +101,8 @@ func FloatOrder(ctx *core.Ctx, env core.Env) ([]FloatItem, *FloatItem) {
 		table := node.Type == "table_float" || HoldsTable(ctx, node)
 		items = append(items, FloatItem{Block: node.ID, Parent: strings.Contains(WideFloatOptions(ctx, node), "parent"), Table: table})
 	})
-	if env.TableFloat == nil || env.TableFloat.ID == "" {
-		return items, nil
-	}
-	for at := range items {
-		if items[at].Block == env.TableFloat.ID {
-			return items, &items[at]
-		}
-	}
-	return items, nil
+	memo.order, memo.orderPage = items, page
+	return items
 }
 
 // present: every id is in the node map (else nodesOf's lookup would fail on a hand-built page).
@@ -146,7 +159,7 @@ func floatImageStats(ctx *core.Ctx, node *paperdoc.Node, column float64) (float6
 				width := geometry.SPToBP(float64(*span.WidthSP))
 				widest = max(widest, width)
 				if span.HeightSP != nil && width > 0 {
-					stack += geometry.SPToBP(float64(*span.HeightSP)) * min(1, column/width)
+					stack += float64(geometry.SPToBP(float64(*span.HeightSP)) * min(1, column/width))
 					images++
 				}
 			}
@@ -160,6 +173,17 @@ func floatImageStats(ctx *core.Ctx, node *paperdoc.Node, column float64) (float6
 	}
 	walk(node.ID, 0)
 	return widest, stack, images
+}
+
+// floatLabel returns the label of a float: its own, or else the first of its caption or the caption's text.
+func floatLabel(ctx *core.Ctx, node, caption, textNode *paperdoc.Node) string {
+	label := ctx.Labels.Own(node.ID)
+	for _, owner := range []*paperdoc.Node{caption, textNode} {
+		if names := ctx.Labels.Of(owner.ID); label == "" && len(names) > 0 {
+			label = names[0]
+		}
+	}
+	return label
 }
 
 // Float writes a figure or table float, its caption and directives.
@@ -190,7 +214,7 @@ func Float(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	// An algorithm float's body paragraphs are its lines (defect 6): joined by forced breaks
 	// they stay lines, where the plain join would run them together as one paragraph. The
 	// body renders once only: a second render would find every label of its lines claimed.
-	wideOptions := WideFloatOptions(ctx, node)
+	wideOptions := floatPlacement(ctx, env, node, parts)
 	wide := strings.Contains(wideOptions, "parent")
 	savedWide := env.Wide
 	env.Wide = wide
@@ -198,12 +222,16 @@ func Float(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	// The caption whole, head included: written inside the body only where recorded frame
 	// rules stand around it (floatFigure); rendered there once, in place.
 	fullCaption := func() string {
+		// The rules around an algorithm's caption are drawn by its body.
+		env := env
+		env.AlgorithmFrame = env.AlgorithmFrame || strings.HasPrefix(strings.ToLower(supplement), "algorithm")
 		return scopeCaptionText(ctx, caption, floatCaptionWhole(ctx, env, caption, textNode))
 	}
 	figure, captionPosition, captionInBody := floatFigure(ctx, env, node, parts, caption, supplement, fullCaption)
 	env.Wide = savedWide
 	figure = capFloatFigure(ctx, parts, caption, wide, figure, captionInBody)
-	options := ctx.Figures.Style(kind, supplement, separator)
+	bare := strtext.Strip(text[match[1]:]) == "" && len(caption.Children) == 1
+	options, captionSeparator := ctx.Figures.Style(kind, supplement, separator, bare)
 	series := ctx.Counters.SeriesFor(kind)
 	directive := series.Next(number)
 	lines := floatDirectives(ctx, kind, directive)
@@ -214,13 +242,9 @@ func Float(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 		// pattern to the figure so its caption and references use its own counter style.
 		options += ", numbering: " + series.Numbering(*series.Mode)
 	}
-	options += wideOptions
-	label := ctx.Labels.Own(node.ID)
-	for _, owner := range []*paperdoc.Node{caption, textNode} {
-		if names := ctx.Labels.Of(owner.ID); label == "" && len(names) > 0 {
-			label = names[0]
-		}
-	}
+	figureOptions, placed := splitPlacement(ctx, node, wideOptions, releaseNotes)
+	options += figureOptions
+	label := floatLabel(ctx, node, caption, textNode)
 	if label != "" {
 		ctx.Labels.SetNumber(label, number)
 	}
@@ -231,10 +255,13 @@ func Float(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	if !captionInBody {
 		captionText = floatCaptionText(ctx, env, caption, textNode, strtext.RuneOffset(text, match[1]))
 	}
+	element := placeFloat(placed, floatElement(ctx, figure, captionText, captionOptions(captionPosition, captionSeparator), captionInBody, kind, options, label, &number))
 	if kind == "table" && longFloatBody(ctx, parts) {
-		lines = append(lines, longTableDirectives(ctx, env, parts)...)
+		if tallTableStartsPage(ctx, env, parts) {
+			lines = append(lines, "#pagebreak(weak: true)")
+		}
+		element = longTable(element)
 	}
-	element := floatElement(ctx, figure, captionText, captionPosition, captionInBody, kind, options, label, &number)
 	element = finishFloatElement(ctx, caption, element, captionInBody, releaseNotes)
 	if algorithmAfterWideFloat(ctx, env, node, supplement) || wideFloatDeferred(ctx, env, node) {
 		lines = append(lines, "#pagebreak(weak: true)")
@@ -245,23 +272,31 @@ func Float(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	if extra := ctx.Labels.AnchorsOf(names, label); extra != "" {
 		lines = append(lines, extra)
 	}
-	return strings.Join(lines, "\n")
+	return afterBlock(ctx, env, releaseNotes, strings.Join(lines, "\n"))
 }
 
 // floatElement: the #figure element: the caption as the figure's own (at its position)
 // unless it was written inside the body between frame rules, where the figure carries
 // none and its references still print through supplement and numbering.
-func floatElement(ctx *core.Ctx, figure, captionText, captionPosition string, captionInBody bool, kind, options, label string, number *string) string {
+func floatElement(ctx *core.Ctx, figure, captionText, captionOptions string, captionInBody bool, kind, options, label string, number *string) string {
 	if captionInBody {
 		return "#figure(\n  " + figure + ",\n  kind: " + kind + options + ",\n)" +
 			ctx.LabelSuffix(label, true, number)
 	}
 	captionArg := "[" + captionText + "]"
-	if captionPosition != "" {
-		captionArg = "figure.caption(position: " + captionPosition + ")" + captionArg
+	if captionOptions != "" {
+		captionArg = "figure.caption(" + captionOptions + ")" + captionArg
 	}
 	return "#figure(\n  " + figure + ",\n  caption: " + captionArg + ",\n  kind: " + kind + options + ",\n)" +
 		ctx.LabelSuffix(label, true, number)
+}
+
+// captionOptions are the arguments of a caption that differs from the others of its kind: its place, and what ends its head.
+func captionOptions(position, separator string) string {
+	if position != "" {
+		position = "position: " + position
+	}
+	return markup.JoinPresent(", ", position, separator)
 }
 
 // floatCaptionText: a caption's paragraphs as inline text, its first paragraph after
@@ -291,24 +326,27 @@ func floatCaptionWhole(ctx *core.Ctx, env core.Env, caption, textNode *paperdoc.
 
 // captionAbove: the caption comes before the float's first content part (a table's
 // \caption before its tabular, papers/0060): its position is above the body. A part
-// holding only rules (an algorithm's frame) is no content.
+// holding only rules (an algorithm's frame) is no content, and one holding only text decides only
+// where the float has nothing else (a stray word before the caption of a table, papers3/0777).
 func captionAbove(parts []*paperdoc.Node, captionID string) bool {
-	seenCaption := false
-	for _, part := range parts {
-		if part.ID == captionID {
-			seenCaption = true
-			continue
-		}
-		if part.Type != "paragraph" {
-			return seenCaption
-		}
-		if slices.ContainsFunc(part.Content, func(span *paperdoc.Span) bool {
-			return span.Type != "rule" && (span.Type != "text" || strtext.Strip(strtext.PtrText(span.Text)) != "")
-		}) {
-			return seenCaption
+	for _, content := range []func(*paperdoc.Node) bool{holdsMoreThanText, holdsText} {
+		if first := slices.IndexFunc(parts, func(part *paperdoc.Node) bool { return part.ID != captionID && content(part) }); first >= 0 {
+			return slices.ContainsFunc(parts[:first], func(part *paperdoc.Node) bool { return part.ID == captionID })
 		}
 	}
 	return false
+}
+
+func holdsMoreThanText(part *paperdoc.Node) bool {
+	return part.Type != "float_caption" && (part.Type != "paragraph" || slices.ContainsFunc(part.Content, func(span *paperdoc.Span) bool {
+		return span.Type != "rule" && span.Type != "text"
+	}))
+}
+
+func holdsText(part *paperdoc.Node) bool {
+	return part.Type != "paragraph" || slices.ContainsFunc(part.Content, func(span *paperdoc.Span) bool {
+		return span.Type == "text" && strtext.Strip(strtext.PtrText(span.Text)) != ""
+	})
 }
 
 // floatFigure: the figure's body and, for an algorithm with lines, the caption position its
@@ -319,6 +357,12 @@ func captionAbove(parts []*paperdoc.Node, captionID string) bool {
 // references still print through the figure's supplement and numbering.
 func floatFigure(ctx *core.Ctx, env core.Env, node *paperdoc.Node, parts []*paperdoc.Node, caption *paperdoc.Node, supplement string, fullCaption func() string) (string, string, bool) {
 	if !strings.HasPrefix(strings.ToLower(supplement), "algorithm") {
+		if row, ok := captionedRow(ctx, env, node, parts, fullCaption); ok {
+			return row, "", true
+		}
+		if stack, ok := stackedCaptions(ctx, env, node, parts, caption, fullCaption); ok {
+			return stack, "", true
+		}
 		body := floatBodyOf(ctx, env, node, parts, caption.ID)
 		if captionAbove(parts, caption.ID) {
 			return body, "top", false
@@ -369,41 +413,70 @@ func floatKind(node *paperdoc.Node) string {
 // is a table float), so a breakable table under it knows the caption it must leave room for and the
 // page span LaTeX gave it (wholeTable, tablefit.go).
 func floatBodyOf(ctx *core.Ctx, env core.Env, node *paperdoc.Node, parts []*paperdoc.Node, skipID string) string {
+	return floatBodyIn(ctx, env, panels.FactsOf(ctx), node, parts, skipID)
+}
+
+// floatBodyIn is floatBodyOf by the given facts, which may set the parts in a cell of the float.
+func floatBodyIn(ctx *core.Ctx, env core.Env, facts *panels.Facts, node *paperdoc.Node, parts []*paperdoc.Node, skipID string) string {
 	if node != nil && node.Type == "table_float" {
 		env.TableFloat = node
 	}
 	env.FloatDepth++
-	facts := panels.FactsOf(ctx)
+	// A paragraph a display prints (its drawing, papers3/0817) is no panel of the float.
+	parts = slices.DeleteFunc(slices.Clone(parts), func(part *paperdoc.Node) bool { return ctx.Consumed(part.ID) })
 	body := ctx.Scope.Nested(func() string {
-		outputs := []string{}
+		outputs := []panels.BoxPart{}
 		for index := 0; index < len(parts); {
-			if skipID != "" && parts[index].ID == skipID {
-				index++
-				continue
-			}
-			if blocks, consumed, ok := panels.MiniPanelBlocks(ctx, env, facts, parts, index, skipID); ok {
-				outputs = append(outputs, blocks...)
-				index += consumed
-				continue
-			}
-			if rows, consumed, ok := panels.PanelRows(ctx, env, facts, parts, index, skipID); ok {
-				for _, row := range rows {
-					outputs = append(outputs, panels.PanelGrid(ctx, env, facts, row))
+			written, consumed := floatPart(ctx, env, facts, parts, index, skipID)
+			for _, markup := range written {
+				part := panels.BoxPart{Markup: markup}
+				if consumed == 1 {
+					part.Panel = parts[index].Panel
 				}
-				index += consumed
-				continue
+				outputs = append(outputs, part)
 			}
-			if output := ctx.Render(parts[index].ID, env); output != "" {
-				outputs = append(outputs, output)
-			}
-			index++
+			index += consumed
 		}
-		return strings.Join(outputs, "\n")
+		return strings.Join(panels.Boxed(outputs), "\n")
 	})
 	if body == "" {
 		return "[]"
 	}
+	if size := displayTextSizePt(ctx, parts, skipID); size > 0 {
+		return "[#set text(size: " + strtext.FormatPoints(size) + ")\n" + body + "]"
+	}
 	return "[" + body + "]"
+}
+
+// floatPart writes the float's part at index, and how many parts that took: rows of a table, frames
+// around text, a run of panels, or the part alone. The part skipID names (the caption) is written elsewhere.
+func floatPart(ctx *core.Ctx, env core.Env, facts *panels.Facts, parts []*paperdoc.Node, index int, skipID string) ([]string, int) {
+	if skipID != "" && parts[index].ID == skipID {
+		return nil, 1
+	}
+	if rows, ok := tableRows(ctx, env, parts[index]); ok {
+		return []string{rows}, 1
+	}
+	if framed, consumed, ok := panels.FramedParts(ctx, env, facts, parts, index, skipID); ok {
+		return framed, consumed
+	}
+	if blocks, consumed, ok := panels.MiniPanelBlocks(ctx, env, facts, parts, index, skipID); ok {
+		return blocks, consumed
+	}
+	if rows, consumed, ok := panels.PanelRows(ctx, env, facts, parts, index, skipID); ok {
+		grids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			grids = append(grids, panels.PanelGrid(ctx, env, facts, row))
+		}
+		return grids, consumed
+	}
+	if text, ok := flushText(ctx, env, parts[index]); ok {
+		return []string{text}, 1
+	}
+	if output := ctx.Render(parts[index].ID, env); output != "" {
+		return []string{output}, 1
+	}
+	return nil, 1
 }
 
 // longFloatBody reports whether a float carries a table that may split
@@ -492,8 +565,9 @@ func floatWithoutHead(ctx *core.Ctx, env core.Env, node *paperdoc.Node, parts []
 // still prints a figure, so it is one, numbered by none, and the caption keeps the text it printed.
 func unnumberedCaptionFloat(ctx *core.Ctx, env core.Env, node *paperdoc.Node, parts []*paperdoc.Node, caption, textNode *paperdoc.Node) string {
 	kind := floatKind(node)
-	wideOptions := WideFloatOptions(ctx, node)
+	wideOptions := floatPlacement(ctx, env, node, parts)
 	env, releaseNotes := floatReleaseEnv(env, wideOptions)
+	figureOptions, placed := splitPlacement(ctx, node, wideOptions, releaseNotes)
 	figure := floatBodyOf(ctx, env, node, parts, caption.ID)
 	figure = capFloatBodyHeight(ctx, parts, caption, strings.Contains(wideOptions, "parent"), figure)
 	label := ctx.Labels.Own(node.ID)
@@ -519,15 +593,15 @@ func unnumberedCaptionFloat(ctx *core.Ctx, env core.Env, node *paperdoc.Node, pa
 	if captionAbove(parts, caption.ID) {
 		captionArg = "figure.caption(position: top)" + captionArg
 	}
-	out := "#figure(\n  " + figure + ",\n  caption: " + captionArg + ",\n  kind: " + kind + wideOptions + ", numbering: none,\n)" + suffix
+	out := placeFloat(placed, "#figure(\n  "+figure+",\n  caption: "+captionArg+",\n  kind: "+kind+figureOptions+", numbering: none,\n)"+suffix)
 	if kind == "table" && longFloatBody(ctx, parts) {
-		out = ctx.Scope.Scoped(panels.LongTableShow) + "\n" + out
+		out = longTable(out)
 	}
 	out = scopeCaptionSize(ctx, caption, out)
 	if releaseNotes {
 		out += typstinline.FloatNotesRelease
 	}
-	return out
+	return afterBlock(ctx, env, releaseNotes, out)
 }
 
 // captionTextSize is a float caption's recorded text size in points: the size carrying the
@@ -595,8 +669,9 @@ func scopeCaption(ctx *core.Ctx, caption *paperdoc.Node, rule, body string) stri
 
 func uncaptionedFloat(ctx *core.Ctx, env core.Env, node *paperdoc.Node, parts []*paperdoc.Node) string {
 	kind := floatKind(node)
-	wideOptions := WideFloatOptions(ctx, node)
+	wideOptions := floatPlacement(ctx, env, node, parts)
 	env, releaseNotes := floatReleaseEnv(env, wideOptions)
+	figureOptions, placed := splitPlacement(ctx, node, wideOptions, releaseNotes)
 	figure := floatBodyOf(ctx, env, node, parts, "")
 	figure = capFloatBodyHeight(ctx, parts, nil, strings.Contains(wideOptions, "parent"), figure)
 	label := ctx.Labels.Own(node.ID)
@@ -604,14 +679,14 @@ func uncaptionedFloat(ctx *core.Ctx, env core.Env, node *paperdoc.Node, parts []
 	if extra := ctx.Labels.AnchorsOf(ctx.Labels.Of(node.ID), label); extra != "" {
 		suffix += "\n" + extra
 	}
-	out := "#figure(\n  " + figure + ",\n  kind: " + kind + wideOptions + ", numbering: none,\n)" + suffix
+	out := placeFloat(placed, "#figure(\n  "+figure+",\n  kind: "+kind+figureOptions+", numbering: none,\n)"+suffix)
 	if kind == "table" && longFloatBody(ctx, parts) {
-		out = ctx.Scope.Scoped(panels.LongTableShow) + "\n" + out
+		out = longTable(out)
 	}
 	if releaseNotes {
 		out += typstinline.FloatNotesRelease
 	}
-	return out
+	return afterBlock(ctx, env, releaseNotes, out)
 }
 
 // bareCaptionHead: a caption head with no separator after it, in captionHead's match layout
@@ -646,8 +721,11 @@ func floatDirectives(ctx *core.Ctx, kind string, directive numbering.SeriesDirec
 	if directive.Mode != nil {
 		lines = append(lines, ctx.Scope.Scoped("#show figure.where(kind: "+kind+"): set figure(numbering: "+
 			ctx.Counters.SeriesFor(kind).Numbering(*directive.Mode)+")"))
+		counter := "counter(figure.where(kind: " + kind + "))"
 		if directive.Mode.Kind == "sectioned" {
-			lines = append(lines, ctx.Counters.ResetBySection("counter(figure.where(kind: "+kind+"))"))
+			lines = append(lines, ctx.Counters.ResetBySection(counter))
+		} else if keep := ctx.Counters.KeepOverSections(counter); keep != "" {
+			lines = append(lines, keep)
 		}
 	}
 	if directive.Update != nil {
@@ -656,17 +734,17 @@ func floatDirectives(ctx *core.Ctx, kind string, directive numbering.SeriesDirec
 	return lines
 }
 
-// longTableDirectives are the lines before a breakable table's figure: a weak
-// page break first for a tall table at the top level (a pagebreak is an error
-// inside a container, and nested floats stay in flow), then the scoped rule
-// that lets the figure break.
-func longTableDirectives(ctx *core.Ctx, env core.Env, parts []*paperdoc.Node) []string {
-	lines := []string{}
+// tallTableStartsPage reports a tall table at the top level, before which the page ends: a pagebreak is an error inside
+// a container, and nested floats stay in flow.
+func tallTableStartsPage(ctx *core.Ctx, env core.Env, parts []*paperdoc.Node) bool {
 	topLevel := ctx.Scope.TopLevel() && env.TableDepth == 0 && env.TheoremDepth == 0 && env.NoteDepth == 0
-	if topLevel && tallFloatBody(ctx, parts) {
-		lines = append(lines, "#pagebreak(weak: true)")
-	}
-	return append(lines, ctx.Scope.Scoped(panels.LongTableShow))
+	return topLevel && tallFloatBody(ctx, parts)
+}
+
+// longTable is the figure of a long table under the rule that lets it break across pages. The rule holds for this figure
+// alone: a short table after it kept its caption at the foot of a page and stood on the next (papers6/1281 Table 2).
+func longTable(element string) string {
+	return "#[\n" + panels.LongTableShow + "\n" + element + "]"
 }
 
 // WideByCaption reports whether the float's caption runs wider than a column (pagesetup.WideByCaption).

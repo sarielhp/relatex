@@ -77,6 +77,9 @@ func excludedPaths(exclude []string) []string {
 		}
 	}
 	for _, path := range exclude {
+		if path == "" {
+			continue // no path; made absolute, it would be the current directory
+		}
 		absolute, err := filepath.Abs(path)
 		check(err)
 		add(absolute)
@@ -153,6 +156,16 @@ func directoryZIP(input, output string, exclude []string, products func([]string
 	}
 	verifyZIP(path, expected)
 	return path, skipped
+}
+
+// SourceNames are the files a snapshot of the directory would hold, by their sorted names relative to it.
+func SourceNames(directory string, exclude []string) []string {
+	files, _ := sourceFiles(directory, excludedPaths(exclude))
+	for index, file := range files {
+		files[index] = fspath.Name(directory, file)
+	}
+	slices.Sort(files)
+	return files
 }
 
 // sourceFiles is SourceSnapshot.source_files: every regular file, plus every symbolic link to a

@@ -3,6 +3,8 @@ package html
 import (
 	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // titlePaper is a document with a front matter title and one paragraph that shows it.
@@ -56,6 +58,9 @@ func TestSplitTitleLinesHaveTheTitleAlignment(t *testing.T) {
 	if got := paper.RenderNode("author"); strings.Contains(got, "title-line") {
 		t.Errorf("author was styled as title: %s", got)
 	}
+	if !strings.Contains(pageStyle, titleLineCSS) || !strings.Contains(titleLineCSS, ".title-line + .title-line { margin-top: 0; }") {
+		t.Error("the lines of a title stand apart like paragraphs")
+	}
 	if !strings.Contains(pageStyle, `.title-line:not([data-align]) { text-align: center; }`) {
 		t.Error("title lines without recorded alignment should be centered")
 	}
@@ -71,6 +76,28 @@ func TestSplitTitleKeepsMarksWithinTheTitle(t *testing.T) {
 	for _, id := range []string{"first", "last"} {
 		if got := paper.RenderNode(id); !strings.Contains(got, `class="paragraph title-line"`) {
 			t.Errorf("%s should be centered as a title line: %s", id, got)
+		}
+	}
+}
+
+// The lines of a paragraph in large letters stand as near to each other as those of a heading.
+func TestTheLinesOfLargeText(t *testing.T) {
+	size := func(points int64) *int64 { sp := points * 65536; return &sp }
+	words := func(text string, points int64) *paperdoc.Span {
+		return &paperdoc.Span{Type: "text", Text: &text, Style: &paperdoc.Style{SizeSP: size(points)}}
+	}
+	paper := &Paper{base: 10 * 65536}
+	for name, test := range map[string]struct {
+		content []*paperdoc.Span
+		want    bool
+	}{
+		"large":            {[]*paperdoc.Span{words("A title", 17), words(" ", 10)}, true},
+		"text":             {[]*paperdoc.Span{words("The text", 10)}, false},
+		"a large word":     {[]*paperdoc.Span{words("A", 17), words("word", 10)}, false},
+		"without any word": {[]*paperdoc.Span{words(" ", 17)}, false},
+	} {
+		if got := paper.largeText(&paperdoc.Node{Type: "paragraph", Content: test.content}); got != test.want {
+			t.Errorf("%s: %v", name, got)
 		}
 	}
 }

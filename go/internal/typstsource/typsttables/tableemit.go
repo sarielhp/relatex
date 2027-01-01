@@ -1,12 +1,14 @@
 package typsttables
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/contrast"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/rubynum"
 	"github.com/sarielhp/relatex/internal/tablemodel"
@@ -148,7 +150,7 @@ func edgeRange(minIndex, span int, near bool, rangeBase, rangeSpan int, start, e
 func round2(points float64) float64 { return math.Round(points*100) / 100 }
 
 // spPoints is a scaled-point measurement in points (65536 sp to the point).
-func spPoints(value any) float64 { return rubynum.Float(value) / 65536.0 }
+func spPoints(value any) float64 { return float64(rubynum.Float(value) / 65536.0) }
 
 // classicRules are a grid's recorded classic borders: its horizontal_borders
 // (after_row, the rule's height) and each cell's vertical borders (x and width
@@ -553,21 +555,15 @@ func rowColumn(ctx *core.Ctx, env core.Env, column, row int, present map[int]*pa
 }
 
 func tableCellSpan(ctx *core.Ctx, env core.Env, cell *paperdoc.Cell, extraCols, extraRows int, bottomStroke string, geometry *tableGeometry) string {
+	fill := cmp.Or(geometry.cellColour(cell), contrast.CellFillOf(cell))
+	if fill != "" {
+		env.Ground = fill
+	}
 	// The cell's text opens its content block: a line-start marker there is markup, and an
 	// anchor before it ends with ">", putting the marker mid-line, so protect the text
 	// itself before any anchors are prepended (slides/0018).
-	content := text.ProtectStart(ctx.Scope.Nested(func() string { return cellText(ctx, env, cell) }))
-	if geometry != nil {
-		if !cellHasContent(cell) {
-			// An empty cell carries no text line box: give it the row's
-			// recorded height as a zero-width box so its row keeps its height.
-			if box := geometry.rowBox(ReqInt(cell.Row, "row")); box != "" {
-				content = box
-			}
-		} else if top, bottom, ok := geometry.cellTextEdges(cell); ok {
-			content = cellTextRules(top, bottom) + content
-		}
-	}
+	content := text.ProtectStart(ctx.Scope.Nested(func() string { return geometry.cellMarkup(ctx, env, cell) }))
+	content = geometry.dressed(cell, content)
 	if cell.ID != nil {
 		content = ctx.Labels.AnchorsOf(ctx.Labels.Of(*cell.ID), "") + content
 	}
@@ -575,11 +571,17 @@ func tableCellSpan(ctx *core.Ctx, env core.Env, cell *paperdoc.Cell, extraCols, 
 	if bottomStroke != "" {
 		spans = append(spans, "stroke: (bottom: "+bottomStroke+")")
 	}
+	if fill != "" { // \cellcolor, \rowcolor, \columncolor, tabularray's
+		spans = append(spans, "fill: rgb("+strconv.Quote(fill)+")")
+	}
 	if colspan := ReqInt(cell.Colspan, "colspan") + extraCols; colspan > 1 {
 		spans = append(spans, fmt.Sprintf("colspan: %d", colspan))
 	}
 	if rowspan := ReqInt(cell.Rowspan, "rowspan") + extraRows; rowspan > 1 {
 		spans = append(spans, fmt.Sprintf("rowspan: %d", rowspan))
+	}
+	if align := geometry.alignArg(cell); align != "" {
+		spans = append(spans, "align: "+align)
 	}
 	if geometry != nil {
 		if inset := geometry.cellInsetArg(cell); inset != "" {

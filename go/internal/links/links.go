@@ -38,7 +38,7 @@ func Catalog(records []map[string]any) map[int64]map[string]any {
 
 // Definitions is PaperExternalLinks.definitions. A URL copied with spaces keeps them,
 // percent-encoded; spaces around it are dropped, as browsers do. A target no reader can
-// follow (no scheme: "github.com/x") is kept, marked unsupported with the reason.
+// follow (no scheme: "notes.pdf") is kept, marked unsupported with the reason.
 func Definitions(rows []map[string]any) map[int64]map[string]any {
 	result := map[int64]map[string]any{}
 	for _, row := range rows {
@@ -63,7 +63,7 @@ func Definitions(rows []map[string]any) map[int64]map[string]any {
 		if !isStr {
 			stagefail.Fail("expected a string, got %T", rawHref)
 		}
-		href := strings.NewReplacer("[", "%5B", "]", "%5D").Replace(EncodedHref(TargetHref(strings.Trim(hrefText, " \t\n\v\f\r\x00"))))
+		href := strings.NewReplacer("[", "%5B", "]", "%5D").Replace(EncodedHref(CompletedHref(TargetHref(strings.Trim(hrefText, " \t\n\v\f\r\x00")))))
 		copied["href"] = href
 		reason, err := SafeHref(href)
 		if err != nil {
@@ -84,6 +84,36 @@ var texEscapes = strings.NewReplacer(`\_`, "_", `\#`, "#", `\%`, "%", `\&`, "&",
 // bibliography names the address ...2001-2_9, not a malformed one. The visible text is not touched.
 func TargetHref(href string) string {
 	return texEscapes.Replace(href)
+}
+
+// The addresses that name one place although their author left out the scheme: a host that begins with www, a mail address and a DOI.
+var (
+	webHost = regexp.MustCompile(`^(?i:www)(?:\.[A-Za-z0-9-]+){2,}(?:[/?#:].*)?$`)
+	// Another host ends in a domain that names no kind of file a paper has beside it, or in any country's before a path.
+	domainHost = regexp.MustCompile(`^(?:[A-Za-z0-9-]+\.)+(?:(?:com|org|net|edu|gov|int|io|ai|info)(?:[/?#].*)?|[a-z]{2}/.*)$`)
+	mailName   = regexp.MustCompile(`^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$`)
+	doiName    = regexp.MustCompile(`^(?i:doi:\s*)?(10\.\d{4,9}/\S+)$`)
+	// The same with the slashes of the scheme wrong: mailto://name@host, http:host/path.
+	slashedMail = regexp.MustCompile(`^(?i:mailto):/+([^/]+)$`)
+	bareScheme  = regexp.MustCompile(`^((?i:https?):)/?([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:[/?#:].*)?)$`)
+)
+
+// CompletedHref gives such an address its scheme, or the slashes it lacks: a page would look for www.example.org beside itself, where a PDF reader opens
+// the site. So does a host with a web domain (github.com/x, tensorflow.org). Any other address without a scheme could be a file, and stays.
+func CompletedHref(href string) string {
+	switch {
+	case webHost.MatchString(href), domainHost.MatchString(href):
+		return "http://" + href
+	case mailName.MatchString(href):
+		return "mailto:" + href
+	case doiName.MatchString(href):
+		return doiName.ReplaceAllString(href, "https://doi.org/$1")
+	case slashedMail.MatchString(href) && mailName.MatchString(slashedMail.ReplaceAllString(href, "$1")):
+		return slashedMail.ReplaceAllString(href, "mailto:$1")
+	case bareScheme.MatchString(href):
+		return bareScheme.ReplaceAllString(href, "$1//$2")
+	}
+	return href
 }
 
 // EncodedHref is PaperFrontmatter.encoded_href: control characters, space and DEL

@@ -7,7 +7,7 @@ reLaTeX turns your unchanged LaTeX source into accessible web pages and other fo
 ## What you get
 
 - An accessible HTML page with real math (MathML), and an EPUB 3 book.
-- A tagged PDF (PDF/UA-2) made from your own PDF.
+- A tagged PDF made from your own PDF, checked against PDF/UA-2.
 - Markdown, Typst and a JSON model of the document.
 - Click-to-source: a click on a word in the PDF finds that word in your LaTeX, and back.
 - A report of what is still open for you to fix, such as a missing figure description.
@@ -15,7 +15,8 @@ reLaTeX turns your unchanged LaTeX source into accessible web pages and other fo
 After conversion, run `relatex alt rank --html` to find the figures that need attention.
 See [reviewing figure descriptions](docs/guide/alt-review.md#which-figures-need-attention-first).
 
-Try the [live click-to-source demo](https://sarielhp.github.io/relatex/demo/sync/).
+**[Documentation and examples](https://sarielhp.github.io/relatex/)** · [a converted paper](https://sarielhp.github.io/relatex/example/) ·
+[click-to-source demo](https://sarielhp.github.io/relatex/demo/sync/) · [what is new](https://sarielhp.github.io/relatex/whats-new.html)
 
 ## Try it
 
@@ -33,12 +34,13 @@ relatex FILE.tex --accessible
 ```
 
 The second command writes the HTML page (`html/`), an EPUB, the tagged PDF and
-`accessibility.html`, a report of what each output reaches and what is open.
+`html/accessibility.html`, a report of what each output reaches and what is open.
 
 ## Who is it for
 
 - **Instructors** making course material accessible: the [walkthrough](docs/compliant/walkthrough.md).
-- **Authors** converting a paper: [converting a paper](docs/guide/converting.md).
+- **Authors** converting a paper: [your first conversion](docs/guide/first-conversion.md).
+- **Readers** of a converted page: [reading the result](docs/guide/reading.md), also with a screen reader.
 - **Editor users** who want click-to-source: [rlx and SyncTeX](docs/guide/rlx.md).
 
 ## If it fails

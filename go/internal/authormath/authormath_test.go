@@ -57,10 +57,26 @@ func TestDifferenceFoldsAnchorsAndIdentifiers(t *testing.T) {
 	}
 }
 
+// The document's formula and its retypeset TeX agree also when only one of them has a struck relation as one
+// character; another relation is a difference.
+func TestDifferenceReadsStruckRelationsAsTheDocument(t *testing.T) {
+	const head = `<math xmlns="http://www.w3.org/1998/Math/MathML">`
+	struck := func(relation string) string {
+		return head + `<mi>a</mi><mo lspace="0.278em" rspace="0">` + "\u0338" + `</mo><mo lspace="0" rspace="0.278em">` + relation + `</mo><mi>b</mi></math>`
+	}
+	document := head + `<mi>a</mi><mo lspace="0.278em" rspace="0.278em">≢</mo><mi>b</mi></math>`
+	if got := difference(document, struck("≡")); got != "" {
+		t.Errorf("difference = %q, want none", got)
+	}
+	if difference(document, struck("∼")) == "" {
+		t.Error("≢ is taken for ≁")
+	}
+}
+
 // A letter LuaMML wrote as an operator (\stackrel{\rightarrow}{p}) is the identifier the document
 // exports: the typeset source still reads <mo>𝑝</mo> and matches it.
 func TestDifferenceReadsLetterOperatorsAsIdentifiers(t *testing.T) {
-	exported := `<math><mover><mi>𝑝</mi><mo>→</mo></mover></math>`
+	exported := `<math><mrow><mspace width="0.278em"/><mover><mi>𝑝</mi><mo>→</mo></mover><mspace width="0.278em"/></mrow></math>`
 	typeset := `<math><mover><mo lspace="0.278em" movablelimits="false" rspace="0.278em">𝑝</mo><mo>→</mo></mover></math>`
 	if got := difference(exported, typeset); got != "" {
 		t.Fatalf("difference = %q, want none", got)

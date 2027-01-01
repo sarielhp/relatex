@@ -15,38 +15,92 @@ import (
 // version" / "Typeset using LaTeX", papers4/0887; A&A's manuscript header, papers4/1116) or
 // between the title blocks and the first author block (\IEEEspecialpapernotice's "(Invited Paper)",
 // papers5/1445) print in their own place in the front matter: left unconsumed they print after
-// the whole title and author block.
+// the whole title and author block. In a document of two columns so do the ones between the authors and the abstract
+// (revtex's "(Dated: ...)", papers3/0670; an author block the front matter does not hold, papers2/0310): LaTeX sets
+// them across the page above the columns, and left unconsumed they print at the head of the first column. So do a
+// picture (acmart's teaserfigure, papers5/1226), which is as wide as the page and lay across the text of the second
+// column, and the table a class sets the authors in (aaai, papers6/0885), which stood below the abstract.
 func indexFrontNotices(ctx *core.Ctx) {
 	fm(ctx).preTitleNotices = []string{}
 	fm(ctx).frontNotices = []string{}
+	fm(ctx).authorNotices = []string{}
 	if len(fm(ctx).titleBlocks) == 0 {
+		consumeSpanningBlocks(ctx)
 		return
 	}
-	afterTitle := false
+	afterTitle, afterAuthors := false, len(fm(ctx).authorBlocks) == 0
+	above := ctx.Page.Columns > 1 && slices.ContainsFunc(fm(ctx).frontBlocks, func(id string) bool { return opensAbstract(ctx, id) })
 	for _, id := range fm(ctx).frontBlocks {
 		if slices.Contains(fm(ctx).titleBlocks, id) {
 			afterTitle = true
 			continue
 		}
-		if afterTitle && (len(fm(ctx).authorBlocks) == 0 || id == fm(ctx).authorBlocks[0]) {
+		afterAuthors = afterAuthors || id == fm(ctx).authorBlocks[0]
+		belowAuthors := afterTitle && afterAuthors
+		if belowAuthors && (!above || opensAbstract(ctx, id)) {
 			break
 		}
-		if ctx.Consumed(id) || fm(ctx).emailLines[id] || slices.Contains(fm(ctx).abstractBlocks, id) ||
-			id == fm(ctx).abstractHeadingBlock || slices.Contains(fm(ctx).authorBlocks, id) {
+		if ctx.Consumed(id) || fm(ctx).emailLines[id] || opensAbstract(ctx, id) || slices.Contains(fm(ctx).authorBlocks, id) {
 			continue
 		}
-		node := ctx.Node(id)
-		words := len(strtext.Fields(markup.Plain(node)))
-		if node.Type != "paragraph" || words == 0 || words > 40 {
+		words := noticeWords(ctx, id, belowAuthors)
+		if belowAuthors && words > maxNoticeWords {
+			break // the text begins
+		}
+		if words == 0 || words > maxNoticeWords {
 			continue
 		}
-		if afterTitle {
-			fm(ctx).frontNotices = append(fm(ctx).frontNotices, id)
-		} else {
-			fm(ctx).preTitleNotices = append(fm(ctx).preTitleNotices, id)
-		}
+		list := noticeList(ctx, afterTitle, belowAuthors)
+		*list = append(*list, id)
 		ctx.Consume(id)
 	}
+}
+
+// noticeList: the notices of the place a front paragraph stands in: above the title, below it, or below the authors.
+func noticeList(ctx *core.Ctx, afterTitle, belowAuthors bool) *[]string {
+	switch {
+	case belowAuthors:
+		return &fm(ctx).authorNotices
+	case afterTitle:
+		return &fm(ctx).frontNotices
+	default:
+		return &fm(ctx).preTitleNotices
+	}
+}
+
+// maxNoticeWords: a longer front paragraph is text.
+const maxNoticeWords = 40
+
+// noticeWords: how many words the paragraph prints, one for a picture or table below the authors; a block of another
+// kind counts as text.
+func noticeWords(ctx *core.Ctx, id string, belowAuthors bool) int {
+	node := ctx.Node(id)
+	if node.Type != "paragraph" {
+		return maxNoticeWords + 1
+	}
+	if belowAuthors && setPiece(node) {
+		return 1
+	}
+	return len(strtext.Fields(remainingText(markup.BlockSpans(node))))
+}
+
+// setPiece: the paragraph is a picture or a table and no running text.
+func setPiece(node *paperdoc.Node) bool {
+	set := false
+	for _, span := range node.Content {
+		switch {
+		case span.Type == "image" || span.Type == "table_grid":
+			set = true
+		case span.Type != "text" || strtext.Strip(strtext.PtrText(span.Text)) != "":
+			return false
+		}
+	}
+	return set && node.Type == "paragraph"
+}
+
+// opensAbstract: the block is the abstract's heading or a paragraph of it.
+func opensAbstract(ctx *core.Ctx, id string) bool {
+	return id == fm(ctx).abstractHeadingBlock || slices.Contains(fm(ctx).abstractBlocks, id)
 }
 
 // renderFrontNotices renders indexed front notices in order at their recorded small-print size.

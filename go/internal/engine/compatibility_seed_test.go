@@ -372,7 +372,7 @@ func TestBackendSwitchDiscardsBibliographySeeds(t *testing.T) {
 	}
 }
 
-func TestBodyEditReusesLayerAndAuxWithoutProcessorFiles(t *testing.T) {
+func TestBodyEditReusesLayerAuxAndBibliographyWithoutRequests(t *testing.T) {
 	p := &Probe{Directory: t.TempDir(), main: "paper.tex", seedDir: t.TempDir(),
 		doctor:        &texsandbox.Doctor{Report: map[string]any{"fingerprint": "installed"}},
 		options:       Options{ExternalOnly: true, CompatibilityKey: "tools"},
@@ -393,18 +393,79 @@ func TestBodyEditReusesLayerAndAuxWithoutProcessorFiles(t *testing.T) {
 	edit(preamble + "Second draft.")
 	p.manifest.Files = append(p.manifest.Files, ManifestFile{Path: "paper.tex~"}, ManifestFile{Path: "stray.log"})
 	seed := p.lockedSeed(true)
-	if seed == nil || !seed.retryPlain || !slices.Equal(seed.names, []string{"paper.aux"}) || !slices.Equal(seed.compatibility, p.compatibility) {
+	if seed == nil || !seed.retryPlain || !slices.Equal(seed.names, []string{"paper.aux", "paper.bbl"}) || !slices.Equal(seed.compatibility, p.compatibility) {
 		t.Fatalf("edited paper inherited the wrong seed: %+v", seed)
 	}
 	dir := t.TempDir()
 	seed.apply(dir)
-	if readLog(filepath.Join(dir, "paper.aux")) != "aux" || isFile(filepath.Join(dir, "paper.bcf")) || isFile(filepath.Join(dir, "paper.bbl")) {
+	if readLog(filepath.Join(dir, "paper.aux")) != "aux" || isFile(filepath.Join(dir, "paper.bcf")) || readLog(filepath.Join(dir, "paper.bbl")) != "bbl" {
 		t.Fatal("applied stale processor state")
+	}
+	if seed.bibliographySignature("paper") != nil {
+		t.Fatal("the processor would not run: a database outside the paper may have changed")
 	}
 	edit("\\documentclass{article}\n\\begin{document}\nSecond draft.")
 	if p.keptSeed(p.seedDir) != nil {
 		t.Fatal("removed font package retained its shim")
 	}
+}
+
+// A caller that pins every build to its own date (leeni) starts from the files of the build before, but they settle nothing: \today may
+// have written them.
+func TestAnotherBuildDateKeepsTheSeedAsAStart(t *testing.T) {
+	p := &Probe{Directory: t.TempDir(), main: "paper.tex", seedDir: t.TempDir(),
+		doctor:   &texsandbox.Doctor{Report: map[string]any{"fingerprint": "installed"}},
+		options:  Options{ExternalOnly: true, CompatibilityKey: "tools", SourceDate: "monday"},
+		manifest: Manifest{Files: []ManifestFile{{Path: "paper.tex", SHA256: "text"}}}}
+	for _, ext := range []string{"aux", "bbl", "bcf"} {
+		writeSeedFixture(t, filepath.Join(p.Directory, "external/output/paper."+ext), ext)
+	}
+	p.keepSeed()
+	if seed := p.keptSeed(p.seedDir); seed == nil || seed.retryPlain {
+		t.Fatalf("the same date lost its settled build: %+v", seed)
+	}
+	settled := p.settleKey()
+	p.options.SourceDate = "tuesday"
+	seed := p.keptSeed(p.seedDir)
+	if seed == nil || !seed.retryPlain || !slices.Equal(seed.names, []string{"paper.aux", "paper.bbl"}) {
+		t.Fatalf("another date: %+v", seed)
+	}
+	if p.settleKey() == settled {
+		t.Fatal("a plain build settled on another date would be taken for this one's")
+	}
+}
+
+// The last bibliography is a start only while nothing but the body changed: not beside one the author shipped since, nor after an
+// edit of a chapter or style, which can switch the processor.
+func TestTheLastBibliographyIsKeptForBodyEditsOnly(t *testing.T) {
+	p := &Probe{Directory: t.TempDir(), main: "paper.tex", seedDir: t.TempDir(),
+		doctor:  &texsandbox.Doctor{Report: map[string]any{"fingerprint": "installed"}},
+		options: Options{ExternalOnly: true, CompatibilityKey: "tools", SearchHintOnly: true}}
+	sources := func(preamble, body string, others ...ManifestFile) {
+		text := preamble + "\n\\begin{document}\n" + body
+		writeSeedFixture(t, filepath.Join(p.Directory, "input/files", p.main), text)
+		p.manifest.Files = append([]ManifestFile{{Path: p.main, SHA256: hexDigest([]byte(text))}}, others...)
+	}
+	style := ManifestFile{Path: "prefix.tex", SHA256: "one"}
+	sources("biber", "First", style)
+	for _, ext := range []string{"aux", "bbl", "bcf"} {
+		writeSeedFixture(t, filepath.Join(p.Directory, "external/output/paper."+ext), ext)
+	}
+	p.keepSeed()
+	check := func(name string, want ...string) {
+		t.Helper()
+		if seed := p.keptSeed(p.seedDir); seed == nil || !slices.Equal(seed.names, want) {
+			t.Errorf("%s: %+v", name, seed)
+		}
+	}
+	sources("biber", "Second", style)
+	check("body", "paper.aux", "paper.bbl")
+	sources("bibtex", "Second", style)
+	check("preamble", "paper.aux")
+	sources("biber", "Second", ManifestFile{Path: "prefix.tex", SHA256: "two"})
+	check("style", "paper.aux")
+	sources("biber", "Second", style, ManifestFile{Path: "paper.bbl", SHA256: "shipped"})
+	check("shipped since", "paper.aux")
 }
 
 func TestChangedBackendCanRetryWithoutAnIncompatibleAux(t *testing.T) {
@@ -442,10 +503,19 @@ func TestAuthorSearchParentKeepsSourceEditsOutOfEnvironment(t *testing.T) {
 		writeSeedFixture(t, filepath.Join(parent, "cache", strconv.Itoa(i)), "contents")
 	}
 	broad := identity()
-	writeSeedFixture(t, filepath.Join(parent, "benchmark.log"), "timer output")
+	for _, name := range []string{"benchmark.log", "REPORT.md", "notes.txt", "figure.PDF", "data.csv"} {
+		writeSeedFixture(t, filepath.Join(parent, name), "no source")
+	}
 	writeSeedFixture(t, main, "another body edit")
 	if !broad.HintOnly || broad.Key == "" || identity() != broad {
 		t.Fatalf("broad search parent did not produce a stable first-pass hint: %+v", broad)
+	}
+	for _, name := range []string{"late.sty", "late.cls", "late.tex", "late.cfg", "late.bst", "late"} {
+		last := identity()
+		writeSeedFixture(t, filepath.Join(parent, name), "source")
+		if identity() == last {
+			t.Errorf("%s above the paper did not change the hint", name)
+		}
 	}
 }
 
@@ -456,4 +526,31 @@ func checkedTree(t *testing.T, root string, doctor *texsandbox.Doctor, host *Hos
 		t.Fatal(err)
 	}
 	return tree
+}
+
+// A small folder above the paper is not read exactly when a larger one makes the key a hint: a note beside the paper's folder
+// cost the next edit a whole conversion, while the folder above both was read as a hint.
+func TestASmallParentBelowABroadOneIsAHintToo(t *testing.T) {
+	root, doctor := compatibilityFixture(t)
+	broad := filepath.Join(root, "authors")
+	parent := filepath.Join(broad, "topic")
+	source := filepath.Join(parent, "paper")
+	writeSeedFixture(t, filepath.Join(source, "paper.tex"), "body")
+	host := &Host{SearchPath: []string{parent, broad}}
+	identity := func() SearchIdentity { return checkedTree(t, root, doctor, host, SearchScope{Source: source}) }
+	if before := identity(); before.Key == "" || before.HintOnly {
+		t.Fatalf("two small parents are read exactly: %+v", before)
+	}
+	for i := range ancestorEntryLimit {
+		writeSeedFixture(t, filepath.Join(broad, "old", strconv.Itoa(i)), "contents")
+	}
+	before := identity()
+	writeSeedFixture(t, filepath.Join(parent, "REPORT.md"), "a note")
+	if !before.HintOnly || before.Key == "" || identity() != before {
+		t.Errorf("a note beside the paper changed the hint: %+v, %+v", before, identity())
+	}
+	writeSeedFixture(t, filepath.Join(parent, "shared.sty"), "a style")
+	if identity() == before {
+		t.Error("a style beside the paper did not change the hint")
+	}
 }

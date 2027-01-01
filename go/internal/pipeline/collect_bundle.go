@@ -28,26 +28,48 @@ func CollectorDigest(root string) string {
 	})
 }
 
-// SearchEnvHash fingerprints the TeX search path, build-date/environment flags, and source-fonts
-// setting that affect LuaLaTeX collection and precomputed math verification.
-func SearchEnvHash(hermetic bool, texInputs, bibInputs, bstInputs string, sourceFonts bool) string {
+// SearchEnv is what a collection takes from the caller besides the paper: the search paths, and the options
+// that change what LaTeX typesets or which file it starts from.
+type SearchEnv struct {
+	Hermetic                        bool
+	TexInputs, BibInputs, BstInputs string
+	SourceFonts, TagOff             bool
+	// MainIgnore are the files never taken for the main file; nil for the default ones.
+	MainIgnore []string
+	// DescriptionMacros are Options' entries: they change what the collector records.
+	DescriptionMacros []string
+}
+
+// Hash fingerprints the environment with the build-date and time-zone variables, for the identity of a
+// kept collection.
+func (e SearchEnv) Hash() string {
 	sum := sha256.New()
 	writePart := func(k, v string) {
 		_, _ = fmt.Fprintf(sum, "%s=%d:%s\n", k, len(v), v)
 	}
-	if hermetic {
-		writePart("hermetic", "1")
-	} else {
-		writePart("hermetic", "0")
+	writeSwitch := func(k string, on bool) {
+		if on {
+			writePart(k, "1")
+		} else {
+			writePart(k, "0")
+		}
 	}
-	if sourceFonts {
-		writePart("source_fonts", "1")
-	} else {
-		writePart("source_fonts", "0")
+	writeSwitch("hermetic", e.Hermetic)
+	writeSwitch("source_fonts", e.SourceFonts)
+	writeSwitch("tag_off", e.TagOff)
+	writePart("TEXINPUTS", e.TexInputs)
+	writePart("BIBINPUTS", e.BibInputs)
+	writePart("BSTINPUTS", e.BstInputs)
+	ignore := e.MainIgnore
+	if ignore == nil {
+		ignore = input.Companions
 	}
-	writePart("TEXINPUTS", texInputs)
-	writePart("BIBINPUTS", bibInputs)
-	writePart("BSTINPUTS", bstInputs)
+	for _, name := range ignore {
+		writePart("main_ignore", name)
+	}
+	for _, macro := range e.DescriptionMacros {
+		writePart("description_macro", macro)
+	}
 	writePart("TZ", engine.TimeZone())
 	for _, key := range []string{"SOURCE_DATE_EPOCH", "FORCE_SOURCE_DATE", "RELATEX_TREE", "RELATEX_LEAN"} {
 		if value, ok := os.LookupEnv(key); ok {
@@ -75,12 +97,21 @@ type CollectOptions struct {
 	Cache                string
 	Force                []string
 	MainIgnore           []string
+	DescriptionMacros    []string
 	Host                 *engine.Host
 	Hermetic             bool
 	TexInputs            string
 	BstInputs            string
 	BibInputs            string
+	TagOff               bool // the document's own tagging switched off in every build
 	Started              func(directory string)
+	// Output, Records, Product and Formats are the caller's (Options): the collection looks at the output folder
+	// before LaTeX runs, and when it fails it sets the outputs of an earlier run aside. Empty when it delivers nothing.
+	Output, Records, Product string
+	OutputChecked            OutputCheck
+	Formats                  []string
+	// State is the paper as the caller found it, for a bundle that later runs use again; nil for any other.
+	State *PaperState
 }
 
 // ExportOptions configures stages 03-reconcile through 07-publish reading exclusively from a
@@ -90,6 +121,7 @@ type ExportOptions struct {
 	Root          string
 	Output        string
 	Records       string
+	OutputChecked OutputCheck
 	Product       string
 	Work          string
 	Formats       []string
@@ -102,6 +134,7 @@ type ExportOptions struct {
 	CompileTypst  bool
 	VerifyBrowser bool
 	Accessible    bool
+	TagOff        bool // the collection was made with --tag-off, which the diagnostics say
 	WebReport     string
 	Synctex       string
 	Cache         string
@@ -111,7 +144,10 @@ type ExportOptions struct {
 	// AuthorDir is the live author source directory supplied only by chained directory
 	// conversions (so excluded sidecars like relatex/alt.toml and accessibility lint still
 	// read the author's folder); standalone .rlx / bundle exports leave it empty.
-	AuthorDir    string
+	AuthorDir string
+	// Origin is the input the author named, a directory or an archive: an output directory that holds it holds
+	// the author's files.
+	Origin       string
 	Capabilities any
 	Started      func(directory string)
 }
@@ -128,9 +164,8 @@ func Collect(options CollectOptions) (sealed *collectbundle.Bundle, report ojson
 	if options.Started != nil {
 		options.Started(c.directory)
 	}
-	previous := command.Workspace
-	command.Workspace = c.workspace
-	defer func() { command.Workspace = previous }()
+	previous := command.SetWorkspace(c.workspace)
+	defer command.SetWorkspace(previous)
 	sealed, report = c.executeCollect(options)
 	return sealed, report, nil
 }
@@ -161,10 +196,17 @@ func collectPipelineOptions(options CollectOptions) Options {
 		pipeOpts.Force = options.Force
 	}
 	pipeOpts.MainIgnore = options.MainIgnore
+	pipeOpts.DescriptionMacros = options.DescriptionMacros
 	pipeOpts.Host = options.Host
 	pipeOpts.TexInputs = options.TexInputs
 	pipeOpts.BstInputs = options.BstInputs
 	pipeOpts.BibInputs = options.BibInputs
+	pipeOpts.TagOff = options.TagOff
+	pipeOpts.Output, pipeOpts.Records, pipeOpts.Product = options.Output, options.Records, options.Product
+	pipeOpts.OutputChecked = options.OutputChecked
+	if len(options.Formats) > 0 {
+		pipeOpts.Formats = options.Formats
+	}
 	return pipeOpts
 }
 
@@ -172,6 +214,10 @@ func (c *conversion) executeCollect(options CollectOptions) (*collectbundle.Bund
 	defer c.failed()
 	c.report("running", nil)
 	c.inputStage()
+	outside, broad := "", false
+	if c.state = options.State; c.state != nil {
+		outside, broad = c.state.outsideIdentity(asString(c.archive.Manifest["main"]))
+	}
 	c.engineStage()
 	if err := papersource.PrecomputeMathVerification(papersource.PrecomputeOptions{
 		Root:                 options.Root,
@@ -187,7 +233,14 @@ func (c *conversion) executeCollect(options CollectOptions) (*collectbundle.Bund
 	}
 	var sealed *collectbundle.Bundle
 	collectorDigest := CollectorDigest(options.Root)
-	searchEnvHash := SearchEnvHash(options.Hermetic, options.TexInputs, options.BibInputs, options.BstInputs, c.options.SourceFonts)
+	searchEnvHash := SearchEnv{Hermetic: options.Hermetic, TexInputs: options.TexInputs, BibInputs: options.BibInputs, BstInputs: options.BstInputs,
+		SourceFonts: c.options.SourceFonts, TagOff: options.TagOff, MainIgnore: options.MainIgnore,
+		DescriptionMacros: options.DescriptionMacros}.Hash()
+	bibliographyDeps := append(c.stageBibliographyStyle(), c.searchedBibliography()...)
+	var kept *collectbundle.Kept
+	if options.State != nil {
+		kept = options.State.kept(c, outside, broad)
+	}
 	lockErr := collectbundle.WithDirLock(options.BundleDir, func() error {
 		var sealErr error
 		sealed, sealErr = collectbundle.Seal(collectbundle.SealOptions{
@@ -206,6 +259,9 @@ func (c *conversion) executeCollect(options CollectOptions) (*collectbundle.Bund
 			FLSProjectRoot:  c.inputDirectory(),
 			FLSExtraRoots:   hostSearchRoots(c.host()),
 			Degradations:    encodeDegradations(c.degradations),
+			TexSearchPath:   hostGiven(c.host()),
+			ExtraDeps:       bibliographyDeps,
+			Kept:            kept,
 		})
 		return sealErr
 	})
@@ -239,6 +295,7 @@ func ExportFromBundle(b *collectbundle.Bundle, options ExportOptions) (report oj
 		Directory: b.ArchiveDir(),
 		Manifest:  archiveManifest,
 	}
+	c.options.Host = exportHost(b.Manifest.TexSearchPath)
 	c.probe = b.ProbeDir()
 	c.pdf = b.PDFPath()
 	c.prefixes = bundleFLSPrefixes(b)
@@ -248,10 +305,25 @@ func ExportFromBundle(b *collectbundle.Bundle, options ExportOptions) (report oj
 	if options.Started != nil {
 		options.Started(c.directory)
 	}
-	previous := command.Workspace
-	command.Workspace = c.workspace
-	defer func() { command.Workspace = previous }()
+	previous := command.SetWorkspace(c.workspace)
+	defer command.SetWorkspace(previous)
 	return c.executeExportFromBundle(b.Dir), nil
+}
+
+// hostGiven returns the host's TEXINPUTS as written, or an empty string for a nil host.
+func hostGiven(host *engine.Host) string {
+	if host == nil {
+		return ""
+	}
+	return host.Given
+}
+
+// exportHost reconstructs the export conversion host from the search path the collector recorded.
+func exportHost(given string) *engine.Host {
+	if given == "" {
+		return nil
+	}
+	return &engine.Host{Given: given}
 }
 
 func exportPipelineOptions(b *collectbundle.Bundle, options ExportOptions) Options {
@@ -259,8 +331,11 @@ func exportPipelineOptions(b *collectbundle.Bundle, options ExportOptions) Optio
 	pipeOpts := Defaults()
 	pipeOpts.Root = options.Root
 	pipeOpts.Input = b.Dir
+	pipeOpts.Origin = options.Origin
 	pipeOpts.Output = options.Output
 	pipeOpts.Records = options.Records
+	pipeOpts.OutputChecked = options.OutputChecked
+	pipeOpts.Job = filepath.Base(b.PDFPath())
 	pipeOpts.Work = options.Work
 	pipeOpts.Product = options.Product
 	if pipeOpts.Product == "" && options.Work != "" {
@@ -281,6 +356,7 @@ func exportPipelineOptions(b *collectbundle.Bundle, options ExportOptions) Optio
 	pipeOpts.CompileTypst = options.CompileTypst
 	pipeOpts.VerifyBrowser = options.VerifyBrowser
 	pipeOpts.Accessible = options.Accessible
+	pipeOpts.TagOff = options.TagOff
 	pipeOpts.WebReport = options.WebReport
 	if options.Synctex != "" {
 		pipeOpts.Synctex = options.Synctex
@@ -334,10 +410,9 @@ func PublishSidecarProducts(options Options, b *collectbundle.Bundle, productDir
 	return nil
 }
 
-// bundleFLSPrefixes maps each original working directory recorded in the bundle's .fls PWD lines
-// (and its enclosing probe directory when laid out as .../external/working) to the current
-// bundle's probe directory so synchronize and Word SyncTeX resolve absolute paths after sealing
-// or unpacking a portable .rlx archive.
+// bundleFLSPrefixes maps the copy of the paper each recorder in the bundle was written in, and the probe
+// directory around it, to the current bundle's, so synchronize and Word SyncTeX resolve absolute paths after
+// sealing or unpacking a portable .rlx archive.
 func bundleFLSPrefixes(b *collectbundle.Bundle) ojson.Object {
 	working := filepath.Join(b.ProbeDir(), "external", "working")
 	prefixes := ojson.Object{}
@@ -350,10 +425,12 @@ func bundleFLSPrefixes(b *collectbundle.Bundle) ojson.Object {
 		if pwd == "" || pwd == working {
 			continue
 		}
-		prefixes = prefixes.Set(pwd, working)
-		if filepath.Base(pwd) == "working" && filepath.Base(filepath.Dir(pwd)) == "external" {
-			prefixes = prefixes.Set(filepath.Dir(filepath.Dir(pwd)), b.ProbeDir())
+		probe, copied, found := collectbundle.BuildRoots(pwd)
+		if !found {
+			prefixes = prefixes.Set(pwd, working)
+			continue
 		}
+		prefixes = prefixes.Set(copied, working).Set(probe, b.ProbeDir())
 	}
 	return prefixes
 }

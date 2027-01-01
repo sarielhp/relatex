@@ -3,6 +3,7 @@ package bookindex
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -31,12 +32,15 @@ func TestParseInd(t *testing.T) {
 		t.Fatalf("entries %v ok %v", entries, ok)
 	}
 	want := []Entry{
-		{1, `\textbf{bold}`, []Locator{{Kind: "page", Text: "5", Page: "5"}}},
-		{1, "graph", []Locator{{Kind: "page", Text: "1", Page: "1"}, {Kind: "page", Text: "2", Page: "2"}}},
-		{2, "tree", []Locator{{Kind: "page", Text: "1", Page: "1"}, {Kind: "page", Text: "5", Page: "5"}}},
-		{1, "net", []Locator{{Kind: "page", Text: "1–3", Page: "1"}}},
-		{1, "sample", []Locator{{Kind: "page", Text: "1", Page: "1"}, {Kind: "see", Target: "random sample"}}},
-		{1, "2-SAT", []Locator{{Kind: "page", Text: "12", Page: "12"}, {Kind: "page", Text: "iv", Page: "iv"}}},
+		{Level: 1, Term: `\textbf{bold}`, Locators: []Locator{{Kind: "page", Text: "5", Page: "5"}}},
+		{Level: 1, Term: "graph", Locators: []Locator{{Kind: "page", Text: "1", Page: "1"}, {Kind: "page", Text: "2", Page: "2"}}},
+		{Level: 2, Term: "tree", Locators: []Locator{{Kind: "page", Text: "1", Page: "1"}, {Kind: "page", Text: "5", Page: "5"}}},
+		{Level: 1, Term: "net", Locators: []Locator{{Kind: "page", Text: "1–3", Page: "1"}}},
+		{Level: 1, Term: "sample", Locators: []Locator{{Kind: "page", Text: "1", Page: "1"}, {Kind: "see", Target: "random sample"}}},
+		{Level: 1, Term: "2-SAT", Locators: []Locator{{Kind: "page", Text: "12", Page: "12"}, {Kind: "page", Text: "iv", Page: "iv"}}},
+	}
+	for index := range entries {
+		entries[index].parts, entries[index].first = nil, 0
 	}
 	if !reflect.DeepEqual(entries, want) {
 		t.Fatalf("got %#v", entries)
@@ -129,6 +133,37 @@ func TestProject(t *testing.T) {
 	Validate(document)
 	if links := Links(document)["block-b10"]; len(links) != 2 {
 		t.Fatalf("links %v", links)
+	}
+}
+
+// A number at the end of a term is told from a page number by the keys of the paper (code review 25).
+func TestATermThatEndsWithANumber(t *testing.T) {
+	p := &projection{}
+	for _, written := range [][2]string{{"Part", "1"}, {"Part, 1", "1"}, {"Act, 2!scene", "4"}, {"Act", "3"}, {"Year, 1999", "7"}} {
+		path, _ := KeyPath(written[0])
+		p.issued.add(anchor{path: strings.Join(path, "\x00"), page: written[1]})
+	}
+	entries, ok := ParseInd("\\item Part, 1\n\\item Part, 1, 1\n\\item Act, 2\n\\subitem scene, 4\n\\item Act, 3\n\\item Year, 1999, 7\n\\item Other, 5, 6\n")
+	if !ok {
+		t.Fatal("unread")
+	}
+	want := []string{"Part|1", "Part, 1|1", "Act, 2|", "scene|4", "Act|3", "Year, 1999|7", "Other|5 6"}
+	parent := ""
+	for index, entry := range entries {
+		if entry.Level == 1 {
+			parent = ""
+		}
+		own := p.issued.named(entry, parent, "")
+		if entry.Level == 1 {
+			parent = own.Term + "\x00"
+		}
+		pages := make([]string, len(own.Locators))
+		for at, locator := range own.Locators {
+			pages[at] = locator.Page
+		}
+		if got := own.Term + "|" + strings.Join(pages, " "); got != want[index] {
+			t.Errorf("%q, want %q", got, want[index])
+		}
 	}
 }
 

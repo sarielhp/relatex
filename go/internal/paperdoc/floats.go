@@ -18,7 +18,7 @@ var floatTypes = []string{"figure_float", "table_float", "float_caption"}
 // floatBodyTypes are the blocks a float body holds: paragraphs, and displays (a TikZ picture
 // set in \[ \] inside a subfigure; third cohort 817), and the lists and theorems set in it (an
 // algorithm's steps; the Geometric Approximation Algorithms book).
-var floatBodyTypes = []string{"paragraph", "display_math", "ordered_list", "unordered_list", "description_list", "theorem", "proof", "code"}
+var floatBodyTypes = []string{"paragraph", "display_math", "ordered_list", "unordered_list", "description_list", "theorem", "proof", "code", "framed"}
 
 var captionSources = []string{"caption-package-public-hooks", "latex-native-caption-hooks-1"}
 
@@ -120,11 +120,66 @@ func (f *floats) projectFrame(frame FloatFrameIn) {
 	f.addNode(id, kind, grouped, "float_context:"+strconv.FormatInt(frame.Seq, 10))
 	if f.b != nil {
 		f.b.nodes[id].Semantics = f.frameSemantics(frame)
+		f.attachPanels(id, frame, entities, captions)
 	}
 	own := parent.Children
 	parent.Children = append(append(slices.Clone(own[:first]), id), own[first+len(children):]...)
 }
 
+// panelImages returns the image uids in the given subfigure panels.
+func (f *floats) panelImages(entities []int64, sub int64) []string {
+	var images []string
+	for _, entity := range entities {
+		for _, block := range f.byEntity[entity] {
+			images = f.blockPanelImages(block, sub, images)
+		}
+	}
+	return images
+}
+
+// blockPanelImages appends the images of block that belong to subfigure sub.
+func (f *floats) blockPanelImages(block *blockIn, sub int64, images []string) []string {
+	for _, span := range block.content {
+		if span.kind == "image" && f.b.alternatives.SubFor(span.graphicUse, span.rendered) == sub {
+			images = append(images, f.b.uid("image", span.id))
+		}
+	}
+	return images
+}
+
+// panelRefs are the frame's subfigure panels in caption order.
+func (f *floats) panelRefs(entities []int64, captions []CaptionIn) []PanelRef {
+	var refs []PanelRef
+	seen := map[int64]bool{}
+	for _, caption := range captions {
+		if caption.Sub < 1 || len(f.byEntity[caption.Entity]) == 0 || seen[caption.Sub] {
+			continue
+		}
+		images := f.panelImages(entities, caption.Sub)
+		if len(images) == 0 {
+			continue
+		}
+		seen[caption.Sub] = true
+		refs = append(refs, PanelRef{
+			Sub:     caption.Sub,
+			Caption: f.b.uid("block", f.byEntity[caption.Entity][0].id),
+			Images:  images,
+		})
+	}
+	return refs
+}
+
+func (f *floats) attachPanels(id string, frame FloatFrameIn, entities []int64, captions []CaptionIn) {
+	refs := f.panelRefs(entities, captions)
+	if len(refs) == 0 {
+		return
+	}
+	node := f.b.nodes[id]
+	if node.Semantics == nil {
+		node.Semantics = &Semantics{Kind: new("float"), Entity: new(frame.Entity)}
+	}
+	node.Semantics.Panels = refs
+}
 func (f *floats) frameSemantics(frame FloatFrameIn) *Semantics {
 	sem := f.b.semanticsFor(frame.Entity, "float")
 	if frame.WidthSP == nil && frame.HeightSP == nil && frame.Placement == nil {
@@ -245,8 +300,9 @@ func (f *floats) memberEntities(frame FloatFrameIn, captions []CaptionIn) []int6
 }
 
 // captionOpening is how a float's own caption begins: its kind and number ("Figure 2:",
-// "Fig. 3.", "TABLE IV"). A subfigure's caption begins with its letter instead.
-var captionOpening = regexp.MustCompile(`\A\p{L}+\.?\s*(?:[0-9]+|[IVXLCivxlc]+)\b`)
+// "Fig. 3.", "TABLE IV", "Figure A.1", "Table B.2", "Figure S3"). A caption that opens with a
+// letter alone ("Panel A") is no number of a figure: a panel's caption may begin so.
+var captionOpening = regexp.MustCompile(`\A\p{L}+\b\.?\s*(?:[0-9]+|[IVXLCivxlc]+|\p{Lu}{1,2}[.-]?[0-9]+)\b`)
 
 // captionHeadKind is the kind a caption head opens with: "Figure", "Fig.", "TABLE".
 var captionHeadKind = regexp.MustCompile(`\A\p{L}+\.?`)

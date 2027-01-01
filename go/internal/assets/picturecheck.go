@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"image/png"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -20,6 +19,7 @@ import (
 	"github.com/sarielhp/relatex/internal/inkdiff"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/nativetrace"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // checkDPI is the resolution both renderings of a picture are compared at (decision 137).
@@ -171,7 +171,7 @@ func tracePicture(crop []byte) (*nativetrace.Node, error) {
 func compareRenderings(outline, text []byte) string {
 	directory := command.Scratch("picture-check-")
 	defer func() { _ = os.RemoveAll(directory) }()
-	inks := make([]inkdiff.Ink, 2)
+	inks := make([][2]inkdiff.Ink, 2)
 	for index, svg := range [][]byte{outline, text} {
 		ink, err := renderInk(directory, []string{"outline", "text"}[index], svg)
 		if err != nil {
@@ -179,18 +179,21 @@ func compareRenderings(outline, text []byte) string {
 		}
 		inks[index] = ink
 	}
-	return compareInk(inks[0], inks[1])
+	if differ := compareInk(inks[0][0], inks[1][0]); differ != "" {
+		return differ
+	}
+	return compareInk(inks[0][1], inks[1][1])
 }
 
-// renderInk is an SVG's ink at checkDPI.
-func renderInk(directory, name string, svg []byte) (inkdiff.Ink, error) {
+// renderInk is an SVG's ink at checkDPI: what is dark, and what has a colour, for a light green label is not dark.
+func renderInk(directory, name string, svg []byte) ([2]inkdiff.Ink, error) {
 	source, target := filepath.Join(directory, name+".svg"), filepath.Join(directory, name+".png")
 	if err := os.WriteFile(source, svg, 0o644); err != nil {
-		return inkdiff.Ink{}, fmt.Errorf("write %s: %w", name, err)
+		return [2]inkdiff.Ink{}, fmt.Errorf("write %s: %w", name, err)
 	}
 	if _, err := runTool("rsvg-convert", directory, "-d", checkDPI, "-p", checkDPI, "-b", "white", "-f", "png", "-o",
 		target, source); err != nil {
-		return inkdiff.Ink{}, err
+		return [2]inkdiff.Ink{}, err
 	}
 	return readInk(target)
 }
@@ -218,16 +221,16 @@ func abs(value int) int {
 	return value
 }
 
-func readInk(path string) (inkdiff.Ink, error) {
+func readInk(path string) ([2]inkdiff.Ink, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return inkdiff.Ink{}, fmt.Errorf("read rendering: %w", err)
+		return [2]inkdiff.Ink{}, fmt.Errorf("read rendering: %w", err)
 	}
 	picture, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
-		return inkdiff.Ink{}, fmt.Errorf("decode rendering: %w", err)
+		return [2]inkdiff.Ink{}, fmt.Errorf("decode rendering: %w", err)
 	}
-	return inkdiff.FromImage(picture), nil
+	return [2]inkdiff.Ink{inkdiff.FromImage(picture), inkdiff.FromColours(picture)}, nil
 }
 
 // runTool runs one helper program in directory, bounded in time, and returns its standard output.
@@ -236,9 +239,9 @@ func runTool(name, directory string, arguments ...string) ([]byte, error) {
 	if tool == "" {
 		return nil, fmt.Errorf("%s not found", name)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := overload.WithRunningTime(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, tool, arguments...)
+	cmd := overload.CommandContext(ctx, tool, arguments...)
 	cmd.Dir = directory
 	cmd.Env = command.Environment(nil)
 	var out, stderr bytes.Buffer

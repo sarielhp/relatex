@@ -32,7 +32,7 @@ func TestTableInACaptionedFloatIsNamedByItsCaption(t *testing.T) {
 		paper := tableNamePaper("t1")
 		paper.doc.Nodes["f"].Children = order
 		page := paper.RenderNode("f")
-		for _, want := range []string{`<figure id="f" data-structure="table_float" class="table_float" style="margin:0" role="group">`,
+		for _, want := range []string{`<figure id="f" data-structure="table_float" class="table_float" style="margin:0" role="group" aria-label="Table 1">`,
 			`<table id="t1" aria-labelledby="cap" data-kind="table_grid"`} {
 			if !strings.Contains(page, want) {
 				t.Errorf("%v: missing %q in %s", order, want, page)
@@ -135,5 +135,22 @@ func TestTableParagraphFocus(t *testing.T) {
 		if strings.Contains(opening, `tabindex="-1"`) != (id == "t1") {
 			t.Errorf("wrong keyboard destination: %s", opening)
 		}
+	}
+}
+
+// In a document known to be in English the formulas of the name are words, apart from the letters beside them.
+func TestTableNameSaysItsFormulasInWords(t *testing.T) {
+	t.Parallel()
+	paper := tableNamePaper("t1")
+	paper.doc.Language = map[string]any{"tag": "en", "source": "detected"}
+	paper.doc.Nodes["m1"] = testNode(map[string]any{"id": "m1", "type": "math", "children": []any{},
+		"mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>x</mi><mn>2</mn></msup></math>`})
+	paper.doc.Nodes["ct"].Content = testSpans([]any{
+		map[string]any{"type": "text", "text": "Values of 3"},
+		map[string]any{"type": "math", "node": "m1"},
+		map[string]any{"type": "text", "text": "."},
+	})
+	if page, want := paper.RenderNode("f"), `aria-label="Values of 3 x superscript 2."`; !strings.Contains(page, want) {
+		t.Errorf("missing %q in %s", want, page)
 	}
 }

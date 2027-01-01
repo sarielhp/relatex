@@ -7,19 +7,49 @@
 % A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses cleveref.
 % Its hooks keep the label they had in the kernel file (relatex-external), so their order is the kernel's.
 \PushDefaultHookLabel{relatex-external}
-% cleveref prints \cref, \Cref and \crefrange itself: each label of the call names its own link,
-% in order, and the link's text ("fig. 3") is that label's use. The label queue is filled where
-% the call names its labels and drained by the links the formats open.
-\AddToHookWithArguments{cmd/@@@setcref/before}[relatex-external-reference]{%
-  \directlua{ltd.flow.cref_labels('\luaescapestring{#2}')}}
-\AddToHookWithArguments{cmd/@@@setcrefrange/before}[relatex-external-reference]{%
-  \directlua{ltd.flow.cref_labels('\luaescapestring{#2}', '\luaescapestring{#3}')}}
+% cleveref prints \cref, \crefrange, \cpageref and their kin itself: each label of the call names its own link, in
+% order, and the link's text ("fig. 3") is that label's use. The queue is filled where the call names its labels and
+% drained by the links the formats open. A starred call opens none, so what is left is dropped when the call ends. A
+% page's use has the selector of \autopageref: its text is a page, or ends with one ("page 7").
+\directlua{
+  ltd.cref_queue = {}
+  function ltd.cref_begin()
+    local use = table.remove(ltd.cref_queue, 1) or {'', '\luaescapestring{\string\cref}'}
+    ltd.flow.reference_begin(use[1], use[2])
+  end}
+\def\ltd@cref@uses#1#2{\directlua{ltd.cref_queue = {}
+  for label in string.gmatch('\luaescapestring{#2}', '[^,]+') do
+    table.insert(ltd.cref_queue, {label, '\luaescapestring{\string#1}'})
+  end}}
+\def\ltd@cref@used{\directlua{ltd.cref_queue = {}}}
+\def\ltd@cref@begin{\directlua{ltd.cref_begin()}}
+\def\ltd@cref@end{\directlua{ltd.flow.reference_end()}}
+\AddToHookWithArguments{cmd/@@@setcref/before}[relatex-external-reference]{\ltd@cref@uses\cref{#2}}
+\AddToHook{cmd/@@@setcref/after}[relatex-external-reference]{\ltd@cref@used}
+\AddToHookWithArguments{cmd/@@@setcrefrange/before}[relatex-external-reference]{\ltd@cref@uses\cref{#2,#3}}
+\AddToHook{cmd/@@@setcrefrange/after}[relatex-external-reference]{\ltd@cref@used}
+\AddToHookWithArguments{cmd/@@@setcpageref/before}[relatex-external-reference]{\ltd@cref@uses\autopageref{#2}}
+\AddToHook{cmd/@@@setcpageref/after}[relatex-external-reference]{\ltd@cref@used}
+\AddToHookWithArguments{cmd/@@@setcpagerefrange/before}[relatex-external-reference]{\ltd@cref@uses\autopageref{#2,#3}}
+\AddToHook{cmd/@@@setcpagerefrange/after}[relatex-external-reference]{\ltd@cref@used}
+% Without hyperref cleveref leaves empty the arguments of a format that open and close a link: they open and close the use.
+\def\ltd@cref@format#1#2#3#4{#1{#2}{\ltd@cref@begin}{\ltd@cref@end}}
+\def\ltd@cref@rangeformat#1#2#3#4#5#6#7{%
+  #1{#2}{#3}{\ltd@cref@begin}{\ltd@cref@end}{\ltd@cref@begin}{\ltd@cref@end}}
 \AddToHook{begindocument/end}[relatex-external-reference]{%
-  \@ifundefined{cref@hyperlink}{}{%
+  \@ifundefined{cref@hyperlink}{%
+    \let\ltd@@@@setcref\@@@setcref
+    \def\@@@setcref#1#2{\ltd@@@@setcref{\ltd@cref@format{#1}}{#2}}%
+    \let\ltd@@@@setcrefrange\@@@setcrefrange
+    \def\@@@setcrefrange#1#2#3{\ltd@@@@setcrefrange{\ltd@cref@rangeformat{#1}}{#2}{#3}}%
+    \let\ltd@@@@setcpageref\@@@setcpageref
+    \def\@@@setcpageref#1#2{\ltd@@@@setcpageref{\ltd@cref@format{#1}}{#2}}%
+    \let\ltd@@@@setcpagerefrange\@@@setcpagerefrange
+    \def\@@@setcpagerefrange#1#2#3{\ltd@@@@setcpagerefrange{\ltd@cref@rangeformat{#1}}{#2}{#3}}}{%
     \let\ltd@cref@hyperlink\cref@hyperlink
     \def\cref@hyperlink#1#2#3\@nil{%
-      \directlua{ltd.flow.cref_begin()}%
+      \ltd@cref@begin
       \ltd@cref@hyperlink{#1}{#2}#3\@nil
-      \directlua{ltd.flow.reference_end()}}}}
+      \ltd@cref@end}}}
 \PopDefaultHookLabel
 \endinput

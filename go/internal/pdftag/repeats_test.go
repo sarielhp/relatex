@@ -2,6 +2,7 @@ package pdftag
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -19,7 +20,19 @@ func longGrid() *tableGrid {
 	add("head2", "repeat_head", 3)
 	add("body", "body", 4)
 	add("foot", "repeat_foot", 5)
+	for page, rows := range [][]int{{0, 2, 4, 5}, {1, 3, 4}} { // the last page has no foot
+		grid.NativeFragments = append(grid.NativeFragments, printedPage(grid, page+1, rows...))
+	}
 	return grid
+}
+
+// printedPage is a page that prints the given cells, one in each row.
+func printedPage(grid *tableGrid, page int, cells ...int) nativeFragment {
+	fragment := nativeFragment{Page: page}
+	for _, index := range cells {
+		fragment.Rows = append(fragment.Rows, nativePrintRow{Cells: []nativePrintCell{{Cell: grid.Cells[index].SourceCell}}})
+	}
+	return fragment
 }
 
 func TestLongtableRepeatedRowsAreArtifacts(t *testing.T) {
@@ -49,7 +62,7 @@ func TestLongtableHeadWithoutFirstHeadStays(t *testing.T) {
 	grid := &tableGrid{Cells: []tableCell{
 		{ID: "head", Role: "repeat_head", Row: 0, Colspan: 1, Rowspan: 1},
 		{ID: "body", Role: "body", Row: 1, Colspan: 1, Rowspan: 1}}}
-	if got := repeatedCells(grid); len(got) != 0 {
+	if _, got := withoutRepeats(grid); len(got) != 0 {
 		t.Fatalf("repeated %v", got)
 	}
 }
@@ -155,5 +168,47 @@ func TestPaginationPicturesNeverTakeBodyTags(t *testing.T) {
 		if pages[0].objects[1] != "body" || pages[0].objects[0] != "" || pages[1].objects[0] != "" {
 			t.Errorf("%s: misplaced body picture: %v, %v", role, pages[0].objects, pages[1].objects)
 		}
+	}
+}
+
+// Without a last foot the \endfoot rows end the table: they are its last row, read from their print on the last page.
+func TestALongtableWithoutALastFootEndsWithItsFoot(t *testing.T) {
+	grid := longGrid()
+	grid.Cells[5].Row, grid.Cells[4].Row = 4, 5 // TeX sets the foot before the body
+	grid.NativeFragments = []nativeFragment{printedPage(grid, 3, 0, 2, 4, 5), printedPage(grid, 4, 1, 3, 4, 5), printedPage(grid, 5, 1, 3, 4, 5)}
+	b := newBuilder(&document{})
+	table := b.table(grid)
+	if last := table.kids[len(table.kids)-1].kids[0].leaf; len(table.kids) != 4 || last != "foot" || b.artifacts["foot"] {
+		t.Fatalf("%d rows, the last one %q", len(table.kids), last)
+	}
+	tg := &tagger{builder: b, prints: repeatedPages(b.grids)}
+	if !tg.paginationCell("foot", 3) || !tg.paginationCell("foot", 4) || tg.paginationCell("foot", 5) {
+		t.Error("the foot is read from another page than the last")
+	}
+}
+
+// The tagged PDF reads the rows the web page shows: a caption of the body where it stands, and names of columns that only the
+// head of the later pages has behind the first head, whatever the order they were defined in.
+func TestTheRowsOfALongtableAreReadAsOnThePage(t *testing.T) {
+	grid := &tableGrid{}
+	words := []contentItem{{Type: "text", Text: "word"}}
+	add := func(id, role string, row int) {
+		source := len(grid.Cells)
+		grid.Cells = append(grid.Cells, tableCell{ID: id, Row: row, Role: role, Colspan: 1, Rowspan: 1, SourceCell: &source, Content: words})
+	}
+	for row, name := range []string{"names:repeat_head", "title:first_head", "caption:caption", "one:body", "panel:caption", "two:body"} {
+		id, role, _ := strings.Cut(name, ":")
+		add(id, role, row)
+	}
+	add("names2", "repeat_head", 0)
+	grid.Cells[6].Column = 1
+	grid.NativeFragments = []nativeFragment{printedPage(grid, 1, 2, 1, 3), printedPage(grid, 2, 0, 4, 5)}
+	b := newBuilder(&document{})
+	var leaves []string
+	for _, row := range b.table(grid).kids {
+		leaves = append(leaves, row.kids[0].leaf)
+	}
+	if want := []string{"title", "caption", "names", "one", "panel", "two"}; !slices.Equal(leaves, want) || len(b.artifacts) != 0 {
+		t.Errorf("rows %v, want %v; artifacts %v", leaves, want, b.artifacts)
 	}
 }

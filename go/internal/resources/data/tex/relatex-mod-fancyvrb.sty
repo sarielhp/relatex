@@ -1,0 +1,22 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-fancyvrb}[2026/12/24 collector module: package fancyvrb (area: code)]
+% A collector module (tex/relatex-modules.json): loaded by the kernel for documents with fancyvrb (area: code).
+\PushDefaultHookLabel{relatex-external}
+% Every environment and command of fancyvrb that sets lines runs one of these two (Verbatim, LVerbatim, \VerbatimInput and what
+% \DefineVerbatimEnvironment, fvextra and minted make of them; BVerbatim and its kin). Each line stands in a box with its
+% number and the sides of its frame. The frame's last piece is outside the code, as its first is.
+\def\ltd@code@boxes{%
+  \ltd@code@begin
+  \directlua{ltd.code_boxes(\number\fontcharwd\font`i,\number\fontcharwd\font`m)}}
+\ltd@ifhookable\FV@List{+}{\AddToHook{cmd/FV@List/after}{\ltd@code@boxes}}{}
+\ltd@ifhookable\FV@BVerbatimBegin{+}{\AddToHook{cmd/FV@BVerbatimBegin/after}{\ltd@code@boxes}}{}
+\ltd@ifhookable\FancyVerbFormatLine{+}{%
+  \AddToHook{cmd/FancyVerbFormatLine/before}{\directlua{ltd.code_line(\number\FV@CodeLineNo)}}%
+  \AddToHook{cmd/FancyVerbFormatLine/after}{\directlua{ltd.code_line_end()}}}{}
+\ltd@ifhookable\FV@ListProcessLastLine{+}{\AddToHook{cmd/FV@ListProcessLastLine/after}{\ltd@code@end}}{}
+\PopDefaultHookLabel
+\endinput

@@ -15,11 +15,21 @@ import (
 // keeps the geometry the table layout measured. The spans between two blocks (the spaces TeX set between them) are
 // written as they are, so every span of the cell stays in the page, in order.
 func (p *Paper) cellBlocks(cell *paperdoc.Cell) string {
-	return p.blocksIn(cell.Children, 0, len(cell.Content), cell.Content, false)
+	return p.blocksIn(cell.Children, 0, len(cell.Content), cell.Content)
+}
+
+// cellParagraph is the style of a paragraph in a cell. The space TeX read between two blocks goes with the paragraph after them and is
+// not printed: a paragraph of the page keeps its spaces, and such a line began with one (papers2/0309).
+func cellParagraph(content []*paperdoc.Span) string {
+	if len(content) > 0 && content[0] != nil && content[0].Type == "text" && content[0].Text != nil &&
+		strings.TrimLeftFunc(*content[0].Text, unicode.IsSpace) != *content[0].Text {
+		return "margin:0;white-space:normal"
+	}
+	return "margin:0"
 }
 
 // blocksIn writes the blocks of the span range [low, high) with the spans between them.
-func (p *Paper) blocksIn(children []string, low, high int, content []*paperdoc.Span, inDescription bool) string {
+func (p *Paper) blocksIn(children []string, low, high int, content []*paperdoc.Span) string {
 	html, position := "", low
 	var htmlSb20 strings.Builder
 	for _, id := range children {
@@ -28,7 +38,7 @@ func (p *Paper) blocksIn(children []string, low, high int, content []*paperdoc.S
 		if start > position {
 			htmlSb20.WriteString(p.spans(content[position:start]))
 		}
-		htmlSb20.WriteString(p.cellBlock(node, content, inDescription))
+		htmlSb20.WriteString(p.cellBlock(node, content, false))
 		position = end
 	}
 	html += htmlSb20.String()
@@ -36,6 +46,29 @@ func (p *Paper) blocksIn(children []string, low, high int, content []*paperdoc.S
 		html += p.spans(content[position:high])
 	}
 	return html
+}
+
+// itemsIn writes the items of a list. A list holds nothing but items, so the space between two of them ends the first.
+func (p *Paper) itemsIn(children []string, low, high int, content []*paperdoc.Span, inDescription bool) string {
+	if len(children) == 0 {
+		return p.spans(content[low:high])
+	}
+	var html strings.Builder
+	for index, id := range children {
+		start, end := cellRange(p.node(id))
+		if index == 0 && start > low {
+			html.WriteString(p.spans(content[low:start]))
+		}
+		if index+1 < len(children) {
+			end, _ = cellRange(p.node(children[index+1]))
+		} else {
+			end = max(end, high)
+		}
+		item := *p.node(id)
+		item.Range = []int64{int64(start), int64(end)}
+		html.WriteString(p.cellBlock(&item, content, inDescription))
+	}
+	return html.String()
 }
 
 func cellRange(node *paperdoc.Node) (start, end int) {
@@ -48,7 +81,7 @@ func cellRange(node *paperdoc.Node) (start, end int) {
 func (p *Paper) cellBlock(node *paperdoc.Node, content []*paperdoc.Span, inDescription bool) string {
 	start, end := cellRange(node)
 	kind := node.Type
-	attributes := " data-cell-block=\"" + kind[len("cell_"):] + "\" id=\"" + htmlkit.Escape(node.ID) + "\""
+	attributes := " data-cell-block=\"" + kind[len("cell_"):] + "\" " + printIdentity(node.ID, p.repeatCopy)
 	switch kind {
 	case "cell_list":
 		tag, desc := "ul", false
@@ -57,17 +90,17 @@ func (p *Paper) cellBlock(node *paperdoc.Node, content []*paperdoc.Span, inDescr
 		} else if node.List != nil && *node.List == "description_list" {
 			tag, desc = "dl", true
 		}
-		return "<" + tag + attributes + " style=\"list-style:none;margin:0;padding:0\">" + p.blocksIn(node.Children, start, end, content, desc) +
+		return "<" + tag + attributes + " style=\"list-style:none;margin:0;padding:0\">" + p.itemsIn(node.Children, start, end, content, desc) +
 			"</" + tag + ">"
 	case "cell_item":
 		if inDescription {
 			return p.descriptionCellItem(node, attributes, start, end, content)
 		}
-		return "<li" + attributes + " style=\"margin:0;padding:0\">" + p.blocksIn(node.Children, start, end, content, false) + "</li>"
+		return "<li" + attributes + " style=\"margin:0;padding:0\">" + p.blocksIn(node.Children, start, end, content) + "</li>"
 	case "cell_table":
 		return "<div" + attributes + ">" + p.spans(content[start:end]) + "</div>"
 	}
-	return "<p" + attributes + " style=\"margin:0\">" + p.spans(content[start:end]) + "</p>"
+	return "<p" + attributes + " style=\"" + cellParagraph(content[start:end]) + "\">" + p.spans(content[start:end]) + "</p>"
 }
 
 // descriptionCellItem splits a leading bold label run from a description item into a real <dt> term
@@ -99,12 +132,12 @@ func (p *Paper) splitDescriptionCellBody(node *paperdoc.Node, start, end int, co
 			if pStart > start {
 				body.WriteString(p.spans(content[start:pStart]))
 			}
-			body.WriteString(`<p data-cell-block="paragraph" id="` + htmlkit.Escape(first.ID) + `" style="margin:0">` + p.spans(rest) + `</p>`)
-			body.WriteString(p.blocksIn(node.Children[1:], pEnd, end, content, false))
+			body.WriteString(`<p data-cell-block="paragraph" ` + printIdentity(first.ID, p.repeatCopy) + ` style="` + cellParagraph(rest) + `">` + p.spans(rest) + `</p>`)
+			body.WriteString(p.blocksIn(node.Children[1:], pEnd, end, content))
 			return p.spans(term), body.String()
 		}
 	}
-	return "", p.blocksIn(node.Children, start, end, content, false)
+	return "", p.blocksIn(node.Children, start, end, content)
 }
 
 // splitLeadingBoldTerm separates a leading run of bold spans (e.g. \item[Label] in a description

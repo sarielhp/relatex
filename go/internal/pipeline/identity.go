@@ -165,9 +165,9 @@ func implementation(root, name string) ojson.Object {
 
 // formatResources are the lib/relatex files each export format's writer reads.
 var formatResources = map[string][]string{
-	"html":         {"fonts/math-accents", "preview.js"},
-	"epub":         {"fonts/math-accents"},
-	"markdown":     {"fonts/math-accents"},
+	"html":         {"fonts/math-accents", "fonts/math-signs", "preview.js"},
+	"epub":         {"fonts/math-accents", "fonts/math-signs"},
+	"markdown":     {"fonts/math-accents", "fonts/math-signs"},
 	"typst":        {"math_layout.typ", "table_layout.typ"},
 	"typst-source": {"typst_source_preamble.typ"},
 	"pdf-ua":       {"pdfua"},

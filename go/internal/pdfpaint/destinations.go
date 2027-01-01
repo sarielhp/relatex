@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // Destination is a named PDF /XYZ point in the unrotated page's top-left coordinates in bp.
@@ -36,9 +38,11 @@ type qpdfTrailerValue struct {
 }
 
 type qpdfCatalogValue struct {
-	Names struct {
-		Dests json.RawMessage `json:"/Dests"`
-	} `json:"/Names"`
+	Names json.RawMessage `json:"/Names"`
+}
+
+type qpdfNameDictionary struct {
+	Dests json.RawMessage `json:"/Dests"`
 }
 
 type qpdfNameTreeNode struct {
@@ -56,26 +60,37 @@ type qpdfPageDict struct {
 }
 
 // NamedDestinations reads the requested hyperref names from the PDF name tree. Names with
-// multiple definitions, missing coordinates, or unknown page boxes are left out.
-func NamedDestinations(pdf string, names map[string]bool) map[string]Destination {
-	tool := command.Resolve("qpdf")
-	if tool == "" || len(names) == 0 {
-		return nil
+// multiple definitions, missing coordinates, or unknown page boxes are left out. A name tree
+// that cannot be read is an error, so that the caller can declare it.
+func NamedDestinations(pdf string, names map[string]bool) (map[string]Destination, error) {
+	if len(names) == 0 {
+		return nil, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	tool := command.Resolve("qpdf")
+	if tool == "" {
+		return nil, errors.New("qpdf is not available")
+	}
+	ctx, cancel := overload.WithRunningTime(context.Background(), 60*time.Second)
 	defer cancel()
-	data, err := exec.CommandContext(ctx, tool, "--json=2", "--json-key=pages", "--json-key=qpdf", "--json-stream-data=none", pdf).Output()
+	data, err := overload.CommandContext(ctx, tool, "--json=2", "--json-key=pages", "--json-key=qpdf", "--json-stream-data=none", pdf).Output()
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 3) {
-		return nil
+		return nil, fmt.Errorf("qpdf did not read the PDF: %w", err)
 	}
+	return destinationsFromJSON(data, names)
+}
+
+func destinationsFromJSON(data []byte, names map[string]bool) (map[string]Destination, error) {
 	var doc qpdfDocumentJSON
-	if err := json.Unmarshal(data, &doc); err != nil || len(doc.QPDF) != 2 {
-		return nil
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("qpdf wrote no readable JSON: %w", err)
+	}
+	if len(doc.QPDF) != 2 {
+		return nil, errors.New("qpdf wrote no object table")
 	}
 	var objects map[string]json.RawMessage
 	if err := json.Unmarshal(doc.QPDF[1], &objects); err != nil {
-		return nil
+		return nil, fmt.Errorf("qpdf wrote no readable object table: %w", err)
 	}
 	return destinationObjects(objects).named(doc.Pages, names)
 }
@@ -121,34 +136,46 @@ func (o destinationObjects) decode(raw json.RawMessage, dst any) bool {
 	return json.Unmarshal(resolved, dst) == nil
 }
 
-func (o destinationObjects) named(pages []qpdfPageEntry, names map[string]bool) map[string]Destination {
+func (o destinationObjects) named(pages []qpdfPageEntry, names map[string]bool) (map[string]Destination, error) {
 	pageNumbers := make(map[string]int, len(pages))
 	for index, row := range pages {
 		if row.Object != "" {
 			pageNumbers[row.Object] = index + 1
 		}
 	}
-	var trailerEntry qpdfObjectEntry
-	if err := json.Unmarshal(o["trailer"], &trailerEntry); err != nil {
-		return map[string]Destination{}
-	}
-	var trailer qpdfTrailerValue
-	if err := json.Unmarshal(trailerEntry.Value, &trailer); err != nil {
-		return map[string]Destination{}
-	}
-	var catalog qpdfCatalogValue
-	if !o.decodeRef(trailer.Root, &catalog) {
-		return map[string]Destination{}
+	dests, err := o.destsTree()
+	if err != nil {
+		return nil, err
 	}
 	found := map[string]json.RawMessage{}
-	o.collectNames(catalog.Names.Dests, names, found, 0)
+	o.collectNames(dests, names, found, 0)
 	result := map[string]Destination{}
 	for name, value := range found {
 		if dest, ok := o.point(value, pageNumbers); ok {
 			result[name] = dest
 		}
 	}
-	return result
+	return result, nil
+}
+
+// destsTree is the root of the catalog's destination name tree, nil when the PDF has none.
+// The catalog's /Names dictionary may be direct or a reference.
+func (o destinationObjects) destsTree() (json.RawMessage, error) {
+	var trailerEntry qpdfObjectEntry
+	var trailer qpdfTrailerValue
+	var catalog qpdfCatalogValue
+	if json.Unmarshal(o["trailer"], &trailerEntry) != nil || json.Unmarshal(trailerEntry.Value, &trailer) != nil ||
+		!o.decodeRef(trailer.Root, &catalog) {
+		return nil, errors.New("the PDF catalog cannot be read")
+	}
+	if len(catalog.Names) == 0 {
+		return nil, nil
+	}
+	var dictionary qpdfNameDictionary
+	if !o.decode(catalog.Names, &dictionary) {
+		return nil, errors.New("the PDF name dictionary cannot be read")
+	}
+	return dictionary.Dests, nil
 }
 
 func (o destinationObjects) collectNames(node json.RawMessage, wanted map[string]bool, found map[string]json.RawMessage, depth int) {

@@ -25,8 +25,8 @@ func TestPictureWithLabelsIsInlineSVG(t *testing.T) {
 	want := `<svg viewBox="0 0 10 10" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" id="n-0-image" ` +
 		`data-kind="image" data-asset="` + toS(crop.asset["sha256"]) + `" data-width-sp="655360" data-height-sp="655360" ` +
 		`data-src="figs/fig-1.svg" style="width:13.283520px;height:13.283520px" role="img" aria-label="Undescribed image" ` +
-		`data-undescribed="true"><defs><path d="M0 0H1Z" id="n-0-image-font_1_1"/></defs><use xlink:href="#n-0-image-font_1_1"/>` +
-		`<text font-family="serif" font-size="5" xml:space="preserve" y="8"><tspan x="1">x</tspan></text></svg>`
+		`data-undescribed="true"><g aria-hidden="true"><defs><path d="M0 0H1Z" id="n-0-image-font_1_1"/></defs><use xlink:href="#n-0-image-font_1_1"/>` +
+		`<text font-family="serif" font-size="5" xml:space="preserve" y="8"><tspan x="1">x</tspan></text></g></svg>`
 	if got != want {
 		t.Errorf("inline picture\n%s\nwant\n%s", got, want)
 	}

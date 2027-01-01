@@ -1,0 +1,36 @@
+# The documentation site (GitHub Pages, https://sarielhp.github.io/relatex/). Its frame: _layouts, _includes, _data/nav.yml, assets.
+title: reLaTeX
+description: Turn your LaTeX into accessible web pages, EPUB, tagged PDF, Markdown and Typst, checked against your own PDF.
+url: https://sarielhp.github.io
+baseurl: /relatex
+repository: sarielhp/relatex
+lang: en
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+plugins:
+  - jekyll-relative-links
+  - jekyll-titles-from-headings
+  - jekyll-readme-index
+  - jekyll-optional-front-matter
+  - jekyll-seo-tag
+  - jekyll-sitemap
+titles_from_headings:
+  strip_title: false
+  collections: false
+relative_links:
+  enabled: true
+optional_front_matter:
+  remove_originals: true
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default
+  - scope:
+      path: example/files
+    values:
+      layout: null
+exclude:
+  - example/files/markdown  # shown by GitHub; Jekyll would make a page of it

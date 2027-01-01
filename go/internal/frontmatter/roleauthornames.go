@@ -47,6 +47,20 @@ var (
 
 const gradeWords = `(?:(?:Graduate\s+)?Student\s+|Senior\s+|Life\s+(?:Senior\s+)?)?(?:Member|Fellow)`
 
+// printedInnerAnd is the & of a name, without a blank or a mark beside it (AT&T Research), and innerAnd what stands for it while a line is cut.
+var printedInnerAnd = regexp.MustCompile(`(\pL)&(\pL)`)
+
+const innerAnd = "\uE0F8"
+
+// printedCorporateAnd is the and in the name of a body that stands alone (Arts and Humanities Research Council, Office of Science and
+// Technology): what stands before it is no person's name, one word or words with "of".
+var printedCorporateAnd = regexp.MustCompile(`\A(?i:the\s+)?(?:[\pL-]+|\pL[\pL ]*\s(?i:of|for)\s[\pL ]*\pL)\s(and|AND)\s[\pL ]*(?i:council|institute|society|foundation|` +
+	`agency|commission|committee|association|ministry|department|laboratory|centre|center|office|technology|policy)\z`)
+
+var corporateAnd = map[string]string{"and": "\uE0F9", "AND": "\uE0FA"}
+
+var innerAnds = strings.NewReplacer(innerAnd, "&", "\uE0F9", "and", "\uE0FA", "AND")
+
 // splitNames cuts the first line of an author entry into the names it prints, at ", ", " and ", " & " and "AND"; a
 // suffix ("Jr.") stays with the name before it; an author's place ("1st") and an IEEE grade are not names.
 func splitNames(line string) []nameMark {
@@ -60,8 +74,12 @@ func splitNames(line string) []nameMark {
 		func(piece string) bool { return strings.TrimSpace(piece) != "" && !strings.Contains(piece, markOpen) }) {
 		line = cut
 	}
+	line = printedInnerAnd.ReplaceAllString(line, "${1}"+innerAnd+"${2}")
+	if at := printedCorporateAnd.FindStringSubmatchIndex(line); at != nil {
+		line = line[:at[2]] + corporateAnd[line[at[2]:at[3]]] + line[at[3]:]
+	}
 	for _, piece := range printedSeparator.Split(line, -1) {
-		name, marks := withoutMarks(piece)
+		name, marks := withoutMarks(innerAnds.Replace(piece))
 		// A note symbol set on the line after a name ("Yu Zhang*") is a mark as much as a raised one.
 		if symbols := printedTrailingSymbol.FindStringSubmatch(name); symbols != nil && len(symbols[0]) < len(name) {
 			name, marks = strings.TrimSpace(name[:len(name)-len(symbols[0])]), append(marks, markLabels(symbols[1])...)
@@ -221,21 +239,35 @@ func isNoteSymbol(label string) bool { return strings.ContainsAny(label, "âˆ—*â‹
 
 // dedupe drops the spans whose text lies inside another span's: a glyph is captured by every box around it (a table
 // cell, then its paragraph), so the same words come back from the inner and the outer owner. The marks are not
-// compared (a formula's box may be captured apart from the words); of two copies the one with the marks is kept.
+// compared (a formula's box may be captured apart from the words); of two copies the one with the marks is kept. Two
+// places of one paragraph are no copies: "Search" over "Beyond Search" is a title of two lines.
 func dedupe(spans []roleSpan) []roleSpan {
+	plain, keys := make([]string, len(spans)), make([]string, len(spans))
+	for index, span := range spans {
+		plain[index] = withoutMarkText(span.text)
+		keys[index] = compact(plain[index])
+	}
 	var kept []roleSpan
 	for index, span := range spans {
 		inside := false
 		for other, outer := range spans {
-			a, b := compact(withoutMarkText(span.text)), compact(withoutMarkText(outer.text))
+			a, b := keys[index], keys[other]
 			longer := len(b) > len(a) || len(b) == len(a) && (len(outer.text) > len(span.text) || len(outer.text) == len(span.text) && other < index)
-			inside = inside || other != index && strings.Contains(b, a) && longer && wordBound(withoutMarkText(span.text), withoutMarkText(outer.text))
+			if other != index && longer && strings.Contains(b, a) && !besideInOwner(span, outer) && wordBound(plain[index], plain[other]) {
+				inside = true
+				break
+			}
 		}
 		if !inside {
 			kept = append(kept, span)
 		}
 	}
 	return kept
+}
+
+// besideInOwner: two spans that are apart in one owner's text.
+func besideInOwner(a, b roleSpan) bool {
+	return a.owner != 0 && a.owner == b.owner && len(a.text) != len(b.text) && (a.last < b.first || b.last < a.first)
 }
 
 // printedNoteLabel is the mark a note's body starts with (the author's note mark, repeated at the foot).

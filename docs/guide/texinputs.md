@@ -13,7 +13,7 @@ build. With `TEXINPUTS=~/papers/styles//:.:../:../../:`, a newer `shared.sty` in
 - what your directories hold counts as a source: a changed shared style rebuilds, and `rlx` is no
   longer `up to date`;
 - the run records the path as you wrote it (your home directory as `~`) in `run.json` and the
-  output's `provenance.json` (`tex_search_path`), and `relatex` prints it with the engine lines.
+  output's `provenance.json` (`tex_search_path`), and `relatex --report` prints it on the terminal.
 
 `--hermetic` builds without it: the paper's own files and TeX's tree only, as an archive is built.
 ZIP inputs always build without the caller's search paths.

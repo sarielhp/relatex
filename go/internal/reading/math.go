@@ -2,6 +2,7 @@ package reading
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -55,6 +56,7 @@ func (e *Evidence) observeMath(item *FlowItem, owner *FlowCandidate, page any) e
 	}
 	if e.pending != nil {
 		e.pending.noteEnclosing(item)
+		e.pending.noteStrike(item)
 	}
 	if e.pending != nil && !equalValues(e.pending.formula, item.Formula) {
 		// A reference printed in a formula set inside the open one (a tabular in $..$ whose cell
@@ -86,7 +88,7 @@ func (e *Evidence) observeMath(item *FlowItem, owner *FlowCandidate, page any) e
 		e.tableInsideFormula(item)
 	}
 	if !equalValues(pending.externalLink, item.ExternalLinkRaw) {
-		return failure("External link changes within native formula")
+		e.unlinkMath(item, pending)
 	}
 	pending.block.Pages = union(pending.block.Pages, page)
 	pending.remaining -= 1 + int64(skipped)
@@ -94,6 +96,20 @@ func (e *Evidence) observeMath(item *FlowItem, owner *FlowCandidate, page any) e
 		return nil
 	}
 	return e.finishPendingMath(pending)
+}
+
+// unlinkMath drops the links to the web around parts of a formula ($y = \href{..}{z}$): the formula prints whole, and only a link around
+// all of it is one. Each link that goes is reported with its address.
+func (e *Evidence) unlinkMath(item *FlowItem, pending *pendingMath) {
+	for _, id := range []any{pending.externalLink, item.ExternalLinkRaw} {
+		if number, ok := id.(int64); ok && e.externalLinks[number] != nil {
+			e.dropExternalLink(e.externalLinks[number], "link around part of a formula")
+		}
+	}
+	pending.externalLink = nil
+	if pending.span != nil {
+		pending.span.ExternalLink, pending.span.HasExternalLink = nil, false
+	}
 }
 
 func (e *Evidence) finishPendingMath(pending *pendingMath) error {
@@ -109,7 +125,8 @@ func (e *Evidence) finishPendingMath(pending *pendingMath) error {
 	}
 	e.hostCalls(pending)
 	if len(pending.references) > 0 {
-		e.mathReferences = append(e.mathReferences, &MathReferenceEntry{Occurrence: pending.occurrence, Content: pending.references, math: pending.span})
+		e.mathReferences = append(e.mathReferences, &MathReferenceEntry{Occurrence: pending.occurrence, Content: pending.references, math: pending.span,
+			inline: pending.block.Type != "display_math" && !pending.span.Display})
 		if pending.enclosing != nil {
 			if e.enclosingLinks == nil {
 				e.enclosingLinks = map[any]enclosingLink{}
@@ -175,14 +192,45 @@ func (pending *pendingMath) noteCall(item *FlowItem) {
 }
 
 // hostCalls makes the block of a finished formula the host of the footnote calls it holds: their boxes
-// are read as occurrences right after it (proseBlock).
+// are read as occurrences right after it (proseBlock, callPlace).
 func (e *Evidence) hostCalls(pending *pendingMath) {
 	for _, note := range pending.calls {
 		if e.callHosts == nil {
-			e.callHosts = map[any]*Block{}
+			e.callHosts = map[any]callHost{}
 		}
-		e.callHosts[note] = pending.block
+		e.callHosts[note] = callHost{pending.block, pending.span}
 	}
+}
+
+// callHost is the formula that holds a footnote call: its block and its span there.
+type callHost struct {
+	block *Block
+	span  *Span
+}
+
+// callPlace is where a note's marker goes in the block: right behind the formula in a line of text that holds the call, and
+// behind the calls it has already, since the text after the formula was read before the call's own box; at the end otherwise.
+func (e *Evidence) callPlace(block *Block, item *FlowItem) int {
+	host, held := e.callHosts[item.NoteMark]
+	if !held || !truthy(item.NoteMark) || host.block != block || block.Type == "display_math" {
+		return len(block.Content)
+	}
+	place := slices.Index(block.Content, host.span) + 1
+	if place == 0 {
+		return len(block.Content)
+	}
+	for place < len(block.Content) && block.Content[place].Type == "note_reference" {
+		place++
+	}
+	return place
+}
+
+// spanBefore is the span before a place in the block, nil at its beginning.
+func spanBefore(block *Block, place int) *Span {
+	if place == 0 {
+		return nil
+	}
+	return block.Content[place-1]
 }
 
 // noteEnclosing follows the reference each node of the open formula prints in: the formula lies
@@ -392,24 +440,26 @@ func (e *Evidence) startMath(item *FlowItem, owner *FlowCandidate, page any) err
 	// a display block, and its span is displayed though its own MathML is inline.
 	cell := false
 	if display {
-		block, err = e.multlineContinuation(item, owner, page, occurrence.ID)
+		home := e.setIn(item.Formula, owner)
+		block, err = e.multlineContinuation(item, home, page, occurrence.ID)
 		if err != nil {
 			return err
 		}
 		if block == nil {
-			block = e.newBlock("display_math", owner, page)
+			block = e.newBlock("display_math", home, page)
 		}
 	} else if cellBlock := e.cellRowBlock(item, owner, page, occurrence.ID); cellBlock != nil {
 		block, cell = cellBlock, true
 	} else {
 		block = e.inlineMathBlock(owner, page)
 	}
-	if space := e.spaceBeforeMath(item, owner); !display && space != "" {
-		if err = e.appendText(block, &FlowItem{Citation: item.Citation, Text: space, HasText: true, Space: "", HasSpace: true}, spanPaint{}, e.ownerStyles[owner.Owner]); err != nil {
+	if space := e.spaceBeforeMath(item, owner); !display && space != "" && !opensCode(block, owner) {
+		if err = e.appendMathSpace(block, item, owner, space); err != nil {
 			return err
 		}
 	}
-	span := &Span{Type: "math", Occurrence: occurrence.ID, Formula: item.Formula, Citation: item.Citation, Display: cell}
+	span := &Span{Type: "math", Occurrence: occurrence.ID, Formula: item.Formula, Citation: item.Citation, Display: cell,
+		Decoration: item.Decoration, HasDecoration: item.HasDecoration}
 	if item.HasExternalLink {
 		span.ExternalLink, span.HasExternalLink = item.ExternalLinkRaw, true
 	}
@@ -425,11 +475,51 @@ func (e *Evidence) startMath(item *FlowItem, owner *FlowCandidate, page any) err
 		formula: item.Formula, nested: map[any]int64{}, span: lastSpan(block),
 		occurrence: occurrence.ID, noteMark: item.NoteMark, noteNumber: item.NoteNumber,
 	}
-	if tag := e.displayTag(item.Formula); display && tag != "" {
-		e.pending.tag = e.tagSpan(tag, item.Formula)
-		push(block, e.pending.tag)
+	if tag := e.displayTag(item.Formula); display {
+		e.numberDisplay(block, item.Formula, tag, owner)
 	}
 	return nil
+}
+
+// noteStrike keeps the line through a formula only while each of its items has it: \text{\sout{old}} = q has it in one of its parts, and
+// the formula stands.
+func (pending *pendingMath) noteStrike(item *FlowItem) {
+	if pending.span != nil && pending.span.HasDecoration && !item.HasDecoration {
+		pending.span.Decoration, pending.span.HasDecoration = "", false
+	}
+}
+
+// numberDisplay puts the equation tag of the pending display on the side of the formula it is printed on, or says that the number stayed
+// inside the formula.
+func (e *Evidence) numberDisplay(block *Block, formula any, tag string, owner *FlowCandidate) {
+	switch {
+	case tag != "":
+		e.pending.tag = e.tagSpan(tag, formula)
+		if mathml.TagLeads(e.payloads[toS(formula)], tag) {
+			block.Content = slices.Insert(block.Content, len(block.Content)-1, e.pending.tag)
+		} else {
+			push(block, e.pending.tag)
+		}
+	case e.numberInside(formula):
+		e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "equation_number_in_formula", Owner: owner.Owner})
+	}
+}
+
+// opensCode: the formula is the first of a line of code, whose indent has all the spaces before it (indentLine).
+func opensCode(block *Block, owner *FlowCandidate) bool {
+	return owner.Role == "code" && len(block.Content) == 0
+}
+
+// appendMathSpace adds the word space ahead of a formula. A space inside one link's text
+// (\hyperref[x]{wise in $k$}: the formula's glyphs carry the use of the text before it) is part
+// of that text, so the link stays one; after another use it is plain text between two links.
+func (e *Evidence) appendMathSpace(block *Block, item *FlowItem, owner *FlowCandidate, space string) error {
+	if last := lastSpan(block); last != nil && last.Type == "reference" && equalValues(last.Reference, item.Reference) {
+		last.Text += space
+		return nil
+	}
+	word := &FlowItem{Citation: item.Citation, Text: space, HasText: true, Space: "", HasSpace: true}
+	return e.appendText(block, word, spanPaint{}, e.ownerStyles[owner.Owner])
 }
 
 // inlineMathBlock: a formula an hbox holds (a one-line caption typeset in a box) is observed
@@ -444,11 +534,16 @@ func (e *Evidence) inlineMathBlock(owner *FlowCandidate, page any) *Block {
 	}
 	host, found := e.owners.Get(key.owner)
 	progress, _ := e.ownerProgress.Get(key.owner)
-	if !found || host.Group != "hbox" || (progress >= int64(len(host.Items)) && !e.insideReadAgainBox(owner)) {
+	if !found || !lineBox(host) || (progress >= int64(len(host.Items)) && (!e.insideReadAgainBox(owner) || e.opensNextLine(host, owner))) {
 		return e.proseBlock(owner, page)
 	}
 	last.Pages = union(last.Pages, page)
 	return last
+}
+
+// lineBox is whether the owner is the box of one line: an \hbox, or one TeX packed again in a list, as that of a \centerline.
+func lineBox(owner *FlowCandidate) bool {
+	return owner.Group == "hbox" || owner.Group == "adjusted_hbox"
 }
 
 // insideReadAgainBox: the box that reads this formula again recorded it (math_space), so the formula
@@ -461,6 +556,13 @@ func (e *Evidence) insideReadAgainBox(owner *FlowCandidate) bool {
 // displayTag is the printed number a flush-left display carries inside its formula, which reads
 // as a text span after the formula (mathml.SplitEquationTag).
 func (e *Evidence) displayTag(formula any) string {
+	_, tagged := e.taggedFormulaSet()[toS(formula)]
+	_, tag := mathml.SplitEquationTag(e.payload(formula), tagged)
+	return tag
+}
+
+// payload is the MathML of a formula as it was recorded.
+func (e *Evidence) payload(formula any) string {
 	if e.payloads == nil {
 		e.payloads = map[string]string{}
 		for _, record := range e.input.Maths {
@@ -470,9 +572,18 @@ func (e *Evidence) displayTag(formula any) string {
 			}
 		}
 	}
+	return e.payloads[toS(formula)]
+}
+
+// rowLabel is a label of a row that says something: an alignment has empty ones too.
+var rowLabel = regexp.MustCompile(`intent=":equation-label"[^>]*>(?:<[^/][^>]*>)*[^<\s]`)
+
+// numberInside: TeX set the number of a display inside its formula, and it is neither the label of a row nor was it found: it reads and
+// stands as a part of the formula (papers6/1315). A display that is its number alone has no formula to be told from.
+func (e *Evidence) numberInside(formula any) bool {
 	_, tagged := e.taggedFormulaSet()[toS(formula)]
-	_, tag := mathml.SplitEquationTag(e.payloads[toS(formula)], tagged)
-	return tag
+	payload := e.payloads[toS(formula)]
+	return tagged && !rowLabel.MatchString(payload) && !tagFormula.MatchString(payload)
 }
 
 func (e *Evidence) finishCoverage() error {
@@ -487,7 +598,8 @@ func (e *Evidence) finishCoverage() error {
 		}
 		e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "incomplete_reading_paragraph", Owner: id})
 	})
-	return nil
+	// What no occurrence reaches is read last: PiCTeX's pictures in boxes of their own (loosepictures.go).
+	return e.readLoosePictures()
 }
 
 // foreignToOpenFormula: a formula broken across a page or column break stays open while the page ships a float set

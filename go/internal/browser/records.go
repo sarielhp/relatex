@@ -69,6 +69,7 @@ type expectedCitationRow struct {
 	Href       any            `json:"href"`
 	Keys       any            `json:"keys"`
 	Targets    any            `json:"targets"`
+	Continues  bool           `json:"continues"` // A later piece of a reference's one link.
 }
 
 type styleSummary struct {

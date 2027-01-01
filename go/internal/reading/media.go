@@ -44,3 +44,11 @@ func (m *readingMedia) renderedSpan(item *FlowItem, page any) (*Span, error) {
 func (m *readingMedia) DiagnosticResolved(d *Diagnostic) bool {
 	return m.rendered.ResolvedTyped(d.Code, d.feature, d.context)
 }
+
+// Pictures are the pictures TeX drew that the export keeps as drawings; nil before the catalogs are read.
+func (in *StreamInput) Pictures() *media.Rendered {
+	if in.media == nil {
+		return nil
+	}
+	return in.media.rendered
+}

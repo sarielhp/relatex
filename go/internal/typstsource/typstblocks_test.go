@@ -46,12 +46,16 @@ func TestProofEndMarkInsideAWrapperIsDropped(t *testing.T) {
 		"The square □ is drawn. □":     "The square □ is drawn.",
 		"#text(lang: \"en\")[□]":       "#text(lang: \"en\")[]",
 	} {
-		if got := theorems.WithoutEndMark(body, nil); got != want {
-			t.Errorf("withoutEndMark(%q) = %q, want %q", body, got, want)
+		if got, _ := theorems.TakeEndMark(body); got != want {
+			t.Errorf("takeEndMark(%q) = %q, want %q", body, got, want)
 		}
 	}
-	if got := theorems.WithoutEndMark("Step one. □", []string{"qed: false"}); got != "Step one. □" {
-		t.Errorf("middle part keeps its own mark: %q", got)
+	for body, want := range map[string]string{
+		"See it. $□$]) ]": "$□$", "See it. $□$": "$□$", "See it. ■": "■", "See it.": "", "Let $A = □$": "", "(see □)": "",
+	} {
+		if _, got := theorems.TakeEndMark(body); got != want {
+			t.Errorf("mark of %q = %q, want %q", body, got, want)
+		}
 	}
 }
 
@@ -247,6 +251,25 @@ func TestOptionalProofHeadReplacesProof(t *testing.T) {
 	}
 }
 
+// A \qedhere of a paper whose mark is a formula ($\Box$) prints the formula at the display's line (papers4/1041).
+func TestQedhereFormulaMarkStaysAFormula(t *testing.T) {
+	nodes := map[string]*paperdoc.Node{
+		"root": {ID: "root", Type: "document", Children: []string{"pr"}},
+		"pr":   {ID: "pr", Type: "proof", Children: []string{"t", "d", "q"}},
+		"t":    {ID: "t", Type: "paragraph", Children: []string{}, Content: []*paperdoc.Span{{Type: "text", Text: new("Proof. We have a bound.")}}},
+		"d":    {ID: "d", Type: "display_math", Content: []*paperdoc.Span{{Type: "math", Node: new("m")}}},
+		"m":    {ID: "m", Type: "math", MathML: new(blockX)},
+		"box":  {ID: "box", Type: "math", MathML: new("<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>□</mi></math>")},
+		"q":    {ID: "q", Type: "paragraph", Children: []string{}, Content: []*paperdoc.Span{{Type: "math", Node: new("box")}}},
+	}
+	e := headTestExporter(nodes)
+	e.ctx.Math = &typstmath.MathWriter{}
+	want := "#ltd-end-marked([#math.equation(block: true, numbering: none, $x$) <ltd-nonumber>], [$□$])"
+	if got := renderNodeOnly(e.ctx, core.Env{}, "pr"); !strings.Contains(got, want) {
+		t.Errorf("proof = %q, want it to contain %q", got, want)
+	}
+}
+
 // A \qedhere mark after a display sits on the display's line at the right
 // (papers4/1267): it is not left on its own line as an empty #align(right)[].
 func TestQedhereMarkSitsOnTheDisplaysLine(t *testing.T) {
@@ -265,7 +288,7 @@ func TestQedhereMarkSitsOnTheDisplaysLine(t *testing.T) {
 	got := renderNodeOnly(e.ctx, core.Env{}, "pr")
 	for _, want := range []string{
 		"#proof(qed: false)[We have a bound.",
-		"#block(width: 100%)[#place(right + horizon)[#sym.square.stroked]\n#math.equation(block: true, numbering: none, $x$) <ltd-nonumber>]",
+		"#ltd-end-marked([#math.equation(block: true, numbering: none, $x$) <ltd-nonumber>], [#sym.square.stroked])",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("proof = %q, want it to contain %q", got, want)
@@ -516,12 +539,9 @@ func TestDisplayKeepsItsLeadInAndShortRowsTogether(t *testing.T) {
 	e.ctx.Math = &typstmath.MathWriter{}
 	sequence := []string{"p1", "d1", "p2", "d2", "p3", "d3", "p4"}
 	nodes["sec"] = &paperdoc.Node{ID: "sec", Type: "section", Children: sequence}
-	e.ctx.Parents = core.NewParents(map[string]string{})
-	for _, id := range sequence {
-		e.ctx.Parents.Set(id, "sec")
-	}
+	e.ctx.Parents = core.IndexTree([]string{"sec"}, func(string) []string { return sequence })
 	got := renderNodeSlice(e.ctx, core.Env{}, sequence)
-	if strings.Count(got, "#block(breakable: false, width: 100%)[") != 1 {
+	if strings.Count(got, "#block(breakable: false, width: 100%, spacing: ltd-room)[") != 1 {
 		t.Errorf("output = %q, want exactly the short display unbreakable", got)
 	}
 	if strings.Count(got, "#block(sticky: true)[") != 3 {
@@ -542,7 +562,7 @@ func TestDisplayKeepsItsLeadInAndShortRowsTogether(t *testing.T) {
 	}
 	pe := headTestExporter(proofNodes)
 	pe.ctx.Math = &typstmath.MathWriter{}
-	pe.ctx.Parents = core.NewParents(map[string]string{"hp": "pr", "p2": "pr", "d": "pr", "pr": "root"})
+	pe.ctx.Parents = core.IndexTree([]string{"pr", "root"}, func(id string) []string { return proofNodes[id].Children })
 	got = renderNodeOnly(pe.ctx, core.Env{}, "pr")
 	if !strings.Contains(got, "#block(sticky: true)[Then the estimate follows]") {
 		t.Errorf("proof = %q, want its second paragraph sticky before the display", got)
@@ -671,5 +691,28 @@ func TestContinuedProofWithTallDisplaySplitsAtTheDisplay(t *testing.T) {
 	}
 	if !strings.Contains(got[second:], "Closing words after the display.]") {
 		t.Errorf("continued proof = %q, want the closing words in the second part, with its end mark", got)
+	}
+}
+
+// A tag set as a formula (\tag{$P$}) prints the formula in its parentheses, as LaTeX does; its label still
+// knows the tag's text (papers2/0267).
+func TestTagSetAsAFormulaPrintsIt(t *testing.T) {
+	letter := "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>𝑃</mi></math>"
+	nodes := map[string]*paperdoc.Node{
+		"root": {ID: "root", Type: "document", Children: []string{"d"}},
+		"d": {ID: "d", Type: "display_math", Content: []*paperdoc.Span{
+			{Type: "text", Text: new("(")}, {Type: "math", Node: new("p")}, {Type: "text", Text: new(")")}, {Type: "math", Node: new("m")},
+		}},
+		"m": {ID: "m", Type: "math", MathML: new(blockX)},
+		"p": {ID: "p", Type: "math", MathML: new(letter)},
+	}
+	e := headTestExporter(nodes)
+	e.ctx.Math = &typstmath.MathWriter{}
+	if got, want := renderNodeOnly(e.ctx, core.Env{}, "d"), "#math.equation(block: true, numbering: _ => box[($P$)], $x$)"; got != want {
+		t.Errorf("display = %q, want %q", got, want)
+	}
+	nodes["d"].Content = []*paperdoc.Span{{Type: "text", Text: new("(P)")}, {Type: "math", Node: new("m")}}
+	if got, want := renderNodeOnly(e.ctx, core.Env{}, "d"), "#math.equation(block: true, numbering: _ => \"(P)\", $x$)"; got != want {
+		t.Errorf("display = %q, want %q", got, want)
 	}
 }

@@ -12,8 +12,6 @@ import (
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
-	"github.com/sarielhp/relatex/internal/notes"
-	"github.com/sarielhp/relatex/internal/reading"
 )
 
 func TestDocumentKeepsVerifiedPagesAfterRefusal(t *testing.T) {
@@ -185,7 +183,7 @@ func pageCountSourceWithStream(t *testing.T, stream string) (*Source, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := New(s.Root, s.directory, Options{Engine: engine, Areas: reading.Areas{Notes: notes.NewTyped}}, diags)
+	source, err := New(s.Root, s.directory, Options{Engine: engine, Areas: testAreas()}, diags)
 	if err != nil {
 		t.Fatal(err)
 	}

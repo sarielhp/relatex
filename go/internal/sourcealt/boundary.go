@@ -18,6 +18,7 @@ func Read(rows []map[string]any) *Evidence {
 		sr := StreamRow{Code: code}
 		sr.Use, sr.HasUse = row["use"].(int64)
 		sr.Figure, sr.HasFigure = row["figure"].(int64)
+		sr.Sub, _ = row["sub"].(int64)
 		sr.Graphic, sr.HasGraphic = row["graphic"].(int64)
 		sr.Context, sr.HasContext = row["context"].(int64)
 		sr.Line, sr.HasLine = row["line"].(int64)
@@ -56,6 +57,10 @@ func decodeAltRecord(row map[string]any) (ar AltRecord, hasDrawing, hasFiles, ha
 	if fig, ok := row["figure"].(int64); ok {
 		ar.HasFigure, ar.Figure = true, fig
 	}
+	if sub, ok := row["sub"].(int64); ok {
+		ar.Sub = sub
+	}
+	ar.Described = optString(row["described"])
 	if drawing, ok := row["drawing"].(string); ok {
 		ar.Drawing, hasDrawing = drawing, true
 	}
@@ -110,6 +115,24 @@ func (e *Evidence) ForPicture(graphic any) (Description, bool) {
 		return Description{}, false
 	}
 	return e.ForPictureID(number)
+}
+
+// SubFor is the subfigure number (1-based; 0 outside subfigures or unknown) of an image: that of the graphic use `use` (an int64 key of e.uses), else that of the PGF picture `graphic` (an int64 key of e.pictures). Both are the `any` values paperdoc keeps (spanIn.graphicUse and spanIn.rendered), which are not int64 when absent.
+func (e *Evidence) SubFor(use, graphic any) int64 {
+	if e == nil {
+		return 0
+	}
+	if key, ok := use.(int64); ok {
+		if record, found := e.uses[key]; found {
+			return record.Sub
+		}
+	}
+	if key, ok := graphic.(int64); ok {
+		if record, found := e.pictures[key]; found {
+			return record.Sub
+		}
+	}
+	return 0
 }
 
 // Apply gives an image span the fields of its source description.

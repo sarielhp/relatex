@@ -217,6 +217,9 @@ func convertPaperSpan(sp *paperdoc.Span) (tablemodel.InlineSpan, bool) {
 	if sp.Node != nil {
 		out.Node = *sp.Node
 	}
+	if sp.AltProvenance != nil {
+		out.Grouped = tablemodel.Grouped(sp.Type, *sp.AltProvenance)
+	}
 	convertSpanStyle(sp, &out)
 	if out.Type == "table_grid" {
 		if sp.Grid != nil {
@@ -277,13 +280,14 @@ func convertGridFragments(g *tablemodel.Grid, extra map[string]any) bool {
 	if !ok {
 		return false
 	}
+	paint := paintOf(extra)
 	fragments := make([]*tablemodel.NativeFragment, 0, len(list))
-	for _, item := range list {
+	for index, item := range list {
 		fields, isMap := item.(map[string]any)
 		if !isMap {
 			return false
 		}
-		fragment, good := convertNativeFragment(fields)
+		fragment, good := convertNativeFragment(fields, func(rule int) bool { return paint.rules[[2]int{index, rule}] })
 		if !good {
 			return false
 		}
@@ -293,7 +297,8 @@ func convertGridFragments(g *tablemodel.Grid, extra map[string]any) bool {
 	return true
 }
 
-func convertNativeFragment(fields map[string]any) (*tablemodel.NativeFragment, bool) {
+// convertNativeFragment reads a fragment without the rules left out: the boxes of its cells (paintOf).
+func convertNativeFragment(fields map[string]any, leftOut func(rule int) bool) (*tablemodel.NativeFragment, bool) {
 	rawRows, ok := optionalListValue(fields["rows"])
 	if !ok {
 		return nil, false
@@ -315,12 +320,15 @@ func convertNativeFragment(fields map[string]any) (*tablemodel.NativeFragment, b
 		return nil, false
 	}
 	rules := make([]*tablemodel.NativeRule, 0, len(rawRules))
-	for _, item := range rawRules {
+	for index, item := range rawRules {
 		ruleMap, isMap := item.(map[string]any)
 		if !isMap {
 			return nil, false
 		}
-		rules = append(rules, convertNativeRule(ruleMap))
+		if leftOut(index) {
+			continue
+		}
+		rules = append(rules, tablemodel.DecodeNativeRule(ruleMap))
 	}
 	fragment := &tablemodel.NativeFragment{Page: fields["page"]}
 	if len(rows) != 0 {
@@ -371,29 +379,6 @@ func convertNativeRow(fields map[string]any) (*tablemodel.NativeRow, bool) {
 	}
 	row.Cells = cells
 	return row, true
-}
-
-func convertNativeRule(fields map[string]any) *tablemodel.NativeRule {
-	rule := &tablemodel.NativeRule{
-		Width:        fields["width"],
-		Height:       fields["height"],
-		Depth:        fields["depth"],
-		Math:         fields["math"] != nil && fields["math"] != false,
-		InRow:        fields["in_row"] != nil && fields["in_row"] != false,
-		NativeLeader: fields["native_leader"] != nil && fields["native_leader"] != false,
-	}
-	if list, ok := fields["rect_sp"].([]any); ok {
-		rule.RectSP, rule.RectValid = list, true
-	}
-	rule.RuleStyle, _ = fields["rule_style"].(string)
-	rule.Color, _ = fields["color"].(string)
-	if v, ok := fields["dash_sp"]; ok {
-		rule.DashSP, rule.HasDashSP = v, true
-	}
-	if v, ok := fields["gap_sp"]; ok {
-		rule.GapSP, rule.HasGapSP = v, true
-	}
-	return rule
 }
 
 func convertVerticalBorders(value any) ([]tablemodel.VerticalBorder, bool) {

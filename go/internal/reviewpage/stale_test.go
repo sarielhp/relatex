@@ -205,7 +205,7 @@ func TestWrongDisplayedFileCannotBeSampled(t *testing.T) {
 
 func TestReviewCardChecksEverySharedView(t *testing.T) {
 	paper := fixture(t, 3)
-	first := figureViews(paper)["f00"][0]
+	first := figureViews(paper, &figdesc.Sidecar{})["f00"][0]
 	entry := &figdesc.Entry{SHA256: first.Identity(), View: "whole", Provenance: figdesc.Model}
 	second := *first
 	second.Page = 2

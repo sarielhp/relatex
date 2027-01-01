@@ -1,73 +1,49 @@
-# reLaTeX documentation
+---
+title: "reLaTeX: your LaTeX as an accessible web page"
+body: home
+description: Turn your LaTeX into accessible web pages, EPUB, tagged PDF, Markdown and Typst, checked against your own PDF.
+---
 
-Every page, once. Links are relative to this file.
+# Your LaTeX as an accessible web page
 
-## Get started
+reLaTeX turns an unchanged LaTeX paper, set of lecture notes, slide deck or book into a web page with real formulas,
+an EPUB, a tagged PDF, Markdown and Typst. It runs LuaLaTeX, records what TeX built, and checks the result against your own PDF.
+{: .lead}
 
-- [Installing](guide/install.md): the one-line Linux installer.
-- [Manual installation](guide/install-manual.md): each step by hand, build from source, and the first conversion.
-- [Windows](guide/windows.md): scoop or zip, TeX Live, known limits.
-- [`relatex doctor`](guide/doctor.md): check the installation, or one paper.
+[Install](guide/install.md){: .button .first} [See an example](example/index.md){: .button} [Help for instructors](compliant/walkthrough.md){: .button}
 
-## For instructors
+```sh
+relatex paper.tex --accessible
+```
 
-- [Walkthrough](compliant/walkthrough.md): five steps, one command.
-- [Start here](compliant/README.md): what this section covers.
-- [What is covered and what is not](compliant/scope.md): the checklist, with official links.
-- Quickstarts: [slides](compliant/slides.md), [notes, syllabi and homeworks](compliant/notes-and-homeworks.md) ([template habits](compliant/template-habits.md)), [books](compliant/books.md).
-- The four things only you can supply: [language](compliant/language.md), [descriptions of figures](compliant/alt-text.md), [tables](compliant/tables.md), [colour](compliant/colour.md).
-- [Sharing with students](compliant/publishing.md).
-- Outside reLaTeX: [videos and LMS](compliant/videos-and-lms.md), [Office and PDFs](compliant/office-and-pdfs.md), [classroom tools](compliant/tools-and-classroom.md).
-- [Policies and links](compliant/policies.md).
+One command writes the web page, the EPUB, the tagged PDF and a report of what each of them reaches and what only you can still supply.
+It is free software, it runs on your own computer, and your source files are never changed.
 
-## Convert
+<div class="pair">
+<figure><img src="example/shots/pdf.png" alt="The first page of a short LaTeX article as a PDF: title, abstract, a section with a tree diagram, a table with four rows, and a theorem." width="700" height="906"><figcaption>The PDF that LaTeX makes</figcaption></figure>
+<figure><img src="example/shots/web.png" alt="The same article as a web page: the same title, abstract, diagram and table, in the same order, set in one column as wide as the window." width="700" height="906"><figcaption>The web page reLaTeX makes from it (<a href="example/files/html/index.html">open it</a>)</figcaption></figure>
+</div>
 
-- [Converting a paper](guide/converting.md): the command, the main file, formats, exit status.
-- [What reLaTeX writes](guide/outputs.md): the entries per format and the product.
-- [Reruns and the cache](guide/reruns.md): caching, `--force`, `--resume`, failed conversions.
-- [TeX search paths](guide/texinputs.md): `TEXINPUTS`, `BIBINPUTS`, `--hermetic`.
-- [Command reference](guide/command-reference.md): other commands, `--report`, help, completion.
-- [What you get](guide/features.md): every format and feature.
-- [EPUB](guide/epub.md), [Tagged PDF](guide/tagged-pdf.md), [Markdown and Typst](guide/markdown-typst.md), [Books](guide/books.md), [Slides](guide/slides.md).
-- [pdfLaTeX and XeLaTeX sources](guide/engines.md).
-- [Configuration](guide/configuration.md): settings and environment variables.
+## Who it is for
 
-## Click-to-source
+<ul class="cards">
+<li><h3>Instructors</h3><p>You write course material in LaTeX and it has to be accessible. The walkthrough says what to run, what to fix, and when you are done.</p><p><a href="compliant/walkthrough.html">Walkthrough in five steps</a></p></li>
+<li><h3>Authors</h3><p>You want a web page or an e-book of a paper without rewriting it, and you want to know what was lost, if anything.</p><p><a href="guide/first-conversion.html">Your first conversion</a></p></li>
+<li><h3>Readers</h3><p>Somebody gave you a page, an EPUB or a PDF made by reLaTeX. Here is how to read it with a screen reader, and how to hear the formulas.</p><p><a href="guide/reading.html">Reading the result</a></p></li>
+<li><h3>Editor users</h3><p>Click a word in the PDF and land on that word in the source, not only on its line.</p><p><a href="demo/sync/">Live demo</a> and <a href="guide/rlx.html">how to set it up</a></p></li>
+</ul>
 
-- [Word-level SyncTeX and rlx](guide/rlx.md): viewers, `rlx` as latexmk, `relatex sync`.
-- [SyncTeX with another build tool](guide/synctex-other-build.md): `relatex synctex` for a PDF latexmk or `lualatex` built.
-- [Live demo](demo/sync/).
+## What you should know first
 
-## Accessibility
+- **Your document must build with LuaLaTeX without errors.** Most pdfLaTeX documents do, unchanged ([engines](guide/engines.md), [why LuaLaTeX](why-lualatex.md)).
+- **It runs on Linux and on Windows.** On a Mac it needs a Linux virtual machine ([installing by hand](guide/install-manual.md)).
+- **Some things only you can supply:** mostly descriptions of your figures. The report lists them with their place in your source.
+- **It starts from LaTeX.** It does not convert Word files, scans or a PDF without its source ([what is covered](compliant/scope.md)).
+- **Nothing is uploaded** unless you set up a model for drafting figure descriptions and allow it for a paper ([what leaves your computer](guide/privacy.md)).
 
-- [Worked example](guide/accessible-document.md): a small paper, step by step.
-- [Accessibility reference](guide/accessibility.md): the workflow: convert, lint, describe, read the claims.
-- [Accessibility items](guide/accessibility-items.md): item kinds, table-header hints, colour attestation, the marked copy.
-- [Accessibility checks](guide/accessibility-checks.md): the checks, and what reLaTeX does without you.
-- [Figure descriptions](guide/figure-descriptions.md): the order of sources, with the pages below.
-- [Descriptions in your LaTeX](guide/alt-in-latex.md): `alt=`, `\Description`, `\relatexalt`, `alt.toml`.
-- [What makes a good description](guide/alt-good-descriptions.md): writing for a mathematical figure; the drafting prompt.
-- [Drafting with a model](guide/alt-drafting.md): the command, the service and its key, upload approval, privacy.
-- [Reviewing and accepting](guide/alt-review.md): draft, review, accept, and what the outputs show.
-- [Figure descriptions: reference](guide/alt-reference.md): entry keys, commands, settings, diagnostics.
+## Where to go next
 
-## Problems
-
-- [Troubleshooting](guide/troubleshooting.md): by symptom: failed conversions, a wrong-looking export, Docker, logs.
-- [The build stopped](guide/troubleshooting-build.md): common causes and source problems.
-- [Diagnostics](guide/diagnostics.md): the levels, reading the report, what to do about the common ones.
-- [Diagnostic code reference](guide/diagnostic-codes.md): every code by family.
-
-## FAQ and background
-
-- [FAQ](faq/index.md): questions and answers.
-- [Design FAQ](faq/design.md): why it works the way it does, and how it was built.
-- [Why LuaLaTeX](why-lualatex.md): the reasoning.
-
-## For tool builders
-
-- [How it works](guide/how-it-works.md): how the output is checked, limits, the cache, bookkeeping files, performance notes.
-- [The document model](guide/document-model.md): `document.json`.
-- [Tested papers](../tested-papers.txt): the arXiv papers it was tried on.
-- [Guide overview](guide/index.md).
-- [Source code and releases](https://github.com/sarielhp/relatex).
+- [Questions and answers](faq/index.md), among them [how it differs from pandoc, LaTeXML and tex4ht](faq/basics.md#compared)
+- [The guide](guide/index.md) and [all pages](all-pages.html)
+- [What is new](whats-new.md)
+- [Source code and releases on GitHub](https://github.com/sarielhp/relatex), and [where to report a problem](https://github.com/sarielhp/relatex/issues)

@@ -47,6 +47,7 @@ type PaperState struct {
 	WebClaim          string        `json:"web_claim"`
 	PDFUAStatus       string        `json:"pdfua_status"`
 	AxeViolations     int           `json:"axe_violations"`
+	WebOpenItems      int           `json:"web_open_items"`
 	Figures           []FigureState `json:"figures"`
 	Counts            FigureCounts  `json:"counts"`
 	Describer         DescriberInfo `json:"describer"`
@@ -138,7 +139,7 @@ func (a *app) inspectState() PaperState {
 		HasBuild:      fileExists(filepath.Join(prod, "document.json.gz")),
 		HasHTML:       a.findHTMLDir(out, prod) != "",
 		HasEPUB:       hasMatchingFile(out, ".epub") || hasMatchingFile(prod, ".epub"),
-		HasPDFUA:      fileExists(filepath.Join(prod, "pdf-ua", "export.json")) || hasMatchingFile(out, "-tagged.pdf"),
+		HasPDFUA:      hasMatchingFile(out, "-tagged.pdf"),
 		HasA11yPage:   a.findA11yPage(out, prod) != "",
 		Figures:       []FigureState{},
 	}
@@ -197,16 +198,22 @@ func readA11yJSON(path string, st *PaperState) {
 	if json.Unmarshal(data, &report) != nil {
 		return
 	}
-	st.HasBrowserCert = report["status"] == "measured"
 	if claim, ok := report["claim"].(string); ok {
 		st.WebClaim = claim
 	}
-	if axe, ok := report["axe"].(map[string]any); ok {
-		if v, ok := axe["violations"].([]any); ok {
-			st.AxeViolations = len(v)
+	// Measured is not passed: the report claims conformance only when nothing is open.
+	st.HasBrowserCert = report["status"] == "measured" && st.WebClaim != ""
+	items, _ := report["open_items"].([]any)
+	st.WebOpenItems = len(items)
+	for _, item := range items {
+		if own, ok := item.(map[string]any); ok && own["source"] == "axe" {
+			st.AxeViolations++
 		}
 	}
 }
+
+// pdfuaPassed is the status of a tagged PDF that passed its checks.
+const pdfuaPassed = "conforming"
 
 func readPDFUAJSON(path string, st *PaperState) {
 	data, err := os.ReadFile(path)
@@ -219,6 +226,7 @@ func readPDFUAJSON(path string, st *PaperState) {
 	}
 	if status, ok := report["status"].(string); ok {
 		st.PDFUAStatus = status
+		st.HasPDFUA = st.HasPDFUA || status == pdfuaPassed
 	}
 }
 
@@ -381,6 +389,12 @@ func recommendStep(st PaperState) (int, string) {
 	}
 	if st.Counts.Unreviewed > 0 {
 		return 3, "Model-drafted figure descriptions are waiting for your review and acceptance in Step 3."
+	}
+	if st.WebOpenItems > 0 {
+		return 5, "The web page was measured and still has open points, so no conformance is claimed. Read accessibility.html in Step 5."
+	}
+	if st.PDFUAStatus != "" && st.PDFUAStatus != pdfuaPassed {
+		return 4, "The tagged PDF did not pass its checks (" + st.PDFUAStatus + "). Run Step 4 (--accessible) again and read its messages."
 	}
 	if !st.HasBrowserCert {
 		return 4, "Outputs and descriptions are ready. Run Step 4 (--accessible) to certify in Chromium and stamp conformance claims."

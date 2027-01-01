@@ -7,6 +7,7 @@ import (
 	"github.com/sarielhp/relatex/internal/area/lists"
 	"github.com/sarielhp/relatex/internal/area/tables"
 	"github.com/sarielhp/relatex/internal/areas"
+	"github.com/sarielhp/relatex/internal/mathexport"
 	"github.com/sarielhp/relatex/internal/notes"
 	"github.com/sarielhp/relatex/internal/printtree"
 	"github.com/sarielhp/relatex/internal/reading"
@@ -17,7 +18,7 @@ import (
 // passes call it at a fixed point: Floats when the reading starts and when the document is built, Notes when the
 // reading starts and, through its Project step, once the references resolve, Tables when the reading's report starts
 // and, through its Project steps, once the notes are projected, Formulas, Lists and Headings when the reading
-// starts. A new area adds its line here.
+// starts. WordInks is the page writer's rule for the words it joins, asked when the document's inks are recorded. A new area adds its line here.
 func pluggedAreas() reading.Areas {
 	return reading.Areas{
 		Floats:   areas.FloatsHook(floats.New),
@@ -26,5 +27,6 @@ func pluggedAreas() reading.Areas {
 		Formulas: func(e []printtree.Entity, b map[int64]int64) areas.Formulas { return formulas.New(e, b) },
 		Lists:    func(e []printtree.Entity, b map[int64]int64) areas.Lists { return lists.New(e, b) },
 		Headings: func(e []printtree.Entity) areas.Headings { return headings.New(e) },
+		WordInks: mathexport.OneInkPerToken,
 	}
 }

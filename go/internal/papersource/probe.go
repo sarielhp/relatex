@@ -43,6 +43,9 @@ func New(root, directory string, options Options, diags *diagnostics.Diagnostics
 	if err := s.readProbe(); err != nil {
 		return nil, evidenceError("Invalid paper evidence: ", err)
 	}
+	if options.Areas.WordInks == nil {
+		return nil, errors.New("papersource: Options.Areas has no WordInks reader (go/internal/pipeline/areas.go plugs it in)")
+	}
 	return s, nil
 }
 

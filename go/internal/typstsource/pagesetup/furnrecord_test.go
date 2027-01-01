@@ -1,6 +1,7 @@
 package pagesetup
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -64,7 +65,7 @@ func TestRecordedHeadKeepsBothLines(t *testing.T) {
 	if setup.Top < 75-1 || setup.Top > 75+1 {
 		t.Errorf("top margin %.2f, want the body's top 75 (the head lines left out)", setup.Top)
 	}
-	for _, want := range []string{"block[", "a be to in", "Second line of the head", "align(center)[#context counter(page).display()]"} {
+	for _, want := range []string{"block(width: 100%)[", "a be to in", "Second line of the head", "#place(center, dx: 21pt)[#context counter(page).display()]"} {
 		if !strings.Contains(setup.headerExpr+setup.footerExpr, want) {
 			t.Errorf("furniture lacks %q:\nhead %s\nfoot %s", want, setup.headerExpr, setup.footerExpr)
 		}
@@ -121,7 +122,7 @@ func TestNoRecordKeepsLayoutDerivation(t *testing.T) {
 	if setup.Top >= 75-1 {
 		t.Errorf("top margin %.2f: the layout-only derivation changed", setup.Top)
 	}
-	if plain := DerivePageSetup(nil, LayoutData{First: pages}); plain != setup {
+	if plain := DerivePageSetup(nil, LayoutData{First: pages}); !reflect.DeepEqual(plain, setup) {
 		t.Errorf("a document without rows derives %+v, without a document %+v", setup, plain)
 	}
 }

@@ -1,6 +1,6 @@
-[Walkthrough](walkthrough.md) · [Start](README.md) · [What is covered](scope.md) · [Publishing](publishing.md) · **Policies** · [Reference Manual](../guide/index.md)
-
 # Policies and Links
+
+[All pages for instructors](README.md)
 
 These pages reflect our current understanding of [ADA Title II](https://www.ada.gov/resources/2024-03-08-web-rule/) and [WCAG 2.1](https://www.w3.org/TR/WCAG21/) / [WCAG 2.2](https://www.w3.org/TR/WCAG22/) Level AA. They are **not** legal or institutional policy: confirm the rules with your campus office.
 

@@ -10,8 +10,11 @@ func (b *builder) buildSpan(span *spanIn) *Span {
 		result.Color = clonePtr(span.color)
 	}
 	result.Lang = clonePtr(span.lang)
+	if result.Type == "text" || result.Type == "math" {
+		result.Decoration = clonePtr(span.decoration)
+	}
 	if result.Type == "text" {
-		result.GlyphName, result.Decoration, result.Script, result.LineBreak = clonePtr(span.glyphName), clonePtr(span.decoration), clonePtr(span.script), span.lineBreak
+		result.GlyphName, result.Script, result.LineBreak = clonePtr(span.glyphName), clonePtr(span.script), span.lineBreak
 	}
 	if b.citations != nil {
 		result.Citation, result.CitationLink, result.BibliographyEntry = clonePtr(span.citation), clonePtr(span.citationLink), clonePtr(span.entry)
@@ -42,12 +45,17 @@ func (b *builder) buildUnstyledSpan(span *spanIn) *Span {
 		if span.link != nil {
 			math.LinkLabel, math.LinkTarget = clonePtr(span.link.target), new(b.referenceTarget(textOf(span.link.target), span.link.resolved))
 		}
+		math.Use = clonePtr(span.use)
 		return math
 	case "reference":
 		if span.resolved.unresolved() {
 			return &Span{Type: "text", Text: clonePtr(span.text)}
 		}
-		return &Span{Type: "reference", Text: clonePtr(span.text), Label: clonePtr(span.target), Target: new(b.referenceTarget(textOf(span.target), span.resolved))}
+		made := &Span{Type: "reference", Text: clonePtr(span.text), Label: clonePtr(span.target), Target: new(b.referenceTarget(textOf(span.target), span.resolved)), Use: clonePtr(span.use)}
+		if span.page != nil {
+			made.Extra = map[string]any{"page": *span.page}
+		}
+		return made
 	case "note_reference":
 		return &Span{Type: "note_reference", Text: clonePtr(span.text), Target: new(b.uid("note", *span.note)),
 			Callsite: new(b.uid("callsite", span.id))}

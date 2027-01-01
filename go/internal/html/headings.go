@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/sarielhp/relatex/internal/frontpage"
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/pagetree"
 	"github.com/sarielhp/relatex/internal/paperdoc"
@@ -26,7 +27,7 @@ const titleMarks = "∗*†‡§¶"
 func (p *Paper) headingTag(identifier string) string {
 	if p.headingDepths == nil {
 		p.headingDepths = map[string]int{}
-		p.nestHeadings(p.doc.Root, 0)
+		p.nestHeadings(p.doc.Root, 0, &runinRanks{})
 	}
 	level := min(max(1+p.headingDepths[identifier], 2), 6)
 	return "h" + strconv.Itoa(level)
@@ -78,8 +79,15 @@ func headingName(node *paperdoc.Node, content string) string {
 	return ""
 }
 
-// nestHeadings records the depth of each heading below a node: the sections that hold it.
-func (p *Paper) nestHeadings(identifier string, depth int) {
+// hideHeadingRules marks the drawn rules of a heading (titlesec decoration) as no content: a screen
+// reader would announce each empty rule span as an object in the heading.
+func hideHeadingRules(content string) string {
+	return strings.ReplaceAll(content, `<span data-kind="rule"`, `<span aria-hidden="true" data-kind="rule"`)
+}
+
+// nestHeadings records the depth of each heading below a node: the sections that hold it, and for a run-in title the run-in titles of
+// higher rank it stands under in its section.
+func (p *Paper) nestHeadings(identifier string, depth int, open *runinRanks) {
 	node := p.node(identifier)
 	switch node.Type {
 	case "heading":
@@ -87,23 +95,51 @@ func (p *Paper) nestHeadings(identifier string, depth int) {
 		return
 	case "paragraph":
 		if RuninSpansNode(node) > 0 {
+			p.headingDepths[identifier] = depth + open.enter(rankOf(node))
+		} else if identifier == p.abstractWord().Block {
 			p.headingDepths[identifier] = depth
 		}
 		return
 	case "section":
-		depth++
+		depth, open = depth+1, &runinRanks{}
 	}
 	for _, id := range node.Children {
-		p.nestHeadings(id, depth)
+		p.nestHeadings(id, depth, open)
 	}
 }
 
-// titleBlock is the paragraph that can be promoted to a heading on its own.
+// titleBlock is the paragraph that is the page's title heading: the first the document names (decision 213), or the only one that prints
+// the title of a document that names none.
 func (p *Paper) titleBlock() string {
-	if blocks := p.titleBlocks(); len(blocks) == 1 {
+	if blocks := p.titleBlocks(); len(blocks) == 1 || p.titleNamed {
 		return blocks[0]
 	}
 	return ""
+}
+
+// titleLineCSS sets the lines of a title (`\\` in \title), paragraphs of their own, as the lines of one: at the distance of the lines of a
+// heading, with no space of a paragraph between them.
+const titleLineCSS = `p.title-line { line-height: 1.3; }
+.title-line:has(+ .title-line) { margin-bottom: 0; }
+.title-line + .title-line { margin-top: 0; }
+`
+
+// largeSize is from how many times the size of the page's text on the lines of a paragraph stand as near to each other as those of a heading.
+const largeSize = 1.15
+
+// largeText is whether all words of a paragraph are in letters larger than those of the text: a title the paper sets by hand.
+func (p *Paper) largeText(node *paperdoc.Node) bool {
+	words := false
+	for _, span := range node.Content {
+		if span.Type != "text" || paperdoc.BlankSpan(span) || span.Script != nil {
+			continue
+		}
+		if float64(paperdoc.TextSize(span)) < largeSize*float64(p.base) {
+			return false
+		}
+		words = true
+	}
+	return words && p.base > 0
 }
 
 // titleBlocks finds the consecutive paragraphs that print the complete front matter title.
@@ -113,6 +149,15 @@ func (p *Paper) titleBlocks() []string {
 		return p.title
 	}
 	front, _ := p.doc.FrontmatterRecord()
+	if blocks, _ := front["title_blocks"].([]any); len(blocks) > 0 {
+		for _, block := range blocks {
+			if id, ok := block.(string); ok {
+				p.title, p.titleNamed = append(p.title, id), true
+				p.titleInferred = front[frontpage.TitleInferredKey] == true
+			}
+		}
+		return p.title
+	}
 	title, _ := front["title"].(string)
 	words := strings.Fields(TitleText(title))
 	p.title = []string{}

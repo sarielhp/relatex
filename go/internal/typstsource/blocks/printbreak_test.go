@@ -32,7 +32,7 @@ func printBreakCtx(printed map[string][]int) (*core.Ctx, *paperdoc.Node) {
 	return ctx, nodes["d1"]
 }
 
-const breakableDisplay = "#[#show math.equation: set block(breakable: true)\n#ltd-aligned-tags("
+const breakableDisplay = "#[#show math.equation: set block(breakable: true)\n#block(width: 100%, spacing: ltd-room)[#ltd-aligned-tags("
 
 // A merged alignment LaTeX broke across pages (its rows' formulas printed on two pages, case
 // 20261216-tall-display) breaks between its rows in Typst too; one LaTeX set whole on one page
@@ -65,10 +65,10 @@ func TestMergedDisplayBreaksOnlyWhereLaTeXBrokeIt(t *testing.T) {
 		if strings.HasPrefix(got, breakableDisplay) != test.breakable {
 			t.Errorf("%s: display = %q, breakable want %v", test.name, got, test.breakable)
 		}
-		if !test.breakable && !strings.HasPrefix(got, "#block(breakable: false, width: 100%)[#ltd-aligned-tags(") {
+		if !test.breakable && !strings.HasPrefix(got, "#block(breakable: false, width: 100%, spacing: ltd-room)[#ltd-aligned-tags(") {
 			t.Errorf("%s: a display LaTeX kept together is not kept together: %q", test.name, got)
 		}
-		if test.breakable && (!strings.HasSuffix(strings.SplitN(got, "\n#metadata", 2)[0], "<ltd-aligned>])]") || strings.Contains(got, "breakable: false")) {
+		if test.breakable && (!strings.HasSuffix(strings.SplitN(got, "\n#metadata", 2)[0], "<ltd-aligned>])]]") || strings.Contains(got, "breakable: false")) {
 			t.Errorf("%s: the breakable display is not the merged display, whole: %q", test.name, got)
 		}
 	}

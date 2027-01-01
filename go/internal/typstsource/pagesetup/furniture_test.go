@@ -318,7 +318,7 @@ func TestMultiLineHeadCompiles(t *testing.T) {
 		},
 	}
 	expr := pattern.bandExpr("head")
-	if !strings.Contains(expr, "block[") {
+	if !strings.Contains(expr, "block(width: 100%)[") {
 		t.Fatalf("head expr = %s, want the multi-line block", expr)
 	}
 	typst, errTypst := exec.LookPath("typst")
@@ -491,16 +491,21 @@ func TestOnePageClassPrintsNoText(t *testing.T) {
 	}
 }
 
-// "page N of M": the folio beside another number prints alone, never the recorded "of 4".
-func TestFolioBesideANumberPrintsAlone(t *testing.T) {
+// "page N of M": the folio prints with Typst's page count, never the recorded "of 6"; without the "of" the
+// second number is the same on every page and prints as recorded.
+func TestFolioBesideANumber(t *testing.T) {
 	pages := []LayoutPage{}
 	for page := 1; page <= 6; page++ {
-		lines := append(furnBodyLines(100, 40), furnWords(720, 400, strconv.Itoa(page), "of", "6"))
+		lines := append(furnBodyLines(100, 40), furnWords(50, 400, "Vol.", "6,", "page", strconv.Itoa(page), "(draft)"),
+			furnWords(720, 400, strconv.Itoa(page), "of", "6"))
 		pages = append(pages, furnPageOf(lines))
 	}
-	foot := furnitureFromPages(pages, furnSetup(), nil, 0).bandExpr("foot")
-	if strings.Contains(foot, "of") || !strings.Contains(foot, "counter(page).display()") {
-		t.Errorf("foot expr = %s, want the folio alone", foot)
+	pattern := furnitureFromPages(pages, furnSetup(), nil, 0)
+	if foot := pattern.bandExpr("foot"); !strings.Contains(foot, "[#context counter(page).display() of #context counter(page).final().first()]") {
+		t.Errorf("foot expr = %s, want the folio and Typst's page count", foot)
+	}
+	if head := pattern.bandExpr("head"); !strings.Contains(head, "[Vol. 6, page #context counter(page).display() (draft)]") {
+		t.Errorf("head expr = %s, want the line whole", head)
 	}
 }
 
@@ -651,7 +656,7 @@ func TestEdgeFolioSplitsFromACentredText(t *testing.T) {
 	}), furnSetup(), nil, 0).bandExpr("head")
 	for _, want := range []string{
 		"align(center)[AA BB CC DD EE FF GG HH], align(right)[#context counter(page).display()]",
-		"align(left)[#context counter(page).display()], align(center)[II JJ KK LL MM NN OO PP]",
+		"#place(left, dx: 0pt)[#context counter(page).display()]#place(center, dx: 0pt)[II JJ KK LL MM NN OO PP]",
 	} {
 		if !strings.Contains(head, want) {
 			t.Errorf("head expr lacks %q:\n%s", want, head)

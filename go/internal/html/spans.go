@@ -1,8 +1,12 @@
 package html
 
 import (
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/canonjson"
 	"github.com/sarielhp/relatex/internal/extlinks"
@@ -55,7 +59,11 @@ func (p *Paper) renderInlineSpan(span *paperdoc.Span) string {
 	if span.LineBreak {
 		// The break between two lines of one heading (decision 126): the space every reader reads,
 		// then the line break the PDF shows, in one span the browser inventory reads back.
-		return `<span data-line-break data-kind="text">` + htmlkit.Escape(mustString(span.Text, "text")) + "<br></span>"
+		mark := ""
+		if span.BoxEnd {
+			mark = " data-box-end"
+		}
+		return `<span data-line-break` + mark + ` data-kind="text">` + htmlkit.Escape(mustString(span.Text, "text")) + "<br></span>"
 	}
 	var html string
 	if span.Type == "note_reference" {
@@ -92,24 +100,81 @@ func (p *Paper) renderInlineSpan(span *paperdoc.Span) string {
 		html = strings.Replace(html, "data-kind=", "data-math=\"true\" data-kind=", 1)
 	}
 	html = p.applySpanStyle(html, span, color, colored, decoration)
-	return p.inlineHeaderFormulaName(html, span)
+	return p.trimLinkSpaces(p.inlineHeaderFormulaName(p.hiddenBullet(html, span), span))
 }
 
-// inlineHeaderFormulaName appends a clipped text name inside an unlinked math span of a mixed
-// table header cell so browsers include the formula in the header's accessible name in reading order.
+// inlineHeaderFormulaName appends a formula's name, clipped, inside an unlinked math span of a table header cell that
+// holds text too. A screen reader that moves between cells says the header's text and nothing else, neither MathML nor
+// a label. In an English header the name is the formula's words, if it has some, and the formula itself is hidden from
+// assistive technology. Any other formula stays exposed beside its linear form (decision 095, amendment 7).
 func (p *Paper) inlineHeaderFormulaName(html string, span *paperdoc.Span) string {
-	if !p.headerFormulaNames || span.Type != "math" || span.Node == nil {
+	if !p.headerFormulaNames || p.inCitationRun || p.inReferenceRun || p.inWebRun || span.Type != "math" || span.Node == nil {
 		return html
 	}
 	if !strings.HasPrefix(html, "<span") || !strings.HasSuffix(html, "</span>") ||
 		strings.Contains(html, "<a ") || strings.Contains(html, `aria-hidden="true"`) {
 		return html
 	}
-	name := p.formulaSpanName(span)
-	if name == "" {
+	name := ""
+	if p.headerFormulaWords && strings.Count(html, "<math") == 1 {
+		name = p.formulaSpanWords(span)
+	}
+	if name != "" {
+		html = strings.Replace(html, "<math", `<span aria-hidden="true"><math`, 1)
+		html = strings.Replace(html, "</math>", "</math></span>", 1)
+	} else if name = p.formulaSpanName(span, p.headerFormulaWords); name == "" {
 		return html
 	}
-	return strings.TrimSuffix(html, "</span>") + formulaNameSpan(name) + "</span>"
+	name = p.headerFormulaSpaces[*span.Node].around(name)
+	return strings.TrimSuffix(html, "</span>") + p.formulaNameSpan(name, p.headerFormulaWords) + "</span>"
+}
+
+// besideSpace is whether a formula's name has a space before and after it.
+type besideSpace struct{ before, after bool }
+
+// formulaSpaces are the spaces beside the formulas of a cell. A browser leaves a space that stands alone in its span
+// out of what it gives assistive technology ("Valuec sub p"), so the formula's name repeats it. A letter or digit printed right beside the
+// formula is no part of its words either: SSIM↑ is "SSIM up arrow".
+func formulaSpaces(content []*paperdoc.Span) map[string]besideSpace {
+	spaces := map[string]besideSpace{}
+	written := slices.DeleteFunc(slices.Clone(content), func(span *paperdoc.Span) bool { return span.Type == "text" && spanText(span) == "" })
+	for index, span := range written {
+		if span.Type != "math" || span.Node == nil {
+			continue
+		}
+		var beside besideSpace
+		if index > 0 {
+			last, _ := utf8.DecodeLastRuneInString(spanText(written[index-1]))
+			beside.before = unicode.IsSpace(last) || wordRune(last)
+		}
+		if index+1 < len(written) {
+			first, _ := utf8.DecodeRuneInString(spanText(written[index+1]))
+			beside.after = unicode.IsSpace(first) || wordRune(first)
+		}
+		spaces[*span.Node] = beside
+	}
+	return spaces
+}
+
+// wordRune tells that words next to the character would be heard as one with it.
+func wordRune(char rune) bool { return unicode.IsLetter(char) || unicode.IsDigit(char) }
+
+// spanText is the text a text span writes, "" for any other span.
+func spanText(span *paperdoc.Span) string {
+	if span.Type != "text" || span.Text == nil {
+		return ""
+	}
+	return *span.Text
+}
+
+func (s besideSpace) around(name string) string {
+	if s.before {
+		name = " " + name
+	}
+	if s.after {
+		name += " "
+	}
+	return name
 }
 
 func (p *Paper) applySpanStyle(html string, span *paperdoc.Span, color string, colored bool, decoration string) string {
@@ -119,9 +184,9 @@ func (p *Paper) applySpanStyle(html string, span *paperdoc.Span, color string, c
 			if colored {
 				css = "color:" + p.inkColor(color) + decoration
 			}
-			return strings.Replace(html, "data-kind=", "style=\""+htmlkit.Escape(css)+"\" data-kind=", 1)
+			return p.withFormulaSize(html, span, css)
 		}
-		return html
+		return p.withFormulaSize(html, span, "")
 	}
 	style := span.Style.Map()
 	decoded, ok := stylemodel.DecodeStyle(style)
@@ -133,7 +198,8 @@ func (p *Paper) applySpanStyle(html string, span *paperdoc.Span, color string, c
 	if font != nil {
 		resolvedFamily = htmlkit.FontFamilyStyle(p.doc, span.Style)
 	}
-	css, err := stylemodel.CompactCSSOf(decoded, p.sizeBase(), resolvedFamily, !p.inHeading)
+	base, compact := p.runStyle()
+	css, err := stylemodel.CompactCSSOf(decoded, base, resolvedFamily, compact)
 	if err != nil {
 		stagefail.Fail("%v", err)
 	}
@@ -182,6 +248,8 @@ func (p *Paper) symbolSpan(span *paperdoc.Span) string {
 	mark, shown := "drawn", "□"
 	if span.Text != nil {
 		mark, shown = "text", htmlkit.Escape(*span.Text)
+	} else if p.qedFilled {
+		mark, shown = "filled", "■"
 	}
 	return `<span data-kind="symbol" data-name="qed" data-mark="` + mark + `" role="img" aria-label="End of proof">` + shown + "</span>"
 }
@@ -194,6 +262,10 @@ func (p *Paper) baseSpan(span *paperdoc.Span) string {
 	case "symbol":
 		return p.symbolSpan(span)
 	case "reference":
+		if p.inReferenceRun {
+			return "<span data-kind=\"reference\" data-label=\"" + htmlkit.Escape(mustString(span.Label, "label")) + "\">" +
+				htmlkit.Escape(mustString(span.Text, "text")) + "</span>"
+		}
 		name := ""
 		if named := p.referenceName(span, p.previous); named != "" {
 			name = " aria-label=\"" + htmlkit.Escape(named) + "\""
@@ -203,33 +275,26 @@ func (p *Paper) baseSpan(span *paperdoc.Span) string {
 	case "math":
 		// A formula wholly inside a \hyperref text is part of its link: the link holds the MathML.
 		// Its name is the formula's characters, as an external link's around a formula.
+		if span.LinkTarget != nil && p.inReferenceRun {
+			return "<span data-reference-label=\"" + htmlkit.Escape(mustString(span.LinkLabel, "link_label")) + "\"" + p.repeatOf(span) +
+				" data-kind=\"math\">" + spacedLetters(p.renderMath(mustString(span.Node, "node"))) + "</span>"
+		}
 		if span.LinkTarget != nil {
-			formula := spacedLetters(p.renderMath(mustString(span.Node, "node")))
-			return "<a data-reference-label=\"" + htmlkit.Escape(mustString(span.LinkLabel, "link_label")) + "\" href=\"#" + htmlkit.Escape(*span.LinkTarget) +
-				"\" aria-label=\"" + htmlkit.Escape(linkName(formula, "#"+*span.LinkTarget)) + "\"" + p.repeatOf(span) + " data-kind=\"math\">" + formula + "</a>"
+			return p.formulaLink(span, spacedLetters(p.renderMath(mustString(span.Node, "node"))))
 		}
 		id := mustString(span.Node, "node")
-		formula := p.renderMath(id)
-		return "<span" + p.repeatOf(span) + " data-kind=\"math\">" + formula + p.formulaLinks(id, formula) + "</span>"
+		formula, links := p.renderMath(id), ""
+		if p.markable {
+			formula = mathexport.SetRaisedMark(formula, p.textBeside)
+		}
+		if span.ExternalLink == nil {
+			// Inside an external link a second link cannot be nested.
+			links = p.formulaLinks(id, formula)
+		}
+		return "<span" + p.repeatOf(span) + wideMark(formula) + " data-kind=\"math\">" + formula + links + "</span>"
 	}
 	stagefail.Fail("Unknown HTML span")
 	return ""
-}
-
-// A math node's descendants are presentational to some readers. Keep the
-// original text in the formula and its keyboard links immediately after it.
-func (p *Paper) formulaLinks(id, formula string) string {
-	node := p.node(id)
-	if len(node.Content) == 0 {
-		return ""
-	}
-	content, _ := node.Map()["content"].([]any)
-	var links strings.Builder
-	for _, link := range mathexport.CellReferences(mathexport.ParseRaw(formula), content) {
-		links.WriteString(`<a data-math-reference="" href="#` + htmlkit.Escape(link.Target) +
-			`" aria-label="` + htmlkit.Escape(link.Box) + `">` + htmlkit.Escape(link.Text) + "</a>")
-	}
-	return links.String()
 }
 
 // repeatOf names, on a formula a repeated table row's copy shows without its id (repeatCopy), the
@@ -245,9 +310,12 @@ func (p *Paper) repeatOf(span *paperdoc.Span) string {
 // browsers.
 func (p *Paper) renderMath(identifier string) string {
 	node := p.node(identifier)
-	math := mathexport.ParsePaper(mustString(node.MathML, "mathml"))
+	source := mustString(node.MathML, "mathml")
+	math := mathexport.ParsePaper(source)
+	hash := mathexport.MeaningHash(math)
 	if !p.repeatCopy {
 		math.SetAttribute("id", identifier)
+		p.markFormulaPictures(identifier, math, source)
 	}
 	if alt := mathexport.AltText(math); alt != "" {
 		math.SetAttribute("alttext", alt)
@@ -263,7 +331,13 @@ func (p *Paper) renderMath(identifier string) string {
 		}
 	}
 	mathexport.FitToPage(math, p.base)
-	return mathexport.ProjectPage(math, node.Map(), p.macros)
+	mathexport.SetFrameSizes(math, node.FrameSizes, p.base)
+	mathexport.SetInks(math, node.MathColors)
+	mathexport.SetGrounds(math, node.MathGrounds)
+	mathexport.SetArrayRows(math, node.ArrayRows)
+	mathexport.MarkPaperLetters(math, p.sets)
+	projected := mathexport.ProjectPageMeanings(math, node.Map(), p.macros, hash, p.meanings, p.mathInk)
+	return p.recordFormulaPictureSlots(identifier, projected)
 }
 
 func (p *Paper) ensureDescriptors() {
@@ -343,6 +417,12 @@ func (p *Paper) externalHref(span *paperdoc.Span) string {
 
 func (p *Paper) externalLinkSpan(html string, span *paperdoc.Span) string {
 	p.ensureDescriptors()
+	if p.inWebRun {
+		if link, piece := p.webPiece(span); piece {
+			return p.webPieceSpan(html, span, link)
+		}
+		return html
+	}
 	if span.Type == "text" {
 		return p.textLinkSpan(span)
 	}
@@ -350,14 +430,7 @@ func (p *Paper) externalLinkSpan(html string, span *paperdoc.Span) string {
 		return html
 	}
 	if link := p.externalMathLink(*span.Node); link != nil {
-		href := fetchString(link, "href")
-		html = spacedLetters(html)
-		opening := "<a data-external-link=\"" + htmlkit.Escape(toS(fetch(link, "id"))) + "\" href=\"" + htmlkit.Escape(href) +
-			"\" rel=\"noopener noreferrer\" aria-label=\"" + htmlkit.Escape(linkName(html, href)) + "\" "
-		html = strings.Replace(html, "<span ", opening, 1)
-		if trimmed, ok := strings.CutSuffix(html, "</span>"); ok {
-			html = trimmed + "</a>"
-		}
+		return p.webFormulaLink(html, link, span)
 	}
 	return html
 }
@@ -386,9 +459,8 @@ func (p *Paper) textLinkSpan(span *paperdoc.Span) string {
 		builder.WriteString(htmlkit.Escape(string(text[low:max(min(start, len(text)), low)])))
 		linkText := fetchString(link, "text")
 		cursor = start + len([]rune(linkText))
-		// A link needs a name (WCAG 2.4.4/4.1.2): text that is only spaces names nothing, and
-		// the neighbouring anchor with the same href is the named one, so write the space as
-		// plain text instead of a nameless anchor (decision 135; the browser check expects it).
+		// Keep silent fragments such as the space following a linked formula
+		// as plain text. The neighbouring link already has a name (decision 135).
 		if extlinks.BlankText(linkText) {
 			builder.WriteString(htmlkit.Escape(linkText))
 			continue
@@ -406,10 +478,14 @@ func (p *Paper) textLinkSpan(span *paperdoc.Span) string {
 		opening = "<span role=\"img\" aria-label=\"" + htmlkit.Escape(inline.GlyphLabel(*span.GlyphName)) + "\" data-glyph-name=\"" +
 			htmlkit.Escape(*span.GlyphName) + "\" data-kind=\"text\">"
 	}
+	if len(selected) == 0 {
+		return opening + p.citedText(span) + "</span>"
+	}
 	return opening + builder.String() + htmlkit.Escape(rest) + "</span>"
 }
 
-func (p *Paper) citationSpan(html string, span *paperdoc.Span) string {
+// citationIdentities are the attributes that say which citation a span or link belongs to.
+func (p *Paper) citationIdentities(span *paperdoc.Span) []string {
 	attributes := []string{}
 	if span.Citation != nil {
 		attributes = append(attributes, "data-citation=\""+htmlkit.Escape(toS(*span.Citation))+"\"")
@@ -421,38 +497,209 @@ func (p *Paper) citationSpan(html string, span *paperdoc.Span) string {
 		attributes = append(attributes, "data-bibliography-entry=\""+htmlkit.Escape(toS(*span.BibliographyEntry))+"\"")
 	}
 	if len(attributes) == 0 {
-		return html
+		return attributes
 	}
-	graph := p.doc.Citations
-	if graph == nil {
+	if p.doc.Citations == nil {
 		failLookup(rubyInspect("citations"))
 	}
-	if span.Citation != nil {
-		call := findID(fetchList(graph, "calls"), *span.Citation)
-		for _, field := range []string{"keys", "targets"} {
-			encoded, err := canonjson.Marshal(fetch(call, field))
-			if err != nil {
-				stagefail.Fail("%v", err)
-			}
-			attributes = append(attributes, "data-citation-"+field+"=\""+htmlkit.Escape(string(encoded))+"\"")
+	if span.Citation == nil {
+		return attributes
+	}
+	call := findID(fetchList(p.doc.Citations, "calls"), *span.Citation)
+	for _, field := range []string{"keys", "targets"} {
+		encoded, err := canonjson.Marshal(fetch(call, field))
+		if err != nil {
+			stagefail.Fail("%v", err)
 		}
+		attributes = append(attributes, "data-citation-"+field+"=\""+htmlkit.Escape(string(encoded))+"\"")
+	}
+	return attributes
+}
+
+// citationTarget is a citation link's record and its bibliography entry.
+func (p *Paper) citationTarget(linkID int64) (link, entry map[string]any) {
+	link = findID(fetchList(p.doc.Citations, "links"), linkID)
+	return link, findID(fetchList(p.doc.Citations, "entries"), fetch(link, "entry"))
+}
+
+// citationHref points at the entry's first block.
+func citationHref(entry map[string]any) string {
+	return "href=\"#" + htmlkit.Escape(toS(fetchList(entry, "blocks")[0])) + "\""
+}
+
+func (p *Paper) citationSpan(html string, span *paperdoc.Span) string {
+	if p.inCitationRun {
+		return html // the run's link carries them once (citationRunLink)
+	}
+	attributes := p.citationIdentities(span)
+	if len(attributes) == 0 {
+		return html
 	}
 	if span.CitationLink != nil {
-		link := findID(fetchList(graph, "links"), *span.CitationLink)
-		entry := findID(fetchList(graph, "entries"), fetch(link, "entry"))
-		attributes = append(attributes, "href=\"#"+htmlkit.Escape(toS(fetchList(entry, "blocks")[0]))+"\"")
+		link, entry := p.citationTarget(*span.CitationLink)
+		attributes = append(attributes, citationHref(entry))
 		if nameless(span) {
 			html = spacedLetters(html)
 			attributes = append(attributes, p.citationName(html, entry).attributes())
 		} else if named := p.labelName(span, link, entry).attributes(); named != "" {
 			attributes = append(attributes, named)
 		}
+		attributes = append(attributes, p.citationPlace(link, span))
 		html = strings.Replace(html, "<span ", "<a ", 1)
 		if trimmed, ok := strings.CutSuffix(html, "</span>"); ok {
 			html = trimmed + "</a>"
 		}
 	}
 	return strings.Replace(html, "data-kind=", strings.Join(attributes, " ")+" data-kind=", 1)
+}
+
+// citationPlace is a citation link's one place attribute: the anchor id that is the target of the
+// bibliography entry's back link, the continuation mark of a later piece of the link, or the copy
+// mark of a repeated copy. The page check refuses a citation link in the text without exactly one.
+func (p *Paper) citationPlace(link map[string]any, span *paperdoc.Span) string {
+	switch {
+	case p.citationRepeated(*span.CitationLink):
+		return "data-citation-copy"
+	case p.firstCitationPiece(*span.CitationLink) != span:
+		return "data-citation-cont"
+	}
+	return "id=\"cite-" + htmlkit.Escape(toS(fetch(link, "id"))) + "\""
+}
+
+// firstCitationPiece is the span that carries a citation link's anchor id: the document's first
+// piece of the link, in reading order, among those written as links (contents copies aside). A
+// link is one printed link, however many pieces it has (ABB$^{+}$05 is a text, a formula and a
+// text) and whatever comes between them (a heading's line break, a paragraph's end). The span
+// itself is compared, so a span written twice still yields two ids, which the page check refuses.
+func (p *Paper) firstCitationPiece(linkID int64) *paperdoc.Span {
+	if p.firstPieces == nil {
+		p.firstPieces = map[int64]*paperdoc.Span{}
+		copies := p.tocCopyNodes()
+		for _, id := range p.doc.BlockOrder {
+			if !copies[id] {
+				walkCitationPieces(p.node(id).Content, p.recordFirstPiece)
+			}
+		}
+	}
+	return p.firstPieces[linkID]
+}
+
+// recordFirstPiece keeps the span as its link's first piece when it is written as a link
+// (renderSpan passes it to citationSpan) and no earlier piece was.
+func (p *Paper) recordFirstPiece(span *paperdoc.Span) {
+	switch span.Type {
+	case "table_grid", "image", "rule":
+		return
+	}
+	if _, found := p.firstPieces[*span.CitationLink]; !found && !span.LineBreak {
+		p.firstPieces[*span.CitationLink] = span
+	}
+}
+
+// citationRepeated tells whether a citation link is shown only as a repeated copy (a printed
+// contents entry or a repeated table row), not a citing place of its own.
+func (p *Paper) citationRepeated(linkID int64) bool {
+	return p.repeatCopy || p.repeatedCitationLinks()[linkID]
+}
+
+// backlinkSlot marks, at the end of a cited entry's block, where its back links are written once
+// the page is complete. Page text is escaped, so it cannot hold this comment itself.
+func backlinkSlot(block string) string { return "<!--citation-backlinks:" + block + "-->" }
+
+// citingAnchor is a citation link's anchor on the written page; its group is the link id.
+var citingAnchor = regexp.MustCompile(`<a [^<>]*?\sid="cite-([^"]*)"`)
+
+// backlinkTargets reads the block each citation link targets (its entry's first block), once.
+func (p *Paper) backlinkTargets() map[string]string {
+	if p.citedBlocks != nil {
+		return p.citedBlocks
+	}
+	p.citedBlocks, p.entryBlocks = map[string]string{}, map[string]bool{}
+	graph := p.doc.Citations
+	if graph == nil {
+		return p.citedBlocks
+	}
+	for _, item := range listOf(graph["links"]) {
+		link := asMap(item)
+		entry := findID(listOf(graph["entries"]), fetch(link, "entry"))
+		if blocks := listOf(entry["blocks"]); len(blocks) > 0 {
+			block := toS(blocks[0])
+			p.citedBlocks[toS(fetch(link, "id"))], p.entryBlocks[block] = block, true
+		}
+	}
+	for _, cited := range p.textCitations() {
+		for _, link := range cited {
+			block := toS(fetchList(findID(listOf(graph["entries"]), link.entry), "blocks")[0])
+			p.citedBlocks[link.anchor], p.entryBlocks[block] = block, true
+		}
+	}
+	return p.citedBlocks
+}
+
+// citationSlot is the back-link slot of a block: that of the entry it ends, "" where no citation targets that entry. An entry of several
+// paragraphs (its address in one of its own) has its back links behind the last, as after any other entry.
+func (p *Paper) citationSlot(identifier string) string {
+	p.backlinkTargets()
+	entry := identifier
+	if _, goesOn := p.entryEnds[identifier]; goesOn {
+		return ""
+	}
+	for first, last := range p.entryEnds {
+		if last == identifier {
+			entry = first
+		}
+	}
+	if p.entryBlocks[entry] {
+		return backlinkSlot(entry)
+	}
+	return ""
+}
+
+// fillCitationBacklinks writes each cited entry's back links into its slot of the finished page:
+// one per citing anchor, in the order the anchors are on the page (notes follow the main text,
+// whatever the order of the citation graph). An entry with no anchor, cited in copies only, gets
+// none; no slot stays.
+func (p *Paper) fillCitationBacklinks(page string) string {
+	targets := p.backlinkTargets()
+	citing := map[string][]string{}
+	for _, anchor := range citingAnchor.FindAllStringSubmatch(page, -1) {
+		if block, ok := targets[anchor[1]]; ok {
+			citing[block] = append(citing[block], anchor[1])
+		}
+	}
+	slots := []string{}
+	for _, item := range listOf(p.doc.Citations["entries"]) {
+		blocks := listOf(asMap(item)["blocks"])
+		if len(blocks) == 0 || !p.entryBlocks[toS(blocks[0])] {
+			continue
+		}
+		block := toS(blocks[0])
+		slots = append(slots, backlinkSlot(block), backlinkRun(citing[block], p.entryCalls()[fetchInt(asMap(item), "id")]))
+	}
+	return strings.NewReplacer(slots...).Replace(page)
+}
+
+// backlinkRun is an entry's run of back links to the citing anchors of these links, "" for none. Their names say what the
+// entry is called, or a list of the page's links would have one name for all.
+func backlinkRun(links []string, entry string) string {
+	if len(links) == 0 {
+		return ""
+	}
+	var run strings.Builder
+	run.WriteString("<span data-citation-backlinks>")
+	for index, link := range links {
+		if index > 0 {
+			run.WriteString(" ")
+		}
+		label, text := "Back to citation", "↩"
+		if len(links) > 1 {
+			label = "Back to citation " + itoa(index+1) + " of " + itoa(len(links))
+			text = "↩ " + itoa(index+1)
+		}
+		run.WriteString(backrefAnchor("citation", "cite-"+link, label+" of reference "+entry, "", text))
+	}
+	run.WriteString("</span>")
+	return run.String()
 }
 
 // findID is rows.find { |row| row.fetch('id') == id }; a miss is Ruby's NoMethodError on nil.
@@ -469,26 +716,15 @@ func findID(rows []any, id any) map[string]any {
 func (p *Paper) noteReferenceSpan(span *paperdoc.Span) string {
 	text := htmlkit.Escape(mustString(span.Text, "text"))
 	target := mustString(span.Target, "target")
-	name := noteName(p.doc.Nodes[target])
+	name := htmlkit.NoteName(p.doc.Nodes[target])
 	anchor := "id"
 	if p.repeatCopy {
 		// Repeated table rows share the original marker's return link.
 		anchor = "data-repeat-of"
 	}
-	return "<a " + anchor + "=\"" + htmlkit.Escape(mustString(span.Callsite, "callsite")) + "\" data-kind=\"note_reference\" role=\"doc-noteref\" href=\"#" +
+	return "<a " + anchor + "=\"" + htmlkit.Escape(mustString(span.Callsite, "callsite")) + "\"" + p.noteMarkSize(span) + " data-kind=\"note_reference\" role=\"doc-noteref\" href=\"#" +
 		htmlkit.Escape(target) + "\" aria-label=\"" + name + " " + text + "\">" + text + "</a>"
 }
-
-// pixels is sp * 96.0 / (65_536 * 72.27) as format('%.6f').
-func pixels(sp any) string {
-	scaled, ok := rubynum.Mul(sp, 96.0).(float64)
-	if !ok {
-		crash("pixels: scaled value is not a float")
-	}
-	return fixed(scaled / (65_536 * texPoints()))
-}
-
-func texPoints() float64 { return 72.27 }
 
 func (p *Paper) ruleSpan(span *paperdoc.Span) string {
 	color := ""
@@ -509,21 +745,30 @@ func (p *Paper) ruleSpan(span *paperdoc.Span) string {
 		"style=\"" + htmlkit.RuleCSSSpan(span) + "\"></span>"
 }
 
+// imageName is an image's text alternative: ImageAltSpan, except that an undescribed panel of a float with several images also says which panel it is.
+func (p *Paper) imageName(span *paperdoc.Span) string {
+	label := captionLabel(p.caption, p.doc.Nodes)
+	if panel, ok := p.panels[span]; ok && htmlkit.UndescribedSpan(span) {
+		return htmlkit.PanelAltSpan(label, panel, p.english())
+	}
+	return htmlkit.ImageAltSpan(span, label)
+}
+
 func (p *Paper) imageSpan(span *paperdoc.Span) string {
-	uri := htmlkit.FigurePathSpan(p.figures, p.doc, span)
+	uri := p.figurePath(span)
 	widthVal := dimValue(span.WidthSP, span.Extra, "width_sp")
 	heightVal := dimValue(span.HeightSP, span.Extra, "height_sp")
-	width, height := pixels(widthVal), pixels(heightVal)
+	width, height := p.boxLength(widthVal), p.boxLength(heightVal)
 	depthSP := any(int64(0))
 	if span.DepthSP != nil {
 		depthSP = *span.DepthSP
 	} else if v, ok := span.Extra["depth_sp"]; ok {
 		depthSP = v
 	}
-	depth := pixels(rubynum.Mul(depthSP, int64(-1)))
+	depth := p.boxLength(rubynum.Mul(depthSP, int64(-1)))
 	baseline, placement := "", ""
 	if span.Placement != nil {
-		baseline = ";vertical-align:" + depth + "px"
+		baseline = ";vertical-align:" + depth
 		encoded, err := canonjson.Marshal(span.Placement)
 		if err != nil {
 			stagefail.Fail("%v", err)
@@ -550,7 +795,7 @@ func (p *Paper) imageSpan(span *paperdoc.Span) string {
 		// An atomic image would hide the drawing's citation links from screen readers.
 		name = `role="` + picture.Role() + `" aria-label="`
 	}
-	alternative := name + htmlkit.Escape(htmlkit.ImageAltSpan(span, captionLabel(p.caption, p.doc.Nodes))) + "\""
+	alternative := name + htmlkit.Escape(p.imageName(span)) + "\""
 	_, described := htmlkit.LongDescriptionSpan(span)
 	if htmlkit.UndescribedSpan(span) {
 		alternative += " " + htmlkit.UndescribedAttribute + "=\"true\""
@@ -571,13 +816,20 @@ func (p *Paper) imageSpan(span *paperdoc.Span) string {
 	}
 	identity := "id=\"" + htmlkit.Escape(id) + "\" data-kind=\"image\" data-asset=\"" + htmlkit.Escape(mustString(span.Asset, "asset")) +
 		"\" data-width-sp=\"" + toS(widthVal) + "\" data-height-sp=\"" + toS(heightVal) + "\" " + placement
-	style := "style=\"width:" + width + "px;height:" + height + "px" + baseline + "\" "
+	style := "style=\"width:" + width + ";height:" + height + baseline + "\" "
 	if inline {
 		// The file it shows stays in figs/ (decision 058: originals beside derived forms), named by data-src.
 		return "<svg" + picture.PictureAttributes() + " " + identity + "data-src=\"" + htmlkit.Escape(uri) + "\" " + style + alternative + ">" +
-			picture.Content + "</svg>"
+			pictureContent(picture) + "</svg>"
 	}
-	return "<img " + identity + "src=\"" + htmlkit.Escape(uri) + "\" " + style + alternative + "/>"
+	srcset := ""
+	if p.figureFile == nil {
+		dstW, dstH := shownPixels(widthVal, heightVal, p.inCell && !p.pixelTables, p.base)
+		if small := p.smallRasterPath(uri, dstW, dstH); small != "" {
+			srcset = "srcset=\"" + htmlkit.Escape(small) + " 1x, " + htmlkit.Escape(uri) + " 1.5x\" "
+		}
+	}
+	return "<img " + identity + "src=\"" + htmlkit.Escape(uri) + "\" " + srcset + style + alternative + "/>"
 }
 
 // withLongDescriptions is a block's markup followed by the disclosures of the described images
@@ -597,15 +849,6 @@ func (p *Paper) withLongDescriptions(render func() string) string {
 		block.WriteString(htmlkit.LongDescriptionHTMLSpan(p.doc, span, *span.LongDescription, i+1, len(descriptions)))
 	}
 	return block.String()
-}
-
-// sizeBase is the size text runs are expressed against: the document's body size as a ratio
-// for the reader's own text size, or 0 for TeX pixels inside the pixel-exact table projection.
-func (p *Paper) sizeBase() int64 {
-	if p.absolute {
-		return 0
-	}
-	return p.base
 }
 
 // alignAttribute is the attribute of a paragraph's recorded alignment (decision 116), or nothing.

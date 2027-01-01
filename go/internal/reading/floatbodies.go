@@ -15,17 +15,18 @@ import (
 
 // floatBodies are, by entity, the paragraph contexts TeX opened directly in a float's body beside the float's own
 // and its captions': the nearest float, caption or note on the box chain where each opened is the float, and its
-// structural parent lies outside the float (a paragraph of a list set in the float is the list's).
+// structural parent lies outside the float (a paragraph of a list set in the float is the list's). A display is the float's by its own
+// name (paperdoc's displayIn): the rows of an aligned formula are joined by it, and stood loose under each other as the float's (books/0008).
 func floatBodies(input *StreamInput, tree areas.Floats) (map[any]any, error) {
-	captions := map[any]bool{}
+	own := map[any]bool{}
 	for _, row := range input.Diagnostics {
-		if row.Code == "caption_context" {
-			captions[row.Entity] = true
+		if row.Code == "caption_context" || row.Code == "equation_context" {
+			own[row.Entity] = true
 		}
 	}
 	bodies := map[any]any{}
 	for _, row := range input.Contexts {
-		if row.Role != "paragraph" || captions[row.Entity] {
+		if row.Role != "paragraph" || own[row.Entity] {
 			continue
 		}
 		context, ok := row.Entity.(int64)

@@ -15,7 +15,7 @@ import (
 // Code is a listing (decision 120): a raw block of its lines' printed text, one per line, after
 // the anchors of labels on its lines. A line holding anything but plain text (escaped math, a
 // link, styling, color, language, or an explicit break) is not raw text: the listing is then
-// written as its lines in one labeled content block (<ltd-code>), a forced break between them, so
+// written as its lines in one labeled paragraph (<ltd-code>), a forced break between them, so
 // no line is lost to a blank-line paragraph break (slides/0013), no styled span is flattened away,
 // and the acceptance checker marks the block without changing the rendered layout. Floating
 // children interleaved inside a listing are emitted after it so they neither split the listing
@@ -35,7 +35,7 @@ func Code(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 			anchors = append(anchors, anchor)
 		}
 	}
-	codeBody := renderCodeParagraphs(ctx, env, paragraphs)
+	codeBody := sized(ctx, paragraphs, renderCodeParagraphs(ctx, env, paragraphs))
 	listing := markup.JoinPresent(" ", strings.Join(anchors, " "), codeBody)
 	if len(floats) == 0 {
 		return listing
@@ -122,7 +122,9 @@ func renderCodeParagraphs(ctx *core.Ctx, env core.Env, paragraphs []string) stri
 	if body == "" {
 		return ""
 	}
-	return "#[" + body + "] <ltd-code>"
+	// The lines' indents are their own: the first takes no paragraph indent of the document, and a float that centres its
+	// body centres none of them.
+	return "#align(left)[#par(first-line-indent: 0pt)[" + body + "] <ltd-code>]"
 }
 
 // joinCodeLines joins listing lines with forced breaks, without doubling a break the line
@@ -227,7 +229,7 @@ func codeColor(span *paperdoc.Span, body string) string {
 // breaks, indented by the blank spans a line opens with.
 
 var (
-	algoNumber = regexp.MustCompile(`\A\s*\d+[.:]`)
+	algoNumber = regexp.MustCompile(`\A\s*\d+(?:\.\d+)*[.:](?:\D|\z)`) // no "0.5"
 	algoHead   = regexp.MustCompile(`\A\s*(Input|Output|Require|Ensure):`)
 	// algoLead: a line's own opening (its number or head), which a keyword after it does not split off.
 	algoLead = regexp.MustCompile(`\A\s*(\d+[.:]|Input:|Output:|Require:|Ensure:|Init)\s*\z`)

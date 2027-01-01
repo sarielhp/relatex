@@ -192,6 +192,7 @@ func (e *evidence) placeBlocks() error {
 		var node *Node
 		switch {
 		case floating[index]:
+			container = e.pastCode(container, following(targets, floating, index+1))
 			if member := e.floatMember(entity); member != 0 {
 				node = e.ensureMemberNode(entity, member, container)
 			}
@@ -209,6 +210,17 @@ func (e *evidence) placeBlocks() error {
 		node.Content = append(node.Content, ContentItem{Block: block.ID, IsBlock: true})
 	}
 	return nil
+}
+
+// pastCode is where a float after the blocks of the container stands: outside a listing that does not go on after it,
+// for a listing holds its lines alone.
+func (e *evidence) pastCode(container int64, next []int64) int64 {
+	ctx, _ := e.contexts.Get(container)
+	if ctx.Role != "code" || slices.Contains(next, container) {
+		return container
+	}
+	e.closeOutside(ctx.Parent)
+	return ctx.Parent
 }
 
 func (e *evidence) floatMember(entity int64) int64 {

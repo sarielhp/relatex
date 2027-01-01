@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,9 +10,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
-// The wall-clock deadline of one browser page (the Go side of lib/relatex/browser_stage.rb): stageBase
+// The deadline of one browser page, in time that relatex runs (overload.WithRunningTime; the Go side of lib/relatex/browser_stage.rb): stageBase
 // plus stagePerPage for each PDF page the served page holds, estimated from its bytes (pageBytes; 60 s +
 // 4 s: a 1 MB chapter gets 2.3 min, an 11 MB one 15.7 min), times a load factor. Every command has its own limit, but a write to a browser that stopped reading,
 // a reply that never comes on a connection that stays open, or a run of slow commands each under its
@@ -114,24 +117,30 @@ type watchdog struct {
 // startWatchdog starts the clock of a stage.
 func startWatchdog(plan *stagePlan) *watchdog {
 	dog := &watchdog{plan: plan, stop: make(chan struct{})}
-	go dog.run(time.Now())
+	go dog.run()
 	return dog
 }
 
-func (w *watchdog) run(started time.Time) {
-	timer := time.NewTimer(w.plan.limit())
-	defer timer.Stop()
-	for {
-		select {
-		case <-w.stop:
-			return
-		case <-timer.C:
-		}
+func (w *watchdog) run() {
+	limit := w.plan.limit()
+	for w.ranFor(limit) {
 		if !w.plan.extend() {
 			w.expire()
 			return
 		}
-		timer.Reset(time.Until(started.Add(w.plan.limit())))
+		limit = w.plan.limit() - limit
+	}
+}
+
+// ranFor waits until relatex has run for the limit; false when the stage is over before.
+func (w *watchdog) ranFor(limit time.Duration) bool {
+	limited, cancel := overload.WithRunningTime(context.Background(), limit)
+	defer cancel()
+	select {
+	case <-w.stop:
+		return false
+	case <-limited.Done():
+		return true
 	}
 }
 

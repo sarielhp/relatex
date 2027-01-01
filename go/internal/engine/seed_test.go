@@ -128,6 +128,23 @@ func TestAKeptSeedIsOnlyUsedWithTheBibliographyInputsItWasMadeFrom(t *testing.T)
 	}
 }
 
+// A database in the author's BIBINPUTS is no file of the paper; a settled build made with an older one is not used again.
+func TestASettledBuildDependsOnTheSearchedDatabases(t *testing.T) {
+	folder := t.TempDir()
+	database := filepath.Join(folder, "refs.bib")
+	p := &Probe{doctor: &texsandbox.Doctor{}, options: Options{Host: &Host{BibPath: []string{folder}}}}
+	keys := []string{}
+	for _, text := range []string{"@book{k, title={Alpha}}", "@book{k, title={A longer title}}"} {
+		if err := os.WriteFile(database, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, p.settleKey())
+	}
+	if keys[0] == keys[1] {
+		t.Error("the changed database has the key of the old one")
+	}
+}
+
 // elsarticle's \biboptions{sort&compress} reaches natbib through JOB.spl, which one pass writes
 // and the class reads on the next: a seeded build that converges in one pass must have it, or
 // it prints "[8, 9, 10, 6, 11]" where the ordinary build prints "[6, 8–11]" (papers5/1359).
@@ -198,5 +215,34 @@ func TestSettleHonoursShippedBibliographyWithItsDatabase(t *testing.T) {
 	}
 	if got := p.updateBibliography(b, nil, ""); got != nil || isFile(generated) {
 		t.Fatal("settle regenerated the shipped bibliography")
+	}
+}
+
+// keptSeed takes JOB.bcf and JOB.run.xml out of the seed of an edited paper; the first pass writes them again, and that
+// alone asked for a second pass after every edit of a biblatex paper.
+func TestTheRequestsAPartialSeedLacksAskForNoSecondPass(t *testing.T) {
+	seeded := map[string]string{"paper.aux": "a", "paper.out": "o"}
+	written := map[string]string{"paper.aux": "a", "paper.out": "o", "paper.bcf": "b", "paper.run.xml": "r"}
+	partial, whole := &Probe{seed: &Seed{retryPlain: true}}, &Probe{seed: &Seed{}}
+	for name, c := range map[string]struct {
+		probe           *Probe
+		pass            int
+		state, previous map[string]string
+		want            bool
+	}{
+		"first pass over a partial seed": {partial, 1, written, seeded, true},
+		"the references moved":           {partial, 1, map[string]string{"paper.aux": "b", "paper.out": "o", "paper.bcf": "b"}, seeded, false},
+		"a new table of contents":        {partial, 1, map[string]string{"paper.aux": "a", "paper.out": "o", "paper.toc": "t"}, seeded, false},
+		"a request the seed had":         {partial, 1, written, map[string]string{"paper.aux": "a", "paper.out": "o", "paper.bcf": "c"}, false},
+		"a later pass":                   {partial, 2, written, seeded, false},
+		"a whole seed":                   {whole, 1, written, seeded, false},
+		"no seed":                        {&Probe{}, 1, written, seeded, false},
+	} {
+		if got := c.probe.repeats(c.pass, c.state, c.previous); got != c.want {
+			t.Errorf("%s: got %v, want %v", name, got, c.want)
+		}
+	}
+	if len(written) != 4 {
+		t.Error("the recorded state was changed")
 	}
 }

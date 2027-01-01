@@ -47,11 +47,11 @@ func (e *exporter) facts() *Facts {
 	}
 }
 
-func (e *exporter) panelRows(parts []*paperdoc.Node, index int, skipID string) ([][]*floatPanel, int, bool) {
+func (e *exporter) panelRows(parts []*paperdoc.Node, index int, skipID string) ([][]*FloatPanel, int, bool) {
 	return PanelRows(e.panelCtx(), e.env, e.facts(), parts, index, skipID)
 }
 
-func (e *exporter) panelGrid(row []*floatPanel) string {
+func (e *exporter) panelGrid(row []*FloatPanel) string {
 	return PanelGrid(e.panelCtx(), e.env, e.facts(), row)
 }
 
@@ -119,6 +119,8 @@ func (e *exporter) Paragraph(_ *core.Ctx, node *paperdoc.Node, env core.Env) str
 
 // ParentFloatedIn and WholeTableReserveFor complete the test host as the floats unit: no table stands among wide
 // floats here.
+func (e *exporter) BeginPass() {}
+
 func (e *exporter) ParentFloatedIn(string, string, core.Env) bool { return false }
 
 func (e *exporter) WholeTableReserveFor(string, core.Env) float64 { return 0 }

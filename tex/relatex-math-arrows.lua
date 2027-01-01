@@ -96,6 +96,15 @@ local function congruent(node)
   end
   return texts[1] == '∼' and texts[2] == '='
 end
+M.congruent = congruent
+
+-- \doteq is \buildrel\textstyle.\over=: a mover of the equals sign with a dot, which has no relation class of its
+-- own either. The exact pair of single-glyph pieces is the signature; it is the one relation U+2250.
+local function dotted_equals(node)
+  if type(node) ~= 'table' or node[0] ~= 'mover' or #node ~= 2 then return false end
+  local base, dot = sole_mo({[0] = 'mrow', node[1]}), sole_mo({[0] = 'mrow', node[2]})
+  return base ~= nil and dot ~= nil and text_of(base) == '=' and text_of(dot) == '.'
+end
 
 -- esvect's \vv{x} is a two-row table like \overrightarrow: the arrow (a shaft end, a backed-up space and a head of the
 -- vect font) over the base. It is the vector accent: the base under a U+2192 accent, as \vec reads. The row opens with a
@@ -137,8 +146,24 @@ end
 
 -- A hook piece: Computer Modern's by its raw slot (0x2C, 0x2D of the letters font), or mathabx's, which
 -- reads as the joined arrow's character at its \lhook and \rhook slots (relatex-math-remap).
+-- The symbols font has two arrows on those slots, ⇔ and ↖.
+local SYMBOLS = {['⇔'] = true, ['↖'] = true}
 local function hook(node, slot, mslot, text, code)
-  return piece(node, MO, nil, slot) or piece(node, MO, text, mslot) or piece(node, MO, text, code)
+  return piece(node, MO, nil, slot) and not SYMBOLS[text_of(node)] or piece(node, MO, text, mslot) or piece(node, MO, text, code)
+end
+
+-- amsfonts builds its two dashed arrows of the signs in the slots 9, 9 and K, and L, 9 and 9, of its symbol font A (msam; pxsya and txsya have
+-- its slots), whatever a document calls the family (amssym.def's \msafam), or of the font a package puts in its place in the family \symAMSa
+-- (cmbright's cmbras, concmath's xccam, sansmathfonts' ssmsam). In any other font they are digits and a letter: a temperature of 99K (code
+-- review 25).
+local SYMBOLS_A = {msam = true, pxsya = true, txsya = true}
+local function dashes(tree)
+  local family = tonumber(tree['tex:family'])
+  if not family then return false end
+  local declared = token.create('symAMSa')
+  if declared.cmdname == 'char_given' and declared.mode == family then return true end
+  local used = font.getfont(node.family_font(family, 0))
+  return SYMBOLS_A[used and tostring(used.name):match('^%a+')] or false
 end
 
 local PATTERNS = {
@@ -147,10 +172,10 @@ local PATTERNS = {
   -- document spells an extensible arrow's shaft.
   {4, function(c, i) return arrow(c[i], '←') and backspace(c[i + 1]) and backspace(c[i + 2]) and arrow(c[i + 3], '→') end,
     '←−→'},
-  {3, function(c, i) return hook(c[i], 0x2C, 0xE3, '↪', 0x21AA) and space(c[i + 1]) and arrow(c[i + 2], '→') end, '↪'},
-  {3, function(c, i) return arrow(c[i], '←') and space(c[i + 1]) and hook(c[i + 2], 0x2D, 0xE2, '↩', 0x21A9) end, '↩'},
-  {2, function(c, i) return piece(c[i], MN, '99', 0x39) and piece(c[i + 1], MI, 'K', 0x4B) end, '⇢'},
-  {2, function(c, i) return piece(c[i], MI, 'L', 0x4C) and piece(c[i + 1], MN, '99', 0x39) end, '⇠'},
+  {3, function(c, i) return hook(c[i], 0x2C, 0xE3, '↪', 0x21AA) and backspace(c[i + 1]) and arrow(c[i + 2], '→') end, '↪'},
+  {3, function(c, i) return arrow(c[i], '←') and backspace(c[i + 1]) and hook(c[i + 2], 0x2D, 0xE2, '↩', 0x21A9) end, '↩'},
+  {2, function(c, i) return piece(c[i], MN, '99', 0x39) and piece(c[i + 1], MI, 'K', 0x4B) and dashes(c[i]) end, '⇢'},
+  {2, function(c, i) return piece(c[i], MI, 'L', 0x4C) and piece(c[i + 1], MN, '99', 0x39) and dashes(c[i]) end, '⇠'},
   -- \overbrace is \downbracefill: the brace tips of the extension font (slots 0x7A, 0x7D, 0x7C,
   -- 0x7B, read as ⎰ } | ⎱) around two leaders rules; \underbrace is \upbracefill, the tips
   -- the other way up (0x7C, 0x7B, 0x7A, 0x7D: | ⎱ ⎰ }).
@@ -185,6 +210,79 @@ local BRACE_TIPS = {
   {'⏞', {{'©'}, {'®'}, {'ª'}}},
 }
 
+-- The pieces of a brace by their names, where the font's slots read as other signs and several pieces share one element: the four tips
+-- of fourier-mex and zeuex10, and mathabx's two ends and middle with fillers (bracexd, bracexu) between them.
+local NAMED_TIPS = {
+  {'⏞', {'bracehtipdownleft', 'bracehtipupright', 'bracehtipupleft', 'bracehtipdownright'}},
+  {'⏟', {'bracehtipupleft', 'bracehtipdownright', 'bracehtipdownleft', 'bracehtipupright'}},
+  {'⏞', {'braceld', 'bracemd', 'bracerd'}}, {'⏟', {'bracelu', 'bracemu', 'braceru'}},
+}
+local FILLERS = {bracexd = true, bracexu = true}
+
+-- The glyph name of a one-glyph element's font, or nil: MnSymbol's pieces have no slot in common with Computer Modern's.
+function M.glyph_name(node)
+  local nodes = type(node) == 'table' and node[':nodes']
+  local first = nodes and #nodes == 1 and nodes[1]
+  local ok, names = pcall(require, 'relatex-glyph-names')
+  if not (first and first.fam and first.char and ok and tex and tex.getfontoffamily) then return nil end
+  local id = tex.getfontoffamily(first.fam, 0)
+  if not (id and id > 0) then return nil end
+  -- mathabx's glyphs are named by the letters of the Cork encoding: its pieces go by the command declared on the slot.
+  local mathabx = (tex.fontname(id) or ''):match('^mathx%d')
+  return mathabx and require('relatex-math-remap').mathabx_command('mathx', first.char) or names.name(id, first.char) or nil
+end
+
+-- MnSymbol's wide braces: a left end, a middle and a right end by their glyph names (\braceld \bracemd \bracerd of an
+-- \overbrace, \bracelu \bracemu \braceru of an \underbrace); the leaders between them are no element (papers6/1008).
+local NAMED_BRACES = {
+  ucurlyleft = {'⏞', 'ucurlymid', 'ucurlyright'},
+  dcurlyleft = {'⏟', 'dcurlymid', 'dcurlyright'},
+}
+
+-- MnSymbol's one-piece braces (\downbrace, \upbrace and their wider sizes) read as the brace, a plain symbol of the font: one
+-- stretchy operator, as the joined pieces are.
+local ONE_PIECE = {['⏞'] = '^ucurly%f[%A]', ['⏟'] = '^dcurly%f[%A]'}
+
+local function named_brace(tree, index)
+  local text = type(tree[index]) == 'table' and tree[index][0] == 'mi' and tree[index][1]
+  if ONE_PIECE[text] and (M.glyph_name(tree[index]) or ''):match(ONE_PIECE[text]) then return 1, text end
+  -- The table's names stand for no character, so only an element read U+FFFD can be a piece.
+  if not piece(tree[index], MI, '�', char_of(tree[index])) then return nil end
+  local brace = NAMED_BRACES[M.glyph_name(tree[index])]
+  if brace and M.glyph_name(tree[index + 1]) == brace[2] and M.glyph_name(tree[index + 2]) == brace[3] then
+    return 3, brace[1]
+  end
+  return nil
+end
+
+-- The glyph names of all glyphs of an element, or nil where one has none.
+local function glyph_names(node)
+  local names = {}
+  for _, item in ipairs(type(node) == 'table' and node[':nodes'] or {}) do
+    local name = M.glyph_name({[':nodes'] = {item}})
+    if not name then return nil end
+    names[#names + 1] = name
+  end
+  return #names > 0 and names or nil
+end
+
+-- The length of the run of elements from index whose glyphs are the pieces of a brace by name, and the brace, or nil.
+local function named_tips(tree, index)
+  for _, named in ipairs(NAMED_TIPS) do
+    local brace, tips, at, found = named[1], named[2], index, 0
+    while found < #tips and at <= #tree do
+      local names = glyph_names(tree[at])
+      if not names and not (found > 0 and backspace(tree[at])) then break end
+      for _, name in ipairs(names or {}) do
+        if not (found > 0 and FILLERS[name]) then found = name == tips[found + 1] and found + 1 or #tips + 1 end
+      end
+      at = at + 1
+    end
+    if found == #tips then return at - index, brace end
+  end
+  return nil
+end
+
 local function brace_run(tree, index)
   for _, brace in ipairs(BRACE_TIPS) do
     local at, found = index, 0
@@ -204,12 +302,26 @@ end
 
 -- \longmapsto and mathtools' \xmapsto: the mapsto glyph, an optional mpadded minus rule,
 -- one or more negative spaces (\joinrel, twice in \xmapsto) and the arrow head; \mapsto is glyph and head alone.
+-- mathabx's minus is a plain relation.
 -- The bar is ↦ as cmsy's mapstochar slot reads, or mathabx's bar (matha "DE) reading ↦ at its slot,
--- as the hook pieces above are read (relatex-math-remap).
+-- as the hook pieces above are read (relatex-math-remap), or MnSymbol's \leftfootline, a sign of its own unless an arrow
+-- follows it (its \longmapsto is \leftfootline\joinrel\rightarrow, papers3/0765).
+local function mapsto_bar(node)
+  return arrow(node, '↦') or piece(node, MO, '↦', 0xDE) or (arrow(node, '�') and M.glyph_name(node) == 'leftfootline')
+end
+
+-- A piece of the shaft: a minus, or an element that holds no other sign (a painted rule); never a letter between two arrows.
+local function wordless(node)
+  for _, child in ipairs(node) do
+    if type(child) == 'table' and not wordless(child) or type(child) == 'string' and child:find('%S') and child ~= '−' then return false end
+  end
+  return true
+end
+
 local function longmapsto_run(tree, index)
-  if not arrow(tree[index], '↦') and not piece(tree[index], MO, '↦', 0xDE) then return nil end
+  if not mapsto_bar(tree[index]) then return nil end
   local at = index + 1
-  if at <= #tree and type(tree[at]) == 'table' and tree[at][0] ~= 'mo' and tree[at][0] ~= 'mspace' then
+  if at <= #tree and type(tree[at]) == 'table' and (tree[at][0] ~= 'mo' and wordless(tree[at]) or arrow(tree[at], '−')) and tree[at][0] ~= 'mspace' then
     at = at + 1
   end
   local backs = 0
@@ -220,6 +332,39 @@ local function longmapsto_run(tree, index)
   if at <= #tree and arrow(tree[at], '→') then
     if backs > 0 then return at - index + 1, '⟼' end
     if at == index + 1 then return 2, '↦' end
+  end
+  return nil
+end
+
+-- The arrows from a bar and the double ones: stmaryrd, txfonts and mathabx paint the bar as a glyph of its own (\mapsfromchar,
+-- \Mapsfromchar, \Mapstochar), which reads as the whole arrow, beside the arrow or its pieces: the short arrow and the long one.
+local BARRED = {
+  ['↤'] = {left = '←', shaft = '−', short = '↤', long = '⟻'},
+  ['⤆'] = {left = '⇐', shaft = '=', short = '⤆', long = '⟽'},
+  ['⤇'] = {right = '⇒', shaft = '=', short = '⤇', long = '⟾'},
+}
+
+local function shaft(node, text)
+  if arrow(node, text) then return true end
+  return type(node) == 'table' and node[0] ~= 'mo' and node[0] ~= 'mspace' and #node == 1 and shaft(node[1], text)
+end
+
+-- The pieces between index and the end of the arrow: its shaft, if any, and negative spaces.
+local function past_shaft(tree, at, text)
+  local long = false
+  while at <= #tree and (backspace(tree[at]) or shaft(tree[at], text)) do
+    long = long or not backspace(tree[at])
+    at = at + 1
+  end
+  return at, long
+end
+
+local function barred_run(tree, index)
+  for bar, own in pairs(BARRED) do
+    if arrow(tree[index], own.right and bar or own.left) then
+      local at, long = past_shaft(tree, index + 1, own.shaft)
+      if at <= #tree and arrow(tree[at], own.right or bar) then return at - index + 1, long and own.long or own.short end
+    end
   end
   return nil
 end
@@ -240,11 +385,11 @@ local function composed(tree, index, length, text)
   return result
 end
 
--- Replace a congruence table by its character; the positive mspaces around it become its lspace and rspace.
-local function compose_congruence(tree, index)
+-- Replace a congruence table (or a dotted equals) by its character; the positive mspaces around it become its lspace and rspace.
+local function compose_congruence(tree, index, text)
   local left = forwardspace(tree[index - 1]) and tree[index - 1].width
   local right = forwardspace(tree[index + 1]) and tree[index + 1].width
-  local result = composed(tree, index, 1, '≅')
+  local result = composed(tree, index, 1, text)
   result.lspace = left or result.lspace
   result.rspace = right or result.rspace
   if left then table.remove(tree, index - 1); index = index - 1 end
@@ -253,14 +398,26 @@ local function compose_congruence(tree, index)
   return index
 end
 
+-- An arrow of a font of its own set as an ordinary symbol (\mathord\rightarrow, the head of mathabx's \overrightarrow) comes as a
+-- letter; it is the operator that Computer Modern's is.
+local function arrow_operator(node)
+  if type(node) == 'table' and node[0] == 'mi' and #node == 1 and node[1] ~= '=' and ARROW_MI[node[1]] then
+    node[0], node.mathvariant, node.lspace, node.rspace, node.stretchy = 'mo', nil, node.lspace or 0, node.rspace or 0, 'false'
+  end
+end
+
 -- Replace each piece sequence among the children of every element by its arrow, in place.
 function M.compose(tree)
   if type(tree) ~= 'table' then return tree end
+  for _, child in ipairs(tree) do arrow_operator(child) end
   local index = 1
   while index <= #tree do
     local matched = false
     if congruent(tree[index]) then
-      index = compose_congruence(tree, index)
+      index = compose_congruence(tree, index, '≅')
+      matched = true
+    elseif dotted_equals(tree[index]) then
+      index = compose_congruence(tree, index, '≐')
       matched = true
     end
 local vector = not matched and vector_accent(tree[index])
@@ -270,7 +427,10 @@ if vector then
 end
     local run, brace = nil, nil
     if not matched then run, brace = brace_run(tree, index) end
+    if not run and not matched then run, brace = named_tips(tree, index) end
+    if not run and not matched then run, brace = named_brace(tree, index) end
     if not run and not matched then run, brace = longmapsto_run(tree, index) end
+    if not run and not matched then run, brace = barred_run(tree, index) end
     if run then
       local brace_node = composed(tree, index, run, brace)
       for _ = 2, run do table.remove(tree, index + 1) end

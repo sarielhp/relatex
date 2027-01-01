@@ -13,6 +13,17 @@ var printedNoteAddressLead = regexp.MustCompile(`\A(?i:at|is\s+with|are\s+with)\
 // printedNoteSentence is a note that says something of its authors rather than giving an address.
 var printedNoteSentence = regexp.MustCompile(`(?i)\s(?:is|are)\s+with\s|\b(?:supported|funded|grant)\b`)
 
+// printedPlace is a word of an address, and printedPlainWord one of a sentence.
+var (
+	printedPlace     = regexp.MustCompile(`(?i)universi|institu|depart|laborat|\blabs?\b|cent(?:er|re)|school|college|academ|facult|research|observat|hospital|division|\d|,`)
+	printedPlainWord = regexp.MustCompile(`(?:\A|\s)\p{Ll}{4,}`)
+)
+
+// plainWords: a note that names no place and has words of a sentence ("Data available on request") gives no address.
+func plainWords(text string) bool {
+	return !printedPlace.MatchString(text) && len(printedPlainWord.FindAllString(text, 2)) == 2
+}
+
 // printedNoteContact is where a note's address ends: its e-mail's label or a telephone or fax number's ("Email: …",
 // "E-mail address: …", papers6/0759; "Phone: +81-…", papers/0182).
 var printedNoteContact = regexp.MustCompile(`(?i)(?:\b(?:e[.\-]?mails?(?:\s+address(?:es)?)?|electronic\s+mail(?:\s+address(?:es)?)?|phone|tel(?:ephone)?|fax|url|homepage|web\s*page)\b\.?\s*:|\b(?:phone|tel|fax)\b\.?\s*\+?\d)`)
@@ -103,7 +114,7 @@ func (t *emailTyping) noteAddress(note titleNote, bound []boundEmail) {
 	}
 	rest := noteAddressText(note.text)
 	// A sentence about the authors ("M. A and M. B are with the Department …", papers3/0790) is no address.
-	if !plainValue(rest) || printedNoteSentence.MatchString(rest) {
+	if !plainValue(rest) || printedNoteSentence.MatchString(rest) || plainWords(rest) {
 		return
 	}
 	for _, index := range owners {

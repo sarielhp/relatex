@@ -31,12 +31,17 @@ type Ink struct {
 
 // FromImage is an image's ink: a pixel is dark when its gray value, composited on white, is below
 // half (decision 119's PGM threshold).
-func FromImage(picture image.Image) Ink {
+func FromImage(picture image.Image) Ink { return inkOf(picture, darkPixel) }
+
+// FromColours is the ink of an image's colours: a pixel counts when one of its lights is below half. A green or yellow pixel is not dark.
+func FromColours(picture image.Image) Ink { return inkOf(picture, colouredPixel) }
+
+func inkOf(picture image.Image, counts func(color.Color) bool) Ink {
 	bounds := picture.Bounds()
 	ink := Ink{Width: bounds.Dx(), Height: bounds.Dy(), dark: make([]bool, bounds.Dx()*bounds.Dy())}
 	for row := range ink.Height {
 		for col := range ink.Width {
-			ink.dark[(row*ink.Width)+col] = darkPixel(picture.At(bounds.Min.X+col, bounds.Min.Y+row))
+			ink.dark[(row*ink.Width)+col] = counts(picture.At(bounds.Min.X+col, bounds.Min.Y+row))
 		}
 	}
 	return ink
@@ -49,6 +54,11 @@ func darkPixel(pixel color.Color) bool {
 	gray, ok := color.GrayModel.Convert(color.RGBA64{R: uint16(r + white), G: uint16(g + white), B: uint16(b + white),
 		A: 0xffff}).(color.Gray)
 	return ok && gray.Y < darkThreshold
+}
+
+func colouredPixel(pixel color.Color) bool {
+	r, g, b, a := pixel.RGBA()
+	return (min(r, g, b)+0xffff-a)>>8 < darkThreshold
 }
 
 // Crop is the ink's top-left width by height pixels.

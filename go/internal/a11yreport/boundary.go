@@ -88,6 +88,12 @@ func decodeStructuralRow(row map[string]any) StructuralRow {
 			entry.Headers[source] = int(number)
 		}
 	}
+	for _, value := range listOf(row, "items") {
+		item, ok := value.(map[string]any)
+		if message := ojson.ToS(item["message"]); ok && message != "" {
+			entry.Messages = append(entry.Messages, message)
+		}
+	}
 	for _, attested := range listOf(row, "attested") {
 		caption, ok := attested.(map[string]any)
 		if !ok {

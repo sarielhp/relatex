@@ -7,7 +7,7 @@ func TestLetterIdentifiers(t *testing.T) {
 		"stackrel over a letter": {
 			source: `<math><mover><mo lspace="0.278em" movablelimits="false" rspace="0.278em">𝑝</mo>` +
 				`<mo lspace="0" rspace="0" stretchy="false">→</mo></mover></math>`,
-			want: `<math><mover><mi>𝑝</mi><mo lspace="0" rspace="0" stretchy="false">→</mo></mover></math>`,
+			want: `<math><mrow><mspace width="0.278em"/><mover><mi>𝑝</mi><mo lspace="0" rspace="0" stretchy="false">→</mo></mover><mspace width="0.278em"/></mrow></math>`,
 		},
 		"mathop of a Greek letter": {
 			source: `<math><mo>𝜇</mo></math>`,
@@ -15,7 +15,11 @@ func TestLetterIdentifiers(t *testing.T) {
 		},
 		"double-struck letter": {
 			source: `<math><munder><mo movablelimits="true">𝔼</mo><mi>𝑥</mi></munder></math>`,
-			want:   `<math><munder><mi>𝔼</mi><mi>𝑥</mi></munder></math>`,
+			want:   `<math><munder><mi movablelimits="true">𝔼</mi><mi>𝑥</mi></munder></math>`,
+		},
+		"operator with a script": {
+			source: `<math><mi>𝑎</mi><msub><munder><mo lspace="0.167em" rspace="0">𝔼</mo><mi>𝑥</mi></munder><mi>𝑏</mi></msub></math>`,
+			want:   `<math><mi>𝑎</mi><mrow><mspace width="0.167em"/><msub><munder><mi>𝔼</mi><mi>𝑥</mi></munder><mi>𝑏</mi></msub></mrow></math>`,
 		},
 		"large operator": {
 			source: `<math><munder><mo movablelimits="true">∑</mo><mi>𝑖</mi></munder></math>`,

@@ -4,7 +4,7 @@ Both formats are text you edit afterwards, so they read like source. Markdown is
 default; Typst is opt-in.
 
 ```sh
-relatex                          # Markdown and HTML
+relatex                          # HTML, EPUB and Markdown
 relatex --typst                  # typst/ only
 relatex --format markdown,typst-source
 relatex --typst --compile-typst  # also compile it with typst
@@ -18,7 +18,7 @@ viewer that renders HTML inside Markdown.
 - **Math.** An inline formula is your own TeX (`$n \ge 1$`) and a display is `$$ ... $$` with its
   equation number after it, where reLaTeX typeset your TeX again and got the same formula.
   Otherwise the TeX is derived from the MathML, or the MathML itself is written.
-  `--no-author-math` skips author-TeX verification ([why](../design-faq.md#typst-markdown)).
+  `--no-author-math` skips author-TeX verification ([why it checks](../design-faq.md#typst-markdown)).
 - **Figures** are image links to SVG or PNG files beside the document
   (`![Source figure](figs/box.svg)`), with the caption in a `<figure>` block.
 - **What stays HTML.** Tables, the title block, sections and some formulas are embedded HTML. The

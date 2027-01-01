@@ -28,7 +28,7 @@ func TestFixturePackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := preparePage(string(source))
-	documents, reason := splitPage(p)
+	documents, reason := splitPage(p, nil)
 	if reason != "" || len(documents) != 3 {
 		t.Fatalf("documents %d, reason %q", len(documents), reason)
 	}
@@ -48,7 +48,7 @@ func TestFixturePackage(t *testing.T) {
 	metadata.Access.Claim = htmlkit.WCAGClaim
 	options := Options{Source: "fixture", PrintSource: "fixture.pdf, SHA-256 " + strings.Repeat("0", 64),
 		Pages: fixturePages}
-	metadata = assemble(p, documents, staging, nil, metadata, options, path)
+	metadata, _ = assemble(p, documents, staging, nil, metadata, options, path)
 	if metadata.Access.Pages != 3 || conformance(metadata.Access) == "" || metadata.Access.Images != 2 || metadata.Access.Described != 2 ||
 		metadata.Access.Long != 1 {
 		t.Fatalf("accessibility %+v", metadata.Access)

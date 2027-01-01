@@ -146,10 +146,9 @@ func export(resourceRoot, path string, request exportRequest) ojson.Object {
 	root := filepath.Join(attempt, "bundle")
 	writer := &exportwriter.Writer{Root: resourceRoot, Part: func(key string) any { return payload[key] }, AllowFallback: allowFallback,
 		CompileTypst: compileTypst, GlyphOwners: bundleGlyphOwners(path)}
-	previous := command.Workspace
-	command.Workspace = attempt
+	previous := command.SetWorkspace(attempt)
 	result := writer.Write(format, root)
-	command.Workspace = previous
+	command.SetWorkspace(previous)
 	if err := ojson.WriteFile(filepath.Join(root, "manifest.json"), fileHashes(root)); err != nil {
 		panic(systemCall(err))
 	}

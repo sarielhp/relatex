@@ -3,6 +3,8 @@ package split
 import (
 	"strings"
 	"testing"
+
+	"github.com/sarielhp/relatex/internal/pagetree"
 )
 
 // TestStandardClassChapterNames: the book class prints "Chapter 1" above the title and
@@ -33,5 +35,29 @@ func TestChapterNamesUseThePrintedNumber(t *testing.T) {
 	}
 	if files[4].Name != "1-grids.html" || files[5].Name != "appendix-a.html" {
 		t.Errorf("files %s and %s", files[4].Name, files[5].Name)
+	}
+}
+
+// "Nav" and "Accessibility" are chapters like others: their files are not the package's navigation nor the export's report.
+func TestAChapterNamedLikeAnotherFile(t *testing.T) {
+	for title, want := range map[string]string{"Nav": "book-nav", "Accessibility": "book-accessibility", "Index": "book-index", "Navigation": "navigation"} {
+		if got := slug(title); got != want {
+			t.Errorf("%s: %s, want %s", title, got, want)
+		}
+	}
+}
+
+// A margin note on a part's title page has the part as its section, and goes in its file.
+func TestANoteOfAPartStaysWithIt(t *testing.T) {
+	element := func(name, id string, children ...*pagetree.Node) *pagetree.Node {
+		return &pagetree.Node{Name: name, Attrs: []pagetree.Attribute{{Name: "id", Value: id}}, Children: children}
+	}
+	part := element("section", "part")
+	pieces := []*piece{{kind: "chapter", content: []*pagetree.Node{element("section", "first")}}, {kind: "part", part: part},
+		{kind: "chapter", part: part, content: []*pagetree.Node{element("section", "last")}}}
+	notes := []*pagetree.Node{element("aside", "n1"), element("aside", "n2")}
+	assigned := assignNotes(pieces, notes, map[string]string{"n1": "part", "n2": "last"})
+	if len(assigned[0]) != 0 || len(assigned[1]) != 1 || len(assigned[2]) != 1 {
+		t.Errorf("notes by file: %v", assigned)
 	}
 }

@@ -106,12 +106,15 @@ func TestPublishWordModeWritesTheWordFile(t *testing.T) {
 	result := Publish(Options{PDF: filepath.Join(output, "paper.pdf"), SourceDirectory: source,
 		SourceFiles: []SourceFile{{Path: "main.tex", SHA256: command.FileDigest(filepath.Join(source, "main.tex"))}},
 		Sources:     func(root string, _ map[string]string) Sources { return &extraSources{root: root} },
-		Directory:   output, Mode: "word", SourceMap: decoded})
+		Directory:   output, Place: filepath.Join(root, "product"), Mode: "word", SourceMap: decoded})
 	word, _ := result.Get("word").(Ordered)
 	if word == nil || word.Get("file") != "paper.synctex.gz" {
 		t.Fatalf("report %v", result)
 	}
-	ReadSynctex(filepath.Join(output, "paper.synctex.gz"))
+	// The files are made in a stage and stand in the product: the sources are named there.
+	if text := string(joinLines(ReadSynctex(filepath.Join(output, "paper.synctex.gz")))); !strings.Contains(text, "/product/sources/main.tex\n") {
+		t.Errorf("the file names no packaged source of the product:\n%s", text)
+	}
 	if message, _ := failure(func() {
 		d := &delivery{}
 		d.word(Options{}, filepath.Join(output, "none.synctex.gz"))
@@ -125,7 +128,7 @@ func TestDeliveryNamesAndPackagesGeneratedAndExternalSources(t *testing.T) {
 	source, output := filepath.Join(root, "src"), filepath.Join(root, "out")
 	extraWrite(t, filepath.Join(source, "main.tex"), "source")
 	extraWrite(t, filepath.Join(output, "paper.aux"), "aux")
-	d := &delivery{pdf: filepath.Join(output, "paper.pdf"), source: source, directory: output,
+	d := &delivery{pdf: filepath.Join(output, "paper.pdf"), source: source, directory: output, place: output,
 		files: map[string]string{"main.tex": "digest"}, entries: []any{},
 		resolver: &extraSources{root: source, translated: map[string]string{"paper.aux": filepath.Join(output, "paper.aux")}}}
 	if got := d.absoluteSource(7, "paper.aux"); got != filepath.ToSlash(filepath.Join(output, "sources", "_generated",

@@ -115,6 +115,16 @@ func TestNamedEmailListIsJoinedByCommasOnly(t *testing.T) {
 	}
 }
 
+// papers5/1416: each name precedes the address it owns, so the order of the authors binds nothing.
+func TestNameBeforeEmailBindsToThatAuthor(t *testing.T) {
+	binder := noteBinder{authors: []FrontAuthor{{Name: "Talal Rahwan"}, {Name: "Shuyue Hu"}}}
+	bound := binder.bind(titleNote{text: "Corresponding authors: Shuyue Hu (sh@x.org), Talal Rahwan (tr@y.org)"}, nil)
+	want := []boundEmail{{email: "sh@x.org", author: 1}, {email: "tr@y.org", author: 0}}
+	if !slices.Equal(bound, want) {
+		t.Errorf("bound %+v, want %+v", bound, want)
+	}
+}
+
 // papers/0072: "Koyo Hayashi∗ \quad\quad Hiroshi Hirai†": two names apart only by space; the raised mark ends the first.
 func TestSplitNamesAtAMarkBeforeTheNextName(t *testing.T) {
 	line := "Koyo Hayashi" + markOpen + "∗" + markClose + " Hiroshi Hirai" + markOpen + "†" + markClose
@@ -331,5 +341,14 @@ func TestWithoutLeadingContactLabel(t *testing.T) {
 	}
 	if rest, _ := extractEmails("Please write to the corresponding author at ann@x.org"); rest != "Please write to the corresponding author at" {
 		t.Errorf("extractEmails mid-sentence: %q", rest)
+	}
+}
+
+// The & of a company's name has no blank beside it; the one between two authors has, or stands behind the mark of the first.
+func TestAnAmpersandWithinAName(t *testing.T) {
+	for line, want := range map[string]int{"AT&T Research": 1, "Ann Lee & Bo Chen": 2, "Ann Lee" + markOpen + "1" + markClose + "&Bo Chen": 2} {
+		if names := splitNames(line); len(names) != want {
+			t.Errorf("%q: %d names %v, want %d", line, len(names), names, want)
+		}
 	}
 }

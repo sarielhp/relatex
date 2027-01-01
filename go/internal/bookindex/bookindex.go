@@ -124,6 +124,7 @@ type projection struct {
 	blocks      map[int64][]BlockInput // reading blocks by flow owner, in order
 	anchors     []anchor
 	byPath      map[string][]anchor
+	issued      issued
 	diagnostics []Diagnostic
 }
 
@@ -195,6 +196,7 @@ func (p *projection) addAnchor(row StreamRow) {
 			fmt.Sprintf("the index entry %q issued on page %s has no paragraph in the reading; its page links lead nowhere", row.Key, a.page)})
 	}
 	p.anchors = append(p.anchors, a)
+	p.issued.add(a)
 	if a.block != "" {
 		p.byPath[a.path] = append(p.byPath[a.path], a)
 	}
@@ -244,7 +246,9 @@ func (p *projection) index(item *source) IndexRecord {
 	result.Status = "aligned"
 	path := []string{}
 	for index, entry := range entries {
-		path = append(path[:min(len(path), entry.Level-1)], Comparable(entry.Term))
+		path = path[:min(len(path), entry.Level-1)]
+		entry = p.issued.named(entry, strings.Join(append(slices.Clone(path), ""), "\x00"), name)
+		path = append(path, Comparable(entry.Term))
 		result.Entries = append(result.Entries, p.entry(entry, strings.Join(path, "\x00"), item.owners[int64(index+1)], name))
 	}
 	return result

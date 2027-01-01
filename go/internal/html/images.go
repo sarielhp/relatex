@@ -10,7 +10,7 @@ import (
 
 func writeImageFilesMap(root string, document map[string]any, directory string) {
 	displayed, originals := figures.Plan(root, document)
-	for _, span := range figures.Occurrences(root, document) {
+	for _, span := range append(figures.Occurrences(root, document), figures.NoticeImages(document)...) {
 		digest, _ := figures.Identity(document, span)
 		relative, named := displayed[digest]
 		if !named {
@@ -20,6 +20,11 @@ func writeImageFilesMap(root string, document map[string]any, directory string) 
 		writeOnce(filepath.Join(directory, relative), data)
 	}
 	writeOriginals(document, directory, originals)
+	small := planSmallRasters(root, document)
+	for _, key := range small.order {
+		entry := small.items[key]
+		writeOnce(filepath.Join(directory, entry.path), entry.data)
+	}
 }
 
 // writeOriginals is PaperImages.write_originals!: a figure's original (a source PDF, a cropped

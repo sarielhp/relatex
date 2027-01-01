@@ -256,14 +256,14 @@ func TestBookSplitsIntoMainAndChapterFiles(t *testing.T) {
 // writeSupportTest writes relatex's Typst where an export's main.typ imports it from.
 func TestChapterImportsDefinesResetState(t *testing.T) {
 	head := "#import \"../prefix.typ\": *\n"
-	if got := chapterImports(head, "text"); got != head {
+	if got := chapterImports(head, "text", ""); got != head {
 		t.Errorf("chapter without reset update changed: %q", got)
 	}
-	got := chapterImports(head, "#ltd-reset.update(a => a)")
+	got := chapterImports(head, "#ltd-reset.update(a => a)", "")
 	if !strings.Contains(got, "#let ltd-reset = state(\"ltd-reset\", ())") {
 		t.Errorf("chapter with reset update lacks the state: %q", got)
 	}
-	gotGet := chapterImports(head, "#context { for c in ltd-reset.get() { c.update(0) } }")
+	gotGet := chapterImports(head, "#context { for c in ltd-reset.get() { c.update(0) } }", "")
 	if !strings.Contains(gotGet, "#let ltd-reset = state(\"ltd-reset\", ())") {
 		t.Errorf("chapter with reset get lacks the state: %q", gotGet)
 	}
@@ -273,11 +273,11 @@ func TestChapterImportsDefinesResetState(t *testing.T) {
 // preamble, not main.typ's settings (books/0003 did not compile: unknown variable ltd-aligned-tags).
 func TestChapterImportsDefinesAlignedTags(t *testing.T) {
 	head := "#import \"../prefix.typ\": *\n"
-	if got := chapterImports(head, "text"); got != head {
+	if got := chapterImports(head, "text", ""); got != head {
 		t.Errorf("chapter without merged displays changed: %q", got)
 	}
-	got := chapterImports(head, "#ltd-aligned-tags(([(1)],), [x], pad => [x])")
-	for _, want := range []string{"#let ltd-tag-below = state(", "#let ltd-aligned-tags(tags, plain, tagged)"} {
+	got := chapterImports(head, "#ltd-aligned-tags(([(1)],), [x], (lead, pad) => [x])", "")
+	for _, want := range []string{"#let ltd-tag-below = state(", "#let ltd-aligned-tags(tags, plain, tagged, "} {
 		if !strings.Contains(got, want) {
 			t.Errorf("chapter with a merged display lacks %q: %q", want, got)
 		}
@@ -291,4 +291,15 @@ func writeSupportTest(t *testing.T, directory string) {
 		t.Fatal(err)
 	}
 	markup.WriteFile(filepath.Join(directory, preambleFile), string(preamble))
+}
+
+// So does the chapter with the contents list, for the function its entries are written with (every book with a list failed to compile).
+func TestChapterImportsDefinesTheContentsEntries(t *testing.T) {
+	const head, rule = "#import \"../prefix.typ\": *\n", "#let ltd-toc(target, depth, body) = body"
+	if got := chapterImports(head, "text", rule); got != head {
+		t.Errorf("chapter without a contents list changed: %q", got)
+	}
+	if got := chapterImports(head, "#ltd-toc(<a>, 0)[One]", rule); !strings.Contains(got, rule) {
+		t.Errorf("chapter with a contents list lacks its function: %q", got)
+	}
 }

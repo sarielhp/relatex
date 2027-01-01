@@ -18,8 +18,8 @@ const FirstDocument = "index.xhtml"
 // document when the page has fewer than two top-level sections or when a split would leave a
 // reference that cannot cross files (an ARIA or table-header id, a drawing's url(#id)). Links to
 // another file's ids are rewritten to name the file.
-func splitPage(p *page) (documents []contentDocument, reason string) {
-	documents, reason = sectionDocuments(p.body)
+func splitPage(p *page, noteSections map[string]string) (documents []contentDocument, reason string) {
+	documents, reason = sectionDocuments(p.body, noteSections)
 	return linkedDocuments(p, documents, reason)
 }
 
@@ -33,7 +33,7 @@ func splitBookPage(p *page, doc *paperdoc.Document, mode string) (documents []co
 			return documents, reason, reason == ""
 		}
 	}
-	documents, reason = splitPage(p)
+	documents, reason = splitPage(p, split.NoteSections(doc))
 	return documents, reason, false
 }
 
@@ -86,7 +86,7 @@ func linkedDocuments(p *page, documents []contentDocument, reason string) ([]con
 // sectionDocuments is the split of the body, or nil and the reason the page stays whole.
 // Footnotes are assigned to the section that first cites them (split.AssignNotes), and each
 // section gets its own title and promoted h1 heading (split.Levelled).
-func sectionDocuments(body *pagetree.Node) ([]contentDocument, string) {
+func sectionDocuments(body *pagetree.Node, noteSections map[string]string) ([]contentDocument, string) {
 	mainIndex, main := childNamed(body, "main")
 	if main == nil {
 		return nil, "the page has no main element"
@@ -99,7 +99,7 @@ func sectionDocuments(body *pagetree.Node) ([]contentDocument, string) {
 	if len(groups) < 2 {
 		return nil, "the document has fewer than two top-level sections"
 	}
-	assigned := split.AssignNotes(groups, main.Children[wrapperIndex+1:])
+	assigned := split.AssignNotes(groups, main.Children[wrapperIndex+1:], noteSections)
 	documents := make([]contentDocument, len(groups))
 	for index, group := range groups {
 		shell := &pagetree.Node{Name: wrapper.Name, Attrs: withoutID(wrapper.Attrs), Children: group}

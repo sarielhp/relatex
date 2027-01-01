@@ -334,6 +334,17 @@ func TestClaimTagsGivesFormulaMaterialTagsToTheirBlock(t *testing.T) {
 	fill.tagTexts = map[int64][]string{5: {text}}
 	fill.claimTags(index)
 	want := []string{"n-math", "n-math", "n-math", "n-math", "n-disp", "n-disp", "n-disp"}
+	// With microtype the record names the brackets alone, too, before and behind the whole (papers6/0741).
+	again := newTreeFill(ownerTreeNodes(document), entities)
+	again.boxes, again.tagTexts = fill.boxes, map[int64][]string{5: {"(", ")", text, "(", ")", text}}
+	claimed := slices.Clone(owners.Pages[0].Leaf)
+	for at := range owners.Pages[0].Leaf {
+		owners.Pages[0].Leaf[at] = 1
+	}
+	again.claimTags(index)
+	if !slices.Equal(owners.Pages[0].Leaf, claimed) {
+		t.Fatalf("named in pieces and whole: %v, want %v", owners.Pages[0].Leaf, claimed)
+	}
 	for at, leaf := range owners.Pages[0].Leaf {
 		if owners.Leaves[leaf-1] != want[at] {
 			t.Fatalf("glyph %d: %q (leaves %v)", at, owners.Leaves[leaf-1], owners.Pages[0].Leaf)

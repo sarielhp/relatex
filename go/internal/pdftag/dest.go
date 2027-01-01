@@ -1,69 +1,28 @@
 package pdftag
 
 import (
-	"slices"
+	"cmp"
+	"math"
 	"strings"
 )
 
 // Structure destinations (PDF/UA-2 8.8): every link and outline item that goes to a place in the
-// document also names the structure element there, the first one at or below the destination.
-
-// placedElement is an element's first content on a page, by its glyph's distance from the top.
-type placedElement struct {
-	top float64
-	ref string
-}
-
-// placements lists, per page, where each element's marked content begins.
-func (w *treeWriter) placements(root *selem) map[int][]placedElement {
-	placed := map[int][]placedElement{}
-	var walk func(element *selem)
-	walk = func(element *selem) {
-		for _, m := range element.mcrs {
-			// An MCR's first is a content ordinal; the painted glyphs are indexed by the
-			// layout's paint index, which differs where the layout skips or adds paints.
-			if m.page < 1 || m.page > len(w.t.prepared) {
-				continue
-			}
-			prepared := w.t.prepared[m.page-1]
-			if prepared.mapper == nil || prepared.failure != "" || m.first >= len(prepared.mapper.mapping) {
-				continue
-			}
-			index := prepared.mapper.mapping[m.first]
-			glyphs := w.t.painted[m.page]
-			if index < 0 || index >= len(glyphs) {
-				continue
-			}
-			placed[m.page] = append(placed[m.page], placedElement{glyphs[index].baseline[1], w.refs[element]})
-		}
-		for _, kid := range element.kids {
-			walk(kid)
-		}
-	}
-	walk(root)
-	for _, list := range placed {
-		slices.SortStableFunc(list, func(a, b placedElement) int {
-			switch {
-			case a.top < b.top:
-				return -1
-			case a.top > b.top:
-				return 1
-			}
-			return 0
-		})
-	}
-	return placed
-}
+// document also names the structure element there: what the document's own references to it lead to (linktargets.go), else
+// the first one the place shows (destplaces.go).
 
 // destinations adds structure destinations to the links and the outline.
 func (w *treeWriter) destinations(root *selem) {
-	resolver := &destResolver{w: w, placed: w.placements(root), root: w.refs[root], pageIndex: map[string]int{}}
+	resolver := &destResolver{w: w, places: w.places(root), root: w.refs[root], pageIndex: map[string]int{}, known: w.t.knownTargets()}
 	for index, p := range w.pages {
 		resolver.pageIndex[p.ref] = index
 	}
+	w.finishMadeLinks(resolver.places)
 	for _, ref := range w.linkRefs {
+		if _, made := w.t.made[ref]; made {
+			continue
+		}
 		dict := copyDict(w.file.refDict(ref))
-		if resolver.retarget(dict) {
+		if resolver.retarget(ref, dict) {
 			w.file.set(ref, dict)
 		}
 	}
@@ -75,7 +34,7 @@ func (w *treeWriter) destinations(root *selem) {
 		if _, isArray := w.file.resolve(open).(pdfArray); isArray {
 			wrapper = pdfDict{"/Dest": open}
 		}
-		if resolver.retarget(wrapper) {
+		if resolver.retarget("", wrapper) {
 			catalog["/OpenAction"] = wrapper["/A"]
 			w.file.set(w.file.root(), catalog)
 		}
@@ -85,9 +44,10 @@ func (w *treeWriter) destinations(root *selem) {
 // destResolver finds the structure element a destination names.
 type destResolver struct {
 	w         *treeWriter
-	placed    map[int][]placedElement
+	places    *elementPlaces
 	root      string
 	pageIndex map[string]int
+	known     func(annot, key string) knownTarget // the element that the document knows an annotation's destination (destKey) to mark
 }
 
 // outline retargets the outline items from first on, and their kids.
@@ -99,7 +59,7 @@ func (r *destResolver) outline(item pdfValue, depth int) {
 			return
 		}
 		changed := copyDict(dict)
-		if r.retarget(changed) {
+		if r.retarget("", changed) {
 			r.w.file.set(ref, changed)
 		}
 		r.outline(dict["/First"], depth+1)
@@ -107,8 +67,9 @@ func (r *destResolver) outline(item pdfValue, depth int) {
 	}
 }
 
-// retarget turns a /Dest or a GoTo action into a GoTo action with a structure destination.
-func (r *destResolver) retarget(dict pdfDict) bool {
+// retarget turns a /Dest or a GoTo action into a GoTo action with a structure destination. annot: the link annotation it is
+// of, "" for another's.
+func (r *destResolver) retarget(annot string, dict pdfDict) bool {
 	action := r.w.file.dict(dict["/A"])
 	dest, hasDest := dict["/Dest"]
 	switch {
@@ -119,7 +80,7 @@ func (r *destResolver) retarget(dict pdfDict) bool {
 	default:
 		return false
 	}
-	target := r.element(dest)
+	target := r.element(dest, r.known(annot, r.w.file.destKey(dict)))
 	if target == nil {
 		return false
 	}
@@ -130,8 +91,8 @@ func (r *destResolver) retarget(dict pdfDict) bool {
 	return true
 }
 
-// element replaces only the page reference with the element at the visual target.
-func (r *destResolver) element(dest pdfValue) pdfArray {
+// element replaces only the page reference with the element a destination marks; one on another page is shown from its top.
+func (r *destResolver) element(dest pdfValue, known knownTarget) pdfArray {
 	explicit := r.explicit(dest, 0)
 	if len(explicit) < 2 {
 		return nil
@@ -142,64 +103,63 @@ func (r *destResolver) element(dest pdfValue) pdfArray {
 		return nil
 	}
 	frame := r.w.file.frameOf(r.w.pages[index])
-	target := r.at(index+1, r.destinationTop(frame, explicit))
-	return append(pdfArray{pdfStringValue(target)}, explicit[1:]...)
+	where := r.place(frame, explicit)
+	where.page = index + 1
+	marked, away := r.places.marked(known, where)
+	target := pdfStringValue(cmp.Or(r.w.refs[marked], r.root))
+	if away { // the search reads the document from its first page
+		if top, stands := r.places.top(marked); stands {
+			left, up := r.w.file.frameOf(r.w.pages[top.page-1]).user(top.x, top.top)
+			return pdfArray{target, pdfStringValue("/XYZ"), pdfNumber(decimal(left)), pdfNumber(decimal(up)), nil}
+		}
+	}
+	return append(pdfArray{target}, explicit[1:]...)
 }
 
-// destinationTop is the first displayed row of the target. A null coordinate
-// retains the viewer's position, which we cannot know. Numeric zero is a real
+// place is where on the displayed page a target begins. A null coordinate retains the viewer's
+// position, which we cannot know: the page's top, or no distance across. Numeric zero is a real
 // coordinate. On quarter turns, user-space x determines the displayed row.
-func (r *destResolver) destinationTop(frame pageFrame, dest pdfArray) float64 {
-	quarter := frame.rotate == 90 || frame.rotate == 270
-	row := func(x, y int) float64 {
-		index := y
-		if quarter {
-			index = x
+func (r *destResolver) place(frame pageFrame, dest pdfArray) place {
+	corner := func(left, top int) place {
+		x, down := math.NaN(), 0.0
+		ux, hasX := r.coordinate(dest, left)
+		uy, hasY := r.coordinate(dest, top)
+		across, row := frame.layout(ux, uy)
+		if frame.rotate == 90 || frame.rotate == 270 {
+			hasX, hasY = hasY, hasX
 		}
-		if index < 2 || index >= len(dest) {
-			return 0
+		if hasX {
+			x = across
 		}
-		number, ok := r.w.file.resolve(dest[index]).(pdfNumber)
-		if !ok {
-			return 0
+		if hasY {
+			down = row
 		}
-		var ux, uy float64
-		if quarter {
-			ux = numberOf(number)
-		} else {
-			uy = numberOf(number)
-		}
-		_, top := frame.layout(ux, uy)
-		return top
+		return place{x: x, top: down}
 	}
+	const none = 0
 	switch textOf(dest[1]) {
 	case "/XYZ":
-		return row(2, 3)
+		return corner(2, 3)
 	case "/FitH", "/FitBH":
-		return row(0, 2)
+		return corner(none, 2)
 	case "/FitV", "/FitBV":
-		return row(2, 0)
+		return corner(2, none)
 	case "/FitR":
 		if len(dest) >= 6 {
-			return min(row(2, 3), row(4, 5))
+			a, b := corner(2, 3), corner(4, 5)
+			return place{x: min(a.x, b.x), top: min(a.top, b.top)}
 		}
 	}
-	return 0
+	return corner(none, none)
 }
 
-// at is the first element whose content begins at or below top on the page, else the page's last,
-// else the document.
-func (r *destResolver) at(number int, top float64) string {
-	list := r.placed[number]
-	for _, entry := range list {
-		if entry.top >= top-1 {
-			return entry.ref
-		}
+// coordinate is a target's number at an index, false for null and for index 0, the page.
+func (r *destResolver) coordinate(dest pdfArray, index int) (float64, bool) {
+	if index == 0 || index >= len(dest) {
+		return 0, false
 	}
-	if len(list) > 0 {
-		return list[len(list)-1].ref
-	}
-	return r.root
+	number, ok := r.w.file.resolve(dest[index]).(pdfNumber)
+	return numberOf(number), ok
 }
 
 // explicit resolves a named destination to its array.

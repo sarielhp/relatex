@@ -33,7 +33,7 @@ func recoverLocation(prefix func() string) {
 	panic(stagefail.Failure{Message: prefix() + ": " + failure.Message})
 }
 
-// WriteAccentFont writes directory/fonts/math-accents.otf when the document's formulas use
+// WriteAccentFont writes the accent fonts into directory/fonts when the document's formulas use
 // the accent font, beside the page whose stylesheet links it. root is the repository root.
 func WriteAccentFont(document map[string]any, directory, root string) {
 	if !AccentFontUsed(document) {
@@ -44,8 +44,10 @@ func WriteAccentFont(document map[string]any, directory, root string) {
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		fail("%v", err)
 	}
-	if err := os.WriteFile(filepath.Join(folder, AccentFile), resource.font, 0o644); err != nil {
-		fail("%v", err)
+	for name, data := range map[string][]byte{AccentFile: resource.font, NarrowFile: resource.narrow} {
+		if err := os.WriteFile(filepath.Join(folder, name), data, 0o644); err != nil {
+			fail("%v", err)
+		}
 	}
 }
 

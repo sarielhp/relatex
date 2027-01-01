@@ -11,8 +11,9 @@ type structureElement struct {
 	parent     string
 	namespace  string
 	kids       pdfArray
-	reference  string
+	references pdfArray
 	alt        string
+	title      string
 	language   string
 	files      []string
 	attributes pdfDict
@@ -23,11 +24,14 @@ func (e *structureElement) dictionary() pdfDict {
 		"/Type": pdfStringValue("/StructElem"), "/S": pdfStringValue("/" + e.role),
 		"/P": pdfStringValue(e.parent), "/NS": pdfStringValue(e.namespace), "/K": clonePDFValue(e.kids),
 	}
-	if e.reference != "" {
-		dict["/Ref"] = pdfArray{pdfStringValue(e.reference)}
+	if len(e.references) != 0 {
+		dict["/Ref"] = clonePDFValue(e.references)
 	}
 	if e.alt != "" {
 		dict["/Alt"] = pdfStringValue(e.alt)
+	}
+	if e.title != "" {
+		dict["/T"] = pdfStringValue(e.title)
 	}
 	if e.language != "" {
 		dict["/Lang"] = pdfStringValue(e.language)
@@ -54,6 +58,7 @@ func (m mcr) reference(page string) pdfDict {
 type objectReference struct {
 	object string
 	page   string
+	key    int // the annotation's StructParent
 }
 
 func (r *objectReference) dictionary() pdfDict {

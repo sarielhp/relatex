@@ -67,8 +67,11 @@ type headingState struct {
 	headingFormats map[headingKey]headingFormat
 	headingPlan    map[string]numbering.HeadingDirective
 	headingInfo    map[string]*headingInfo
+	numbered       bool // whether the plan numbers any heading
 	sectioning     *bool
 	lastHeadings   map[string]string
+	contents       contentsList   // the printed contents list (contents.go)
+	pagesBefore    map[string]int // the last page printed before each main block (pageBefore)
 }
 
 // Level is the heading's level, and whether the node is a heading.
@@ -98,6 +101,11 @@ func (s *headingState) BeginPass(ctx *core.Ctx) {
 	s.shiftedLabels = map[string]string{}
 	s.headingFormats = map[headingKey]headingFormat{}
 	s.headingPlan = planHeadings(ctx, core.Env{})
+	s.numbered = false
+	for _, directive := range s.headingPlan {
+		s.numbered = s.numbered || directive.Numbering != ""
+	}
+	s.contents = indexContents(ctx)
 }
 
 type headingInfo struct {
@@ -403,14 +411,16 @@ func Heading(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	// does not say ("1)"), is text of the title; a numbered label's references keep LaTeX's number
 	// through a link target placed after the title. The directives above still stand: they set up
 	// what follows.
+	mark := headMark(ctx, node, func(cut bool) string { return headTitle(ctx, env, node, info, cut) })
 	if info.runin {
 		lines = append(lines, runinReset(info)...)
+		lines = append(lines, mark...)
 		body := strtext.Strip(ctx.Renderer().Inline(ctx, node.Content, node.ID, info.titleEnd, env))
 		title := runinTitle(ctx, env, node, info, label)
 		if suffix := runinLabelSuffix(ctx, node, info, label); suffix != "" {
 			title = strtext.Strip(title + suffix)
 		}
-		joined := markup.JoinPresent(" ", title, strtext.ProtectStart(body))
+		joined := markup.JoinPresent(" ", contentsAnchor(ctx, node.ID, "#metadata(none) "), title, strtext.ProtectStart(body))
 		if joined != "" {
 			lines = append(lines, joined)
 		}
@@ -421,7 +431,8 @@ func Heading(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 		if pagebreak := headingBreak(ctx, node, info.level); pagebreak != "" {
 			lines = append(lines, pagebreak)
 		}
-		lines = append(lines, headingLine(ctx, info, directive, title, label))
+		lines = append(lines, headingLine(ctx, info, directive, title, label)+contentsAnchor(ctx, node.ID, " "))
+		lines = append(lines, mark...)
 	}
 	// The heading's other labels (\label{sec:a}\label{sec:b}) follow it as link targets.
 	if anchors := ctx.Labels.Anchors(node.ID); anchors != "" {

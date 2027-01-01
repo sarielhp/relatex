@@ -39,7 +39,7 @@ var checkActions = map[string]string{
 	"image_drafts_reviewed": "Review the model drafts: relatex alt review, accept or correct each one on the page, then relatex alt import FILE.",
 	"table_headers":         "Mark each table's header row: a rule under it (\\midrule, \\hline), or say it in relatex/hints.json ({\"tables\": {\"tab:label\": {\"header_rows\": 1}}}).",
 	"document_title":        "Give the document a real title (\\title{…} and \\author{…} with \\maketitle); if the source already has one, relatex's front-matter reading missed it (see frontmatter.unsupported in the conversion diagnostics).",
-	"images_of_text":        "Set the text as text (prose, a table or a formula) instead of a picture, or say it in the caption.",
+	"images_of_text":        "See each picture under \"Pictures that hold text\": what it says belongs in its description.",
 	"use_of_color":          "Say in words, markers or patterns what each colour says (WCAG 1.4.1); or, when the figure already does, attest the caption in relatex/hints.json (colour_captions; the lint gives the line).",
 }
 
@@ -81,6 +81,7 @@ func Page(in Inputs) string {
 		html.EscapeString(in.Version), html.EscapeString(in.Date), html.EscapeString(in.Main))
 	writeClaims(&out, Claims(in))
 	writeOpenItems(&out, web, in)
+	writePictureMessages(&out, web)
 	writeAttested(&out, web)
 	writeSourceItems(&out, in)
 	writeProvenance(&out, ProvenanceRows(in))
@@ -92,7 +93,7 @@ func Page(in Inputs) string {
 }
 
 func writeClaims(out *strings.Builder, claims []Claim) {
-	out.WriteString("<h2>Claims</h2>\n<table><caption>The conformance each output reaches</caption>\n" +
+	out.WriteString("<h2 id=\"claims-heading\">Claims</h2>\n<div class=\"table-scroll\" role=\"region\" aria-labelledby=\"claims-heading\" tabindex=\"0\"><table><caption>The conformance each output reaches</caption>\n" +
 		"<thead><tr><th scope=\"col\">Output</th><th scope=\"col\">Standard</th><th scope=\"col\">Result</th></tr></thead><tbody>\n")
 	for _, claim := range claims {
 		result := "<strong class=\"pass\">Claimed: " + html.EscapeString(claim.Reached) + "</strong>"
@@ -111,12 +112,12 @@ func writeClaims(out *strings.Builder, claims []Claim) {
 		}
 		fmt.Fprintf(out, "<tr><th scope=\"row\">%s</th><td>%s</td><td>%s</td></tr>\n", output, html.EscapeString(claim.Target), result)
 	}
-	out.WriteString("</tbody></table>\n")
+	out.WriteString("</tbody></table></div>\n")
 }
 
 // writeOpenItems lists the measured outputs' open items with what to do.
 func writeOpenItems(out *strings.Builder, web *WebReport, in Inputs) {
-	out.WriteString("<h2>Open items in the outputs</h2>\n")
+	out.WriteString("<h2 id=\"open-items-heading\">Open items in the outputs</h2>\n")
 	rows := []string{}
 	if web != nil {
 		for _, item := range web.OpenItems {
@@ -138,10 +139,10 @@ func writeOpenItems(out *strings.Builder, web *WebReport, in Inputs) {
 		out.WriteString("<p>None.</p>\n")
 		return
 	}
-	out.WriteString("<table><caption>What the checks found, and what closes it</caption>\n<thead><tr><th scope=\"col\">Output</th>" +
+	out.WriteString("<div class=\"table-scroll\" role=\"region\" aria-labelledby=\"open-items-heading\" tabindex=\"0\"><table><caption>What the checks found, and what closes it</caption>\n<thead><tr><th scope=\"col\">Output</th>" +
 		"<th scope=\"col\">Item</th><th scope=\"col\">Count</th><th scope=\"col\">What to do</th></tr></thead><tbody>\n")
 	out.WriteString(strings.Join(rows, ""))
-	out.WriteString("</tbody></table>\n")
+	out.WriteString("</tbody></table></div>\n")
 }
 
 func itemRow(output, item, count, action string) string {
@@ -154,6 +155,7 @@ func writeSourceItems(out *strings.Builder, in Inputs) {
 	out.WriteString("<h2>Items in your source</h2>\n")
 	if in.LintNote != "" {
 		out.WriteString("<p>" + html.EscapeString(in.LintNote) + "</p>\n")
+		writeReportTables(out, in.Web)
 		return
 	}
 	if len(in.Lint) == 0 {
@@ -173,9 +175,7 @@ func writeSourceItems(out *strings.Builder, in Inputs) {
 	kinds, byKind := groupItems(in.Lint)
 	for _, kind := range kinds {
 		fmt.Fprintf(out, "<h3>%s (%d)</h3>\n<ul class=\"items\">\n", html.EscapeString(kindTitle(kind)), len(byKind[kind]))
-		for _, item := range byKind[kind] {
-			writeLintItem(out, item)
-		}
+		writeKindItems(out, kind, byKind[kind])
 		out.WriteString("</ul>\n")
 	}
 }
@@ -219,7 +219,7 @@ func kindTitle(kind string) string {
 }
 
 func writeProvenance(out *strings.Builder, rows []Provenance) {
-	out.WriteString("<h2>Where the descriptions came from</h2>\n<table><caption>Counts by origin: your source, your " +
+	out.WriteString("<h2 id=\"provenance-heading\">Where the descriptions came from</h2>\n<div class=\"table-scroll\" role=\"region\" aria-labelledby=\"provenance-heading\" tabindex=\"0\"><table><caption>Counts by origin: your source, your " +
 		"relatex/alt.toml entries, model drafts you reviewed, drafts reviewed by AI and sampled by you (sampled), unreviewed drafts, what relatex inferred or detected, and none" +
 		"</caption>\n<thead><tr><th scope=\"col\">What</th>")
 	for _, origin := range Origins {
@@ -233,7 +233,7 @@ func writeProvenance(out *strings.Builder, rows []Provenance) {
 		}
 		out.WriteString("</tr>\n")
 	}
-	out.WriteString("</tbody></table>\n<p>Only the source, your entries and the drafts you reviewed count as yours; a " +
+	out.WriteString("</tbody></table></div>\n<p>Only the source, your entries and the drafts you reviewed count as yours; a " +
 		"sampled draft was reviewed by AI judges and closed after a clean random sample you checked, not read by you one by one; an " +
 		"unreviewed draft keeps the web page and the EPUB from their claim.</p>\n")
 }
@@ -248,4 +248,7 @@ th,td{border:1px solid var(--line);padding:.35rem .5rem;text-align:left;vertical
 td.number{text-align:right;font-variant-numeric:tabular-nums}
 .pass{color:var(--pass)}.open{color:var(--open)}.meta,.file,.fix{color:var(--muted)}
 ul.items li{margin:.4rem 0}code{font-size:.9em;overflow-wrap:anywhere}
+main{overflow-wrap:anywhere}
+.table-scroll{max-width:100%;overflow-x:auto;overflow-wrap:normal}
+.table-scroll:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 a:focus-visible{outline:2px solid currentColor;outline-offset:2px}`

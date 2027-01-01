@@ -2,7 +2,7 @@
   "id": "m1-frozen-fixtures-v2",
   "version": 2,
   "oracle_origin": "v1 unchanged cases plus independently checked stage-9 gather/text-QED experiments; docs/evidence/m1-negative-resolution; basic refrozen 2026-11-13 under the 2026-11-01 kernel (ids shift by one candidate, metadata_language added by decision 080; same text and structure); row_unsupported (alignat rows) supported 2026-11-27 as math_rows_unsupported was in decision 009: the collector prints no diagnostic for it and the product numbers both rows and links both references (decision 196: a negative verdict needs a printed diagnostic)",
-  "toolchain_fingerprint": "16e0cda51309e7553d20fb68c952e4d38d1ddbe0eadea99f29b2052cf77f4b58",
+  "toolchain_fingerprint": "3ec6d166126fadc14131510ae12396de80512a8b307a791adffcabde36212fd5",
   "cases": [
     {
       "fixture": "basic",

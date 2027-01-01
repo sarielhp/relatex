@@ -3,6 +3,7 @@ package tables
 import (
 	"math"
 	"slices"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -456,8 +457,7 @@ func (e *rich) selectedSpans(table any, rows []*NativeRow) (selected, unprinted 
 }
 
 func (e *rich) projectTable(table any, rows []*NativeRow) {
-	rows = slices.Clone(rows)
-	slices.SortStableFunc(rows, func(a, b *NativeRow) int { return compareLists(rowOrder(a), rowOrder(b)) })
+	rows = printedOrder(rows)
 	e.verifyNativeCoverage(table, rows)
 	selected, unprinted := e.selectedSpans(table, rows)
 	if len(selected) == 0 && e.pageDecoration(rows) {
@@ -546,7 +546,7 @@ func (e *rich) cellContent(spans []*Span) (map[string][]*Span, []string) {
 	result := map[string][]*Span{}
 	for _, id := range order {
 		canonical := e.canonicalCellCopy(byCell[id])
-		lines := e.rowLines(e.origin(canonical[0]).Cell, blockBreaks(canonical, blocks))
+		lines := e.rowLines(e.origin(canonical[0]).Cell, e.paragraphsApart(canonical, blocks))
 		trimmed, offset := trimCellContent(lines)
 		result[id] = trimmed
 		lists := e.listScope.cellLists(lines[offset : offset+len(trimmed)])
@@ -576,12 +576,23 @@ func (e *rich) canonicalCellCopy(spans []*Span) []*Span {
 	}
 	canonical := copies[copyOrder[0]]
 	for _, name := range copyOrder[1:] {
-		if !sameSpansWithoutOccurrences(copies[name], canonical) {
+		if !repeatsCell(copies[name], canonical) {
 			fail("Repeated table cell changed retained content")
 		}
 		e.repeatedMath = append(e.repeatedMath, mathOccurrences(copies[name])...)
 	}
 	return canonical
+}
+
+// repeatsCell: a later print of a cell reads what its first one reads. The grid of a table nested in the cell holds the rows of
+// all the prints and stands in the first print alone (adoptNested); tablemodel.RowPrint gives each print its rows, or declares the
+// loss.
+func repeatsCell(later, first []*Span) bool {
+	nested := func(sp *Span) bool { return sp.Type == "table_grid" }
+	if !slices.ContainsFunc(later, nested) {
+		first = slices.DeleteFunc(slices.Clone(first), nested)
+	}
+	return sameSpansWithoutOccurrences(later, first)
 }
 
 // spanBlocks maps each reading span to the position of the block that holds it.
@@ -609,14 +620,15 @@ func blockBreaks(content []*Span, blocks map[*Span]int) []*Span {
 	return result
 }
 
-// wordsMeet: the left text span ends and the right one starts with a letter or digit.
+// wordsMeet: the left text span ends and the right one starts with a letter or digit, or a letter stands right behind the sign that ends
+// words ("One:" beside a small page).
 func wordsMeet(left, right *Span) bool {
 	if left.Type != "text" || right.Type != "text" || left.LineBreak {
 		return false
 	}
 	end, _ := utf8.DecodeLastRuneInString(left.Text)
 	start, _ := utf8.DecodeRuneInString(right.Text)
-	return isWordRune(end) && isWordRune(start)
+	return isWordRune(end) && isWordRune(start) || strings.ContainsRune(".:;,!?", end) && unicode.IsLetter(start)
 }
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

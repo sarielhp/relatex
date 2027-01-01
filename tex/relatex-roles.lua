@@ -134,7 +134,8 @@ local entry_stack = {}
 local group = 1
 local atletter
 
--- The chosen profile's entries, for the periphery module relatex-role-paircmd (which sets M.paircmd).
+-- The chosen profile and its entries, for the periphery modules relatex-role-paircmd (which sets M.paircmd) and relatex-role-switches (M.switches).
+function M.chosen() return profile end
 function M.entries() return profile and profile.entries end
 function M.emit_record(kind, record) if emit then emit(kind, record) end end
 
@@ -284,6 +285,7 @@ local function install_entry(entry)
   elseif entry.how == 'slot' and not defined(macro) then
     entry.undefined = macro
   end
+  if M.switches then M.switches.install_entry(entry) end
   local steps = entry.split and (entry.split.before or entry.split.at)
   for _, name in ipairs(type(steps) == 'table' and steps or {steps}) do
     if not entry.undefined and defined(name) then
@@ -363,7 +365,7 @@ function M.profile()
 end
 
 -- A value that ends with \\ (spaces aside) ends a table row.
-local function ends_row(macro)
+function M.ends_row(macro)
   local body = (token.get_macro(macro) or ''):gsub('%s+$', '')
   return body:sub(-2) == '\\\\'
 end
@@ -388,12 +390,16 @@ end
 -- the class typesets with \the (jheppub's \auth@toks): its value is bracketed the same way.
 function M.title_begin()
   if not profile then return end
+  if M.switches then M.switches.title_begin() end
   for _, entry in ipairs(profile.entries) do
     if entry.slots then
       wrap_slots(entry)
     elseif entry.how == 'slot' and not entry.undefined and not entry.during then
-      if entry.row_open then entry.open = ends_row(entry.macro) end
-      tex_run(string.format('\\ltd@role@wrapslot%s{%d}{\\%s}', entry.open and 'open' or '', entry.index, entry.macro))
+      if entry.row_open then entry.open = M.ends_row(entry.macro) end
+      -- An empty value (\author{}) is left unbracketed (\ltd@role@wrapslot) and prints nothing: no loss.
+      local value = token.get_macro(entry.macro)
+      entry.blank = entry.blank ~= false and (value == '' or value == '\\@empty ')
+      tex_run(string.format('\\ltd@role@wrapslot%s{%d}{\\%s}', entry.open and 'open' or entry.plain and 'plain' or '', entry.index, entry.macro))
       if entry.split and entry.split.token then tex_run('\\ltd@role@andstep') end
     elseif entry.how == 'toks' and not entry.undefined then
       for _, name in ipairs(entry.registers) do
@@ -427,6 +433,21 @@ function M.title_end()
     end
   end
   tex_run(table.concat(restore))
+  if M.switches then M.switches.title_end() end
+end
+
+-- The mark of a `plain` entry ends with the group it began in: a class that takes the value apart may set its end elsewhere (siamart sets what
+-- follows \thanks into the note). In a table a \\ of the value ends the group, and the mark goes on.
+local ROW_ENDS = {'@tabularcr', '@arraycr', '@stackcr', 'LT@tabularcr'}
+local function in_table()
+  local newline = token.get_macro('\\')
+  for _, name in ipairs(ROW_ENDS) do
+    if newline and newline == token.get_macro(name) then return true end
+  end
+  return false
+end
+local function mark(grouped, attribute, value)
+  if grouped then tex.setattribute(attribute, value) else tex.setattribute('global', attribute, value) end
 end
 
 function M.enter_entry(index)
@@ -436,12 +457,13 @@ function M.enter_entry(index)
   -- entry closes it, unless that entry is nested: typeset inside the slot's value (IEEEtran's \IEEEmembership in \@author).
   local current = profile.entries[tex.getattribute(entry_attribute)]
   if current and current.open and not entry.nested then M.leave_entry() end
+  local grouped = entry.plain and not in_table()
   entry_stack[#entry_stack + 1] = {tex.getattribute(entry_attribute) or UNSET, tex.getattribute(inst_attribute) or UNSET,
-    tex.getattribute(call_attribute) or UNSET}
+    tex.getattribute(call_attribute) or UNSET, grouped, entry = index}
   entry.ran = entry.ran + 1
-  tex.setattribute('global', entry_attribute, index)
+  mark(grouped, entry_attribute, index)
   -- A nested entry belongs to the author whose block it is typeset in.
-  local inst = entry.how == 'list' and group or 1
+  local inst = entry.how == 'list' and group or M.switches and M.switches.group(entry) or 1
   -- A class that sets each \author where it is called, each followed by its own \address lines (iopart): every call of
   -- an `each_call` entry is the next author, and an entry `of` it belongs to the author its last call set.
   if entry.each_call then inst = entry.ran end
@@ -451,21 +473,32 @@ function M.enter_entry(index)
   end
   if entry.split and entry.split.before then inst = 0 end
   if entry.nested and current then inst = tex.getattribute(inst_attribute) or 1 end
-  tex.setattribute('global', inst_attribute, inst)
-  tex.setattribute('global', call_attribute, entry.how == 'between' and entry.ran or UNSET)
+  mark(grouped, inst_attribute, inst)
+  mark(grouped, call_attribute, entry.how == 'between' and entry.ran or UNSET)
   local t = tree()
   if t then t.open_scope('role', {role = entry.role, entry = index, inst = inst, profile = profile.name}) end
 end
 
-function M.leave_entry()
+function M.top_entry() return entry_stack[#entry_stack] end
+function M.mark_call(number) tex.setattribute('global', call_attribute, number) end
+
+function M.pop_entry()
   local previous = table.remove(entry_stack)
   local t = tree()
   if previous and t then t.close_scope('role') end
   if previous then
-    tex.setattribute('global', entry_attribute, previous[1])
-    tex.setattribute('global', inst_attribute, previous[2])
-    tex.setattribute('global', call_attribute, previous[3])
+    mark(previous[4], entry_attribute, previous[1])
+    mark(previous[4], inst_attribute, previous[2])
+    mark(previous[4], call_attribute, previous[3])
   end
+end
+
+-- What began an entry ends it, and with it the switch on top of it (relatex-role-switches.lua).
+function M.leave_entry()
+  local top = M.top_entry()
+  if top and top.switch then M.pop_entry() end
+  M.pop_entry()
+  if top and M.switches then M.switches.left(top.entry) end
 end
 
 -- The typed text of an entry whose class prints it in a case of its own (\ltd@role@typed): the printed-facts reading of
@@ -618,7 +651,7 @@ local function entry_reason(entry)
   -- An untapped entry: the class prints the role where no mark reaches it (jaa's addresses, token registers).
   if entry.how == 'untapped' then return 'untapped: ' .. (entry.why or 'no tap') end
   if entry.undefined then return 'tap undefined: ' .. entry.undefined end
-  if entry.ran == 0 and entry.items == 0 then return 'tap not executed' end
+  if entry.ran == 0 and entry.items == 0 then return entry.blank and 'empty value' or 'tap not executed' end
   if entry.items == 0 then return 'no glyphs' end
 end
 
@@ -633,6 +666,7 @@ function M.finish_entries()
       ran = entry.ran, case = entry.case, lines = entry.lines, label = entry.label, unobserved = why}
     if not why then record.items, record.spans = entry.items, entry.spans end
     record.typed = entry.typed_text
+    if M.switches then M.switches.finish_entry(entry, record) end
     emit('role', record)
   end
 end

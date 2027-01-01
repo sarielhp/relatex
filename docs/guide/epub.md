@@ -29,9 +29,9 @@ EPUB/fonts/...otf            the fonts, as files
 - **XHTML with MathML.** Formulas are MathML, each with a text alternative. There are no scripts.
   The package opens in the light palette; a reading system brings its own night mode.
 - **Figures** are SVG, PNG or JPEG files: the ones the reading page shows. A figure's original
-  (for example the source PDF) is not in the package; it is in `html/figs/` of the output.
+  (for example the source PDF) is not in the package; a conversion with HTML puts it in `html/figs/`.
 - **Fonts** are the paper's own font files, as OpenType or TrueType files in `EPUB/fonts/`.
-  reLaTeX never turns a font into data inside the text ([why](../design-faq.md#figures-and-fonts)).
+  reLaTeX never turns a font into data inside the text ([why fonts stay files](../design-faq.md#figures-and-fonts)).
 - **The navigation document** has the table of contents, the landmarks and a page list that
   follows the page numbers of the PDF reLaTeX read.
 - **Metadata**: title, author, language, the PDF the page numbers come from (its SHA-256 is
@@ -76,5 +76,5 @@ reproduce is in the run report and the diagnostics ([Diagnostics](diagnostics.md
 relatex export json-gz/document.json.gz --output out --format epub
 ```
 
-An export made this way has no page list; convert to get one. See [The document
-model](document-model.md).
+An export made this way has no page list; convert to get one. See
+[The document model](document-model.md).

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"crypto/rand"
 	"os"
 	"path/filepath"
@@ -200,8 +201,9 @@ func diagnosticsText(lines []string, colour bool, widths ...int) string {
 	return strings.Join(painted, "\n")
 }
 
-// shorten: directories named in the message, when long, become short links to them; a file in
-// one keeps its name after the same link; a path under the home directory starts with ~.
+// shorten: relatex's own work directories named in the message, when long, become short links to them; a file in
+// one keeps its name after the same link; a path under the home directory starts with ~. A directory of the author's
+// is named as it is: nobody knows it by a link.
 func shorten(message string) string {
 	links := map[string]string{}
 	var builder strings.Builder
@@ -223,11 +225,16 @@ func shorten(message string) string {
 	return builder.String()
 }
 
+// ownDirectory is whether a path is in relatex's cache or in the projects directory.
+func ownDirectory(path string) bool {
+	return within(path, []string{command.CacheRoot(), cmp.Or(os.Getenv("RELATEX_PROJECTS_DIR"), command.CacheRoot())})
+}
+
 // shortPath is one path as a person reads it: under ~, or a long directory's short link, a file
 // under that link.
 func shortPath(links map[string]string, path string) string {
 	short := homeShorten(path)
-	if len(short) <= longPath {
+	if len(short) <= longPath || !ownDirectory(path) {
 		return short
 	}
 	info, err := os.Stat(path)

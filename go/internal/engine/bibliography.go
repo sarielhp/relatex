@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sarielhp/relatex/internal/bibstyle"
 	"github.com/sarielhp/relatex/internal/command"
 )
 
@@ -28,12 +29,8 @@ func (p *Probe) bibliographyRequest(b build) []string {
 		}
 		return []string{"biber", command.FileDigest(bcf)}
 	}
-	aux := filepath.Join(b.output, b.job+".aux")
-	if !isFile(aux) {
-		return nil
-	}
 	records := []string{}
-	for _, line := range lines(readLog(aux)) {
+	for _, line := range lines(strings.ToValidUTF8(bibstyle.Auxiliary(b.output, b.job), "\uFFFD")) {
 		if bibliographyRecord.MatchString(line) {
 			records = append(records, line)
 		}
@@ -183,6 +180,11 @@ func (p *Probe) updateBibliography(b build, bibliography []string, log string) [
 		if bibliographyDigest(b) == "" {
 			bibliography = nil
 		}
+	}
+	if bibliography == nil && p.seed != nil && p.seed.retryPlain {
+		// The bibliography of the last build was a start only. A processor that fails must not leave it in place, and a document
+		// that asks for no processor any more has no claim to it.
+		check(removeIfPresent(filepath.Join(b.output, b.job+".bbl")))
 	}
 	if signature := p.bibliographyRequest(b); signature != nil && !slices.Equal(signature, bibliography) {
 		p.runBibliography(b, signature[0])

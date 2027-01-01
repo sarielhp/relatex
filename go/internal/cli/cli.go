@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -81,9 +82,6 @@ func Run(root string, arguments []string, stdout io.Writer, stderr *os.File) (st
 	if !handles(arguments) {
 		stagefail.Fail("%s was a development command of the archived Ruby relatex; relatex does not have it", arguments[0])
 	}
-	if len(arguments) > 0 && arguments[0] == "verify" {
-		stagefail.Fail("%s", acceptanceRefusal)
-	}
 	current := newSession(root, stdout, stderr)
 	app := current.app()
 	if err := app.Execute(legacySynctex(arguments)); err != nil {
@@ -123,7 +121,17 @@ func (s *session) report(stdout io.Writer, stderr io.Writer, colour bool) int {
 		}
 	}
 	human := summary != "" || s.convert.human || (s.human != nil && !s.asReport)
-	return exitStatus(toString(result.Get("status")), human)
+	status := exitStatus(toString(result.Get("status")), human)
+	if s.convert.verified == nil {
+		return status
+	}
+	// The JSON run report has stdout to itself.
+	out := stdout
+	if !human {
+		out = stderr
+	}
+	write(out, s.convert.verified.text)
+	return cmp.Or(status, s.convert.verified.status)
 }
 
 // exitStatus is 1 for a failed run. A run that wrote its products with diagnostics is 3 in a
@@ -173,9 +181,13 @@ func finish(stdout io.Writer, stderr *os.File, colour bool, status *int) {
 	}
 	switch typed := recovered.(type) {
 	case *exitRequest:
-		write(stdout, typed.stdout)
+		_, err := io.WriteString(stdout, typed.stdout)
 		write(stderr, typed.stderr)
 		*status = typed.status
+		if err != nil && typed.status == 0 {
+			warn(stderr, failureOutput(fmt.Sprintf("the output was not written: %v", err), colour, terminalWidth(stderr)))
+			*status = 1
+		}
 	case usageFailure:
 		warn(stderr, "Error: "+typed.message)
 		*status = 2

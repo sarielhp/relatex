@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/sarielhp/relatex/internal/alttext"
 	"github.com/sarielhp/relatex/internal/authordir"
@@ -295,12 +294,6 @@ func approvedFigures(figures []a11ySaveFigure) []a11ySaveFigure {
 		}
 	}
 	return approved
-}
-
-func (a *app) writeReviewFile(figures []a11ySaveFigure) error {
-	path := filepath.Join(a.paperDir, filepath.FromSlash(authordir.AltReview))
-	content := renderReviewFile(figures, time.Now().Format("2006-01-02"))
-	return authordir.WriteFile(path, ".alt-review-*", []byte(content))
 }
 
 func (a *app) handlePaperPDF(w http.ResponseWriter, r *http.Request) {

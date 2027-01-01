@@ -1,8 +1,11 @@
 package mathexport
 
 import (
+	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/sarielhp/relatex/internal/mathml"
 )
 
 // The collector ends a word of \text at a font kern: TeX's font shaping writes the kerning (and
@@ -30,29 +33,51 @@ func joinTextRuns(row *Node) {
 	if row.Name != "mrow" || row.Parent == nil || row.Parent.Name != "mpadded" {
 		return
 	}
+	if verticalDots(row) {
+		return
+	}
 	kept := []*Node{}
-	var previous *Node
-	previousOffset := 0.0
+	var previous textPiece
 	for _, child := range row.Elements() {
-		text, offset, placed := placedText(child)
-		if placed && previous != nil && kernBetween(tokenString(previous), tokenString(text), offset-previousOffset) {
-			previous.SetText(tokenString(previous) + tokenString(text))
+		piece, ok := placedText(child)
+		if ok && previous.text != nil && kernBetween(previous, piece) {
+			previous.text.join(piece.text)
+			previous.takeSpace(piece)
 			continue
 		}
 		kept = append(kept, child)
-		previous, previousOffset = text, offset
+		previous = piece
 	}
 	row.setElements(kept)
 }
 
+// takeSpace gives a joined text the space after its last piece.
+func (p *textPiece) takeSpace(last textPiece) {
+	if !last.spaced {
+		return
+	}
+	p.spaced = true
+	if own := last.text.Parent; own.Has(printedSpace) {
+		p.text.Parent.SetAttribute(printedSpace, own.Get(printedSpace))
+		return
+	}
+	if _, space, found := strings.Cut(last.text.Get("style"), spaceStyle); found {
+		appendStyle(p.text, spaceStyle+space)
+	}
+}
+
 // kernBetween reports whether two pieces sit one against the other as a font kern leaves them: no
-// space at the edges, no bracket against a word (a bracket is never kerned into a word without a
-// space: "by" and "(3.24)"), and an offset step no wider than the left piece's advance and a kern.
-func kernBetween(left, right string, step float64) bool {
-	if edgeSpace(left, false) || edgeSpace(right, true) || bracketEdge(left, right) {
+// space at the edges, one face, no bracket against a word (a bracket is never kerned into a word without a
+// space: "by" and "(3.24)"), one line, and an offset step no wider than the left piece's advance and a kern.
+func kernBetween(previous, piece textPiece) bool {
+	left, right := tokenString(previous.text), tokenString(piece.text)
+	if previous.spaced || previous.text.Get("class") != piece.text.Get("class") || !near(previous.y, piece.y) || edgeSpace(left, false) || edgeSpace(right, true) || bracketEdge(left, right) {
 		return false
 	}
-	return step <= (glyphEm(left)+kernBound)*textSizeBound
+	if slices.Contains(strings.Fields(previous.text.Get("class")), mathml.SmallCapsClass) {
+		left = strings.ToUpper(left) // Small capitals are as wide as capitals: 0.59 em where a small letter has 0.49.
+	}
+	return piece.x-previous.x <= (glyphEm(left)+kernBound)*textSizeBound
 }
 
 // bracketEdge reports an opening bracket after, or a closing bracket before, a letter or digit.
@@ -86,28 +111,27 @@ func glyphEm(text string) float64 {
 	return total
 }
 
+// textPiece is a text piece of a box and where it begins, in points from the box's left end and baseline.
+type textPiece struct {
+	text *Node
+	x, y float64
+	// spaced is whether print has a space after it (wordRoom).
+	spaced bool
+}
+
 // placedText is a text piece the collector pinned in its box: an mpadded of zero size with a
-// length offset holding one mtext, as its placed() writes every piece of a \text box. It gives
-// the text and the offset.
-func placedText(piece *Node) (*Node, float64, bool) {
-	if piece.Name != "mpadded" {
-		return nil, 0, false
+// length offset holding one mtext, as its placed() writes every piece of a \text box.
+func placedText(piece *Node) (textPiece, bool) {
+	if !pinnedPiece(piece) {
+		return textPiece{}, false
 	}
-	for _, name := range []string{"width", "height", "depth"} {
-		value, ok := pointValue(piece, name)
-		if !ok || value != 0 {
-			return nil, 0, false
-		}
-	}
-	offset, ok := pointValue(piece, "lspace")
-	if !ok {
-		return nil, 0, false
-	}
+	offset, _ := pointValue(piece, "lspace")
 	inner := piece.Elements()
 	if len(inner) != 1 || inner[0].Name != "mtext" || len(inner[0].Elements()) != 0 {
-		return nil, 0, false
+		return textPiece{}, false
 	}
-	return inner[0], offset, true
+	height, _ := pointValue(piece, "voffset")
+	return textPiece{inner[0], offset, height, piece.Has(printedSpace) || strings.Contains(inner[0].Get("style"), spaceStyle)}, true
 }
 
 // edgeSpace reports whether text begins (first) or ends with a space, or is empty: a word
@@ -122,4 +146,18 @@ func edgeSpace(text string, first bool) bool {
 		character = runes[len(runes)-1]
 	}
 	return unicode.IsSpace(character)
+}
+
+// pinnedPiece reports whether a node is a box without a size at a place of its own.
+func pinnedPiece(piece *Node) bool {
+	if piece.Name != "mpadded" {
+		return false
+	}
+	for _, name := range []string{"width", "height", "depth"} {
+		if value, ok := pointValue(piece, name); !ok || value != 0 {
+			return false
+		}
+	}
+	_, ok := pointValue(piece, "lspace")
+	return ok
 }

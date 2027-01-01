@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode"
+	"unicode/utf8"
 
+	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/pagetree"
 )
 
@@ -27,13 +30,19 @@ type PageMark struct {
 	TextOffset int64
 	Word       string
 	Before     string
+	// Split: Before is a formula broken across the previous page and this one; the package declares it.
+	Split bool
+	// Float: the page holds only floats set inside a running paragraph. Inside is that paragraph on the mark of
+	// the page it resumes on: the inline marker goes into it, ahead of the floats' markers, else it stays at Node.
+	Float  bool
+	Inside string
 }
 
 // PageMarksValue is the marks as a plain value, for the export cache's configuration.
 func PageMarksValue(marks []PageMark) []any {
 	value := make([]any, len(marks))
 	for index, mark := range marks {
-		value[index] = []any{mark.Page, mark.Label, mark.Node, mark.TextOffset, mark.Word, mark.Before}
+		value[index] = []any{mark.Page, mark.Label, mark.Node, mark.TextOffset, mark.Word, mark.Before, mark.Split, mark.Float, mark.Inside}
 	}
 	return value
 }
@@ -98,12 +107,13 @@ var flowParents = map[string]bool{"div": true, "section": true, "main": true, "a
 // that precedes an earlier page's inline marker in the same block: the inversion is then the
 // page-list check's to report, never a licence to move the marker to the block's end, after its
 // own page's words.
-func markPages(documents []contentDocument, marks []PageMark) []pageEntry {
+func markPages(documents []contentDocument, marks []PageMark) ([]pageEntry, []any) {
 	if len(marks) == 0 || len(documents) == 0 {
-		return nil
+		return nil, []any{}
 	}
 	places := blockPlaces(documents)
 	elements := elementPlaces(documents)
+	floats := floatPages{declared: []any{}, elements: elements}
 	taken := documentIDs(documents)
 	end := endPlace(documents)
 	entries := []pageEntry{}
@@ -121,7 +131,13 @@ func markPages(documents []contentDocument, marks []PageMark) []pageEntry {
 			entries = append(entries, insertMarker(documents, at, each, taken))
 		}
 		waiting = waiting[:0]
-		if entry, done := insertInlineMarker(documents, elements, mark, taken); done {
+		inline := mark
+		if mark.Inside != "" {
+			inline.Node = mark.Inside
+		}
+		entry, done := insertInlineMarker(documents, elements, inline, taken)
+		floats.follow(mark, done)
+		if done {
 			entries = append(entries, entry)
 			continue
 		}
@@ -130,7 +146,44 @@ func markPages(documents []contentDocument, marks []PageMark) []pageEntry {
 	for _, mark := range waiting {
 		entries = append(entries, insertMarker(documents, end, mark, taken))
 	}
-	return entries
+	return entries, floats.declared
+}
+
+// floatPages collects the pages that hold only a float inside a running paragraph: declared, and those the next page
+// still decides.
+type floatPages struct {
+	declared []any
+	pending  []PageMark
+	elements map[string]elementPlace
+}
+
+// follow takes the next mark, and whether its marker went inline. The floats' pages before it are declared only when
+// its marker went ahead of theirs: a float set before the paragraph that runs over its page, as one of the section before, is in order.
+func (f *floatPages) follow(mark PageMark, inline bool) {
+	if mark.Float {
+		f.pending = append(f.pending, mark)
+		return
+	}
+	if inline && mark.Inside != "" {
+		paragraph := f.elements[mark.Inside]
+		for _, float := range f.pending {
+			if own, ok := f.elements[float.Node]; !ok || own.order > paragraph.order {
+				f.declared = append(f.declared, ojson.Object{{"page", float.Page}, {"block", float.Node}})
+			}
+		}
+	}
+	f.pending = f.pending[:0]
+}
+
+// splitFormulaPages declares the pages that begin inside a formula, whose markers stand before it.
+func splitFormulaPages(marks []PageMark) []any {
+	declared := []any{}
+	for _, mark := range marks {
+		if mark.Split {
+			declared = append(declared, ojson.Object{{"page", mark.Page}, {"formula", mark.Before}})
+		}
+	}
+	return declared
 }
 
 // documentIDs are the ids the content documents use.
@@ -168,11 +221,11 @@ func insertMarker(documents []contentDocument, at place, mark PageMark, taken ma
 }
 
 // elementPlace is an element by id and its ancestors (the body as nil, then each element down
-// to the element itself).
+// to the element itself), and how many elements with an id come before it.
 type elementPlace struct {
-	document int
-	node     *pagetree.Node
-	path     []*pagetree.Node
+	document, order int
+	node            *pagetree.Node
+	path            []*pagetree.Node
 }
 
 // elementPlaces maps each element id to where it stands.
@@ -194,7 +247,7 @@ func collectElements(n *pagetree.Node, path []*pagetree.Node, document int, plac
 	full := append(slices.Clone(path), n)
 	if id, ok := n.Attr("id"); ok {
 		if _, seen := places[id]; !seen {
-			places[id] = elementPlace{document: document, node: n, path: full}
+			places[id] = elementPlace{document: document, order: len(places), node: n, path: full}
 		}
 	}
 	if n.Name == "math" || n.Name == "svg" {
@@ -245,8 +298,14 @@ func insertInlineMarker(documents []contentDocument, elements map[string]element
 			return pageEntry{}, false
 		}
 	}
-	parent, child, split, counted, found := textAtOffset(at.node, mark.TextOffset)
-	if !found || !hasWordPrefix(counted, mark.TextOffset, mark.Word) {
+	parent, child, split, found := textAtOffset(at.node, mark.TextOffset)
+	if !found {
+		// The word is in an element no marker may stand in: a link that begins with it takes the marker before it.
+		parent, child, found = linkOpeningAt(at.node, mark.TextOffset)
+		split = 0
+	}
+	// The word may go on in the next element: an emphasized one with the comma after it.
+	if !found || !hasWordPrefix([]rune(countedText(at.node)), mark.TextOffset, mark.Word) {
 		return pageEntry{}, false
 	}
 	marker, id, label := makeMarker(mark, taken)
@@ -327,16 +386,16 @@ func hasWordPrefix(counted []rune, offset int64, word string) bool {
 }
 
 // textAtOffset finds the text node holding the rune at offset in element's counted text (every
-// text node but a formula's or drawing's), with its parent, child index and byte split, and the
-// counted runes. The node holding the offset must not stand in an element that blocks markers.
+// text node but a formula's or drawing's), with its parent, child index and byte split.
+// The node holding the offset must not stand in an element that blocks markers.
 // The counted text includes link text (a reference's printed number or name), and the document
 // text a page offset was aligned against includes a reference span's printed text too
 // (nodeTextRunes), so an offset past a reference stands at the same place in both. An offset
 // inside the link itself finds no unblocked node and keeps the block marker; hasWordPrefix
 // guards the rest: the mark's word must stand at the offset in the counted text, or no inline
 // marker is put there.
-func textAtOffset(element *pagetree.Node, offset int64) (*pagetree.Node, int, int, []rune, bool) {
-	counted := []rune{}
+func textAtOffset(element *pagetree.Node, offset int64) (*pagetree.Node, int, int, bool) {
+	counted := int64(0)
 	var found *pagetree.Node
 	foundChild, foundSplit := 0, 0
 	var walk func(parent *pagetree.Node, blocked bool)
@@ -347,11 +406,11 @@ func textAtOffset(element *pagetree.Node, offset int64) (*pagetree.Node, int, in
 			}
 			if child.Name == "" {
 				runes := []rune(child.Text)
-				if !blocked && int64(len(counted)) <= offset && offset < int64(len(counted)+len(runes)) {
+				if !blocked && counted <= offset && offset < counted+int64(len(runes)) {
 					found, foundChild = child, index
-					foundSplit = len(string(runes[:offset-int64(len(counted))]))
+					foundSplit = len(string(runes[:offset-counted]))
 				}
-				counted = append(counted, runes...)
+				counted += int64(len(runes))
 				continue
 			}
 			if uncountedParents[child.Name] {
@@ -362,9 +421,60 @@ func textAtOffset(element *pagetree.Node, offset int64) (*pagetree.Node, int, in
 	}
 	walk(element, false)
 	if found == nil {
-		return nil, 0, 0, counted, false
+		return nil, 0, 0, false
 	}
-	return elementParentOf(element, found), foundChild, foundSplit, counted, true
+	return elementParentOf(element, found), foundChild, foundSplit, true
+}
+
+// linkOpeningAt is the outermost link whose printed text begins at offset (white space aside), with its parent
+// and place there: a page beginning at a footnote mark or a reference is marked before the link, which no marker
+// may stand in. ok is false when no link does, or an element that blocks markers holds it.
+func linkOpeningAt(element *pagetree.Node, offset int64) (*pagetree.Node, int, bool) {
+	counted := 0
+	var parent *pagetree.Node
+	at := 0
+	var walk func(node *pagetree.Node)
+	walk = func(node *pagetree.Node) {
+		for index, child := range node.Children {
+			if parent != nil || int64(counted) > offset {
+				return
+			}
+			switch {
+			case child.Name == "":
+				counted += utf8.RuneCountInString(child.Text)
+			case uncountedParents[child.Name]:
+			case child.Name == "a" && opensAt(child, offset-int64(counted)):
+				parent, at = node, index
+			case blocksMarkers(child):
+				counted += utf8.RuneCountInString(countedText(child))
+			default:
+				walk(child)
+			}
+		}
+	}
+	walk(element)
+	return parent, at, parent != nil
+}
+
+// opensAt: the rune at place in the element's counted text is its first that is not white space.
+func opensAt(element *pagetree.Node, place int64) bool {
+	text := []rune(countedText(element))
+	return place >= 0 && place < int64(len(text)) && !unicode.IsSpace(text[place]) &&
+		strings.TrimSpace(string(text[:place])) == ""
+}
+
+// countedText is the element's text as textAtOffset counts it.
+func countedText(element *pagetree.Node) string {
+	text := strings.Builder{}
+	for _, child := range element.Children {
+		switch {
+		case child.Name == "":
+			text.WriteString(child.Text)
+		case !uncountedParents[child.Name]:
+			text.WriteString(countedText(child))
+		}
+	}
+	return text.String()
 }
 
 // elementParentOf is the parent of target in element's tree, for splitting its text.
@@ -386,7 +496,7 @@ func elementParentOf(element, target *pagetree.Node) *pagetree.Node {
 // trailers follow the text without being part of it (notes, navigation).
 var (
 	endContainers = map[string]bool{"main": true, "div": true, "section": true, "article": true}
-	trailers      = map[string]bool{"aside": true, "nav": true, "script": true}
+	trailers      = map[string]bool{"aside": true, "nav": true, "footer": true, "script": true}
 )
 
 // endPlace is the end of the text: the end of the innermost division that ends the last

@@ -49,9 +49,9 @@ func TestLabelsRightPreservesExistingStyle(t *testing.T) {
 	}
 }
 
-func TestLabelsRightLeavesMultlineAndLoneLabels(t *testing.T) {
+func TestLabelsRightLeavesOtherTables(t *testing.T) {
 	for _, source := range []string{
-		strings.Replace(labelledTable, "%s", "multline", 1),
+		`<math><mtable class="multline"><mtr><mtd><mi>y</mi></mtd><mtd><mi>x</mi></mtd></mtr></mtable></math>`,
 		`<math><mtable><mtr><mtd intent=":equation-label"><mtext>(1)</mtext></mtd></mtr></mtable></math>`,
 	} {
 		root := ParseRaw(source)
@@ -80,11 +80,28 @@ func TestBrowserHelpersAppendStyleWithoutOverwriting(t *testing.T) {
 		t.Errorf("mtable style = %q", got)
 	}
 	cell := elements[2].Elements()[0].Elements()[0]
-	if got := cell.Get("style"); !strings.HasPrefix(got, "color:green;text-align:center") {
+	if got := cell.Get("style"); !strings.HasPrefix(got, "color:green;text-align:center;text-align:-webkit-center") {
 		t.Errorf("mtd style = %q", got)
 	}
 	accent := elements[3].Elements()[1]
 	if got := accent.Get("style"); !strings.HasPrefix(got, "color:red;font-family:") {
 		t.Errorf("accent style = %q", got)
+	}
+}
+
+// The number of a multline stands on one of its lines; the cells before the others are empty and have lost their mark.
+func TestLabelsRightOfMultline(t *testing.T) {
+	root := ParseRaw(`<math><mtable class="multline"><mtr><mtd><mtext/></mtd><mtd columnalign="left"><mi>x</mi></mtd></mtr>` +
+		`<mtr><mtd intent=":equation-label"><mtext>(1)</mtext></mtd><mtd columnalign="right"><mi>y</mi></mtd></mtr></mtable></math>`)
+	labelsRight(root)
+	table := root.Elements()[0]
+	if got := table.Get("style"); got != "width:100%" {
+		t.Errorf("table style = %q", got)
+	}
+	for index, want := range []string{"left", "right"} {
+		cells := table.Elements()[index].Elements()
+		if len(cells) != 2 || cells[0].Get("columnalign") != want {
+			t.Errorf("line %d does not begin with its formula: %s", index+1, root.String())
+		}
 	}
 }

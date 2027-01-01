@@ -521,7 +521,7 @@ func TestWideFloatOptionsRecordedPlacement(t *testing.T) {
 		if got := WideFloatOptions(ctx, node); got != ", placement: auto" {
 			t.Fatalf("WideFloatOptions = %q, want placement auto", got)
 		}
-		if out := Float(ctx, core.Env{}, node); !strings.Contains(out, "kind: image, placement: auto") {
+		if out := Float(ctx, core.Env{}, node); !strings.Contains(out, "#ltd-float(684pt, placement: auto)[") {
 			t.Errorf("Float output has no placement auto:\n%s", out)
 		}
 	})
@@ -537,7 +537,7 @@ func TestWideFloatOptionsRecordedPlacement(t *testing.T) {
 		if got := WideFloatOptions(ctx, node); got != ", placement: auto" {
 			t.Fatalf("WideFloatOptions = %q, want placement auto", got)
 		}
-		if out := Float(ctx, core.Env{}, node); !strings.Contains(out, "kind: table, placement: auto") {
+		if out := Float(ctx, core.Env{}, node); !strings.Contains(out, "#ltd-float(684pt, placement: auto)[") {
 			t.Errorf("Float output has no placement auto:\n%s", out)
 		}
 	})
@@ -867,9 +867,9 @@ func TestFloatReleasesNotesAfterPlacedFigure(t *testing.T) {
 		caption string
 		options string
 	}{
-		{"numbered caption", "Figure 1: A figure.", "kind: image, placement: auto"},
-		{"unnumbered caption", "A figure without a head.", "kind: image, placement: auto"},
-		{"uncaptioned", "", "kind: image, placement: auto"},
+		{"numbered caption", "Figure 1: A figure.", "#ltd-float(684pt, placement: auto)["},
+		{"unnumbered caption", "A figure without a head.", "#ltd-float(684pt, placement: auto)["},
+		{"uncaptioned", "", "#ltd-float(684pt, placement: auto)["},
 	}
 	for _, shape := range shapes {
 		t.Run(shape.name, func(t *testing.T) {
@@ -942,7 +942,7 @@ func TestFloatReleasesNotesAfterPlacedFigure(t *testing.T) {
 		float.Extra = map[string]any{"placement": "here"}
 		ctx := floatDefectContext(twoColumnPage, nodes, "float")
 		released := typstinline.ReleaseFloatNotes(Float(ctx, core.Env{}, float))
-		source := "#set page(columns: 2, width: 360pt, height: 300pt, margin: 20pt)\n#set text(size: 10pt)\n" + released + "\n"
+		source := columnFloatFunction(t) + "#set page(columns: 2, width: 360pt, height: 300pt, margin: 20pt)\n#set text(size: 10pt)\n" + released + "\n"
 		text := floatDefectCompileText(t, source)
 		flat := strings.Join(strings.Fields(text), " ")
 		if !strings.Contains(flat, "Note text.") || !strings.Contains(flat, "Figure body.") {

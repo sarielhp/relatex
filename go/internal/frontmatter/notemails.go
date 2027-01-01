@@ -22,6 +22,9 @@ type titleNote struct {
 
 var printedNamedEmail = regexp.MustCompile(`([\pL\pN._+-]+@[\pL\pN-]+(?:\.[\pL\pN-]+)+)\s*\(([^()@]{2,80})\)`)
 
+// printedNameFirst is a name before the e-mails in parentheses it owns.
+var printedNameFirst = regexp.MustCompile(`([^()@,;:]{2,80}?)\s*\(([^()]*@[^()]*)\)`)
+
 var printedNamedGroup = regexp.MustCompile(`((?:[\pL\pN._+-]+@[\pL\pN-]+(?:\.[\pL\pN-]+)+\s*,\s*)*` +
 	`[\pL\pN._+-]+@[\pL\pN-]+(?:\.[\pL\pN-]+)+)\s*\(([^()@]{2,80})\)`)
 
@@ -137,6 +140,7 @@ func NoteEmailsDeclaringTyped(data StreamData, front *FrontInput) (bool, []strin
 	for role, fact := range facts {
 		spans[role] = factSpans(fact, owners, sizes, markedRoles[role] || role == "thanks")
 	}
+	toAuthor := authorNoteTexts(spans["author_note"])
 	var thanks []string
 	for _, span := range dedupe(spans["thanks"]) {
 		thanks = append(thanks, markText(span.text))
@@ -158,6 +162,7 @@ func NoteEmailsDeclaringTyped(data StreamData, front *FrontInput) (bool, []strin
 		}
 		bound := typing.binder.bind(note, corresponding)
 		typing.add(bound, note.linked || note.line || note.declare)
+		note.text = withoutAuthorNotes(note.text, toAuthor)
 		if note.linked && !note.prose {
 			typing.noteAddress(note, bound)
 		}
@@ -306,8 +311,23 @@ func (b noteBinder) correspondents(note titleNote) []int {
 	return found
 }
 
-func (b noteBinder) bind(note titleNote, corresponding []int) []boundEmail {
+// nameFirst binds the e-mails of each "Name (e-mail)" group whose name is an author's: a note that names every
+// address's owner ("Corresponding authors: Ada Lee (ada@x.org), Bo Kim (bo@y.org)") is not read by author order.
+func (b noteBinder) nameFirst(text string) map[string]int {
 	named := map[string]int{}
+	for _, match := range printedNameFirst.FindAllStringSubmatch(text, -1) {
+		if author := b.authorNamed(strings.TrimSpace(match[1])); author >= 0 {
+			_, group := extractEmails(match[2])
+			for _, email := range group {
+				named[email] = author
+			}
+		}
+	}
+	return named
+}
+
+func (b noteBinder) bind(note titleNote, corresponding []int) []boundEmail {
+	named := b.nameFirst(note.text)
 	for _, match := range printedNamedGroup.FindAllStringSubmatch(note.text, -1) {
 		if author := b.authorNamed(strings.TrimSpace(match[2])); author >= 0 {
 			_, group := extractEmails(match[1])
@@ -325,22 +345,49 @@ func (b noteBinder) bind(note titleNote, corresponding []int) []boundEmail {
 			unnamed = append(unnamed, email)
 		}
 	}
+	if len(carriers) > 1 && len(carriers) != len(unnamed) {
+		carriers = nil
+	}
+	owners := b.ownersAmong(unnamed, carriers)
 	bound := make([]boundEmail, 0, len(emails))
-	at := 0
 	for _, email := range emails {
 		author, ok := named[email]
-		switch {
-		case ok:
-		case len(carriers) == 1:
-			author = carriers[0]
-		case len(carriers) > 1 && len(carriers) == len(unnamed):
-			author, at = carriers[at], at+1
-		default:
-			author = -1
+		if !ok {
+			author, owners = owners[0], owners[1:]
 		}
 		bound = append(bound, boundEmail{email: email, author: author})
 	}
 	return bound
+}
+
+// ownersAmong are the authors, of those a note or a list belongs to, that each of its addresses belongs to: the only one
+// where the address spells no other author's name, one of several by the list (listOwners), -1 for none.
+func (b noteBinder) ownersAmong(emails []string, authors []int) []int {
+	names := make([]string, len(b.authors))
+	for at, author := range b.authors {
+		names[at] = author.Name
+	}
+	owners := slices.Repeat([]int{-1}, len(emails))
+	switch len(authors) {
+	case 0:
+	case 1:
+		for at, email := range emails {
+			if !spellsAnother(email, names, authors[0]) {
+				owners[at] = authors[0]
+			}
+		}
+	default:
+		among := make([]string, len(authors))
+		for at, author := range authors {
+			among[at] = names[author]
+		}
+		for at, place := range listOwners(emails, among) {
+			if place >= 0 {
+				owners[at] = authors[place]
+			}
+		}
+	}
+	return owners
 }
 
 func (b noteBinder) noteCarriers(note titleNote, corresponding []int, unnamedCount int) []int {

@@ -1,0 +1,40 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-footnote}[2026/12/30 collector module: footnote]
+% A collector module (tex/relatex-modules.json): loaded by the kernel only when the document uses footnote.sty or its successor footnotehyper.
+% \savenotes (\makesavenoteenv{tabular}) sets the body of a \footnote in a box of its own where it stands in the table, by \fn@fntext or
+% \FNH@..@fntext@i, and \spewnotes hands the box to the page's \@footnotetext. The body is observed where it is set, else its words were
+% those of the table's cell and the note was empty; what the page's command then gets is no body (decision 265).
+\newcommand{\ltd@savednotes@set}[1]{%
+  \@ifundefined{ifmeasuring@}{\@firstofone}{\csname ifmeasuring@\endcsname\expandafter\@gobble\else\expandafter\@firstofone\fi}{#1}}
+\newcommand{\ltd@savednotes@body}[1]{%
+  \ifcsname #1\endcsname
+    \AddToHook{cmd/#1/before}[relatex-saved-notes]{\ltd@savednotes@set{%
+      \ltd@probe@body\directlua{ltd_external_notes.copy_body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}}%
+    \AddToHook{cmd/#1/after}[relatex-saved-notes]{\ltd@savednotes@set{\directlua{ltd_external_notes.body_end()}}}%
+  \fi}
+\newcommand{\ltd@savednotes@page}[1]{%
+  \ifcsname #1\endcsname
+    \AddToHook{cmd/#1/before}[relatex-saved-notes]{\directlua{ltd_external_notes.placing(true)}}%
+    \AddToHook{cmd/#1/after}[relatex-saved-notes]{\directlua{ltd_external_notes.placing(false)}}%
+  \fi}
+\ltd@savednotes@body{fn@fntext}
+\ltd@savednotes@body{FNH@hyper@fntext@i}
+\ltd@savednotes@body{FNH@nohyp@fntext@i}
+% footnote.sty makes \endsavenotes a copy of \spewnotes when it is read.
+\ifcsname FNH@delivernotes\endcsname\ltd@savednotes@page{FNH@delivernotes}\else
+  \ltd@savednotes@page{spewnotes}\ltd@savednotes@page{endsavenotes}\fi
+% footnotehyper's environments footnote and footnotetext set the body in a box before any command gets it. The commands that end them are
+% copies of \FNH@endfntext, made when the document begins, with or without its hook: the end counts once.
+\newcommand{\ltd@savednotes@end}[1]{%
+  \AddToHook{cmd/#1/before}[relatex-saved-notes]{\directlua{ltd_external_notes.environment_end()}}%
+  \AddToHook{cmd/#1/after}[relatex-saved-notes]{\directlua{ltd_external_notes.placing(false)}}}
+\ifcsname FNH@startfntext\endcsname
+  \AddToHook{cmd/FNH@startfntext/before}[relatex-saved-notes]{\ltd@savednotes@set{%
+    \ltd@probe@body\directlua{ltd_external_notes.environment_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}}%
+  \ltd@savednotes@end{FNH@endfntext}\ltd@savednotes@end{endfootnote}\ltd@savednotes@end{endfootnotetext}%
+\fi
+\endinput

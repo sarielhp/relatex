@@ -56,10 +56,33 @@
   \AddToHook{cmd/board@do@printrank/before}[relatex-graphic-limits]{\directlua{ltd.graphics.chess_position()}}}
 \@ifpackageloaded{chessboard}{\ltd@graphics@chesslimits}{\AddToHook{package/chessboard/after}{\ltd@graphics@chesslimits}}
 % A LaTeX picture in text (\put, pict2e lines; \diagbox draws one) is a graphic of the same kind.
-% In math a picture is a symbol of the formula (an independence sign) and stays math.
+% In math a picture is a symbol of the formula (an independence sign) and stays math. Like a PGF picture it is bound to the
+% figure environment that holds it, whose \relatexalt describes it (decision 277).
 \AddToHook{env/picture/begin}[relatex-graphic-limits]
-  {\directlua{ltd.graphics.limits.begin_picture(\ifmmode true\else false\fi)}}
+  {\directlua{ltd.graphics.limits.begin_picture(\ifmmode true\else false\fi)
+    ltd.graphics.picture_figure(\ltd@graphics@figure)}}
 \AddToHook{env/picture/after}[relatex-graphic-limits]{\directlua{ltd.graphics.limits.end_picture()}}
+% PiCTeX (\beginpicture ... \endpicture; tree.sty's trees) draws with font dots and rules: one picture context
+% around each outermost picture. PiCTeX's \beginpicture resets \endpicture (postpictex.tex), so the end is
+% defined after it; a picture begun inside another belongs to the outer one.
+\newif\ifltd@graphics@inpictex
+\newcommand\ltd@graphics@pictexlimits{%
+  % Only PiCTeX's own \beginpicture, which opens its picture box, is wrapped; a document's own stays as it is.
+  \ifnum0\directlua{local body = token.get_macro('beginpicture')
+    if body and body:find('!picbox', 1, true) then tex.sprint(1) end}>0
+    \let\ltd@graphics@beginpicture\beginpicture
+    \expandafter\let\expandafter\ltd@graphics@endpicture
+      \csname\ifcsname !pictexendpicture\endcsname !pictexendpicture\else endpicture\fi\endcsname
+    \def\beginpicture{\ifltd@graphics@inpictex\expandafter\ltd@graphics@innerpicture
+      \else\expandafter\ltd@graphics@outerpicture\fi}%
+  \fi}
+\def\ltd@graphics@innerpicture{\ltd@graphics@beginpicture\let\endpicture\ltd@graphics@endpicture}
+\def\ltd@graphics@outerpicture{\directlua{ltd.graphics.limits.begin_drawing()
+    pcall(ltd.graphics.picture_figure, \ltd@graphics@figure)}\ltd@graphics@beginpicture
+  \ltd@graphics@inpictextrue
+  \def\endpicture{\directlua{ltd.graphics.limits.claim_drawing()}\ltd@graphics@endpicture
+    \directlua{ltd.graphics.limits.finish_drawing()}}}
+\AddToHook{begindocument/before}[relatex-graphic-limits]{\ltd@graphics@pictexlimits}
 % \diagbox's picture only places its labels, typeset before it, and draws the diagonal: the line
 % is the cell's decoration and the labels read as the header cell's text (third cohort 0587).
 \AddToHook{cmd/diagbox@pict/before}[relatex-graphic-limits]{\directlua{ltd.graphics.limits.frame_picture()}}
@@ -102,7 +125,7 @@
       {cos=\Grot@cos,sin=\Grot@sin,origin_x=\number\Grot@x,origin_y=\number\Grot@y,
        width=(\number\Grot@right)-(\number\Grot@left),height=\number\Grot@height,depth=-(\number\Grot@depth)})}}%
   \AddToHook{cmd/Gscale@start/before}[relatex-graphics]{%
-    \directlua{ltd.graphics.transform('scale',tex.box[0],{x=\Gscale@x,y=\Gscale@y})}}}
+    \directlua{ltd.graphics.transform('scale',tex.box[0],{x=ltd.graphics.number('\Gscale@x'),y=ltd.graphics.number('\Gscale@y')})}}}
 \@ifpackageloaded{graphics}{\ltd@graphics@install}{\AddToHook{package/graphics/after}{\ltd@graphics@install}}
 % What the author says about a graphic (decision 096): graphicx's alt, actualtext and artifact
 % keys (the LaTeX tagging project's), and acmart's \Description of the figure that holds it. The
@@ -113,7 +136,7 @@
 \cs_new_protected:Npn \ltd@graphics@purify #1#2 { \tl_set:Ne #1 { \text_purify:n {#2} } }
 \ExplSyntaxOff
 \def\ltd@graphics@alt{}\def\ltd@graphics@altgiven{false}\def\ltd@graphics@actual{}\def\ltd@graphics@artifact{false}
-\def\ltd@graphics@false{false}
+\edef\ltd@graphics@false{\detokenize{false}}
 \newcommand\ltd@graphics@artifactvalue[1]{%
   \edef\ltd@graphics@value{\detokenize{#1}}%
   \ifx\ltd@graphics@value\ltd@graphics@false\def\ltd@graphics@artifact{false}\else\def\ltd@graphics@artifact{true}\fi}
@@ -136,13 +159,33 @@
 % Each figure environment is numbered; its graphics and its \Description carry the number. A
 % subfigure inside a figure belongs to the figure. acmart's teaser figures are typeset by \@teaser.
 \newcount\ltd@graphics@figures
+\newcount\ltd@graphics@subs
+\def\ltd@graphics@sub{0}
 \def\ltd@graphics@figure{0}
 \newcommand\ltd@graphics@enter{%
-  \global\advance\ltd@graphics@figures\@ne\edef\ltd@graphics@figure{\the\ltd@graphics@figures}}
+  \global\advance\ltd@graphics@figures\@ne\edef\ltd@graphics@figure{\the\ltd@graphics@figures}%
+  \global\ltd@graphics@subs\z@\def\ltd@graphics@sub{0}}
 \AddToHook{env/figure/begin}[relatex-graphics]{\ltd@graphics@enter}
 \AddToHook{env/figure*/begin}[relatex-graphics]{\ltd@graphics@enter}
 \AddToHook{env/wrapfigure/begin}[relatex-graphics]{\ltd@graphics@enter}
 \AddToHook{env/marginfigure/begin}[relatex-graphics]{\ltd@graphics@enter}
+% A subfigure (subcaption's environment, subfig's \subfloat, subfigure's \subfigure) is numbered within its
+% figure, so that a \relatexalt inside it describes that subfigure only; outside the subfigures the
+% number is 0 and the figure-wide \relatexalt applies to every panel. The group of the environment
+% ends its number; the commands reset it after the last macro of their group (subfig's \sf@@@subfloat, subfigure's \@subfloat).
+\newcommand\ltd@graphics@subenter{\global\advance\ltd@graphics@subs\@ne\edef\ltd@graphics@sub{\the\ltd@graphics@subs}}
+\newcommand\ltd@graphics@subleave{\def\ltd@graphics@sub{0}}
+\AddToHook{env/subfigure/begin}[relatex-graphics]{\ltd@graphics@subenter}
+\AddToHook{env/subtable/begin}[relatex-graphics]{\ltd@graphics@subenter}
+\newcommand\ltd@graphics@subcmds{%
+  \AddToHook{cmd/sf@subfloat/before}[relatex-graphics]{\ltd@graphics@subenter}%
+  % \sf@@@subfloat ends by ignoring spaces, which the hook's code would stop: it ignores them itself.
+  \AddToHook{cmd/sf@@@subfloat/after}[relatex-graphics]{\ltd@graphics@subleave\ignorespaces}}
+\newcommand\ltd@graphics@subcmdsold{%
+  \AddToHook{cmd/subfigure/before}[relatex-graphics]{\ltd@graphics@subenter}%
+  \AddToHook{cmd/@subfloat/after}[relatex-graphics]{\ltd@graphics@subleave}}
+\@ifpackageloaded{subfig}{\ltd@graphics@subcmds}{\AddToHook{package/subfig/after}{\ltd@graphics@subcmds}}
+\@ifpackageloaded{subfigure}{\ltd@graphics@subcmdsold}{\AddToHook{package/subfigure/after}{\ltd@graphics@subcmdsold}}
 \newcommand\ltd@graphics@describe[2]{%
   \begingroup
     \ltd@graphics@purify\ltd@graphics@short{#1}\ltd@graphics@purify\ltd@graphics@long{#2}%

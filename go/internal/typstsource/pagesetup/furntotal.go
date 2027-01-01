@@ -1,6 +1,7 @@
 package pagesetup
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,25 @@ import (
 
 // furnTotalPlaceholder stands for the page-total token in a segment's line key.
 const furnTotalPlaceholder = "\x01"
+
+// furnTotals is what the number after a page's own is compared with: the last page, a deck's total, and whether the pages count through
+// words such as "2/6" whose total is neither (a stale one): on two pages at least, as a fraction in a head does not.
+type furnTotals struct {
+	lastPage, deck int
+	counting       bool
+}
+
+func furnTotalsOf(refs []furnSegRef, offset, lastPage, deckTotal int) furnTotals {
+	counted := map[int]bool{}
+	for _, ref := range refs {
+		for _, at := range furnFolioCandidates(ref.segment, ref.page, lastPage) {
+			if _, _, _, value, _, ok := furnCompoundParts(ref.segment.words[at]); ok && value-(ref.page+1) == offset {
+				counted[ref.page] = true
+			}
+		}
+	}
+	return furnTotals{lastPage: lastPage, deck: deckTotal, counting: len(counted) > 1}
+}
 
 // furnCompoundParts splits a compound folio/total word ("2/6") into its outer
 // punctuation, "/" separator, suffix and numbers. Each side must be a bare digit run:
@@ -92,10 +112,13 @@ func furnPairedCandidates(segment *furnSegment, page, lastPage int) []int {
 	return out
 }
 
-// furnTotalAfter is the index of the first word after index whose bare number is total,
+// totalJoin is a word between a page number and the total: "3 of 12", "3 / 12". Another one names another number: "Page 3 Revision 12".
+var totalJoin = regexp.MustCompile(`^(?i:of|out|von|de|du|sur|di|do|da|av|af|van|od|z|из|pages|\pP+|[|/]+)$`)
+
+// furnTotalAfter is the index of the first word after index whose bare number is total, joined to it by words like "of" only,
 // -1 when there is none.
 func furnTotalAfter(segment *furnSegment, index, total int) int {
-	for at := index + 1; at < len(segment.words); at++ {
+	for at := index + 1; at < len(segment.words) && (at == index+1 || totalJoin.MatchString(segment.words[at-1])); at++ {
 		if value, ok := folioToken(segment.words[at]); ok && value == total {
 			return at
 		}
@@ -107,10 +130,15 @@ func furnTotalAfter(segment *furnSegment, index, total int) int {
 // that is the last recorded page's folio (lastPage plus the offset), else one that is the
 // deck total (furnframes.go; 0: none), printed as recorded.
 func furnMarkTotal(segment *furnSegment, offset, lastPage, deckTotal int) {
-	if lastPage <= 0 || segment.folio < 0 {
+	if segment.folio < 0 {
 		return
 	}
-	segment.total = furnTotalAfter(segment, segment.folio, lastPage+offset) + 1
+	if lastPage > 0 {
+		segment.total = furnTotalAfter(segment, segment.folio, lastPage+offset) + 1
+	}
+	if segment.total == 0 && deckTotal == 0 {
+		segment.total = furnCountedTotal(segment) + 1
+	}
 	if segment.total == 0 && deckTotal > 0 {
 		segment.total = furnTotalAfter(segment, segment.folio, deckTotal) + 1
 		segment.fixed = segment.total > 0
@@ -128,7 +156,7 @@ func furnTotalText(word string, offset int) string {
 // furnFinalPageExpr is the page total as Typst markup.
 func furnFinalPageExpr(offset int) string {
 	if offset != 0 {
-		return "#{str(counter(page).final().first() + (" + strconv.Itoa(offset) + "))}"
+		return "#{str(counter(page).final().first() + " + fixedShift(offset) + ")}"
 	}
 	return "#context counter(page).final().first()"
 }
@@ -156,7 +184,7 @@ func furnFolioFallback(collected furnClassData) ([]furnLine, bool) {
 	if line, ok := furnTotalLine(collected); ok {
 		return []furnLine{line}, true
 	}
-	return furnFolioOnly(collected.folioCounts, collected.inClass)
+	return furnFolioOnly(collected)
 }
 
 // furnTotalLine is the class's common page-total segment as a line of its own, at the

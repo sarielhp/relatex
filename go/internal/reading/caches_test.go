@@ -13,10 +13,10 @@ func TestTypedIntegerEvidenceCaches(t *testing.T) {
 		}},
 	}
 	e := testEvidence(records, nil)
-	var tabularray map[string]int64 = e.tabularrayLines()
-	var tagged map[string]int64 = e.taggedFormulaSet()
+	tabularray := e.tabularrayLines()
+	tagged := e.taggedFormulaSet()
 	e.homes = map[string]int64{"5": int64(33)}
-	var homes map[string]int64 = e.pictureHomes()
+	homes := e.pictureHomes()
 	if tabularray["7"] != int64(3) || tagged["9"] != int64(9) || homes["5"] != int64(33) {
 		t.Fatalf("caches = %v, %v, %v", tabularray, tagged, homes)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/sarielhp/relatex/internal/cli"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
+	"github.com/sarielhp/relatex/internal/overload"
 	"github.com/sarielhp/relatex/internal/resources"
 )
 
@@ -29,7 +30,9 @@ func main() {
 		os.Exit(1)
 	}
 	cli.Name = programName(os.Args[0])
-	os.Exit(profiled(func() int { return cli.Run(root, os.Args[1:], os.Stdout, os.Stderr) }))
+	status := profiled(func() int { return cli.Run(root, os.Args[1:], os.Stdout, os.Stderr) })
+	overload.Hold()
+	os.Exit(status)
 }
 
 func root() (string, error) {

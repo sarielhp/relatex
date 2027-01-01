@@ -46,6 +46,10 @@ func materializeImageFile(ctx *core.Ctx, span *paperdoc.Span) string {
 		markup.LookupFail("key not found: " + assetID)
 	}
 	rep := figure.RepresentationFor("typst", span.Placement)
+	format, placement := "typst", span.Placement
+	if pdf, ok := ownPDF(figure, rep, placement); ok {
+		rep, format, placement = pdf, "original", nil
+	}
 	extension, known := mediamodel.Extensions[rep.MIMEType]
 	if !known {
 		stagefail.Fail("key not found: %s", strtext.TypstString(rep.MIMEType))
@@ -62,7 +66,7 @@ func materializeImageFile(ctx *core.Ctx, span *paperdoc.Span) string {
 	if span.Source != nil {
 		source = *span.Source
 	}
-	name := figuresDirectory + "/" + figure.Materialize(filepath.Join(ctx.Doc.Directory, figuresDirectory), "typst", span.Placement,
+	name := figuresDirectory + "/" + figure.Materialize(filepath.Join(ctx.Doc.Directory, figuresDirectory), format, placement,
 		names.Claim(rep.SHA256, names.StemOf(assetID, source)+"."+extension))
 	ctx.Assets.Record(key, name)
 	return name

@@ -13,6 +13,7 @@ import (
 	"github.com/sarielhp/relatex/internal/bookindex"
 	"github.com/sarielhp/relatex/internal/extlinks"
 	"github.com/sarielhp/relatex/internal/frontpage"
+	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 )
 
@@ -54,7 +55,9 @@ type Identity struct {
 type Label struct {
 	Target, Status string
 	Number         *string
-	Extra          map[string]any
+	// Counter is the LaTeX counter the label was set under, "" when TeX recorded none.
+	Counter string
+	Extra   map[string]any
 }
 
 // Provenance is where a node came from in the inspection.
@@ -92,7 +95,9 @@ type Semantics struct {
 	NoteKind                                NoteKind
 	HeadingParts                            *HeadingParts
 	CaptionParts                            *CaptionParts
-	Extra                                   map[string]any
+	// Panels are a float's subfigure panels (semantics.panels).
+	Panels []PanelRef
+	Extra  map[string]any
 }
 
 // Node is one document node (paper-document-node.schema.json): a structure, a block, a formula, a formula row, a
@@ -109,11 +114,36 @@ type Node struct {
 	Caption *int64
 	List    *string
 	// Continues names the node of the first part of a block a heading interrupted.
-	Continues  *string
-	Align      *string
-	MathML     *string
-	MathMLPath *string
-	RoleMark   bool
+	Continues *string
+	Align     *string
+	// RuleAfter: a horizontal dividing rule printed in the PDF after this block (ruleafter.go).
+	RuleAfter *RuleAfter
+	// Beside: this paragraph is a box printed to the right of the block before it (papersource/authorrow.go).
+	Beside bool
+	// Close: this paragraph is printed on the line right behind the one before it (papersource/closelines.go).
+	Close bool
+	// Panel: the box with a ground or a frame this block is printed in (panel.go).
+	Panel *Panel
+	// HangMilliEm: the hanging indent of an entry of the references, in thousandths of an em (papersource/referencehang.go).
+	HangMilliEm *int64
+	// TextSizeSP: the size a formula was printed in, where the words beside it have two sizes (papersource/formulasize.go).
+	TextSizeSP *int64
+	// ProgramLines: a paragraph of an algorithm, where TeX set each of its lines (programlines.go).
+	ProgramLines []ProgramLine
+	MathML       *string
+	MathMLPath   *string
+	RoleMark     bool
+	// MathColors are a formula's colours, each on the outermost element whose ink has it; nil for a black formula.
+	MathColors []mathml.Ink
+	// MathGrounds are the colours behind the cells of a formula's arrays; nil when none is painted.
+	MathGrounds []mathml.Ink
+	// ArrayRows are the rooms of the rows of a formula's arrays, as TeX printed them; nil when the formula has none that was read.
+	ArrayRows []mathml.ArrayRow
+	// FrameSizes are the printed sizes of a formula's framed boxes in small print; nil when it has none.
+	FrameSizes []mathml.FrameSize
+	// MathMLFormer is a built formula in the form of earlier exports (mathml.RewriteAsBefore), "" when it is the same;
+	// papersource keeps it in the document's math_former.
+	MathMLFormer string
 	// Index and Tag: a formula row's (Tag may be null: HasTag).
 	Index  *int64
 	Tag    *string
@@ -130,6 +160,7 @@ type Node struct {
 	SourceLabel *string
 	PDFSHA256   *string
 	Marker      *Marker
+	ItemLabel   *ItemLabel
 	Semantics   *Semantics
 	// Tex and FormulaTeX are authormath's and formulatex's records.
 	Tex, FormulaTeX map[string]any
@@ -154,6 +185,8 @@ type Span struct {
 	// Label, Target and Callsite: a reference's label and node, a note reference's note and call.
 	Label, Target, Callsite *string
 	ID                      *string
+	// Use numbers a reference printed in several spans (linked formulas among them).
+	Use *int64
 	// Grid is a table_grid's grid.
 	Grid *Grid
 	Name *string
@@ -169,10 +202,12 @@ type Span struct {
 	Alt, AltProvenance, LongDescription, DescriptionDetails *string
 	Decorative                                              *bool
 	// Presentation.
-	Style                                     *Style
-	Color, Lang, GlyphName, Decoration        *string
-	Script                                    *string
-	LineBreak                                 bool
+	Style                              *Style
+	Color, Lang, GlyphName, Decoration *string
+	Script                             *string
+	LineBreak                          bool
+	// BoxEnd: the line's end is that of a box printed beside the next (papersource/authorboxes.go).
+	BoxEnd                                    bool
 	Citation, CitationLink, BibliographyEntry *int64
 	ExternalLink                              *string
 	Extra                                     map[string]any
@@ -273,7 +308,12 @@ func FromMap(data map[string]any) *Document {
 		NoteOrder: f.strings("note_order"), BlockOrder: f.strings("block_order"), UnverifiedRequirements: f.strings("unverified_requirements")}
 	if raw := f.obj("metadata"); raw != nil {
 		meta := newFields(raw)
-		doc.Metadata = &Metadata{Status: take[string](meta, "status"), SourcePageTotal: take[string](meta, "source_page_total"), Extra: meta.extra()}
+		pdfTitle := take[string](meta, "pdf_title")
+		title := ""
+		if pdfTitle != nil {
+			title = *pdfTitle
+		}
+		doc.Metadata = &Metadata{Status: take[string](meta, "status"), SourcePageTotal: take[string](meta, "source_page_total"), PDFTitle: title, Extra: meta.extra()}
 	}
 	if qualified := take[bool](f, "qualified"); qualified != nil {
 		doc.Qualified = *qualified
@@ -315,7 +355,7 @@ func FromMap(data map[string]any) *Document {
 
 func labelFromMap(m map[string]any) *Label {
 	g := newFields(m)
-	label := &Label{Target: g.str("target"), Status: g.str("status")}
+	label := &Label{Target: g.str("target"), Status: g.str("status"), Counter: g.str("counter")}
 	if value, present := g.rest["number"]; present && value == nil {
 		delete(g.rest, "number")
 	} else {
@@ -342,6 +382,9 @@ func (doc *Document) Map() map[string]any {
 	for name, label := range doc.Labels {
 		entry := map[string]any{"target": label.Target, "status": label.Status, "number": nil}
 		set(entry, "number", label.Number)
+		if label.Counter != "" {
+			entry["counter"] = label.Counter
+		}
 		labels[name] = withExtra(entry, label.Extra)
 	}
 	m["labels"] = labels
@@ -375,11 +418,11 @@ func (doc *Document) Map() map[string]any {
 func NodeFromMap(m map[string]any) *Node {
 	f := newFields(m)
 	node := &Node{ID: f.str("id"), Type: f.str("type"), Children: f.strings("children"), Caption: take[int64](f, "caption"),
-		List: take[string](f, "list"), Continues: take[string](f, "continues"), Align: take[string](f, "align"),
+		List: take[string](f, "list"), Continues: take[string](f, "continues"), Align: take[string](f, "align"), HangMilliEm: take[int64](f, "hang_milli_em"), TextSizeSP: take[int64](f, "text_size_sp"),
 		MathML: take[string](f, "mathml"), MathMLPath: take[string](f, "mathml_path"), Index: take[int64](f, "index"),
 		Number: take[string](f, "number"), SourceParent: take[int64](f, "source_parent"), Count: take[int64](f, "count"),
 		Anchor: take[string](f, "anchor"), SourceLabel: take[string](f, "source_label"), PDFSHA256: take[string](f, "pdf_sha256"),
-		Tex: cloneRecord(f.obj("tex")), FormulaTeX: cloneRecord(f.obj("formula_tex")), Range: f.ints("range")}
+		Tex: cloneRecord(f.obj("tex")), FormulaTeX: cloneRecord(f.obj("formula_tex")), Range: f.ints("range"), ProgramLines: programLinesFromMap(f)}
 	if provenance, ok := f.rest["provenance"].(map[string]any); ok && sameKeys(provenance, []string{"inspection_key", "source_hint"}) {
 		key, keyOK := provenance["inspection_key"].(string)
 		hint, hintOK := provenance["source_hint"].(string)
@@ -404,6 +447,7 @@ func NodeFromMap(m map[string]any) *Node {
 	if marker := f.obj("marker"); marker != nil {
 		node.Marker = markerFromMap(marker)
 	}
+	node.readItemLabel(f)
 	if semantics := f.obj("semantics"); semantics != nil {
 		node.Semantics = SemanticsFromMap(semantics)
 	}
@@ -411,6 +455,13 @@ func NodeFromMap(m map[string]any) *Node {
 		node.RoleMark = true
 		delete(f.rest, "role_mark")
 	}
+	node.readMathInks(f)
+	node.readArrayRows(f)
+	node.readFrameSizes(f)
+	node.readRuleAfter(f)
+	node.Beside = take[bool](f, "beside") != nil
+	node.Close = take[bool](f, "close") != nil
+	node.readPanel(f)
 	node.readNote(f)
 	node.Extra = f.extra()
 	return node
@@ -449,6 +500,10 @@ func SemanticsFromMap(m map[string]any) *Semantics {
 	if noteKind := take[string](g, "note_kind"); noteKind != nil && NoteKind(*noteKind).Valid() {
 		semantics.NoteKind = NoteKind(*noteKind)
 	}
+	if raw, ok := g.rest["panels"]; ok {
+		semantics.Panels = PanelRefsFromMap(raw)
+		delete(g.rest, "panels")
+	}
 	semantics.Extra = g.extra()
 	return semantics
 }
@@ -481,6 +536,9 @@ func (s *Semantics) Map() map[string]any {
 	}
 	if s.CaptionParts != nil {
 		m["caption_parts"] = s.CaptionParts.Map()
+	}
+	if len(s.Panels) > 0 {
+		m["panels"] = PanelRefsMap(s.Panels)
 	}
 	return withExtra(m, s.Extra)
 }
@@ -546,6 +604,9 @@ func (node *Node) Map() map[string]any {
 	if node.Marker != nil {
 		m["marker"] = node.Marker.Map()
 	}
+	if node.ItemLabel != nil {
+		m["item_label"] = node.ItemLabel.Map()
+	}
 	if node.Semantics != nil {
 		m["semantics"] = node.Semantics.Map()
 	}
@@ -553,10 +614,35 @@ func (node *Node) Map() map[string]any {
 	set(m, "list", node.List)
 	set(m, "continues", node.Continues)
 	set(m, "align", node.Align)
+	setTrue(m, "beside", node.Beside)
+	setTrue(m, "close", node.Close)
+	if node.Panel != nil {
+		m["panel"] = node.Panel.Map()
+	}
+	if node.RuleAfter != nil {
+		m["rule_after"] = node.RuleAfter.Map()
+	}
+	set(m, "hang_milli_em", node.HangMilliEm)
+	set(m, "text_size_sp", node.TextSizeSP)
+	if len(node.ProgramLines) > 0 {
+		m["program_lines"] = programLineList(node.ProgramLines)
+	}
 	set(m, "mathml", node.MathML)
 	set(m, "mathml_path", node.MathMLPath)
 	if node.RoleMark {
 		m["role_mark"] = true
+	}
+	if node.MathColors != nil {
+		m["math_colors"] = mathColorList(node.MathColors)
+	}
+	if node.MathGrounds != nil {
+		m["math_grounds"] = mathColorList(node.MathGrounds)
+	}
+	if node.ArrayRows != nil {
+		m["array_rows"] = arrayRowList(node.ArrayRows)
+	}
+	if node.FrameSizes != nil {
+		m["frame_sizes"] = frameSizeList(node.FrameSizes)
 	}
 	set(m, "index", node.Index)
 	set(m, "number", node.Number)
@@ -568,6 +654,13 @@ func (node *Node) Map() map[string]any {
 	setObj(m, "tex", node.Tex)
 	setObj(m, "formula_tex", node.FormulaTeX)
 	return withExtra(m, node.Extra)
+}
+
+// setTrue writes a mark that a node has or has not.
+func setTrue(m map[string]any, key string, marked bool) {
+	if marked {
+		m[key] = true
+	}
 }
 
 func noteLabelList(labels []NoteLabel) []any {
@@ -647,7 +740,7 @@ func SpanFromMap(m map[string]any) *Span {
 		Color: take[string](f, "color"), Lang: take[string](f, "lang"), GlyphName: take[string](f, "glyph_name"),
 		Decoration: take[string](f, "decoration"), Script: take[string](f, "script"), Citation: take[int64](f, "citation"),
 		CitationLink: take[int64](f, "citation_link"), BibliographyEntry: take[int64](f, "bibliography_entry"),
-		ExternalLink: take[string](f, "external_link")}
+		ExternalLink: take[string](f, "external_link"), Use: take[int64](f, "use")}
 	if style := f.obj("style"); style != nil {
 		span.Style = StyleFromMap(style)
 	}
@@ -661,6 +754,7 @@ func SpanFromMap(m map[string]any) *Span {
 		span.LineBreak = true
 		delete(f.rest, "line_break")
 	}
+	span.BoxEnd = take[bool](f, "box_end") != nil
 	span.Extra = f.extra()
 	return span
 }
@@ -680,6 +774,9 @@ func (span *Span) Map() map[string]any {
 	if span.LineBreak {
 		m["line_break"] = true
 	}
+	if span.BoxEnd {
+		m["box_end"] = true
+	}
 	for key, value := range map[string]*string{"text": span.Text, "node": span.Node, "link_label": span.LinkLabel,
 		"link_target": span.LinkTarget, "label": span.Label, "target": span.Target, "callsite": span.Callsite, "id": span.ID,
 		"name": span.Name, "asset": span.Asset, "source": span.Source, "source_file": span.SourceFile, "alt": span.Alt,
@@ -690,7 +787,7 @@ func (span *Span) Map() map[string]any {
 	}
 	for key, value := range map[string]*int64{"width_sp": span.WidthSP, "height_sp": span.HeightSP, "depth_sp": span.DepthSP,
 		"margin_left_sp": span.MarginLeftSP, "margin_right_sp": span.MarginRightSP, "source_line": span.SourceLine,
-		"citation": span.Citation, "citation_link": span.CitationLink, "bibliography_entry": span.BibliographyEntry} {
+		"citation": span.Citation, "citation_link": span.CitationLink, "bibliography_entry": span.BibliographyEntry, "use": span.Use} {
 		set(m, key, value)
 	}
 	set(m, "decorative", span.Decorative)

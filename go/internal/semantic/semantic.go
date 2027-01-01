@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -26,6 +27,7 @@ type writer interface {
 	header() string
 	renderGroup(node *paperdoc.Node, children []string) string
 	code(node *paperdoc.Node, text string) string
+	codeLines(lines []string) []string
 	block(node *paperdoc.Node, body string) string
 	styledText(span *paperdoc.Span) string
 	reference(span *paperdoc.Span) string
@@ -67,6 +69,15 @@ type export struct {
 	tableHTML func(span *paperdoc.Span) string
 	// names is the figures of this output, in reading order (decision 068).
 	names *figures.Names
+	// targets are the node ids references name, collected once per export.
+	targets map[string]bool
+	// sections are how many sections hold what is rendered now: the level of a heading.
+	sections int
+}
+
+// headingLevel is the level of a heading: 2 for the highest, as on the web page, where the paper's title has the first.
+func (e *export) headingLevel() int {
+	return min(max(e.sections, 1)+1, 6)
 }
 
 // Borrowed are the renderings a semantic export takes from other outputs; the orchestration
@@ -77,10 +88,10 @@ type Borrowed struct {
 	// the browser's fallback capture, one record per formula.
 	MathImages func(document map[string]any, directory string) func(id string) (map[string]any, error)
 	// TableHTML renders a table grid span as the page's HTML table, which the Markdown carries
-	// as raw HTML.
-	TableHTML func(document map[string]any) func(span map[string]any) string
+	// as raw HTML. file writes an image's file into the export's folder and returns its name there.
+	TableHTML func(document map[string]any, file func(span *paperdoc.Span) string) func(span map[string]any) string
 	// TableHTMLSpan is TableHTML for typed paperdoc callers.
-	TableHTMLSpan func(doc *paperdoc.Document) func(span *paperdoc.Span) string
+	TableHTMLSpan func(doc *paperdoc.Document, file func(span *paperdoc.Span) string) func(span *paperdoc.Span) string
 }
 
 // Render is MarkdownExport/TypstExport.new(document, directory:, allow_fallback:).render with
@@ -163,12 +174,19 @@ func (e *export) renderNode(id string, depth int) string {
 	}
 	if node.Type == "code" {
 		if text, ok := e.codeText(node); ok {
-			return e.w.code(node, text)
+			return e.lineAnchors(node) + e.w.code(node, text)
 		}
+	}
+	if node.Type == "section" {
+		e.sections++
+		defer func() { e.sections-- }()
 	}
 	children := []string{}
 	for _, child := range node.Children {
 		children = append(children, e.renderNode(child, depth+1))
+	}
+	if node.Type == "code" {
+		children = e.w.codeLines(children)
 	}
 	if node.Type == "note" {
 		labels := ""
@@ -188,17 +206,27 @@ func (e *export) renderNode(id string, depth int) string {
 }
 
 func (e *export) renderBlock(node *paperdoc.Node) string {
-	var body strings.Builder
-	for _, span := range node.Content {
-		body.WriteString(e.renderSpan(span, node))
-	}
+	body := e.renderContent(node.Content, node)
 	var rows strings.Builder
 	for _, id := range node.Children {
 		if child := e.node(id); child.Type == "math_row" {
 			rows.WriteString(e.w.rowAnchor(child))
 		}
 	}
-	return e.w.block(node, body.String()) + rows.String() + e.longDescriptions(node)
+	return e.w.block(node, body) + rows.String() + e.longDescriptions(node)
+}
+
+// renderContent renders a block's or table cell's spans in order; Markdown considers the
+// spans beside a styled run when it decides how to write it.
+func (e *export) renderContent(spans []*paperdoc.Span, owner *paperdoc.Node) string {
+	if m, markdown := e.w.(*markdown); markdown {
+		return m.blockContent(spans, owner)
+	}
+	var body strings.Builder
+	for _, span := range spans {
+		body.WriteString(e.renderSpan(span, owner))
+	}
+	return body.String()
 }
 
 // longDescriptions are the long descriptions of the images node holds (decision 110), each as
@@ -266,6 +294,9 @@ func (e *export) renderInline(span *paperdoc.Span, owner *paperdoc.Node) string 
 	case "symbol":
 		return e.w.symbol(span)
 	case "rule":
+		if isBibDashRule(span, owner) {
+			return "———"
+		}
 		return e.w.rule(span)
 	case "text":
 		return e.linkedText(span, owner)
@@ -276,6 +307,11 @@ func (e *export) renderInline(span *paperdoc.Span, owner *paperdoc.Node) string 
 }
 
 func (e *export) linkedText(span *paperdoc.Span, owner *paperdoc.Node) string {
+	if _, markdown := e.w.(*markdown); markdown && span.LineBreak {
+		if hard := hardBreak(span, owner); hard != "" {
+			return hard
+		}
+	}
 	if span.ExternalLink != nil {
 		return e.w.externalLink(e.w.styledText(span), e.externalHref(span))
 	}
@@ -310,6 +346,57 @@ func (e *export) linkedText(span *paperdoc.Span, owner *paperdoc.Node) string {
 	}
 	rest := runeSlice(text, cursor, len(text))
 	return content.String() + e.w.styledText(spanWithText(span, rest))
+}
+
+// blockMarker opens a Markdown block where it starts a source line (a list, a heading, a setext
+// underline, a fence, a table pipe). Its first capture group spans the character a backslash protects.
+var blockMarker = regexp.MustCompile(`\A(?:(#{1,6})(?:[ \t\n\v\f\r]|$)|(-{3,})(?:[ \t\n\v\f\r]|$)|\d{1,9}([.)])(?:[ \t\n\v\f\r]|$)|([-+])(?:[ \t\n\v\f\r]|$)|(=+)(?:[ \t\n\v\f\r]|$)|(\|)|(~{3,}))`)
+
+func blockMarkerOffset(line string) int {
+	match := blockMarker.FindStringSubmatchIndex(line)
+	if match == nil {
+		return -1
+	}
+	for group := 1; group <= 7; group++ {
+		if match[2*group] >= 0 {
+			return match[2*group]
+		}
+	}
+	return -1
+}
+
+// escapeBlockStart protects a paragraph's opening marker from opening a block of its own.
+func escapeBlockStart(text string) string {
+	trimmed := strings.TrimLeft(text, " \t\n")
+	at := blockMarkerOffset(trimmed)
+	if at < 0 {
+		return text
+	}
+	at += len(text) - len(trimmed)
+	return text[:at] + `\` + text[at:]
+}
+
+// hardBreak ends a line of a paragraph where TeX ended it (a tabbing's rows), "" where no break is written: nothing
+// visible follows (a last backslash would print), or the span is not among its owner's own (a table cell's, which
+// stays on its line). A next line that would open a block is broken on the same source line.
+func hardBreak(span *paperdoc.Span, owner *paperdoc.Node) string {
+	at := slices.Index(owner.Content, span)
+	if owner.Type != "paragraph" || at < 0 {
+		return ""
+	}
+	for _, next := range owner.Content[at+1:] {
+		if next.Type != "text" {
+			return "\\\n"
+		}
+		if next.LineBreak || next.Text == nil || strings.TrimSpace(*next.Text) == "" {
+			continue
+		}
+		if blockMarker.MatchString(strings.TrimLeft(*next.Text, " \t\n")) {
+			return "<br> "
+		}
+		return "\\\n"
+	}
+	return ""
 }
 
 func spanWithText(span *paperdoc.Span, text string) *paperdoc.Span {
@@ -429,20 +516,16 @@ func (e *export) figureNames() *figures.Names {
 func (e *export) tableCellContent(cell map[string]any) string {
 	typed := paperdoc.CellFromMap(cell)
 	owner := &paperdoc.Node{Type: "table_cell", Content: typed.Content}
-	var builder strings.Builder
-	for _, span := range typed.Content {
-		builder.WriteString(e.renderSpan(span, owner))
-	}
-	return builder.String()
+	return e.renderContent(typed.Content, owner)
 }
 
 // tableGridHTML is the page's HTML table of a table grid span.
 func (e *export) tableGridHTML(span *paperdoc.Span) string {
 	if e.tableHTML == nil {
 		if e.borrowed.TableHTMLSpan != nil {
-			e.tableHTML = e.borrowed.TableHTMLSpan(e.doc)
+			e.tableHTML = e.borrowed.TableHTMLSpan(e.doc, e.assetFile)
 		} else {
-			fn := e.borrowed.TableHTML(e.rawDoc())
+			fn := e.borrowed.TableHTML(e.rawDoc(), e.assetFile)
 			e.tableHTML = func(s *paperdoc.Span) string { return fn(s.Map()) }
 		}
 	}
@@ -550,7 +633,46 @@ func toS(value any) string {
 
 func quote(value string) string { return mathexport.Quote(value) }
 
-var spaceCharacters = " \t\n\v\f\r"
+var spaceCharacters = " \t\n\v\f\r\u2009"
+
+var bibDashLabel = regexp.MustCompile(`\A\s*(?:\[[^\]\s]{1,16}\]|\([^)\s]{1,16}\)|[0-9]{1,4}\.)\s*\z`)
+
+// isBibDashRule reports whether span is a bibliography entry's leading horizontal same-author rule.
+func isBibDashRule(span *paperdoc.Span, owner *paperdoc.Node) bool {
+	if owner == nil || owner.Type != "paragraph" || span == nil || span.Type != "rule" {
+		return false
+	}
+	if span.MarginLeftSP != nil || span.MarginRightSP != nil || span.Extra["margin_left_sp"] != nil {
+		return false
+	}
+	w, h, d := ruleInt(span.WidthSP, span.Extra, "width_sp"), ruleInt(span.HeightSP, span.Extra, "height_sp"), ruleInt(span.DepthSP, span.Extra, "depth_sp")
+	if w <= 0 || h+d <= 0 || w <= h+d {
+		return false
+	}
+	if !slices.ContainsFunc(owner.Content, func(s *paperdoc.Span) bool { return s != nil && s.BibliographyEntry != nil && *s.BibliographyEntry > 0 }) {
+		return false
+	}
+	i := 0
+	if len(owner.Content) > 0 && owner.Content[0] != nil && owner.Content[0].Type == "text" && owner.Content[0].Text != nil &&
+		bibDashLabel.MatchString(*owner.Content[0].Text) {
+		i = 1
+	}
+	for i < len(owner.Content) && owner.Content[i] != nil && owner.Content[i].Type == "text" && owner.Content[i].Text != nil &&
+		strings.TrimSpace(*owner.Content[i].Text) == "" {
+		i++
+	}
+	return i < len(owner.Content) && owner.Content[i] == span
+}
+
+func ruleInt(val *int64, extra map[string]any, key string) int64 {
+	if val != nil {
+		return *val
+	}
+	if v, ok := extra[key].(int64); ok {
+		return v
+	}
+	return 0
+}
 
 func truthy(value any) bool { return value != nil && value != false }
 

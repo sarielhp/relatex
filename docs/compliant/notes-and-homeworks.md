@@ -1,6 +1,6 @@
-[Walkthrough](walkthrough.md) · [Start](README.md) · [Beamer Slides](slides.md) · **Notes & Homeworks** · [Books](books.md) · [Reference Manual](../guide/index.md)
-
 # Quickstart: Notes, Syllabi, Homeworks & Exams
+
+[All pages for instructors](README.md)
 
 For single-document files (`article`, `amsart`, `exam`, `scrartcl` and so on). Official guidance: [Documents Guide](https://digitalaccessibility.illinois.edu/guides/documents).
 

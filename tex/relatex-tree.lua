@@ -381,11 +381,20 @@ end
 -- the body. A part's type is known at its end, so its record is written then.
 local lt_parts = {['LT@firsthead'] = 'longtable_firsthead', ['LT@head'] = 'longtable_head',
   ['LT@foot'] = 'longtable_foot', ['LT@lastfoot'] = 'longtable_lastfoot'}
+-- The parts closed so far, as a table's sections are named: what a line of the table belongs to (decision 239).
+local lt_roles = {longtable_firsthead = 'first_head', longtable_head = 'repeat_head',
+  longtable_foot = 'repeat_foot', longtable_lastfoot = 'last_foot'}
+local part_role = {}
+function M.table_part(n) return part_role[node.has_attribute(n, scope_attr) or 0] end
 function M.longtable_begin() M.open_scope('longtable_part', nil, true) end
 function M.longtable_part(register)
   local kind = lt_parts[(register or ''):gsub('^\\', '')]
   if not kind then return end
-  if M.close_scope('longtable_part', kind) then M.open_scope('longtable_part', nil, true) end
+  local closed = M.close_scope('longtable_part', kind)
+  if closed then
+    part_role[closed] = lt_roles[kind]
+    M.open_scope('longtable_part', nil, true)
+  end
 end
 function M.longtable_end() M.close_scope('longtable_part', 'longtable_body') end
 

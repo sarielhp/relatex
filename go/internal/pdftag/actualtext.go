@@ -79,15 +79,16 @@ func actualTextBegin(text string) string {
 
 // spelledRole: the elements whose glyphs get the document's character, the text leaves the order
 // check compares and the Links whose text is their host's.
-func spelledRole(role string) bool { return textRoles[role] || role == "Link" }
+func spelledRole(role string) bool { return textRoles[role] || inlineText(role) }
 
-// spelledAt is the document's character of a content ordinal's glyph where the font spells it
-// otherwise, "" elsewhere.
-func (t *tagger) spelledAt(page *prepared, ordinal int) string {
+// spelledAt is the document's character of a content ordinal's glyph, and whether the font spells it otherwise: "" for an
+// accent, which is read with its letter.
+func (t *tagger) spelledAt(page *prepared, ordinal int) (string, bool) {
 	if ordinal >= len(page.mapper.mapping) || page.mapper.mapping[ordinal] < 0 {
-		return ""
+		return "", false
 	}
-	return t.spelled[glyphRef{page.number, page.mapper.mapping[ordinal]}]
+	text, spelled := t.spelled[glyphRef{page.number, page.mapper.mapping[ordinal]}]
+	return text, spelled
 }
 
 // readGlyphs is a page's painted glyphs as a reader reads the tagged PDF's content: a glyph inside

@@ -233,7 +233,7 @@ func includedItems(paper Paper, graphics []staticGraphic, commands *regexp.Regex
 	for _, file := range paper.Files {
 		files[file.Path] = file
 	}
-	done := map[string]bool{}
+	done, ranges := map[string]bool{}, map[string]figureList{}
 	for _, figure := range paper.Included {
 		entry := paper.Sidecar.Entries[figure.Key]
 		draft := entry != nil && entry.Provenance == figdesc.Model
@@ -243,6 +243,12 @@ func includedItems(paper Paper, graphics []staticGraphic, commands *regexp.Regex
 				continue
 			}
 			item := locate(file, place.Line, figure, commands)
+			if ranges[file.Path] == nil {
+				ranges[file.Path] = hintedFigures(file, paper.hints)
+			}
+			if float := ranges[file.Path].at(file.start(item)); float != nil && float.hinted {
+				continue
+			}
 			if id := fmt.Sprintf("%s\x00%s\x00%d", figure.Key, item.File, item.Line); !done[id] {
 				done[id] = true
 				items = append(items, includedFound(item, paper.Sidecar)...)
@@ -250,6 +256,14 @@ func includedItems(paper Paper, graphics []staticGraphic, commands *regexp.Regex
 		}
 	}
 	return items
+}
+
+// start is where an item stands in its file: at its call, or at the start of its line.
+func (f *File) start(item Item) int {
+	if item.Offset >= 0 || item.Line < 1 || item.Line > len(f.lines) {
+		return item.Offset
+	}
+	return f.lines[item.Line-1]
 }
 
 // A source-provided description survives a pending sidecar draft. A model

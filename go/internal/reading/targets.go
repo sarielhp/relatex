@@ -63,7 +63,7 @@ func (e *Evidence) resolveTargets() error {
 		}
 	}
 	e.resolveTableAnchors()
-	return nil
+	return e.resolveCodeLabels()
 }
 
 func (e *Evidence) lastLabel(name any, all []*LabelRecord) *LabelRecord {
@@ -193,6 +193,9 @@ func (e *Evidence) targetBlocks(label *LabelRecord) ([]*Block, error) {
 		return e.continuedFormulaBlocks(label, e.blocksWhere(func(block *Block) bool {
 			return hasSpan(block, func(span *Span) bool { return equalValues(span.Formula, formula) })
 		})), nil
+	}
+	if found, ok := e.captionlessBlocks(label); ok {
+		return found, nil
 	}
 	entity := e.floatCaptionEntity(label, e.footnoteEntity(label, e.listItemEntity(label, label.TargetEntity)))
 	if !positive(entity) {
@@ -393,4 +396,37 @@ func fullSubreference(targets map[any]*Target, span *Span, printed string) (*Tar
 		return nil, nil
 	}
 	return base, &printed
+}
+
+// counterMacro is the macro that prints a counter ("\theequation", "\theALG@line").
+var counterMacro = regexp.MustCompile(`\\the([A-Za-z@]+)`)
+
+// numberCounter is the counter whose number a label prints, "" when TeX told none: the one its number is printed from
+// where the label keeps the macro ("\theALG@line" of an algorithm's line, "\theequation" of an align's row), else the counter
+// in force at the label, which those packages leave at the algorithm's or the section's.
+func numberCounter(label *LabelRecord) string {
+	if label == nil {
+		return ""
+	}
+	if label.Printed != nil {
+		tex, _ := label.Printed.Raw["tex"].(string)
+		if found := counterMacro.FindAllStringSubmatch(tex, -1); len(found) > 0 {
+			return found[len(found)-1][1]
+		}
+	}
+	return label.Counter
+}
+
+// captionlessBlocks: a label set in a float before its caption, by the caption package's anchor of the float, has no number (\ref prints
+// ??) and names the float it stands in, by its first block, or the caption where the float has no block of its own (decision 233). A box
+// without a number may carry the same anchor, of a float before it, and names nothing here.
+func (e *Evidence) captionlessBlocks(label *LabelRecord) ([]*Block, bool) {
+	caption := e.captionPartner(label.Entity)
+	if caption == nil || label.Number != "" || label.Counter != "" || !strings.Contains(label.Anchor, ".caption.") {
+		return nil, false
+	}
+	if blocks := e.entityBlocks(label.Entity); len(blocks) > 0 {
+		return blocks, true
+	}
+	return e.entityBlocks(caption), true
 }

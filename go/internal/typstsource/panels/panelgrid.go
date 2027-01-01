@@ -7,6 +7,7 @@ import (
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
 	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -128,7 +129,7 @@ func fitWidths(widths []float64, available float64) []float64 {
 	for _, width := range widths {
 		sum += width
 	}
-	gutters := panelGutterPt * float64(len(widths)-1)
+	gutters := float64(panelGutterPt * float64(len(widths)-1))
 	if sum <= 0 || sum+gutters <= available {
 		return out
 	}
@@ -142,7 +143,7 @@ func fitWidths(widths []float64, available float64) []float64 {
 // floorHundredth is width rounded down to the hundredth of a point the writer prints: a fitted row rounded
 // to nearest could print a few hundredths wider than its container (two 229.925pt columns as 229.93pt).
 func floorHundredth(width float64) float64 {
-	return math.Floor(width*100+floatSlack) / 100
+	return math.Floor(float64(width*100)+floatSlack) / 100
 }
 
 func scaledImageSpan(span *paperdoc.Span, widthPt float64) *paperdoc.Span {
@@ -175,14 +176,18 @@ func miniGroupBlocks(ctx *core.Ctx, env core.Env, facts *Facts, group *miniGroup
 			continue
 		}
 		widths := make([]float64, len(row))
+		images := make([]*paperdoc.Span, len(row))
 		for index, panel := range row {
-			widths[index] = panel.width
+			widths[index], images[index] = panel.width, panel.image
 		}
 		// A model row wider than the recorded reference was several LaTeX rows
 		// (stacked or wrapped panels in one paragraph): split it at the
 		// recorded widths rather than scaling every panel down (figures.go).
 		ref := recordedRefWidth(ctx, facts, ctx.MiniContainerWidth(env), row[0].node)
-		for _, chunk := range panelRowChunks(widths, ref) {
+		if slices.ContainsFunc(row, func(panel *miniPanel) bool { return panel.beside }) {
+			ref = 0 // a row as LaTeX printed it
+		}
+		for _, chunk := range panelChunks(ctx, facts, row[0].node, images, widths, ref) {
 			subRow := make([]*miniPanel, len(chunk))
 			subWidths := make([]float64, len(chunk))
 			for index, panelIndex := range chunk {
@@ -267,6 +272,9 @@ func miniPanelBody(ctx *core.Ctx, env core.Env, panel *miniPanel, colWidth float
 	parts := []string{}
 	if panel.inlineSpans != nil {
 		parts = append(parts, miniInlinePanelParts(ctx, env, panel, colWidth)...)
+		if panel.captioned() && legendStart(panel.inlineSpans) < len(panel.inlineSpans) {
+			parts[len(parts)-1] += ` \`
+		}
 	} else {
 		image := ctx.Renderer().Image(ctx, scaledImageSpan(panel.image, colWidth))
 		parts = append(parts, markup.JoinPresent(" ", ctx.AnchorPlacer().Anchors(panel.node.ID), image))

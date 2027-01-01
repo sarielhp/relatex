@@ -7,7 +7,8 @@ import (
 
 // floatsState is the floats unit's state, installed on ctx.Floats (decision 204): its answers to others, and the
 // memo of its two parent-scope answers for the last key (in and anchor) asked: whether a float there sets full
-// width, and the blocks around it. Nothing resets the memo; the key decides.
+// width, and the blocks around it. Nothing resets the memo; the key decides. What the
+// pass has written so far (placed, deferred) starts anew with each pass.
 type floatsState struct {
 	ctx           *core.Ctx
 	floated       *bool
@@ -15,6 +16,11 @@ type floatsState struct {
 	neighbours    []*paperdoc.Node
 	neighboursIn  string
 	neighboursSet bool
+	wideFloats    *bool       // whether any float of the document stands across the columns
+	order         []FloatItem // the floats of the body in reading order (floatItems), on pages of the setup orderPage
+	orderPage     [3]float64
+	placed        []string // the node types of the floats this pass has written that Typst places
+	deferred      []string // floats moved out of the open blocks, written after the top-level block (afterBlock)
 }
 
 // Install puts the unit's state on the Ctx (the writer does it when it starts).
@@ -29,6 +35,9 @@ func state(ctx *core.Ctx) *floatsState {
 	}
 	return s
 }
+
+// BeginPass forgets what the last rendering pass wrote.
+func (s *floatsState) BeginPass() { s.placed, s.deferred, s.order = nil, nil, nil }
 
 func (s *floatsState) WideFloatOptions(node *paperdoc.Node) string {
 	return WideFloatOptions(s.ctx, node)

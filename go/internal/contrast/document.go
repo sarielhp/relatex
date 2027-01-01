@@ -46,7 +46,7 @@ func InksOf(doc *paperdoc.Document) map[string][]string {
 			parents[child] = id
 		}
 	}
-	canvas, backdrops := CanvasOf(doc), DocumentBackdropsOf(doc)
+	canvas, backdrops, panels := CanvasOf(doc), DocumentBackdropsOf(doc), PanelGrounds(doc)
 	for id, node := range doc.Nodes {
 		if node == nil || len(node.Content) == 0 {
 			continue
@@ -56,32 +56,45 @@ func InksOf(doc *paperdoc.Document) map[string][]string {
 			structure = FillKind(canvas)
 		}
 		// a fill rule of the list (099) is innermost, then the PDF's backdrop (113), a cell's own
-		// fill, then the canvas (107)
-		eachSpanList(node.Content, func(list []*paperdoc.Span, base string) { addInks(inks, list, base, structure, backdrops) }, 0, "")
+		// fill, then the ground of the box the block is in, then the canvas (107)
+		eachSpanList(node.Content, func(list []*paperdoc.Span, base string) { addInks(inks, doc, list, base, structure, backdrops) }, 0, panels[id])
 	}
 	return inks
 }
 
 // addInks adds the text colours of one content list set on base (a table cell's fill, "" for none),
 // each on its fill or else on structure.
-func addInks(inks map[string][]string, list []*paperdoc.Span, base, structure string, backdrops Backdrops) {
+func addInks(inks map[string][]string, doc *paperdoc.Document, list []*paperdoc.Span, base, structure string, backdrops Backdrops) {
 	fills := BehindSpansOn(list, base, backdrops)
 	for index, span := range list {
-		if span == nil || span.Color == nil || span.Type == "rule" {
-			continue
-		}
-		color := *span.Color
-		if color == "#000000" {
-			continue
-		}
 		kind := structure
 		if fills[index] != "" {
 			kind = FillKind(fills[index])
 		}
-		if _, valid := Parse(color); valid && !slices.Contains(inks[color], kind) {
-			inks[color] = append(inks[color], kind)
+		for _, color := range spanInks(doc, span) {
+			if _, valid := Parse(color); valid && color != "#000000" && !slices.Contains(inks[color], kind) {
+				inks[color] = append(inks[color], kind)
+			}
 		}
 	}
+}
+
+// spanInks are the colours a span's ink has: its own and, for a formula, those of its parts.
+func spanInks(doc *paperdoc.Document, span *paperdoc.Span) []string {
+	if span == nil || span.Type == "rule" {
+		return nil
+	}
+	colors := []string{}
+	if span.Color != nil {
+		colors = append(colors, *span.Color)
+	}
+	if span.Type != "math" || span.Node == nil || doc.Nodes[*span.Node] == nil {
+		return colors
+	}
+	for _, part := range doc.Nodes[*span.Node].MathColors {
+		colors = append(colors, part.Color)
+	}
+	return colors
 }
 
 // backgroundOf is the background behind a node's text: its innermost theorem or proof, else the page.

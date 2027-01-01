@@ -16,6 +16,7 @@ local arrows = require('relatex-math-arrows')
 local remap = require('relatex-math-remap')
 local observation = require('relatex-external-convert')
 local primes = require('relatex-prime-ligatures')
+local colors = require('relatex-math-colors')
 local families, frames, total = {}, {}, 0
 -- LuaMML's \text converter (luamml-lr) reads an inner formula's MathML from its start-math
 -- node; without it, the inner formula's end deletes the text collected before it.
@@ -55,11 +56,18 @@ local function lone_box(head, accept, marks)
   return found
 end
 -- A cell of the box's own (not the cell the formula itself stands in: \vdots in a tabular cell is
--- a box of text set in that cell) makes the box a table.
+-- a box of text set in that cell) makes the box a table. Space alone does not: bussproofs keeps an empty box for the next label, made in
+-- the cell of the tree before (papers/0229).
+local function holds_more_than_space(n)
+  if n.id == node.id('glue') or n.id == node.id('kern') or n.id == node.id('penalty') then return false end
+  if n.id ~= node.id('hlist') and n.id ~= node.id('vlist') then return true end
+  for inner in node.traverse(n.head) do if holds_more_than_space(inner) then return true end end
+  return false
+end
 local function holds_cells(head, cell, outer)
   for n in node.traverse(head) do
     local value = node.has_attribute(n, cell)
-    if value and value ~= outer then return true end
+    if value and value ~= outer and holds_more_than_space(n) then return true end
     if (n.id == node.id('hlist') or n.id == node.id('vlist')) and holds_cells(n.head, cell, outer) then return true end
   end
   return false
@@ -168,8 +176,20 @@ local function set_minus(tree)
   for _, child in ipairs(tree) do set_minus(child) end
 end
 
+-- A sign that is an ordinary atom, the {-} of $k{-}$means, has no room beside it, where a reader gives an operator that says nothing the
+-- room of its kind (decision 224). LuaMML states the room of every sign that is an operator to TeX.
+local ROWS = {mrow = true, math = true, mstyle = true}
+local function without_room(row, sign)
+  if ROWS[row[0]] and #row > 1 and type(sign[1]) == 'string' and (sign[1]:match('^[:;,=+%-]$') or sign[1] == '\u{2212}') then
+    sign.lspace, sign.rspace = 0, 0
+  end
+end
+
 local function unicode_negations(tree)
   if type(tree) ~= 'table' then return end
+  for _, child in ipairs(tree) do
+    if type(child) == 'table' and child[0] == 'mi' then without_room(tree, child) end
+  end
   -- TeX sets a binary operator that opens a list (the minus of e^-) as an ordinary symbol; its
   -- character is still an operator, ASCII or the decoded minus sign.
   if tree[0] == 'mi' and type(tree[1]) == 'string'
@@ -183,11 +203,13 @@ local function unicode_negations(tree)
     local mark = tree[2]
     if type(mark) == 'table' and mark[0] == 'mo' and mark[1] == '_' then mark[1] = utf8.char(0x2D9) end
     -- A wide \widetilde (wider than 2em) is slot 93 of the AMS symbol font, which spells the
-    -- accent as the closing bracket the slot would be in ASCII: over a base it is the tilde.
-    if type(mark) == 'table' and mark[0] == 'mo' and mark[1] == ']' then mark[1] = utf8.char(0x2DC) end
+    -- accent as the closing bracket the slot would be in ASCII: over a base it is the tilde. A bracket that
+    -- \overset sets there has the room of an ordinary operator, which LuaMML gives no accent, and stays itself.
+    local wide = type(mark) == 'table' and mark[0] == 'mo' and mark.lspace == nil
+    if wide and mark[1] == ']' then mark[1] = utf8.char(0x2DC) end
     -- A wide \widehat is its slot 91 (glyph "hatwider"), the opening bracket in ASCII: the hat,
     -- spelled as the narrower \widehat reads.
-    if type(mark) == 'table' and mark[0] == 'mo' and mark[1] == '[' then mark[1] = '^' end
+    if wide and mark[1] == '[' then mark[1] = '^' end
   end
   -- LuaMML marks the italic h (U+210E, the hole of the Mathematical Italic block) as normal,
   -- since only ASCII letters are italic by default; the character already is the italic h.
@@ -417,6 +439,44 @@ local function split_text(tree)
   return row
 end
 
+-- LuaMML joins adjacent characters of a text family into one token. Where the letters of the math alphabet
+-- (the variable family: the family of a mathcode of class 7 on a letter, what a letter typed with no font
+-- command uses) are set upright (beamer sans with cmbright, pxfonts), X and A would join into <mi>XA</mi>, which
+-- reads as a word. They are separate identifiers: that family joins nothing for the conversion. A character of
+-- another family (\mathrm, \operatorname, \text) keeps its joining; digits and a decimal mark are not letters.
+local function plain_letter_families()
+  local found = {}
+  if not tex.getmathcode then return found end
+  for _, code in ipairs({0x41, 0x61}) do
+    local mathcode = tex.getmathcode(code)
+    if type(mathcode) == 'table' and mathcode[1] == 7 and type(mathcode[2]) == 'number' then found[mathcode[2]] = true end
+  end
+  return found
+end
+
+-- An upright plain letter is marked, so the reader that joins runs of upright single letters (the HTML projection)
+-- can tell it from the letters of \mathrm or a function name. An italic one carries no variant and no mark.
+local function mark_plain_letters(tree, plain)
+  if type(tree) ~= 'table' then return end
+  if tree[0] == 'mi' and tree.mathvariant == 'normal' and plain[tree['tex:family'] or 0]
+     and type(tree[1]) == 'string' and tree[1]:match('^[A-Za-z]$') then
+    tree['data-relatex-plain'] = 'true'
+  end
+  for _, child in ipairs(tree) do mark_plain_letters(child, plain) end
+end
+
+local function with_plain_letters_apart(operation)
+  local saved, plain = {}, plain_letter_families()
+  for family in pairs(plain) do
+    if families[family] then saved[family] = true; families[family] = false end
+  end
+  local ok, result = pcall(operation)
+  for family in pairs(saved) do families[family] = true end
+  if not ok then error(result, 0) end
+  mark_plain_letters(result, plain)
+  return result
+end
+
 function M.family(id, declaration)
   declaration = declaration:gsub('^\\', '')
   declarations[id] = declaration
@@ -476,14 +536,33 @@ function M.seed_declared_families()
   end
 end
 
-function M.native_row(tree, children, head, entity, first_row, tags)
+-- The math record of formula id: its MathML and, when it is coloured, the same MathML with its colours
+-- (relatex-math-colors), as an extra field that no reader of the formula's meaning sees.
+local function record_math(id, tree, entity, source, role_mark)
+  local plain, coloured, lost = colors.wire(tree)
+  if not coloured and not role_mark then core.external_math(write_xml(plain, false), id, entity, source)
+  else
+    local api = core.kernel_api
+    assert(api and api.active() and os.getenv('RELATEX_STRATEGY') == 'external',
+      'External math outside external collection')
+    api.emit('math', {mathml = write_xml(plain, false), colored = coloured and write_xml(coloured, false) or nil,
+      entity = entity or api.context_id(), retention = 'unresolved', provenance = 'luamml-mlist', formula = id,
+      source = source, role_mark = role_mark or nil})
+  end
+  if lost then
+    core.kernel_api.emit('formula', {type = 'color_unread', formula = id})
+  end
+end
+
+function M.native_row(tree, children, head, entity, first_row, tags, color)
   total = total + 1
   local display = core.tree and core.tree.display_of(entity)
   core.math_bridge.begin_formula(total, true, false, {entity = entity, role = 'paragraph', display = display})
   -- A row that prints only its number (an empty row numbered) is composed of no formula.
   if #children > 0 then core.math_bridge.compose_formula(total, children) end
   arrows.compose(tree)
-  core.external_math(write_xml(tree, false), total, entity)
+  colors.labels(tree, type(head) == 'table' and head or {head}, color)
+  record_math(total, tree, entity)
   arrays.save(total, tree)
   -- A display of several lines (multline) is one formula whose ink lies under each line.
   for index, line in ipairs(type(head) == 'table' and head or {head}) do
@@ -556,7 +635,8 @@ function M.install(collector)
   luatexbase.add_to_callback('pre_mlist_to_hlist_filter', function(head, style)
     -- An eqno is converted inside its surrounding display and is not a formula.
     local equation_number = tex.nest.top.mode == math_mode
-    local source = core.math_source and core.math_source.enabled() and core.math_source.close() or nil
+    local source, base
+    if core.math_source and core.math_source.enabled() then source, base = core.math_source.close() end
     -- A formula of a probe's scratch box is no formula of the paper (the source stack is closed above).
     if require('relatex-probe').active then frames[#frames + 1] = false; return true end
     local startmath = tex.nest.top.tail
@@ -578,6 +658,7 @@ function M.install(collector)
     -- rather than retaining a partial mapping from that temporary context.
     for id, declaration in pairs(supplemental) do M.family(id, declaration) end
     local numeric_style = assert(styles[style], 'Unsupported native mathematical style')
+    colors.mark(head, base)
     local children = arrays.prepare(head, core.math_bridge, numeric_style)
     local boxed, failures = boxes.prepare(head, core.math_bridge, arrays, numeric_style)
     local adopted = {}
@@ -589,15 +670,23 @@ function M.install(collector)
     local xml = observation.observe(head, function(copied, list)
       -- A note call in the formula is the flow's note reference, not the formula's text.
       if core.notes then copied = core.notes.drop_marks(copied); list.head = copied end
+      if list then copied = require('relatex-math-choices').take(copied, numeric_style); list.head = copied end
       if observation.wrap_scripts then observation.wrap_scripts(copied) end
       if observation.movable_limits then observation.movable_limits(copied) end
+      if observation.lone_signs then observation.lone_signs(copied) end
+      if observation.grown_spaces then observation.grown_spaces(copied) end
       if observation.slot_zero_delimiters then observation.slot_zero_delimiters(copied, remap.slot_code) end
       -- Primes the font joins into one glyph are one character (decision 149).
       primes.join(copied, style)
+      colors.rules(copied)
+      local fences = require('relatex-math-fences')
+      local heights = fences.heights(copied, style)
       local tree = converter.make_root(remap.with_family_fonts(function()
-        return converter.process(copied, numeric_style, families)
+        return with_plain_letters_apart(function() return converter.process(copied, numeric_style, families) end)
       end), numeric_style)
       set_minus(tree)
+      fences.apply(tree, heights)
+      if observation.fixed_limits then observation.fixed_limits(tree, numeric_style < 2) end
       -- Never stop the build over a box the expansion cannot read: keep LuaMML's result.
       local expanded_ok, expanded = pcall(expand_vertical_boxes, tree)
       if expanded_ok then tree = expanded end
@@ -607,6 +696,8 @@ function M.install(collector)
       boxes.fraction_rules(tree)
       -- Arrows set from pieces are read while the pieces still know their family and slot.
       arrows.compose(tree)
+      require('relatex-math-sign-words').name(tree)
+      colors.paint(tree)
       return arrays.scalar_tree(tree)
     end)
     -- Canonicalize the JSON-side tree only. Separate combining-overlay and
@@ -634,7 +725,7 @@ function M.install(collector)
       -- Its content, not a second <math> root inside the outer one.
       local inner = xml
       if type(xml) == 'table' and xml[0] == 'math' then
-        inner = {[0] = 'mrow'}
+        inner = {[0] = 'mrow', mathcolor = xml.mathcolor}
         for index, child in ipairs(xml) do inner[index] = child end
       end
       props.saved_mathml_table = inner
@@ -658,12 +749,9 @@ function M.install(collector)
       role_mark = not in_footnote and core.roles.in_mark_role(head)
     end
     if role_mark then
-      assert(api and api.active() and os.getenv('RELATEX_STRATEGY') == 'external',
-        'External math outside external collection')
-      api.emit('math', {mathml = write_xml(xml, false), entity = entity,
-        retention = 'unresolved', provenance = 'luamml-mlist', formula = total, source = source, role_mark = true})
+      record_math(total, xml, entity, source, true)
     else
-      core.external_math(write_xml(xml, false), total, nil, source)
+      record_math(total, xml, nil, source)
     end
     for _, reason in ipairs(failures) do core.external_math_diagnostic('unsupported_native_math_box', {formula=total, reason=reason}) end
     return true

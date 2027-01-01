@@ -54,6 +54,12 @@ func withTitleBarSVG(document map[string]any, text string) {
 
 func renderWithFigureAsset(t *testing.T, document map[string]any, name string) string {
 	t.Helper()
+	output, _ := renderAndReport(t, document, name)
+	return output
+}
+
+func renderAndReport(t *testing.T, document map[string]any, name string) (string, map[string]any) {
+	t.Helper()
 	doc := paperdoc.FromMap(document)
 	e := hosted(core.DocFacts{Document: doc, Nodes: doc.Nodes, Directory: t.TempDir(), Root: testRoot}, &testWriter{})
 	indexDocument(e.ctx)
@@ -66,7 +72,8 @@ func renderWithFigureAsset(t *testing.T, document map[string]any, name string) s
 		t.Fatal(err)
 	}
 	e.ctx.Assets.Record(string(key), name)
-	return renderDocument(e.ctx)
+	output := renderDocument(e.ctx)
+	return output, reportToMap(buildReport(e.ctx))
 }
 
 // The case's beamer block structure: the title paragraph is printed as the head and the
@@ -81,6 +88,19 @@ func TestBeamerBlockTitleBarIsNotPrinted(t *testing.T) {
 	}
 	if got := strings.Count(output, "#image("); got != 0 {
 		t.Errorf("block keeps %d title-bar pictures, want 0:\n%s", got, output)
+	}
+}
+
+// The export's report names the title bar it left out, once however often it was rendered, and names nothing when a
+// picture stays; the images check reads it (lib/relatex/typst_title_bars.rb).
+func TestBeamerBlockTitleBarLeftOutIsReported(t *testing.T) {
+	_, report := renderAndReport(t, beamerBlockDocument("Alpha topic", imageSpan("bar", 436, 7, "rendered/bar.pdf")), "bar")
+	if bars, _ := report["title_bars"].([]any); len(bars) != 1 || bars[0] != "bar" {
+		t.Errorf("title_bars = %v, want the bar's image", report["title_bars"])
+	}
+	_, report = renderAndReport(t, beamerBlockDocument("Alpha topic", imageSpan("content", 400, 20, "rendered/content.pdf")), "fig-real")
+	if _, reported := report["title_bars"]; reported {
+		t.Errorf("title_bars = %v for a picture that stays", report["title_bars"])
 	}
 }
 

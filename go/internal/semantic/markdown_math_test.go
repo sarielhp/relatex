@@ -57,6 +57,58 @@ func TestMarkdownPairedDelimiterVariantsShipTeX(t *testing.T) {
 	}
 }
 
+func TestMarkdownAuthorMathRefusesDollar(t *testing.T) {
+	m := &markdown{}
+	m.export = &export{root: testRoot, w: m, doc: paperdoc.FromMap(map[string]any{})}
+	cases := []struct {
+		name string
+		tex  map[string]any
+	}{
+		{"inline", map[string]any{"status": "verified", "form": "inline", "text": `\text{$x$ is positive}`}},
+		{"environment", map[string]any{"status": "verified", "form": "environment", "environment": "equation", "text": `\text{$x$}`}},
+	}
+	for _, tc := range cases {
+		node := paperdoc.NodeFromMap(map[string]any{"type": "math", "tex": tc.tex})
+		if got, ok := m.authorMath(node); ok || got != "" {
+			t.Errorf("%s: authorMath = (%q, %v), want fallback", tc.name, got, ok)
+		}
+	}
+
+	r1 := map[string]any{
+		"id": "r1", "type": "math", "children": []any{},
+		"tex": map[string]any{"status": "verified", "group": "g1", "row": int64(1), "rows": int64(2), "environment": "align*", "text": `\text{$x$}`},
+	}
+	r2 := map[string]any{
+		"id": "r2", "type": "math", "children": []any{},
+		"tex": map[string]any{"status": "verified", "group": "g1", "row": int64(2), "rows": int64(2), "environment": "align*", "text": `y`},
+	}
+	doc := paperdoc.FromMap(map[string]any{"nodes": map[string]any{"r1": r1, "r2": r2}})
+	gm := &markdown{}
+	gm.export = &export{root: testRoot, w: gm, doc: doc}
+	if got, ok := gm.authorMath(doc.Nodes["r1"]); ok || got != "" {
+		t.Errorf("group with dollar: authorMath = (%q, %v), want fallback", got, ok)
+	}
+}
+
+func TestMarkdownAuthorMathEqnarrayColumns(t *testing.T) {
+	m := &markdown{}
+	m.export = &export{root: testRoot, w: m, doc: paperdoc.FromMap(map[string]any{})}
+	node := paperdoc.NodeFromMap(map[string]any{"type": "math", "tex": map[string]any{
+		"status": "verified", "form": "environment", "environment": "eqnarray*", "text": "a &=& b",
+	}})
+	got, ok := m.authorMath(node)
+	want := "\\begin{aligned}\na &= b\n\\end{aligned}"
+	if !ok || got != want {
+		t.Errorf("authorMath eqnarray = (%q, %v), want (%q, true)", got, ok, want)
+	}
+	bad := paperdoc.NodeFromMap(map[string]any{"type": "math", "tex": map[string]any{
+		"status": "verified", "form": "environment", "environment": "eqnarray*", "text": "\\lefteqn{x} &=& y",
+	}})
+	if got, ok := m.authorMath(bad); ok || got != "" {
+		t.Errorf("authorMath lefteqn = (%q, %v), want fallback", got, ok)
+	}
+}
+
 func TestMarkdownGroupMathExpandsPairedVariants(t *testing.T) {
 	doc := map[string]any{
 		"math_macros": map[string]any{

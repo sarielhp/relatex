@@ -17,26 +17,44 @@ type CitationEntry struct {
 }
 
 // Citations is the citation index (decision 204), built once from the document's records: the calls by id, the
-// entries in order, the printed number of each key, the item each key names and the entries each block prints.
+// entries in order, the item each key names with the number it printed and the entries each block prints.
 type Citations struct {
 	calls   map[string]CitationCall
 	entries []CitationEntry
-	labels  map[string]string
-	named   map[string]string
+	items   map[string]citedItem
 	byBlock map[string][]CitationEntry
+	links   map[int64]string
+}
+
+// citedItem is the item a key names, by its id, and the number printed for the key, "" for none.
+type citedItem struct{ id, label string }
+
+// Linked records the key each citation link of the document leads to, by the link's id.
+func (c *Citations) Linked(links map[int64]string) *Citations {
+	c.links = links
+	return c
+}
+
+// LinkedKey is the key a printed citation link leads to, "" for words outside of one.
+func (c *Citations) LinkedKey(link *int64) string {
+	if link == nil {
+		return ""
+	}
+	return c.links[*link]
 }
 
 // NewCitations indexes the document's citation calls and entries. A key naming several items (a repeated or empty
 // \bibitem key) names only the last, the item LaTeX numbers its citations with.
 func NewCitations(calls map[string]CitationCall, entries []CitationEntry) *Citations {
-	index := &Citations{calls: calls, entries: entries, labels: map[string]string{}, named: map[string]string{},
+	index := &Citations{calls: calls, entries: entries, items: map[string]citedItem{},
 		byBlock: map[string][]CitationEntry{}}
 	for _, entry := range entries {
 		// An author-year item prints no label (its number is ""): no citation text shows one.
-		if entry.Number != "" {
-			index.labels[entry.Key] = entry.Number
+		item := citedItem{entry.ID, entry.Number}
+		if item.label == "" {
+			item.label = index.items[entry.Key].label
 		}
-		index.named[entry.Key] = entry.ID
+		index.items[entry.Key] = item
 	}
 	for _, entry := range entries {
 		if entry.FirstBlock != "" {
@@ -57,12 +75,12 @@ func (c *Citations) Call(id string) (CitationCall, bool) {
 
 // Label is the number the key's item printed; false for an author-year item or an unknown key.
 func (c *Citations) Label(key string) (string, bool) {
-	label, ok := c.labels[key]
-	return label, ok
+	label := c.items[key].label
+	return label, label != ""
 }
 
 // Cited reports whether the entry is the item its key names (the last item of a repeated key).
-func (c *Citations) Cited(entry CitationEntry) bool { return c.named[entry.Key] == entry.ID }
+func (c *Citations) Cited(entry CitationEntry) bool { return c.items[entry.Key].id == entry.ID }
 
 // InBlock is the entries the block prints first (several for a merged REVTeX item), nil for none.
 func (c *Citations) InBlock(id string) []CitationEntry { return c.byBlock[id] }

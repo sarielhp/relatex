@@ -5,8 +5,8 @@ need from this figure to follow the argument?* Then say that, briefly.
 
 1. **Purpose first.** Say what the figure shows *for the text*: "The construction in the proof
    of Lemma 3: the segment pq is shortcut by the dashed path through r." not "Points and lines."
-2. **One to three sentences**, at most about 300 characters. Screen-reader users hear every word;
-   a long text belongs in the paper itself (a paragraph, or a table of the data behind a plot).
+2. **Short.** One sentence of at most 150 characters says what the picture is; if that is not enough, a long description of
+   one to three sentences adds the rest. Screen-reader users hear every word; a longer text belongs in the paper itself (a paragraph, or a table of the data behind a plot).
 3. **Don't repeat the caption.** The reader hears the caption too; add what only the picture
    holds.
 4. **Speakable notation.** Write math as you would read it aloud, with the paper's own names:

@@ -36,7 +36,7 @@ func Annotate(paper Paper, items []Item, directory, destination string, skip []s
 		marks[index] = Mark{Item: item, Number: index + 1}
 		byFile[item.File] = append(byFile[item.File], &marks[index])
 	}
-	context := annotation{sidecar: paper.Sidecar, keys: takesKeys(paper.Files), commands: graphicCommands(macros(paper.Files))}
+	context := annotation{sidecar: paper.Sidecar, keys: takesKeys(paper.Files), commands: graphicCommands(macros(paper.Files)), presets: macros(paper.Files)}
 	if context.sidecar == nil {
 		context.sidecar = &figdesc.Sidecar{Entries: map[string]*figdesc.Entry{}}
 	}
@@ -45,11 +45,59 @@ func Annotate(paper Paper, items []Item, directory, destination string, skip []s
 			continue
 		}
 		text := annotateFile(file, byFile[file.Path], context)
-		if err := os.WriteFile(filepath.Join(destination, file.Path), []byte(text), 0o644); err != nil {
+		if err := writeInCopy(destination, file.Path, text); err != nil {
 			return nil, err
 		}
 	}
-	return marks, os.WriteFile(filepath.Join(destination, ReviewFile), []byte(reviewSummary(directory, marks)), 0o644)
+	return marks, writeInCopy(destination, ReviewFile, reviewSummary(directory, marks))
+}
+
+// writeInCopy writes a file of the review copy. A link on the way to it, to the file itself or to a directory, leads to the author's own files:
+// a link to a directory becomes a directory of links, and one to the file goes. A file outside of the copy is not written.
+func writeInCopy(destination, name, text string) error {
+	if !filepath.IsLocal(name) {
+		return nil
+	}
+	parts := strings.Split(filepath.Clean(name), string(filepath.Separator))
+	at := destination
+	for _, part := range parts[:len(parts)-1] {
+		at = filepath.Join(at, part)
+		if err := ownDirectory(at); err != nil {
+			return err
+		}
+	}
+	target := filepath.Join(at, parts[len(parts)-1])
+	if info, err := os.Lstat(target); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		if err := os.Remove(target); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(target, []byte(text), 0o644)
+}
+
+// ownDirectory puts a directory in the place of a link to one, with a link to each of its entries.
+func ownDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return err
+	}
+	original, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(original)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(os.Remove(path), os.Mkdir(path, 0o755)); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := os.Symlink(filepath.Join(original, entry.Name()), filepath.Join(path, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // prepareDestination refuses the paper directory or a directory holding it, and an existing
@@ -59,10 +107,11 @@ func prepareDestination(directory, destination string) error {
 	if err != nil {
 		return err
 	}
-	target, err := filepath.Abs(destination)
+	target, err := Destination(destination)
 	if err != nil {
 		return err
 	}
+	source = Resolved(source)
 	if relative, relErr := filepath.Rel(target, source); relErr == nil && (relative == "." || !strings.HasPrefix(relative, "..")) {
 		return fmt.Errorf("the review copy %s cannot be the paper directory or hold it", destination)
 	}
@@ -84,7 +133,7 @@ func prepareDestination(directory, destination string) error {
 }
 
 // copyTree copies the regular files, directories and symbolic links under directory to
-// destination, leaving out .git, destination itself and the skipped directories.
+// destination (a link out of the paper leads to the same place from there), leaving out .git, destination itself and the skipped directories.
 func copyTree(directory, destination string, skip []string) error {
 	excluded := map[string]bool{}
 	for _, path := range append(skip, destination) {
@@ -104,16 +153,36 @@ func copyTree(directory, destination string, skip []string) error {
 		if err != nil {
 			return err
 		}
-		return copyEntry(path, filepath.Join(destination, relative), entry)
+		return copyEntry(path, filepath.Join(destination, relative), directory, entry)
 	})
 }
 
-func copyEntry(source, target string, entry fs.DirEntry) error {
+// linkFromCopy is what a link says in the copy: the same, or the whole path where it is relative and leads out of the paper.
+func linkFromCopy(source, root string) (string, error) {
+	link, err := os.Readlink(source)
+	if err != nil || filepath.IsAbs(link) {
+		return link, err
+	}
+	from, err := filepath.Abs(filepath.Dir(source))
+	if err != nil {
+		return "", err
+	}
+	paper, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if inside, relErr := filepath.Rel(paper, filepath.Join(from, link)); relErr == nil && filepath.IsLocal(inside) {
+		return link, nil
+	}
+	return filepath.Join(Resolved(from), link), nil
+}
+
+func copyEntry(source, target, root string, entry fs.DirEntry) error {
 	switch {
 	case entry.IsDir():
 		return os.MkdirAll(target, 0o755)
 	case entry.Type()&fs.ModeSymlink != 0:
-		link, err := os.Readlink(source)
+		link, err := linkFromCopy(source, root)
 		if err != nil {
 			return err
 		}

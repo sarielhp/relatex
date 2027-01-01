@@ -54,14 +54,14 @@ reLaTeX keeps its work outside your paper ([reruns](reruns.md)), in a project ca
   product/                         the latest full product bundle
 ```
 
-`~/.cache` is `$XDG_CACHE_HOME` when set. The two newest attempts are kept; older ones are removed, and the kept ones
+`~/.cache` is `$XDG_CACHE_HOME` when set. The three newest attempts are kept; older ones are removed, and the kept ones
 are compressed with zstd when it is installed.
 
 ## Bookkeeping files of a product
 
 - `provenance.json` holds the source's SHA-256, the main file and the settings used; the run also records the TeX
   search path as you wrote it in `run.json` and in the output's `provenance.json` (`tex_search_path`).
-- When stage caching writes a receipt, it is kept as `stage.json`.
+- `stage.json`, in the folder of a format, is the record of the cached step that wrote it.
 - `run.json` is the run report, written in the attempt directory (`relatex layers ATTEMPT` lists an attempt's steps).
 
 ## Performance notes
@@ -75,10 +75,5 @@ conversion 2220 s on a quiet machine and 6272 s under load. A set of 8 homework 
 compute per document, reconversion 50 to 93 s, and about 1.5 minutes of author time in all for the one shared-prefix
 item (the language).
 
-## Development tools and the archived Ruby program
 
-Independent acceptance (checking an export against an authored proof of the paper) is a
-development tool of the reLaTeX repository, not part of the product: `relatex verify` and the
-options `--verify`, `--authored-proof` and `--frozen-pdf` of the archived Ruby program are not in
-the help and stop with a message saying so. To check the page in a browser, use `--verify-browser`.
 

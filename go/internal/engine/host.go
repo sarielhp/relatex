@@ -37,16 +37,6 @@ func (h *Host) clone() *Host {
 	return &Host{Given: h.Given, SearchPath: slices.Clone(h.SearchPath), BibPath: slices.Clone(h.BibPath), BstPath: slices.Clone(h.BstPath)}
 }
 
-// NewHost is the host of a build run in directory with this TEXINPUTS ("" when unset), its time zone
-// included (relatex synctex, decision 101).
-func NewHost(texinputs, directory string) *Host {
-	host := SearchHost(texinputs, directory)
-	if host == nil {
-		host = &Host{}
-	}
-	return host
-}
-
 // SearchHost is the TeX search path of a build run in directory with this TEXINPUTS, as lualatex
 // would read it there (decision 103); nil when TEXINPUTS is empty.
 func SearchHost(texinputs, directory string) *Host {
@@ -154,9 +144,9 @@ const localTimeFile = "/etc/localtime"
 // LocalTime is whether the build reads its dates (\today, \time) in the host's zone from
 // /etc/localtime: TZ is unset and the file exists. A TZ passes to the build as it is. A pinned
 // build date (SOURCE_DATE_EPOCH: the cohort pins each paper to its reference date) reads in UTC, as
-// reproducible builds do, so the pinned date prints the same on every host and zone.
+// reproducible builds do, so the pinned date prints the same on every host and zone (not under HostZone).
 func LocalTime() bool {
-	if os.Getenv("TZ") != "" || os.Getenv("SOURCE_DATE_EPOCH") != "" {
+	if os.Getenv("TZ") != "" || (os.Getenv("SOURCE_DATE_EPOCH") != "" && !HostZone) {
 		return false
 	}
 	_, err := os.Stat(localTimeFile)
@@ -194,21 +184,30 @@ func (h *Host) Fingerprint() string {
 	hash := sha256.New()
 	for index, path := range paths {
 		_, _ = fmt.Fprintf(hash, "%s\x00", path)
-		_ = filepath.WalkDir(path, func(name string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if entry.IsDir() {
-				if name != path && !recursive[index] {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if info, statErr := entry.Info(); statErr == nil && info.Mode().IsRegular() {
-				_, _ = fmt.Fprintf(hash, "%s\x00%d\x00%d\n", name, info.Size(), info.ModTime().UnixNano())
-			}
-			return nil
+		searchFiles(path, recursive[index], nil, func(name string, info fs.FileInfo) {
+			_, _ = fmt.Fprintf(hash, "%s\x00%d\x00%d\n", name, info.Size(), info.ModTime().UnixNano())
 		})
 	}
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// searchFiles visits the files kpathsea finds in a search directory, through symbolic links as it does.
+// above are the directories being visited, by their real paths: a link back to one of them ends there.
+func searchFiles(directory string, recursive bool, above []string, visit func(name string, info fs.FileInfo)) {
+	resolved, err := fspath.Real(directory)
+	if err != nil || slices.Contains(above, resolved) {
+		return
+	}
+	entries, _ := os.ReadDir(directory)
+	for _, entry := range entries {
+		name := filepath.Join(directory, entry.Name())
+		info, err := os.Stat(name)
+		switch {
+		case err != nil:
+		case info.Mode().IsRegular():
+			visit(name, info)
+		case info.IsDir() && recursive:
+			searchFiles(name, true, append(above, resolved), visit)
+		}
+	}
 }

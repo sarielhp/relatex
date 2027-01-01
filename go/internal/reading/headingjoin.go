@@ -110,6 +110,53 @@ func headingContinues(last *Block, owner *FlowCandidate) bool {
 		equalValues(last.Entity, owner.Entity) && len(last.Content) > 0 && !holdsTable(last)
 }
 
+// titleContinues: the owner is a paragraph TeX set in the title role, and so was the last block read. The kernel's \maketitle and amsart
+// set each line of `\title{One\\Two}` as a paragraph of its own; decision 213: they are one title of several lines, as those of a heading.
+func (e *Evidence) titleContinues(last *Block, previousID any, owner *FlowCandidate) bool {
+	if last == nil || last.Type != "paragraph" || owner.Role != "paragraph" || truthy(e.activeTable) || len(last.Content) == 0 ||
+		holdsTable(last) || !e.titleOwner(owner) {
+		return false
+	}
+	previous, ok := e.owners.Get(previousID)
+	return ok && previous.Role == "paragraph" && e.titleOwner(previous) && !RepeatsTitle(blockText(last), ownerText(owner))
+}
+
+func blockText(block *Block) string {
+	var text strings.Builder
+	for _, span := range block.Content {
+		text.WriteString(span.Text)
+	}
+	return text.String()
+}
+
+func ownerText(owner *FlowCandidate) string {
+	var text strings.Builder
+	for index := range owner.Items {
+		text.WriteString(owner.Items[index].Text)
+	}
+	return text.String()
+}
+
+// titleOwner reports whether TeX set the items of an owner in the title role.
+func (e *Evidence) titleOwner(owner *FlowCandidate) bool {
+	if e.input == nil || len(owner.Items) == 0 {
+		return false
+	}
+	if e.titleItems == nil {
+		e.titleItems = markedItems(e.input.RoleFacts("title"))
+	}
+	id, count := intOf(owner.Owner), 0
+	if len(e.titleItems) == 0 || id == 0 {
+		return false
+	}
+	for index := range owner.Items {
+		if e.titleItems[[2]int64{id, int64(index) + 1}] {
+			count++
+		}
+	}
+	return wholeRole(count, len(owner.Items))
+}
+
 // holdsTable: a span of the block is a table grid.
 func holdsTable(block *Block) bool {
 	for _, span := range block.Content {

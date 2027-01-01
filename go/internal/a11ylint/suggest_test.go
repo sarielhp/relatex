@@ -52,7 +52,7 @@ func TestLanguageNoteNamesTheLineForTheDetectedLanguage(t *testing.T) {
 		{"german", "\\documentclass{article}\n\\begin{document}\n" + germanProse + "\\end{document}\n",
 			`\documentclass[ngerman]{article}`, PlaceInstead, 1},
 		{"metadata", "\\DocumentMetadata{pdfstandard=ua-2,\n  tagging=on}\n\\documentclass{article}\n\\begin{document}\n" + frenchProse + "\\end{document}\n",
-			`\DocumentMetadata{lang=fr, pdfstandard=ua-2, tagging=on}`, PlaceInstead, 1},
+			`\DocumentMetadata{lang=fr, pdfstandard=ua-2,`, PlaceInstead, 1},
 		{"babel without a language", "\\documentclass{article}\n\\usepackage[T1]{fontenc}\n\\usepackage{babel}\n\\begin{document}\n" + englishProse + "\\end{document}\n",
 			`\usepackage[english]{babel}`, PlaceInstead, 3},
 		{"polyglossia", "\\documentclass{article}\n\\usepackage{polyglossia}\n\\begin{document}\n" + russianProse + "\\end{document}\n",

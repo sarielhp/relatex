@@ -9,9 +9,11 @@ import (
 	"github.com/sarielhp/relatex/internal/typstsource/core"
 	"github.com/sarielhp/relatex/internal/typstsource/front"
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
+	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
 	"github.com/sarielhp/relatex/internal/typstsource/slides"
 	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 	"github.com/sarielhp/relatex/internal/typstsource/theorems"
+	"github.com/sarielhp/relatex/internal/typstsource/typstheadings"
 	"github.com/sarielhp/relatex/internal/typstsource/typstinline"
 )
 
@@ -122,20 +124,26 @@ func assembleBook(ctx *core.Ctx, settings, frontMatter string, rendered []render
 		sections = append(sections, include)
 		files = append(files, bookFile{
 			path:    relPath,
-			content: chapterImports(head, unit.body) + "\n" + unit.body + "\n",
+			content: chapterImports(head, unit.body, typstheadings.ContentsRule(ctx)) + "\n" + unit.body + "\n",
 		})
 	}
 	return strings.Join(sections, "\n\n") + "\n", files
 }
 
 // chapterImports adds to a chapter's imports the reset state main.typ defines: a state is global by its
-// key, so the chapter's own definition is the same state its updates reach.
-func chapterImports(head, body string) string {
+// key, so the chapter's own definition is the same state its updates reach. contents is the function of the contents list's entries.
+func chapterImports(head, body, contents string) string {
 	if strings.Contains(body, resetStateName+".update(") || strings.Contains(body, resetStateName+".get()") {
 		head += "#let " + resetStateName + " = state(\"" + resetStateName + "\", ())\n"
 	}
-	if strings.Contains(body, "ltd-aligned-tags(") {
-		head += tagBelowState + "\n" + alignedTagsHelper + "\n"
+	if strings.Contains(body, "ltd-aligned-tags(") || strings.Contains(body, "ltd-spread(") {
+		head += tagBelowState + "\n" + alignedTagsHelper + "\n" + spreadHelper + "\n"
+	}
+	if strings.Contains(body, "#ltd-mark(") {
+		head += pagesetup.MarkDefinition + "\n"
+	}
+	if strings.Contains(body, "#ltd-toc(") {
+		head += contents + "\n"
 	}
 	if strings.Contains(body, "ltd-slide-fit(") {
 		head += slides.SlideFitHelper + "\n"

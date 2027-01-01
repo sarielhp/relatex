@@ -41,7 +41,8 @@
   \@ifundefined{paragraph}{}{\ltd@titlesec@level{paragraph}}\@ifundefined{subparagraph}{}{\ltd@titlesec@level{subparagraph}}}
 \newcommand{\ltd@titlesec@level}[1]{%
   \expandafter\NewCommandCopy\csname ltd@orig@#1\expandafter\endcsname\csname #1\endcsname
-  \expandafter\RenewDocumentCommand\csname #1\endcsname{s o m}{%
+  \protected\expandafter\def\csname #1\expandafter\endcsname\expandafter{\expandafter\ltd@heading@read\csname ltd@run@#1\endcsname}%
+  \expandafter\def\csname ltd@run@#1\endcsname##1##2##3{%
     \ltd@flushpar
     \ltd@titlesec@runin{#1}{##1}%
     \directlua{ltd.section_begin('#1',\ltd@ttl@runin)}%
@@ -49,7 +50,7 @@
     \directlua{ltd.titlesec_runin_title(\ltd@ttl@runin)}%
     \IfBooleanTF{##1}
       {\csname ltd@orig@#1\endcsname*{##3}}
-      {\IfNoValueTF{##2}{\csname ltd@orig@#1\endcsname{##3}}{\csname ltd@orig@#1\endcsname[##2]{##3}}}%
+      {\IfNoValueTF{##2}{\csname ltd@orig@#1\endcsname{##3}}{\csname ltd@orig@#1\endcsname[{##2}]{##3}}}%
     \directlua{ltd.titlesec_runin_title(false)}%
     \directlua{ltd.section_end(\ltd@ttl@runin)}}}
 % Whether titlesec sets the level run in (\ltd@ttl@runin: true or false): the format titlesec's own lookup selects

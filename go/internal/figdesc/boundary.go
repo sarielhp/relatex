@@ -73,6 +73,7 @@ func FromSource(span map[string]any) bool {
 
 // VerifiedDisplay locates the picture in the selected product. The source
 // digest used for placement identity cannot verify a derived SVG or bitmap.
+// A whole figure is there when each of its pictures is.
 func (f *Figure) VerifiedDisplay(product string) (string, bool) {
 	if f.DisplaySHA256 == "" || !filepath.IsLocal(f.File) {
 		return "", false
@@ -80,6 +81,13 @@ func (f *Figure) VerifiedDisplay(product string) (string, bool) {
 	path := filepath.Join(product, filepath.FromSlash(f.File))
 	if digest, err := command.DigestFile(path); err != nil || digest != f.DisplaySHA256 {
 		return "", false
+	}
+	if f.whole {
+		for _, member := range f.group {
+			if _, ok := member.VerifiedDisplay(product); !ok {
+				return "", false
+			}
+		}
 	}
 	return path, true
 }
@@ -109,7 +117,7 @@ func Figures(root string, document map[string]any) []*Figure {
 // Occurrences keeps the description, view and context of each placement,
 // including later uses of the same file with different source alternatives.
 func Occurrences(root string, document map[string]any) []*Figure {
-	return readFigures(root, document, true)
+	return withWholes(readFigures(root, document, true))
 }
 
 func readFigures(root string, document map[string]any, withContext bool) []*Figure {
@@ -131,7 +139,28 @@ func readFigures(root string, document map[string]any, withContext bool) []*Figu
 		readFigureNode(root, document, displayed, reader, id, node, &listed)
 	}
 	nameFigures(listed)
+	groupByFloat(listed, floatOf(rawNodes), func(float string) string { return printedLabels(rawNodes, float) })
 	return listed
+}
+
+// floatOf finds the innermost figure float around a block.
+func floatOf(rawNodes map[string]any) func(block string) string {
+	parents := map[string]string{}
+	for id := range rawNodes {
+		node := fieldAs[map[string]any](rawNodes, id, "an object")
+		for _, child := range listOf(node["children"]) {
+			parents[ojson.ToS(child)] = id
+		}
+	}
+	return func(block string) string {
+		for seen := 0; block != "" && seen < 1000; seen++ {
+			if node, ok := rawNodes[block].(map[string]any); ok && node["type"] == "figure_float" {
+				return block
+			}
+			block = parents[block]
+		}
+		return ""
+	}
 }
 
 // Keep cell boundaries for a figure laid out as a table. Only the text
@@ -204,6 +233,7 @@ func readFigureNode(root string, document map[string]any, displayed map[string]s
 			File:          file,
 			DisplaySHA256: digest,
 			SHA256:        originalDigest(document, span, digest),
+			block:         id,
 			hasSpan:       true,
 			meta:          meta,
 			rawSpan:       span,
@@ -344,6 +374,7 @@ func decodePlacementMeta(placement map[string]any) *PlacementMeta {
 	if len(viewport) == 4 && len(source) == 4 {
 		pm.ViewportBP, pm.SourceBoxBP = geometry.Box(viewport), geometry.Box(source)
 	}
+	pm.Stretch = stretchSteps(listOf(placement["matrix"]))
 	for _, value := range listOf(placement["operations"]) {
 		operation, _ := value.(map[string]any)
 		if operation["kind"] != "rotate" {
@@ -364,6 +395,11 @@ func originalDigest(document, span map[string]any, displayed string) string {
 	asset := lookupAsset(document, span)
 	if asset["schema_version"] != mediamodel.MediaVersion {
 		return displayed
+	}
+	if metadata, ok := asset["metadata"].(map[string]any); ok {
+		if printed, ok := metadata[mediamodel.PrintedCut].(string); ok && printed != "" {
+			return printed
+		}
 	}
 	original, ok := fieldAs[map[string]any](asset, "representations", "an object")["original"].(map[string]any)
 	if !ok {

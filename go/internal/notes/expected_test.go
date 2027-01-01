@@ -16,6 +16,14 @@ func TestProvenanceKeysSetTheObservationsAside(t *testing.T) {
 	if hasProvenanceKeys(record, "note_body") {
 		t.Error("a false title is an extra field")
 	}
+	delete(record, "title")
+	for foot, allowed := range map[any]bool{int64(1): true, int64(0): false, "1": false} {
+		record["foot"] = foot
+		if hasProvenanceKeys(record, "note_body") != allowed {
+			t.Errorf("the foot %v of a minipage: allowed = %v", foot, !allowed)
+		}
+	}
+	delete(record, "foot")
 	if !validPrinted(record) || !validPrinted(map[string]any{"number": "1"}) || validPrinted(map[string]any{"printed": "1"}) {
 		t.Error("printed must be an object when present")
 	}

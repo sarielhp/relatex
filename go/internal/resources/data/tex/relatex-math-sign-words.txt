@@ -1,0 +1,364 @@
+# The spoken names of the signs that have no Unicode character: GLYPHNAME;words, or mathabx/COMMAND;words (mathabx's fonts name no
+# glyph). Each was worded from its printed drawing (2026-12-25). The collector (relatex-math-sign-words.lua) writes them as the intent of
+# the U+FFFD a page shows for such a sign, so that a reader hears "north east pitchfork", not "unreadable sign"; a glyph name's
+# struck form (NAME_uni0338) is said "not" and the words. The converter still declares the sign as math.unmapped_glyph.
+# stmaryrd
+# stmaryrd
+moo;moo
+nplus;intersection with plus
+oblong;box
+ovee;circled or
+varovee;circled or
+curlyveedownarrow;curly or with down arrow
+owedge;circled and
+varowedge;circled and
+curlyveeuparrow;curly or with up arrows
+curlywedgedownarrow;curly and with down arrows
+Ydown;Y
+sswarrow;curly and with up arrow
+Yleft;Y pointing left
+Yright;Y pointing right
+Hugenplus;intersection with plus
+subsetpluseq;subset with plus or equal to
+supsetpluseq;superset with plus or equal to
+leftrightarroweq;left right arrow over line
+# txfonts
+squareintersectmulti;square cap with plus
+squareunionmulti;square cup with plus
+intersectsqmultidisplay;square cap with plus
+unionsqmultidisplay;square cup with plus
+squareconttplintegdisplay;triple integral with square
+squarecontdblintegdisplay;double integral with square
+varclclwtplcontintegdisp;clockwise volume integral
+varcntrclclwtplcontintegdisp;counterclockwise volume integral
+clclwtplcontintegdisp;clockwise volume integral
+varclclwdblcontintegdisp;clockwise surface integral
+cntrclclwtplcontintegdisp;counterclockwise volume integral
+varcntrclclwdblcontintegdisp;counterclockwise surface integral
+clclwdblcontintegdisp;clockwise surface integral
+cntrclclwdblcontintegdisp;counterclockwise surface integral
+opentrans;vertical multimap at both ends
+solidmultimap;filled multimap
+solidmultimapboth;multimap filled at both ends
+strictboth;strict equivalence
+topopentrans;vertical multimap filled below
+topsolidtrans;vertical multimap filled above
+solidtrans;vertical multimap filled at both ends
+solidmultimapinv;filled left multimap
+dashedarrowboth;dashed left right arrow
+Mmapsfrom;double bar of an arrow
+Mmapsto;double bar of an arrow
+mmapsfrom;double bar of an arrow
+mmapsto;double bar of an arrow
+# MnSymbol
+righttherefore;therefore pointing right
+backslashdiv;falling division sign
+rightY;Y pointing right
+downY;Y
+slashdiv;rising division sign
+fivedots;five dots
+capplus;intersection with plus
+hbipropto;horizontal double proportional to
+sqcapdot;square cap with dot
+hdotdot;two dots
+sqcapplus;square cap with plus
+closedcurlyvee;closed curly or
+sqcupdot;square cup with dot
+closedcurlywedge;closed curly and
+lefttherefore;therefore pointing left
+sqcupplus;square cup with plus
+leftY;Y pointing left
+udotdot;rising two dots
+curlyveedot;curly or with dot
+upY;upside down Y
+utimes;times with bar above
+curlywedgedot;curly and with dot
+vbipropto;vertical double proportional to
+ddotdot;falling two dots
+medvertdot;bar with dot at right
+dotmedvert;bar with dot at left
+neswbipropto;rising double proportional to
+vertdiv;vertical division sign
+nwsebipropto;falling double proportional to
+doublecurlyvee;double curly or
+doublecurlywedge;double curly and
+otriangle;circled triangle
+diamondbackslash;diamond with falling slash
+diamonddiamond;diamond with diamond
+diamondminus;diamond with minus
+diamondplus;diamond with plus
+diamondslash;diamond with rising slash
+diamondtimes;diamond with times
+diamondvert;diamond with bar
+downslice;slice pointing down
+upslice;slice pointing up
+rightpropto;reversed proportional to
+hcrossing;horizontal crossing
+backapprox;reversed almost equal to
+leftfootline;left foot line
+backapproxeq;reversed almost equal or equal to
+leftfree;left free sign
+sefootline;south east foot line
+sefree;south east free sign
+seModels;south east double bar models
+backtriplesim;reversed triple tilde
+semodels;south east models
+separated;separated
+seVdash;south east double bar turnstile
+sevdash;south east turnstile
+nefootline;north east foot line
+closedequal;equals closed above
+nefree;north east free sign
+closedprec;closed precedes
+neModels;north east double bar models
+closedsucc;closed succeeds
+nemodels;north east models
+Neswline;rising double line
+neVdash;north east double bar turnstile
+nevdash;north east turnstile
+nwfootline;north west foot line
+swfootline;south west foot line
+nwfree;north west free sign
+swfree;south west free sign
+downfootline;down foot line
+nwmodels;north west models
+swModels;south west double bar models
+nwModels;north west double bar models
+swmodels;south west models
+nwsecrossing;falling crossing
+swVdash;south west double bar turnstile
+downModels;down double bar models
+Nwseline;falling double line
+swvdash;south west turnstile
+downpropto;proportional to pointing down
+nwvdash;north west turnstile
+nwVdash;north west double bar turnstile
+eqbump;equals with bump below
+upfootline;up foot line
+upfree;up free sign
+upModels;up double bar models
+uppropto;proportional to pointing up
+equalclosed;equals closed below
+rightfootline;right foot line
+rightfree;right free sign
+equivclosed;closed equivalent to
+vcrossing;vertical crossing
+neswcrossing;rising crossing
+sqsubsetneqq;square subset of but not equal to
+Sqsupset;double square superset of
+sqsupseteqq;square superset of or equal to
+Sqsubset;double square subset of
+sqsupsetneqq;square superset of but not equal to
+sqsubseteqq;square subset of or equal to
+gtrneqqless;greater than or not equal to or less than
+lessneqqgtr;less than or not equal to or greater than
+curvearrowdownup;down and up curved arrow
+curvearrowleftright;left right curved arrow
+rhookuparrow;up arrow with hook
+curvearrownesw;north east and south west curved arrow
+curvearrownwse;north west and south east curved arrow
+curvearrowrightleft;right and left curved arrow
+curvearrowsenw;south east and north west curved arrow
+curvearrowswne;south west and north east curved arrow
+curvearrowupdown;up and down curved arrow
+dashednearrow;north east dashed arrow
+dashednwarrow;north west dashed arrow
+nearrowtail;north east arrow with tail
+dashedsearrow;south east dashed arrow
+nelsquigarrow;north east squiggle arrow
+dashedswarrow;south west dashed arrow
+nemapsto;north east arrow from bar
+searrowtail;south east arrow with tail
+nenearrows;north east paired arrows
+selsquigarrow;south east squiggle arrow
+nersquigarrow;north east squiggle arrow
+semapsto;south east arrow from bar
+senwarrows;south east arrow and north west arrow
+downarrowtail;down arrow with tail
+Neswarrow;north east and south west double arrow
+sersquigarrow;south east squiggle arrow
+neswarrows;north east arrow and south west arrow
+sesearrows;south east paired arrows
+downlsquigarrow;down squiggle arrow
+squigarrowdownup;down and up squiggle arrow
+downrsquigarrow;down squiggle arrow
+nwarrowtail;north west arrow with tail
+squigarrownesw;north east and south west squiggle arrow
+nwlsquigarrow;north west squiggle arrow
+squigarrownwse;north west and south east squiggle arrow
+lcirclearrowdown;clockwise circle arrow
+nwmapsto;north west arrow from bar
+squigarrowrightleft;right and left squiggle arrow
+nwnwarrows;north west paired arrows
+squigarrowsenw;south east and north west squiggle arrow
+nwrsquigarrow;north west squiggle arrow
+squigarrowswne;south west and north east squiggle arrow
+squigarrowupdown;up and down squiggle arrow
+Nwsearrow;north west and south east double arrow
+lcurvearrowleft;clockwise left curved arrow
+nwsearrows;north west arrow and south east arrow
+lcurvearrowne;clockwise north east curved arrow
+swarrowtail;south west arrow with tail
+lcurvearrownw;clockwise north west curved arrow
+swlsquigarrow;south west squiggle arrow
+swmapsto;south west arrow from bar
+lcurvearrowse;clockwise south east curved arrow
+swnearrows;south west arrow and north east arrow
+lcurvearrowsw;clockwise south west curved arrow
+swrsquigarrow;south west squiggle arrow
+lcurvearrowup;clockwise up curved arrow
+swswarrows;south west paired arrows
+rcirclearrowdown;counterclockwise circle arrow
+twoheadnearrow;two headed north east arrow
+twoheadnwarrow;two headed north west arrow
+twoheadsearrow;two headed south east arrow
+twoheadswarrow;two headed south west arrow
+rcurvearrowne;counterclockwise north east curved arrow
+rcurvearrownw;counterclockwise north west curved arrow
+lhookdownarrow;down arrow with hook
+uparrowtail;up arrow with tail
+rcurvearrowse;counterclockwise south east curved arrow
+rcurvearrowsw;counterclockwise south west curved arrow
+rcurvearrowup;counterclockwise up curved arrow
+rhookdownarrow;down arrow with hook
+uplsquigarrow;up squiggle arrow
+uprsquigarrow;up squiggle arrow
+lhookuparrow;up arrow with hook
+neswharpoons;north east harpoon and south west harpoon
+seharpoondown;south east harpoon
+neswharpoonsenw;north east and south west harpoon
+senwharpoons;south east harpoon and north west harpoon
+nwharpoonup;north west harpoon
+swharpoonup;south west harpoon
+nwharpoondown;north west harpoon
+swharpoondown;south west harpoon
+senwharpoonnesw;north west and south east harpoon
+swneharpoons;south west harpoon and north east harpoon
+nwseharpoons;north west harpoon and south east harpoon
+nwseharpoonswne;north west and south east harpoon
+neharpoonup;north east harpoon
+neharpoondown;north east harpoon
+neswharpoonnwse;north east and south west harpoon
+seharpoonup;south east harpoon
+downfilledspoon;down filled multimap
+nwfilledspoon;north west filled multimap
+nwspoon;north west multimap
+leftfilledspoon;left filled multimap
+rightfilledspoon;right filled multimap
+sefilledspoon;south east filled multimap
+sespoon;south east multimap
+nefilledspoon;north east filled multimap
+swfilledspoon;south west filled multimap
+nespoon;north east multimap
+swspoon;south west multimap
+upfilledspoon;up filled multimap
+rightpitchfork;right pitchfork
+leftpitchfork;left pitchfork
+sepitchfork;south east pitchfork
+swpitchfork;south west pitchfork
+nepitchfork;north east pitchfork
+nwpitchfork;north west pitchfork
+doublefrown;double frown
+smileeq;smile over line
+doublefrowneq;double frown over line
+smileeqfrown;smile over line over frown
+doublesmile;double smile
+doublesmileeq;double smile over line
+smilefrowneq;smile over frown over line
+eqfrown;line over frown
+sqdoublefrown;double angular frown
+eqsmile;line over smile
+sqdoublefrowneq;double angular frown over line
+sqdoublesmile;double angular smile
+frowneq;frown over line
+sqdoublesmileeq;double angular smile over line
+frowneqsmile;frown over line over smile
+sqeqfrown;line over frown
+frownsmile;frown over smile
+sqeqsmile;line over smile
+frownsmileeq;frown over smile over line
+sqfrown;frown
+sqfrowneq;frown over line
+sqfrowneqsmile;frown over line over smile
+sqfrownsmile;frown over smile
+sqsmile;smile
+sqsmileeq;smile over line
+sqsmileeqfrown;smile over line over frown
+sqsmilefrown;smile over frown
+sqtriplefrown;triple angular frown
+sqtriplesmile;triple angular smile
+triplefrown;triple frown
+triplesmile;triple smile
+Leftrightline;double line
+neswline;rising line
+nwseline;falling line
+squigarrowleftright;left and right squiggle arrow
+downuparrows;down arrow and up arrow
+updownarrows;up arrow and down arrow
+updownharpoonleftright;up and down harpoon
+updownharpoonrightleft;up and down harpoon
+# mathabx
+mathabx/squplus;square cup with plus
+mathabx/udot;raised dot
+mathabx/circplus;plus with circle above
+mathabx/coasterisk;asterisk
+mathabx/coAsterisk;heavy asterisk
+mathabx/pluscirc;plus with circle
+mathabx/boxright;squared right tack
+mathabx/oright;circled right tack
+mathabx/boxtop;squared down tack
+mathabx/boxtriangleup;squared triangle
+mathabx/otop;circled down tack
+mathabx/boxbot;squared up tack
+mathabx/otriangleup;circled triangle
+mathabx/boxdiv;squared division sign
+mathabx/boxleft;squared left tack
+mathabx/oleft;circled left tack
+mathabx/bigoright;circled right tack
+mathabx/bigboxtop;squared down tack
+mathabx/bigotop;circled down tack
+mathabx/bigboxtriangleup;squared triangle
+mathabx/bigotriangleup;circled triangle
+mathabx/bigboxbot;squared up tack
+mathabx/bigsquplus;square cup with plus
+mathabx/bigboxdiv;squared division sign
+mathabx/bigboxleft;squared left tack
+mathabx/bigoleft;circled left tack
+mathabx/bigboxright;squared right tack
+mathabx/eqbumped;equals with bump below
+mathabx/dashVv;triple bar left turnstile
+mathabx/ndashVv;not triple bar left turnstile
+mathabx/nsqSubset;not double square subset of
+mathabx/sqsupseteqq;square superset of or equal to
+mathabx/nsqsubseteqq;not square subset of or equal to
+mathabx/sqsupsetneqq;square superset of but not equal to
+mathabx/nsqSupset;not double square superset of
+mathabx/sqSubset;double square subset of
+mathabx/varsqsubsetneqq;square subset of but not equal to
+mathabx/nsqsupseteqq;not square superset of or equal to
+mathabx/sqsubseteqq;square subset of or equal to
+mathabx/varsqsupsetneqq;square superset of but not equal to
+mathabx/sqsubsetneqq;square subset of but not equal to
+mathabx/sqSupset;double square superset of
+mathabx/curvearrowbotleft;left curved arrow below
+mathabx/curvearrowbotleftright;left right curved arrow below
+mathabx/curvearrowleftright;left right curved arrow
+mathabx/lefttorightarrow;left to right looped arrow
+mathabx/righttoleftarrow;right to left looped arrow
+mathabx/looparrowdownleft;down left arrow with loop
+mathabx/looparrowdownright;down right arrow with loop
+mathabx/downtouparrow;down to up looped arrow
+mathabx/uptodownarrow;up to down looped arrow
+intersectsqmultitext;square cap with plus
+unionsqmultitext;square cup with plus
+squareconttplintegtext;triple integral with square
+squarecontdblintegtext;double integral with square
+varclclwtplcontintegtext;clockwise volume integral
+varcntrclclwtplcontintegtext;counterclockwise volume integral
+clclwtplcontintegtext;clockwise volume integral
+varclclwdblcontintegtext;clockwise surface integral
+cntrclclwtplcontintegtext;counterclockwise volume integral
+varcntrclclwdblcontintegtext;counterclockwise surface integral
+clclwdblcontintegtext;clockwise surface integral
+cntrclclwdblcontintegtext;counterclockwise surface integral
+hugenplus;intersection with plus

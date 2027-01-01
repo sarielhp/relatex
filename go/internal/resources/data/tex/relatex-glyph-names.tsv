@@ -81,6 +81,7 @@ BOLogoL	none	-	R
 BOLogoP	none	-	R
 BSEFree	none	-	R
 BarOver	none	-	R
+Barcolon	2212 2237	2212 2237	R
 Bat	1F987	1F987	R
 Bcircle	24B7	24B7	KA
 Bdotaccent	1E02	1E02	KA
@@ -180,6 +181,15 @@ Delta	2206	2206	KA
 Deltagreek	0394	0394	KA
 Dhook	018A	018A	KA
 Diamond	25C7	25C7	R
+DiamondLeft	21D0 25C7	21D0 25C7	R
+DiamondRight	25C7 21D2	25C7 21D2	R
+Diamonddot	27D0	27D0	R
+DiamonddotLeft	21D0 27D0	21D0 27D0	R
+DiamonddotRight	27D0 21D2	27D0 21D2	R
+Diamonddotleft	2190 27D0	2190 27D0	R
+Diamonddotright	27D0 2192	27D0 2192	R
+Diamondleft	2190 25C7	2190 25C7	R
+Diamondright	25C7 2192	25C7 2192	R
 Diamondsolid	25C6	25C6	R
 Dieresis	00A8	00A8	K
 Dieresissmall	00A8	00A8	K
@@ -250,6 +260,7 @@ Eogonek	0118	0118	KA
 Eopen	0190	0190	KA
 Epsilon	0395	0395	KA
 Epsilontonos	0388	0388	KA
+Equalcolon	003D 2237	003D 2237	R
 Equivalence	21D4	21D4	R
 Ercyrillic	0420	0420	KA
 Ereversed	018E	018E	KA
@@ -370,6 +381,7 @@ Hoarmenian	0540	0540	KA
 HollowBox	2610	2610	R
 Horicoptic	03E8	03E8	KA
 Hsmall	0068	0068	K
+Hugenplus	none	-	R
 Hungarumlaut	02DD	02DD	K
 Hungarumlautsmall	02DD	02DD	K
 Hzsquare	3390	3390	KA
@@ -489,6 +501,7 @@ Ldotbelow	1E36	1E36	KA
 Ldotbelowmacron	1E38	1E38	KA
 LeftScissors	2702	2702	R
 LeftTorque	none	-	R
+Leftrightline	none	-	R
 Leo	264C	264C	R
 LessOrEqual	2264	2264	R
 Letter	2709	2709	R
@@ -534,8 +547,9 @@ Macute	1E3E	1E3E	KA
 Male	2642	2642	R
 MaleMale	26A3	26A3	R
 ManFace	none	-	R
-Mapsfromchar	none	-	R
-Mapstochar	none	-	R
+Mapsfrom	2906	2906	R
+Mapsfromchar	2906	2906	R
+Mapstochar	2907	2907	R
 Mars	2642	2642	R
 Mcircle	24C2	24C2	KA
 Mdotaccent	1E40	1E40	KA
@@ -543,6 +557,8 @@ Mdotbelow	1E42	1E42	KA
 Menarmenian	0544	0544	KA
 Mercury	263F	263F	R
 MineSign	2692	2692	R
+Mmapsfrom	none	-	R
+Mmapsto	none	-	R
 Mmonospace	FF2D	FF2D	KA
 Mobilefone	1F4F1	1F4F1	R
 Moon	263D	263D	R
@@ -564,6 +580,8 @@ Ncommaaccent	0145	0145	KA
 Ndotaccent	1E44	1E44	KA
 Ndotbelow	1E46	1E46	KA
 Neptune	2646	2646	R
+Neswarrow	none	-	R
+Neswline	none	-	R
 Neutral	none	-	R
 Ng	014A	014A	K
 Nhookleft	019D	019D	KA
@@ -583,6 +601,8 @@ Nsmall	006E	006E	K
 Ntilde	00D1	00D1	KA
 Ntildesmall	00F1	00F1	K
 Nu	039D	039D	KA
+Nwsearrow	none	-	R
+Nwseline	none	-	R
 O	004F	004F	KA
 OE	0152	0152	KA
 OEsmall	0153	0153	K
@@ -803,6 +823,8 @@ Smiley	263A	263A	R
 Smonospace	FF33	FF33	KA
 Softsigncyrillic	042C	042C	KA
 SpecialForty	none	-	R
+Sqsubset	none	-	R
+Sqsupset	none	-	R
 SquarePipe	none	-	R
 SquareSteel	none	-	R
 Ssmall	0073	0073	K
@@ -956,6 +978,7 @@ Ydieresis	0178	0178	KA
 Ydieresissmall	00FF	00FF	K
 Ydotaccent	1E8E	1E8E	KA
 Ydotbelow	1EF4	1EF4	KA
+Ydown	none	-	R
 Yen	00A5	00A5	K
 Yericyrillic	042B	042B	KA
 Yerudieresiscyrillic	04F8	04F8	KA
@@ -966,7 +989,9 @@ Yiarmenian	0545	0545	KA
 Yicyrillic	0407	0407	KA
 YinYang	262F	262F	R
 Yiwnarmenian	0552	0552	KA
+Yleft	none	-	R
 Ymonospace	FF39	FF39	KA
+Yright	none	-	R
 Ysmall	0079	0079	K
 Ytilde	1EF8	1EF8	KA
 Yup	2144	2144	R
@@ -1505,12 +1530,17 @@ ayinaltonehebrew	FB20	FB20	KA
 ayinhebrew	05E2	05E2	KA
 b	0062	0062	KA
 babengali	09AC	09AC	KA
+backapprox	none	-	R
+backapproxeq	none	-	R
+backeqsim	22CD	22CD	R
 backslash	005C	005C	KA
 backslashBig	005C	005C	K
 backslashBigg	005C	005C	K
 backslashbig	005C	005C	K
 backslashbigg	005C	005C	K
+backslashdiv	none	-	R
 backslashmonospace	FF3C	FF3C	KA
+backtriplesim	none	-	R
 badeva	092C	092C	KA
 bagujarati	0AAC	0AAC	KA
 bagurmukhi	0A2C	0A2C	KA
@@ -1628,6 +1658,7 @@ bmonospace	FF42	FF42	KA
 bobaimaithai	0E1A	0E1A	KA
 bohiragana	307C	307C	KA
 bokatakana	30DC	30DC	KA
+bowtie	22C8	22C8	R
 boxast	29C6	29C6	R
 boxbar	25EB	25EB	R
 boxbox	29C8	29C8	R
@@ -1636,6 +1667,7 @@ boxcircle	29C7	29C7	R
 boxdot	22A1	22A1	R
 boxempty	25A1	25A1	R
 boxslash	29C4	29C4	R
+boxvert	25EB	25EB	R
 bparen	249D	249D	KA
 bqsquare	33C3	33C3	KA
 braceex	23AA	23AA	K
@@ -1717,6 +1749,7 @@ candrabinducmb	0310	0310	KA
 candrabindudeva	0901	0901	KA
 candrabindugujarati	0A81	0A81	KA
 capitalcompwordmark	none	-	R
+capplus	none	-	R
 capricorn	2651	2651	R
 capslock	21EA	21EA	KA
 careof	2105	2105	KA
@@ -1796,8 +1829,11 @@ circlecopyrt	20DD	20DD	K
 circledivide	2298	2298	K
 circledot	2299	2299	K
 circledotdisplay	2A00	2A00	K
+circledotleft	2190 2299	2190 2299	R
+circledotright	2299 2192	2299 2192	R
 circledottext	2A00	2A00	K
 circleequal	229C	229C	K
+circleleft	2190 25CB	2190 25CB	R
 circleminus	2296	2296	K
 circlemultiply	2297	2297	KA
 circlemultiplydisplay	2A02	2A02	K
@@ -1807,6 +1843,7 @@ circleplus	2295	2295	KA
 circleplusdisplay	2A01	2A01	K
 circleplustext	2A01	2A01	K
 circlepostalmark	3036	3036	KA
+circleright	25CB 2192	25CB 2192	R
 circlering	229A	229A	K
 circlewithlefthalfblack	25D0	25D0	KA
 circlewithrighthalfblack	25D1	25D1	KA
@@ -1815,12 +1852,21 @@ circumflexbelowcmb	032D	032D	KA
 circumflexcmb	0302	0302	KA
 clckwcontintegdisplay	2232	2232	R
 clckwcontintegtext	2232	2232	R
+clclwdblcontintegdisp	none	-	R
+clclwdblcontintegtext	none	-	R
+clclwtplcontintegdisp	none	-	R
+clclwtplcontintegtext	none	-	R
 clear	2327	2327	KA
 clickalveolar	01C2	01C2	KA
 clickdental	01C0	01C0	KA
 clicklateral	01C1	01C1	KA
 clickretroflex	01C3	01C3	KA
 clockwise	27F3	27F3	K
+closedcurlyvee	none	-	R
+closedcurlywedge	none	-	R
+closedequal	none	-	R
+closedprec	none	-	R
+closedsucc	none	-	R
 club	2663	2663	KA
 club1	2667	2667	R
 clubsuitblack	2663	2663	KA
@@ -1830,12 +1876,20 @@ cmonospace	FF43	FF43	KA
 cmsquaredsquare	33A0	33A0	KA
 cntrclckwcontintegdisplay	2233	2233	R
 cntrclckwcontintegtext	2233	2233	R
+cntrclclwdblcontintegdisp	none	-	R
+cntrclclwdblcontintegtext	none	-	R
+cntrclclwtplcontintegdisp	none	-	R
+cntrclclwtplcontintegtext	none	-	R
 coarmenian	0581	0581	KA
 colon	003A	003A	KA
+colonapprox	2236 2248	2236 2248	R
+coloncolonapprox	2237 2248	2237 2248	R
+coloncolonsim	2237 223C	2237 223C	R
 colonequal	2254	2254	R
 colonmonetary	20A1	20A1	KA
 colonmonospace	FF1A	FF1A	KA
 colonsign	20A1	20A1	KA
+colonsim	2236 223C	2236 223C	R
 colonsmall	FE55	FE55	KA
 colontriangularhalfmod	02D1	02D1	KA
 colontriangularmod	02D0	02D0	KA
@@ -1885,7 +1939,20 @@ curlyand	22CF	22CF	KA
 curlyleft	21AB	21AB	K
 curlyor	22CE	22CE	KA
 curlyright	21AC	21AC	K
+curlyveedot	none	-	R
+curlyveedownarrow	none	-	R
+curlyveeuparrow	none	-	R
+curlywedgedot	none	-	R
+curlywedgedownarrow	none	-	R
 currency	00A4	00A4	KA
+curvearrowdownup	none	-	R
+curvearrowleftright	none	-	R
+curvearrownesw	none	-	R
+curvearrownwse	none	-	R
+curvearrowrightleft	none	-	R
+curvearrowsenw	none	-	R
+curvearrowswne	none	-	R
+curvearrowupdown	none	-	R
 cwm	none	200C	RK
 cwmascender	none	-	R
 cwmcapital	none	-	R
@@ -1944,8 +2011,13 @@ dammatanarabic	064C	064C	KA
 danda	0964	0964	KA
 dargahebrew	05A7	05A7	KA
 dargalefthebrew	05A7	05A7	KA
+dashedarrowboth	none	-	R
 dashedarrowleft	21E0	21E0	R
 dashedarrowright	21E2	21E2	R
+dashednearrow	none	-	R
+dashednwarrow	none	-	R
+dashedsearrow	none	-	R
+dashedswarrow	none	-	R
 dasiapneumatacyrilliccmb	0485	0485	KA
 davidsstar	2721	2721	R
 dbar	0111	0111	K
@@ -1990,6 +2062,11 @@ dcedilla	1E11	1E11	KA
 dcircle	24D3	24D3	KA
 dcircumflexbelow	1E13	1E13	KA
 dcroat	0111	0111	KA
+dcurly	23DF	23DF	R
+dcurly.alt1	23DF	23DF	R
+dcurly.alt2	23DF	23DF	R
+dcurly.alt3	23DF	23DF	R
+dcurly.alt4	23DF	23DF	R
 ddabengali	09A1	09A1	KA
 ddadeva	0921	0921	KA
 ddagujarati	0AA1	0AA1	KA
@@ -2006,6 +2083,7 @@ ddhagurmukhi	0A22	0A22	KA
 ddotacc	00A8	00A8	R
 ddotaccent	1E0B	1E0B	KA
 ddotbelow	1E0D	1E0D	KA
+ddotdot	none	-	R
 decimalseparatorarabic	066B	066B	KA
 decimalseparatorpersian	066B	066B	KA
 decyrillic	0434	0434	KA
@@ -2033,9 +2111,17 @@ dialytikatonoscmb	0344	0344	KA
 diameter	2300	2300	R
 diamond	2666	2666	KA
 diamond1	2666	2666	R
+diamondbackslash	none	-	R
+diamonddiamond	none	-	R
+diamonddots	2058	2058	R
 diamondmath	22C4	22C4	K
+diamondminus	none	-	R
+diamondplus	none	-	R
+diamondslash	none	-	R
 diamondsolid	2666	2666	K
 diamondsuitwhite	2662	2662	KA
+diamondtimes	none	-	R
+diamondvert	none	-	R
 dieresis	00A8	00A8	KA
 dieresisacute	00A0 0308 0301	00A0 0308 0301	K
 dieresisbelowcmb	0324	0324	KA
@@ -2086,18 +2172,37 @@ dotlessi	0131	0131	KA
 dotlessj	0237	0237	K
 dotlessjstrokehook	0284	0284	KA
 dotmath	22C5	22C5	KA
+dotmedvert	none	-	R
 dotplus	2214	2214	K
 dottedcircle	25CC	25CC	KA
+doublecurlyvee	none	-	R
+doublecurlywedge	none	-	R
+doublefrown	none	-	R
+doublefrowneq	none	-	R
+doublesmile	none	-	R
+doublesmileeq	none	-	R
 doubleyodpatah	FB1F	FB1F	KA
 doubleyodpatahhebrew	FB1F	FB1F	KA
+downModels	none	-	R
+downY	none	-	R
 downarrowhead	02C5	02C5	R
+downarrowtail	none	-	R
 downfall	22CE	22CE	K
+downfilledspoon	none	-	R
+downfootline	none	-	R
+downlsquigarrow	none	-	R
+downmodels	2AEA	2AEA	R
+downpropto	none	-	R
+downrsquigarrow	none	-	R
+downslice	none	-	R
 downslope	29F9	29F9	K
 downtackbelowcmb	031E	031E	KA
 downtackmod	02D5	02D5	KA
+downuparrows	none	-	R
 dparen	249F	249F	KA
 dsuperior	0064	0064	K
 dtail	0256	0256	KA
+dtimes	2A31	2A31	R
 dtopbar	018C	018C	KA
 duhiragana	3065	3065	KA
 dukatakana	30C5	30C5	KA
@@ -2217,7 +2322,11 @@ epsilon	03B5	03B5	KA
 epsilon1	03F5	03F5	K
 epsiloninv	03F6	03F6	K
 epsilontonos	03AD	03AD	KA
+eqbump	none	-	R
+eqfrown	none	-	R
+eqsmile	none	-	R
 equal	003D	003D	KA
+equalclosed	none	-	R
 equalcolon	2255	2255	R
 equaldotleftright	2252	2252	K
 equaldotrightleft	2253	2253	K
@@ -2232,6 +2341,7 @@ equalsmall	FE66	FE66	KA
 equalsuperior	207C	207C	KA
 equivalence	2261	2261	KA
 equivasymptotic	224D	224D	K
+equivclosed	none	-	R
 erbopomofo	3126	3126	KA
 ercyrillic	0440	0440	KA
 ereversed	0258	0258	KA
@@ -2338,6 +2448,7 @@ fivebengali	09EB	09EB	KA
 fivecircle	2464	2464	KA
 fivecircleinversesansserif	278E	278E	KA
 fivedeva	096B	096B	KA
+fivedots	none	-	R
 fiveeighths	215D	215D	KA
 fivegujarati	0AEB	0AEB	KA
 fivegurmukhi	0A6B	0A6B	KA
@@ -2414,7 +2525,11 @@ fparen	24A1	24A1	KA
 fraction	2044	2044	KA
 franc	20A3	20A3	KA
 frown	2322	2322	K
+frowneq	none	-	R
+frowneqsmile	none	-	R
 frownie	2639	2639	R
+frownsmile	none	-	R
+frownsmileeq	none	-	R
 fullnote	1D15D	1D15D	R
 g	0067	0067	KA
 g1	0067	0067	R
@@ -2449,6 +2564,7 @@ gekatakana	30B2	30B2	KA
 gemini	264A	264A	R
 geomequivalent	224E	224E	K
 geometricallyequal	2251	2251	KA
+geqdot	2A80	2A80	R
 gereshaccenthebrew	059C	059C	KA
 gereshhebrew	05F3	05F3	KA
 gereshmuqdamhebrew	059D	059D	KA
@@ -2528,6 +2644,8 @@ greateroverequal	2267	2267	KA
 greatersmall	FE65	FE65	KA
 gscript	0261	0261	KA
 gstroke	01E5	01E5	KA
+gtreqlessslant	22DB FE00	22DB FE00	R
+gtrneqqless	none	-	R
 guhiragana	3050	3050	KA
 guillemotleft	00AB	00AB	KA
 guillemotright	00BB	00BB	KA
@@ -2606,14 +2724,17 @@ hatwide	02C6	02C6	K
 hatwider	02C6	02C6	K
 hatwidest	02C6	02C6	K
 hbar	0127	0127	KA
+hbipropto	none	-	R
 hbopomofo	310F	310F	KA
 hbrevebelow	1E2B	1E2B	KA
 hcedilla	1E29	1E29	KA
 hcircle	24D7	24D7	KA
 hcircumflex	0125	0125	KA
+hcrossing	none	-	R
 hdieresis	1E27	1E27	KA
 hdotaccent	1E23	1E23	KA
 hdotbelow	1E25	1E25	KA
+hdotdot	none	-	R
 he	05D4	05D4	KA
 heart	2665	2665	KA
 heart1	2665	2665	R
@@ -2696,6 +2817,7 @@ hugecurlyvee	22CE	22CE	R
 hugecurlywedge	22CF	22CF	R
 hugeinterleave	2AFC	2AFC	R
 hugellbracket	27E6	27E6	R
+hugenplus	none	-	R
 hugeparallel	2225	2225	R
 hugerrbracket	27E7	27E7	R
 hugesqcap	2A05	2A05	R
@@ -2783,6 +2905,8 @@ idieresis	00EF	00EF	KA
 idieresisacute	1E2F	1E2F	KA
 idieresiscyrillic	04E5	04E5	KA
 idotbelow	1ECB	1ECB	KA
+idotintegdisplay	222B 22EF 222B	222B 22EF 222B	R
+idotintegtext	222B 22EF 222B	222B 22EF 222B	R
 iebrevecyrillic	04D7	04D7	KA
 iecyrillic	0435	0435	KA
 ieungacirclekorean	3275	3275	KA
@@ -2828,6 +2952,7 @@ imonospace	FF49	FF49	KA
 increment	2206	2206	KA
 infinity	221E	221E	KA
 iniarmenian	056B	056B	KA
+inplus	2A2D	2A2D	R
 integerdivide	2216	2216	K
 integral	222B	222B	KA
 integralbottom	2321	2321	KA
@@ -2847,6 +2972,8 @@ intersectionsq	2293	2293	K
 intersectionsqdisplay	2A05	2A05	R
 intersectionsqtext	2A05	2A05	R
 intersectiontext	22C2	22C2	K
+intersectsqmultidisplay	none	-	R
+intersectsqmultitext	none	-	R
 intisquare	3305	3305	KA
 invbullet	25D8	25D8	KA
 invcircle	25D9	25D9	KA
@@ -3082,31 +3209,52 @@ lbopomofo	310C	310C	KA
 lcaron	013E	013E	KA
 lcedilla	013C	013C	KA
 lcircle	24DB	24DB	KA
+lcirclearrowdown	none	-	R
 lcircumflexbelow	1E3D	1E3D	KA
 lcommaaccent	013C	013C	KA
+lcurvearrowleft	none	-	R
+lcurvearrowne	none	-	R
+lcurvearrownw	none	-	R
+lcurvearrowse	none	-	R
+lcurvearrowsw	none	-	R
+lcurvearrowup	none	-	R
 ldot	0140	0140	KA
 ldotaccent	0140	0140	KA
 ldotbelow	1E37	1E37	KA
 ldotbelowmacron	1E39	1E39	KA
 leadsto	2933	2933	R
+leftModels	2AE5	2AE5	R
+leftVdash	2AE3	2AE3	R
+leftY	none	-	R
 leftangleabovecmb	031A	031A	KA
 leftarrowhead	02C2	02C2	R
 leftarrowtriangle	21FD	21FD	R
+leftfilledspoon	none	-	R
+leftfootline	none	-	R
+leftfree	none	-	R
+leftlsquigarrow	21DC	21DC	R
+leftmodels	2AE4	2AE4	R
 leftmoon	263E	263E	R
+leftpitchfork	none	-	R
+leftrightarroweq	none	-	R
 leftrightarrowtriangle	21FF	21FF	R
 leftrightline	2212	2212	R
 leftslice	2AA6	2AA6	R
 lefttackbelowcmb	0318	0318	KA
+lefttherefore	none	-	R
 leftturn	21BA	21BA	R
+leqdot	2A7F	2A7F	R
 less	003C	003C	KA
 lessdbleqlgreater	2A8B	2A8B	K
 lessdblequal	2266	2266	K
 lessdot	22D6	22D6	K
+lesseqgtrslant	22DA FE00	22DA FE00	R
 lessequal	2264	2264	KA
 lessequalgreater	22DA	22DA	K
 lessequalorgreater	22DA	22DA	KA
 lessmonospace	FF1C	FF1C	KA
 lessmuch	226A	226A	K
+lessneqqgtr	none	-	R
 lessnotdblequal	2A89	2A89	K
 lessnotequal	2A87	2A87	K
 lessorapproxeql	2A85	2A85	K
@@ -3123,7 +3271,12 @@ lezh	026E	026E	KA
 lfblock	258C	258C	KA
 lharpoonacc	20D0	20D0	R
 lhd	22B2	22B2	R
+lhookdownarrow	none	-	R
+lhookleftarrow	21A9	21A9	R
+lhooknearrow	2924	2924	R
 lhookretroflex	026D	026D	KA
+lhookswarrow	2926	2926	R
+lhookuparrow	none	-	R
 libra	264E	264E	R
 lightning	21AF	21AF	R
 lira	20A4	20A4	KA
@@ -3206,7 +3359,8 @@ makatakanahalfwidth	FF8F	FF8F	KA
 male	2642	2642	KA
 maltesecross	2720	2720	K
 mansyonsquare	3347	3347	KA
-mapsfromchar	none	-	R
+mapsfrom	21A4	21A4	R
+mapsfromchar	21A4	21A4	R
 mapsto	21A6	21A6	K
 maqafhebrew	05BE	05BE	KA
 mars	2642	2642	KA
@@ -3221,6 +3375,7 @@ mdotbelow	1E43	1E43	KA
 measuredangle	2221	2221	K
 medbullet	26AB	26AB	R
 medcircle	26AA	26AA	R
+medvertdot	none	-	R
 meemarabic	0645	0645	KA
 meemfinalarabic	FEE2	FEE2	KA
 meeminitialarabic	FEE3	FEE3	KA
@@ -3238,6 +3393,7 @@ memdageshhebrew	FB3E	FB3E	KA
 memhebrew	05DE	05DE	KA
 menarmenian	0574	0574	KA
 mercury	263F	263F	R
+merge	2A55	2A55	R
 merkhahebrew	05A5	05A5	KA
 merkhakefulahebrew	05A6	05A6	KA
 merkhakefulalefthebrew	05A6	05A6	KA
@@ -3268,6 +3424,8 @@ miribaarusquare	334A	334A	KA
 mirisquare	3349	3349	KA
 mlonglegturned	0270	0270	KA
 mlsquare	3396	3396	KA
+mmapsfrom	none	-	R
+mmapsto	none	-	R
 mmcubedsquare	33A3	33A3	KA
 mmonospace	FF4D	FF4D	KA
 mmsquaredsquare	339F	339F	KA
@@ -3277,6 +3435,7 @@ mokatakana	30E2	30E2	KA
 mokatakanahalfwidth	FF93	FF93	KA
 molsquare	33D6	33D6	KA
 momathai	0E21	0E21	KA
+moo	none	-	R
 moverssquare	33A7	33A7	KA
 moverssquaredsquare	33A8	33A8	KA
 mparen	24A8	24A8	KA
@@ -3348,15 +3507,38 @@ ncircumflexbelow	1E4B	1E4B	KA
 ncommaaccent	0146	0146	KA
 ndotaccent	1E45	1E45	KA
 ndotbelow	1E47	1E47	KA
+neModels	none	-	R
+neVdash	none	-	R
+nearrowtail	none	-	R
+nefilledspoon	none	-	R
+nefootline	none	-	R
+nefree	none	-	R
 negationslash	0338	0338	K
+neharpoondown	none	-	R
+neharpoonup	none	-	R
 nehiragana	306D	306D	KA
 nekatakana	30CD	30CD	KA
 nekatakanahalfwidth	FF88	FF88	KA
 nelement	2209	2209	R
+nelsquigarrow	none	-	R
+nemapsto	none	-	R
+nemodels	none	-	R
+nenearrows	none	-	R
+nepitchfork	none	-	R
 neptun	2646	2646	R
 nequal	2260	2260	R
 nequivalence	2262	2262	R
 nequivasymptotic	226D	226D	R
+nersquigarrow	none	-	R
+nespoon	none	-	R
+neswarrows	none	-	R
+neswbipropto	none	-	R
+neswcrossing	none	-	R
+neswharpoonnwse	none	-	R
+neswharpoons	none	-	R
+neswharpoonsenw	none	-	R
+neswline	none	-	R
+nevdash	none	-	R
 newsheqelsign	20AA	20AA	KA
 newtieaccentcapital	0361	0361	R
 newtieaccentlowercase	0361	0361	R
@@ -3409,6 +3591,7 @@ nineteencircle	2472	2472	KA
 nineteenparen	2486	2486	KA
 nineteenperiod	249A	249A	KA
 ninethai	0E59	0E59	KA
+niplus	2A2E	2A2E	R
 nj	01CC	01CC	KA
 njecyrillic	045A	045A	KA
 nkatakana	30F3	30F3	KA
@@ -3464,6 +3647,7 @@ notfollows	2281	2281	K
 notfollowsorcurly	22E1	22E1	R
 notfollowsordblequal	2AB4 0338	2AB4 0338	R
 notfollowsoreql	2AB0 0338	2AB0 0338	K
+notfollowsorequal	2AB7 0338	2AB7 0338	R
 notfollowsorsimilar	227F 0338	227F 0338	R
 notforces	22AE	22AE	K
 notforcesextra	22AF	22AF	K
@@ -3491,6 +3675,7 @@ notprecedes	2280	2280	KA
 notprecedesorcurly	22E0	22E0	R
 notprecedesordblequal	2AB3 0338	2AB3 0338	R
 notprecedesoreql	2AAF 0338	2AAF 0338	K
+notprecedesorequal	2AB8 0338	2AB8 0338	R
 notprecedesorsimilar	227E 0338	227E 0338	R
 notrevasymptequal	22CD 0338	22CD 0338	R
 notrevsimilar	223D 0338	223D 0338	R
@@ -3522,6 +3707,7 @@ nowner	220C	220C	R
 nparallel	2226	2226	R
 nparallel1	2226	2226	R
 nparen	24A9	24A9	KA
+nplus	none	-	R
 npropersubset	2284	2284	R
 npropersuperset	2285	2285	R
 nsimilar	2241	2241	R
@@ -3552,7 +3738,29 @@ nundagesh	FB40	FB40	KA
 nundageshhebrew	FB40	FB40	KA
 nunhebrew	05E0	05E0	KA
 nvsquare	33B5	33B5	KA
+nwModels	none	-	R
+nwVdash	none	-	R
+nwarrowtail	none	-	R
+nwfilledspoon	none	-	R
+nwfootline	none	-	R
+nwfree	none	-	R
+nwharpoondown	none	-	R
+nwharpoonup	none	-	R
+nwlsquigarrow	none	-	R
+nwmapsto	none	-	R
+nwmodels	none	-	R
+nwnwarrows	none	-	R
+nwpitchfork	none	-	R
+nwrsquigarrow	none	-	R
+nwsearrows	none	-	R
+nwsebipropto	none	-	R
+nwsecrossing	none	-	R
+nwseharpoons	none	-	R
+nwseharpoonswne	none	-	R
+nwseline	none	-	R
+nwspoon	none	-	R
 nwsquare	33BB	33BB	KA
+nwvdash	none	-	R
 nyabengali	099E	099E	KA
 nyadeva	091E	091E	KA
 nyagujarati	0A9E	0A9E	KA
@@ -3565,6 +3773,7 @@ obarred	0275	0275	KA
 obarredcyrillic	04E9	04E9	KA
 obarreddieresiscyrillic	04EB	04EB	KA
 obengali	0993	0993	KA
+oblong	none	-	R
 obopomofo	311B	311B	KA
 obreve	014F	014F	KA
 obslash	29B8	29B8	R
@@ -3665,6 +3874,7 @@ oopen	0254	0254	KA
 oparen	24AA	24AA	KA
 openbullet	25E6	25E6	KA
 openo	0254	0254	R
+opentrans	none	-	R
 opposition	260D	260D	R
 option	2325	2325	KA
 ordfeminine	00AA	00AA	KA
@@ -3685,7 +3895,9 @@ otcyrillic	047F	047F	KA
 otilde	00F5	00F5	KA
 otildeacute	1E4D	1E4D	KA
 otildedieresis	1E4F	1E4F	KA
+otriangle	none	-	R
 oubopomofo	3121	3121	KA
+ovee	none	-	R
 overline	203E	203E	KA
 overlinecenterline	FE4A	FE4A	KA
 overlinecmb	0305	0305	KA
@@ -3696,6 +3908,7 @@ overscore	00AF	00AF	KA
 ovowelsignbengali	09CB	09CB	KA
 ovowelsigndeva	094B	094B	KA
 ovowelsigngujarati	0ACB	0ACB	KA
+owedge	none	-	R
 owner	220B	220B	K
 p	0070	0070	KA
 paampssquare	3380	3380	KA
@@ -3783,6 +3996,7 @@ pehmedialarabic	FB59	FB59	KA
 pekatakana	30DA	30DA	KA
 pemiddlehookcyrillic	04A7	04A7	KA
 pentagon	2B20	2B20	R
+pentagram	26E4	26E4	R
 pentastar	1F7AF	1F7AF	R
 perafehebrew	FB4E	FB4E	KA
 percent	0025	0025	KA
@@ -4031,7 +4245,14 @@ rbopomofo	3116	3116	KA
 rcaron	0159	0159	KA
 rcedilla	0157	0157	KA
 rcircle	24E1	24E1	KA
+rcirclearrowdown	none	-	R
 rcommaaccent	0157	0157	KA
+rcurvearrowne	none	-	R
+rcurvearrownw	none	-	R
+rcurvearrowright	293B	293B	R
+rcurvearrowse	none	-	R
+rcurvearrowsw	none	-	R
+rcurvearrowup	none	-	R
 rdblgrave	0211	0211	KA
 rdotaccent	1E59	1E59	KA
 rdotbelow	1E5B	1E5B	KA
@@ -4087,8 +4308,13 @@ rhd	22B3	22B3	R
 rho	03C1	03C1	KA
 rho1	03F1	03F1	K
 rhook	027D	027D	KA
+rhookdownarrow	none	-	R
+rhooknwarrow	2923	2923	R
+rhookrightarrow	21AA	21AA	R
+rhooksearrow	2925	2925	R
 rhookturned	027B	027B	KA
 rhookturnedsuperior	02B5	02B5	KA
+rhookuparrow	none	-	R
 rhosymbolgreek	03F1	03F1	KA
 rhotichookmod	02DE	02DE	KA
 rieulacirclekorean	3271	3271	KA
@@ -4108,6 +4334,7 @@ rieulsioskorean	313D	313D	KA
 rieulthieuthkorean	313E	313E	KA
 rieultikeutkorean	316A	316A	KA
 rieulyeorinhieuhkorean	316D	316D	KA
+rightY	none	-	R
 rightangle	221F	221F	KA
 rightanglene	231D	231D	K
 rightanglenw	231C	231C	K
@@ -4115,9 +4342,16 @@ rightanglese	231F	231F	K
 rightanglesw	231E	231E	K
 rightarrowhead	02C3	02C3	R
 rightarrowtriangle	21FE	21FE	R
+rightfilledspoon	none	-	R
+rightfootline	none	-	R
+rightfree	none	-	R
 rightmoon	263D	263D	R
+rightpitchfork	none	-	R
+rightpropto	none	-	R
+rightrsquigarrow	21DD	21DD	R
 rightslice	2AA7	2AA7	R
 righttackbelowcmb	0319	0319	KA
+righttherefore	none	-	R
 righttriangle	22BF	22BF	KA
 rightturn	21BB	21BB	R
 rihiragana	308A	308A	KA
@@ -4227,7 +4461,10 @@ scorpio	264F	264F	R
 sdotaccent	1E61	1E61	KA
 sdotbelow	1E63	1E63	KA
 sdotbelowdotaccent	1E69	1E69	KA
+seModels	none	-	R
+seVdash	none	-	R
 seagullbelowcmb	033C	033C	KA
+searrowtail	none	-	R
 second	2033	2033	KA
 secondtonechinese	02CA	02CA	KA
 section	00A7	00A7	KA
@@ -4235,6 +4472,9 @@ seenarabic	0633	0633	KA
 seenfinalarabic	FEB2	FEB2	KA
 seeninitialarabic	FEB3	FEB3	KA
 seenmedialarabic	FEB4	FEB4	KA
+sefilledspoon	none	-	R
+sefootline	none	-	R
+sefree	none	-	R
 segol	05B6	05B6	KA
 segol13	05B6	05B6	KA
 segol1f	05B6	05B6	KA
@@ -4245,17 +4485,31 @@ segolquarterhebrew	05B6	05B6	KA
 segoltahebrew	0592	0592	KA
 segolwidehebrew	05B6	05B6	KA
 seharmenian	057D	057D	KA
+seharpoondown	none	-	R
+seharpoonup	none	-	R
 sehiragana	305B	305B	KA
 sekatakana	30BB	30BB	KA
 sekatakanahalfwidth	FF7E	FF7E	KA
+selsquigarrow	none	-	R
+semapsto	none	-	R
 semicolon	003B	003B	KA
 semicolonarabic	061B	061B	KA
 semicolonmonospace	FF1B	FF1B	KA
 semicolonsmall	FE54	FE54	KA
 semivoicedmarkkana	309C	309C	KA
 semivoicedmarkkanahalfwidth	FF9F	FF9F	KA
+semodels	none	-	R
 sentisquare	3322	3322	KA
 sentosquare	3323	3323	KA
+senwarrows	none	-	R
+senwharpoonnesw	none	-	R
+senwharpoons	none	-	R
+separated	none	-	R
+sepitchfork	none	-	R
+sersquigarrow	none	-	R
+sesearrows	none	-	R
+sespoon	none	-	R
+sevdash	none	-	R
 seven	0037	0037	KA
 sevenarabic	0667	0667	KA
 sevenbengali	09ED	09ED	KA
@@ -4392,13 +4646,17 @@ slashBig	002F	002F	K
 slashBigg	002F	002F	K
 slashbig	002F	002F	K
 slashbigg	002F	002F	K
+slashdiv	none	-	R
 slashmonospace	FF0F	FF0F	KA
 slong	017F	017F	KA
 slongdotaccent	1E9B	1E9B	KA
 slurabove	2322	2322	K
 slurbelow	2323	2323	K
 smile	2323	2323	K
+smileeq	none	-	R
+smileeqfrown	none	-	R
 smileface	263A	263A	KA
+smilefrowneq	none	-	R
 smiley	263A	263A	R
 smonospace	FF53	FF53	KA
 sofpasuqhebrew	05C3	05C3	KA
@@ -4407,6 +4665,10 @@ softsigncyrillic	044C	044C	KA
 sohiragana	305D	305D	KA
 sokatakana	30BD	30BD	KA
 sokatakanahalfwidth	FF7F	FF7F	KA
+solidmultimap	none	-	R
+solidmultimapboth	none	-	R
+solidmultimapinv	none	-	R
+solidtrans	none	-	R
 soliduslongoverlaycmb	0338	0338	KA
 solidusshortoverlaycmb	0337	0337	KA
 sorusithai	0E29	0E29	KA
@@ -4421,24 +4683,60 @@ spadesuitblack	2660	2660	KA
 spadesuitwhite	2664	2664	KA
 sparen	24AE	24AE	KA
 sphericalangle	2222	2222	K
+sqcapdot	none	-	R
+sqcapplus	none	-	R
+sqcupdot	none	-	R
+sqcupplus	none	-	R
+sqdoublefrown	none	-	R
+sqdoublefrowneq	none	-	R
+sqdoublesmile	none	-	R
+sqdoublesmileeq	none	-	R
+sqeqfrown	none	-	R
+sqeqsmile	none	-	R
+sqfrown	none	-	R
+sqfrowneq	none	-	R
+sqfrowneqsmile	none	-	R
+sqfrownsmile	none	-	R
+sqsmile	none	-	R
+sqsmileeq	none	-	R
+sqsmileeqfrown	none	-	R
+sqsmilefrown	none	-	R
 sqsubset	228F	228F	R
+sqsubseteqq	none	-	R
+sqsubsetneqq	none	-	R
 sqsupset	2290	2290	R
+sqsupseteqq	none	-	R
+sqsupsetneqq	none	-	R
+sqtriplefrown	none	-	R
+sqtriplesmile	none	-	R
 square	25A1	25A1	K
+squareLeft	21D0 25A1	21D0 25A1	R
+squareRight	25A1 21D2	25A1 21D2	R
 squareasterisk	29C6	29C6	R
 squarebackslash	29C5	29C5	R
 squarebar	25EB	25EB	R
 squarebelowcmb	033B	033B	KA
 squarecc	33C4	33C4	KA
 squarecm	339D	339D	KA
+squarecontdblintegdisplay	none	-	R
+squarecontdblintegtext	none	-	R
 squarecontintegdisplay	2A16	2A16	R
 squarecontintegtext	2A16	2A16	R
+squareconttplintegdisplay	none	-	R
+squareconttplintegtext	none	-	R
 squarediagonalcrosshatchfill	25A9	25A9	KA
 squaredot	22A1	22A1	K
+squaredotLeft	21D0 22A1	21D0 22A1	R
+squaredotRight	22A1 21D2	22A1 21D2	R
+squaredotleft	2190 22A1	2190 22A1	R
+squaredotright	22A1 2192	22A1 2192	R
 squarehorizontalfill	25A4	25A4	KA
 squareimage	228F	228F	K
+squareintersectmulti	none	-	R
 squarekg	338F	338F	KA
 squarekm	339E	339E	KA
 squarekmcapital	33CE	33CE	KA
+squareleft	2190 25A1	2190 25A1	R
 squareln	33D1	33D1	KA
 squarelog	33D2	33D2	KA
 squaremg	338E	338E	KA
@@ -4450,13 +4748,23 @@ squaremultiply	22A0	22A0	K
 squareoriginal	2290	2290	K
 squareorthogonalcrosshatchfill	25A6	25A6	KA
 squareplus	229E	229E	K
+squareright	25A1 2192	25A1 2192	R
 squareslash	29C4	29C4	R
 squaresmallsolid	25AA	25AA	R
 squaresolid	25A0	25A0	K
+squareunionmulti	none	-	R
 squareupperlefttolowerrightfill	25A7	25A7	KA
 squareupperrighttolowerleftfill	25A8	25A8	KA
 squareverticalfill	25A5	25A5	KA
 squarewhitewithsmallblack	25A3	25A3	KA
+squigarrowdownup	none	-	R
+squigarrowleftright	none	-	R
+squigarrownesw	none	-	R
+squigarrownwse	none	-	R
+squigarrowrightleft	none	-	R
+squigarrowsenw	none	-	R
+squigarrowswne	none	-	R
+squigarrowupdown	none	-	R
 squiggleleft	21DC	21DC	R
 squiggleleftright	21AD	21AD	K
 squiggleright	21DD	21DD	K
@@ -4474,11 +4782,13 @@ ssangsioskorean	3146	3146	KA
 ssangtikeutkorean	3138	3138	KA
 sslash	2AFD	2AFD	R
 ssuperior	0073	0073	K
+sswarrow	none	-	R
 st	FB06	0073 0074	K
 star	22C6	22C6	K
 sterling	00A3	00A3	KA
 sterlingmonospace	FFE1	FFE1	KA
 strict	297D	297D	R
+strictboth	none	-	R
 strictinverse	297C	297C	R
 strokelongoverlaycmb	0336	0336	KA
 strokeshortoverlaycmb	0335	0335	KA
@@ -4491,6 +4801,7 @@ subsetorequal	2286	2286	KA
 subsetornotdbleql	2ACB	2ACB	K
 subsetornoteql	2ACB	2ACB	R
 subsetplus	2ABF	2ABF	R
+subsetpluseq	none	-	R
 subsetsqequal	2291	2291	K
 succeeds	227B	227B	KA
 suchthat	220B	220B	KA
@@ -4513,7 +4824,26 @@ supersetornoteql	2ACC	2ACC	R
 supersetsqequal	2292	2292	K
 suppress	none	-	R
 supsetplus	2AC0	2AC0	R
+supsetpluseq	none	-	R
 svsquare	33DC	33DC	KA
+swModels	none	-	R
+swVdash	none	-	R
+swarrowtail	none	-	R
+swfilledspoon	none	-	R
+swfootline	none	-	R
+swfree	none	-	R
+swharpoondown	none	-	R
+swharpoonup	none	-	R
+swlsquigarrow	none	-	R
+swmapsto	none	-	R
+swmodels	none	-	R
+swnearrows	none	-	R
+swneharpoons	none	-	R
+swpitchfork	none	-	R
+swrsquigarrow	none	-	R
+swspoon	none	-	R
+swswarrows	none	-	R
+swvdash	none	-	R
 syouwaerasquare	337C	337C	KA
 t	0074	0074	KA
 tabengali	09A4	09A4	KA
@@ -4702,6 +5032,8 @@ tonetwo	01A8	01A8	KA
 tonos	0384	0384	KA
 tonsquare	3327	3327	KA
 topatakthai	0E0F	0E0F	KA
+topopentrans	none	-	R
+topsolidtrans	none	-	R
 tortoiseshellbracketleft	3014	3014	KA
 tortoiseshellbracketleftsmall	FE5D	FE5D	KA
 tortoiseshellbracketleftvertical	FE39	FE39	KA
@@ -4733,6 +5065,8 @@ trianglerighteqslant	22B5	22B5	R
 trianglerightequal	22B5	22B5	K
 trianglerightsld	25B6	25B6	K
 trianglesolid	25B2	25B2	K
+triplefrown	none	-	R
+triplesmile	none	-	R
 ts	02A6	02A6	KA
 tsadi	05E6	05E6	KA
 tsadidagesh	FB46	FB46	KA
@@ -4792,6 +5126,10 @@ twogujarati	0AE8	0AE8	KA
 twogurmukhi	0A68	0A68	KA
 twohackarabic	0662	0662	KA
 twohangzhou	3022	3022	KA
+twoheadnearrow	none	-	R
+twoheadnwarrow	none	-	R
+twoheadsearrow	none	-	R
+twoheadswarrow	none	-	R
 twoideographicparen	3221	3221	KA
 twoinferior	2082	2082	KA
 twomonospace	FF12	FF12	KA
@@ -4817,6 +5155,11 @@ ucaron	01D4	01D4	KA
 ucircle	24E4	24E4	KA
 ucircumflex	00FB	00FB	KA
 ucircumflexbelow	1E77	1E77	KA
+ucurly	23DE	23DE	R
+ucurly.alt1	23DE	23DE	R
+ucurly.alt2	23DE	23DE	R
+ucurly.alt3	23DE	23DE	R
+ucurly.alt4	23DE	23DE	R
 ucyrillic	0443	0443	KA
 udattadeva	0951	0951	KA
 udblacute	0171	0171	KA
@@ -4830,6 +5173,7 @@ udieresiscyrillic	04F1	04F1	KA
 udieresisgrave	01DC	01DC	KA
 udieresismacron	01D6	01D6	KA
 udotbelow	1EE5	1EE5	KA
+udotdot	none	-	R
 ugrave	00F9	00F9	KA
 ugujarati	0A89	0A89	KA
 ugurmukhi	0A09	0A09	KA
@@ -4866,6 +5210,8 @@ unionmultidisplay	2A04	2A04	K
 unionmultitext	2A04	2A04	K
 unionsq	2294	2294	K
 unionsqdisplay	2A06	2A06	K
+unionsqmultidisplay	none	-	R
+unionsqmultitext	none	-	R
 unionsqtext	2A06	2A06	K
 uniontext	22C3	22C3	K
 universal	2200	2200	KA
@@ -4873,16 +5219,30 @@ universalAlt	2200	2200	R
 unlhd	22B4	22B4	R
 unrhd	22B5	22B5	R
 uogonek	0173	0173	KA
+upModels	none	-	R
+upY	none	-	R
 uparen	24B0	24B0	KA
 uparrowhead	02C4	02C4	R
+uparrowtail	none	-	R
 upblock	2580	2580	KA
+updownarrows	none	-	R
+updownharpoonleftright	none	-	R
+updownharpoonrightleft	none	-	R
+upfilledspoon	none	-	R
+upfootline	none	-	R
+upfree	none	-	R
+uplsquigarrow	none	-	R
+upmodels	2AEB	2AEB	R
 upperdothebrew	05C4	05C4	KA
+uppropto	none	-	R
 uprise	22CF	22CF	K
+uprsquigarrow	none	-	R
 upsilon	03C5	03C5	KA
 upsilondieresis	03CB	03CB	KA
 upsilondieresistonos	03B0	03B0	KA
 upsilonlatin	028A	028A	KA
 upsilontonos	03CD	03CD	KA
+upslice	none	-	R
 upslope	29F8	29F8	K
 uptackbelowcmb	031D	031D	KA
 uptackmod	02D4	02D4	KA
@@ -4898,6 +5258,7 @@ ustraightstrokecyrillic	04B1	04B1	KA
 utilde	0169	0169	KA
 utildeacute	1E79	1E79	KA
 utildebelow	1E75	1E75	KA
+utimes	none	-	R
 uubengali	098A	098A	KA
 uudeva	090A	090A	KA
 uugujarati	0A8A	0A8A	KA
@@ -4919,8 +5280,16 @@ varangle	2222	2222	R
 varbigcirc	25EF	25EF	R
 varclckwcontintegdisplay	2232	2232	R
 varclckwcontintegtext	2232	2232	R
+varclclwdblcontintegdisp	none	-	R
+varclclwdblcontintegtext	none	-	R
+varclclwtplcontintegdisp	none	-	R
+varclclwtplcontintegtext	none	-	R
 varcntrclckwcontintegdisplay	2233	2233	R
 varcntrclckwcontintegtext	2233	2233	R
+varcntrclclwdblcontintegdisp	none	-	R
+varcntrclclwdblcontintegtext	none	-	R
+varcntrclclwtplcontintegdisp	none	-	R
+varcntrclclwtplcontintegtext	none	-	R
 varcurlyvee	22CE	22CE	R
 varcurlywedge	22CF	22CF	R
 varhexagon	2B21	2B21	R
@@ -4938,6 +5307,8 @@ varominus	2296	2296	R
 varoplus	2295	2295	R
 varoslash	2298	2298	R
 varotimes	2297	2297	R
+varovee	none	-	R
+varowedge	none	-	R
 varprop	221D	221D	R
 vartimes	00D7	00D7	R
 vav	05D5	05D5	KA
@@ -4949,7 +5320,9 @@ vavholam	FB4B	FB4B	KA
 vavholamhebrew	FB4B	FB4B	KA
 vavvavhebrew	05F0	05F0	KA
 vavyodhebrew	05F1	05F1	KA
+vbipropto	none	-	R
 vcircle	24E5	24E5	KA
+vcrossing	none	-	R
 vdotbelow	1E7F	1E7F	KA
 vec	20D7	20D7	R
 vector	20D7	20D7	K
@@ -4960,6 +5333,7 @@ vehinitialarabic	FB6C	FB6C	KA
 vehmedialarabic	FB6D	FB6D	KA
 vekatakana	30F9	30F9	KA
 venus	2640	2640	KA
+vertdiv	none	-	R
 verticalbar	007C	007C	KA
 verticallineabovecmb	030D	030D	KA
 verticallinebelowcmb	0329	0329	KA
@@ -5451,6 +5825,158 @@ tfm:fplmbi/phi	03D5	03D5	S
 tfm:fplmbi/phi1	03C6	03C6	S
 tfm:fplmri/phi	03D5	03D5	S
 tfm:fplmri/phi1	03C6	03C6	S
+tfm:ifclk10/0	1F55B	1F55B	S
+tfm:ifclk10/102	1F563	1F563	S
+tfm:ifclk10/108	1F558	1F558	S
+tfm:ifclk10/114	1F564	1F564	S
+tfm:ifclk10/12	1F550	1F550	S
+tfm:ifclk10/120	1F559	1F559	S
+tfm:ifclk10/126	1F565	1F565	S
+tfm:ifclk10/132	1F55A	1F55A	S
+tfm:ifclk10/138	1F566	1F566	S
+tfm:ifclk10/151	23F1	23F1	S
+tfm:ifclk10/152	23F1	23F1	S
+tfm:ifclk10/154	23F0	23F0	S
+tfm:ifclk10/18	1F55C	1F55C	S
+tfm:ifclk10/24	1F551	1F551	S
+tfm:ifclk10/30	1F55D	1F55D	S
+tfm:ifclk10/36	1F552	1F552	S
+tfm:ifclk10/42	1F55E	1F55E	S
+tfm:ifclk10/48	1F553	1F553	S
+tfm:ifclk10/54	1F55F	1F55F	S
+tfm:ifclk10/6	1F567	1F567	S
+tfm:ifclk10/60	1F554	1F554	S
+tfm:ifclk10/66	1F560	1F560	S
+tfm:ifclk10/72	1F555	1F555	S
+tfm:ifclk10/78	1F561	1F561	S
+tfm:ifclk10/84	1F556	1F556	S
+tfm:ifclk10/90	1F562	1F562	S
+tfm:ifclk10/96	1F557	1F557	S
+tfm:ifgeo10/0	2751	2751	S
+tfm:ifgeo10/1	274F	274F	S
+tfm:ifgeo10/100	25B6	25B6	S
+tfm:ifgeo10/101	25CF	25CF	S
+tfm:ifgeo10/102	25C6	25C6	S
+tfm:ifgeo10/111	2B19	2B19	S
+tfm:ifgeo10/112	25AA	25AA	S
+tfm:ifgeo10/113	25B4	25B4	S
+tfm:ifgeo10/114	25C2	25C2	S
+tfm:ifgeo10/115	25BE	25BE	S
+tfm:ifgeo10/116	25B8	25B8	S
+tfm:ifgeo10/117	2022	2022	S
+tfm:ifgeo10/118	2B29	2B29	S
+tfm:ifgeo10/127	2B19	2B19	S
+tfm:ifgeo10/13	2715	2715	S
+tfm:ifgeo10/14	2715	2715	S
+tfm:ifgeo10/15	2715	2715	S
+tfm:ifgeo10/2	2751	2751	S
+tfm:ifgeo10/26	2500	2500	S
+tfm:ifgeo10/27	2500	2500	S
+tfm:ifgeo10/28	2500	2500	S
+tfm:ifgeo10/29	2502	2502	S
+tfm:ifgeo10/30	2502	2502	S
+tfm:ifgeo10/31	2502	2502	S
+tfm:ifgeo10/32	2B1C	2B1C	S
+tfm:ifgeo10/33	25B3	25B3	S
+tfm:ifgeo10/34	25C1	25C1	S
+tfm:ifgeo10/35	25BD	25BD	S
+tfm:ifgeo10/36	25B7	25B7	S
+tfm:ifgeo10/37	25EF	25EF	S
+tfm:ifgeo10/38	25C7	25C7	S
+tfm:ifgeo10/47	2B17	2B17	S
+tfm:ifgeo10/48	25A1	25A1	S
+tfm:ifgeo10/49	25B3	25B3	S
+tfm:ifgeo10/50	25C1	25C1	S
+tfm:ifgeo10/51	25BD	25BD	S
+tfm:ifgeo10/52	25B7	25B7	S
+tfm:ifgeo10/53	25CB	25CB	S
+tfm:ifgeo10/54	25C7	25C7	S
+tfm:ifgeo10/63	2B17	2B17	S
+tfm:ifgeo10/64	25AB	25AB	S
+tfm:ifgeo10/65	25B5	25B5	S
+tfm:ifgeo10/66	25C3	25C3	S
+tfm:ifgeo10/67	25BF	25BF	S
+tfm:ifgeo10/68	25B9	25B9	S
+tfm:ifgeo10/69	26AC	26AC	S
+tfm:ifgeo10/70	22C4	22C4	S
+tfm:ifgeo10/79	2B17	2B17	S
+tfm:ifgeo10/80	2B1B	2B1B	S
+tfm:ifgeo10/81	25B2	25B2	S
+tfm:ifgeo10/82	25C0	25C0	S
+tfm:ifgeo10/83	25BC	25BC	S
+tfm:ifgeo10/84	25B6	25B6	S
+tfm:ifgeo10/85	2B24	2B24	S
+tfm:ifgeo10/86	25C6	25C6	S
+tfm:ifgeo10/95	2B19	2B19	S
+tfm:ifgeo10/96	25A0	25A0	S
+tfm:ifgeo10/97	25B2	25B2	S
+tfm:ifgeo10/98	25C0	25C0	S
+tfm:ifgeo10/99	25BC	25BC	S
+tfm:ifsym10/0	2709	2709	S
+tfm:ifsym10/10	2685	2685	S
+tfm:ifsym10/11	2716	2716	S
+tfm:ifsym10/12	1F525	1F525	S
+tfm:ifsym10/14	2622	2622	S
+tfm:ifsym10/20	25B2	25B2	S
+tfm:ifsym10/21	26F0	26F0	S
+tfm:ifsym10/22	1F3D4	1F3D4	S
+tfm:ifsym10/23	26F0	26F0	S
+tfm:ifsym10/24	1F3D4	1F3D4	S
+tfm:ifsym10/25	25EC	25EC	S
+tfm:ifsym10/27	2691	2691	S
+tfm:ifsym10/28	26FA	26FA	S
+tfm:ifsym10/29	2691	2691	S
+tfm:ifsym10/3	1F5CE	1F5CE	S
+tfm:ifsym10/30	25B3	25B3	S
+tfm:ifsym10/40	260E	260E	S
+tfm:ifsym10/41	2191	2191	S
+tfm:ifsym10/42	2193	2193	S
+tfm:ifsym10/45	002D	002D	S
+tfm:ifsym10/46	002E	002E	S
+tfm:ifsym10/48	0030	0030	S
+tfm:ifsym10/49	0031	0031	S
+tfm:ifsym10/5	2680	2680	S
+tfm:ifsym10/50	0032	0032	S
+tfm:ifsym10/51	0033	0033	S
+tfm:ifsym10/52	0034	0034	S
+tfm:ifsym10/53	0035	0035	S
+tfm:ifsym10/54	0036	0036	S
+tfm:ifsym10/55	0037	0037	S
+tfm:ifsym10/56	0038	0038	S
+tfm:ifsym10/57	0039	0039	S
+tfm:ifsym10/58	1D377	1D377	S
+tfm:ifsym10/59	1D378	1D378	S
+tfm:ifsym10/6	2681	2681	S
+tfm:ifsym10/7	2682	2682	S
+tfm:ifsym10/8	2683	2683	S
+tfm:ifsym10/9	2684	2684	S
+tfm:ifwea10/0	25CB	25CB	S
+tfm:ifwea10/1	25D4	25D4	S
+tfm:ifwea10/10	1F321	1F321	S
+tfm:ifwea10/11	1F321	1F321	S
+tfm:ifwea10/16	263C	263C	S
+tfm:ifwea10/18	25CF	25CF	S
+tfm:ifwea10/19	1F32B	1F32B	S
+tfm:ifwea10/2	25D3	25D3	S
+tfm:ifwea10/20	1F32B	1F32B	S
+tfm:ifwea10/25	2744	2744	S
+tfm:ifwea10/26	1F5F2	1F5F2	S
+tfm:ifwea10/27	2601	2601	S
+tfm:ifwea10/28	1F327	1F327	S
+tfm:ifwea10/29	1F327	1F327	S
+tfm:ifwea10/30	26C5	26C5	S
+tfm:ifwea10/31	1F328	1F328	S
+tfm:ifwea10/32	2601	2601	S
+tfm:ifwea10/33	1F327	1F327	S
+tfm:ifwea10/34	1F327	1F327	S
+tfm:ifwea10/35	26C5	26C5	S
+tfm:ifwea10/36	1F328	1F328	S
+tfm:ifwea10/4	25CF	25CF	S
+tfm:ifwea10/5	1F321	1F321	S
+tfm:ifwea10/6	1F321	1F321	S
+tfm:ifwea10/7	1F321	1F321	S
+tfm:ifwea10/8	1F321	1F321	S
+tfm:ifwea10/9	1F321	1F321	S
 tfm:lasy10/a1	22B2	22B2	S
 tfm:lasy10/a2	22B4	22B4	S
 tfm:lasy10/a3	22B3	22B3	S
@@ -5566,6 +6092,126 @@ tfm:lmsy8/diamond	2662	2662	S
 tfm:lmsy8/heart	2661	2661	S
 tfm:lmsy9/diamond	2662	2662	S
 tfm:lmsy9/heart	2661	2661	S
+tfm:mathabx/Asterisk	2731	2731	S
+tfm:mathabx/Bumpedeq	224E	224E	S
+tfm:mathabx/Mapsfromchar	2906	2906	S
+tfm:mathabx/Mapstochar	2907	2907	S
+tfm:mathabx/barin	22F6	22F6	S
+tfm:mathabx/barleftharpoon	296B	296B	S
+tfm:mathabx/barrightharpoon	296D	296D	S
+tfm:mathabx/bigboxasterisk	29C6	29C6	S
+tfm:mathabx/bigboxbackslash	29C5	29C5	S
+tfm:mathabx/bigboxcirc	29C7	29C7	S
+tfm:mathabx/bigboxcoasterisk	29C6	29C6	S
+tfm:mathabx/bigboxdot	22A1	22A1	S
+tfm:mathabx/bigboxminus	229F	229F	S
+tfm:mathabx/bigboxplus	229E	229E	S
+tfm:mathabx/bigboxslash	29C4	29C4	S
+tfm:mathabx/bigboxtimes	22A0	22A0	S
+tfm:mathabx/bigboxvoid	25A1	25A1	S
+tfm:mathabx/bigcomplementop	2201	2201	S
+tfm:mathabx/bigcurlyvee	22CE	22CE	S
+tfm:mathabx/bigcurlywedge	22CF	22CF	S
+tfm:mathabx/bigoasterisk	229B	229B	S
+tfm:mathabx/bigobackslash	29B8	29B8	S
+tfm:mathabx/bigobot	29BA	29BA	S
+tfm:mathabx/bigocirc	229A	229A	S
+tfm:mathabx/bigocoasterisk	229B	229B	S
+tfm:mathabx/bigodiv	2A38	2A38	S
+tfm:mathabx/bigominus	2296	2296	S
+tfm:mathabx/bigoslash	2298	2298	S
+tfm:mathabx/bigovoid	25EF	25EF	S
+tfm:mathabx/bigplus	002B	002B	S
+tfm:mathabx/bigvarstar	2736	2736	S
+tfm:mathabx/blackdiamond	2B25	2B25	S
+tfm:mathabx/blacktriangleup	25B4	25B4	S
+tfm:mathabx/botdoteq	2A66	2A66	S
+tfm:mathabx/boxasterisk	29C6	29C6	S
+tfm:mathabx/boxbackslash	29C5	29C5	S
+tfm:mathabx/boxcirc	29C7	29C7	S
+tfm:mathabx/boxcoasterisk	29C6	29C6	S
+tfm:mathabx/boxslash	29C4	29C4	S
+tfm:mathabx/boxvoid	25A1	25A1	S
+tfm:mathabx/bumpedeq	224F	224F	S
+tfm:mathabx/convolution	2733	2733	S
+tfm:mathabx/corresponds	2259	2259	S
+tfm:mathabx/curvearrowbotright	293B	293B	S
+tfm:mathabx/degree	00B0	00B0	S
+tfm:mathabx/divdot	2A2A	2A2A	S
+tfm:mathabx/divides	2223	2223	S
+tfm:mathabx/dlsh	21B2	21B2	S
+tfm:mathabx/dotdiv	2238	2238	S
+tfm:mathabx/downdownharpoons	2965	2965	S
+tfm:mathabx/downupharpoons	296F	296F	S
+tfm:mathabx/drsh	21B3	21B3	S
+tfm:mathabx/ggcurly	2ABC	2ABC	S
+tfm:mathabx/gvertneqq	2269	2269	S
+tfm:mathabx/hash	0023	0023	S
+tfm:mathabx/leftbarharpoon	296A	296A	S
+tfm:mathabx/leftleftharpoons	2962	2962	S
+tfm:mathabx/leftrightharpoon	294A	294A	S
+tfm:mathabx/llcurly	2ABB	2ABB	S
+tfm:mathabx/lvertneqq	2268	2268	S
+tfm:mathabx/mapsfromchar	21A4	21A4	S
+tfm:mathabx/nDashV	2AE5 0338	2AE5 0338	S
+tfm:mathabx/nDashv	2AE4 0338	2AE4 0338	S
+tfm:mathabx/nSubset	22D0 0338	22D0 0338	S
+tfm:mathabx/nSupset	22D1 0338	22D1 0338	S
+tfm:mathabx/nVvash	22AA 0338	22AA 0338	S
+tfm:mathabx/ncurlyeqprec	22DE 0338	22DE 0338	S
+tfm:mathabx/ncurlyeqsucc	22DF 0338	22DF 0338	S
+tfm:mathabx/ndashV	2AE3 0338	2AE3 0338	S
+tfm:mathabx/ndashv	22A3 0338	22A3 0338	S
+tfm:mathabx/neqslantgtr	2A96 0338	2A96 0338	S
+tfm:mathabx/neqslantless	2A95 0338	2A95 0338	S
+tfm:mathabx/ngeqq	2267 0338	2267 0338	S
+tfm:mathabx/ngtrapprox	2A86 0338	2A86 0338	S
+tfm:mathabx/nleqq	2266 0338	2266 0338	S
+tfm:mathabx/nlessapprox	2A85 0338	2A85 0338	S
+tfm:mathabx/notasymp	226D	226D	S
+tfm:mathabx/notbot	22A5 0338	22A5 0338	S
+tfm:mathabx/notdivides	2224	2224	S
+tfm:mathabx/notowner	220C	220C	S
+tfm:mathabx/notperp	27C2 0338	27C2 0338	S
+tfm:mathabx/nottop	22A4 0338	22A4 0338	S
+tfm:mathabx/nprecapprox	2AB7 0338	2AB7 0338	S
+tfm:mathabx/nprecsim	227E 0338	227E 0338	S
+tfm:mathabx/nsqsubset	228F 0338	228F 0338	S
+tfm:mathabx/nsqsupset	2290 0338	2290 0338	S
+tfm:mathabx/nsubseteqq	2AC5 0338	2AC5 0338	S
+tfm:mathabx/nsuccapprox	2AB8 0338	2AB8 0338	S
+tfm:mathabx/nsuccsim	227F 0338	227F 0338	S
+tfm:mathabx/nsupseteqq	2AC6 0338	2AC6 0338	S
+tfm:mathabx/nvargeq	2A7E 0338	2A7E 0338	S
+tfm:mathabx/nvarleq	2A7D 0338	2A7D 0338	S
+tfm:mathabx/obackslash	29B8	29B8	S
+tfm:mathabx/ocoasterisk	229B	229B	S
+tfm:mathabx/ovoid	25CB	25CB	S
+tfm:mathabx/ownsbar	22FD	22FD	S
+tfm:mathabx/partialslash	2202 0338	2202 0338	S
+tfm:mathabx/rightbarharpoon	296C	296C	S
+tfm:mathabx/rightleftharpoon	294B	294B	S
+tfm:mathabx/rightrightharpoons	2964	2964	S
+tfm:mathabx/smalltriangledown	25BF	25BF	S
+tfm:mathabx/smalltriangleup	25B5	25B5	S
+tfm:mathabx/sqdoublecap	2A4E	2A4E	S
+tfm:mathabx/sqdoublecup	2A4F	2A4F	S
+tfm:mathabx/topdoteq	2250	2250	S
+tfm:mathabx/updownharpoons	296E	296E	S
+tfm:mathabx/upupharpoons	2963	2963	S
+tfm:mathabx/vargeq	2A7E	2A7E	S
+tfm:mathabx/varhash	0023	0023	S
+tfm:mathabx/varleq	2A7D	2A7D	S
+tfm:mathabx/varnotin	2209	2209	S
+tfm:mathabx/varnotowner	220C	220C	S
+tfm:mathabx/varsqsubsetneq	22E4	22E4	S
+tfm:mathabx/varsqsupsetneq	22E5	22E5	S
+tfm:mathabx/varsubsetneq	228A	228A	S
+tfm:mathabx/varsubsetneqq	2ACB	2ACB	S
+tfm:mathabx/varsupsetneq	228B	228B	S
+tfm:mathabx/varsupsetneqq	2ACC	2ACC	S
+tfm:mathabx/vartriangleleft	22B2	22B2	S
+tfm:mathabx/vartriangleright	22B3	22B3	S
 tfm:msam10/dblarrowleft	21C7	21C7	S
 tfm:msam10/dblarrowright	21C9	21C9	S
 tfm:msam10/diamond	25CA	25CA	S
@@ -6459,3 +7105,13 @@ font:StandardSymbolsPS	psyr	-	F
 font:Symbol	psyr	-	F
 font:ZapfDingbats	pzdr	-	F
 font:bbding	bbding10	-	F
+font:ifclkb10	ifclk10	-	F
+font:ifgeob10	ifgeo10	-	F
+font:ifgeobn10	ifgeo10	-	F
+font:ifgeobw10	ifgeo10	-	F
+font:ifgeon10	ifgeo10	-	F
+font:ifgeow10	ifgeo10	-	F
+font:ifsymb10	ifsym10	-	F
+font:ifsymbi10	ifsym10	-	F
+font:ifsymi10	ifsym10	-	F
+font:ifweab10	ifwea10	-	F

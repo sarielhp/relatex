@@ -8,8 +8,8 @@ before:
    when `XDG_CONFIG_HOME` is set; on Windows `%APPDATA%\relatex\config.jsonc`);
 3. the paper's own `relatex/config.jsonc`, in the paper directory;
 
-and command-line flags override all three. Nested objects (`main`, `browser`, `alt_text`, `tools`) are merged key by
-key; other values are replaced.
+and command-line flags override all three. Nested objects (`main`, `browser`, `description_macros`, `alt_text`,
+`math_meanings`, `tools`, `overload_stop`) are merged key by key; other values are replaced.
 
 The files are JSON with comments (`//`, `/* */`) and trailing commas allowed. An unknown key or a
 value of the wrong type stops the conversion with the file named, so a typo never silently
@@ -19,7 +19,8 @@ changes a conversion:
 relatex: error: relatex/config.jsonc: unknown setting "jobz"
 ```
 
-The paper's `relatex/config.jsonc` is read only when the input is a directory, not a ZIP file. It is part
+The paper's `relatex/config.jsonc` is read when the input is a `.tex` file or a directory, not a ZIP file; of the one in a
+ZIP file only `description_macros` is read, which says what the paper's own macros mean. It is part
 of the paper, so changing it counts as a change to the source.
 
 ## The config command
@@ -34,8 +35,8 @@ relatex config . --init-project  # write ./relatex/config.jsonc with project-set
 Neither `--init` form overwrites an existing file.
 
 `--init` writes the complete template, with every setting at its default. `--init-project` writes
-the project-settable settings commented out (omitting the global-only `alt_text`, `tools`, `cache`,
-and `texlive` keys), so the new file changes nothing: the paper's file
+the project-settable settings commented out (omitting the global-only `alt_text`, `math_meanings`, `tools`, `cache`,
+`texlive` and `overload_stop` keys), so the new file changes nothing: the paper's file
 overrides the global one key by key, so uncomment only the settings you mean to set for this
 paper.
 
@@ -44,17 +45,33 @@ paper.
 | Setting | Default | Meaning |
 |---|---|---|
 | `main.ignore` | `["prefix.tex", "prelim.tex"]` | file names skipped during automatic main selection (compared without case, by base name) |
-| `formats` | `["markdown", "html"]` | formats written by default: any of `markdown`, `html`, `typst-source`, `typst`, `json`, `json.gz`, `pdf`, `epub`, `pdf-ua`. Explicit format switches such as `--epub` or `--format` replace the configured list |
+| `formats` | `["html", "epub", "markdown"]` | formats written by default: any of `markdown`, `html`, `typst-source`, `typst`, `json`, `json.gz`, `pdf`, `epub`, `pdf-ua`. Explicit format switches such as `--epub` or `--format` replace the configured list |
 | `author_math` | `null` | your own TeX in Markdown formulas and the meaning your macros give HTML and EPUB formulas (`\norm`, `^\top`): `true`, `false`, or `null` for "whenever Markdown, HTML or EPUB is written" (`--[no-]author-math`) |
 | `output` | `"."` | where results go, relative to the directory reLaTeX runs in (`--output`): by default that directory itself, each format in an entry of its own (`html/`, `markdown/`, `NAME.epub`), and nothing else |
 | `work` | `"cache"` | where attempts and the stage cache go: `"cache"` keeps them under `~/.cache/relatex/p/<8-hex>/` (`w/` for attempts, `c/` for the stage cache), so the output holds only results; `"output"` keeps attempts in `_work/`, the stage cache in `_cache/stages/`, and the full product in `_product/` of an output directory given with `-o` (never in the paper's own directory, which keeps using the cache) |
 | `jobs` | `2` | parallel LaTeX builds, 1 to 8 (`--jobs`) |
 | `source_fonts` | `true` | link the paper's own fonts in HTML and Markdown (`--[no-]source-fonts`) |
+| `description_macros` | `{}` | your own macros that take a picture's description as an argument they do not print, each with the number of that argument: see [description_macros](#description_macros) |
 | `browser` | see below | the browser for `--verify-browser` |
 | `alt_text` | see below | the command that drafts figure descriptions (global file only) |
+| `math_meanings` | see below | the model that drafts the meanings of ambiguous formula parts (global file only) |
 | `tools` | see below | explicit paths of the programs reLaTeX starts (global file only) |
 | `cache` | `null` | the directory reLaTeX keeps its caches in (the stage cache, the font-name database, the unpacked resources); `null` is `~/.cache/relatex` (`%LOCALAPPDATA%\relatex` on Windows). `RELATEX_CACHE_ROOT`, then `XDG_CACHE_HOME` (as `XDG_CACHE_HOME/relatex`), override it (global file only) |
 | `texlive` | `null` | the TeX Live tree, the directory holding `bin/` and `texmf-dist/`; `null` is the tree of `tools.lualatex`, else `~/.texlive` (on Windows the tree of the `lualatex` on `PATH`, else the newest `texlive\YYYY`). `RELATEX_TEXLIVE` overrides it (global file only) |
+| `overload_stop` | see below | stop when the computer is overloaded (global file only) |
+
+### overload_stop
+
+Linux, global file only, off by default. When it is on, reLaTeX looks at the computer once a second and before every
+program it starts. When the computer is overloaded it stops with an explanation and exit status 75, together with the
+programs it had started, and it does not start until the computer is calm again. Nothing is wrong with the document then:
+run fewer jobs at once.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `overload_stop.enabled` | `false` | whether to look at all |
+| `overload_stop.load_per_core` | `2.5` | the highest load average over the last minute, for each processor (on 20 processors a load of 50); `null` for no limit |
+| `overload_stop.free_memory_percent` | `12` | the least memory that must be available, in percent of all of it; `null` for no limit |
 
 ### browser
 
@@ -90,6 +107,26 @@ A paper whose directory also holds a second document:
 `main.ignore` replaces the default list, so repeat `prefix.tex` and `prelim.tex` if you still want
 them ignored.
 
+### description_macros
+
+If your pictures go through a macro of your own that takes a description and does not print it, name the
+macro and the argument in the paper's `relatex/config.jsonc`:
+
+```latex
+\newcommand{\mypicture}[2]{\includegraphics{figures/#1}}   % #2 describes the picture
+\newcommand{\widepicture}[3][width=5cm]{\includegraphics[#1]{figures/#2}}
+```
+
+```jsonc
+{ "description_macros": { "mypicture": 2, "widepicture": 3 } }
+```
+
+The number is the one the macro's definition uses: `2` is `#2`, and an optional argument is `#1`. Every
+picture the macro places gets the description: an included file, a TikZ picture, a LaTeX `picture`
+(also xfig's `.pdf_t`). A text over 150 characters becomes the long description, with its first sentence as the
+short one. An `alt={…}` of the picture itself wins; an empty argument describes nothing. If the document has no
+such macro, or the macro has no such argument, reLaTeX warns (`alt.macro_unusable`).
+
 ### alt_text
 
 The command that drafts figure descriptions (`relatex alt draft`). Read from the global file
@@ -102,6 +139,19 @@ choose a program to run. See [Drafting figure descriptions](alt-drafting.md).
 | `alt_text.uploads` | `true` | the command sends figures off this machine; each paper then needs your approval once (`relatex alt draft --allow-upload`). `false` for a local model |
 | `alt_text.model` | `null` | the name drafts record (default: the first of `alt_text.models`, otherwise the program's file name) |
 | `alt_text.timeout_seconds` | `120` | per figure, 1 to 3600 |
+| `alt_text.endpoint`, `alt_text.models`, `alt_text.key_file` | `null` | the address of a model service, the models to try in order, and the file that holds its key. With a `command`, reLaTeX hands them to it; without one it calls the service itself ([the service and its key](alt-drafting.md#the-services-settings-and-its-key)) |
+
+### math_meanings
+
+The model that drafts what ambiguous formula parts mean (`relatex math draft`). Read from the global
+file only, like `alt_text`. Each unset key falls back to the same key of `alt_text`. See
+[Math meanings](figure-descriptions.md#math-meanings).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `math_meanings.endpoint` | `alt_text.endpoint` | the service address |
+| `math_meanings.models` | `alt_text.models`, else `["lumen/deepseek-v4.1-flash-1214"]` | model names in order |
+| `math_meanings.key_file` | `alt_text.key_file` | the file holding the API key |
 
 ### tools
 
@@ -134,7 +184,7 @@ shows its install directory, read-only: `/opt/qpdf` for `/opt/qpdf/bin/qpdf`, `~
 
 A path that names no program is reported missing; reLaTeX never falls back to another copy of the
 program. `relatex doctor` lists every program with its path and where it came from (`config`,
-`RELATEX_...`, `TeX Live`, `PATH`):
+`RELATEX_...`, `TeX Live`, `beside lualatex`, `PATH`). In the configuration, name the ones you want to choose yourself:
 
 ```jsonc
 {
@@ -149,8 +199,12 @@ program. `relatex doctor` lists every program with its path and where it came fr
 
 `--main FILE`, `--engine PATH` (the `lualatex` to use), `--work DIR`, `--cache DIR` / `--no-cache`,
 `--resume`, `--force`, `--split`, `--synctex` and its variants, `--publish`, `--report`,
-`--verify-browser`, `--accessible`, `--pdf-ua`, `--compile-typst`, `--no-layout`, `--no-sync`, `--allow-fallback image`. See
+`--verify-browser`, `--verify`, `--accessible`, `--pdf-ua`, `--web-report FILE`, `--compile-typst`, `--no-layout`, `--no-sync`,
+`--hermetic`, `--product DIR`, `--layout-viewer`, `--tag-off` / `--tag-on`, `--allow-fallback image`. See
 [Converting a paper](converting.md) and `relatex --help`.
+
+`--tag-off` switches off the tagging a document asks LaTeX itself for (`\DocumentMetadata`). The build is then several times
+faster; reLaTeX makes its own tagged PDF either way.
 
 `--allow-fallback image` lets Markdown and Typst show a formula they cannot express as a picture
 taken in the browser, instead of failing. Pictures of formulas are not accessible; prefer to report
@@ -160,7 +214,7 @@ the formula.
 
 | Variable | Effect |
 |---|---|
-| `RELATEX_BROWSER_ENDPOINT` | overrides `browser.endpoint` |
+| `RELATEX_BROWSER_ENDPOINT`, `RELATEX_ACE_ENDPOINT` | override `browser.endpoint` and `browser.ace_endpoint` |
 | `RELATEX_CHROMIUM` | the local browser to start, overriding `tools.browser` (on Linux, Chromium then Google Chrome in `/usr/bin`; on Windows, Microsoft Edge) |
 | `RELATEX_TEXLIVE` | the TeX Live tree, overriding `texlive` (default `~/.texlive`); reLaTeX uses `bin/<platform>/lualatex` in it |
 | `RELATEX_ENGINE` | the `lualatex` to use, overriding the tree (`--engine` overrides both). Without either, reLaTeX uses `tools.lualatex`, then the selected tree's `lualatex`, then `lualatex` on `PATH` |

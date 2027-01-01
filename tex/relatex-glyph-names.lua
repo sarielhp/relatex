@@ -286,6 +286,12 @@ function M.unicode(name, tfm)
   return plain(name) or composed(name)
 end
 
+-- The reviewed character of a name that holds for one font or package alone, or nil.
+function M.scoped(name, scope)
+  if rows == nil then load_table() end
+  return scoped['tfm:' .. scope .. '/' .. name] or nil
+end
+
 -- The characters a tagged PDF's ToUnicode map gives glyph NAME of font TFM: the reviewed names
 -- first; true where the kernel's glyphtounicode tables, which the backend spells the ordinary PDF
 -- with, give a printable value (fi as "fi", not the Adobe Glyph List's U+FB01; cmex's parenleftbig

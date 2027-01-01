@@ -87,3 +87,59 @@ func TestOwnProofHeadRefusesNonHeads(t *testing.T) {
 		})
 	}
 }
+
+// The template sets the mark the proof prints (papers3/0543, papers4/0917), and sets no second one beside it. A part
+// that ends before the proof does keeps what it prints.
+func TestProofSetsItsOwnEndMark(t *testing.T) {
+	for body, want := range map[string]string{
+		"Done. □": "#proof[Done.]",
+		"Done. ■": "#proof(mark: [■])[Done.]",
+		"Done. ◀": "#proof(mark: [◀])[Done.]",
+		"Done. #box(width: 7.97pt, height: 7.97pt, baseline: 0pt, fill: black)": "#proof(mark: [#box(width: 7.97pt, height: 7.97pt, baseline: 0pt, fill: black)])[Done.]",
+		"Done #box(width: 0.4pt, height: 7.36pt, baseline: 0pt, fill: black)":   "#proof[Done #box(width: 0.4pt, height: 7.36pt, baseline: 0pt, fill: black)]",
+		"Done. $□$": "#proof(mark: [$□$])[Done.]",
+	} {
+		if got := proofBlock(nil, body); got != want {
+			t.Errorf("proof of %q = %q, want %q", body, got, want)
+		}
+	}
+	if got := proofBlock([]string{"qed: false"}, "Step one. □"); got != "#proof(qed: false)[Step one. □]" {
+		t.Errorf("middle part = %q, want its own mark", got)
+	}
+}
+
+// The line break before an end mark is the end of the body once the mark is taken away; it escaped the closing bracket (papers6/0764).
+func TestNoLineBreakEndsAProof(t *testing.T) {
+	if got := proofBlock(nil, `It is clear. \ `); got != "#proof[It is clear.]" {
+		t.Error(got)
+	}
+}
+
+// A figure that a page break set between the head of a proof and what stands before it is the first part of the proof in the document: it
+// was left out, and the proof got a second head (books/0003, Figure 18.12).
+func TestFloatsBeforeTheHeadOfAProof(t *testing.T) {
+	part := func(kind string) *paperdoc.Node { return &paperdoc.Node{Type: kind} }
+	parts := []*paperdoc.Node{part("figure_float"), part("table_float"), part("paragraph"), part("figure_float")}
+	if at, rest := floatsBeforeHead(parts); at != 2 || len(rest) != 2 || rest[0].Type != "paragraph" {
+		t.Errorf("%d floats before %d parts", at, len(rest))
+	}
+	if at, rest := floatsBeforeHead(parts[:2]); at != 0 || len(rest) != 2 {
+		t.Errorf("a proof of floats alone: %d floats before %d parts", at, len(rest))
+	}
+}
+
+// A figure behind the end mark of a proof stands after the proof; one before the mark stays in it.
+func TestMarkedEnd(t *testing.T) {
+	text, name := "As the figure shows.", "qed_open_square"
+	words := &paperdoc.Node{Type: "paragraph", Content: []*paperdoc.Span{{Type: "text", Text: &text}}}
+	marked := &paperdoc.Node{Type: "paragraph", Content: []*paperdoc.Span{{Type: "text", Text: &text}, {Type: "symbol", Name: &name}}}
+	figure := &paperdoc.Node{Type: "figure_float"}
+	for _, tried := range []struct {
+		parts []*paperdoc.Node
+		end   int
+	}{{[]*paperdoc.Node{marked, figure}, 1}, {[]*paperdoc.Node{words, figure}, 2}, {[]*paperdoc.Node{words, figure, marked}, 3}} {
+		if end := markedEnd(tried.parts); end != tried.end {
+			t.Errorf("%d parts end at %d, not at %d", len(tried.parts), end, tried.end)
+		}
+	}
+}

@@ -87,8 +87,8 @@ func TestRewriteSplitsAShowOperatorBetweenLeaves(t *testing.T) {
 		roleOf: func(leaf string) string { return map[string]string{"p1": "P", "f1": "Formula"}[leaf] }}
 	content, marks := rewrite(items, tags)
 	text := string(content)
-	for _, want := range []string{"q\n/Artifact BMC\n0 0 5 5 re\nf\nEMC\nQ", "/P <</MCID 0>> BDC\n[<6162> -250] TJ",
-		"EMC\n/Artifact BMC\n[<63>] TJ\nEMC\n/Formula <</MCID 1>> BDC\n[<64>] TJ\nEMC\nET"} {
+	for _, want := range []string{"q\n/Artifact BMC\n0 0 5 5 re\nf\nEMC\nQ", "/P <</MCID 0>> BDC\n[(ab) -250] TJ",
+		"EMC\n/Artifact BMC\n[(c)] TJ\nEMC\n/Formula <</MCID 1>> BDC\n[(d)] TJ\nEMC\nET"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("rewritten content lacks %q:\n%s", want, text)
 		}

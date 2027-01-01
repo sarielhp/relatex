@@ -1,5 +1,7 @@
 package reading
 
+import "slices"
+
 // pageAnchorBlocks: a label on a user counter that only \pageref uses (the HoTT book's \symlabel,
 // \refstepcounter{symindex}\label{..}, for its index of symbols, books/0007) marks a place in the
 // text, not a numbered element: nothing prints its number, and every use prints the page. It names
@@ -11,17 +13,32 @@ func (e *Evidence) pageAnchorBlocks(label *LabelRecord) []*Block {
 	if !customCounterLabel(label) || !e.pageAnchorCounter(label) {
 		return []*Block{}
 	}
-	var owner any
+	return e.followingParagraphBlocks(label)
+}
+
+// followingParagraphBlocks: the block of the paragraph a label stands in, the first paragraph of its context recorded
+// after it (a paragraph's candidate is recorded when the paragraph ends, so a display that splits a context's text
+// leaves the label with the part that follows it).
+func (e *Evidence) followingParagraphBlocks(label *LabelRecord) []*Block {
 	for _, row := range e.input.FlowCandidates {
 		if row.Group == "paragraph" && equalValues(row.Entity, label.Entity) && !less(row.Seq, label.Seq) {
-			owner = row.Owner
-			break
+			return one(e.blocksWhere(func(block *Block) bool { return equalValues(block.Owner, row.Owner) }))
 		}
 	}
-	if owner == nil {
+	return []*Block{}
+}
+
+// documentEndBlocks: a label used only by \pageref that no paragraph follows (jmlr's `\label{jmlrend}\null` at the end
+// of the document) marks the last page: it names the document's last block, not the heading whose context it runs in.
+func (e *Evidence) documentEndBlocks(label *LabelRecord) []*Block {
+	used, pages := e.pageUses(map[any]bool{label.Name: true})
+	follows := slices.ContainsFunc(e.input.FlowCandidates, func(row *FlowCandidate) bool {
+		return row.Group == "paragraph" && less(label.Seq, row.Seq)
+	})
+	if !used || !pages || follows || len(e.blocks) == 0 {
 		return []*Block{}
 	}
-	return one(e.blocksWhere(func(block *Block) bool { return equalValues(block.Owner, owner) }))
+	return e.blocks[len(e.blocks)-1:]
 }
 
 // pageAnchorCounter: the label's uses are all \pageref, at least one; or it has none (two \symlabel of

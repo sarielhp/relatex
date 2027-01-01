@@ -63,19 +63,33 @@ func newInventory(data []byte, page int64) (result *inventory) {
 func pageCanvas(page *node) *node {
 	reader := &canvasReader{}
 	reader.visit("page", page.Attrs, nil)
-	for _, child := range page.Children {
-		if child.Name == "set_default_colorspaces" {
-			continue
-		}
-		reader.visit(child.Name, child.Attrs, []*node{page})
-		for _, command := range child.Children {
-			reader.visit(command.Name, command.Attrs, []*node{page, child})
-		}
-		reader.finish()
-		if reader.pages[reader.page] != "" {
+	open := []*node{page}
+	first := firstOperation(page)
+	if first != nil && wholePage(first.Name, first.Attrs, open) {
+		open = append(open, first)
+		first = firstOperation(first)
+	}
+	if first == nil {
+		return nil
+	}
+	reader.visit(first.Name, first.Attrs, open)
+	open = append(open, first)
+	for _, command := range first.Children {
+		reader.visit(command.Name, command.Attrs, open)
+	}
+	reader.finish()
+	if reader.pages[reader.page] == "" {
+		return nil
+	}
+	return first
+}
+
+// firstOperation is the first painting operation in a page or its group, or nil.
+func firstOperation(holder *node) *node {
+	for _, child := range holder.Children {
+		if child.Name != "set_default_colorspaces" {
 			return child
 		}
-		return nil
 	}
 	return nil
 }

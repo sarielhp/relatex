@@ -35,7 +35,7 @@ func noteDocument(labels []any) map[string]any {
 // call's #super wraps markup, so the formula stands in `$`s while the entry is already math.
 func TestFormulaNoteMarkPrintsAsFormula(t *testing.T) {
 	output, _ := renderTest(t, noteDocument([]any{map[string]any{"text": "∗", "block": "n-p", "math": "mark"}}))
-	call := `Martin Strauss#super[$""^(ast.op)$]#footnote(numbering: _ => "")[`
+	call := `Martin Strauss$""^(ast.op)$#footnote(numbering: _ => "")[`
 	if !strings.Contains(output, call) || !strings.Contains(output, `[$""^(ast.op)$Work done at a lab.]`) {
 		t.Errorf("want the formula at the call and the entry in:\n%s", output)
 	}
@@ -55,7 +55,7 @@ func TestNumeralFormulaNoteEntryIsFormulaNotText(t *testing.T) {
 		}, nil)
 	document["nodes"].(map[string]any)["n"].(map[string]any)["number"] = "1"
 	output, _ := renderTest(t, document)
-	if want := `Martin Strauss#super[$""^1$]#footnote(numbering: _ => "")[$""^1$Work done at a lab.]`; !strings.Contains(output, want) {
+	if want := `Martin Strauss$""^1$#footnote(numbering: _ => "")[$""^1$Work done at a lab.]`; !strings.Contains(output, want) {
 		t.Errorf("want %q in:\n%s", want, output)
 	}
 	if strings.Contains(output, `numbering: _ => "1"`) {
@@ -90,7 +90,7 @@ func TestFormulaNoteWithTwoMarksPrintsBoth(t *testing.T) {
 			{"id": "m2", "type": "math", "mathml": `<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mrow/><mo>†</mo></msup></math>`},
 		}, nil)
 	output, _ := renderTest(t, document)
-	if !strings.Contains(output, `Martin Strauss#super[$""^(ast.op)$,$""^(dagger)$]#footnote(numbering: _ => "")[`) {
+	if !strings.Contains(output, `Martin Strauss$""^(ast.op)$#super[,]$""^(dagger)$#footnote(numbering: _ => "")[`) {
 		t.Errorf("want both marks at the call in:\n%s", output)
 	}
 	if !strings.Contains(output, `[$""^(ast.op)$ \ $""^(dagger)$Work done at a lab.]`) {
@@ -108,7 +108,7 @@ func TestFormulaNoteInsideAFloat(t *testing.T) {
 	nodes["cap"] = map[string]any{"id": "cap", "type": "paragraph", "content": []any{text("Figure 1: A figure.")}}
 	nodes["section"].(map[string]any)["children"] = []any{"fl"}
 	output, _ := renderTest(t, document)
-	if !strings.Contains(output, `Martin Strauss#super[$""^(ast.op)$]#footnote(numbering: _ => "")[$""^(ast.op)$Work done at a lab.]`) {
+	if !strings.Contains(output, `Martin Strauss$""^(ast.op)$#footnote(numbering: _ => "")[$""^(ast.op)$Work done at a lab.]`) {
 		t.Errorf("want the note's mark and entry in the float in:\n%s", output)
 	}
 }
@@ -137,7 +137,7 @@ func TestLabelledFormulaNotePrintsFormulaAtEntry(t *testing.T) {
 	document := noteDocument([]any{map[string]any{"text": "∗", "block": "n-p", "math": "mark"}})
 	document["labels"] = map[string]any{"fn": map[string]any{"target": "n-p", "number": "*"}}
 	output, placements := renderTest(t, document)
-	want := `Martin Strauss#super[$""^(ast.op)$]#footnote(numbering: _ => "")[$""^(ast.op)$Work done at a lab.] <fn>`
+	want := `Martin Strauss$""^(ast.op)$#footnote(numbering: _ => "")[$""^(ast.op)$Work done at a lab.] <fn>`
 	if !strings.Contains(output, want) || strings.Contains(output, `numbering: _ => "∗"`) || strings.Contains(output, `"*"`) {
 		t.Errorf("want %q in:\n%s", want, output)
 	}
@@ -193,8 +193,8 @@ func TestFormulaNoteCalledTwicePrintsMarkAtBothCalls(t *testing.T) {
 	call["content"] = []any{text("Martin Strauss"), map[string]any{"type": "note_reference", "target": "n"},
 		text(" wrote this."), map[string]any{"type": "note_reference", "target": "n"}, text(" again.")}
 	output, _ := renderTest(t, document)
-	want := `Martin Strauss#super[$""^1$]#footnote(numbering: _ => "")[$""^1$Work done at a lab.] <fn-1> ` +
-		`wrote this.#link(<fn-1>)[#super[$""^1$]] again.`
+	want := `Martin Strauss$""^1$#footnote(numbering: _ => "")[$""^1$Work done at a lab.] <fn-1> ` +
+		`wrote this.#link(<fn-1>)[$""^1$] again.`
 	if !strings.Contains(output, want) || strings.Contains(output, "#hide") {
 		t.Errorf("want %q in:\n%s", want, output)
 	}
@@ -210,8 +210,8 @@ func TestFormulaNoteCalledTwicePrintsMarkAtBothCalls(t *testing.T) {
 	}
 	// The second call's linked mark has exactly the width of the first call's mark: no hidden
 	// footnote reference widening it.
-	measured := compiledText(t, output+"\n#context [W #(measure[#super[$\"\"^1$]].width / 1pt) "+
-		"#(measure[#link(<fn-1>)[#super[$\"\"^1$]]].width / 1pt)]\n")
+	measured := compiledText(t, output+"\n#context [W #(measure[$\"\"^1$].width / 1pt) "+
+		"#(measure[#link(<fn-1>)[$\"\"^1$]].width / 1pt)]\n")
 	fields := strings.Fields(measured)
 	widths := []float64{}
 	for index, field := range fields {
@@ -268,7 +268,7 @@ func TestLabelledTwoMarkFormulaNotePrintsBoth(t *testing.T) {
 		}, nil)
 	document["labels"] = map[string]any{"fn": map[string]any{"target": "n-p", "number": "*"}}
 	output, _ := renderTest(t, document)
-	want := `Martin Strauss#super[$""^(ast.op)$,$""^(dagger)$]#footnote(numbering: _ => "")[$""^(ast.op)$ \ $""^(dagger)$Work done at a lab.] <fn>`
+	want := `Martin Strauss$""^(ast.op)$#super[,]$""^(dagger)$#footnote(numbering: _ => "")[$""^(ast.op)$ \ $""^(dagger)$Work done at a lab.] <fn>`
 	if !strings.Contains(output, want) || strings.Contains(output, `numbering: _ => "*"`) {
 		t.Errorf("want %q in:\n%s", want, output)
 	}

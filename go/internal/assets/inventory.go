@@ -1,12 +1,14 @@
 package assets
 
 import (
+	"math"
 	"runtime"
 	"slices"
 	"sync"
 
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/omap"
+	"github.com/sarielhp/relatex/internal/rubynum"
 	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
@@ -74,14 +76,16 @@ func describeUses(uses []readingImage, read func(string) ([]byte, error)) (_ map
 		return nil, err
 	}
 	if allSimplePNG(uses) {
-		return mediamodel.PNGFromBytes(data, uses[0].raw).Descriptor(), nil
+		png := mediamodel.PNGFromBytes(data, uses[0].raw)
+		if !slices.ContainsFunc(uses, func(image readingImage) bool { return image.stretched(png) }) {
+			return png.Descriptor(), nil
+		}
 	}
 	builder := NewDerivatives(data, uses[0].raw)
-	var asset map[string]any
 	for _, image := range uses {
-		asset = builder.Add(image.fetchPlacement())
+		builder.place(image.fetchPlacement())
 	}
-	return asset, nil
+	return builder.asset.record(), nil
 }
 
 func allSimplePNG(uses []readingImage) bool {
@@ -91,6 +95,18 @@ func allSimplePNG(uses []readingImage) bool {
 		}
 	}
 	return true
+}
+
+// sameShape is how far the printed proportions may differ from those of the pixels, in parts of one: sizes are written with a few digits.
+const sameShape = 0.02
+
+// stretched tells whether TeX printed the bitmap in other proportions than its pixels have (\pgfimage[width=4cm,height=1cm]). Shown as it is, a
+// browser that sets the height of a picture for a narrow screen, and a Markdown reader, would give it those of the pixels: it needs the
+// drawing around it that a placed picture has.
+func (img readingImage) stretched(png *mediamodel.PNG) bool {
+	width, height := rubynum.Float(mustField(img.fetchPlacement(), "width_sp")), rubynum.Float(mustField(img.fetchPlacement(), "height_sp"))
+	across, down := float64(width*float64(png.Info.PixelHeight)), float64(height*float64(png.Info.PixelWidth))
+	return math.Abs(across-down) > sameShape*down
 }
 
 func readSources(uses []readingImage, read func(string) ([]byte, error)) ([]byte, error) {

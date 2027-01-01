@@ -3,7 +3,6 @@ package cli
 import (
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -18,6 +17,7 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/overload"
 	"github.com/sarielhp/relatex/internal/sourcemap"
 )
 
@@ -443,7 +443,7 @@ func launch(resolver *artifacts.Resolver, origin sourcemap.Origin, words []strin
 			panic(systemFailureAt(err, "rb_dir_s_mkdir"))
 		}
 	}
-	process := exec.Command(words[0], words[1:]...)
+	process := overload.Command(words[0], words[1:]...)
 	process.Env = command.Environment(environment)
 	process.Stdout, process.Stderr = logFile, logFile
 	process.SysProcAttr = command.DetachedAttributes()

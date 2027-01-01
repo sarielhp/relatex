@@ -61,8 +61,8 @@ func (f *Fallback) Capture(id string) (_ map[string]any, err error) {
 	refuse(os.MkdirAll(root, 0o755))
 	page := filepath.Join(root, "index.html")
 	refuse(os.WriteFile(page, []byte(f.render(reportclone.Clone(f.document, nil))), 0o644))
-	// The page links the accent font as a file beside it, as the reading page does.
-	mathexport.WriteAccentFont(f.document, root, f.resourceRoot)
+	// The page links its fonts for formulas as files beside it, as the reading page does.
+	mathexport.WritePageFonts(f.document, root, f.resourceRoot)
 	sum := sha256.Sum256([]byte(id))
 	filename := "math-" + hex.EncodeToString(sum[:]) + ".png"
 	path := filepath.Join(f.directory, filename)

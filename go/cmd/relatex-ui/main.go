@@ -146,6 +146,8 @@ func (a *app) serve(port int, noOpen bool) error {
 	return srv.Shutdown(ctx)
 }
 
+// routes are the server's. A cookie is of a host whatever the port, so that the page of another local server would come with ours:
+// a write from another origin is refused.
 func (a *app) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", a.handleIndex)
@@ -156,8 +158,8 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("/api/cancel", a.requireAuth(a.handleCancel))
 	mux.HandleFunc("/api/events", a.requireAuth(a.runner.handleEvents))
 	mux.HandleFunc("/api/quit", a.requireAuth(a.handleQuit))
-	mux.HandleFunc("/figs/", a.requireAuth(a.handleFig))
-	mux.HandleFunc("/preview/", a.requireAuth(a.handlePreview))
+	mux.HandleFunc("/figs/", a.requireAuth(paperContent(a.handleFig)))
+	mux.HandleFunc("/preview/", a.requireAuth(paperContent(a.handlePreview)))
 	mux.HandleFunc("/a11y", a.requireAuth(a.handleA11yPage))
 	mux.HandleFunc("/api/a11y/status", a.requireAuth(a.handleA11yStatus))
 	mux.HandleFunc("/api/a11y/figures", a.requireAuth(a.handleA11yFigures))
@@ -167,7 +169,16 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("/api/a11y/save", a.requireAuth(a.handleA11ySave))
 	mux.HandleFunc("/a11y/paper.pdf", a.requireAuth(a.handlePaperPDF))
 	mux.HandleFunc("/a11y/tagged.pdf", a.requireAuth(a.handleTaggedPDF))
-	return mux
+	return http.NewCrossOriginProtection().Handler(mux)
+}
+
+// paperContent serves what was made from the paper: on the origin of the page that runs commands, only relatex's own script files run.
+func paperContent(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next(w, r)
+	}
 }
 
 func (a *app) handleIndex(w http.ResponseWriter, r *http.Request) {

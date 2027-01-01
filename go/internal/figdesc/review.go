@@ -18,6 +18,10 @@ import (
 // is refused instead of being taken for the author's descriptions.
 const ReviewTable = "review"
 
+// MeaningTable names the tables of a review file that decide math meanings (decision 207), which
+// package meaningfile reads.
+const MeaningTable = "meaning"
+
 // ReviewKeys are the settings of a figure in a review file.
 var ReviewKeys = []string{"alt", "long", "details", "shown", "shown_long", "shown_details", "sha256", "review_id"}
 
@@ -50,6 +54,7 @@ func ReadReview(path string) ([]Decision, error) {
 	for _, table := range doc.sections {
 		switch {
 		case len(table.path) == 1 && table.path[0] == ReviewTable:
+		case len(table.path) == 2 && table.path[0] == MeaningTable:
 		case len(table.path) == 2 && table.path[0] == figuresTable:
 			decision, err := readDecision(table)
 			if err != nil {
@@ -98,7 +103,8 @@ func (s *Sidecar) Import(decisions []Decision, date string) (Outcome, error) {
 		var err error
 		switch entry := s.Entries[decision.Key]; {
 		case decision.Edited():
-			err = s.Adopt(Entry{Key: decision.Key, Alt: decision.Alt, Long: decision.Long, Details: decision.Details, SHA256: decision.SHA256}, date)
+			err = s.Adopt(Entry{Key: decision.Key, Alt: decision.Alt, Long: decision.Long, Details: decision.Details, SHA256: decision.SHA256,
+				Covers: strings.HasSuffix(decision.SHA256, wholeSuffix)}, date)
 			outcome.Edited = append(outcome.Edited, decision.Key)
 		case entry != nil && entry.Provenance == Model:
 			_, err = s.Accept(decision.Key, date)

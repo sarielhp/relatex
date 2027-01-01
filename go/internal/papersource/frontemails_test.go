@@ -13,6 +13,7 @@ import (
 	"github.com/sarielhp/relatex/internal/frontmatter"
 	"github.com/sarielhp/relatex/internal/frontpage"
 	"github.com/sarielhp/relatex/internal/paperdoc"
+	"github.com/sarielhp/relatex/internal/reading"
 	"github.com/sarielhp/relatex/internal/schema"
 	"github.com/sarielhp/relatex/internal/stream"
 	"github.com/sarielhp/relatex/internal/tablemodel/tablefixture"
@@ -29,7 +30,7 @@ func TestFrontmatterPropagatesTableContractErrors(t *testing.T) {
 	source.Root = missingRoot
 	grid := paperdoc.GridFromMap(tablefixture.Grid([][]tablefixture.Cell{{{Text: "Table text"}}}, nil))
 	doc := documentOf(map[string]*paperdoc.Node{"table": {Content: []*paperdoc.Span{{Type: "table_grid", Grid: grid}}}}, "table")
-	front := &frontRecord{frontpage.Frontmatter{Authors: []frontpage.Author{{Name: "Ada Lovelace", Emails: []string{"ada@example.org"}}}}}
+	front := &frontRecord{Frontmatter: frontpage.Frontmatter{Authors: []frontpage.Author{{Name: "Ada Lovelace", Emails: []string{"ada@example.org"}}}}}
 	t.Run("marked email", func(t *testing.T) {
 		assertTableContractError(t, missingRoot, source.linkEmails(front, doc))
 	})
@@ -205,6 +206,11 @@ func TestAnAddressBlockBeforeTheAuthorsEmailIsDeclaredByItsText(t *testing.T) {
 	if got := lines("Department of Mathematics, Macquarie University, Australia"); len(got) != 0 {
 		t.Errorf("typed affiliation: %q", got)
 	}
+	entry := int64(39)
+	doc.Nodes["p1"].Content[0].BibliographyEntry = &entry
+	if got := lines(); len(got) != 0 {
+		t.Errorf("bibliography entry: %q", got)
+	}
 }
 
 // papers4/0971 (jcappub's \collaboration) and papers3/0768 (a centred address under \maketitle): a paragraph between the title and
@@ -215,7 +221,7 @@ func TestAFrontParagraphNoTypedValueHoldsIsDeclaredByItsText(t *testing.T) {
 		v := value
 		return &paperdoc.Node{Type: "paragraph", Content: []*paperdoc.Span{{Type: "text", Text: &v}}}
 	}
-	front := &frontRecord{frontpage.Frontmatter{
+	front := &frontRecord{Frontmatter: frontpage.Frontmatter{
 		Title: "Dark Matter", AbstractBlocks: []string{"p5"}, HasAbstractBlocks: true,
 		Authors: []frontpage.Author{{Name: "S. Aiello", Affiliations: []string{"INFN, Sezione di Catania"}}},
 	}}
@@ -228,9 +234,69 @@ func TestAFrontParagraphNoTypedValueHoldsIsDeclaredByItsText(t *testing.T) {
 		},
 	}
 	diags := diagnostics.New(map[string]any{"codes": map[string]any{"frontmatter.unsupported": map[string]any{"level": "alert"}}}, nil, false)
-	(&Source{diagnostics: diags}).declareFrontBlocks(document, front)
+	(&Source{diagnostics: diags}).declareFrontBlocks(document, front, nil, nil)
 	got := diags.Lines("whatever")
 	if len(got) != 1 || !strings.Contains(got[0], "printed text «The KM3NeT Collaboration»") {
+		t.Errorf("declared: %q", got)
+	}
+	// The entries of a list of contents are no front matter (books/0004: 290 alerts).
+	document.Nodes["p2"].Extra = map[string]any{"provenance": map[string]any{"flow": ownFlow(7)}}
+	diags = diagnostics.New(map[string]any{"codes": map[string]any{"frontmatter.unsupported": map[string]any{"level": "alert"}}}, nil, false)
+	listed, _ := ownersWithin([]OwnerStreamRecord{{Kind: "range", Name: contentsRange, Type: "begin", Owner: 1}, {Kind: "flow_candidate", Owner: 7}}, contentsRange)
+	(&Source{diagnostics: diags, ownerHints: ownerHints{contents: listed}}).declareFrontBlocks(document, front, nil, nil)
+	if got = diags.Lines("whatever"); len(got) != 0 {
+		t.Errorf("declared of a list of contents: %q", got)
+	}
+	// The title in two paragraphs, a note mark in each: it ends where TeX's marks of it do, and the authors, whom no role holds, are declared.
+	front.Authors = nil
+	document.Nodes["p0"], document.Nodes["p1"] = text("Dark1"), text("Matter2")
+	document.Nodes["p0"].Provenance.InspectionKey, document.Nodes["p1"].Provenance.InspectionKey = "b0", "b1"
+	diags = diagnostics.New(map[string]any{"codes": map[string]any{"frontmatter.unsupported": map[string]any{"level": "alert"}}}, nil, false)
+	(&Source{diagnostics: diags}).declareFrontBlocks(document, front, map[string]bool{"b0": true, "b1": true}, nil)
+	got = diags.Lines("whatever")
+	if len(got) != 3 || !strings.Contains(got[0], "printed text «The KM3NeT Collaboration»") {
+		t.Errorf("declared after a title of two paragraphs: %q", got)
+	}
+}
+
+// books/0001: \maketitle prints a framed table of the maintainer, set in \@thanks. Its cells are declared; those of a table a
+// role holds (the authors') are not.
+func TestTheCellsOfATableWithoutARoleAreDeclared(t *testing.T) {
+	block := func(key, text string, cells ...string) *paperdoc.Node {
+		grid := &paperdoc.Grid{}
+		for _, cell := range cells {
+			grid.Cells = append(grid.Cells, &paperdoc.Cell{Content: []*paperdoc.Span{{Type: "text", Text: &cell}}})
+		}
+		node := &paperdoc.Node{Type: "paragraph", Content: []*paperdoc.Span{{Type: "text", Text: &text}, {Type: "table_grid", Grid: grid}}}
+		node.Provenance.InspectionKey = key
+		return node
+	}
+	document := &paperdoc.Document{
+		BlockOrder: []string{"p1", "p2", "p3"},
+		Nodes: map[string]*paperdoc.Node{
+			"p1": block("b1", "A Guide"), "p2": block("b2", "", "Ann Author", "Bob Lost"),
+			"p3": block("b3", "", "Maintained by the Project team.", "Bug reports at"),
+		},
+	}
+	source := &Source{
+		diagnostics: diagnostics.New(map[string]any{"codes": map[string]any{"frontmatter.unsupported": map[string]any{"level": "alert"}}}, nil, false),
+		slotBlocks:  map[reading.SlotKey]string{{Owner: 1, Slot: 1}: "b1", {Owner: 2, Slot: 1}: "b2", {Owner: 2, Slot: 2}: "b2", {Owner: 3, Slot: 1}: "b3"},
+	}
+	spans := func(owners ...int64) []frontmatter.RoleSpanRef {
+		var made []frontmatter.RoleSpanRef
+		for _, owner := range owners {
+			made = append(made, frontmatter.RoleSpanRef{Owner: owner, First: 1, Last: 1})
+		}
+		return made
+	}
+	without := source.blocksWithoutRole([]frontmatter.RoleFact{
+		{Role: "frontmatter", Tap: "maketitle", Spans: append(spans(1, 2, 3), frontmatter.RoleSpanRef{Owner: 2, First: 2, Last: 2})},
+		{Role: "title", HasProfile: true, Spans: spans(1)}, {Role: "authors", HasProfile: true, Spans: spans(2)},
+	})
+	front := &frontRecord{Frontmatter: frontpage.Frontmatter{Title: "A Guide", Authors: []frontpage.Author{{Name: "Ann Author"}}}}
+	source.declareFrontBlocks(document, front, nil, without)
+	got := strings.Join(source.diagnostics.Lines("whatever"), "\n")
+	if !strings.Contains(got, "«Maintained by the Project team»") || !strings.Contains(got, "«Bug reports at»") || strings.Contains(got, "Bob Lost") {
 		t.Errorf("declared: %q", got)
 	}
 }
@@ -249,6 +315,97 @@ func TestToFrontpageViewPrefersMainBlockOrderAndDeclareFrontBlocksAllowsNoAbstra
 		t.Fatalf("BlockOrder = %v, want MainBlockOrder", view.BlockOrder)
 	}
 	diags := diagnostics.New(map[string]any{"codes": map[string]any{"frontmatter.unsupported": map[string]any{"level": "alert"}}}, nil, false)
-	front := &frontRecord{frontpage.Frontmatter{Title: "A Title", Authors: []frontpage.Author{{Name: "Ada"}}}}
-	(&Source{diagnostics: diags}).declareFrontBlocks(doc, front)
+	front := &frontRecord{Frontmatter: frontpage.Frontmatter{Title: "A Title", Authors: []frontpage.Author{{Name: "Ada"}}}}
+	(&Source{diagnostics: diags}).declareFrontBlocks(doc, front, nil, nil)
+}
+
+// A paper without an author (\author{}): the typed abstract's own heading is no loss, a name printed by hand is; where no
+// abstract is typed its heading is declared with it.
+func TestWithoutAnAuthorOnlyTheAbstractsHeadingIsNoLoss(t *testing.T) {
+	text := func(value string) *paperdoc.Node {
+		return &paperdoc.Node{Type: "paragraph", Content: []*paperdoc.Span{{Type: "text", Text: &value}}}
+	}
+	document := &paperdoc.Document{
+		BlockOrder: []string{"p1", "p2", "p3", "p4"},
+		Nodes: map[string]*paperdoc.Node{
+			"p1": text("Dark Matter"), "p2": text("Ann Author"), "p3": text("Abstract"), "p4": text("We search for dark matter."),
+		},
+	}
+	lines := func(blocks ...string) []string {
+		diags := diagnostics.New(map[string]any{"codes": map[string]any{"frontmatter.unsupported": map[string]any{"level": "alert"}}}, nil, false)
+		front := &frontRecord{Frontmatter: frontpage.Frontmatter{Title: "Dark Matter", AbstractBlocks: blocks, HasAbstractBlocks: len(blocks) > 0}}
+		(&Source{diagnostics: diags}).declareFrontBlocks(document, front, nil, nil)
+		return diags.Lines("whatever")
+	}
+	if got := lines("p4"); len(got) != 1 || !strings.Contains(got[0], "printed text «Ann Author»") {
+		t.Errorf("with a typed abstract: %q", got)
+	}
+	if got := lines(); !slices.ContainsFunc(got, func(line string) bool { return strings.Contains(line, "«Abstract»") }) {
+		t.Errorf("without one: %q", got)
+	}
+}
+
+// An address read together with the words of the next author's box is on no line of the page: it gets no link, and the others keep theirs.
+func TestAnAddressTheDocumentDoesNotHoldGetsNoLink(t *testing.T) {
+	document := documentOf(map[string]*paperdoc.Node{"b": block("paragraph", "Ada Lovelace", " ", "ada@example.org", " ", "Charles Babbage")}, "b")
+	front := &frontRecord{}
+	source := &Source{Root: "../../.."}
+	if err := source.linkUntypedEmails(front, document, []string{"ada@example.org", "ada@example.org2ndCharlesBabbageExampleCollege"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(front.unboundEmails) != 1 || front.unboundEmails[0] != "ada@example.org" || len(front.Links) != 1 {
+		t.Errorf("addresses %v, %d links", front.unboundEmails, len(front.Links))
+	}
+}
+
+// What stands after the title in its paragraph is declared; a note mark is not.
+func TestAfterTitle(t *testing.T) {
+	for _, c := range []struct {
+		text, rest string
+		ends       bool
+	}{
+		{"A Paper by Ann Lee", "by Ann Lee", true},
+		{"A Paper ∗,a", "", true},
+		{"Another text", "", false},
+		{"Un A Paper – für alle", "– für alle", true},
+	} {
+		if rest, ends := afterTitle(c.text, "APaper"); rest != c.rest || ends != c.ends {
+			t.Errorf("%q: %q %v", c.text, rest, ends)
+		}
+	}
+}
+
+// The names a style sets its own way are declared around their raised marks, so none is lost silently (papers5/1403).
+func TestNamesWithRaisedMarksAreDeclaredInPieces(t *testing.T) {
+	mark := frontmatter.FormulaMark
+	for text, want := range map[string][]string{
+		"Ann First" + mark + ", Bob Second" + mark: {"Ann First", "Bob Second"},
+		"Emil Fifth" + mark:                        {"Emil Fifth"},
+		mark + "a" + mark + " Dora Fourth":         {"Dora Fourth"},
+		"Carl Third":                               {"Carl Third"},
+	} {
+		if got := frontPieces(text, &frontRecord{}); !slices.Equal(got, want) {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+	typed := &frontRecord{Frontmatter: frontpage.Frontmatter{Authors: []frontpage.Author{{Name: "Ann First"}}}}
+	orcid := "https://orcid.org/0000-0003-0191-744X"
+	if got := frontPieces("Ann First "+orcid+" someone@example.org", typed); !slices.Equal(got, []string{orcid}) {
+		t.Errorf("an ORCID iD beside an e-mail: %q", got)
+	}
+	if got := frontPieces("Bob Second"+mark, typed); got != nil {
+		t.Errorf("beside a typed author: %q", got)
+	}
+	// papers6/1281: tmlr.sty sets a line of its own behind the last address, in the paragraph of the author's e-mail.
+	// papers/0049 has its university there, without \addr.
+	typed.Authors[0].Affiliations, typed.Authors[0].Emails = []string{"One University"}, []string{"ann@x.org"}
+	for text, want := range map[string][]string{
+		"Ann First" + mark + " ann@x.org One University Reviewed on OpenReview: https://openreview.net/forum?id=Jj": {"Reviewed on OpenReview: https://openreview.net/forum?id=Jj"},
+		"Ann First" + mark + " ann@x.org One University":                                                            nil, "Ann First" + mark + " ann@x.org Two University": {"Two University"},
+		"Ann First ann@x.org One University Ann First of Rome": nil, "Ann First ann@x.org One University bob@x.org": nil,
+	} {
+		if got := frontPieces(text, typed); !slices.Equal(got, want) {
+			t.Errorf("behind an address %q: %q", text, got)
+		}
+	}
 }

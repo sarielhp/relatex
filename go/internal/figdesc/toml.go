@@ -16,13 +16,15 @@ import (
 // field is one key = value line (or lines, for a multi-line string) of a section.
 type field struct {
 	value      any
-	start, end int // the lines it occupies, [start, end)
+	start, end int    // the lines it occupies, [start, end)
+	comment    string // what follows the value on its last line: spaces and a comment
 }
 
 // section is a table: its header line and the lines up to the next header.
 type section struct {
 	path       []string // the header's key parts: ["figs", "disk"], ["approval"]
 	start, end int
+	comment    string // what follows the header on its line: spaces and a comment
 	fields     map[string]field
 	order      []string
 }
@@ -86,7 +88,7 @@ func (d *document) header(line string, index int) (*section, error) {
 			return nil, lineError(index, "table ["+displayPath(path)+"] is defined twice")
 		}
 	}
-	next := &section{path: path, start: index, fields: map[string]field{}}
+	next := &section{path: path, start: index, comment: rest[1:], fields: map[string]field{}}
 	d.sections = append(d.sections, next)
 	return next, nil
 }
@@ -106,16 +108,16 @@ func (d *document) keyValue(current *section, line string, index int) (int, erro
 	if !strings.HasPrefix(rest, "=") {
 		return 0, lineError(index, "expected key = value")
 	}
-	value, end, err := parseValue(d.lines, index, strings.TrimSpace(rest[1:]))
+	value, err := parseValue(d.lines, index, strings.TrimSpace(rest[1:]))
 	if err != nil {
 		return 0, err
 	}
 	if _, seen := current.fields[path[0]]; seen {
 		return 0, lineError(index, "key "+strconv.Quote(path[0])+" is set twice")
 	}
-	current.fields[path[0]] = field{value: value, start: index, end: end}
+	current.fields[path[0]] = value
 	current.order = append(current.order, path[0])
-	return end, nil
+	return value.end, nil
 }
 
 // parseKey reads a dotted key of bare and quoted parts; rest is what follows it.
@@ -155,9 +157,11 @@ func bareKeyByte(character byte) bool {
 		character >= 'A' && character <= 'Z' || character >= '0' && character <= '9'
 }
 
-// parseValue reads the value that starts at text on line index; end is the line after it.
-func parseValue(lines []string, index int, text string) (value any, end int, err error) {
+// parseValue reads the value that starts at text on line index.
+func parseValue(lines []string, index int, text string) (field, error) {
+	var value any
 	var rest string
+	var err error
 	switch {
 	case strings.HasPrefix(text, `"""`):
 		return multilineString(lines, index, text[3:])
@@ -170,19 +174,19 @@ func parseValue(lines []string, index int, text string) (value any, end int, err
 	case strings.HasPrefix(text, "false"):
 		value, rest = false, text[5:]
 	default:
-		return nil, 0, lineError(index, "a value is a quoted string, true or false")
+		return field{}, lineError(index, "a value is a quoted string, true or false")
 	}
 	if err != nil {
-		return nil, 0, lineError(index, err.Error())
+		return field{}, lineError(index, err.Error())
 	}
 	if !blankOrComment(rest) {
-		return nil, 0, lineError(index, "unexpected text after the value")
+		return field{}, lineError(index, "unexpected text after the value")
 	}
-	return value, index + 1, nil
+	return field{value: value, start: index, end: index + 1, comment: rest}, nil
 }
 
 // multilineString reads a """ string from text (after the quotes) over the following lines.
-func multilineString(lines []string, index int, text string) (any, int, error) {
+func multilineString(lines []string, index int, text string) (field, error) {
 	var raw strings.Builder
 	first := true
 	for line := index; line < len(lines); line++ {
@@ -196,18 +200,18 @@ func multilineString(lines []string, index int, text string) (any, int, error) {
 		if closing := closingQuotes(chunk); closing >= 0 {
 			raw.WriteString(chunk[:closing])
 			if !blankOrComment(chunk[closing+3:]) {
-				return nil, 0, lineError(line, "unexpected text after the value")
+				return field{}, lineError(line, "unexpected text after the value")
 			}
 			value, err := unescape(strings.TrimPrefix(raw.String(), "\n"))
 			if err != nil {
-				return nil, 0, lineError(index, err.Error())
+				return field{}, lineError(index, err.Error())
 			}
-			return value, line + 1, nil
+			return field{value: value, start: index, end: line + 1, comment: chunk[closing+3:]}, nil
 		}
 		raw.WriteString(chunk)
 		first = false
 	}
-	return nil, 0, lineError(index, `a """ string is not closed`)
+	return field{}, lineError(index, `a """ string is not closed`)
 }
 
 // closingQuotes is the index of the first unescaped """ in chunk, or -1.

@@ -20,3 +20,19 @@ func TestVisibleMatchesRuby(t *testing.T) {
 		t.Errorf("calls %v, Ruby %v", visible.Calls, calls)
 	}
 }
+
+// A letter under an accent is itself: \"o is no accented ø. A command names another letter, \i and \j the plain ones.
+func TestVisibleAccentedLetters(t *testing.T) {
+	for source, want := range map[string]string{
+		`H\"older`: "Hölder", `Erd\H{o}s`: "Erdős", `Mart\'{\i}nez`: "Martínez", `na\"\i ve`: "naïve", `\v{S}tefan`: "Štefan",
+		`r\^ole`: "rôle", `\^\j`: "ĵ", `\'{\o}`: "ǿ", `\L\'od\'z`: "Łódź", `\=O`: "Ō", `\'l`: "ĺ",
+	} {
+		text := ""
+		for _, unit := range New(source, nil).Units {
+			text += unit.Char
+		}
+		if text != want {
+			t.Errorf("%s reads %s, want %s", source, text, want)
+		}
+	}
+}

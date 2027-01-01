@@ -12,8 +12,8 @@ For how it works inside, see [How it works](how-it-works.md).
 - **A JSON document model**, the structure for other tools, with `validate`, `inspect` and `export`
   ([document model](document-model.md)).
 - **Books** split into chapters, and **Beamer decks** as one section per frame ([books](books.md), [slides](slides.md)).
-- Only the formats you ask for are written, beside the paper or under `-o DIR`; nothing else lands in your
-  directory ([what reLaTeX writes](outputs.md)).
+- Only the formats you ask for are written, in the directory you run reLaTeX in or under `-o DIR`; nothing else lands
+  there ([what reLaTeX writes](outputs.md)).
 
 ### Files per output
 
@@ -64,7 +64,7 @@ reconstruction is a development aid and loses text search.
 - Settings in a global and a per-paper configuration file, shown by `relatex config` ([configuration](configuration.md)).
 - `relatex bibclean` cleans `.bib` files for Typst's bibliography engine ([Markdown and Typst](markdown-typst.md)).
 - Shell completion (`relatex completion`) and a manual page (`relatex manpage`).
-- `try_arxiv` downloads arXiv papers and converts them, to try reLaTeX on real sources. The papers it was tested on are in [the list of tested papers](../../tested-papers.txt).
+- `try_arxiv` downloads arXiv papers and converts them, to try reLaTeX on real sources.
 - Conversion runs on Linux and [Windows](windows.md). On macOS, use a Linux virtual machine
   ([installation](install-manual.md#macos)).
 
@@ -72,11 +72,11 @@ reconstruction is a development aid and loses text search.
 
 - It does not build with pdfLaTeX or XeLaTeX. Everything is built with LuaLaTeX; sources written
   for the other engines get a small compatibility layer when they need one
-  ([details](engines.md)).
+  ([pdfLaTeX and XeLaTeX](engines.md)).
 - It does not run shell escape: `minted`, `pythontex` and similar packages do not work.
 - On Linux the TeX sandbox blocks network access. A local build can read configured TeX and
   bibliography search paths. See [TeX search paths](texinputs.md)
   and [Windows](windows.md#known-limits).
 - It does not certify accessibility. It measures it and reports the open items
-  ([details](accessibility.md)).
+  ([the accessibility workflow](accessibility.md)).
 - It does not edit your source.

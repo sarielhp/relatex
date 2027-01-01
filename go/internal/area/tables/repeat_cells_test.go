@@ -71,3 +71,25 @@ func TestRepeatedImageKeepsTheOriginalGraphicUse(t *testing.T) {
 		t.Error("accepted two occurrences without a shared graphic use")
 	}
 }
+
+// A head cell of text and a nested table: the nested table's grid holds the rows of every print and stands in the first alone,
+// so the later prints have only the text. A print with other text is still no repeat.
+func TestRepeatedCellHoldsItsNestedTableInTheFirstPrint(t *testing.T) {
+	text := func(value string) *Span {
+		return &Span{Type: "text", Text: value, HasText: true, Raw: map[string]any{"type": "text", "text": value}}
+	}
+	grid := &Span{Type: "table_grid", ID: "rich-t2"}
+	first := []*Span{text("First "), grid}
+	if !repeatsCell([]*Span{text("First ")}, first) {
+		t.Error("a later print without the nested table's grid is no repeat")
+	}
+	if repeatsCell([]*Span{text("Other ")}, first) || repeatsCell([]*Span{}, first) {
+		t.Error("a print with other text was accepted")
+	}
+	if repeatsCell(first, []*Span{text("First ")}) {
+		t.Error("a table in a later print alone was accepted")
+	}
+	if len(first) != 2 || first[1] != grid {
+		t.Error("the first print lost its table")
+	}
+}

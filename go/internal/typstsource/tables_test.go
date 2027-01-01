@@ -11,6 +11,7 @@ import (
 	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
 	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 	"github.com/sarielhp/relatex/internal/typstsource/typstfloats"
+	"github.com/sarielhp/relatex/internal/typstsource/typstinline"
 	"github.com/sarielhp/relatex/internal/typstsource/typsttables"
 )
 
@@ -169,7 +170,7 @@ func TestBreakableTableScalesToPageWithAParentFloat(t *testing.T) {
 	}
 	// The exporter the table renders through: the grid's own document is the probe's;
 	// table() reads only the grid and page state here.
-	if rendered := typsttables.Table(plain.ctx, env, grid); strings.Contains(rendered, "#layout(") || strings.Contains(rendered, "breakable: false") {
+	if rendered := typstinline.Table(plain.ctx, env, grid); strings.Contains(rendered, "#layout(") || strings.Contains(rendered, "breakable: false") {
 		t.Errorf("without a parent float the table stays breakable and plain: %s", rendered)
 	}
 	w, h := int64(40_000_000), int64(10_000_000)
@@ -189,7 +190,7 @@ func TestBreakableTableScalesToPageWithAParentFloat(t *testing.T) {
 	if typstfloats.ParentFloated(wide.ctx, env) {
 		t.Fatal("an anchorless top-level table has no parent neighbour, however wide a float stands in the document")
 	}
-	if rendered := typsttables.Table(wide.ctx, env, grid); strings.Contains(rendered, "#layout(") || strings.Contains(rendered, "scale(") {
+	if rendered := typstinline.Table(wide.ctx, env, grid); strings.Contains(rendered, "#layout(") || strings.Contains(rendered, "scale(") {
 		t.Errorf("an anchorless top-level breakable table must not be scaled whole: %s", rendered)
 	}
 	// The same wide float beside the float holding the table does set it whole.
@@ -207,17 +208,17 @@ func TestBreakableTableScalesToPageWithAParentFloat(t *testing.T) {
 	}
 	// Its recorded rows (610pt) fit the layout's 648pt: LaTeX printed it whole at its size,
 	// so it is set whole at its natural size, never shrunk (W1, case 20261215-table-vscale).
-	if fits := typsttables.Table(beside.ctx, env, grid); !strings.HasPrefix(fits, "#block(breakable: false)[#table(") || strings.Contains(fits, "scale(") {
+	if fits := typstinline.Table(beside.ctx, env, grid); !strings.HasPrefix(fits, "#block(breakable: false)[#table(") || strings.Contains(fits, "scale(") {
 		t.Errorf("a parent-float table LaTeX fit must be set whole, unscaled:\n%s", fits)
 	}
 	// Rows recorded taller than the layout (2 x 350pt) are shrunk to it, and reported.
 	for _, cell := range grid.Cells {
 		cell.Extra["height_sp"] = int64(23_000_000)
 	}
-	rendered := typsttables.Table(beside.ctx, env, grid)
+	rendered := typstinline.Table(beside.ctx, env, grid)
 	for _, want := range []string{
-		"#block(breakable: false)[#layout(size => { let m = measure([",
-		"]); let lim = size.height - 0.4pt; if m.height > lim { let f = lim / m.height; scale(x: f * 100%, y: f * 100%, reflow: true, [",
+		"#block(breakable: false)[#layout(size => { let m = measure(block(width: size.width, [",
+		"])); let lim = 648pt; if m.height > lim { let f = lim / m.height; align(center, scale(x: f * 100%, y: f * 100%, reflow: true, block(width: size.width, [",
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("parent-float table misses %q in:\n%s", want, rendered)

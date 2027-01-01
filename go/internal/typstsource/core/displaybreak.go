@@ -9,6 +9,24 @@ import (
 // MathRows parses an aligned display's MathML rows, recovering a stage failure
 // into a loss so an unsupported inner element degrades instead of aborting export.
 func (c *Ctx) MathRows(nodeID, mathml string) (cells [][]string, ok bool) {
+	if !c.withoutLoss(nodeID, func() { cells, ok = c.Math.Rows(mathml) }) {
+		return nil, false
+	}
+	c.LeftOut(nodeID)
+	return cells, ok
+}
+
+// LabelForms is a formula's equation-label cells as Typst writes them (typstmath.LabelForms); none when one of them holds something Typst
+// cannot express, a recorded loss: its tag is then printed as text.
+func (c *Ctx) LabelForms(nodeID, mathml string) (forms []string) {
+	if !c.withoutLoss(nodeID, func() { forms = c.Math.LabelForms(mathml) }) {
+		return nil
+	}
+	return forms
+}
+
+// withoutLoss runs a step of the math writer. False when the formula holds something Typst cannot express, which is recorded as a loss.
+func (c *Ctx) withoutLoss(nodeID string, step func()) (whole bool) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			message, isLoss := markup.RecoverLoss(recovered)
@@ -16,10 +34,11 @@ func (c *Ctx) MathRows(nodeID, mathml string) (cells [][]string, ok bool) {
 				panic(recovered)
 			}
 			c.Losses.Lose(nodeID, message)
-			cells, ok = nil, false
+			whole = false
 		}
 	}()
-	return c.Math.Rows(mathml)
+	step()
+	return true
 }
 
 // MergedRows is one display's printed cells row by row, its recorded math rows and the index of
@@ -40,7 +59,7 @@ func (c *Ctx) MergedRows(display *paperdoc.Node) ([][]string, []*paperdoc.Node, 
 			mathRows = append(mathRows, child)
 		}
 	}
-	cells, ok := c.MathRows(math.ID, markup.ReqStr(math.MathML, "mathml"))
+	cells, ok := c.MathRows(math.ID, c.Math.WithPictures(math.ID, markup.ReqStr(math.MathML, "mathml")))
 	if !ok || len(cells) == 0 || len(cells) != len(mathRows) {
 		return nil, nil, 0, false
 	}

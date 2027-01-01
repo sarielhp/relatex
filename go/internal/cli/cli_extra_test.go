@@ -15,6 +15,7 @@ import (
 	"github.com/sarielhp/relatex/internal/artifacts"
 	"github.com/sarielhp/relatex/internal/bibclean"
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/globalconfig"
 	"github.com/sarielhp/relatex/internal/mediamodel"
 	"github.com/sarielhp/relatex/internal/ojson"
 	"github.com/sarielhp/relatex/internal/paperdoc"
@@ -421,15 +422,15 @@ func TestUserConfigBits(t *testing.T) {
 	if !panics(func() { writeTemplate(path, "again") }) {
 		t.Fatal("writeTemplate replaced an existing file")
 	}
-	if defaultConfigBase() == "" {
-		t.Fatal("defaultConfigBase is empty")
+	if globalConfigPath() == "" {
+		t.Fatal("globalConfigPath is empty")
 	}
 	for _, c := range []struct {
 		text  string
 		index int
 		want  int
 	}{{"a//x\ny", 1, 4}, {"a/*x*/b", 1, 6}, {"a/*x", 1, 4}, {"ab", 1, -1}, {"a/", 1, -1}} {
-		if got := commentEnd([]rune(c.text), c.index); got != c.want {
+		if got := globalconfig.CommentEnd([]rune(c.text), c.index); got != c.want {
 			t.Errorf("commentEnd(%q) = %d", c.text, got)
 		}
 	}

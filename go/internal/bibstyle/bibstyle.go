@@ -11,12 +11,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // Library is relatex's own Typst styles, relative to the resource root.
@@ -87,7 +87,7 @@ func validName(name string) bool {
 
 func (s Search) alongPath(path, file string) string {
 	if path == "" {
-		return ""
+		return s.alongDirectories(file)
 	}
 	found := s.kpsewhich("-path="+path, file)
 	if found == "" {
@@ -99,12 +99,32 @@ func (s Search) alongPath(path, file string) string {
 	return found
 }
 
+// alongDirectories looks for file without kpsewhich: kpathsea's directories are
+// read directly, the document directory first, then each non-empty entry of
+// BstInputs, in order.
+func (s Search) alongDirectories(file string) string {
+	directories := append([]string{s.Directory}, command.SplitSearchList(s.BstInputs)...)
+	for _, dir := range directories {
+		if dir == "" || strings.HasSuffix(dir, "//") {
+			dir = strings.TrimRight(dir, "/")
+		}
+		if dir == "" {
+			continue
+		}
+		candidate := filepath.Join(dir, file)
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			return candidate
+		}
+	}
+	return ""
+}
+
 // kpsewhich runs kpsewhich in the document's directory with the caller's BSTINPUTS and no other TeX
 // search variable; its first output line, "" when it finds nothing.
 func (s Search) kpsewhich(arguments ...string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), lookupTimeout)
+	ctx, cancel := overload.WithRunningTime(context.Background(), lookupTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, s.Kpsewhich, arguments...)
+	cmd := overload.CommandContext(ctx, s.Kpsewhich, arguments...)
 	cmd.Dir = s.Directory
 	extra := map[string]string{}
 	if s.BstInputs != "" {

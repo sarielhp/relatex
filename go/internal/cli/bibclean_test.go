@@ -26,6 +26,25 @@ func TestBibcleanCLIKeysFile(t *testing.T) {
 	}
 }
 
+// The report never takes the place of a database it is about, by name or by link.
+func TestBibcleanCLIKeepsItsInputs(t *testing.T) {
+	dir := t.TempDir()
+	bib, linked := filepath.Join(dir, "refs.bib"), filepath.Join(dir, "report.json")
+	src := "@misc{k,\n  title = {Only copy},\n}\n"
+	if err := os.WriteFile(bib, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(bib, linked); err != nil {
+		t.Fatal(err)
+	}
+	for _, report := range []string{bib, linked} {
+		status, _, stderr := run(t, "bibclean", "--all", "--report", report, bib)
+		if kept, _ := os.ReadFile(bib); status == 0 || !strings.Contains(stderr, "would replace") || string(kept) != src {
+			t.Errorf("--report %s: status=%d stderr=%q database=%q", report, status, stderr, kept)
+		}
+	}
+}
+
 func TestBibcleanCLIWithKeysAndReport(t *testing.T) {
 	dir := t.TempDir()
 	bibPath := filepath.Join(dir, "sample.bib")

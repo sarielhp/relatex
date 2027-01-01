@@ -9,16 +9,15 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/mediamodel"
+	"github.com/sarielhp/relatex/internal/pdfpage"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
-
-var pageBoxes = map[string]string{"mediabox": "MediaBox", "cropbox": "CropBox", "bleedbox": "BleedBox", "trimbox": "TrimBox",
-	"artbox": "ArtBox"}
 
 var jpegFrames = []byte{0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf}
 
@@ -43,12 +42,14 @@ type Derivatives struct {
 	png   *mediamodel.PNG
 	asset *assetRecord
 	pages map[[2]any][]byte
+	// wide are the sources of the pages whose media box had to be widened.
+	wide map[[2]any][]byte
 }
 
 // NewDerivatives is MediaDerivatives.new(bytes, expected).
 func NewDerivatives(data []byte, expected map[string]any) *Derivatives {
 	mime, sha := checkExpectedMedia(data, expected)
-	d := &Derivatives{data: data, mime: mime, pages: map[[2]any][]byte{}}
+	d := &Derivatives{data: data, mime: mime, pages: map[[2]any][]byte{}, wide: map[[2]any][]byte{}}
 	if d.mime == "image/png" {
 		d.png = mediamodel.PNGFromBytes(data, expected)
 	}
@@ -58,11 +59,16 @@ func NewDerivatives(data []byte, expected map[string]any) *Derivatives {
 
 // Add is MediaDerivatives#add: the asset with one more placement and its display SVG.
 func (d *Derivatives) Add(placement map[string]any) map[string]any {
+	d.place(placement)
+	return d.asset.record()
+}
+
+// place adds a placement and its display SVG to the asset.
+func (d *Derivatives) place(placement map[string]any) {
 	dp := decodePlacement(placement)
 	if !d.asset.hasPlacement(dp.id) {
 		d.asset.addDisplay(dp.id, dp.raw, d.svg(dp))
 	}
-	return d.asset.record()
 }
 
 func (d *Derivatives) metadata() assetMetadata {
@@ -156,7 +162,7 @@ func (d *Derivatives) svg(placement decodedPlacement) []byte {
 		content = "<g clip-path=\"url(#viewport)\">" + content + "</g>"
 	}
 	svg := "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" " +
-		"width=\"" + canvas[0] + "pt\" height=\"" + canvas[1] + "pt\" viewBox=\"0 0 " + strings.Join(canvas, " ") + "\">" +
+		"width=\"" + canvas[0] + "pt\" height=\"" + canvas[1] + "pt\" viewBox=\"" + d.shownPart(placement, canvas) + "\">" +
 		clip + "<g transform=\"matrix(" + strings.Join(matrix, " ") + ")\">" + content + "</g></svg>"
 	return mediamodel.ValidateSVG([]byte(svg))
 }
@@ -196,7 +202,7 @@ func (d *Derivatives) pdfPage(placement decodedPlacement, width, height svgNumbe
 	key := [2]any{placement.page, placement.pagebox}
 	page, ok := d.pages[key]
 	if !ok {
-		page = d.extractPage(placement.page, placement.pagebox)
+		page = d.wholePage(placement, width.float64(), height.float64())
 		d.pages[key] = page
 	}
 	root := parseREXML(string(page))
@@ -223,16 +229,38 @@ func (d *Derivatives) pdfPage(placement decodedPlacement, width, height svgNumbe
 	return out.String()
 }
 
+// pdfRaster is the page as an image; what the page leaves unpainted stays open, as in the vector form.
 func (d *Derivatives) pdfRaster(placement decodedPlacement, width, height svgNumber) string {
-	data := d.renderPage(placement.page, placement.pagebox, "png", []string{"-r", strconv.Itoa(rasterDPI)})
+	data := d.renderPage(placement.page, placement.pagebox, "png", []string{"-r", strconv.Itoa(rasterDPI), "-c", "rgba"})
 	size := pngBytesFromRaster(data)
 	return imageElement(width, height, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(data[:size]))
+}
+
+// wholePage is the drawn page, with all that is in the box TeX took.
+func (d *Derivatives) wholePage(placement decodedPlacement, width, height float64) []byte {
+	page := d.extractPage(placement.page, placement.pagebox)
+	drawn, known := drawnSize(parseREXML(string(page)))
+	if !known || !cutToMedia(drawn, width, height) {
+		return page
+	}
+	number, err := strconv.Atoi(pageString(placement.page))
+	if err != nil {
+		return page
+	}
+	wide := pdfpage.Widened(d.data, number, placement.pagebox)
+	if wide == nil {
+		return page
+	}
+	d.wide[[2]any{placement.page, placement.pagebox}] = wide
+	return d.extractPage(placement.page, placement.pagebox)
 }
 
 // extractPage: a glyph mapped to a control character is U+FFFD in the figure's data-text, which
 // an XML reader could not otherwise read (fifth cohort 1457).
 func (d *Derivatives) extractPage(page any, pagebox string) []byte {
-	return mediamodel.ValidateSVG(xmltree.Characters(d.renderPage(page, pagebox, "svg", []string{"-O", "text=path"})))
+	svg := xmltree.Characters(d.renderPage(page, pagebox, "svg", []string{"-O", "text=path"}))
+	trace := sync.OnceValue(func() []byte { return d.renderPage(page, pagebox, "trace", nil) })
+	return mediamodel.ValidateSVG(drawnFigure(inkColours(screenColours(svg), trace), trace))
 }
 
 // recoverableLine is a message mutool prints for content it repaired while drawing the page (a
@@ -264,10 +292,14 @@ func (d *Derivatives) renderPage(page any, pagebox, format string, options []str
 	}
 	fingerprint := command.FileDigest(helper)
 	directory := command.Scratch("media-pdf-")
-	if err := os.WriteFile(filepath.Join(directory, "source.pdf"), d.data, 0o644); err != nil {
+	source := d.data
+	if wide := d.wide[[2]any{page, pagebox}]; wide != nil {
+		source = wide
+	}
+	if err := os.WriteFile(filepath.Join(directory, "source.pdf"), source, 0o644); err != nil {
 		fail("%v", err)
 	}
-	box, ok := pageBoxes[pagebox]
+	box, ok := pdfpage.Boxes[pagebox]
 	if !ok {
 		lookupFail("key not found: %q", pagebox)
 	}

@@ -114,32 +114,49 @@ func (f *treeFill) claimTags(o *ownerIndex) {
 					inBox = append(inBox, at)
 				}
 			}
+			rest := inBox
 			for _, text := range texts {
-				f.claimTag(o, page, inBox, text, formula.InfoInt("formula"))
+				rest = f.claimTag(o, page, [2][]int{inBox, rest}, text, formula.InfoInt("formula"))
 			}
 		}
 	}
 }
 
-// claimTag gives the last run of glyphs among inBox that spells text to the block printing the formula's tag.
-func (f *treeFill) claimTag(o *ownerIndex, page *glyphowner.Page, inBox []int, text string, formula int64) {
+// claimTag gives the last run of glyphs among those of the box that spells text to the block printing the formula's tag, and returns those no
+// text has claimed yet. The same number may be named twice, in its pieces and whole (papers6/0741), so all glyphs of the box are looked at
+// first; then the unclaimed ones, as the brackets of a tag whose number has a box of its own, \renewcommand{\theequation}{\mbox{…}}, are
+// the next text, "()" (papers4/0935).
+func (f *treeFill) claimTag(o *ownerIndex, page *glyphowner.Page, glyphs [2][]int, text string, formula int64) []int {
 	want := strings.Join(strings.Fields(text), "")
 	block := f.tagged[o.owner(page.Number, formula, 0, 0, "")]
 	if want == "" || block == "" {
-		return
+		return glyphs[1]
 	}
-	for end := len(inBox); end > 0; end-- {
+	for _, among := range glyphs {
+		run := lastSpelling(page.Text, among, want)
+		if run == nil {
+			continue
+		}
+		for _, at := range run {
+			page.Leaf[at] = o.leaf(block)
+		}
+		return slices.DeleteFunc(slices.Clone(glyphs[1]), func(at int) bool { return slices.Contains(run, at) })
+	}
+	return glyphs[1]
+}
+
+// lastSpelling is the last run among the glyphs whose letters spell a text; nil for none.
+func lastSpelling(letters []string, glyphs []int, want string) []int {
+	for end := len(glyphs); end > 0; end-- {
 		spelled := ""
 		for start := end - 1; start >= 0 && len(spelled) < len(want); start-- {
-			spelled = page.Text[inBox[start]] + spelled
+			spelled = letters[glyphs[start]] + spelled
 			if spelled == want {
-				for _, at := range inBox[start:end] {
-					page.Leaf[at] = o.leaf(block)
-				}
-				return
+				return glyphs[start:end]
 			}
 		}
 	}
+	return nil
 }
 
 // reown gives a glyph TeX set inside a formula's box without formula material (the hyphen of \text{rel-sup},

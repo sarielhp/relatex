@@ -17,7 +17,7 @@ var (
 		`januar|februar|märz|juni|juli|oktober|dezember|` +
 		`enero|febrero|abril|mayo|junio|julio|septiembre|octubre|noviembre|diciembre|` +
 		`jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec`
-	printedDate = regexp.MustCompile(`(?i)\A(?:(?:` + monthNames + `)\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\.?\s+(?:` + monthNames +
+	printedDate = regexp.MustCompile(`(?i)\A(?:(?:` + monthNames + `)\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}|\d{1,2}(?:st|nd|rd|th|\.)?\s+(?:` + monthNames +
 		`)\.?,?\s+\d{4}|(?:` + monthNames + `)\.?\s+\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4})\z`)
 	dateLabel = regexp.MustCompile(`(?i)\A(?:last\s+)?(?:updated|update|revised|revision|modified|compiled|version)` +
 		`(?:\s+on)?\s*:?\z|\A(?:version|v\.?)\s*\d+(?:\.\d+)*\z`)

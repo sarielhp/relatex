@@ -14,7 +14,7 @@ import (
 func TestWindowsHostSearchPathSplitsAtSemicolons(t *testing.T) {
 	t.Setenv("TZ", "")
 	home, _ := os.UserHomeDir()
-	host := NewHost(`~\styles//;.;..\;!!C:\opt\tex;;`, `C:\papers\26\dog`)
+	host := SearchHost(`~\styles//;.;..\;!!C:\opt\tex;;`, `C:\papers\26\dog`)
 	want := []string{filepath.Join(home, "styles") + "//", ".", `C:\papers\26`, `!!C:\opt\tex`, "", ""}
 	if !slices.Equal(host.SearchPath, want) {
 		t.Fatalf("search path %q, want %q", host.SearchPath, want)

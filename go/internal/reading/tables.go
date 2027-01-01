@@ -1,6 +1,10 @@
 package reading
 
-import "github.com/sarielhp/relatex/internal/area/tables"
+import (
+	"slices"
+
+	"github.com/sarielhp/relatex/internal/area/tables"
+)
 
 // projectTables replaces the flat reading of complete tables with grids.
 func (e *Evidence) projectTables() (bool, error) {
@@ -41,10 +45,36 @@ func (e *Evidence) projectTables() (bool, error) {
 		}
 		e.targets[i].Block = target.Block
 	}
+	e.liftTablesOutOfCode()
 	e.bindProjectedCells(grids.Blocks, places)
 	e.relocateMathLinks(moved)
 	e.nestedMath = append(e.nestedMath, grids.DroppedMath...)
 	return grids.Projected, nil
+}
+
+// liftTablesOutOfCode puts a table beside the listing its first cell holds. A grid takes the place of the first block it
+// folds in, and where that is a line of code the whole table would be one (books/0001: the source of an example in one cell,
+// what it prints in the next). A listing that has lines outside its tables keeps them.
+func (e *Evidence) liftTablesOutOfCode() {
+	contexts := map[any]ContextRecord{}
+	for _, context := range e.input.Contexts {
+		contexts[context.Entity] = context
+	}
+	holdsGrid := func(block *Block) bool {
+		return slices.ContainsFunc(block.Content, func(span *Span) bool { return span.Type == "table_grid" })
+	}
+	lines := map[any]bool{}
+	for _, block := range e.blocks {
+		lines[block.Entity] = lines[block.Entity] || !holdsGrid(block)
+	}
+	for _, block := range e.blocks {
+		if contexts[block.Entity].Role != "code" || lines[block.Entity] || !holdsGrid(block) {
+			continue
+		}
+		for contexts[block.Entity].Role == "code" {
+			block.Entity = contexts[block.Entity].Parent
+		}
+	}
 }
 
 // relocateMathLinks follows table targets when projection folds a later reading block into
@@ -93,7 +123,7 @@ func newTableProjection(blocks []*Block, diagnostics []*Diagnostic) *tableProjec
 		}
 		entity, hasEntity := block.Entity.(int64)
 		projected := &tables.Block{ID: block.ID, HasID: true, Owner: block.Owner, HasOwner: true,
-			Entity: entity, HasEntity: hasEntity, Pages: block.Pages, HasPages: true, Content: spans}
+			Entity: entity, HasEntity: hasEntity, Pages: block.Pages, HasPages: true, Content: spans, Display: block.Type == "display_math"}
 		p.blocks[i], p.blockSource[projected] = projected, block
 	}
 	for i, diagnostic := range diagnostics {

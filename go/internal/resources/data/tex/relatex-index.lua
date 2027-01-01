@@ -41,6 +41,36 @@ function M.issue(name)
   tex.setattribute(issue_attr, serial)
 end
 
+-- How much of an index goes into one record, in bytes: written as JSON it stays below the bound of a record.
+local PART = 400000
+
+-- The text with the sign for an unknown character in place of each byte that is no UTF-8 (a comment in Latin-1: TeX itself refuses such
+-- a byte in the text of a page), and of each half of a surrogate pair, which Lua takes for a character. The letters beside it stay.
+local function readable(text)
+  local parts, from = {}, 1
+  while from <= #text do
+    local length, bad = utf8.len(text, from)
+    parts[#parts + 1] = text:sub(from, length and #text or bad - 1)
+    if length then break end
+    parts[#parts + 1] = '\u{FFFD}'
+    from = bad + 1
+  end
+  return (table.concat(parts):gsub('\xED[\xA0-\xBF][\x80-\xBF]', '\u{FFFD}'))
+end
+
+-- The text in parts of at most PART bytes, none of which ends inside a character.
+local function parts_of(text)
+  text = readable(text)
+  local parts, from = {}, 1
+  while from <= #text do
+    local to = math.min(from + PART - 1, #text)
+    while to < #text and to > from and text:byte(to + 1) >= 0x80 and text:byte(to + 1) < 0xC0 do to = to - 1 end
+    parts[#parts + 1] = text:sub(from, to)
+    from = to + 1
+  end
+  return parts[1] and parts or {''}
+end
+
 -- theindex has begun: the .ind it reads is the file being input.
 function M.begin_index()
   if not emit then return end
@@ -52,11 +82,9 @@ function M.begin_index()
     emit('index', {type = 'source', file = file or '', missing = true})
     return
   end
-  local size = 900000
-  local parts = math.max(1, math.ceil(#text / size))
-  for part = 1, parts do
-    emit('index', {type = 'source', file = file, part = part, parts = parts,
-      text = text:sub((part - 1) * size + 1, part * size)})
+  local parts = parts_of(text)
+  for part, own in ipairs(parts) do
+    emit('index', {type = 'source', file = file, part = part, parts = #parts, text = own})
   end
 end
 

@@ -85,7 +85,7 @@ func connectTCP(parsed *url.URL) (net.Conn, error) {
 	if parsed.Scheme != "ws" {
 		return nil, fmt.Errorf("unsupported websocket scheme %q", parsed.Scheme)
 	}
-	return net.DialTimeout("tcp", parsed.Host, dialTimeout)
+	return net.DialTimeout("tcp", hostPort(parsed), dialTimeout)
 }
 
 // handshake upgrades the connection: an HTTP/1.1 request written and its response read by

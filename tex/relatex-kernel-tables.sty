@@ -82,7 +82,7 @@
 \ExplSyntaxOff
 \AddToHook{cmd/@mkpream/after}[relatex-kernel-table]{\directlua{ltd.tables.modern.core_preamble_end()}}
 \AddToHookWithArguments{cmd/@multispan/after}[relatex-kernel-table]{%
-  \directlua{ltd.tables.modern.core_span(tonumber('\luaescapestring{#1}'))}}
+  \directlua{ltd.tables.modern.core_span(tonumber(('\luaescapestring{\number#1}'):match('^-?[0-9]+')))}}
 % A row ended by \\ before its last column; longtable ends rows with its own macro.
 \AddToHook{cmd/@xtabularcr/before}[relatex-kernel-table]{\directlua{ltd.tables.modern.core_row_end()}}
 \AddToHook{cmd/LT@tabularcr/before}[relatex-kernel-table]{\directlua{ltd.tables.modern.core_row_end()}}

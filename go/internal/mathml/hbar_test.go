@@ -9,6 +9,10 @@ func TestCollapseHbar(t *testing.T) {
 			source: `<math><msub><mi>𝜎</mi><mn>0</mn></msub><mo>=</mo>` + overstrike + `</math>`,
 			want:   `<math><msub><mi>𝜎</mi><mn>0</mn></msub><mo>=</mo><mi mathvariant="normal">ℏ</mi></math>`,
 		},
+		"a small space before it, mathpazo's": {
+			source: `<math><mrow><mspace width="0.044em"/><mi mathvariant="normal">¯</mi><mspace width="-0.378em"/><mi>ℎ</mi></mrow></math>`,
+			want:   `<math><mi mathvariant="normal">ℏ</mi></math>`,
+		},
 		"superscript": {
 			source: `<math><msup>` + overstrike + `<mn>2</mn></msup></math>`,
 			want:   `<math><msup><mi mathvariant="normal">ℏ</mi><mn>2</mn></msup></math>`,

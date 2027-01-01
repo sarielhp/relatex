@@ -37,7 +37,7 @@ const (
 	speechOpening = "([{⟨⌊⌈|‖"
 	// speechStretchy are the characters MathML Core may stretch along a row: inside a new group
 	// they would stretch to the group instead of the row.
-	speechStretchy = "()[]{}⟨⟩⌊⌋⌈⌉|‖∣∥/\\↑↓⇑⇓↕⇕⟮⟯⦅⦆⎰⎱∫∬∭∮"
+	speechStretchy = "()[]{}⟨⟩⌊⌋⌈⌉|‖∣∥/\\↑↓⇑⇓↕⇕⟮⟯⦅⦆⎰⎱"
 )
 
 // autoItalic reports whether MathML Core's math-auto transform italicizes the character: only
@@ -53,12 +53,34 @@ func autoItalic(character rune) bool {
 }
 
 func cleanSpeech(node *Node) {
-	cleanSpeechRows(node, &accentNames{}, nil)
+	cleanSpeechWith(node, nil)
 }
 
-func cleanSpeechRows(node *Node, accents *accentNames, symbols map[string]string) {
+// cleanSpeechWith cleans a whole formula; symbols are the words the author gave its symbols.
+func cleanSpeechWith(node *Node, symbols map[string]string) {
+	cleanSpeechRows(node, &accentNames{}, symbols, prescriptsOf(node))
+	nameStrikes(node, &strikeNames{})
+	nameStruckLetters(node, &struckNames{})
+	nameTableaux(node, new(int))
+	stripPlainMarks(node)
+	levelSuperscripts(node)
+	levelJoinedSubscripts(node)
+}
+
+// stripPlainMarks removes the data-relatex-plain attribute from node and every descendant mi.
+func stripPlainMarks(node *Node) {
+	node.RemoveAttribute("data-relatex-plain")
 	for _, child := range node.Elements() {
-		cleanSpeechRows(child, accents, symbols)
+		stripPlainMarks(child)
+	}
+}
+
+func cleanSpeechRows(node *Node, accents *accentNames, symbols map[string]string, known prescripts) {
+	if node.Name == "mtable" {
+		dropEmptyLabels(node)
+	}
+	for _, child := range node.Elements() {
+		cleanSpeechRows(child, accents, symbols, known)
 	}
 	if node.Name == "mi" {
 		normalVariant(node)
@@ -69,15 +91,17 @@ func cleanSpeechRows(node *Node, accents *accentNames, symbols map[string]string
 	if node.Name == "mtd" {
 		dropEmptyLabel(node)
 	}
+	passEmptyMark(node, accents)
 	if !slices.Contains(speechRows, node.Name) {
 		return
 	}
 	joinTextRuns(node)
 	mergeLetters(node)
 	mergeStyledNames(node)
+	diagonalDots(node)
 	nameCenteredDots(node)
 	mergeDecimals(node)
-	attachScripts(node)
+	attachScripts(node, known)
 	separateIdentifiers(node, symbols)
 	applyFunctions(node)
 	applyAccents(node, accents)
@@ -101,6 +125,8 @@ func normalVariant(node *Node) {
 	}
 }
 
+// data-relatex-plain marks the plain math letters; len(node.Attrs) != 1 rejects
+// every marked letter, so those stay apart.
 func uprightLetter(node *Node) bool {
 	if node.Name != "mi" || len(node.Attrs) != 1 || node.Get("mathvariant") != "normal" {
 		return false
@@ -120,7 +146,7 @@ func mergeLetters(row *Node) {
 		case run == nil:
 			kept, run = append(kept, child), child
 		default:
-			run.SetText(tokenString(run) + tokenString(child))
+			run.join(child)
 			run.RemoveAttribute("mathvariant")
 		}
 	}
@@ -176,13 +202,9 @@ func mergeStyledNames(row *Node) {
 		}
 		word += wordSb166.String()
 		if len(run) > 1 && slices.Contains(speechFunctions, word) {
-			text := ""
-			var textSb176 strings.Builder
-			for _, letter := range run {
-				textSb176.WriteString(tokenString(letter))
+			for _, letter := range run[1:] {
+				run[0].join(letter)
 			}
-			text += textSb176.String()
-			run[0].SetText(text)
 			result = append(result, run[0])
 		} else {
 			result = append(result, run...)
@@ -258,13 +280,14 @@ func operatorText(node *Node) bool {
 	return node.Name == "mtext" && node.Parent != nil && node.Parent.Name == "mpadded"
 }
 
-// appliesTo: an argument follows, anything but an operator, or an opening fence.
+// appliesTo: an argument follows, anything but an operator, or an opening fence. A bar or a closing fence with a script ends what the
+// function stands in, |det|_v.
 func appliesTo(node *Node) bool {
 	if node == nil || functionName(node) {
 		return false
 	}
 	if node.Name != "mo" {
-		return true
+		return !slices.Contains(speechScripts, node.Name) || !among(signOf(scriptCore(node)), ")]}⟩⌋⌉|‖")
 	}
 	text := tokenString(node)
 	return utf8.RuneCountInString(text) == 1 && strings.Contains(speechOpening, text)

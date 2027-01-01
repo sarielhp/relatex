@@ -27,6 +27,8 @@ type Item struct {
 	Key    string `json:"key,omitempty"`
 	Target string `json:"target,omitempty"`
 	Offset int    `json:"-"`
+	// Table names a table of the export: its float and number, else its first words.
+	Table string `json:"table,omitempty"`
 	// CropLine is the line of the item's float caption, where the review page crops the PDF when the
 	// item's own line draws nothing (a table's \begin; export items, decision 184).
 	CropLine int `json:"-"`
@@ -84,6 +86,7 @@ func Lint(paper Paper, options Options) []Item {
 	hints, hintData, hintErr := readHints(paper, options.Root)
 	tables, keys := newTableContext(paper.Files), takesKeys(paper.Files)
 	tables.hints = hints
+	paper.hints = hints
 	graphics := staticGraphics(paper.Files)
 	current := paper.sourcesMatchExport()
 	tables.current = current && hintErr == nil && paper.hintsMatchExport(hintData)
@@ -101,7 +104,7 @@ func Lint(paper Paper, options Options) []Item {
 			items = append(items, headingItems(file)...)
 		}
 		if paper.Drawings == nil {
-			items = append(items, drawnItems(file)...)
+			items = append(items, drawnItems(file, hints)...)
 		}
 	}
 	items = append(items, includedItems(paper, graphics, graphicCommands(macros(paper.Files)))...)
@@ -166,7 +169,7 @@ var graphic = regexp.MustCompile(`\\includegraphics\b\s*\*?`)
 func figureItems(file *File, paper Paper, takesKeys bool) []Item {
 	sidecar, drawings := paper.Sidecar, paper.Drawings
 	items := []Item{}
-	ranges := figureRanges(file.Text)
+	ranges := hintedFigures(file, paper.hints)
 	acm := isACM(file.Text)
 	for _, match := range graphic.FindAllStringIndex(file.Text, -1) {
 		options, after, hasOptions := argument(file.Text, match[1], '[', ']')
@@ -187,7 +190,7 @@ func figureItems(file *File, paper Paper, takesKeys bool) []Item {
 		if keys["actualtext"] != "" || hasArtifact(keys) {
 			continue
 		}
-		if figure := ranges.at(match[0]); figure != nil && (acm && figure.described || figure.macro) {
+		if figure := ranges.at(match[0]); figure != nil && figure.describesAt(match[0], acm) {
 			continue
 		}
 		if unusedTemplate(file, match[0], paper.Files) {
@@ -434,7 +437,12 @@ func (paper Paper) withConversion(document *paperdoc.Document, raw map[string]an
 		return paper
 	}
 	marks := qedImageIDsTyped(document)
-	for _, figure := range figdesc.Figures(paper.Root, raw) {
+	figures := figdesc.Figures(paper.Root, raw)
+	if paper.Sidecar != nil {
+		figures = paper.Sidecar.NameWholes(figures)
+	}
+	paper.Sidecar = withSilentMembers(paper.Sidecar, figures)
+	for _, figure := range figures {
 		if onlyMarks(figure.IDs, marks) {
 			if paper.QEDKeys == nil {
 				paper.QEDKeys = map[string]bool{}
@@ -450,9 +458,9 @@ func (paper Paper) withConversion(document *paperdoc.Document, raw map[string]an
 			paper.images[id] = image
 		}
 		if !figure.Included() || figure.Rendered() {
-			paper.Drawings = append(paper.Drawings, Drawing{Key: figure.Key, Described: figure.Described(), Places: figure.Places})
-		} else if len(figure.Places) > 0 {
-			paper.Included = append(paper.Included, IncludedFigure{Key: figure.Key, Source: figure.Source(), Places: figure.Places})
+			paper.Drawings = append(paper.Drawings, Drawing{Key: figure.Key, Described: figure.Described(), Places: describedAt(figure)})
+		} else if places := describedAt(figure); len(places) > 0 {
+			paper.Included = append(paper.Included, IncludedFigure{Key: figure.Key, Source: figure.Source(), Places: places})
 		}
 		if measure := figure.Complexity(); measure.Complex() {
 			paper.Complex = append(paper.Complex, ComplexFigure{Key: figure.Key, Source: figure.Source(), Measure: measure,

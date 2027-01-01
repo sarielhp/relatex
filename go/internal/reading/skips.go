@@ -1,5 +1,7 @@
 package reading
 
+import "slices"
+
 // The skips TeX set a typeset line with (the glyph map's flags 16, 32 and 64 on the line's last glyph):
 // what TeX knew about the paragraph's alignment, where its geometry alone cannot tell a short
 // line centred from one that happens to end there (a list item, a bibliography entry, the last line
@@ -14,6 +16,21 @@ const (
 	// SkipPlain: neither does (a justified or \raggedright paragraph).
 	SkipPlain
 )
+
+// SetCentred is whether TeX centred every line of a paragraph, whatever room the lines leave: a title over two columns of text, or a
+// line that fills its column. The lines of a box in such a paragraph, as the authors of IEEEtran, have no skips of their own: they are
+// centred when they stand in the middle, but for a space at the end of one.
+func SetCentred(lines, columns []Extent, skips []int) bool {
+	if !slices.Contains(skips, SkipCentre) {
+		return false
+	}
+	if !slices.ContainsFunc(skips, func(skip int) bool { return skip != SkipCentre }) {
+		return true
+	}
+	return Confirm(Centred, skips) == Centred && slices.ContainsFunc(columns, func(column Extent) bool {
+		return within(lines, column) && centredOn(lines, column, endSpace)
+	})
+}
 
 // Confirm is the alignment the geometry read, kept when the skips of every line TeX broke agree
 // with it: a centred paragraph has fil skips on both sides of every line, a flush-right one on the

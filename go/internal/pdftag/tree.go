@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 )
@@ -17,7 +18,7 @@ const (
 
 // pdf17Roles are the roles PDF 2.0's namespace dropped: they belong to the PDF 1.7 namespace,
 // which PDF/UA-2 allows beside it (8.2.4).
-var pdf17Roles = map[string]bool{"TOC": true, "TOCI": true, "BlockQuote": true}
+var pdf17Roles = map[string]bool{"TOC": true, "TOCI": true, "BlockQuote": true, "Code": true, "Reference": true}
 
 // treeWriter writes the structure.
 type treeWriter struct {
@@ -89,8 +90,13 @@ func prune(element *selem) bool {
 // marked content is placed by its own MCRs, like any element: element.first is a layout paint
 // index (links.go bindLink), while an MCR's first is a content ordinal. The two numberings
 // differ wherever the layout skips or adds paints (a figure's text, form XObjects, fill and
-// stroke), so only a Link without marked content (an OBJR alone) sorts by element.first.
+// stroke), so only a Link without marked content (an OBJR alone) sorts by element.first, which besideText gives as a
+// content ordinal; one that follows a formula
+// has the formula's place, behind which a stable sort leaves it.
 func position(element *selem) (int, int) {
+	if element.after != nil {
+		return position(element.after)
+	}
 	if element.objr != nil && element.first.page > 0 && len(element.mcrs) == 0 {
 		return element.first.page, element.first.index
 	}
@@ -108,13 +114,66 @@ func position(element *selem) (int, int) {
 	return page, first
 }
 
+// markOrder is the number of an element's first marked content on its page, which follow each other as the page is painted. It decides
+// between an element without a glyph, a picture in a line, and the words behind it, whose first glyph has the same ordinal. A Link without
+// marked content stands behind what has its place.
+func markOrder(element *selem) int {
+	if element.after != nil {
+		return markOrder(element.after)
+	}
+	page, first := position(element)
+	order := math.MaxInt
+	for _, m := range element.mcrs {
+		if m.page == page && m.first == first {
+			order = min(order, m.mcid)
+		}
+	}
+	for _, kid := range element.kids {
+		if kp, kf := position(kid); kp == page && kf == first {
+			order = min(order, markOrder(kid))
+		}
+	}
+	return order
+}
+
+// place is where marked content is read among its page's: a listing's line number before everything of its line.
+func (m mcr) place() int {
+	if m.lead {
+		return -1
+	}
+	return m.first
+}
+
+// takeFormulas puts each formula that stands in the middle of a link's text into the Link: the raised plus of the citation
+// "AGI⁺24" is read where it is printed, not after the link.
+func takeFormulas(host *selem) {
+	for _, link := range slices.Clone(host.kids) {
+		if link.role != "Link" || len(link.mcrs) < 2 {
+			continue
+		}
+		host.kids = slices.DeleteFunc(host.kids, func(kid *selem) bool {
+			inside := kid.role == "Formula" && len(kid.mcrs) > 0 && !slices.ContainsFunc(kid.mcrs, func(m mcr) bool {
+				return !slices.ContainsFunc(link.mcrs, m.follows) || !slices.ContainsFunc(link.mcrs, func(of mcr) bool { return of.follows(m) })
+			})
+			if inside {
+				link.kids = append(link.kids, kid)
+			}
+			return inside
+		})
+	}
+}
+
+// follows reports whether marked content is read after another one of its page.
+func (m mcr) follows(other mcr) bool { return m.page == other.page && m.place() > other.place() }
+
 // order sorts each leaf's marked content and inline kids by where they begin.
 func order(element *selem) {
+	takeFormulas(element)
 	for _, kid := range element.kids {
 		order(kid)
 	}
 	slices.SortStableFunc(element.mcrs, func(a, b mcr) int {
-		return cmp.Or(cmp.Compare(a.page, b.page), cmp.Compare(a.first, b.first))
+		return cmp.Or(cmp.Compare(a.page, b.page), cmp.Compare(a.place(), b.place()))
 	})
 	if element.leaf == "" {
 		return
@@ -140,7 +199,11 @@ func (w *treeWriter) element(element *selem, parent string) {
 	w.roles[element.role]++
 	record := structureElement{role: element.role, parent: parent, namespace: w.namespaceOf(element.role), kids: w.kids(element)}
 	w.attributes(element, &record)
-	record.reference = w.refs[element.ref]
+	for _, other := range append([]*selem{element.ref}, element.calls...) {
+		if target := w.refs[other]; target != "" {
+			record.references = append(record.references, pdfStringValue(target))
+		}
+	}
 	w.file.set(ref, record.dictionary())
 	for _, kid := range element.kids {
 		w.element(kid, ref)
@@ -173,22 +236,22 @@ func (w *treeWriter) namespaces() pdfArray {
 // kids is an element's /K: marked content, kid elements in their order, then links.
 func (w *treeWriter) kids(element *selem) pdfArray {
 	type entry struct {
-		page, first int
-		value       pdfValue
+		page, first, order int
+		value              pdfValue
 	}
 	var entries []entry
 	for _, m := range element.mcrs {
 		pageRef := w.pages[m.page-1].ref
-		entries = append(entries, entry{m.page, m.first, m.reference(pageRef)})
+		entries = append(entries, entry{m.page, m.place(), m.mcid, m.reference(pageRef)})
 		w.parents[m.page-1] = setAt(w.parents[m.page-1], m.mcid, w.refs[element])
 	}
 	for _, kid := range element.kids {
 		page, first := position(kid)
-		entries = append(entries, entry{page, first, pdfStringValue(w.refs[kid])})
+		entries = append(entries, entry{page, first, markOrder(kid), pdfStringValue(w.refs[kid])})
 	}
 	if element.leaf != "" {
 		slices.SortStableFunc(entries, func(a, b entry) int {
-			return cmp.Or(cmp.Compare(a.page, b.page), cmp.Compare(a.first, b.first))
+			return cmp.Or(cmp.Compare(a.page, b.page), cmp.Compare(a.first, b.first), cmp.Compare(a.order, b.order))
 		})
 	}
 	values := make(pdfArray, 0, len(entries)+1)
@@ -196,8 +259,10 @@ func (w *treeWriter) kids(element *selem) pdfArray {
 		values = append(values, e.value)
 	}
 	if element.objr != nil {
-		values = append(values, element.objr.dictionary())
-		w.annots[element.key-len(w.pages)] = w.refs[element]
+		for _, annotation := range append([]*objectReference{element.objr}, element.more...) {
+			values = append(values, annotation.dictionary())
+			w.annots[annotation.key-len(w.pages)] = w.refs[element]
+		}
 	}
 	return values
 }
@@ -215,6 +280,9 @@ func (w *treeWriter) attributes(element *selem, record *structureElement) {
 	if element.alt != "" {
 		record.alt = "u:" + element.alt
 	}
+	if element.title != "" {
+		record.title = "u:" + element.title
+	}
 	if element.mathml != "" {
 		files := []string{w.mathFile(element)}
 		if element.tex != "" {
@@ -229,7 +297,11 @@ func (w *treeWriter) attributes(element *selem, record *structureElement) {
 	case "Document":
 		record.language = "u:" + w.language
 	case "L":
-		record.attributes = pdfDict{"/O": pdfStringValue("/List"), "/ListNumbering": pdfStringValue("/Disc")}
+		numbering := "/Disc"
+		if element.unmarked {
+			numbering = "/None"
+		}
+		record.attributes = pdfDict{"/O": pdfStringValue("/List"), "/ListNumbering": pdfStringValue(numbering)}
 	case "TH", "TD":
 		record.attributes = cellAttributes(element)
 	}
@@ -336,6 +408,9 @@ func (w *treeWriter) replacePageContent(contents pdfValue, data []byte) pdfValue
 func (w *treeWriter) documentTitle() string {
 	if title, ok := w.t.doc.Frontmatter.Title.(string); ok && strings.TrimSpace(title) != "" {
 		return strings.TrimSpace(title)
+	}
+	if title := strings.TrimSpace(w.t.doc.Metadata.TitleFallback.Text); title != "" {
+		return title
 	}
 	for _, id := range w.t.doc.BlockOrder {
 		n := w.t.doc.Nodes[id]

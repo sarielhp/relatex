@@ -3,7 +3,6 @@ package pipeline
 import (
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -12,6 +11,7 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // RestCompression: files at rest in the project cache (kept attempts and stage-cache
@@ -126,7 +126,7 @@ func zstd(arguments ...string) {
 	if program == "" {
 		fail("zstd failed: zstd not found")
 	}
-	output, err := exec.Command(program, append([]string{"-q", "-f"}, arguments...)...).CombinedOutput()
+	output, err := overload.Command(program, append([]string{"-q", "-f"}, arguments...)...).CombinedOutput()
 	if err != nil {
 		fail("zstd failed: %s", stripText(string(output)))
 	}

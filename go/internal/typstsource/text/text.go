@@ -69,7 +69,7 @@ func EscapeBrackets(text string, brackets bool) string {
 		if runes[at] != '-' || at+1 >= len(runes) {
 			return false
 		}
-		if runes[at+1] == '-' {
+		if runes[at+1] == '-' || runes[at+1] == '?' { // "-?" is a soft hyphen
 			return true
 		}
 		return IsDigit(runes[at+1]) && (at == 0 || !LetterOrNumber(runes[at-1]))
@@ -191,7 +191,7 @@ func ProtectMarkup(text string) string {
 
 // LabelName is TypstSource.label_name: a LaTeX label or citation key as a Typst label name:
 // letters, digits, _ - . :, ending in a letter, digit or _ so @name cannot swallow the
-// punctuation after it.
+// punctuation after it. Names that begin with "ltd-" are the writer's own.
 func LabelName(name string) string {
 	runes := []rune(name)
 	for index, char := range runes {
@@ -204,7 +204,7 @@ func LabelName(name string) string {
 		end--
 	}
 	cleaned := string(runes[:end])
-	if end == 0 || !(unicode.IsLetter(runes[0]) || runes[0] == '_') {
+	if end == 0 || !(unicode.IsLetter(runes[0]) || runes[0] == '_') || strings.HasPrefix(cleaned, "ltd-") {
 		cleaned = "l-" + cleaned
 	}
 	return cleaned
@@ -312,3 +312,16 @@ var lower = cases.Lower(language.Und)
 
 // Downcase is String#downcase: full Unicode case mapping.
 func Downcase(text string) string { return lower.String(text) }
+
+// DropTrailingBreaks takes such breaks away: a line break ending inline text says nothing (the text ends there) and, before the
+// bracket that closes its content block, reads as an escaped bracket that leaves the block unclosed
+// (headings, theorems and bibliography items ending in \\, papers/0173, papers3/0528, papers6/0284).
+func DropTrailingBreaks(text string) string {
+	for {
+		trimmed := strings.TrimRight(text, " \t\n")
+		if !strings.HasSuffix(trimmed, ` \`) && trimmed != `\` {
+			return text
+		}
+		text = strings.TrimRight(strings.TrimSuffix(trimmed, `\`), " \t\n")
+	}
+}

@@ -16,7 +16,7 @@ func TestCompensatedShowOperators(t *testing.T) {
 	}
 	var out bytes.Buffer
 	writeCompensated(&out, entry, moved, nil)
-	if got := out.String(); got != "[<41> 1.4 <42> -120 <41> 1.4 ] TJ\n" {
+	if got := out.String(); got != "[(A) 1.4 (B) -120 (A) 1.4 ] TJ\n" {
 		t.Fatalf("got %q", got)
 	}
 }

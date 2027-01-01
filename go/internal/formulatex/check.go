@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sarielhp/relatex/internal/authormath"
+	"github.com/sarielhp/relatex/internal/mathml"
 	"github.com/sarielhp/relatex/internal/texsandbox"
 )
 
@@ -205,10 +206,18 @@ func judge(item pending, list []string) result {
 		return result{Status: "failed", Class: notTypeset}
 	}
 	last := list[len(list)-1]
-	if difference := authormath.Difference(item.mathml, last); difference != "" {
+	if difference := authormath.Difference(plainWords(item.mathml), plainWords(last)); difference != "" {
 		return result{Status: "failed", Class: differenceClass(difference), typeset: last}
 	}
 	return result{Status: "verified", Text: item.formula.Text, Environment: item.formula.Environment, Display: item.formula.Display}
+}
+
+var textLetters = regexp.MustCompile(`<mtext[^>]*>[^<]+`)
+
+// plainWords is a formula with the words of its texts in plain letters: the collector does not record the font of a text in this
+// run, so the style of the words is not compared. It is the command the writer wrote for their class (wordCommands).
+func plainWords(source string) string {
+	return textLetters.ReplaceAllStringFunc(source, mathml.PlainLetters)
 }
 
 var (

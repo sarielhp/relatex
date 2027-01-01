@@ -32,6 +32,8 @@ const (
 	rowToleranceSP = 98_304
 	// ruleLongSP: its longer side is at least 20 pt; a shorter thin mark is a dot or a bullet.
 	ruleLongSP = 20 * 65_536
+	// Grouped is the provenance of a silent picture whose figure is described by its first one (decision 256).
+	Grouped = "group"
 	// Inferred is the provenance of a decorative mark relatex inferred.
 	Inferred = "inferred"
 )
@@ -196,7 +198,7 @@ func validateDescribed(span *Span, long, details bool, provenance string) {
 }
 
 func validateDecorative(span *Span, provenance string) {
-	if span.Decorative == nil || !*span.Decorative || !slices.Contains([]string{"author", "source", Inferred}, provenance) {
+	if span.Decorative == nil || !*span.Decorative || !slices.Contains([]string{"author", "source", Inferred, Grouped}, provenance) {
 		fail("Invalid figure description")
 	}
 }

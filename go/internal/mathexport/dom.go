@@ -39,6 +39,21 @@ type Node struct {
 	Parent       *Node
 	Text         bool
 	Raw          string
+	// ink is the colour an element of a coloured formula draws in (SetInks); no attribute, so the page's reading of the
+	// formula is that of a black one.
+	ink string
+	// ground is the colour TeX painted behind an array's cell (SetGrounds).
+	ground string
+	// joined are the inks of the elements the page writes as one token with this one (join).
+	joined []string
+	// room is the room of an array's row (SetArrayRows).
+	room *mathml.ArrayRow
+	// overSet is that of a bar with a set of the paper at its foot (MarkPaperLetters).
+	overSet bool
+	// variant is the name of a Greek letter that sounds like another one of the paper (MarkPaperLetters).
+	variant string
+	// smallPrint marks a framed box of small print, whose measures were enlarged (SetFrameSizes).
+	smallPrint bool
 }
 
 // ParsePaper is PaperMathML.parse!(source).root: validated, then read as REXML reads it.
@@ -214,7 +229,7 @@ func find(nodes []*Node, steps []string) *Node {
 
 // Clone is deep_clone.
 func (n *Node) Clone() *Node {
-	copied := &Node{Prefix: n.Prefix, Name: n.Name, Text: n.Text, Raw: n.Raw}
+	copied := &Node{Prefix: n.Prefix, Name: n.Name, Text: n.Text, Raw: n.Raw, ink: n.ink, ground: n.ground, joined: slices.Clone(n.joined), room: n.room, smallPrint: n.smallPrint, overSet: n.overSet, variant: n.variant}
 	for _, attribute := range n.Attrs {
 		value := *attribute
 		copied.Attrs = append(copied.Attrs, &value)

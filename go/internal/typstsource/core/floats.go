@@ -7,6 +7,7 @@ import "github.com/sarielhp/relatex/internal/paperdoc"
 // both columns, and the caption space such a table leaves. The unit installs its own type when the writer starts;
 // until then no float spans the columns.
 type Floats interface {
+	BeginPass()
 	WideFloatOptions(node *paperdoc.Node) string
 	ParentFloatedIn(in, anchor string, env Env) bool
 	WholeTableReserveFor(anchor string, env Env) float64
@@ -14,6 +15,7 @@ type Floats interface {
 
 type noFloats struct{}
 
+func (noFloats) BeginPass()                               {}
 func (noFloats) WideFloatOptions(*paperdoc.Node) string   { return "" }
 func (noFloats) ParentFloatedIn(string, string, Env) bool { return false }
 func (noFloats) WholeTableReserveFor(string, Env) float64 { return 0 }

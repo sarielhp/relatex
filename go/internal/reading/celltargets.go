@@ -235,7 +235,7 @@ func (e *Evidence) cellMathUses() map[any][]*Span {
 			continue
 		}
 		for _, span := range entry.Content {
-			if cells[span.Target] {
+			if cells[span.Target] && !span.Page {
 				uses[span.Reference] = append(uses[span.Reference], span)
 			}
 		}

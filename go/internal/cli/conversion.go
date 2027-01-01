@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -53,11 +54,12 @@ func (f *convertFlags) run(rest []string) ojson.Object {
 		input = rest[0]
 	} else if options.resume != nil {
 		input = resumedInput(*options.resume, previous)
+		options.origin = resumedOrigin(previous)
 	}
 	input = texFileInput(input, options)
 	// rlx builds the PDF and its SyncTeX file; Markdown, HTML and JSON are asked for by naming a format.
 	options.productsOnly = Name == "rlx" && !options.formatsSet && len(options.extraFormats) == 0
-	applyUserConfig(options, input)
+	applyUserConfig(options, namedInput(options, input))
 	started := time.Now()
 	friendly := !reportRequested(options) && Name == "rlx"
 	engine.Quiet = friendly
@@ -66,8 +68,14 @@ func (f *convertFlags) run(rest []string) ojson.Object {
 		defer startHuman(inputLabel(input)).finish()
 	}
 	result := runConversion(f.root, options, input)
+	if f.verify {
+		f.verified = verifyConversion(result)
+	}
 	if friendly {
-		summary = friendlySummary(published, time.Since(started))
+		summary = cmp.Or(friendlySummary(published, time.Since(started)), keptSummary(toString(result.Get("directory"))))
+		if summary != "" && taggingOff(options) && options.tagging == nil {
+			summary += " (tagging off; --tag-on follows the document)"
+		}
 	}
 	return result
 }
@@ -84,7 +92,18 @@ func texFileInput(input string, options *convertOptions) string {
 		fail(fmt.Sprintf("--main %s names another file than the input %s", main, name))
 	}
 	options.main = new(name)
-	return filepath.Dir(input)
+	return fileDirectory(input)
+}
+
+// fileDirectory is the directory a file stands in. "link/../main.tex" stands beside what link leads to, not beside link.
+func fileDirectory(file string) string {
+	directory := filepath.Dir(file)
+	if place, err := fspath.RealAbs(file[:len(file)-len(filepath.Base(file))] + "."); err == nil {
+		if spelled, err := fspath.RealAbs(directory); err != nil || !fspath.Equal(spelled, place) {
+			return place
+		}
+	}
+	return directory
 }
 
 // summary replaces the JSON run report on stdout when rlx has something friendlier to say.
@@ -126,6 +145,16 @@ func resumedMain(root string, previous ojson.Object) any {
 	}
 	inventory, _ := readOrdered(path).(ojson.Object)
 	return inventory.Get("main")
+}
+
+// resumedOrigin is the input the author named for the attempt, "" when it is gone: the project cache, the
+// record of what relatex wrote there and the configuration are the paper's, not the snapshot's.
+func resumedOrigin(previous ojson.Object) string {
+	named, _ := previous.Get("input").(string)
+	if _, err := os.Stat(named); named == "" || err != nil {
+		return ""
+	}
+	return named
 }
 
 // resumedInput is ProductCLI#resumed_input: the attempt's input snapshot when its bytes are
@@ -186,6 +215,9 @@ func applyUserConfig(options *convertOptions, input string) {
 	if !options.mainIgnoreSet && mainSettings.Get("ignore") != nil {
 		options.mainIgnore, options.mainIgnoreSet = textList(mainSettings.Get("ignore")), true
 	}
+	if !options.productsOnly { // rlx's own files hold no description
+		options.descriptionMacros = descriptionMacros(settings, input)
+	}
 	if options.authorMath == nil {
 		if value, isBool := settings.Get("author_math").(bool); isBool {
 			options.authorMath = new(value)
@@ -214,8 +246,9 @@ func union[T comparable](lists ...[]T) []T {
 // runConversion is the second half of ProductCLI#convert: the output, work and cache roots
 // (the project cache when "work" is "cache"), the conversion, and the project cache settled.
 func runConversion(resourceRoot string, options *convertOptions, input string) ojson.Object {
+	named := namedInput(options, input)
 	productsOnly := options.productsOnly
-	places := conversionPlaces(options, input, productsOnly)
+	places := conversionPlaces(options, named, productsOnly)
 	if places.made {
 		// A directory the run had to make goes again when it stays empty: after a failure.
 		defer func() { _ = os.Remove(places.workspace) }()
@@ -244,7 +277,7 @@ func runConversion(resourceRoot string, options *convertOptions, input string) o
 	}
 	command.Trace("conversion begins")
 	previousProject := papersource.FormulaTeXProjectDir
-	papersource.FormulaTeXProjectDir = projectScratch(input)
+	papersource.FormulaTeXProjectDir = projectScratch(named)
 	defer func() { papersource.FormulaTeXProjectDir = previousProject }()
 	pipeOpts := conversionOptions(resourceRoot, options, input, output, work, exclusions)
 	var result ojson.Object
@@ -260,16 +293,26 @@ func runConversion(resourceRoot string, options *convertOptions, input string) o
 	}
 	settled = true
 	if cached && !chosen {
-		if productsOnly && !reportRequested(options) {
-			// The attempt of a successful rlx run holds nothing anyone reads: its products are beside the paper.
+		if productsOnly && !reportRequested(options) && (len(published) > 0 || pipeOpts.Products != nil) {
+			// The attempt of a successful run holds nothing anyone reads: its products are beside the paper, or relatex synctex has them.
+			// Those of earlier full conversions stay, for `relatex replay` and to look into a failure.
 			pipeline.ReleaseAttempts()
-			retireAttempts(work, 0)
+			discardAttempt(work, toString(result.Get("directory")))
+			retireAttempts(work, keptAttempts)
 		} else {
 			settleProject(work, requireCache(options), scratch, resourceRoot)
 		}
 	}
 	command.Trace("project settled")
 	return result
+}
+
+// namedInput is the input the author named: a resumed run reads the snapshot kept from it.
+func namedInput(options *convertOptions, input string) string {
+	if options.origin != "" {
+		return options.origin
+	}
+	return input
 }
 
 func requireCache(options *convertOptions) string {
@@ -299,8 +342,8 @@ func conversionPlaces(options *convertOptions, input string, productsOnly bool) 
 	// The paper's own directory is never a workspace: the product and the work stay in the project cache
 	// (decision 191, amendment of 2026-11-16), and the output root is only where the formats are put.
 	paper := places.output != "" && outputHoldsInput(places.output, input)
-	if paper {
-		places.cached = true
+	if paper || productsOnly && strVal(options.product) == "" {
+		places.cached = true // rlx has no output directory to keep its work in
 	}
 	if places.cached {
 		places.scratch = workspaceRoot(projectScratch(input))
@@ -381,7 +424,7 @@ func formatChoices(o *pipeline.Options, options *convertOptions) {
 func conversionOptions(resourceRoot string, options *convertOptions, input, output, work string, exclusions []string) pipeline.Options {
 	o := pipeline.Defaults()
 	o.Root, o.Input, o.Output, o.Work = resourceRoot, input, output, work
-	o.Records = filepath.Join(projectScratch(input), "outputs")
+	o.Origin, o.Records = options.origin, outputRecordsRoot(namedInput(options, input))
 	o.Product, o.Main, o.Engine = strVal(options.product), strVal(options.main), options.engine
 	o.Formats = copyStrings(options.formats)
 	if o.Formats == nil {
@@ -403,6 +446,7 @@ func conversionOptions(resourceRoot string, options *convertOptions, input, outp
 	assignBool(options.verifyBrowser, &o.VerifyBrowser)
 	assignBool(options.layoutViewer, &o.LayoutViewer)
 	assignBool(options.accessible, &o.Accessible)
+	o.TagOff = taggingOff(options)
 	// The word SyncTeX comes from TeX's glyph map and the source map; the layout (mutool's traces and
 	// page SVGs, for the renderings) is not needed to write it.
 	if o.ProductsOnly {
@@ -442,6 +486,7 @@ func conversionOptions(resourceRoot string, options *convertOptions, input, outp
 	if options.mainIgnoreSet {
 		o.MainIgnore = copyStrings(options.mainIgnore)
 	}
+	o.DescriptionMacros = options.descriptionMacros
 	formatChoices(&o, options)
 	o.Capabilities = capabilityReport(resourceRoot, true)
 	if conversionHuman != nil {
@@ -498,6 +543,17 @@ func uncompressed() {
 		return
 	}
 	panic(recovered)
+}
+
+// discardAttempt removes one attempt of the project's work directory, and its lock.
+func discardAttempt(work, directory string) {
+	if directory == "" || filepath.Dir(directory) != filepath.Clean(work) {
+		return
+	}
+	if err := os.RemoveAll(directory); err != nil {
+		panic(systemCall(err))
+	}
+	_ = os.Remove(pipeline.AttemptLockPath(directory))
 }
 
 // retireAttempts is ProductCLI#retire_attempts: the newest attempts stay, the rest go. An attempt
@@ -560,7 +616,7 @@ func outputHoldsInput(output, input string) bool {
 		paper = filepath.Dir(paper)
 	}
 	root := expandPath(output) // absolute: -o . is the paper's directory too; it may not exist yet
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+	if resolved, err := fspath.Real(root); err == nil {
 		root = resolved
 	}
 	return fspath.Within(root, paper)
@@ -578,6 +634,9 @@ func projectScratch(input string) string {
 	}
 	return filepath.Join(root, hex.EncodeToString(sum[:])[:8])
 }
+
+// outputRecordsRoot is where a paper's conversions record what they wrote to each output directory.
+func outputRecordsRoot(input string) string { return filepath.Join(projectScratch(input), "outputs") }
 
 // workspacePath is RunWorkspace#path: a path within the root that passes no symlink.
 func workspacePath(root, relative string) string {
@@ -633,6 +692,15 @@ func friendlySummary(paths []string, elapsed time.Duration) string {
 		return "up to date: " + strings.Join(names, ", ")
 	}
 	return fmt.Sprintf("wrote %s (%s)", strings.Join(names, ", "), elapsed.Round(time.Second))
+}
+
+// keptSummary names the PDF of a build that put nothing beside the paper: an archive has no such place, and --no-publish asks for none.
+func keptSummary(attempt string) string {
+	products, _ := filepath.Glob(filepath.Join(attempt, "layers", "*-export", "*.pdf"))
+	if len(products) != 1 {
+		return ""
+	}
+	return "nothing was put beside the paper; the PDF is " + fspath.Abbreviate(products[0])
 }
 
 // reportRequested is whether --report asked for the run report (and the attempt behind it).

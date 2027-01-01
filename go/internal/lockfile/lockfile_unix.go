@@ -8,9 +8,12 @@ import (
 	"syscall"
 )
 
-// lock is flock(2) with LOCK_EX, and LOCK_NB unless wait: held false when another holds it.
-func lock(file *os.File, wait bool) (bool, error) {
+// lock is flock(2) with LOCK_EX, or LOCK_SH when shared, and LOCK_NB unless wait: held false when another holds it.
+func lock(file *os.File, shared, wait bool) (bool, error) {
 	mode := syscall.LOCK_EX
+	if shared {
+		mode = syscall.LOCK_SH
+	}
 	if !wait {
 		mode |= syscall.LOCK_NB
 	}

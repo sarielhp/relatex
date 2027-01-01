@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -21,6 +20,7 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fontmodel"
 	"github.com/sarielhp/relatex/internal/fspath"
+	"github.com/sarielhp/relatex/internal/overload"
 	"github.com/sarielhp/relatex/internal/stagefail"
 )
 
@@ -462,7 +462,7 @@ func (b *Binding) Prefetch(names []string) {
 	if len(pending) == 0 {
 		return
 	}
-	cmd := exec.Command(b.kpse, append([]string{"--"}, pending...)...)
+	cmd := overload.Command(b.kpse, append([]string{"--"}, pending...)...)
 	cmd.Env = command.Environment(nil)
 	output, _ := cmd.Output()
 	paths := map[string][]string{}
@@ -592,7 +592,7 @@ func (b *Binding) lookup(name string, optional bool) string {
 	if cached && optional {
 		return ""
 	}
-	cmd := exec.Command(b.kpse, "--", name)
+	cmd := overload.Command(b.kpse, "--", name)
 	cmd.Env = command.Environment(nil)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut

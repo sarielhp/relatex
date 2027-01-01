@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/legacyinput"
 )
 
 // Status is the conversion outcome for one bibliography entry.
@@ -106,11 +108,20 @@ func CleanInputs(inputs []Input, opts Options) (string, Report, error) {
 	return out.String(), report, nil
 }
 
+// unicodeText is a database's text. BibTeX passes bytes on as they are, and old databases are Latin-1 (as Windows writes it): a file that
+// is no UTF-8 is read so.
+func unicodeText(data string) string {
+	if text, ok := legacyinput.Decode([]byte(data), "cp1252"); ok {
+		return string(text)
+	}
+	return data
+}
+
 func collectInputs(inputs []Input, env *macroEnv) ([]Entry, map[string]int, error) {
 	var entries []Entry
 	byLowerKey := map[string]int{}
 	for _, in := range inputs {
-		parsed, err := parseBib(in.Name, in.Data)
+		parsed, err := parseBib(in.Name, unicodeText(in.Data))
 		if err != nil {
 			return nil, nil, err
 		}

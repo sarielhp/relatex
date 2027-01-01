@@ -201,6 +201,19 @@ func TestRunDownloadsUnpacksAndConverts(t *testing.T) {
 	if !strings.Contains(lines[2], "SKIPPED") {
 		t.Fatalf("PDF-only paper: %q", lines[2])
 	}
+	edited := filepath.Join(options.Dest, "2401.00001", "main.tex")
+	if err := os.WriteFile(edited, []byte("edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if again := Try(context.Background(), client, "2401.00001", options.Dest, fake); !strings.Contains(again, "SKIPPED") {
+		t.Errorf("a paper that is there: %q", again)
+	}
+	if data, _ := os.ReadFile(edited); string(data) != "edited" {
+		t.Errorf("the edited file holds %q", data)
+	}
+	if left, _ := os.ReadDir(options.Dest); len(left) != 1 {
+		t.Errorf("%d entries in the destination, want the unpacked paper alone", len(left))
+	}
 }
 
 func TestMainFileIsArxivsSingleToplevelSource(t *testing.T) {

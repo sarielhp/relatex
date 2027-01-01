@@ -74,6 +74,18 @@ func rowsByCheck(t *testing.T, html string) map[string]map[string]any {
 	return result
 }
 
+func TestFormulaAlternativeReportLocatesSilentMath(t *testing.T) {
+	rows := rowsByCheck(t, `<html><body><math data-id="other" id="bad" alttext="&#x200b;"><mi>x</mi></math>`+
+		`<math id="good" alttext="x &gt; y"><mi>x</mi><mo>&gt;</mo><mi>y</mi></math></body></html>`)
+	row := rows["formula_alternatives"]
+	if row["status"] != "gap" || row["count"] != int64(1) {
+		t.Fatalf("want exactly one silent formula, got %v", row)
+	}
+	if item := row["items"].([]any)[0].(map[string]any); item["id"] != "bad" {
+		t.Errorf("wrong formula location %v", item)
+	}
+}
+
 func TestStructuralRowsCountTheirGaps(t *testing.T) {
 	rows := rowsByCheck(t, `<!DOCTYPE html><html lang="de"><body><h1 id="t">T</h1><h2 id="h1">A</h2><h4 id="h3">B</h4>`+
 		`<math id='m1' xmlns='http://www.w3.org/1998/Math/MathML'><mi>x</mi></math><math id="m2" alttext="y"><mi>y</mi></math></body></html>`)
@@ -267,6 +279,25 @@ func fixtureWalk(t *testing.T, document, sourceMap map[string]any) *walk {
 		t.Fatal(err)
 	}
 	return w
+}
+
+func TestGeneratedNavigationLanguage(t *testing.T) {
+	const skip = `<body><a class="skip-link" href="#main" lang="en">Skip to main content</a>`
+	const header = `<header lang="en">`
+	const status = `<p role="status">Notice</p></header>`
+	if gaps := bannerItems(skip+header+status, true); len(gaps) != 0 {
+		t.Fatalf("English navigation on a translated page: %v", gaps)
+	}
+	for _, wrong := range []string{
+		skip + "<header>" + status,
+		skip + `<header lang="en" hidden>` + status,
+		`<body><a class="skip-link" href="#wrong" lang="en">Skip</a>` + header + status,
+		`<body><a class="skip-link" href="#main" lang="es">Skip</a>` + header + status,
+	} {
+		if len(bannerItems(wrong, true)) == 0 {
+			t.Errorf("accepted malformed navigation %s", wrong)
+		}
+	}
 }
 
 func TestSkipTargetIsTheMainLandmark(t *testing.T) {

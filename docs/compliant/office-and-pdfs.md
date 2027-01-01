@@ -1,6 +1,6 @@
-[Start](README.md) · [Scope](scope.md) · [1. Videos & LMS](videos-and-lms.md) · **2. Office & PDFs** · [3. Tools & Classroom](tools-and-classroom.md)
-
 # Outside `relatex`: Office Documents & Third-Party PDFs
+
+[Start](README.md) · [Scope](scope.md) · [1. Videos & LMS](videos-and-lms.md) · **2. Office & PDFs** · [3. Tools & Classroom](tools-and-classroom.md)
 
 ## PowerPoint, Word, Keynote & Google Docs/Slides
 

@@ -129,3 +129,48 @@ func TestMembershipNoalignCell(t *testing.T) {
 		}
 	}
 }
+
+// `r@{.}l` with an empty whole part: the point stands behind the empty cell, as a row without a gap shows; so does each of several texts.
+// Without such a row, or where the texts do not make up what printed, the text stays with the cell that printed before it.
+func TestMembershipPlacesTheTextBehindAnEmptyCell(t *testing.T) {
+	entity := func(id int64, kind string, parent, cell, column int64) printtree.Entity {
+		return printtree.Entity{ID: id, Type: kind, Class: printtree.ClassBox, Parent: parent,
+			Info: map[string]any{"table": float64(1), "cell": float64(cell), "column": float64(column)}}
+	}
+	tree := []printtree.Entity{entity(1, "table", 0, 0, 0)}
+	for row := range int64(2) {
+		at := 10 + 10*row
+		tree = append(tree, entity(at, "row", 1, 0, 0))
+		for column := int64(1); column <= 4; column++ {
+			tree = append(tree, entity(at+column, "cell", at, at+column, column))
+		}
+	}
+	for name, test := range map[string]struct {
+		full, gap string // a digit is the column whose cell prints it, any other sign the row's own
+		want      []int64
+	}{
+		"empty whole part":    {"12.34", "1.34", []int64{21, 22, 23, 24}},
+		"two empty cells":     {"12.3-4", "1.-4", []int64{21, 22, 23, 24}},
+		"one cell after both": {"12.3-4", "12.-", []int64{21, 22, 22, 23}},
+		"text before all":     {"(1234", "(234", []int64{21, 22, 23, 24}},
+		"no full row":         {"", "1.34", []int64{21, 21, 23, 24}},
+		"another text":        {"12.34", "1:34", []int64{21, 21, 23, 24}},
+	} {
+		var leaves []printtree.Leaf
+		for row, text := range []string{test.full, test.gap} {
+			for index, sign := range text {
+				box := int64(10 + 10*row)
+				if sign >= '1' && sign <= '4' {
+					box += int64(sign - '0')
+				}
+				leaves = append(leaves, printtree.Leaf{Page: 1, Index: len(leaves), Owner: int64(row + 1), Slot: int64(index), BoxEntity: box, Text: string(sign)})
+			}
+		}
+		m := NewMembership(tree, leaves)
+		for slot, want := range test.want {
+			if got, _ := m.Place(2, int64(slot), 1); got.Cell != want {
+				t.Errorf("%s: sign %d in cell %d, want %d", name, slot, got.Cell, want)
+			}
+		}
+	}
+}

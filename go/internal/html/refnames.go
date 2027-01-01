@@ -1,154 +1,42 @@
 package html
 
 import (
-	"strings"
-	"unicode"
-	"unicode/utf8"
-
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
-// Accessible names of cross-references (plan accessibility §7.2.2, decision 111): a reference's
-// text is its number ("3.2"), and the word of its kind ("Theorem") sits in the sentence before it,
-// out of reach in a screen reader's links list (WCAG 2.4.4). The name is "<Kind> <link text>", so
-// it holds the visible text (WCAG 2.5.3), given only when the sentence does not say the word and
-// the link's own text does not. The fixed kinds are English; a theorem's title is the author's word.
-
-// fixedWords are the English names of the kinds no author names.
-var fixedWords = map[string]string{
-	"display_math": "Equation", "math_row": "Equation",
-	"figure_float": "Figure", "table_float": "Table",
-	"heading": "Section", "section": "Section", "list_item": "Item",
+func (p *Paper) names() *htmlkit.ReferenceNames {
+	if p.refNames == nil {
+		p.refNames = htmlkit.NewReferenceNames(p.doc)
+	}
+	return p.refNames
 }
 
-// kindWords are the words and abbreviations that already say a kind in the sentence.
-var kindWords = []string{
-	"Thm", "Theorem", "Lem", "Lemma", "Prop", "Proposition", "Cor", "Corollary", "Def", "Definition",
-	"Sec", "Section", "§", "Eq", "Eqs", "Equation", "Equations", "Fig", "Figs", "Figure", "Figures",
-	"Tab", "Table", "Tables", "Chapter", "Ch", "Appendix", "App", "Item",
-}
-
-// referenceName is a cross-reference's accessible name: "<Kind> <link text>", or "" when its
-// target's kind is unknown or a theorem without a title, when the document's language is not
-// English (the fixed kinds are English), when the link's text already holds the word, or when the
-// text span before it ends with the word or a known abbreviation. previous is that span's text,
-// "" when it is no text span (a formula says nothing).
+// referenceName is htmlkit's name of a cross-reference span after the text previous, "" for one that prints a page.
 func (p *Paper) referenceName(span *paperdoc.Span, previous string) string {
-	text := strings.Join(strings.Fields(mustString(span.Text, "text")), " ")
-	if text == "" {
+	if printsPage(span) {
 		return ""
 	}
-	kind, fixed := p.referenceKind(mustString(span.Target, "target"))
-	if kind == "" {
-		return ""
-	}
-	if fixed && !p.english() {
-		return ""
-	}
-	if strings.Contains(strings.ToLower(text), strings.ToLower(kind)) {
-		return ""
-	}
-	if saysKind(previous, kind) {
-		return ""
-	}
-	return kind + " " + text
+	return p.names().Name(mustString(span.Text, "text"), textOr(span.Label), mustString(span.Target, "target"), previous)
 }
 
-// referenceKind is the kind of the node target and its nearest ancestor: the theorem's title
-// (fixed false), or a fixed English word (fixed true), or "" when nothing names it. A theorem
-// without a title names nothing.
-func (p *Paper) referenceKind(target string) (kind string, fixed bool) {
-	parents := p.parentMap()
-	id := target
-	for seen := 0; id != "" && seen <= len(p.doc.Nodes); seen++ {
-		node, ok := p.doc.Nodes[id]
-		if !ok || node == nil {
-			return "", false
-		}
-		if word, ok := fixedWords[node.Type]; ok {
-			return word, true
-		}
-		if node.Type == "note" {
-			return noteName(node), true
-		}
-		if node.Type == "theorem" {
-			title := ""
-			if node.Semantics != nil && node.Semantics.Title != nil {
-				title = strings.TrimRight(strings.TrimSpace(*node.Semantics.Title), ".:")
-			}
-			if title == "" {
-				return "", false
-			}
-			return title, false
-		}
-		id = parents[id]
-	}
-	return "", false
-}
+// printsPage reports whether a reference prints its label's page (\pageref) and not its number.
+func printsPage(span *paperdoc.Span) bool { return span.Extra["page"] != nil }
 
-// saysKind is whether the text span before a link ends with the kind's word or a known
-// abbreviation (case-insensitively, without a final dot), so the sentence already says it.
-func saysKind(previous, kind string) bool {
-	token := strings.TrimRightFunc(previous, func(r rune) bool {
-		return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '(' || r == '[' || r == '~' || r == '\u00a0'
-	})
-	token = strings.TrimSuffix(token, ".")
-	if token == "" {
-		return false
-	}
-	if hasWordSuffix(token, kind) {
-		return true
-	}
-	for _, word := range kindWords {
-		if hasWordSuffix(token, word) {
-			return true
-		}
-	}
-	return false
-}
-
-// hasWordSuffix is whether text ends with word as a whole word: a letter or digit before it
-// keeps them apart ("March" does not end with "Ch", "(Definition" does).
-func hasWordSuffix(text, word string) bool {
-	lower, suffix := strings.ToLower(text), strings.ToLower(word)
-	if !strings.HasSuffix(lower, suffix) {
-		return false
-	}
-	before := lower[:len(lower)-len(suffix)]
-	if before == "" {
-		return true
-	}
-	r, _ := utf8.DecodeLastRuneInString(before)
-	return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+func (p *Paper) referenceKind(label *string, target string) (kind string, fixed bool) {
+	return p.names().Kind(textOr(label), target)
 }
 
 // english is whether the document's language is English, or says none (the fixed kind words are
 // English; a theorem's title works in any language).
 func (p *Paper) english() bool { return htmlkit.EnglishOf(p.doc) }
 
-// parentMap is the document's child -> parent map, read once.
-func (p *Paper) parentMap() map[string]string {
-	if p.parents != nil {
-		return p.parents
-	}
-	parents := map[string]string{}
-	for id, node := range p.doc.Nodes {
-		if node == nil {
-			continue
-		}
-		for _, child := range node.Children {
-			parents[child] = id
-		}
-	}
-	p.parents = parents
-	return parents
-}
+func (p *Paper) parentMap() map[string]string { return p.names().Parents() }
 
-// A fragment navigation can scroll a block into view without moving
-// keyboard focus there. Verified labels and linked bibliography entries
-// supply exact destinations, including when a link crosses chapter files.
-func (p *Paper) blockFocus(id string) string {
+// focusTarget reports whether id is a verified label destination or a linked
+// bibliography entry. A fragment navigation can scroll a target into view without
+// moving keyboard focus there, so its element takes tabindex="-1".
+func (p *Paper) focusTarget(id string) bool {
 	if p.focusTargets == nil {
 		p.focusTargets = map[string]bool{}
 		for _, label := range p.doc.Labels {
@@ -169,8 +57,20 @@ func (p *Paper) blockFocus(id string) string {
 			}
 		}
 	}
-	if p.focusTargets[id] {
+	return p.focusTargets[id]
+}
+
+// blockFocus is the keyboard focus attribute of a verified block destination.
+func (p *Paper) blockFocus(id string) string {
+	if p.focusTarget(id) {
 		return ` tabindex="-1"`
 	}
 	return ""
+}
+
+func textOr(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }

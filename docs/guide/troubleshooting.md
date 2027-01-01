@@ -12,21 +12,19 @@ built here, run `relatex doctor PAPER` ([`relatex doctor`](doctor.md)).
 ## When a conversion fails
 
 A failed conversion ends with a `Conversion failed in STEP:` line naming the step that failed and the reason,
-then where it stopped, the run report and an evidence directory, and exits with status 1 (with `--report`
+then where it stopped and the folder with its files, and exits with status 1 (with `--report`
 the first line is `relatex: error:` instead, as tools read it):
 
 ```text
 Conversion failed in engine: LuaLaTeX failed on the paper: Undefined control sequence.
   at paper.tex:3: Hello \undefinedmacro
-  Report:   ~/.cache/relatex/err/8wd9kn/run.json
-  Evidence: ~/.cache/relatex/err/8wd9kn
+  Evidence: ~/.cache/relatex/p/34ce8363/w/c-kke1my
 ```
 
 The steps are `input` (reading the paper, choosing the main file), `engine` (the LaTeX builds),
 `reconcile` (reading the document), `layout`, `synchronize`, `export` and `publish`.
 
-**The evidence directory** is the failed attempt itself. A failed run leaves it under
-`~/.cache/relatex/err/`; the line `Evidence:` names it. Inside:
+**The evidence directory** is the failed attempt itself, kept in the cache; the line `Evidence:` names it. Inside:
 
 ```text
 run.json                         the run report
@@ -63,8 +61,11 @@ explains when labels remain outlines.
 does not.
 
 **Something is missing and no diagnostic says so.** That is a bug. Keep the attempt directory
-and its `run.json`. Report the exact diagnostic if there is one, and include a small source that
-reproduces the result.
+and its `run.json`. Report it at [the issues page](https://github.com/sarielhp/relatex/issues) with the exact
+diagnostic, if there is one, and a small source that reproduces the result. Do not post a document that is not public.
+
+**A macro of yours comes out wrong.** Look for it in the warnings of `relatex paper.tex --report`. Then put the macro and one use of it in a
+file of ten lines and convert that: if it is still wrong, it is a bug, and this file is the best report.
 
 ## Inside Docker: TeX sandbox is unavailable
 

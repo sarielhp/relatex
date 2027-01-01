@@ -3,28 +3,32 @@ package mathexport
 import (
 	"slices"
 	"strings"
+
+	"github.com/sarielhp/relatex/internal/mathml"
 )
 
 // MathProjectionSupport: an exporter contract, not a restriction on retained MathML. A TeX
 // limitation selects native MathML in Markdown; Typst reports it explicitly.
 var (
-	supportMetadata   = []string{"xmlns", "class", "intent"}
+	supportMetadata   = []string{"xmlns", "class", "intent", fenceHeight, printedSpace, mathml.PrintedFace}
 	supportStyle      = []string{"mathvariant", "displaystyle", "scriptlevel", "mathsize", "mathcolor", "mathbackground", "dir"}
 	supportAttributes = map[string][]string{
 		"math":  {"display"},
 		"mo":    {"lspace", "rspace", "stretchy", "fence", "symmetric", "movablelimits", "minsize", "maxsize"},
-		"mfrac": {"linethickness", "bevelled"}, "mover": {"accent"}, "munder": {"accentunder"},
+		"mi":    {"movablelimits"}, // on a name with \limits recorded as one word
+		"mrow":  {"movablelimits"}, // on a name with \limits, a row of letters
+		"mfrac": {"linethickness", "bevelled"}, "mover": {"accent"}, "menclose": {"notation"}, "munder": {"accentunder"},
 		"munderover": {"accent", "accentunder"}, "mspace": {"width", "height", "depth"},
 		"mpadded": {"width", "height", "depth", "lspace", "voffset"},
-		"mtable":  {"columnalign", "columnspacing", "rowalign", "rowspacing"},
+		"mtable":  {"columnalign", "columnspacing", "rowalign", "rowspacing", "columnlines", "rowlines", "frame"},
 		"mtr":     {"columnalign", "rowalign"}, "mtd": {"columnalign", "rowalign", "columnspan", "rowspan"},
 	}
 	supportBoolean = []string{"displaystyle", "stretchy", "fence", "symmetric", "movablelimits", "accent", "accentunder", "bevelled"}
 	texMathML      = []string{"mathsize", "mathcolor", "mathbackground", "minsize", "maxsize", "height", "depth", "voffset"}
-	pandocNative   = map[string][]string{"mfrac": {"linethickness"}, "mo": {"movablelimits"}, "mtable": {"columnalign"},
+	pandocNative   = map[string][]string{"mfrac": {"linethickness"}, "mo": {"movablelimits"}, "mi": {"movablelimits"}, "mrow": {"movablelimits"}, "mtable": {"columnalign", "columnlines", "rowlines", "frame"},
 		"mtr": {"columnalign"}, "mtd": {"columnalign"}, "mspace": {"width"}}
-	supportDefaults = map[string]string{"dir": "ltr", "bevelled": "false", "columnspan": "1", "rowspan": "1",
-		"frame": "none", "rowlines": "none", "columnlines": "none"}
+	supportDefaults = map[string]string{"dir": "ltr", "bevelled": "false", "columnspan": "1", "rowspan": "1"}
+	supportLines    = []string{"columnlines", "rowlines", "frame"}
 )
 
 // validateSupport is MathProjectionSupport.validate!(presentation, target:).
@@ -58,6 +62,9 @@ func attributeIssue(node *Node, name, value, target string) string {
 			return ""
 		}
 		return "Only the declared default is implemented"
+	}
+	if slices.Contains(supportLines, name) && !mathml.KnownLines(name, value) {
+		return "Unimplemented line of a matrix"
 	}
 	if name == "rowalign" && slices.Contains(strings.Fields(value), "axis") {
 		return "Axis-aligned matrix cells need an axis metric adapter"

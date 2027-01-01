@@ -77,6 +77,24 @@ func TestAnAuthorYearListHoldsNoNumbers(t *testing.T) {
 	}
 }
 
+// biblatex's author-year and author-title styles give an entry no label at all: its number is empty and nothing is unresolved.
+// An empty number of natbib's belongs to an item merged under the one before it, and the first item has none before it.
+func TestABiblatexListWithoutLabels(t *testing.T) {
+	records := authorYearRecords([]any{nil, nil}, []string{"", ""})
+	if report := citationReportMap(t, records); report["status"] == "verified" {
+		t.Fatal("natbib's first item without a number is verified")
+	}
+	for _, row := range records {
+		if _, sourced := row["source"]; sourced {
+			row["source"] = biblatexSource
+		}
+	}
+	report := citationReportMap(t, records)
+	if entries, links := numbersOf(t, report, "entries"), numbersOf(t, report, "links"); !canonjson.Equal(entries, []any{"", ""}) || !canonjson.Equal(links, []any{""}) {
+		t.Fatalf("numbers of entries %v and links %v, want none", entries, links)
+	}
+}
+
 // A numbered list keeps the numbers it prints, and an anchor without printed text (an older
 // stream) keeps TeX's number: only an observed empty label empties it.
 func TestANumberedListKeepsItsPrintedNumbers(t *testing.T) {

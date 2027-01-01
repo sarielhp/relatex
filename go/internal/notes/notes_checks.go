@@ -1,6 +1,7 @@
 package notes
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -113,6 +114,11 @@ func (n *Notes) resolveCallsite(block *Block, span *Span, callOwners map[*Span]i
 		return nil
 	}
 	if len(v.blocks) == 0 {
+		if twin := cmp.Or(n.titleTwin(v, mark), n.bodyTwin(v, mark)); twin != nil {
+			note, v = twin.id, twin
+		}
+	}
+	if len(v.blocks) == 0 {
 		// The mark prints and hyperref links it, but the body's insert never reaches the page (a \footnote in a
 		// theorem's head set in an \hbox): TeX still printed a call, so the document keeps the call to an empty note
 		// rather than losing it. The note has no body text to print.
@@ -201,7 +207,7 @@ func silentCommand(text string) int {
 	if loc := hskipMark.FindStringIndex(text); loc != nil {
 		return loc[1]
 	}
-	for _, name := range []string{`\protect`, `\relax`, `\hbox`, `\mbox`, `\null`} {
+	for _, name := range []string{`\protect`, `\relax`, `\hbox`, `\mbox`, `\null`, `\ensuremath`} {
 		if !strings.HasPrefix(text, name) {
 			continue
 		}

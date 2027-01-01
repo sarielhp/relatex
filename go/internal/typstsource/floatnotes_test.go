@@ -63,7 +63,8 @@ func TestTwoColumnFrontNoteIsWrittenAfterTheFloat(t *testing.T) {
 	}
 }
 
-// A two-column abstract is a page-wide float too: its note follows the abstract's closing brackets.
+// A two-column abstract is a page-wide float too: its note follows the abstract's closing brackets, and the text waits
+// for its place.
 func TestTwoColumnAbstractNoteIsWrittenAfterTheFloat(t *testing.T) {
 	first := map[string]any{"id": "a", "type": "paragraph", "content": []any{
 		text("First abstract paragraph."), map[string]any{"type": "note_reference", "target": "n"},
@@ -78,7 +79,7 @@ func TestTwoColumnAbstractNoteIsWrittenAfterTheFloat(t *testing.T) {
 	if !strings.Contains(inside, "First abstract paragraph.#footnote(<fn-1>)") || strings.Contains(inside, "An abstract note.") {
 		t.Errorf("the abstract keeps a reference, not the note:\n%s", output)
 	}
-	if !strings.HasPrefix(after, "\n#place(hide[#footnote[An abstract note.] <fn-1>])") || strings.Index(output, "Body text") < strings.Index(output, "An abstract note.") {
+	if !strings.HasPrefix(after, "\n#place.flush()\n#place(hide[#footnote[An abstract note.] <fn-1>])") || strings.Index(output, "Body text") < strings.Index(output, "An abstract note.") {
 		t.Errorf("the note follows the abstract, before the body:\n%s", output)
 	}
 }

@@ -1,5 +1,7 @@
 package mathexport
 
+import "strings"
+
 import "slices"
 
 // Two places where the collector's MathML follows TeX's math list closer than the formula's reading
@@ -22,13 +24,18 @@ func emptyBaseScript(node *Node) bool {
 // attachScripts makes a script on an empty box the script of the element before it: MathCAT reads
 // "Σ{}^{-1}" as "sigma, pre super negative 1" (the prescript of what follows) but "sigma to the
 // negative 1 power" when the script has its base. A script with nothing before it (a prescript:
-// {}^{14}C) or after an operator, a space or text stays as it is.
-func attachScripts(row *Node) {
+// {}^{14}C) or after an operator, a space or text stays as it is, and so does one that the formula shows to be that of the
+// letter after it (prescripts.ofNext).
+func attachScripts(row *Node, known prescripts) {
 	children := row.Elements()
 	result := make([]*Node, 0, len(children))
-	for _, child := range children {
-		if len(result) > 0 && emptyBaseScript(child) && attachable(result[len(result)-1]) {
+	for index, child := range children {
+		if len(result) > 0 && emptyBaseScript(child) && attachable(result[len(result)-1]) &&
+			!known.ofNext(result[len(result)-1], child, children[index+1:]) {
 			base := result[len(result)-1]
+			if joinSameScript(base, child) {
+				continue
+			}
 			child.setElements(append([]*Node{base}, child.Elements()[1:]...))
 			result[len(result)-1] = child
 			continue
@@ -36,6 +43,22 @@ func attachScripts(row *Node) {
 		result = append(result, child)
 	}
 	row.setElements(result)
+}
+
+// joinSameScript puts the script of an empty box beside that of the element before it, where both are superscripts or both
+// subscripts: {}^a{}^b is printed on one line, and a superscript of a superscript stands higher (papers4/1142).
+func joinSameScript(before, script *Node) bool {
+	if before.Name != script.Name || script.Name == "msubsup" {
+		return false
+	}
+	parts := before.Elements()
+	if len(parts) != 2 {
+		return false
+	}
+	row := &Node{Name: "mrow", Parent: before}
+	row.setElements([]*Node{parts[1], script.Elements()[1]})
+	before.setElements([]*Node{parts[0], row})
+	return true
 }
 
 // attachable: an element that can be a script's base, and not an accent box (the accent groups with
@@ -75,6 +98,12 @@ func decimalPoint(node *Node) bool {
 	return true
 }
 
+// numerals: an mn of digits, plain or bold (𝟏.𝟏𝟔).
+func numerals(node *Node) bool {
+	text := tokenString(node)
+	return node.Name == "mn" && text != "" && strings.Trim(strings.Map(plainDigit, text), "0123456789") == ""
+}
+
 // mergeDecimals writes digits, a decimal point and digits as one mn: MathCAT reads 0.2 inside a
 // list ([0.2, 0.4]) as "0 dot 2". The number keeps the first mn's attributes and shows the same
 // characters in the same font, and the point had no space around it.
@@ -83,13 +112,28 @@ func mergeDecimals(row *Node) {
 	result := make([]*Node, 0, len(children))
 	for index := 0; index < len(children); index++ {
 		child := children[index]
-		if digits(child) && index+2 < len(children) && decimalPoint(children[index+1]) && digits(children[index+2]) {
-			child.SetText(tokenString(child) + "." + tokenString(children[index+2]))
+		if index+2 < len(children) && decimalPoint(children[index+1]) && numerals(child) && numerals(children[index+2]) {
+			child.join(children[index+1])
+			child.join(children[index+2])
+			index += 2
+		} else if index+2 < len(children) && decimalPoint(children[index+1]) && numerals(child) && scriptedNumerals(children[index+2]) {
+			// 104.48°, 10.5²: the number is the base of the script.
+			last := children[index+2].Elements()[0]
+			child.join(children[index+1])
+			child.join(last)
+			children[index+2].setElements(append([]*Node{child}, children[index+2].Elements()[1:]...))
+			child = children[index+2]
 			index += 2
 		}
 		result = append(result, child)
 	}
 	row.setElements(result)
+}
+
+// scriptedNumerals: digits with a script.
+func scriptedNumerals(node *Node) bool {
+	parts := node.Elements()
+	return slices.Contains([]string{"msup", "msub", "msubsup"}, node.Name) && len(parts) > 1 && numerals(parts[0])
 }
 
 // A grouped \cdots prints three centered dots. Without a literal name

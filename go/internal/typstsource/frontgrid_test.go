@@ -43,10 +43,10 @@ func renderWithWords(t *testing.T, document map[string]any, words []pagesetup.La
 }
 
 // renderWithPage: renderTest with the page geometry and text size handed to the exporter.
-func renderWithPage(t *testing.T, document map[string]any, page pagesetup.PageSetup) string {
+func renderWithPage(t *testing.T, document map[string]any, page pagesetup.PageSetup, words ...pagesetup.LayoutWord) string {
 	t.Helper()
 	doc := paperdoc.FromMap(document)
-	e := hosted(core.DocFacts{Document: doc, Nodes: doc.Nodes, Directory: t.TempDir(), Root: testRoot}, &testWriter{})
+	e := hosted(core.DocFacts{Document: doc, Nodes: doc.Nodes, Directory: t.TempDir(), Root: testRoot, FirstWords: words}, &testWriter{})
 	e.ctx.Page = page
 	indexDocument(e.ctx)
 	return render(e.ctx)
@@ -96,7 +96,7 @@ func TestGroupedAuthorGridFromLayout(t *testing.T) {
 	ys := []float64{100, 114, 100, 114, 100, 150}
 	words := layoutWordsAt(names, centres, ys)
 	output := renderWithWords(t, acmartGridDocument(), words)
-	if !strings.Contains(output, "#grid(columns: (1fr, 1fr, 1fr)") {
+	if !strings.Contains(output, "#align(center)[#grid(columns: 3, ") || !strings.Contains(output, "#align(center)[#grid(columns: 1, ") {
 		t.Errorf("layout columns must print a three-column author grid:\n%s", output)
 	}
 	if strings.Count(output, "Hong Kong Polytechnic University") != 2 {
@@ -190,21 +190,21 @@ var layoutRowNames = []string{"Ada Lovelace", "Alan Turing", "Grace Hopper", "Ed
 var layoutRowAffils = []string{"Lab Alpha", "Lab Bravo", "Lab Charlie", "Lab Delta", "Lab Echo", "Lab Foxtrot"}
 
 // Per-author blocks the layout sets in rows 3+2+1 (papers/0169, the IEEEtran case): the
-// writer prints those rows in one grid, short rows padded with empty leading cells
-// (right-standing), every author once and in order.
-func TestPerAuthorLayoutRowsPrintAsPaddedGrid(t *testing.T) {
+// writer prints each of those rows as a grid of its own in the middle of the page,
+// every author once and in order.
+func TestPerAuthorLayoutRowsPrintAsCentredGrid(t *testing.T) {
 	names := layoutRowNames
 	centres := []float64{120, 300, 480, 210, 390, 300}
 	ys := []float64{100, 100, 100, 160, 160, 220}
 	words := layoutWordsAt(names, centres, ys)
 	document := perAuthorFixture(names, layoutRowAffils, []string{"", "", "", "", "", ""})
 	output := renderWithWords(t, document, words)
-	if !strings.Contains(output, "#grid(columns: (1fr, 1fr, 1fr), column-gutter: 0.5em, row-gutter: 1em, ") {
-		t.Errorf("layout rows 3+2+1 must print a three-column grid:\n%s", output)
+	if !strings.Contains(output, "#align(center)[#grid(columns: 3, column-gutter: 1.5em, [#align(center)[") {
+		t.Errorf("layout rows 3+2+1 must open with a row of three:\n%s", output)
 	}
-	for _, want := range []string{"[], [#align(center)[Edsger Dijkstra", "[], [], [#align(center)[Donald Knuth"} {
+	for _, want := range []string{"#align(center)[#grid(columns: 2, column-gutter: 1.5em, [#align(center)[Edsger Dijkstra", "#align(center)[#grid(columns: 1, column-gutter: 1.5em, [#align(center)[Donald Knuth"} {
 		if !strings.Contains(output, want) {
-			t.Errorf("short rows must pad their leading cells empty, want %q in:\n%s", want, output)
+			t.Errorf("short rows must stand in the middle, want %q in:\n%s", want, output)
 		}
 	}
 	at := -1
@@ -283,15 +283,15 @@ func TestMixedLayoutPerAuthorKeepsHeuristicGrid(t *testing.T) {
 }
 
 // Grouped cells whose leaders stand in printed rows 3+1 (papers4/0958's shape with a
-// short last row): the cells print in those rows, the short row padded on the left.
-func TestGroupedAuthorGridLeaderRowsPadShortRow(t *testing.T) {
+// short last row): the cells print in those rows, the short row in the middle.
+func TestGroupedAuthorGridLeaderRowsCentreShortRow(t *testing.T) {
 	names := []string{"Mengze Hong", "Di Jiang", "Chen Jason Zhang", "Zichang Guo", "Yawen Li", "Jun Chen"}
 	centres := []float64{130, 130, 260, 260, 470, 130}
 	ys := []float64{100, 114, 100, 114, 100, 150}
 	words := layoutWordsAt(names, centres, ys)
 	output := renderWithWords(t, acmartGridDocument(), words)
-	if !strings.Contains(output, "[], [], [#align(center)[Jun Chen") {
-		t.Errorf("the short leader row must pad its leading cells empty:\n%s", output)
+	if !strings.Contains(output, "#align(center)[#grid(columns: 1, column-gutter: 1.5em, [#align(center)[Jun Chen") {
+		t.Errorf("the short leader row must stand in the middle:\n%s", output)
 	}
 	at := -1
 	for _, lead := range []string{"Mengze Hong", "Chen Jason Zhang", "Yawen Li", "Jun Chen"} {
@@ -380,7 +380,7 @@ func TestLayoutPureNameLinesPrintAsRecordedLines(t *testing.T) {
 		markNode("m1", "1"), markNode("m2", "1"), markNode("m3", "1"), markNode("m4", "1"),
 	}, map[string]any{"title": "A Study", "authors": authors})
 	output := renderWithWords(t, document, words)
-	mark := "#box(height: 0pt, clip: false)[#super[$\"\"^(1)$]]"
+	mark := "#box(height: 0pt, clip: false)[$\"\"^(1)$]"
 	want := "#align(center)[#set par(leading: 12.76pt); Alice" + mark + ", Bob" + mark + " \\ Carol" + mark + ", Dave" + mark + "]"
 	if !strings.Contains(output, want) {
 		t.Errorf("pure name lines must print each recorded line separately:\nwant %q in:\n%s", want, output)

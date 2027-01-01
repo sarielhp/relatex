@@ -194,3 +194,37 @@ func TestMiniLonePanelKeepsInlineSubcaptionAndAnchors(t *testing.T) {
 		t.Errorf("expected anchors=true and hasSubcap=true for inline-subcaption lone panel, got %+v", panel)
 	}
 }
+
+// The small colour samples after a picture, each with its name behind it, are the picture's legend, not panels
+// (papers6/1078). Pictures higher than the names' letters, or a single small one, are no legend.
+func TestLegendUnderAPicture(t *testing.T) {
+	const pt = 65782
+	picture := func(size int64) *paperdoc.Span {
+		width, height := size*pt, size*pt
+		return &paperdoc.Span{Type: "image", WidthSP: &width, HeightSP: &height}
+	}
+	name := func(text string) *paperdoc.Span {
+		size := int64(10 * pt)
+		return &paperdoc.Span{Type: "text", Text: &text, Style: &paperdoc.Style{SizeSP: &size}}
+	}
+	broken := name(" ")
+	broken.LineBreak = true
+	row := []*paperdoc.Span{picture(200), picture(7), broken, name(" One"), picture(7), name(" Two")}
+	if panels := rowPanels(core.New(core.DocFacts{}, nil), panelPara("p", row...)); len(panels) != 1 || len(panels[0].spans) != 5 {
+		t.Errorf("a picture and its legend: %d panels, want one of all spans but the line break", len(panels))
+	}
+	for name, test := range map[string]struct {
+		spans []*paperdoc.Span
+		want  int
+	}{
+		"legend":           {row, 1},
+		"high pictures":    {[]*paperdoc.Span{picture(200), picture(20), name("One"), picture(20), name("Two")}, 5},
+		"one key":          {[]*paperdoc.Span{picture(200), picture(7), name("One")}, 3},
+		"a key unnamed":    {[]*paperdoc.Span{picture(200), picture(7), name("One"), picture(7)}, 4},
+		"nothing but keys": {row[1:], 0},
+	} {
+		if got := legendStart(test.spans); got != test.want {
+			t.Errorf("%s: the legend starts at %d, want %d", name, got, test.want)
+		}
+	}
+}

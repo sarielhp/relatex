@@ -14,7 +14,7 @@ product in the project cache keeps it too ([Converting a paper](outputs.md#what-
 
 ## What it holds
 
-The file is an envelope with a `schema_version`, the payload fields and a `sha256` object.
+The file is an envelope with a `schema_version`, a `payload` with the fields below and a `sha256` object.
 That object records a digest for each payload field. The payload has:
 
 - `document`: the structure. A tree of nodes (sections, paragraphs, lists, tables, figures,
@@ -33,9 +33,9 @@ Formulas keep their MathML, and the TeX or Typst forms derived from it
 ## Asset records and files
 
 A figure has an asset record with its MIME type, size and SHA-256. A portable bundle can also
-carry the asset as encoded data. The reading directory writes figures to `figs/`, using names
+carry the asset as encoded data. Figures are written to `figs/` beside the page, using names
 from the LaTeX source. A figure's original, such as a source PDF, stays beside the SVG or PNG.
-Fonts are files in `fonts/` with their original names. Tools can open these files directly ([why](../design-faq.md#export-directory)).
+Fonts are files in `fonts/` with their original names. Tools can open these files directly ([why an export is a folder](../design-faq.md#export-directory)).
 
 An export written by `relatex export` has a `manifest.json` that lists every file of the export
 with its SHA-256. The full product in the project cache has one too.
@@ -68,6 +68,6 @@ The scope line is the point: `validate` checks that the file is a consistent bun
 conversion is faithful. `--report` prints the JSON report on every one of these commands.
 
 `export` writes into a new `DIR/export-<date>-<id>/` and takes `--format` html (the default),
-markdown, typst-source, epub and the other format names of [Converting a
-paper](converting.md#formats). HTML written this way is one page, without the browser check or
+markdown, typst-source, epub and the other format names of 
+[Converting a paper](converting.md#formats). HTML written this way is one page, without the browser check or
 the book split; the bundle's `layout/` directory must sit beside it.

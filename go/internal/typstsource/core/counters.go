@@ -58,6 +58,16 @@ func (c *Counters) ResetBySection(counter string) string {
 	return "#ltd-reset.update(a => a + (" + counter + ",))"
 }
 
+// KeepOverSections takes the counter from those a section restarts (\counterwithout), and is the Typst line for it; "" where it is none.
+func (c *Counters) KeepOverSections(counter string) string {
+	at := slices.Index(c.sectioned, counter)
+	if at < 0 {
+		return ""
+	}
+	c.sectioned[at] = "" // the document has restarted one, and needs the list of them
+	return "#ltd-reset.update(a => a.filter(c => c != " + counter + "))"
+}
+
 // Sectioned reports whether any counter restarts with a section.
 func (c *Counters) Sectioned() bool { return len(c.sectioned) > 0 }
 

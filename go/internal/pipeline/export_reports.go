@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"cmp"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -29,11 +30,15 @@ func (c *conversion) summary() ojson.Object {
 	if synctex == "none" {
 		syncStatus, capabilities = "not_requested", []any{}
 	}
-	return ojson.Object{{"qualified", false},
+	summary := ojson.Object{{"qualified", false},
 		{"generation", ojson.Object{{"status", "complete"}, {"formats", stringList(c.options.Formats)}}},
 		{"rendering", rendering}, {"acceptance", ojson.Object{{"status", "not_requested"}, {"qualified", false}}},
 		{"synchronization", ojson.Object{{"mode", synctex}, {"status", syncStatus}}},
 		{"unverified_formats", stringList(c.options.Formats)}, {"unverified_capabilities", capabilities}, {"losses", losses}}
+	if meanings, ok := c.mathMeaningSummary(); ok {
+		summary = summary.Set("math_meanings", meanings)
+	}
+	return summary
 }
 
 func (c *conversion) summaryStatus() string {
@@ -65,7 +70,7 @@ func (c *conversion) report(status string, details ojson.Object) ojson.Object {
 	}
 	result := ojson.Object{{"status", status}, {"qualified", false},
 		{"scope", "General external-JSON conversion; no frozen-paper qualification inferred"},
-		{"directory", c.directory}, {"output", nilString(c.output)}, {"outputs", stringList(c.delivered)}, {"product", c.product}, {"stages", stages}, {"input", c.input}, {"main", main},
+		{"directory", c.directory}, {"output", nilString(c.output)}, {"outputs", stringList(c.delivered)}, {"product", c.product}, {"stages", stages}, {"input", cmp.Or(c.options.Origin, c.input)}, {"main", main},
 		{"engine", c.options.Engine}, {"configuration", c.configuration()}, {"resumed_from", nilString(c.resume)},
 		{"prefixes", c.prefixes}, {"degradations", c.degradations}}
 	for _, pair := range details {

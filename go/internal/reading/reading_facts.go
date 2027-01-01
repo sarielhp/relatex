@@ -18,7 +18,7 @@ func (e *Evidence) initMaps(input *StreamInput) error {
 	e.textPaint = map[ruleKey]string{}
 	e.textLanguage = map[ruleKey]string{}
 	e.mathSpace = map[ruleKey]string{}
-	e.paragraphStarts = map[ruleKey]bool{}
+	e.paragraphStarts = map[ruleKey]lineStart{}
 	e.captionEntities = map[any]bool{}
 	e.paragraphNext = map[ruleKey]any{}
 	e.rowIndents = map[ruleKey]int64{}
@@ -29,8 +29,11 @@ func (e *Evidence) initMaps(input *StreamInput) error {
 		e.rowIndents[ruleKey{row.Owner, row.Slot}] = row.Indent
 	}
 	for _, fact := range input.SlotFacts {
+		if fact.Type == "forced_line" && fact.HasSlot && e.paragraphStarts[ruleKey{fact.Owner, fact.Slot}] == noLine {
+			e.paragraphStarts[ruleKey{fact.Owner, fact.Slot}] = forcedLine
+		}
 		if fact.Type == "paragraph_boundary" && fact.HasSlot {
-			e.paragraphStarts[ruleKey{fact.Owner, fact.Slot}] = true
+			e.paragraphStarts[ruleKey{fact.Owner, fact.Slot}] = paragraphLine
 			e.paragraphNext[ruleKey{fact.Owner, fact.Slot}] = fact.NextOwner
 		}
 	}

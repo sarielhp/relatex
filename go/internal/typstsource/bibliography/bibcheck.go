@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/overload"
 	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/typstsource/core"
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
@@ -112,10 +112,10 @@ func runCheck(typst, directory string) ([]printedEntry, string) {
 		stagefail.Fail("%v", err)
 	}
 	defer func() { _ = os.RemoveAll(empty) }()
-	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
+	ctx, cancel := overload.WithRunningTime(context.Background(), checkTimeout)
 	defer cancel()
 	// No package directory and no network: the export must compile from its own files.
-	cmd := exec.CommandContext(ctx, typst, "eval", "--root", directory, "--ignore-system-fonts",
+	cmd := overload.CommandContext(ctx, typst, "eval", "--root", directory, "--ignore-system-fonts",
 		"--package-path", empty, "--package-cache-path", empty, "--input", "ltd-bibcheck=1", "--in", markup.SupportDirectory+"/"+checkFile, checkQuery)
 	cmd.Dir = directory
 	cmd.Env = command.Environment(map[string]string{"HTTP_PROXY": offline, "HTTPS_PROXY": offline,

@@ -7,6 +7,7 @@ import (
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/fspath"
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // The "tools" section (decision 129, amendment 2): explicit paths for the programs relatex
@@ -50,12 +51,12 @@ func refuseProjectTools(values ojson.Object, path string) {
 
 // configureTools hands the global file's "tools" paths to the tool lookup, and its "cache" and
 // "texlive" settings to the directory lookup (decision 129, amendment 6), before a command looks
-// for any program. Without a global file nothing changes.
-func configureTools() {
+// for any program. Without a global file nothing changes. It returns the file's settings.
+func configureTools() ojson.Object {
 	path := globalConfigPath()
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 		configureBrowser(nil)
-		return
+		return nil
 	}
 	values := readConfig(path)
 	configureBrowser(values)
@@ -70,12 +71,14 @@ func configureTools() {
 	cache, _ := values.Get("cache").(string)
 	texlive, _ := values.Get("texlive").(string)
 	command.ConfigureDirectories(cache, texlive)
+	return values
 }
 
 // ConfigureEarly is configureTools for the program's start, before it unpacks its resources into
 // the cache: a global file that does not read leaves the defaults, and the command reports it
 // when it reads the file again.
 func ConfigureEarly() {
+	overload.SetHooks(overload.Hooks{Clean: stopping.cleanAfterOverload})
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if _, failure := anyFailureMessage(recovered); !failure {

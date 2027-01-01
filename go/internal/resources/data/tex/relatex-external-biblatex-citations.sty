@@ -14,7 +14,7 @@
     {\thefield{labelprefix}\thefield{labelnumber}}}
 % One entry per cite command, with the keys the source asks for.
 \AddToHookWithArguments{cmd/blx@citeloop/before}[relatex-biblatex-citations]{%
-  \directlua{ltd.citations.biblatex_begin('\luaescapestring{\detokenize{#1}}')}}
+  \directlua{ltd.citations.biblatex_begin('\luaescapestring{\detokenize{#1}}', \the\c@refsection + 1)}}
 % The keys that are actually printed, in printed order.
 \AddToHook{cmd/blx@thecitesort/after}[relatex-biblatex-citations]{%
   \directlua{ltd.citations.biblatex_sorted('\luaescapestring{\blx@tempb}')}}
@@ -38,7 +38,7 @@
   \directlua{ltd.citations.biblatex_finish()}}
 % One bibliography list; every printed item is inside it.
 \AddToHook{cmd/blx@bibliography/before}[relatex-biblatex-citations]{%
-  \directlua{ltd.citations.bibliography_begin()}}
+  \directlua{ltd.citations.bibliography_begin(\the\c@refsection + 1)}}
 \AddToHook{cmd/blx@endbibliography/after}[relatex-biblatex-citations]{%
   \directlua{ltd.citations.bibliography_end()}}
 \AddToHook{cmd/blx@bibitem/before}[relatex-biblatex-citations]{%

@@ -3,11 +3,11 @@ package pdffonts
 import (
 	"embed"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // The standard 14 fonts a PDF may name without embedding them, which PDF/UA-2 (8.4.5.5.1) asks
@@ -168,7 +168,7 @@ func programPaths(program standardProgram) []string {
 }
 
 func kpseFind(name string) string {
-	output, err := exec.Command(command.TeXLiveProgram("kpsewhich"), name).Output()
+	output, err := overload.Command(command.TeXLiveProgram("kpsewhich"), name).Output()
 	if err != nil {
 		return ""
 	}

@@ -1,6 +1,7 @@
 package pagesetup
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,7 @@ import (
 // furnPlace is the derived text block's sides a recorded deck's lines are placed against.
 type furnPlace struct {
 	left, right float64
+	top         float64 // the top margin, 0 when it is not known
 }
 
 // furnStrut gives a placed line, whose parts take no room, the height of a line of text.
@@ -30,11 +32,16 @@ const furnStrut = "#hide[A]"
 
 // linesExpr is one class's band lines as a content expression: placed in a recorded deck,
 // else by position class (furnLinesExpr).
-func (p furnPattern) linesExpr(lines []furnLine) string {
+func (p furnPattern) linesExpr(band string, lines []furnLine) string {
 	if p.place == nil {
-		return furnLinesExpr(lines, p.body, p.offset)
+		return furnLinesAt(p.block.headRoom(band, lines), band, func(line furnLine) string {
+			if expr, ok := furnSpreadExpr(line, p.block, p.offset); ok {
+				return furnStyled(line, p.body, expr)
+			}
+			return furnStyled(line, p.body, p.block.fitted(line, furnLineExpr(line, p.offset)))
+		})
 	}
-	return furnLinesWith(lines, func(line furnLine) string {
+	return furnLinesAt(p.block.headRoom(band, lines), band, func(line furnLine) string {
 		if expr, ok := p.place.lineExpr(line, p.offset); ok {
 			return furnStyled(line, p.body, expr)
 		}
@@ -75,8 +82,8 @@ func (f furnPlace) anchor(segment furnSegment) (string, float64) {
 	case "right":
 		return "right", furnClamp(segment.x1, f.left+width, f.right) - f.right
 	}
-	middle := furnClamp((segment.x0+segment.x1)/2, f.left+width/2, f.right-width/2)
-	return "center", middle - (f.left+f.right)/2
+	middle := furnClamp(float64((segment.x0+segment.x1)/2), f.left+float64(width/2), f.right-float64(width/2))
+	return "center", middle - float64((f.left+f.right)/2)
 }
 
 // furnClamp is value within [low, high] (low when the range is empty).
@@ -101,6 +108,57 @@ func furnLinesExpr(lines []furnLine, body float64, offset int) string {
 	return furnLinesWith(lines, func(line furnLine) string { return furnSized(line, body, offset) })
 }
 
+// The head ends above the text by Typst's own distance, this share of the top margin, and its first line needs this
+// much of the rest.
+const (
+	furnHeadAscent = 0.3
+	furnFirstLine  = 14.0
+)
+
+// headRoom is the lines of a head with their greatest distance cut to what the top margin has room for: LaTeX set
+// them down to the title of a page whose text begins lower (papers6/0538's first page: the first line left the paper).
+func (f furnPlace) headRoom(band string, lines []furnLine) []furnLine {
+	if band != "head" || len(lines) < 2 || f.top <= 0 {
+		return lines
+	}
+	excess := lines[len(lines)-1].base - lines[0].base - (float64((1-furnHeadAscent)*f.top) - furnFirstLine)
+	if excess <= 0 {
+		return lines
+	}
+	widest := 1
+	for index := range lines[1:] {
+		if lines[index+1].base-lines[index].base > lines[widest].base-lines[widest-1].base {
+			widest = index + 1
+		}
+	}
+	out := slices.Clone(lines)
+	for index := widest; index < len(out); index++ {
+		out[index].base -= excess
+	}
+	return out
+}
+
+// furnLinesAt is a band's lines as one content expression, each line's by sized: a head of several lines ends in its
+// last line and a foot begins with its first, the others as far from it as LaTeX set them (Springer's template
+// notice stands 32pt over the running head, papers3/0707).
+func furnLinesAt(lines []furnLine, band string, sized func(furnLine) string) string {
+	if len(lines) < 2 || slices.ContainsFunc(lines, func(line furnLine) bool { return line.base == 0 }) {
+		return furnLinesWith(lines, sized)
+	}
+	fixed, edge := 0, "top"
+	if band == "head" {
+		fixed, edge = len(lines)-1, "bottom"
+	}
+	var builder strings.Builder
+	builder.WriteString("block(width: 100%)[")
+	for index, line := range lines {
+		if index != fixed {
+			builder.WriteString("#place(" + edge + ", dy: " + furnSignedPoints(line.base-lines[fixed].base) + ")[#block(width: 100%)[#" + sized(line) + "]]")
+		}
+	}
+	return builder.String() + "#" + sized(lines[fixed]) + "]"
+}
+
 // furnLinesWith is the lines as one content expression, each line's by sized.
 func furnLinesWith(lines []furnLine, sized func(furnLine) string) string {
 	if len(lines) == 0 {
@@ -113,7 +171,29 @@ func furnLinesWith(lines []furnLine, sized func(furnLine) string) string {
 	for index, line := range lines {
 		parts[index] = "#" + sized(line)
 	}
-	return "block[" + strings.Join(parts, " \\\n") + "]"
+	return "block(width: 100%)[" + strings.Join(parts, " \\\n") + "]"
+}
+
+// fitted is a line's expression, set smaller by as much as the line is too wide for the block when LaTeX's line leaves
+// its block (papers6/0625's title ends 24pt past the margin): it would wrap, the folio alone under the title.
+func (f furnPlace) fitted(line furnLine, expr string) string {
+	if len(line.segments) == 0 || line.width() <= f.right-f.left+furnEdgeSlack {
+		return expr
+	}
+	return "layout(room => { let line = " + expr + "; set text(size: 1em * calc.min(1, room.width / measure(line).width)); line })"
+}
+
+// width is the line's recorded width, or what its parts may take together with the longest names of headings in them.
+func (line furnLine) width() float64 {
+	recorded, taken, grown := line.segments[len(line.segments)-1].x1-line.segments[0].x0, 0.0, false
+	for _, segment := range line.segments {
+		taken += max(segment.x1-segment.x0, segment.grown)
+		grown = grown || segment.grown > 0
+	}
+	if !grown {
+		return recorded
+	}
+	return max(recorded, taken+float64(float64(len(line.segments)-1)*furnSegmentGapPt))
 }
 
 // furnSized is the line expression, wrapped in its recorded size when it differs from

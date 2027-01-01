@@ -8,17 +8,24 @@
 -- (tex/relatex-modules.json, slot lua): the rule is gated by the node shape, which a class copying soul's code makes too.
 local L = {}
 local glue, rule = node.id('glue'), node.id('rule')
+local leaders = require('relatex-leaders')
 
 -- soul's \hl, \ul and \st set each interword space as rule leaders over the font's own interword
 -- glue (the highlight or line painted across the gap): that gap is a word space ("Asymmetric
 -- encryption", slides/0018). A rule fill (\hrulefill: no width) or a fixed drawn line (no stretch
--- or shrink, or one far from the font's space) is no word.
+-- or shrink, or one far from the font's space) is no word. ulem's \uwave and \xout paint copies of a small box there: the
+-- words they are drawn with carry a mark (relatex.decoration, relatex-mod-ulem), and so does the gap.
 local function leader_word_space(n, state)
-  if n.id ~= glue or not n.leader or n.leader.id ~= rule or not state.font then return false end
+  if n.id ~= glue or not n.leader or not state.font then return false end
+  if n.leader.id ~= rule and not leaders.decorates(n) then return false end
   if n.stretch_order ~= 0 or n.shrink_order ~= 0 or (n.stretch == 0 and n.shrink == 0) then return false end
   local parameters = font.getfont(state.font)
   local space = parameters and parameters.parameters.space or 0
-  return space > 0 and n.width >= space / 2 and n.width <= space * 2
+  -- The font of a formula's letters, the last before a blank, has no word space.
+  if parameters and space <= 0 then space = (parameters.parameters.quad or 0) / 3 end
+  -- ulem lets the line reach half a copy into the words beside.
+  local width = n.width - (n.leader.id == rule and 0 or n.leader.width)
+  return space > 0 and width >= space / 2 and width <= space * 2
 end
 
 function L.install(M)

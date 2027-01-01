@@ -75,6 +75,19 @@ func TestAnIncludedDocumentIsNotTheMain(t *testing.T) {
 	}
 }
 
+// \includeonly and \includegraphics begin like \include and input nothing.
+func TestLongerCommandsInputNothing(t *testing.T) {
+	main, _ := selectIn(t, map[string]string{"paper.tex": document + "\\includeonly{chapter}\n\\includegraphics{x}\n", "only.tex": document})
+	if !strings.HasPrefix(main, "Cannot tell") {
+		t.Fatalf("\\includeonly chose %q", main)
+	}
+	for _, call := range []string{"\\input part\n", "\\input./part\n", "\\input{part}\n", "\\include {part}\n"} {
+		if main, _ := selectIn(t, map[string]string{"paper.tex": document + call, "part.tex": document}); main != "paper.tex" {
+			t.Errorf("%q: got %q", call, main)
+		}
+	}
+}
+
 func TestTheRootDocumentBeatsOnesInSubdirectories(t *testing.T) {
 	main, why := selectIn(t, map[string]string{"paper.tex": document, "old/paper.tex": document, "figs.tex": "x\n"})
 	if main != "paper.tex" || !strings.Contains(why, "root") {

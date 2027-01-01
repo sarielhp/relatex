@@ -2,11 +2,14 @@ package pdftag
 
 import (
 	"cmp"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/sarielhp/relatex/internal/paperdoc"
 )
 
 // The structure the model holds without naming it (decision 105, labels and navigation): a list
@@ -25,25 +28,37 @@ var (
 	pageNumber = regexp.MustCompile(`[\s.·]+([0-9]+|[ivxlcdmIVXLCDM]+)\z`)
 )
 
-// itemLabel is the label an item's first paragraph begins with: the label's text and the bytes it
-// takes of the paragraph's first text, spaces after it included.
+// itemLabel is the label an item's first paragraph begins with: the label's text, the whole texts of
+// the paragraph it takes, and the bytes of the text behind them, spaces after it included.
 type itemLabel struct {
-	text string
-	cut  int
+	text  string
+	whole int
+	cut   int
 }
 
 // labelLeaf is the leaf of a paragraph's item label.
 func labelLeaf(paragraph string) string { return paragraph + "#lbl" }
 
-// textLabel finds the label an item's first paragraph begins with; "" when it has none. An ordered
-// list's item may begin with a number, any item with a bullet. The paragraph must be one leaf (no
-// table cuts it) and begin with text.
+// textLabel finds the label an item's first paragraph begins with; "" when it has none: the one the
+// document names (decision 214), else what looks like one: an ordered list's item may begin with a
+// number, any item with a bullet. The paragraph must be one leaf (no table cuts it) and begin with text.
 func (b *builder) textLabel(item node) string {
 	if len(item.Children) == 0 {
 		return ""
 	}
 	first := b.doc.Nodes[item.Children[0]]
 	if first.Type != "paragraph" || len(first.Content) == 0 || first.Content[0].Type != "text" || len(splitRuns(first)) != 1 {
+		return ""
+	}
+	if item.ItemLabel != nil {
+		label, ok := namedLabel(first.Content, item.ItemLabel.Spans, item.ItemLabel.Characters)
+		if !ok {
+			return ""
+		}
+		b.textLabels[first.ID] = label
+		return first.ID
+	}
+	if b.labelsNamed {
 		return ""
 	}
 	text := first.Content[0].Text
@@ -58,15 +73,74 @@ func (b *builder) textLabel(item node) string {
 	return first.ID
 }
 
-// labelPieces splits a labelled paragraph's first text into its label's piece and the rest.
-func (b *builder) labelPieces(leaf string, p piece) []piece {
+// namedLabel reads the label of so many whole texts and characters of the text behind them; ok is false for a label with a
+// formula or a link in it, whose glyphs belong to leaves of their own.
+func namedLabel(content []contentItem, spans, characters int) (label itemLabel, ok bool) {
+	last := spans
+	if characters == 0 {
+		last--
+	}
+	if last < 0 || last >= len(content) {
+		return itemLabel{}, false
+	}
+	for _, item := range content[:last+1] {
+		if item.Type != "text" || item.ExternalLink != "" || composeSpacingAccents(item.Text) != item.Text {
+			return itemLabel{}, false
+		}
+		label.text += item.Text
+	}
+	label.whole = spans
+	if characters == 0 {
+		label.text = strings.TrimSpace(label.text)
+		return label, label.text != ""
+	}
+	letters := []rune(content[last].Text)
+	if characters >= len(letters) {
+		return itemLabel{}, false
+	}
+	rest := string(letters[characters:])
+	label.cut = len(content[last].Text) - len(strings.TrimLeftFunc(rest, unicode.IsSpace))
+	label.text = strings.TrimSpace(strings.TrimSuffix(label.text, rest))
+	return label, label.text != ""
+}
+
+// labelPieces splits the text at index of a labelled paragraph into its label's piece and the rest.
+func (b *builder) labelPieces(leaf string, index int, p piece) []piece {
 	label, ok := b.textLabels[leaf]
-	if !ok {
+	switch {
+	case !ok || index > label.whole || index == label.whole && index > 0 && label.cut == 0:
 		return []piece{p}
+	case index < label.whole:
+		p.leaf = labelLeaf(leaf)
+		return []piece{p}
+	case label.whole > 0:
+		first := p
+		first.leaf, first.text, p.text = labelLeaf(leaf), p.text[:label.cut], p.text[label.cut:]
+		return []piece{first, p}
 	}
 	rest := p
 	rest.text = p.text[label.cut:]
 	return []piece{{leaf: labelLeaf(leaf), kind: pieceText, text: label.text, caps: p.caps}, rest}
+}
+
+// hungLabel is the glyphs at the end that spell the label: the package tasks sets the box of an item's label behind that of its text
+// (decision 270). It is printed at the left of the text, which may begin with the same letters: "1. 1.5 metres".
+func (t *tagger) hungLabel(held []glyphRef, label []rune) []glyphRef {
+	for at := len(held) - 1; at > 0; at-- {
+		if t.spells(held[at:], label) == len(held)-at {
+			return held[at:]
+		}
+	}
+	return nil
+}
+
+// leftOf is whether the first glyph stands at the left of the other one, on its line.
+func (t *tagger) leftOf(one, other glyphRef) bool {
+	if one.page != other.page {
+		return false
+	}
+	here, there := t.painted[one.page][one.index].baseline, t.painted[other.page][other.index].baseline
+	return math.Abs(here[1]-there[1]) < 1 && here[0] < there[0]
 }
 
 // bindLabels gives each item label the first glyphs its paragraph's binding holds, in paint order,
@@ -85,13 +159,16 @@ func (t *tagger) bindLabels() bool {
 	for leaf, label := range labelled {
 		held := refs[leaf]
 		slices.SortFunc(held, func(a, b glyphRef) int { return cmp.Or(a.page-b.page, a.index-b.index) })
-		take := t.spells(held, normalized(label.text))
-		if take == 0 {
+		own := held[:t.spells(held, normalized(label.text))]
+		if hung := t.hungLabel(held, normalized(label.text)); label.whole > 0 && len(hung) > 0 && (len(own) == 0 || t.leftOf(hung[0], held[0])) {
+			own = hung
+		}
+		if len(own) == 0 {
 			delete(labelled, leaf)
 			returned = true
 			continue
 		}
-		for _, ref := range held[:take] {
+		for _, ref := range own {
 			t.binding.leafOf[ref] = labelLeaf(leaf)
 		}
 	}
@@ -142,36 +219,68 @@ func (b *builder) referenceEntry(kid *selem) (label itemLabel, ok bool) {
 	return itemLabel{}, false
 }
 
+// continuesReference tells whether the kid is a further paragraph or a display of the entry that begins with the paragraph
+// opening: the model marks both with one entry. It may open with a word in brackets, "[Preprint]".
+func (b *builder) continuesReference(opening, kid *selem) bool {
+	n := b.doc.Nodes[kid.leaf]
+	if kid.role == "Formula" {
+		n = b.doc.Nodes[b.parents[kid.leaf]]
+	} else if kid.role != "P" {
+		return false
+	}
+	entry := b.doc.Nodes[opening.leaf].Content[0].Entry
+	return entry > 0 && len(n.Content) > 0 && n.Content[0].Entry == entry
+}
+
+// underHeading tells whether the paragraph is an entry the model marks and stands right behind a heading, the last of the
+// elements before it.
+func (b *builder) underHeading(before []*selem, entry *selem) bool {
+	if len(before) == 0 {
+		return false
+	}
+	role := before[len(before)-1].role
+	return len(role) == 2 && role[0] == 'H' && b.doc.Nodes[entry.leaf].Content[0].Entry > 0
+}
+
 // markReferences makes each run of bibliography entries (paragraphs the model marks as entries or
-// that open with a bracketed label) an L, each paragraph an LI with its label as Lbl. A run is at
-// least two paragraphs long.
+// that open with a bracketed label) an L, each entry an LI with its label as Lbl and all its
+// paragraphs in one LBody. A run is at least two entries long, or an entry alone right behind a heading that the bibliography
+// goes on under ("References II").
 func (b *builder) markReferences(element *selem) {
-	label := b.referenceEntry
 	for _, kid := range element.kids {
 		b.markReferences(kid)
 	}
-	var out []*selem
-	for start := 0; start < len(element.kids); {
-		end := start
-		for ; end < len(element.kids); end++ {
-			if _, ok := label(element.kids[end]); !ok {
-				break
+	var out, list []*selem
+	listed := false
+	closeRun := func() {
+		if len(list) > 1 || len(list) == 1 && listed && b.underHeading(out, list[0].kids[1].kids[0]) {
+			listed = true
+			for _, item := range list {
+				opening := item.kids[1].kids[0]
+				b.textLabels[opening.leaf], _ = b.referenceEntry(opening)
+				item.kids[0] = b.leaf("Lbl", labelLeaf(opening.leaf))
+			}
+			out = append(out, &selem{role: "L", kids: list})
+		} else if len(list) == 1 {
+			out = append(out, list[0].kids[1].kids...)
+		}
+		list = nil
+	}
+	for _, kid := range element.kids {
+		if len(list) > 0 {
+			if body := list[len(list)-1].kids[1]; b.continuesReference(body.kids[0], kid) {
+				body.kids = append(body.kids, kid)
+				continue
 			}
 		}
-		if end-start < 2 {
-			out = append(out, element.kids[start])
-			start++
+		if _, entry := b.referenceEntry(kid); !entry {
+			closeRun()
+			out = append(out, kid)
 			continue
 		}
-		list := &selem{role: "L"}
-		for _, kid := range element.kids[start:end] {
-			b.textLabels[kid.leaf], _ = label(kid)
-			list.kids = append(list.kids, &selem{role: "LI", kids: []*selem{b.leaf("Lbl", labelLeaf(kid.leaf)),
-				{role: "LBody", kids: []*selem{kid}}}})
-		}
-		out = append(out, list)
-		start = end
+		list = append(list, &selem{role: "LI", kids: []*selem{nil, {role: "LBody", kids: []*selem{kid}}}})
 	}
+	closeRun()
 	element.kids = out
 }
 
@@ -183,9 +292,20 @@ func (b *builder) markTitle(root *selem) {
 	if len(want) == 0 {
 		return
 	}
+	if b.doc.Frontmatter.TitleInferred {
+		b.markHandTitle(root)
+		return
+	}
 	for index, kid := range root.kids {
 		if kid.role != "P" && kid.role != "Title" {
 			return
+		}
+		if named := b.doc.Frontmatter.TitleBlocks; len(named) > 0 {
+			if kid.leaf == named[0] {
+				root.kids[index] = &selem{role: "Title", kids: []*selem{kid}}
+				return
+			}
+			continue
 		}
 		if kid.leaf == "" || !strings.HasPrefix(letters(b.leafText(kid.leaf)), want) {
 			continue
@@ -195,6 +315,21 @@ func (b *builder) markTitle(root *selem) {
 		}
 		return
 	}
+}
+
+// markHandTitle makes the paragraphs of a title set by hand (decision 216), the lines of one, a Title holding them all. A picture may stand
+// before them.
+func (b *builder) markHandTitle(root *selem) {
+	named := b.doc.Frontmatter.TitleBlocks
+	first := slices.IndexFunc(root.kids, func(kid *selem) bool { return kid.leaf != "" && kid.leaf == named[0] })
+	if first < 0 || first+len(named) > len(root.kids) {
+		return
+	}
+	lines := slices.Clone(root.kids[first : first+len(named)])
+	if !slices.EqualFunc(lines, named, func(kid *selem, id string) bool { return kid.role == "P" && kid.leaf == id }) {
+		return
+	}
+	root.kids = slices.Replace(root.kids, first, first+len(named), &selem{role: "Title", kids: lines})
 }
 
 // titleMarks bounds the characters a title paragraph may print after the title (\thanks marks).
@@ -223,7 +358,8 @@ func (b *builder) leafText(leaf string) string {
 // markContents wraps each run of contents entries among an element's kids, and its descendants', in
 // a TOC with a TOCI for each: paragraphs that print a heading of the document and a page number.
 // A run is at least two entries long. Each TOCI refers to its heading (/Ref, PDF/UA-2 8.2.5.8): the
-// first heading of its name no entry took yet.
+// first heading of its name no entry took yet. More entries with one name than headings that have it leave no telling which is the short
+// title of another heading (\section[Results]{Preliminary results}): they refer to none, and settleContents takes them out.
 func (b *builder) markContents(element *selem) {
 	headings := b.headingTexts()
 	if len(headings) == 0 {
@@ -236,24 +372,45 @@ func (b *builder) markContents(element *selem) {
 		}
 		return namesHeading(headings, b.leafText(kid.leaf))
 	}
-	target := func(name string) *selem {
+	target := func(name string, claims int) *selem {
 		ids := headings[name]
+		if claims > len(ids) {
+			return nil
+		}
 		index := min(taken[name], len(ids)-1)
 		taken[name]++
 		return b.leaves[ids[index]]
+	}
+	place := func(heading *selem) int {
+		return slices.IndexFunc(b.doc.BlockOrder, func(id string) bool { return b.leaves[id] == heading })
 	}
 	var walk func(*selem)
 	walk = func(parent *selem) {
 		for _, kid := range parent.kids {
 			walk(kid)
 		}
-		parent.kids = contentsRuns(parent.kids, entry, target)
+		parent.kids = contentsRuns(parent.kids, entry, target, place)
 	}
 	walk(element)
 }
 
+// dropCrossed takes the heading from the entries of a list that refer to one out of the order of the others: an entry is the short title
+// of another heading then.
+func dropCrossed(entries []*selem, place func(*selem) int) {
+	entries = slices.DeleteFunc(slices.Clone(entries), func(entry *selem) bool { return entry.ref == nil })
+	places := make([]int, len(entries))
+	for index, entry := range entries {
+		places[index] = place(entry.ref)
+	}
+	for index, out := range paperdoc.OutOfOrder(places) {
+		if out {
+			entries[index].ref = nil
+		}
+	}
+}
+
 // contentsRuns replaces each run of at least two entries in kids by a TOC.
-func contentsRuns(kids []*selem, entry func(*selem) string, target func(string) *selem) []*selem {
+func contentsRuns(kids []*selem, entry func(*selem) string, target func(name string, claims int) *selem, place func(*selem) int) []*selem {
 	var out []*selem
 	for start := 0; start < len(kids); {
 		end := start
@@ -266,9 +423,14 @@ func contentsRuns(kids []*selem, entry func(*selem) string, target func(string) 
 			continue
 		}
 		contents := &selem{role: "TOC"}
+		claims := map[string]int{}
 		for _, kid := range kids[start:end] {
-			contents.kids = append(contents.kids, &selem{role: "TOCI", kids: []*selem{kid}, ref: target(entry(kid))})
+			claims[entry(kid)]++
 		}
+		for _, kid := range kids[start:end] {
+			contents.kids = append(contents.kids, &selem{role: "TOCI", kids: []*selem{kid}, ref: target(entry(kid), claims[entry(kid)])})
+		}
+		dropCrossed(contents.kids, place)
 		out = append(out, contents)
 		start = end
 	}
@@ -343,8 +505,8 @@ func (b *builder) headingTexts() map[string][]string {
 			bareText = h.Semantics.HeadingParts.Title
 		}
 		full, bare := letters(text), letters(bareText)
-		for _, form := range []string{full, bare} {
-			if form != "" && (form == full || bare != full) {
+		for _, form := range slices.Compact([]string{full, bare}) {
+			if form != "" {
 				texts[form] = append(texts[form], id)
 			}
 		}

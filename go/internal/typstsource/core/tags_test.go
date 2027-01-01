@@ -13,8 +13,8 @@ func TestTagsTagTextParentsAndEquationLabels(t *testing.T) {
 	text := func(s string) *string { return &s }
 	ctx := New(DocFacts{Nodes: map[string]*paperdoc.Node{"m": {ID: "m", MathML: text(`<math><mo>†</mo></math>`)}}}, nil)
 	ctx.Tags.Reset()
-	ctx.Tags.Add("d", "(1)", []string{"a"})
-	ctx.Tags.Add("d", "(2)", []string{"b", "c"})
+	ctx.Tags.Add("d", "(1)", nil, []string{"a"})
+	ctx.Tags.Add("d", "(2)", nil, []string{"b", "c"})
 	if tags, labels := ctx.Tags.Of("d"), ctx.Tags.LabelsOf("d"); len(tags) != 2 || tags[1] != "(2)" || len(labels) != 3 {
 		t.Fatalf("Tags = %v, %v", tags, labels)
 	}
@@ -27,10 +27,16 @@ func TestTagsTagTextParentsAndEquationLabels(t *testing.T) {
 	if tag, ok := ctx.TagText([]*paperdoc.Span{{Type: "math", Node: text("m")}}); !ok || tag != "†" {
 		t.Fatalf("bare math tag = %q, %v", tag, ok)
 	}
-	ctx.Parents = NewParents(map[string]string{"c": "p"})
-	ctx.Parents.Set("p", "root")
+	ctx.Parents = NewParents(map[string]string{"c": "p", "p": "root"})
 	if parent, ok := ctx.Parents.ID("c"); !ok || parent != "p" || ctx.Parents.Of("p") != "root" || ctx.Parents.Of("x") != "" {
 		t.Fatal("parent index wrong")
+	}
+	children := map[string][]string{"root": {"p", "q"}, "p": {"c", "d", "c", "e"}}
+	ctx.Parents = IndexTree([]string{"p", "root"}, func(id string) []string { return children[id] })
+	for id, want := range map[string]string{"c": "d", "d": "c", "e": "", "p": "q", "q": "", "root": ""} {
+		if got := ctx.Parents.Next(id); got != want {
+			t.Errorf("behind %s stands %q, want %q", id, got, want)
+		}
 	}
 	ctx.Labels.MarkEquation("eq")
 	if !ctx.Labels.Equation("eq") || ctx.Labels.Equation("other") {

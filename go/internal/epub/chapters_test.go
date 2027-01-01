@@ -44,7 +44,7 @@ func TestSplitBookByChapters(t *testing.T) {
 	}
 	// Each chapter file holds its own pages' markers; the page list links across the files, and the
 	// page after the text ends the last chapter (decision 130).
-	pages := markPages(documents, []PageMark{{Page: 1, Label: "i", Node: "front"}, {Page: 2, Label: "1", Node: "p1"}, {Page: 3, Label: "2", Node: "p2"}, {Page: 4, Label: "3"}})
+	pages, _ := markPages(documents, []PageMark{{Page: 1, Label: "i", Node: "front"}, {Page: 2, Label: "1", Node: "p1"}, {Page: 3, Label: "2", Node: "p2"}, {Page: 4, Label: "3"}})
 	hrefs := []string{}
 	for _, entry := range pages {
 		hrefs = append(hrefs, entry.href)
@@ -72,7 +72,7 @@ func TestJoinedHeadingDestination(t *testing.T) {
 		`Back to `, `<a href="#h1">Earlier</a> Back to `,
 	).Replace(samplePage)
 	p := preparePage(input)
-	docs, reason := splitPage(p)
+	docs, reason := splitPage(p, nil)
 	if reason != "" || len(docs) != 3 {
 		t.Fatalf("documents %d, reason %q", len(docs), reason)
 	}

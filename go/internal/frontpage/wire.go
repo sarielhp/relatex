@@ -40,6 +40,12 @@ func (fm *Frontmatter) Map() map[string]any {
 		"source":      map[string]any{"path": fm.Source.Path, "sha256": fm.Source.SHA256},
 		"decorations": EncodeDecorations(fm.Decorations), "links": encodeExternalLinks(fm.Links),
 	}
+	if len(fm.TitleBlocks) > 0 {
+		front["title_blocks"] = stringsToAny(fm.TitleBlocks)
+	}
+	if fm.TitleInferred {
+		front[TitleInferredKey] = true
+	}
 	if fm.HasAbstract {
 		front["abstract"] = fm.Abstract
 	}
@@ -91,6 +97,14 @@ func decodeDecorationRecords(list []any, strict bool) []Decoration {
 		if hasRuns {
 			names = append(names, "runs")
 		}
+		rawLinks, hasLinks := row["links"]
+		if hasLinks {
+			names = append(names, "links")
+		}
+		rawImages, hasImages := row["images"]
+		if hasImages {
+			names = append(names, "images")
+		}
 		id, _ := row["id"].(string)
 		src, _ := row["source"].(string)
 		text, isStr := row["text"].(string)
@@ -104,6 +118,12 @@ func decodeDecorationRecords(list []any, strict bool) []Decoration {
 		dec := Decoration{ID: id, Page: page, Source: src, Candidate: cand, Glyphs: glyphs, Text: text, HasRuns: hasRuns, Invalid: invalid}
 		if hasRuns {
 			dec.Runs = decodeDecorationRuns(rawRuns, strict)
+		}
+		if hasLinks {
+			dec.Links = decodeDecorationLinks(rawLinks, strict)
+		}
+		if hasImages {
+			dec.Images = decodeDecorationImages(rawImages, strict)
 		}
 		out[index] = dec
 	}
@@ -168,6 +188,7 @@ func decorationToMap(dec Decoration) map[string]any {
 		}
 		m["runs"] = runs
 	}
+	addNoticeMedia(m, dec)
 	return m
 }
 

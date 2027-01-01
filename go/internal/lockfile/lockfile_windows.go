@@ -15,9 +15,12 @@ const (
 	rangeHigh = ^uint32(0)
 )
 
-// lock is LockFileEx, exclusive, failing at once unless wait: held false when another holds it.
-func lock(file *os.File, wait bool) (bool, error) {
-	flags := uint32(windows.LOCKFILE_EXCLUSIVE_LOCK)
+// lock is LockFileEx, exclusive unless shared, failing at once unless wait: held false when another holds it.
+func lock(file *os.File, shared, wait bool) (bool, error) {
+	var flags uint32
+	if !shared {
+		flags = windows.LOCKFILE_EXCLUSIVE_LOCK
+	}
 	if !wait {
 		flags |= windows.LOCKFILE_FAIL_IMMEDIATELY
 	}

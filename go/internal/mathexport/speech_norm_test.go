@@ -28,6 +28,17 @@ func TestNormBars(t *testing.T) {
 			"<mrow><mo fence='true' form='prefix' stretchy='false'>‖</mo><mi>𝑢</mi>" +
 				"<mo fence='true' form='postfix' stretchy='false'>‖</mo></mrow><mi>𝑣</mi>" +
 				`<mo stretchy='false'>‖</mo>`},
+		{"a norm in a norm", `<mi>‖</mi><mi>‖</mi><mi>𝑢</mi><msub><mi>‖</mi><mi>𝑎</mi></msub><mo>+</mo><mi>‖</mi><mi>𝑣</mi><mi>‖</mi><msub><mi>‖</mi><mi>𝑐</mi></msub>`,
+			"<mo stretchy='false'>‖</mo><mrow><mo stretchy='false'>‖</mo><mi>𝑢</mi><msub><mo stretchy='false'>‖</mo><mi>𝑎</mi></msub></mrow><mo>+</mo>" +
+				"<mrow><mo fence='true' form='prefix' stretchy='false'>‖</mo><mi>𝑣</mi><mo fence='true' form='postfix' stretchy='false'>‖</mo></mrow>" +
+				"<msub><mo stretchy='false'>‖</mo><mi>𝑐</mi></msub>"},
+		{"the norm of a dot", `<mi>‖</mi><mo>⋅</mo><mi>‖</mi>`, "<mrow><mo fence='true' form='prefix' stretchy='false'>‖</mo><mo>⋅</mo>" +
+			"<mo fence='true' form='postfix' stretchy='false'>‖</mo></mrow>"},
+		{"the norm of a dot beside another", `<mi>‖</mi><mo>⋅</mo><msup><mi>‖</mi><mn>2</mn></msup><mo>+</mo><mi>𝑢</mi>`,
+			"<mrow><mo stretchy='false'>‖</mo><mo>⋅</mo><msup><mo stretchy='false'>‖</mo><mn>2</mn></msup></mrow><mo>+</mo><mi>𝑢</mi>"},
+		{"two norms", `<mi>‖</mi><mi>𝑢</mi><mi>‖</mi><mi>‖</mi><mi>𝑣</mi><mi>‖</mi>`, "<mrow><mo fence='true' form='prefix' stretchy='false'>‖</mo><mi>𝑢</mi>" +
+			"<mo fence='true' form='postfix' stretchy='false'>‖</mo></mrow>" +
+			"<mrow><mo fence='true' form='prefix' stretchy='false'>‖</mo><mi>𝑣</mi><mo fence='true' form='postfix' stretchy='false'>‖</mo></mrow>"},
 		{"the parens inside a pair group with what they enclose",
 			`<mi>‖</mi><mo lspace="0" rspace="0" stretchy="false">(</mo><mi>𝑥</mi>` +
 				`<mo lspace="0" rspace="0" stretchy="false">)</mo><mi>‖</mi>`,

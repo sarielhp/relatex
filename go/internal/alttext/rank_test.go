@@ -687,7 +687,7 @@ func TestRankedPlacementShowsCurrentReading(t *testing.T) {
 		figs := figdesc.Occurrences("../../..", doc)
 		group := figdesc.GroupFigures(figs)[0]
 		ranked := q.Rank(figs, sidecar)
-		page := renderReview([]*figdesc.Figure{group}, States([]*figdesc.Figure{group}, sidecar), &ranked)
+		page := renderReview([]*figdesc.Figure{group}, States([]*figdesc.Figure{group}, sidecar), &ranked, "")
 		_, uses, _ := strings.Cut(page, "Check all 2 uses")
 		list, _, _ := strings.Cut(uses, "</ol>")
 		if strings.Contains(list, "The line falls.") == tc.override || strings.Contains(list, "id=\"placement-2\"") != tc.override ||

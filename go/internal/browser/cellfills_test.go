@@ -43,7 +43,7 @@ func TestObservedCellDestinationMustMatch(t *testing.T) {
 			observed["id"] = tc.seen
 		}
 		check := func() (err error) {
-			defer verificationError(&err)
+			defer judged(&err, new(bool))
 			attrs := checkCellAnchor(readCell(observed), tc.want, false, []string{"style"})
 			if slices.Contains(attrs, "id") != (tc.want != "") {
 				t.Fatal(attrs)
@@ -64,7 +64,7 @@ func TestCanonicalCellNeedsNegativeTabIndex(t *testing.T) {
 		}
 		for _, focus := range []bool{false, true} {
 			check := func() (err error) {
-				defer verificationError(&err)
+				defer judged(&err, new(bool))
 				attrs := checkCellAnchor(readCell(observed), "cell", focus, []string{"style"})
 				if slices.Contains(attrs, "tabindex") != focus {
 					t.Fatal(attrs)

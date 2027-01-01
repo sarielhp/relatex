@@ -10,11 +10,21 @@ local M = {}
 local fields = {'head', 'nucleus', 'sub', 'sup', 'num', 'denom', 'degree',
   'display', 'text', 'script', 'scriptscript', 'accent', 'bot_accent', 'left', 'right'}
 
+-- What is known of the signs painted under a matrix, by their elements (relatex-external-boxes.lua): a copy of a tree takes it along.
+M.repainted = setmetatable({}, {__mode = 'k'})
+function M.carry(value, result)
+  local known = M.repainted[value]
+  if not known then return end
+  M.repainted[result] = {}
+  for key, part in pairs(known) do M.repainted[result][key] = part end
+end
+
 local function copy_value(value, seen)
   if type(value) ~= 'table' then return value end
   if seen[value] then return seen[value] end
   local result = {}
   seen[value] = result
+  M.carry(value, result)
   for key, child in pairs(value) do result[key] = copy_value(child, seen) end
   return result
 end
@@ -114,6 +124,184 @@ end
 function M.movable_limits(list)
   noad_kinds()
   movable_limits(list)
+end
+
+-- TeX sets a binary sign without an atom to join before it, the minus of $-t$, as an ordinary atom, with no space after it. LuaMML
+-- does the same (cleanup_mathbin) after a relation, another sign, a bracket or \log, but misses the sign that opens a list and one after
+-- \left, \middle or an operator with limits, and takes \left for a closing delimiter, with the space of one after it. On the copy only,
+-- such a sign becomes a closing atom: it stays an operator in LuaMML's tree, and what follows has the space it has after an ordinary
+-- atom. (What precedes has not, but in these places LuaMML writes no space there.) \left gets the class of an opening delimiter.
+-- Slot "6E of the symbols is left alone: its class tells \setminus from \backslash.
+-- What stands before an atom: MISSED, nothing a sign could join, unseen by LuaMML; SEEN, the same, seen; JOINED, an atom it joins to.
+local MISSED, SEEN, JOINED = 1, 2, 3
+local classes, after_kind, others, left_fence, right_fence, fence
+local function atom_kinds()
+  if classes then return end
+  classes, after_kind, others = {}, {}, {}
+  for subtype, name in pairs(node.subtypes('noad')) do classes[name], after_kind[subtype] = subtype, SEEN end
+  for _, name in ipairs({'ord', 'close', 'inner', 'under', 'over', 'vcenter'}) do
+    if classes[name] then after_kind[classes[name]] = JOINED end
+  end
+  after_kind[classes.opdisplaylimits] = MISSED
+  for _, name in ipairs({'accent', 'radical', 'fraction'}) do others[node.id(name)] = true end
+  for subtype, name in pairs(node.subtypes('fence') or {}) do
+    if name == 'left' then left_fence = subtype elseif name == 'right' then right_fence = subtype end
+  end
+  fence = node.id('fence')
+end
+local lone_signs
+local function sign_children(n)
+  for _, field in ipairs(fields) do
+    local child = n[field]
+    if child and node.is_node(child) then
+      if child.id == sub_mlist then lone_signs(child.list, MISSED) else sign_children(child) end
+    end
+  end
+end
+-- before is what stands before the list; what stands before the next atom after it is returned.
+function lone_signs(list, before)
+  for n in node.traverse(list) do
+    if n.id == noad and n.subtype == classes.bin then
+      if before == MISSED and not (n.nucleus and n.nucleus.char == 0x6E) then n.subtype = classes.close end
+      before = before == JOINED and SEEN or JOINED
+    elseif n.id == noad then before = after_kind[n.subtype] or JOINED
+    elseif n.id == fence then
+      before = n.subtype == right_fence and JOINED or MISSED
+      if n.subtype == left_fence and n.class and n.class < 0 then n.class = classes.open end
+    elseif others[n.id] then before = JOINED
+    end
+    sign_children(n)
+  end
+  return before
+end
+function M.lone_signs(list)
+  noad_kinds()
+  atom_kinds()
+  lone_signs(list, MISSED)
+end
+
+-- LuaMML writes movablelimits only on an operator of one character. A name (\min, \operatorname*{ess}) with \limits is
+-- marked the same way: its limits stay above and below in text style too, where those of a plain \min move beside it.
+-- LuaMML writes the letters of a name as a row, or as one mi in fonts it reads as text (stix, acmart's). A name may be made of names
+-- (\mathop{\arg\max}).
+local LIMITS = {munder = true, mover = true, munderover = true}
+local function is_word(token)
+  if token[0] ~= 'mi' or token.mathvariant ~= 'normal' then return false end
+  for _, child in ipairs(token) do if type(child) ~= 'string' then return false end end
+  return utf8.len(table.concat(token)) > 1
+end
+local is_name
+function is_name(row)
+  if is_word(row) then return true end
+  for _, child in ipairs(row) do
+    if type(child) ~= 'table' or child[0] ~= 'mspace' and (child[0] ~= 'mi' or child.mathvariant ~= 'normal') and not is_name(child) then return false end
+  end
+  return row[0] == 'mrow' and #row > 0
+end
+-- Whether a writer joins a base into a name and moves its limits: words of letters, thin spaces between them. A hyphen or a digit parts it.
+local function is_plain_name(tree)
+  if tree[0] == 'mspace' then return tree.width == nil or tree.width == '0.167em' or tree.width == 0 end
+  if tree[0] == 'mi' then
+    for _, text in ipairs(tree) do
+      if type(text) ~= 'string' or text:find('[%z\1-@%[-`{-\127]') then return false end
+    end
+    return true
+  end
+  if tree[0] ~= 'mrow' then return false end
+  for _, child in ipairs(tree) do if type(child) == 'table' and not is_plain_name(child) then return false end end
+  return true
+end
+-- The sign a base is built around, \sum of {\sum}': a browser moves the limits where it is marked. A letter there is none.
+local AROUND = {msub = true, msup = true, msubsup = true, munder = true, mover = true, munderover = true}
+local function moves_by_sign(tree)
+  if tree[0] == 'mo' then
+    local text = tree[1]
+    local code = type(text) == 'string' and utf8.len(text) == 1 and utf8.codepoint(text) or 0
+    return tree.movablelimits == true and code >= 0x2200 and code < 0x2C00
+  end
+  if AROUND[tree[0]] then return type(tree[1]) == 'table' and moves_by_sign(tree[1]) end
+  if tree[0] ~= 'mrow' and tree[0] ~= 'mstyle' then return false end
+  local sole
+  for _, child in ipairs(tree) do
+    if type(child) == 'table' and child[0] ~= 'mspace' then
+      if sole then return false end
+      sole = child
+    end
+  end
+  return sole and moves_by_sign(sole) or false
+end
+local function moves_itself(tree)
+  return tree[0] == 'mo' and tree.movablelimits ~= false or tree[0] == 'mi' and #tree == 1 and type(tree[1]) == 'string' and utf8.len(tree[1]) == 1 or is_plain_name(tree) or moves_by_sign(tree)
+end
+local BESIDE = {munder = 'msub', mover = 'msup', munderover = 'msubsup'}
+-- \displaylimits outside a display is \nolimits: the limits of \varliminf or \mathop{A+B} in a sentence stand beside it (papers/0204).
+-- The formulas of a table were observed by themselves, each in its own style.
+function M.fixed_limits(tree, display)
+  local base = LIMITS[tree[0]] and tree[1]
+  if type(base) == 'table' and base['tex:class'] == 'oplimits' and is_name(base) then base.movablelimits = false end
+  if type(base) == 'table' and base['tex:class'] == 'opdisplaylimits' and not display and not moves_itself(base) then
+    tree[0] = BESIDE[tree[0]]
+  end
+  if tree[0] == 'mtable' then return end
+  if tree[0] == 'mstyle' and tree.displaystyle ~= nil then display = tostring(tree.displaystyle) == 'true' end
+  local scripts = AROUND[tree[0]] or tree[0] == 'mroot'
+  for index, child in ipairs(tree) do
+    if type(child) == 'table' then M.fixed_limits(child, display and tree[0] ~= 'mfrac' and not (scripts and index > 1)) end
+  end
+end
+
+-- A glue of no width that grew in its box (\hbox to 4cm{left\hfill right}) parts two words where it is set as wide as a
+-- space of the font of the letter before it, less what that space may shrink; TeX rounds, hence the hundredth.
+local ROUNDING = 0.99
+function M.set_gap(n, box, id)
+  local found = n.width <= 0 and not n.leader and id and font.getparameters(id)
+  local narrowest = found and (found.space or 0) - (found.space_shrink or 0) or 0
+  return narrowest > 0 and node.effective_glue(n, box) >= narrowest * ROUNDING
+end
+
+-- LuaMML and relatex's own reader of lines (relatex-external-math) take a glue of a box for a space by its natural
+-- width. On the copy only, a glue that parts two words gets the width it is set to; one inside a formula of the box
+-- parts no words.
+local glyph, glue, hlist, vlist, sub_box, math_node
+local function box_kinds()
+  glyph, glue, hlist, vlist = node.id('glyph'), node.id('glue'), node.id('hlist'), node.id('vlist')
+  sub_box, math_node = node.id('sub_box'), node.id('math')
+end
+local grown_spaces
+local function widen(box, line)
+  local n = box.head
+  while n do
+    if n.id == math_node and n.subtype == 0 then
+      line.font, line.gaps = nil, {}
+      n = node.end_of_math(n)
+      if not n then return end
+    elseif n.id == glyph then
+      for _, gap in ipairs(line.gaps) do gap.glue.width = gap.width end
+      line.font, line.gaps = n.font, {}
+    elseif n.id == glue and box.id == hlist and M.set_gap(n, box, line.font) then
+      line.gaps[#line.gaps + 1] = {glue = n, width = node.effective_glue(n, box)}
+    elseif n.id == hlist or n.id == vlist then
+      widen(n, n.id == hlist and box.id == hlist and line or {gaps = {}})
+    end
+    n = n.next
+  end
+end
+function grown_spaces(list)
+  for n in node.traverse(list) do
+    for _, field in ipairs(fields) do
+      local child = n[field]
+      if child and node.is_node(child) then
+        if child.id == sub_box and child.head then widen({id = vlist, head = child.head}, {gaps = {}})
+        elseif child.id == sub_mlist then grown_spaces(child.list)
+        elseif child.id ~= hlist and child.id ~= vlist then grown_spaces(child) end
+      end
+    end
+  end
+end
+function M.grown_spaces(list)
+  noad_kinds()
+  box_kinds()
+  grown_spaces(list)
 end
 
 -- LuaMML takes a delimiter whose small character is slot 0 for the null delimiter (\left.), whatever its family, and

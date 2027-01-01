@@ -27,8 +27,10 @@ var CaptionHead = regexp.MustCompile(`\A[ \t\n\v\f\r]*(\p{L}+\.?)[ \t\n\v\f\r]+(
 // ProofHead matches a proof head: "Proof" (or "Proof of ...") and its separator.
 var ProofHead = regexp.MustCompile(`\A[ \t\n\v\f\r]*(Proof(?: of(?:[ \x00][^.:]*(?:\.[0-9][^.:]*)*)?)?)([.:])[ \t\n\v\f\r]*`)
 
-// ProofEnd matches a proof end mark (QED).
-var ProofEnd = regexp.MustCompile(`[ \t\n\v\f\r]*(?:□|∎|QED|\\\[QED\\\])([ \t\n\v\f\r\]]*)\z`)
+// ProofEnd matches a proof's end mark, as text (also a diamond or a triangle, papers/0201 and papers4/1021), as a formula
+// of its own (\hfill $\Box$, papers4/0917) or as a drawn square (\rule{2mm}{2mm}, papers/0157; its width and height) or as
+// the picture the author's \qedsymbol shows (books/0003), and the brackets closed after it.
+var ProofEnd = regexp.MustCompile(`[ \t\n\v\f\r]*(\$[□∎■◊◇◆◀◁]\$|[□∎■◊◇◆◀◁]|QED|\\\[QED\\\]|#box\(image\("[^"\n]*", width: [\d.]+pt, alt: "End of proof"\)\)|#box\(width: ([\d.]+)pt, height: ([\d.]+)pt, baseline: [-\d.]+pt, fill: black\))((?:[ \t\n\v\f\r]|\]\)?)*)\z`)
 
 // NonIdentifier matches characters a theorem identifier cannot keep.
 var NonIdentifier = regexp.MustCompile(`[^a-z0-9]`)
@@ -39,10 +41,18 @@ var AlnumLabel = regexp.MustCompile(`\A[ \t\n\v\f\r]*\([a-zA-Z][0-9]+\)[ \t\n\v\
 // Restated lists the theorem environments whose theorem restates another one.
 var Restated = []string{"restatable", "document"}
 
-// Reserved lists Typst keywords a theorem or name identifier cannot take.
-var Reserved = []string{"align", "block", "box", "cite", "figure", "footnote", "heading", "image", "link", "list", "enum",
+// Reserved lists the keywords and the functions of Typst a theorem or name identifier cannot take: \newtheorem{LET} would define #let,
+// and a theorem named measure or line would hide the function that the writer calls.
+var Reserved = []string{"let", "set", "show", "if", "else", "for", "in", "while", "break", "continue", "return", "import", "include",
+	"context", "and", "or", "not", "none", "auto", "true", "false", "as",
+	"h", "v", "line", "rect", "circle", "path", "place", "pad", "move", "scale", "rotate", "hide", "colbreak", "pagebreak", "parbreak", "linebreak",
+	"counter", "state", "query", "locate", "here", "measure", "layout", "metadata", "label", "numbering", "document", "footnote",
+	"str", "int", "float", "type", "array", "calc", "eval", "sys", "sym", "std", "regex", "rgb", "luma", "black", "white", "red", "blue", "green",
+	"super", "sub", "underline", "overline", "strike", "highlight", "smallcaps", "upper", "lower", "left", "right", "center", "top", "bottom", "horizon",
+	"start", "end", "selector", "arguments", "content", "length", "assert", "panic", "repr", "range", "columns", "bibliography", "bytes", "read",
+	"align", "block", "box", "cite", "figure", "heading", "image", "link", "list", "enum",
 	"table", "terms", "text", "ref", "proof", "abstract", "bibitem", "math", "par", "emph", "strong", "raw", "quote",
-	"outline", "title", "grid", "stack", "page", "place"}
+	"outline", "title", "grid", "stack", "page"}
 
 // MaxKeptRows is a display height in rows (at most this many rows is shorter than about a
 // third of a page, too short to need the break between rows LaTeX allows a

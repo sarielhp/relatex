@@ -8,6 +8,7 @@ import (
 	"github.com/sarielhp/clihelp"
 
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // commandSpec is one command of the program: how its line is read and what it runs.
@@ -51,8 +52,8 @@ func (s *session) specs() []commandSpec {
 	convert := s.convert.spec(false)
 	return []commandSpec{convert, s.convert.replaySpec(), s.withReport(collectSpec(s.root)), s.withReport(exportSpec(s.root, "export")), s.withReport(exportSpec(s.root, "reconstruct")),
 		s.withReport(validateSpec(s.root)), s.withReport(inspectSpec(s.root)), s.withReport(syncSpec(s.root)), s.withReport(capabilitiesSpec(s.root)),
-		s.withReport(layersSpec()), s.withReport(configSpec()), s.withReport(altSpec(s.root)), reviewSpec(s.root), lintSpec(s.root), synctexSpec(s.root), s.withReport(demoSyncSpec()),
-		s.withReport(tagPDFSpec(s.root)), doctorSpec(s.root), bibcleanSpec(), uiSpec()}
+		s.withReport(layersSpec()), s.withReport(configSpec()), s.withReport(altSpec(s.root)), s.withReport(mathSpec(s.root)), reviewSpec(s.root), lintSpec(s.root), synctexSpec(s.root), s.withReport(demoSyncSpec()),
+		s.withReport(tagPDFSpec(s.root)), verifySpec(), doctorSpec(s.root), bibcleanSpec(), uiSpec()}
 }
 
 // app is the program as clihelp reads it: the root converts (`relatex paper.tex`), every other
@@ -96,7 +97,12 @@ func (s *session) runner(spec commandSpec, path []string) func(*clihelp.Context)
 			return nil
 		}
 		if spec.name != "config" {
-			configureTools()
+			settings := configureTools()
+			// relatex ui only waits for relatex-ui, whose web browser may be the user's own: the conversions it
+			// starts look at the computer themselves.
+			if spec.name != "ui" {
+				overload.Configure(settings.Get(overload.Setting))
+			}
 		}
 		s.human = spec.human
 		s.result, s.ran = spec.run(context.Args), true

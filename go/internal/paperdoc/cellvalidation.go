@@ -117,7 +117,7 @@ func hasExtraKey(extra map[string]any, key string) bool {
 }
 
 func (v *validation) validMathTextBox(span *Span) bool {
-	if len(span.Extra) == 0 {
+	if len(span.Extra) == 0 || len(span.Extra) == 1 && span.Extra["page"] == "true" {
 		return true
 	}
 	text, ok := span.Extra["mtext"].(string)

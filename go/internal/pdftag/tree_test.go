@@ -2,6 +2,7 @@ package pdftag
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -137,5 +138,23 @@ func TestStructureElementDictionaryOwnsKidsAndAttributes(t *testing.T) {
 	if !reflect.DeepEqual(element.kids, pdfArray{pdfDict{"/MCID": pdfInt(7)}}) ||
 		!reflect.DeepEqual(element.attributes, pdfDict{"/Rows": pdfArray{pdfInt(2)}}) {
 		t.Fatalf("structure element changed: %+v", element)
+	}
+}
+
+// TestAFormulaInALink: a formula between two pieces of a link's text is the Link's, one before or behind it is not.
+func TestAFormulaInALink(t *testing.T) {
+	piece := func(role string, places ...int) *selem {
+		element := &selem{role: role, leaf: role}
+		for _, at := range places {
+			element.mcrs = append(element.mcrs, mcr{page: 1, first: at})
+		}
+		return element
+	}
+	link, raised, before, behind := piece("Link", 10, 14), piece("Formula", 12), piece("Formula", 5), piece("Formula", 20)
+	host := piece("P", 1, 18)
+	host.kids = []*selem{link, before, raised, behind}
+	order(host)
+	if !slices.Equal(host.kids, []*selem{before, link, behind}) || !slices.Equal(link.kids, []*selem{raised}) {
+		t.Errorf("the host has %d elements, the link %d", len(host.kids), len(link.kids))
 	}
 }

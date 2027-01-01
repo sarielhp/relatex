@@ -49,6 +49,24 @@ func objectRuns(t *testing.T, calls, object string) int {
 	return strings.Count(string(data), "--json-object="+objectArg(object))
 }
 
+// handPDF is a PDF of these objects, numbered from 1; the first is its catalog.
+func handPDF(objects []string) string {
+	var out strings.Builder
+	out.WriteString("%PDF-2.0\n")
+	offsets := []int{}
+	for index, object := range objects {
+		offsets = append(offsets, out.Len())
+		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", index+1, object)
+	}
+	start := out.Len()
+	fmt.Fprintf(&out, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, offset := range offsets {
+		fmt.Fprintf(&out, "%010d 00000 n \n", offset)
+	}
+	fmt.Fprintf(&out, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, start)
+	return out.String()
+}
+
 // writeStreamFixture writes a one-page PDF with a form XObject painted at three CTMs and an
 // image XObject, rewritten by qpdf so its cross-reference table is sound.
 func writeStreamFixture(t *testing.T, qpdf, directory string) string {
@@ -67,21 +85,8 @@ func writeStreamFixture(t *testing.T, qpdf, directory string) string {
 			"/BitsPerComponent 8 /Length 1 >>\nstream\n\x00\nendstream",
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
 	}
-	var out strings.Builder
-	out.WriteString("%PDF-2.0\n")
-	offsets := []int{}
-	for index, object := range objects {
-		offsets = append(offsets, out.Len())
-		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", index+1, object)
-	}
-	start := out.Len()
-	fmt.Fprintf(&out, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
-	for _, offset := range offsets {
-		fmt.Fprintf(&out, "%010d 00000 n \n", offset)
-	}
-	fmt.Fprintf(&out, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, start)
 	raw, pdf := filepath.Join(directory, "raw.pdf"), filepath.Join(directory, "paper.pdf")
-	if err := os.WriteFile(raw, []byte(out.String()), 0o644); err != nil {
+	if err := os.WriteFile(raw, []byte(handPDF(objects)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if message, err := runQPDF(qpdf, "--object-streams=generate", raw, pdf); err != nil {

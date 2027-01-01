@@ -20,12 +20,13 @@ var lengthAttributes = map[string][]string{
 
 // FitToPage makes a formula's absolute point geometry agree with its text on the page: it reaches
 // out for rows that lean left of their box (a stack of aligned display rows, whose box width
-// counts only what stands right of the alignment point), then scales the point lengths by the
+// counts only what stands right of the alignment point), sets centred arrays on their place (centreRows), then scales the point lengths by the
 // ratio of the page's text size (the root font) to the document's body text size in scaled points.
 // A 12pt document keeps its lengths.
 func FitToPage(root *Node, base int64) {
 	for _, node := range root.Descendants() {
 		reachLeft(node)
+		centreRows(node)
 	}
 	if base <= 0 || base == pageRootPoints*65_536 {
 		return

@@ -13,10 +13,10 @@ import (
 	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/typstsource/code"
 	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/inks"
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
 	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
 	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
-	"github.com/sarielhp/relatex/internal/typstsource/typsttables"
 )
 
 // Inline content of the source-faithful writer (TypstSourceInline): styled text,
@@ -56,64 +56,120 @@ var (
 // Inline is TypstSourceInline#inline: spans as markup. skip drops the first characters (see
 // marked).
 func Inline(ctx *core.Ctx, env core.Env, spans []*paperdoc.Span, ownerID string, skip int) string {
-	spans = markup.DropText(spans, skip)
+	spans = picturesAsPlaced(ctx, ownerID, markup.DropText(spans, skip))
+	row, written := tablesInRow(ctx, env, ownerID, spans)
+	if row != "" {
+		return row
+	}
 	baseSize := inlineBaseline(ctx, spans)
 	runs := []run{}
+	grounds := groundsOfWords(ctx, env, spans)
 	for index := 0; index < len(spans); {
 		span := spans[index]
-		if block, end, ok := frameBlock(ctx, env, spans, index); ok {
+		around := onGround(env, grounds, index)
+		if table, ok := written[span]; ok {
+			runs = append(runs, table)
+			index++
+			continue
+		}
+		if block, end, ok := frameBlock(ctx, around, spans, index); ok {
 			runs = append(runs, run{raw: true, text: block})
 			index = end
 			continue
 		}
-		if citeID, ok := spanCitationID(span); ok {
-			end := index
-			for end < len(spans) {
-				nextID, nextOK := spanCitationID(spans[end])
-				if !nextOK || nextID != citeID {
-					break
-				}
-				end++
-			}
-			runs = append(runs, run{raw: true, text: Citation(ctx, spans[index:end], citeID)})
-			index = end
+		if frame, ok := paperdoc.WordFrameAt(spans, index); ok && contrast.FillOfSpan(span) == "" {
+			runs = append(runs, run{raw: true, text: framedWords(ctx, around, spans, frame, groundBefore(ctx, around, spans, index), ownerID)})
+			index = frame.Bottom + 1
 			continue
 		}
-		// An algorithm float written as nested blocks draws its lines' bars and end ticks itself.
-		if env.AlgorithmNesting && code.LineMark(ctx, ownerID, spans, index) {
+		if ground, ok := wordGround(ctx, around, spans, index); ok {
+			runs = append(runs, run{raw: true, text: ground})
 			index++
 			continue
 		}
-		inlinePicture := span.Type == "image" && inlineImageSpan(spans, index)
-		var current run
-		if inlinePicture {
-			// Typst sets a bare image as a block of its own: an image among other spans is an
-			// inline box, keeping its recorded size and baseline in the line (slides/0031).
-			current = run{raw: true, text: inlineImage(ctx, span)}
-		} else {
-			current = inlineRun(ctx, env, span, ownerID, baseSize)
+		if cited, end, ok := citationRun(ctx, spans, index); ok {
+			runs = append(runs, cited)
+			index = end
+			continue
 		}
-		runs = append(runs, current)
+		if line, end, ok := cellDisplay(ctx, around, spans, index, ownerID, baseSize); ok {
+			runs = append(runs, line...)
+			index = end
+			continue
+		}
+		// An algorithm float draws its frame itself, and one written as nested blocks its lines' bars and end ticks.
+		if around.AlgorithmFrame && around.TableDepth == 0 && paperdoc.AcrossRule(span) ||
+			around.AlgorithmNesting && code.LineMark(ctx, ownerID, spans, index) {
+			index++
+			continue
+		}
+		runs = append(runs, spanRun(ctx, around, spans, index, ownerID, baseSize))
 		index++
 	}
 	// A text run that lands at a line start -- the start of the block this inline markup
 	// fills (a table cell, a list item, a caption, a content block), or just after a hard
 	// break -- must not open a heading, list, enum or term there (slides/0018). escape()
 	// already covers the other markup characters everywhere.
-	return strtext.ProtectMarkup(dropTrailingBreaks(terminateReferences(joinRuns(ctx, runs))))
+	return strtext.ProtectMarkup(strtext.DropTrailingBreaks(terminateReferences(joinRuns(ctx, runs))))
 }
 
-// dropTrailingBreaks: a line break ending inline text says nothing (the text ends there) and, before the
-// bracket that closes its content block, reads as an escaped bracket that leaves the block unclosed
-// (headings, theorems and bibliography items ending in \\, papers/0173, papers3/0528, papers6/0284).
-func dropTrailingBreaks(text string) string {
-	for {
-		trimmed := strings.TrimRight(text, " \t\n")
-		if !strings.HasSuffix(trimmed, ` \`) && trimmed != `\` {
-			return text
-		}
-		text = strings.TrimRight(strings.TrimSuffix(trimmed, `\`), " \t\n")
+// onGround returns the environment of a span, with the ground of its word where one is recorded.
+func onGround(env core.Env, grounds []string, index int) core.Env {
+	if grounds != nil && grounds[index] != "" {
+		env.Ground = grounds[index]
 	}
+	return env
+}
+
+// citationRun returns the run of the citation that starts at a span, and the index behind its spans.
+func citationRun(ctx *core.Ctx, spans []*paperdoc.Span, index int) (run, int, bool) {
+	citeID, ok := spanCitationID(spans[index])
+	if !ok {
+		return run{}, 0, false
+	}
+	end := index
+	for end < len(spans) {
+		nextID, nextOK := spanCitationID(spans[end])
+		if !nextOK || nextID != citeID {
+			break
+		}
+		end++
+	}
+	return run{raw: true, text: raisedAsPrinted(spans[index:end], Citation(ctx, spans[index:end], citeID))}, end, true
+}
+
+// spanRun returns the run of one span, a picture among other spans as an inline box.
+func spanRun(ctx *core.Ctx, env core.Env, spans []*paperdoc.Span, index int, ownerID string, baseSize int) run {
+	span := spans[index]
+	if span.Type == "image" && inlineImageSpan(spans, index) {
+		// Typst sets a bare image as a block of its own: an image among other spans is an
+		// inline box, keeping its recorded size and baseline in the line (slides/0031).
+		return run{raw: true, text: InlineImage(ctx, span)}
+	}
+	return inlineRun(ctx, env, span, ownerID, baseSize)
+}
+
+// tallFormula sets a formula with a fraction, a matrix, cases, displayed limits or scripts on tall brackets in a line of text so that it keeps clear of the next lines
+// (ltd-tall). A heading stays plain: its text is a bookmark too.
+func tallFormula(ctx *core.Ctx, ownerID, text string) string {
+	if !strings.HasPrefix(text, "$") || strings.HasPrefix(text, "$ ") || !tallPart.MatchString(text) {
+		return text
+	}
+	if owner := ctx.Doc.Nodes[ownerID]; owner != nil && owner.Type == "heading" {
+		return text
+	}
+	return "#ltd-tall[" + text + "]"
+}
+
+var tallPart = regexp.MustCompile(`\b(?:frac|mat|cases|limits)\(|\bdisplay\(.*?\b(?:sum|product|integral|lim|limsup|liminf|max|min|sup|inf|union|inter|plus\.o|times\.o)[_^]|size: #[0-9.]+em\)+[_^]`)
+
+// iconSign is the sign of an icon whose font draws it for its name: Typst's own fonts have the envelope beside an author's name, but
+// not that font (LIPIcs, papers4/1021).
+func iconSign(span *paperdoc.Span, text string) string {
+	if span.Style == nil || !strings.HasPrefix(strings.ToLower(strtext.PtrText(span.Style.Family)), "fontawesome") || strings.TrimSpace(text) != "Envelope" {
+		return text
+	}
+	return strings.Replace(text, "Envelope", "\u2709", 1)
 }
 
 func inlineRun(ctx *core.Ctx, env core.Env, span *paperdoc.Span, ownerID string, baseSize int) run {
@@ -124,19 +180,21 @@ func inlineRun(ctx *core.Ctx, env core.Env, span *paperdoc.Span, ownerID string,
 			return run{raw: true, text: ` \ `}
 		}
 		style := styleOfSpan(env, span)
+		style.color = declared(ctx, inks.Shown(ctx, env, span), ownerID)
 		style.baseSize = baseSize
 		if style.script == "" && style.size == 0 && baseSize > 0 {
 			style.size = baseSize
 		}
-		return run{text: markup.SpokenText(span), style: style, link: strtext.PtrText(span.ExternalLink)}
+		return run{text: iconSign(span, markup.SpokenText(span)), style: style, link: strtext.PtrText(span.ExternalLink)}
 	case "math":
 		text := LinkedFormula(ctx, span, MathRun(ctx, span))
-		if env.ColorText {
-			if ink := markup.SpanInk(strtext.PtrText(span.Color)); ink != "" {
-				text = "#text(fill: rgb(" + strtext.TypstString(ink) + "))[" + text + "]"
-			}
+		if span.Node != nil && ctx.Node(*span.Node).MathGrounds != nil {
+			ctx.Losses.LoseOnce(ownerID, inks.Cells)
 		}
-		return run{raw: true, text: text}
+		if ink := declared(ctx, inks.Formula(ctx, env, span), ownerID); ink != "" {
+			text = "#text(fill: rgb(" + strtext.TypstString(ink) + "))[" + text + "]"
+		}
+		return run{raw: true, text: tallFormula(ctx, ownerID, text)}
 	case "reference":
 		return run{raw: true, text: Reference(ctx, span)}
 	case "note_reference":
@@ -144,27 +202,33 @@ func inlineRun(ctx *core.Ctx, env core.Env, span *paperdoc.Span, ownerID string,
 	case "image":
 		return run{raw: true, text: Image(ctx, span)}
 	case "table_grid":
-		return run{raw: true, text: typsttables.Table(ctx, env, span.Grid)}
+		return run{raw: true, text: Table(ctx, env, span.Grid)}
 	case "symbol":
 		// An author's QED mark shows its image (decision 176).
 		if span.Image != nil {
-			return run{raw: true, text: Image(ctx, span.Image)}
+			return run{raw: true, text: inLine(Image(ctx, span.Image))}
 		}
 		text := strtext.Escape(strtext.PtrText(span.Text))
-		if env.ColorText {
-			if ink := markup.SpanInk(strtext.PtrText(span.Color)); ink != "" {
-				text = "#text(fill: rgb(" + strtext.TypstString(ink) + "))[" + text + "]"
-			}
+		if ink := declared(ctx, inks.Shown(ctx, env, span), ownerID); ink != "" {
+			text = "#text(fill: rgb(" + strtext.TypstString(ink) + "))[" + text + "]"
 		}
 		return run{raw: true, text: text}
 	case "rule":
 		if !markup.DrawnRule(span) || contrast.FillOfSpan(span) != "" {
 			return run{raw: true}
 		}
-		return run{raw: true, text: ruleMarkup(span)}
+		return run{raw: true, text: lineRule(ctx, span)}
 	}
 	stagefail.Fail("Unsupported inline node for Typst: %s in %s", span.Type, ownerID)
 	return run{}
+}
+
+// declared is the colour of an ink; what it leaves out is recorded as lost.
+func declared(ctx *core.Ctx, ink inks.Ink, ownerID string) string {
+	if ink.Loss != "" {
+		ctx.Losses.LoseOnce(ownerID, ink.Loss)
+	}
+	return ink.Color
 }
 
 // InlineRun is one span's markup text in the block ownerID.
@@ -279,6 +343,19 @@ func ruleLength(sp int64) string {
 	return strconv.FormatFloat(strtext.RubyRound(geometry.SPToBP(float64(sp))), 'f', -1, 64) + "pt"
 }
 
+// lineRule is a rule in a line of text: one longer than the only column of the page stops at its edge (a frame's rule
+// of a paper LaTeX set in two columns and Typst sets in one, papers6/0783).
+func lineRule(ctx *core.Ctx, span *paperdoc.Span) string {
+	flat := *span.WidthSP > *span.HeightSP+*span.DepthSP
+	if !flat || ctx.Page.Columns != 1 || geometry.SPToBP(float64(*span.WidthSP)) <= ctx.Page.ColumnWidthPt()+1 {
+		return ruleMarkup(span)
+	}
+	cut := *span
+	column := geometry.BPToSP(ctx.Page.ColumnWidthPt())
+	cut.WidthSP = &column
+	return ruleMarkup(&cut)
+}
+
 // ruleMarkup: a recorded rule span as decision 059 draws it -- a filled box of its recorded
 // width, height plus depth and baseline at its depth, in its recorded ink (black when none),
 // keeping its place in the text line; its recorded margins are #h().
@@ -332,8 +409,7 @@ func styleOf(span *paperdoc.Span, upright bool) textStyle {
 	}
 }
 
-// styleOfSpan is styleOf with the span's recorded colour where this writer keeps it
-// (algorithm bodies: a comment marker's following text keeps its ink and weight).
+// styleOfSpan is styleOf with the span's own colour in code and in captions between rules; inks.Shown has the rule for the text.
 func styleOfSpan(env core.Env, span *paperdoc.Span) textStyle {
 	style := styleOf(span, env.Upright)
 	if env.ColorText {
@@ -429,7 +505,9 @@ func joinRuns(ctx *core.Ctx, runs []run) string {
 }
 
 // ended: text right after an embedded call that starts with ( [ . or ; would continue it (or lose
-// its semicolon): end the call with ;.
+// its semicolon): end the call with ;. A float note carried behind its reference (floatNote) is
+// written elsewhere (ReleaseFloatNotes), so the call that meets the text is the one before it
+// (papers6/0316: "question#footnote(<fn-1>)(top)" did not compile).
 // The text that follows is the next piece that writes anything: a rule span that writes nothing
 // (undrawn or a fill) between them writes nothing, so `#raw("…")` and "(1)" still meet
 // (books/0001: a listing, a rule, its tag).
@@ -443,8 +521,12 @@ func ended(pieces []string) []string {
 				break
 			}
 		}
-		if callPiece.MatchString(piece) && callEnd.MatchString(piece) && callFollow.MatchString(following) {
-			result[index] = strtext.Rstrip(piece) + ";"
+		call, carried := piece, ""
+		if at := strings.Index(piece, FloatNoteOpen); at >= 0 {
+			call, carried = piece[:at], piece[at:]
+		}
+		if callPiece.MatchString(call) && callEnd.MatchString(call) && callFollow.MatchString(following) {
+			result[index] = strtext.Rstrip(call) + ";" + carried
 		} else {
 			result[index] = piece
 		}
@@ -565,4 +647,12 @@ func frameSides(spans []*paperdoc.Span, index int) ([]*paperdoc.Span, int) {
 		index = skipBlankSpans(spans, index+1)
 	}
 	return sides, index
+}
+
+// inLine sets an image among the words of its line: Typst starts a paragraph of its own for a bare one.
+func inLine(image string) string {
+	if bare, ok := strings.CutPrefix(image, "#image("); ok {
+		return "#box(image(" + bare + ")"
+	}
+	return "#box[" + image + "]"
 }

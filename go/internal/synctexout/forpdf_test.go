@@ -46,6 +46,12 @@ func TestSynctexRefusesAnotherPDFAndTakesTheSameBuild(t *testing.T) {
 		!strings.HasSuffix(err.Error(), "; paper.synctex.gz left as it was") {
 		t.Fatalf("refusal %v", err)
 	}
+	if refused.Kept != filepath.Join(directory, "_synctex", "refused.pdf") || !strings.Contains(err.Error(), "kept at "+refused.Kept) {
+		t.Fatalf("kept %q in %v", refused.Kept, err)
+	}
+	if kept, err := os.ReadFile(refused.Kept); err != nil || string(kept) != "%PDF-ours" {
+		t.Fatalf("kept file %q, %v", kept, err)
+	}
 	built.PDF = []byte("%PDF-theirs")
 	if err := built.Verify(pdf); err != nil {
 		t.Fatalf("the same build is taken: %v", err)

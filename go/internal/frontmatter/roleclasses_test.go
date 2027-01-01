@@ -86,7 +86,7 @@ func TestRoleRecordOfTheSecondWaveClasses(t *testing.T) {
 // A beamer \institute's date and version lines ("Last updated on" then \today, slides/0005) are no affiliation; an
 // institute line is.
 func TestDateLine(t *testing.T) {
-	for _, line := range []string{"November 21, 2026", "21 ottobre 2026", "Last updated on", "Updated:", "2026-11-21", "Version 1.2"} {
+	for _, line := range []string{"November 21, 2026", "27th December 2026", "December 1st, 2026", "21 ottobre 2026", "Last updated on", "Updated:", "2026-11-21", "Version 1.2"} {
 		if !dateLine(line) {
 			t.Errorf("%q is a date line", line)
 		}

@@ -36,7 +36,7 @@ func strokeCompanion(use *element, matrix [6]float64) float64 {
 		}
 		width = value
 	}
-	return width * math.Sqrt(math.Abs(matrix[0]*matrix[3]-matrix[1]*matrix[2])) / 2
+	return width * math.Sqrt(math.Abs(float64(matrix[0]*matrix[3])-float64(matrix[1]*matrix[2]))) / 2
 }
 
 // A glyph shown in text render mode 1 (stroked, not filled: R's plot symbols, ZapfDingbats "l", set

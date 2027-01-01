@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 )
 
 // The items of a reading partition: how each flow item becomes a span of its block.
@@ -14,6 +15,9 @@ func (e *Evidence) observeItem(item *FlowItem, owner *FlowCandidate, page any) e
 	}
 	e.dropRunInMark(item)
 	e.dropRunInReference(item)
+	if item.Citation.HasCitationLink {
+		item.Reference = nil // the link of a \cite inside another link's text is the inner, nearer one
+	}
 	e.recordedSpaceBefore(item, owner)
 	itemType := item.Type
 	if (truthy(item.NoteMark) || truthy(item.NoteNumber)) && itemType != "text" && itemType != "math" {
@@ -180,21 +184,32 @@ func (e *Evidence) validateExternalLink(item *FlowItem, owner *FlowCandidate) er
 	// A link around a graphic, inside another link, or to a target no reader can follow is
 	// dropped; its content reads without it.
 	item.HasExternalLink, item.ExternalLink, item.ExternalLinkRaw = false, 0, nil
-	e.dropExternalLink(link)
+	e.dropExternalLink(link, "link around a graphic or another link")
 	return nil
 }
 
-// dropExternalLink records a link the reading does not keep, once.
-func (e *Evidence) dropExternalLink(link *ExternalLink) {
+// dropExternalLink records a link the reading does not keep, once; why says so for a link whose target is a good one.
+func (e *Evidence) dropExternalLink(link *ExternalLink, why string) {
 	if includes(e.droppedLinks, link.Link) {
 		return
 	}
 	e.droppedLinks = append(e.droppedLinks, link.Link)
 	reason := link.Unsupported
 	if !link.HasUnsupported {
-		reason = "link around a graphic or another link"
+		reason = why
 	}
 	e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "unsupported_external_link", Href: link.Href, Reason: reason})
+}
+
+// dropPictureReference declares, once for each place, that a picture set as a link to it (\hyperref[x]{\includegraphics..}) is none here.
+func (e *Evidence) dropPictureReference(reference any) {
+	definition, ok := e.references.Get(reference)
+	if !ok || includes(e.droppedLinks, definition.Target) {
+		return
+	}
+	e.droppedLinks = append(e.droppedLinks, definition.Target)
+	place := strings.TrimPrefix(toS(definition.Target), handSetPrefix)
+	e.diagnostics = append(e.diagnostics, &Diagnostic{Code: "unsupported_external_link", Href: place, Reason: "link around a graphic"})
 }
 
 func (e *Evidence) appendSpace(block *Block, item *FlowItem) error {
@@ -206,6 +221,9 @@ func (e *Evidence) appendSpace(block *Block, item *FlowItem) error {
 
 // objectAppended: symbols, images and pictures are single spans, not text.
 func (e *Evidence) objectAppended(block *Block, item *FlowItem, owner *FlowCandidate, page any) (bool, error) {
+	if item.Type == "image" || item.Type == "graphic" {
+		e.dropPictureReference(item.Reference)
+	}
 	switch item.Type {
 	case "symbol":
 		return true, e.appendSymbol(block, item, owner)
@@ -368,7 +386,7 @@ func (e *Evidence) appendRule(block *Block, item *FlowItem, size []any) error {
 }
 
 func (e *Evidence) proseBlock(owner *FlowCandidate, page any) *Block {
-	if host := e.callHosts[noteCall(owner)]; host != nil {
+	if host := e.callHosts[noteCall(owner)].block; host != nil {
 		host.Pages = union(host.Pages, page)
 		return host
 	}
@@ -381,19 +399,10 @@ func (e *Evidence) proseBlock(owner *FlowCandidate, page any) *Block {
 	id := owner.Owner
 	key := blockKey{id, e.ownerUses[id]}
 	origin := e.labelOwner(owner)
-	if previous, ok := e.lastKeys[part]; last == nil || !ok || !equalValues(previous.owner, key.owner) || previous.uses != key.uses ||
-		last.Type == "display_math" || (owner.leadingLabel != nil && last.Entity != e.floatOf(origin.Entity)) {
-		if ok && e.canJoinCellBox(last, previous.owner, owner) {
-			e.lastKeys[part] = key
-			last.Pages = union(last.Pages, page)
-			return last
-		}
-		if headingContinues(last, owner) {
-			push(last, lineBreak())
-			e.lastKeys[part] = key
-			last.Pages = union(last.Pages, page)
-			return last
-		}
+	previous, ok := e.lastKeys[part]
+	ends := last == nil || !ok || !equalValues(previous.owner, key.owner) || previous.uses != key.uses ||
+		last.Type == "display_math" || (owner.leadingLabel != nil && last.Entity != e.floatOf(origin.Entity))
+	if ends && !e.goesOn(last, previous.owner, ok, owner) {
 		previousBlock := last
 		last = e.newBlock(origin.Role, owner, page)
 		if previousBlock != nil && !opensWithLabel(owner) {
@@ -407,6 +416,23 @@ func (e *Evidence) proseBlock(owner *FlowCandidate, page any) *Block {
 	e.lastBlocks[part] = last
 	last.Pages = union(last.Pages, page)
 	return last
+}
+
+// goesOn reports whether the text of another owner still belongs to the last block, whose own text was previousID if one is known, and
+// makes the block ready for it: a line of a heading begins a new line, and the rest of a paragraph is no start of one.
+func (e *Evidence) goesOn(last *Block, previousID any, known bool, owner *FlowCandidate) bool {
+	switch {
+	case known && (e.canJoinCellBox(last, previousID, owner) || e.endsFormulaBox(last, previousID, owner) ||
+		e.canJoinTabbingRow(last, previousID, owner) || e.continuesBoxedLine(last, previousID, owner)):
+		return true
+	case headingContinues(last, owner), known && e.titleContinues(last, previousID, owner):
+		push(last, lineBreak())
+		return true
+	case known && e.continuesUnboxedTail(last, previousID, owner):
+		e.paragraphStart, e.captionStart = false, nil
+		return true
+	}
+	return false
 }
 
 // canJoinCellBox reports whether owner is an inline box (an \hbox such as \textsuperscript in a tabular set inside a
@@ -555,7 +581,8 @@ func (e *Evidence) appendNoteMarker(block *Block, item *FlowItem) error {
 		kind = "note_reference"
 		id = item.NoteMark
 	}
-	last := lastSpan(block)
+	place := e.callPlace(block, item)
+	last := spanBefore(block, place)
 	text := noteMarkerSpace(item, last) + item.Text
 	var style *StyleValue
 	if e.textStyles != nil {
@@ -579,7 +606,7 @@ func (e *Evidence) appendNoteMarker(block *Block, item *FlowItem) error {
 	} else {
 		span.Note = id
 	}
-	push(block, e.rememberTableSpan(span))
+	block.Content = slices.Insert(block.Content, place, e.rememberTableSpan(span))
 	return nil
 }
 

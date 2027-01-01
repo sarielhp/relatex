@@ -143,3 +143,74 @@ func inputFlowCandidate(t *testing.T, records []map[string]any, group, role stri
 	}
 	return input.FlowCandidates[0]
 }
+
+// TeX cuts off the part of a width below 1 sp, and amsmath's \, is a little wider than LaTeX's \thinspace.
+func TestThinSpaceHasTheWidthOfTeX(t *testing.T) {
+	for _, row := range []struct {
+		name        string
+		width, quad int64
+		want        bool
+	}{
+		{"LaTeX at 10 pt", 109230, 655360, true},
+		{"amsmath at 10 pt", 109250, 655360, true},
+		{"LaTeX at 11 pt", 119606, 717619, true},
+		{"amsmath at 11 pt", 119628, 717619, true},
+		{"rounded up", 119607, 717619, false},
+		{"between the two", 109240, 655360, false},
+		{"one point", 65536, 655360, false},
+		{"no quad", 0, 0, false},
+	} {
+		if got := spaceOf(thinSpaceFractions, row.width, row.quad); got != row.want {
+			t.Errorf("%s: spaceOf(thin, %d, %d) = %v, want %v", row.name, row.width, row.quad, got, row.want)
+		}
+	}
+}
+
+// The kerns \: and \; leave in a text part two words as a space does (papers2/0433); a kern close to one does not.
+func TestReadingKeepsAWiderSpaceAsAWordSpace(t *testing.T) {
+	for _, row := range []struct {
+		name  string
+		width int64
+		want  string
+	}{
+		{"\\;", 163791, " "},
+		{"\\:", 131058, " "},
+		{"\\,", 98307, "\u2009"},
+		{"a kern of 2.5pt", 163840, ""},
+	} {
+		input, err := DecodeStream(thinRecords(thinTextItems("AV"), thinKern(4, 1, row.width)))
+		requireReadingSuccess(t, err)
+		for _, candidate := range input.ThinSpaces {
+			candidate.Keep()
+		}
+		if got := input.FlowCandidates[0].Items[1].Space; got != row.want {
+			t.Errorf("%s: space %q, want %q", row.name, got, row.want)
+		}
+	}
+}
+
+// The heading of the abstract in the class cas-dc is A\,B\,S\,T\,R\,A\,C\,T: one word, not eight.
+func TestReadingKeepsAWordSetWideWhole(t *testing.T) {
+	kerns := func(slots ...int64) (found []map[string]any) {
+		for _, slot := range slots {
+			found = append(found, thinKern(4, slot, 98307))
+		}
+		return found
+	}
+	for _, test := range []struct {
+		text  string
+		slots []int64
+		want  int
+	}{
+		{"ABSTRACT", []int64{1, 2, 3, 4, 5, 6, 7}, 0},
+		{"ABC", []int64{1, 2}, 2},               // too short for a word
+		{"1234", []int64{1, 2, 3}, 3},           // digits
+		{"AB5CD", []int64{1, 2, 3, 4}, 4},       // not letters only
+		{"ABSTx5kg", []int64{1, 2, 3, 6}, 1},    // the word, then "5 kg"
+		{"ABSTRACT", []int64{1, 2, 3, 5, 6}, 2}, // "RAC" is three letters
+	} {
+		if found := thinCandidateSlots(t, thinRecords(thinTextItems(test.text), kerns(test.slots...)...)); len(found) != test.want {
+			t.Errorf("%s with thin spaces at %v: %v, want %d", test.text, test.slots, found, test.want)
+		}
+	}
+}

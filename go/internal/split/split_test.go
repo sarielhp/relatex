@@ -75,6 +75,42 @@ func TestWriteSplitsABookByChapter(t *testing.T) {
 	}
 }
 
+// Citation back links in a bibliography file point into the chapter files that hold their
+// citations, and a back link does not preview the citing paragraph it targets.
+func TestCitationBackLinksPointIntoChapters(t *testing.T) {
+	page := strings.Replace(bookPage, `<p id="p2">See <a href="#n1">1</a>.</p>`,
+		`<p id="p2">See <a id="cite-1" href="#b1">1</a> and <a href="#n1">2</a>.</p>`, 1)
+	page = strings.Replace(page, `<p id="p3">By <a href="#h2b">Chapter 1</a>`,
+		`<p id="p3">By <a id="cite-2" href="#b1">1</a>, <a href="#h2b">Chapter 1</a>`, 1)
+	page = strings.Replace(page, `<li id="b1">An entry.</li>`,
+		`<li id="b1">An entry.<span data-citation-backlinks>`+
+			`<a data-citation-backref="" role="doc-backlink" href="#cite-1" aria-label="Back to citation 1 of 2">↩ 1</a> `+
+			`<a data-citation-backref="" role="doc-backlink" href="#cite-2" aria-label="Back to citation 2 of 2">↩ 2</a>`+
+			`</span></li>`, 1)
+	files, reason := Write(bookDocument(bookCounters), page)
+	if files == nil {
+		t.Fatalf("no split: %s", reason)
+	}
+	if err := Check(page, files); err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	chapter1, chapter2, bibliography := files[4].HTML, files[5].HTML, files[6].HTML
+	for file, want := range map[string][]string{
+		chapter1:     {`<a id="cite-1" href="bibliography.html#b1">1</a>`},
+		chapter2:     {`<a id="cite-2" href="bibliography.html#b1">1</a>`},
+		bibliography: {`href="chapter-01.html#cite-1"`, `href="chapter-02.html#cite-2"`},
+	} {
+		for _, text := range want {
+			if !strings.Contains(file, text) {
+				t.Errorf("missing %s", text)
+			}
+		}
+	}
+	if strings.Contains(bibliography, `data-preview-for`) || strings.Contains(bibliography, `data-split-previews`) {
+		t.Errorf("a back link previewed its citing target:\n%s", bibliography)
+	}
+}
+
 // A page whose notice is its banner (decision 095): the contents page opens that one header with
 // the book's title, so it has one banner landmark, and the check still proves it faithful.
 func TestContentsPageTitleJoinsTheBanner(t *testing.T) {
@@ -164,6 +200,27 @@ func TestSkipLinkFocusSurvivesContentsAndChapterSplit(t *testing.T) {
 	for _, file := range files {
 		if strings.Count(file.HTML, `<main id="main" tabindex="-1">`) != 1 {
 			t.Errorf("%s lost the skip link's focus target", file.Name)
+		}
+	}
+}
+
+// Nothing links to a margin note: it goes to the chapter TeX set it in, not to the front matter.
+func TestAMarginNoteGoesWithItsChapter(t *testing.T) {
+	page := strings.Replace(bookPage, `</div><aside id="n1"`, `</div><aside id="m" data-note="marginpar"><p id="pm">Not above 80 degrees.</p></aside><aside id="n1"`, 1)
+	for section, want := range map[string]int{"main/structure:3": 5, "main/structure:9": 1} {
+		document := bookDocument(bookCounters)
+		nodes := document["nodes"].(map[string]any)
+		nodes["s3"] = map[string]any{"type": "section", "provenance": map[string]any{"inspection_key": section}}
+		nodes["m"] = map[string]any{"type": "note", "number": "marginpar", "source_parent": int64(3), "callsites": []any{}, "labels": []any{}}
+		document["note_order"] = []any{"m"}
+		files, reason := Write(document, page)
+		if files == nil {
+			t.Fatalf("no split: %s", reason)
+		}
+		for index, file := range files {
+			if strings.Contains(file.HTML, `id="m"`) != (index == want) {
+				t.Errorf("%s: %s", section, file.Name)
+			}
 		}
 	}
 }

@@ -6,10 +6,14 @@ package glyphnames
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Table spells glyph names.
@@ -18,6 +22,7 @@ type Table struct {
 	TeX     map[string]string            // name -> characters, as a ToUnicode map spells it
 	Fonts   map[string]map[string]string // the reviewed names that hold for one font (tfm:FONT/NAME), the font lower-cased
 	Aliases map[string]string            // PDF font name -> the TFM whose reviewed names it takes (font:PDFFONT=TFM)
+	Painted map[string]map[string]string // the fonts whose glyph names are not what they paint (WithPainted), by family
 }
 
 // Load reads the one glyph-name table (tex/relatex-glyph-names.tsv, written by tools/generate_glyph_names from the reviewed
@@ -30,6 +35,33 @@ func Load(names string) Table {
 		Aliases: map[string]string{}}
 	readLines(names, table.readRow)
 	return table
+}
+
+// WithPainted adds the table of the fonts that name each slot by the Cork encoding whatever it paints, mathabx's (their
+// ∞ is "eight", their → "Ntilde"): for each PDF font family, a glyph name's character (profiles/mathabx-glyphs.json, joined by
+// slot from mathabx's own declarations). A file that cannot be read has none.
+func (t Table) WithPainted(path string) Table {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return t
+	}
+	var table struct {
+		Fonts map[string]map[string]string `json:"fonts"`
+	}
+	if json.Unmarshal(data, &table) == nil {
+		t.Painted = table.Fonts
+	}
+	return t
+}
+
+// PaintedIn is the character a glyph of such a font paints, "" where its declared name has none; ok is false for any
+// other font, whose names say what they paint.
+func (t Table) PaintedIn(font, name string) (character string, ok bool) {
+	family, ok := t.Painted[strings.TrimRight(font, "0123456789")]
+	if character = family[name]; character == string(utf8.RuneError) {
+		return "", ok
+	}
+	return character, ok
 }
 
 // readRow reads one row of the table (see Load); a comment, a malformed row and a name with no character add nothing.
@@ -130,6 +162,9 @@ func (t Table) Spell(name string) string {
 // names that hold for that font, or for the TFM it stands for, first. The font's case does not
 // matter: a PDF font names lasy10 "LASY10".
 func (t Table) SpellIn(font, name string) string {
+	if painted, ok := t.PaintedIn(font, name); ok {
+		return painted
+	}
 	if alias, ok := t.Aliases[font]; ok {
 		font = alias
 	}
@@ -137,6 +172,19 @@ func (t Table) SpellIn(font, name string) string {
 		return spelled
 	}
 	return t.Spell(name)
+}
+
+// SpellSlot is the characters the fonts whose glyphs the table names by slot (tfm:ifsym10/40, a METAFONT font without glyph
+// names) have in that slot, in the fonts' order.
+func (t Table) SpellSlot(slot string) string {
+	if slot == "" || strings.Trim(slot, "0123456789") != "" {
+		return ""
+	}
+	var found strings.Builder
+	for _, font := range slices.Sorted(maps.Keys(t.Fonts)) {
+		found.WriteString(t.Fonts[font][slot])
+	}
+	return found.String()
 }
 
 func (t Table) plain(name string) string {

@@ -45,7 +45,7 @@ func binomials(root *Node) []placement {
 			found = append(found, func(names *argNames) {
 				parts := fraction.Elements()
 				intent := call(mathintent.Binomial, "$"+names.of(parts[0]), "$"+names.of(parts[1]))
-				setIntent(wrap(row, open, shut), intent)
+				names.set(wrap(row, open, shut), intent)
 			})
 		}
 	}
@@ -73,8 +73,23 @@ func neighbour(children []*Node, index, direction int) *Node {
 	return nil
 }
 
+// postfixSigns are the operators that apply to all that stands before them.
+var postfixSigns = []string{"!", "!!", "‼", "%", "°", "′"}
+
+// postfixFollows: a postfix operator applies to the group that shut closes. A function's name before a group is said
+// without an end ("floor of n factorial" for ⌊n⌋!), so the group keeps its delimiters' own reading ("left floor n, right
+// floor factorial").
+func postfixFollows(row, shut *Node) bool {
+	next := neighbour(row.Elements(), slices.Index(row.Elements(), shut), 1)
+	for next == nil && row.Name == "mrow" && row.Parent != nil { // the group ends its row: what follows the row follows it
+		shut, row = row, row.Parent
+		next = neighbour(row.Elements(), slices.Index(row.Elements(), shut), 1)
+	}
+	return next != nil && next.Name == "mo" && slices.Contains(postfixSigns, tokenString(next))
+}
+
 // delimited: each pair of the opening and closing delimiter in one row, nested pairs matched; none
-// when a delimiter of the formula pairs with nothing.
+// when a delimiter of the formula pairs with nothing. A pair a postfix operator follows gets no intent.
 func delimited(root *Node, opening, closing string, concept mathintent.Concept) []placement {
 	found, placed := []placement{}, 0
 	for _, row := range delimiterRows(root) {
@@ -87,7 +102,11 @@ func delimited(root *Node, opening, closing string, concept mathintent.Concept) 
 				if len(open) == 0 {
 					return nil
 				}
-				found = append(found, enclosed(row, open[len(open)-1], child, concept))
+				place := enclosed(row, open[len(open)-1], child, concept)
+				if postfixFollows(row, child) {
+					place = func(*argNames) {}
+				}
+				found = append(found, place)
 				open = open[:len(open)-1]
 				placed++
 			}
@@ -163,7 +182,7 @@ func innerProduct(row, open, comma, shut *Node) placement {
 	return func(names *argNames) {
 		left := names.argument(side(open, comma))
 		right := names.argument(side(comma, shut))
-		setIntent(wrap(row, open, shut), call(mathintent.InnerProduct, left, right))
+		names.set(wrap(row, open, shut), call(mathintent.InnerProduct, left, right))
 	}
 }
 
@@ -234,7 +253,7 @@ func enclosedScripted(row, open, script *Node, concept mathintent.Concept) place
 		start, stop = slices.Index(children, open), slices.Index(children, script)
 		base := &Node{Name: "mrow", Parent: script}
 		base.setElements(append(slices.Clone(children[start:stop]), parts[0]))
-		setIntent(base, call(concept, argument))
+		names.set(base, call(concept, argument))
 		script.setElements(append([]*Node{base}, parts[1:]...))
 		row.setElements(append(slices.Clone(children[:start]), append([]*Node{script}, children[stop+1:]...)...))
 	}
@@ -260,7 +279,7 @@ func enclosed(row, open, shut *Node, concept mathintent.Concept) placement {
 		}
 		inner := children[start+1 : stop]
 		argument := names.argument(slices.Clone(inner))
-		setIntent(wrap(row, open, shut), call(concept, argument))
+		names.set(wrap(row, open, shut), call(concept, argument))
 	}
 }
 
@@ -298,27 +317,46 @@ func transposes(root *Node, italic bool) []placement {
 		if script == nil || !transposeSign(script, italic) {
 			continue
 		}
+		if unwrapped(base).Name == "mn" { // 2^T is a power, whatever the macro's other uses are
+			return nil
+		}
 		if node.Name == "msubsup" {
-			// Count all plausible signs together. Skipping an unsupported one
-			// could put its intent on a different, ambiguous italic T.
-			if base.Name != "mi" || tokenString(base) == "" || strings.TrimSpace(strings.Join(textsOf(parts[1]), "")) == "" {
+			place, ok := subscriptedTranspose(node, base, parts[1])
+			if !ok {
 				return nil
 			}
-			found = append(found, indexedTranspose(node, base, parts[1]))
+			found = append(found, place)
 			continue
 		}
-		msup := node
-		if fenceCore(base) == nil {
-			found = append(found, func(names *argNames) {
-				setIntent(msup, call(mathintent.Transpose, "$"+names.of(base)))
-			})
-			continue
-		}
-		if open := groupOpening(msup); open != nil {
-			found = append(found, enclosed(msup.Parent, open, msup, mathintent.Transpose))
+		if place, ok := supTranspose(node, base); ok {
+			found = append(found, place)
 		}
 	}
 	return found
+}
+
+// subscriptedTranspose is the placement of a transpose sign on a subscripted identifier; false where the base or the subscript cannot be read.
+func subscriptedTranspose(node, base, index *Node) (placement, bool) {
+	// Count all plausible signs together. Skipping an unsupported one
+	// could put its intent on a different, ambiguous italic T.
+	if base.Name != "mi" || tokenString(base) == "" || strings.TrimSpace(strings.Join(textsOf(index), "")) == "" {
+		return nil, false
+	}
+	return indexedTranspose(node, base, index), true
+}
+
+// supTranspose is the placement of a transpose sign that is a superscript on its base or on the fenced group the base closes; false where
+// the base closes a fence whose opening the row does not hold.
+func supTranspose(msup, base *Node) (placement, bool) {
+	if fenceCore(base) == nil {
+		return func(names *argNames) {
+			names.set(msup, call(mathintent.Transpose, "$"+names.of(base)))
+		}, true
+	}
+	if open := groupOpening(msup); open != nil {
+		return enclosed(msup.Parent, open, msup, mathintent.Transpose), true
+	}
+	return nil, false
 }
 
 // indexedTranspose names the complete subscripted identifier without moving
@@ -326,7 +364,7 @@ func transposes(root *Node, italic bool) []placement {
 func indexedTranspose(node, base, index *Node) placement {
 	return func(names *argNames) {
 		indexed := "indexed-by($" + names.of(base) + ",$" + names.of(index) + ")"
-		setIntent(node, call(mathintent.Transpose, indexed))
+		names.set(node, call(mathintent.Transpose, indexed))
 	}
 }
 
@@ -404,7 +442,7 @@ func inverses(root *Node) []placement {
 		}
 		msup := node
 		found = append(found, func(names *argNames) {
-			setIntent(msup, call(mathintent.Inverse, "$"+names.of(base)))
+			names.set(msup, call(mathintent.Inverse, "$"+names.of(base)))
 		})
 	}
 	return found
@@ -434,7 +472,7 @@ func factorials(root *Node) []placement {
 				continue
 			}
 			mark := child
-			found = append(found, func(*argNames) { setIntent(mark, string(mathintent.Factorial)) })
+			found = append(found, func(names *argNames) { names.set(mark, string(mathintent.Factorial)) })
 		}
 	}
 	return found
@@ -462,7 +500,7 @@ func operatorTokens(root *Node, concept mathintent.Concept, sign func(*Node) boo
 	for _, node := range root.Descendants() {
 		if node.Name == "mi" && sign(node) {
 			name := node
-			found = append(found, func(*argNames) { setIntent(name, string(concept)) })
+			found = append(found, func(names *argNames) { names.set(name, string(concept)) })
 		}
 	}
 	return found
@@ -516,7 +554,7 @@ func derivatives(root *Node, mark string) []placement {
 			if mark == "d" {
 				concept = mathintent.Derivative
 			}
-			setIntent(fraction, call(concept, arguments...))
+			names.set(fraction, call(concept, arguments...))
 		})
 	}
 	return found

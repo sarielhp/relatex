@@ -66,7 +66,7 @@ func testEvidence(records []map[string]any, blocks []*Block) *Evidence {
 		textPaint:       map[ruleKey]string{},
 		textLanguage:    map[ruleKey]string{},
 		mathSpace:       map[ruleKey]string{},
-		paragraphStarts: map[ruleKey]bool{},
+		paragraphStarts: map[ruleKey]lineStart{},
 		captionEntities: map[any]bool{},
 		paragraphNext:   map[ruleKey]any{},
 		rowIndents:      map[ruleKey]int64{},

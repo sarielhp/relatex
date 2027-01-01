@@ -18,6 +18,7 @@ import (
 
 	"github.com/sarielhp/relatex/internal/a11ylint"
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // paperNeed is one TeX file a paper's source asks for: the command that names it, the file TeX looks
@@ -91,7 +92,7 @@ var needExtension = map[string][2]string{
 	"bibliographystyle": {"", ".bst"},
 	"usetheme":          {"beamertheme", ".sty"}, "usecolortheme": {"beamercolortheme", ".sty"},
 	"usefonttheme": {"beamerfonttheme", ".sty"}, "useinnertheme": {"beamerinnertheme", ".sty"},
-	"useoutertheme":      {"beamerouttertheme", ".sty"},
+	"useoutertheme":      {"beameroutertheme", ".sty"},
 	"usetikzlibrary":     {"tikzlibrary", ".code.tex"},
 	"usepgfplotslibrary": {"pgfplotslibrary", ".code.tex"},
 }
@@ -173,7 +174,7 @@ func lookupTeXFiles(kpsewhich string, files []string) (map[string]string, error)
 	if len(files) == 0 {
 		return found, nil
 	}
-	run := exec.Command(kpsewhich, append([]string{"-engine=luahbtex", "--"}, files...)...)
+	run := overload.Command(kpsewhich, append([]string{"-engine=luahbtex", "--"}, files...)...)
 	run.Dir = os.TempDir()
 	output, err := run.Output()
 	if err != nil {
@@ -222,7 +223,7 @@ func parseTlmgrSearch(output, file string) string {
 
 // tlmgrOwner asks tlmgr (slow, and it needs the network) which package has file.
 func tlmgrOwner(tlmgr, file string) string {
-	run := exec.Command(tlmgr, "search", "--global", "--file", "/"+file)
+	run := overload.Command(tlmgr, "search", "--global", "--file", "/"+file)
 	done := make(chan []byte, 1)
 	go func() { output, _ := run.Output(); done <- output }()
 	select {

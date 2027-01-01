@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sarielhp/relatex/internal/frontmatter"
 	"github.com/sarielhp/relatex/internal/frontpage"
@@ -37,7 +39,7 @@ var (
 
 // declareUntypedEmails declares each e-mail the front matter prints that no author types (see above); unbound are the
 // e-mails the role marks read and bound to no author.
-func (s *Source) declareUntypedEmails(roles frontmatter.StreamData, document *paperdoc.Document, front FrontSummary, unbound []string) error {
+func (s *Source) declareUntypedEmails(roles frontmatter.StreamData, document *paperdoc.Document, front *frontRecord, unbound []string) error {
 	typed := map[string]bool{}
 	for _, author := range front.Authors {
 		for _, address := range author.Emails {
@@ -45,13 +47,14 @@ func (s *Source) declareUntypedEmails(roles frontmatter.StreamData, document *pa
 		}
 	}
 	declared := map[string]bool{}
+	var untyped []string
 	declare := func(addresses []string, how string) {
 		for _, address := range addresses {
 			key := strings.ToLower(address)
 			if typed[key] || declared[key] {
 				continue
 			}
-			declared[key] = true
+			declared[key], untyped = true, append(untyped, address)
 			s.diagnostics.Add("frontmatter.email_unbound", fmt.Sprintf("the e-mail %s printed in the front matter %sis typed for no author: "+
 				"no mark, name or order the page prints binds it", address, how), nil)
 		}
@@ -78,7 +81,23 @@ func (s *Source) declareUntypedEmails(roles frontmatter.StreamData, document *pa
 		}
 		declare(formulaEmails(mathTags.ReplaceAllString(*node.MathML, "")), "inside a formula ")
 	}
-	return nil
+	return s.linkUntypedEmails(front, document, untyped)
+}
+
+// linkUntypedEmails gives the declared addresses the links those of the authors have. One the document does not hold as it was read, run
+// together with the words of the next author (IEEEtran's boxes), stays declared only: it is no reason to leave the front matter untyped.
+func (s *Source) linkUntypedEmails(front *frontRecord, document *paperdoc.Document, addresses []string) error {
+	front.unboundEmails = slices.DeleteFunc(addresses, func(address string) bool {
+		if !frontpage.Email.MatchString(address) {
+			return true
+		}
+		_, err := document.ProjectFrontpageLinks(s.Root, []frontpage.LinkDeclaration{{Href: "mailto:" + address, Text: address}})
+		return err != nil
+	})
+	if len(front.unboundEmails) == 0 {
+		return nil
+	}
+	return front.relink(s.Root, document)
 }
 
 // declareEmailParagraphs declares the addresses printed as paragraphs of their own where no front matter is typed (an
@@ -308,6 +327,11 @@ func addedEmails(before, after []frontpage.Author) []string {
 	return added
 }
 
+// ofBibliography: a paragraph of a bibliography entry (the address of an author at the end of a paper follows the last one, papers2/0441).
+func ofBibliography(node *paperdoc.Node) bool {
+	return slices.ContainsFunc(node.Content, func(span *paperdoc.Span) bool { return span.BibliographyEntry != nil })
+}
+
 // addressBlockMax is the most runes of a paragraph read as an author's hand-set address (frontmatter_missing_roles.rb ADDRESS_CHARS).
 const addressBlockMax = 400
 
@@ -315,7 +339,7 @@ const addressBlockMax = 400
 // that gives the author's typed e-mail ("LACIM, Université du Québec à Montréal, …, Canada" then "Email address: x@y", an
 // article's end of paper, papers5/1345; a centred address then a centred e-mail under \maketitle, papers6/0076): no role
 // mark types it, so it is declared by its exact printed text. A paragraph that is a typed affiliation, holds a formula or
-// an e-mail, or names no exact text is not.
+// an e-mail, is a bibliography entry, or names no exact text is not.
 func (s *Source) declareAddressBlocks(document *paperdoc.Document, front FrontSummary) {
 	typed := map[string]bool{}
 	var affiliations []string
@@ -331,7 +355,7 @@ func (s *Source) declareAddressBlocks(document *paperdoc.Document, front FrontSu
 	for at := 1; at < len(document.BlockOrder); at++ {
 		own := document.Nodes[document.BlockOrder[at]]
 		before := document.Nodes[document.BlockOrder[at-1]]
-		if emailBlock(own, typed) == "" || before == nil || before.Type != "paragraph" {
+		if emailBlock(own, typed) == "" || before == nil || before.Type != "paragraph" || ofBibliography(before) {
 			continue
 		}
 		text := blockText(before)
@@ -352,8 +376,11 @@ func (s *Source) declareAddressBlocks(document *paperdoc.Document, front FrontSu
 // declareFrontBlocks declares the printed text of the paragraphs between the title and the abstract (or the first heading)
 // that no typed value holds: a collaboration line (jcappub's \collaboration, papers4/0971) or a hand-set address or
 // department line after \maketitle (papers3/0768). No role types them, so each piece is declared by its exact printed text
-// (frontmatter.unsupported); a paragraph with a formula, an e-mail or no exact text is not.
-func (s *Source) declareFrontBlocks(document *paperdoc.Document, front *frontRecord) {
+// (frontmatter.unsupported). The title ends in the paragraph that holds its text, or with the blocks TeX set in its role (titled) where notes, lines or
+// a table keep the text apart. A paragraph with no exact text and the typed abstract's own heading are not,
+// nor, where an author is typed, one with a formula or an e-mail (frontPieces), nor the entries of a list of contents. The cells of a table are declared where \maketitle printed
+// the block in no role (blocksWithoutRole): the loss of a role that is set in a table is its own to declare.
+func (s *Source) declareFrontBlocks(document *paperdoc.Document, front *frontRecord, titled, withoutRole map[string]bool) {
 	if front == nil {
 		return
 	}
@@ -363,7 +390,7 @@ func (s *Source) declareFrontBlocks(document *paperdoc.Document, front *frontRec
 	for _, id := range summary.AbstractBlocks {
 		abstract[id] = true
 	}
-	inside, declared := false, map[string]bool{}
+	begun, inside, declared := false, false, map[string]bool{}
 	for _, id := range document.BlockOrder {
 		node := document.Nodes[id]
 		if node == nil {
@@ -373,22 +400,156 @@ func (s *Source) declareFrontBlocks(document *paperdoc.Document, front *frontRec
 			break
 		}
 		text := blockText(node)
+		marked := titled[nodeInspectionKey(node)]
+		if inside && marked {
+			continue // the title once more
+		}
 		if !inside {
-			inside = title != "" && strings.Contains(strings.Join(strings.Fields(text), ""), title)
-			continue
-		}
-		if node.Type != "paragraph" || strings.Contains(text, "@") || strings.Contains(text, frontmatter.FormulaMark) {
-			continue
-		}
-		for _, piece := range frontmatter.BlockLeftoversTyped(text, front.input()) {
-			if line := frontmatter.PrintedText(piece); line != "" && !declared[line] {
-				declared[line] = true
-				s.diagnostics.Add("frontmatter.unsupported", "a front-matter paragraph between the title and the abstract is "+
-					"typed by no role and the record has no field for it"+line, nil)
+			text, begun, inside = pastTitle(text, title, marked, begun)
+			if !inside {
+				continue
 			}
+		}
+		if node.Type != "paragraph" || len(abstract) > 0 && frontmatter.AbstractHeading(text) || s.inContents(node) {
+			continue
+		}
+		s.declarePieces(append(frontPieces(text, front), cellPieces(document, node, front, withoutRole)...), declared)
+	}
+}
+
+// pastTitle looks for the end of the title in a paragraph: it returns the text left to declare, whether the title has begun, and whether
+// the paragraph is past it.
+func pastTitle(text, title string, marked, begun bool) (rest string, nowBegun, past bool) {
+	rest, ends := afterTitle(text, title)
+	switch {
+	case ends:
+		return rest, begun, true
+	case marked || !begun:
+		return "", begun || marked, false
+	}
+	return text, begun, true
+}
+
+// inContents reports whether TeX set a paragraph in a list of contents.
+func (s *Source) inContents(node *paperdoc.Node) bool {
+	return slices.ContainsFunc(flowOf(node), func(run [3]int64) bool { return len(s.ownerHints.contents[run[0]]) > 0 })
+}
+
+// declarePieces declares each printed piece once.
+func (s *Source) declarePieces(pieces []string, declared map[string]bool) {
+	for _, piece := range pieces {
+		if line := frontmatter.PrintedText(piece); line != "" && !declared[line] {
+			declared[line] = true
+			s.diagnostics.Add("frontmatter.unsupported", "a front-matter paragraph between the title and the abstract is "+
+				"typed by no role and the record has no field for it"+line, nil)
 		}
 	}
 }
+
+// afterTitle is what a paragraph prints after the title it holds, "" where only a note mark follows.
+func afterTitle(text, title string) (rest string, ends bool) {
+	letters := strings.Join(strings.Fields(text), "")
+	_, after, found := strings.Cut(letters, title)
+	if title == "" || !found || utf8.RuneCountInString(strings.Map(onlyLetter, after)) <= noteMarkLetters {
+		return "", title != "" && found
+	}
+	for len(after) < len(strings.Join(strings.Fields(text), "")) {
+		_, size := utf8.DecodeRuneInString(text)
+		text = text[size:]
+	}
+	return strings.TrimSpace(text), true
+}
+
+// noteMarkLetters is the most letters of the marks of the title's notes.
+const noteMarkLetters = 2
+
+func onlyLetter(r rune) rune {
+	if unicode.IsLetter(r) {
+		return r
+	}
+	return -1
+}
+
+// cellPieces are the pieces to declare of the cells of the tables of a block without a role, the cells with a formula or
+// blocks of their own left out. The paragraphs of a cell (an old ACM class's \alignauthor) hold no text of their own: the cell has it.
+func cellPieces(document *paperdoc.Document, node *paperdoc.Node, front *frontRecord, withoutRole map[string]bool) []string {
+	if !withoutRole[nodeInspectionKey(node)] {
+		return nil
+	}
+	var pieces []string
+	for _, span := range node.Content {
+		if span == nil || span.Grid == nil {
+			continue
+		}
+		for _, cell := range span.Grid.Cells {
+			text := blockText(&paperdoc.Node{Content: cell.Content})
+			blocks := slices.ContainsFunc(cell.Children, func(id string) bool {
+				own := document.Nodes[id]
+				return own == nil || own.Type != "cell_paragraph"
+			})
+			if text != "" && !blocks {
+				pieces = append(pieces, frontPieces(text, front)...)
+			}
+		}
+	}
+	return pieces
+}
+
+// frontPieces are the pieces of a front-matter paragraph to declare. A record with no author holds nothing of the
+// paragraph, so it is declared whole, its e-mails and titles of address ("Dr.") with it, or between its formulas (the raised marks of
+// "Ann First$^\star$, Bob Second$^\star$", papers5/1403); else the pieces no typed value holds, and none of a paragraph with a formula or
+// with an e-mail (declareUntypedEmails declares those) but the addresses of ORCID iDs.
+func frontPieces(text string, front *frontRecord) []string {
+	switch {
+	case len(front.summary().Authors) == 0:
+		return betweenFormulas(text)
+	case strings.Contains(text, "@"), strings.Contains(text, frontmatter.FormulaMark):
+		return append(orcidAddress.FindAllString(text, -1), behindAddress(text, front)...)
+	}
+	return frontmatter.BlockLeftoversTyped(text, front.input())
+}
+
+// orcidAddress is the web address of an author's ORCID iD, which melba.sty prints behind the name (papers/0161).
+var orcidAddress = regexp.MustCompile(`https?://orcid\.org/(?:\d{4}-){3}\d{3}[\dX]`)
+
+// behindAddress is what a paragraph with an author's e-mail or note mark prints behind the last address or e-mail of it that is typed: a line the class
+// sets there, "Reviewed on OpenReview: https://…" (papers6/1281, tmlr.sty). One that holds a typed value, an e-mail or a formula is not.
+func behindAddress(text string, front *frontRecord) []string {
+	end := 0
+	for _, author := range front.summary().Authors {
+		for _, value := range slices.Concat(author.Affiliations, author.Emails) {
+			if at := strings.LastIndex(text, value); at >= 0 {
+				end = max(end, at+len(value))
+			}
+		}
+	}
+	rest := strings.TrimSpace(text[end:])
+	if end == 0 || strings.Contains(rest, "@") || strings.Contains(rest, frontmatter.FormulaMark) ||
+		utf8.RuneCountInString(strings.Map(onlyLetter, rest)) < leastLetters || slices.ContainsFunc(front.summary().Authors, func(author frontpage.Author) bool {
+		return strings.Contains(rest, author.Name)
+	}) {
+		return nil
+	}
+	return []string{rest}
+}
+
+// betweenFormulas are the pieces of a text around its formulas, without the comma that parts two names; a piece of a letter or two would
+// name others too.
+func betweenFormulas(text string) []string {
+	pieces := strings.Split(text, frontmatter.FormulaMark)
+	if len(pieces) == 1 {
+		return pieces
+	}
+	for at, piece := range pieces {
+		pieces[at] = strings.TrimSpace(strings.TrimLeft(piece, ",; "))
+	}
+	return slices.DeleteFunc(pieces, func(piece string) bool {
+		return utf8.RuneCountInString(strings.Map(onlyLetter, piece)) < leastLetters
+	})
+}
+
+// leastLetters is the fewest letters the check asks a role of (frontmatter_missing_roles.rb MIN_LETTERS).
+const leastLetters = 3
 
 // emailBlock is the typed e-mail a paragraph gives alone with its label ("Email address: x@y"), "" for another paragraph.
 func emailBlock(node *paperdoc.Node, typed map[string]bool) string {

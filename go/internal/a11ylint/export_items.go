@@ -174,7 +174,7 @@ func floatName(gap ExportGap) string {
 
 // tableGapItem: the \begin of the table among the tabulars of the float's environment.
 func tableGapItem(gap ExportGap, file *File, files []*File, hints *authorhints.Hints) Item {
-	item := Item{Kind: "table"}
+	item := Item{Kind: "table", Table: tablePosition(gap)}
 	item.Message = fmt.Sprintf("a table of the export has no header cells (table_headers; %d cells, %s)"+exportMark,
 		gap.Cells, tablePosition(gap), gap.Check)
 	item.Fix = tableGapFix(gap)
@@ -202,6 +202,9 @@ func tablePosition(gap ExportGap) string {
 	} else {
 		position = "in " + position
 	}
+	if gap.Number == "" && gap.Head != "" {
+		position += fmt.Sprintf(", beginning %q", gap.Head)
+	}
 	return position
 }
 
@@ -221,7 +224,7 @@ func tableGapFix(gap ExportGap) string {
 		return rule + "; or " + hint
 	}
 	if gap.Float == "" {
-		return rule
+		return rule + " (a tables hint cannot name a table outside a float: it has no \\label or caption number)"
 	}
 	fix := rule + figureTableHint(gap)
 	if gap.Panel != "" {

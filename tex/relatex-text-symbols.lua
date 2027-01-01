@@ -68,7 +68,42 @@ local declarations = {
     {'textbardbl',107,0x2016},{'textbackslash',110,0x5C},{'textsection',120,0xA7},{'textdagger',121,0x2020},
     {'textdaggerdbl',122,0x2021},{'textparagraph',123,0xB6},
     -- amsrefs' \tprime (\cprime, \cdprime) sets \textprimechar in a raised box: OMS slot 48, the prime.
-    {'textprimechar',48,0x2032}}
+    {'textprimechar',48,0x2032}},
+  -- tipa's phonetic letters (t3enc.def): \textipa{Q} prints ʕ, not a Q (papers6/0369). A slot without a character of its own (a stem, a hook) is left out.
+  T3 = {{'i',25,0x131},{'j',26,0x237},{'textprimstress',34,0x2C8},{'textbaru',48,0x289},{'textbari',49,0x268},
+    {'textturnv',50,0x28C},{'textrevepsilon',51,0x25C},{'textturnh',52,0x265},{'textturna',53,0x250},
+    {'textturnscripta',54,0x252},{'textramshorns',55,0x264},{'textbaro',56,0x275},{'textreve',57,0x258},
+    {'textlengthmark',58,0x2D0},{'texthalflength',59,0x2D1},{'textschwa',64,0x259},{'textscripta',65,0x251},
+    {'textbeta',66,0x3B2},{'textctc',67,0x255},{'dh',68,0xF0},{'textepsilon',69,0x25B},{'textphi',70,0x278},
+    {'textgamma',71,0x263},{'texthth',72,0x266},{'textsci',73,0x26A},{'textctj',74,0x29D},{'textinvscr',75,0x281},
+    {'textturny',76,0x28E},{'textltailm',77,0x271},{'ng',78,0x14B},{'textopeno',79,0x254},{'textglotstop',80,0x294},
+    {'textrevglotstop',81,0x295},{'textfishhookr',82,0x27E},{'textesh',83,0x283},{'texttheta',84,0x3B8},
+    {'textupsilon',85,0x28A},{'textscriptv',86,0x28B},{'textturnm',87,0x26F},{'textchi',88,0x3C7},{'textscy',89,0x28F},
+    {'textyogh',90,0x292},{'textrevapostrophe',92,0x2BD},{'textcorner',94,0x2FA},{'textopencorner',95,0x2F9},
+    {'textscriptg',103,0x261},{'textdoublepipe',123,0x1C1},{'textpipe',124,0x1C0},{'textdoublebarpipe',125,0x1C2},
+    {'textrhoticity',126,0x2DE},{'textsecstress',127,0x2CC},{'textvertline',146,0x7C},{'textdoublevertline',147,0x2016},
+    {'textdownstep',148,0xA71C},{'textupstep',149,0xA71B},{'textglobrise',150,0x2197},{'textglobfall',151,0x2198},
+    {'textcrb',160,0x180},{'textcrd',161,0x111},{'textctd',162,0x221},{'texthtrtaild',163,0x1D91},{'textsce',164,0x1D07},
+    {'textg',165,0x67},{'textlhtlongi',166,0x27F},{'textvibyi',167,0x285},{'textscj',168,0x1D0A},{'textturnk',169,0x29E},
+    {'textbarl',170,0x19A},{'textlambda',171,0x3BB},{'textcrlambda',172,0x19B},{'textctn',174,0x235},{'textomega',176,0x3C9},
+    {'textctesh',178,0x286},{'textlhookt',179,0x1AB},{'textctt',180,0x236},{'texttslig',181,0x2A6},
+    {'textlhtlongy',182,0x2AE},{'textvibyy',183,0x2AF},{'textctyogh',184,0x293},{'textrevyogh',185,0x1B9},
+    {'textsoftsign',186,0x44C},{'texthardsign',187,0x44A},{'textraiseglotstop',188,0x2C0},{'textlptr',189,0x2C2},
+    {'textrptr',190,0x2C3},{'textsca',192,0x1D00},{'texthtc',193,0x188},{'textstretchc',194,0x297},
+    {'textdyoghlig',195,0x2A4},{'textrhookschwa',196,0x25A},{'textcloseepsilon',197,0x29A},{'textcloserevepsilon',198,0x25E},
+    {'textrhookrevepsilon',199,0x25D},{'textbabygamma',200,0x264},{'texthtscg',201,0x29B},{'texththeng',202,0x267},
+    {'textsch',203,0x29C},{'textiota',204,0x269},{'textObardotlessj',205,0x25F},{'texthtk',206,0x199},{'textscl',207,0x29F},
+    {'textlyoghlig',208,0x26E},{'textcloseomega',209,0x277},{'texthtp',210,0x1A5},{'texthtq',211,0x2A0},
+    {'textlonglegr',212,0x27C},{'textturnlonglegr',213,0x27A},{'texthtt',214,0x1AD},{'textscoelig',215,0x276},
+    {'textturnt',216,0x287},{'textteshlig',217,0x2A7},{'textscu',218,0x1D1C},{'textinvglotstop',219,0x296},
+    {'textbarglotstop',220,0x2A1},{'textbarrevglotstop',221,0x2A2},{'textwynn',223,0x1BF},{'textscb',224,0x299},
+    {'texthtb',225,0x253},{'texthtd',226,0x257},{'textrtaild',227,0x256},{'texthtg',228,0x260},{'textscg',229,0x262},
+    {'ae',230,0xE6},{'textcrh',232,0x127},{'textbardotlessj',233,0x25F},{'texthtbardotlessj',234,0x284},
+    {'textltilde',235,0x26B},{'textbeltl',236,0x26C},{'textrtaill',237,0x26D},{'textturnmrleg',238,0x270},
+    {'textrtailn',239,0x273},{'textscn',240,0x274},{'textltailn',241,0x272},{'textbullseye',242,0x298},
+    {'textrtailr',243,0x27D},{'textturnr',244,0x279},{'textturnrrtail',245,0x27B},{'textscr',246,0x280},{'oe',247,0x153},
+    {'o',248,0xF8},{'textrtails',249,0x282},{'textrtailt',250,0x288},{'textturnw',251,0x28D},{'textrtailz',252,0x290},
+    {'textctz',253,0x291},{'textthorn',254,0xFE},{'texthvlig',255,0x195}}
 }
 -- T1 accented letters (\DeclareTextComposite): accent, letter, slot, Unicode. LaTeX stores each
 -- as the macro \T1\<accent>-<letter> whose body is the slot's character.
@@ -219,7 +254,11 @@ function M.observe()
       local command = token.create(encoding .. '\\' .. spec[1])
       local valid = command.cmdname == 'char_given' and command.mode == spec[2]
       local previous = selected[spec[2]]
-      if not valid or previous == false or (previous and previous.unicode ~= spec[3]) then
+      -- An undefined command (a declaration of a package that is not loaded, such as amsrefs's
+      -- \textprimechar) declares nothing: it is no conflict for the slot.
+      if command.cmdname == 'undefined_cs' then
+        -- nothing declared
+      elseif not valid or previous == false or (previous and previous.unicode ~= spec[3]) then
         selected[spec[2]] = false
       else
         selected[spec[2]] = {encoding=encoding,command=spec[1],unicode=spec[3]}

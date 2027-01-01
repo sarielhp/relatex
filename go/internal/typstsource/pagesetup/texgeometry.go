@@ -34,9 +34,31 @@ func applyTeXGeometry(setup PageSetup, pg *paperdoc.PageGeometry, hasLayout, has
 	if !hasLayout {
 		applyTeXDimensions(&setup, pg)
 	} else {
+		applyTeXSlideSides(&setup, pg)
 		applyTeXBottomMargin(&setup, pg)
 	}
 	return setup
+}
+
+// applyTeXSlideSides replaces a Beamer deck's side margin that is over maxMarginRatio times the one TeX recorded:
+// the words of short frames end far before the text block does, and a block narrowed to them cannot hold a footline
+// that spans the paper (20261216-paren-footline: its parts were clamped onto one another).
+func applyTeXSlideSides(setup *PageSetup, pg *paperdoc.PageGeometry) {
+	if pg.Beamer == nil || !*pg.Beamer || !SlideSized(setup.Width, setup.Height) ||
+		pg.OddSideMarginSP == nil || pg.TextWidthSP == nil || *pg.TextWidthSP <= 0 {
+		return
+	}
+	left := oneInchBP + spOptBP(pg.HOffsetSP) + geometry.SPToBP(float64(*pg.OddSideMarginSP))
+	right := setup.Width - left - geometry.SPToBP(float64(*pg.TextWidthSP))
+	if left < 0 || right < 0 || left+right >= setup.Width*0.75 {
+		return
+	}
+	if setup.Left > float64(maxMarginRatio*left) {
+		setup.Left = text.RubyRound(left)
+	}
+	if setup.Right > float64(maxMarginRatio*right) {
+		setup.Right = text.RubyRound(right)
+	}
 }
 
 // applyTeXBottomMargin replaces an overstated derived bottom margin with the
@@ -75,6 +97,14 @@ func applyTeXFlags(setup *PageSetup, pg *paperdoc.PageGeometry, hasDocSize bool)
 		setup.TagsLeft = *pg.TagsLeft
 	}
 	applyColumnAndSideFlags(setup, pg)
+	// The indent measured from the words is often that of a list; no measured one was that of the paragraphs where TeX's own differs.
+	if pg.ParIndentSP != nil && *pg.ParIndentSP >= 0 {
+		setup.Indent = spToBPRounded(*pg.ParIndentSP)
+	}
+	if pg.ParSkipSP != nil && *pg.ParSkipSP >= 0 {
+		skip := spToBPRounded(*pg.ParSkipSP)
+		setup.ParSkip = &skip
+	}
 	if setup.Pitch == 0 && pg.BaselineSkipSP != nil && *pg.BaselineSkipSP > 0 {
 		setup.Pitch = spToBPRounded(*pg.BaselineSkipSP)
 	}
@@ -92,16 +122,21 @@ func applyColumnAndSideFlags(setup *PageSetup, pg *paperdoc.PageGeometry) {
 		return
 	}
 	if pg.TwoSide != nil {
-		setup.TwoSided = *pg.TwoSide
+		// Equal odd and even margins keep the column where it is (a twoside class, papers5/1213): inside and
+		// outside margins would shift every even page.
+		setup.TwoSided = *pg.TwoSide && !sameSideMargins(pg)
 	}
 	if pg.TwoColumn == nil || !*pg.TwoColumn {
 		return
 	}
 	setup.Columns = 2
-	setup.HalfColumn = false
 	if pg.ColumnSepSP != nil && *pg.ColumnSepSP > 0 {
 		setup.Gutter = spToBPRounded(*pg.ColumnSepSP)
 	}
+}
+
+func sameSideMargins(pg *paperdoc.PageGeometry) bool {
+	return pg.OddSideMarginSP != nil && pg.EvenSideMarginSP != nil && *pg.OddSideMarginSP == *pg.EvenSideMarginSP
 }
 
 func applyTeXDimensions(setup *PageSetup, pg *paperdoc.PageGeometry) {
@@ -126,8 +161,5 @@ func applyTeXDimensions(setup *PageSetup, pg *paperdoc.PageGeometry) {
 			setup.Top, setup.Bottom = text.RubyRound(top), text.RubyRound(bottom)
 			setup.Derived = true
 		}
-	}
-	if pg.ParIndentSP != nil && *pg.ParIndentSP >= 0 {
-		setup.Indent = spToBPRounded(*pg.ParIndentSP)
 	}
 }

@@ -7,7 +7,7 @@ import (
 )
 
 // A note the tree does not reach is an FENote for the Document's end, its paragraph a leaf whose
-// text begins with the note's number, as the glyphs show it; a note made once is not made again.
+// text begins with the note's number, a word of its own; a note made once is not made again.
 func TestNotesAreFENotes(t *testing.T) {
 	note := node{ID: "n", Type: "note", Children: []string{"q"}}
 	note.Labels = append(note.Labels, noteLabel{Block: "q", Text: "1"})
@@ -28,7 +28,7 @@ func TestNotesAreFENotes(t *testing.T) {
 			text.WriteString(p.text)
 		}
 	}
-	if got := text.String(); got != "1A note." {
+	if got := text.String(); got != "1 A note." {
 		t.Fatalf("note text %q", got)
 	}
 	if again := b.notes(); len(again) != 0 {

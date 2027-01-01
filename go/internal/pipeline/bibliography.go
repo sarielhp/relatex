@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,8 +12,10 @@ import (
 
 	"github.com/sarielhp/relatex/internal/bibclean"
 	"github.com/sarielhp/relatex/internal/bibstyle"
+	"github.com/sarielhp/relatex/internal/collectbundle"
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/ojson"
+	"github.com/sarielhp/relatex/internal/overload"
 	"github.com/sarielhp/relatex/internal/typstsource"
 )
 
@@ -22,10 +23,13 @@ import (
 // found along BSTINPUTS, and the .bib files, for the typst-source writer; its choice becomes a
 // diagnostic.
 
-// Diagnostic codes of the Typst bibliography (profiles/diagnostics.json).
+// Diagnostic codes of the Typst export (profiles/diagnostics.json).
 const (
 	bibliographyLiteral  = "typst.bibliography_literal"
 	bibliographyUnstyled = "typst.bibliography_unstyled"
+	typstOneColumn       = "typst.one_column"
+	typstHeadsLeftOut    = "typst.heads_left_out"
+	typstSystemFont      = "typst.system_font"
 )
 
 // typstBibliography is the writer's bibliography inputs, read once from the engine's build; nil when
@@ -44,7 +48,7 @@ func (c *conversion) typstBibliography() *typstsource.Bibliography {
 	document := filepath.Join(sources, main)
 	request := bibstyle.ReadRequest(output, job, filepath.Join(c.probe, "external", "working", main), document)
 	kpsewhich := kpsewhichFor(c.options.Engine)
-	search := bibstyle.Search{Kpsewhich: kpsewhich, BstInputs: c.options.BstInputs, Directory: document, Root: c.options.Root}
+	search := bibstyle.Search{Kpsewhich: kpsewhich, BstInputs: stagedBstInputs(c.probe, c.options.BstInputs), Directory: document, Root: c.options.Root}
 	bibliography := &typstsource.Bibliography{Processor: request.Processor, Names: request.Styles, Typst: command.Resolve("typst"),
 		Root: c.options.Root, Sources: sources}
 	if request.Processor != "" {
@@ -91,9 +95,9 @@ func findDatabase(file, kpsewhich, document, sources string) string {
 	if kpsewhich == "" {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := overload.WithRunningTime(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, kpsewhich, file)
+	cmd := overload.CommandContext(ctx, kpsewhich, file)
 	cmd.Dir = document
 	cmd.Env = command.Environment(nil)
 	out, err := cmd.Output()
@@ -101,6 +105,52 @@ func findDatabase(file, kpsewhich, document, sources string) string {
 		return ""
 	}
 	return regularFile(strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0]))
+}
+
+// stagedBstInputs returns the staged bibliography style directory when present,
+// otherwise the caller's BSTINPUTS.
+func stagedBstInputs(probe, given string) string {
+	staged := filepath.Join(probe, "bibstyle")
+	if info, err := os.Stat(staged); err == nil && info.IsDir() {
+		return staged
+	}
+	return given
+}
+
+// stageBibliographyStyle copies the caller's bibliography style into the bundle
+// for the export to read back through stagedBstInputs and returns it as a cache
+// dependency, since the style is not TeX input and misses the .fls hashes.
+func (c *conversion) stageBibliographyStyle() []collectbundle.Dependency {
+	host := c.host()
+	if host == nil || len(host.BstPath) == 0 || c.pdf == "" || c.probe == "" {
+		return nil
+	}
+	output := filepath.Dir(c.pdf)
+	job := strings.TrimSuffix(filepath.Base(c.pdf), ".pdf")
+	main := filepath.Dir(filepath.FromSlash(asString(c.archive.Manifest["main"])))
+	sources := filepath.Join(c.probe, "input", "files")
+	document := filepath.Join(sources, main)
+	request := bibstyle.ReadRequest(output, job, filepath.Join(c.probe, "external", "working", main), document)
+	search := bibstyle.Search{
+		Kpsewhich: kpsewhichFor(c.options.Engine),
+		BstInputs: command.SearchList(host.BstPath...),
+		Directory: document,
+		Root:      c.options.Root,
+	}
+	style, _, ok := search.Find(request.Styles)
+	if !ok || style.Origin != bibstyle.OriginPath {
+		return nil
+	}
+	staged := filepath.Join(c.probe, "bibstyle")
+	if err := os.MkdirAll(staged, 0o755); err != nil {
+		fail("%v", err)
+	}
+	copyFile(style.Path, filepath.Join(staged, filepath.Base(style.Path)), 0o644)
+	info, err := os.Stat(style.Path)
+	if err != nil {
+		return nil
+	}
+	return []collectbundle.Dependency{{Path: style.Path, SHA256: style.SHA256, Size: info.Size()}}
 }
 
 func regularFile(path string) string {
@@ -167,6 +217,21 @@ func (c *conversion) bibliographyDiagnostic(results ojson.Object) {
 		message += "; differing entries: " + differing
 	}
 	c.diagnostics.Add(bibliographyLiteral, message, nil)
+}
+
+// layoutDiagnostics says that the Typst export set a two-column paper in one column, and why (decision 211), and which of
+// LaTeX's pages have a head or foot that it does not print (decision 154), and which characters need a font of the system.
+func (c *conversion) layoutDiagnostics(results ojson.Object) {
+	if c.diagnostics == nil || !results.Has("typst-source") {
+		return
+	}
+	report := asObject(results.Get("typst-source"))
+	for _, declared := range []struct{ field, code string }{{"one_column", typstOneColumn}, {"heads_left_out", typstHeadsLeftOut},
+		{"system_font", typstSystemFont}} {
+		if record, _ := ojson.Plain(report.Get(declared.field)).(map[string]any); record != nil {
+			c.diagnostics.Add(declared.code, asString(record["reason"]), nil)
+		}
+	}
 }
 
 func differingKeys(value any) string {

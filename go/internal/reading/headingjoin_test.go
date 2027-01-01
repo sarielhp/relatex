@@ -104,3 +104,25 @@ func TestPromoteHeadingCopiesRequiresParagraphAndMarksPresent(t *testing.T) {
 		t.Errorf("duplicate paragraph was promoted: role=%q entity=%v", secondPara.Role, secondPara.Entity)
 	}
 }
+
+// Decision 213: a paragraph TeX set in the title role goes on the title before it (papers/0144); one of the authors, or one of a table, does not.
+func TestTheLinesOfATitleAreOneParagraph(t *testing.T) {
+	words := func(owner int64) *FlowCandidate {
+		return &FlowCandidate{Owner: owner, Role: "paragraph", Items: []*FlowItem{{Type: "text", Text: "Two"}, {Type: "text", Text: "words"}}}
+	}
+	e := newTestEvidence(t, append(roleStream(), roleFact("title", span(1, 2), span(2, 2))), nil, nil)
+	first, second, author := words(1), words(2), words(3)
+	for _, owner := range []*FlowCandidate{first, second, author} {
+		e.owners.Set(owner.Owner, owner)
+	}
+	title := &Block{Type: "paragraph", Content: []*Span{{Type: "text", Text: "First words"}}}
+	if !e.titleContinues(title, int64(1), second) {
+		t.Error("the second line of a title opens a paragraph of its own")
+	}
+	if e.titleContinues(title, int64(2), author) || e.titleContinues(title, int64(3), second) {
+		t.Error("the authors were joined to the title")
+	}
+	if e.titleContinues(&Block{Type: "paragraph", Content: []*Span{{Type: "table_grid"}}}, int64(1), second) {
+		t.Error("a line was joined to a table")
+	}
+}

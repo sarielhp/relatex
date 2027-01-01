@@ -7,6 +7,7 @@ import (
 	"github.com/sarielhp/relatex/internal/typstsource/core"
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
 	"github.com/sarielhp/relatex/internal/typstsource/theorems"
+	"github.com/sarielhp/relatex/internal/typstsource/typstmath"
 )
 
 // theoremWith is a theorem node named title whose semantics carry printed as printed_head (none when printed is nil),
@@ -34,7 +35,9 @@ func TestUnnumberedTheoremNameWithMath(t *testing.T) {
 	node, first := theoremWith("Well ordering property of $N$", "Well ordering property of N.",
 		"Well ordering property of ", markup.Marker, ". Every set")
 	node["semantics"].(map[string]any)["numbered"] = false
-	e := hosted(core.DocFacts{}, &testWriter{})
+	mathml := `<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>ℕ</mi></math>`
+	e := headTestExporter(map[string]*paperdoc.Node{"m": {ID: "m", Type: "math", MathML: &mathml}})
+	e.ctx.Math = &typstmath.MathWriter{}
 	head, ok := theorems.TheoremHead(e.ctx, core.Env{}, paperdoc.NodeFromMap(node), paperdoc.NodeFromMap(first))
 	if !ok || head.Supplement() != "Well ordering property of N" || head.Number() != nil {
 		t.Errorf("head = %+v, %v, want the printed name as an unnumbered supplement", head, ok)

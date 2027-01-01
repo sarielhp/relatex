@@ -45,14 +45,26 @@ func DetachedAttributes() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setpgid: true}
 }
 
+// suspendEach stops each process of tree until it is continued or killed.
+func suspendEach(tree map[int]string) {
+	for pid := range tree {
+		_ = syscall.Kill(pid, syscall.SIGSTOP)
+	}
+}
+
+// killEach kills each process of tree by its id.
+func killEach(tree map[int]string) {
+	for pid := range tree {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+}
+
 // killDescendants kills each descendant of this process by its id (a sandbox's own processes run
 // in sessions of their own, out of the group's reach, and outlive it for a moment), and waits up
 // to three seconds for them all to be gone. tree is read before the groups die: a process whose
 // parent dies passes to another, out of this tree.
 func killDescendants(tree map[int]string) {
-	for pid := range tree {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-	}
+	killEach(tree)
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
 		if !anyAlive(tree) {
 			return

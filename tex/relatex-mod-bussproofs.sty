@@ -1,0 +1,26 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-mod-bussproofs}[2026/12/31 collector module: bussproofs]
+% A collector module (tex/relatex-modules.json): loaded only when the document has \DisplayProof (bussproofs; decision 287).
+% Outside a formula \DisplayProof prints its tree as a box in the line, \lower\displace\hbox{\copy\curBox}: premises, rule and conclusion are
+% rows with a line between them, which only a formula can say. That box alone is set as a formula here, as the package ebproof does; it stands at
+% the same place, with no space around it and nothing of \everymath. The rest of \DisplayProof runs as it is, with the space it prints behind
+% the tree. Where the macro holds no such box (another version) nothing is changed.
+\let\ltd@bussproofs@lower\lower
+\def\ltd@bussproofs@row#1\hbox#2{%
+  \let\lower\ltd@bussproofs@lower
+  \begingroup\mathsurround\z@\mathsurroundskip\z@skip\everymath{}$\lower#1\hbox{#2}$\endgroup}
+\protected\def\ltd@bussproofs@tree{%
+  \ifmmode\else\leavevmode\let\lower\ltd@bussproofs@row\fi
+  \ltd@bussproofs@box}
+\AddToHook{begindocument/end}[relatex-bussproofs]{%
+  \edef\reserved@a{\noexpand\in@{\detokenize{\lower\displace\hbox}}{\meaning\DisplayProof}}\reserved@a
+  \ifin@
+    \let\ltd@bussproofs@box\DisplayProof
+    \ifx\DP\DisplayProof\let\DP\ltd@bussproofs@tree\fi
+    \let\DisplayProof\ltd@bussproofs@tree
+  \fi}
+\endinput

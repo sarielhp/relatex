@@ -9,9 +9,17 @@
 \PushDefaultHookLabel{relatex-external}
 \directlua{ltd.notes = require('relatex-notes');
   ltd_external_notes = require('relatex-external-notes');ltd_external_notes.install(ltd.notes)}
-\AddToHook{cmd/@footnotemark/before}{\ltd@probe@mark\directlua{ltd_external_notes.mark_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
+% The body of a \footnote in a minipage is set there, by \@mpfootnotetext: no body of the page is that of its mark.
+% \ltd@page@footnotetext: the observed command of the page, which a document may have given to minipages as well; a minipage's own is
+% the one of the document's begin, for footnote.sty gives both names to the command that saves the notes of a table for the page.
+\AddToHook{begindocument/end}[relatex-page-notes]{\let\ltd@page@footnotetext\@footnotetext\let\ltd@box@footnotetext\@mpfootnotetext}
+\AddToHook{cmd/@footnotemark/before}{\ltd@probe@mark
+  \ifx\@footnotetext\ltd@page@footnotetext\else\ifx\@footnotetext\ltd@box@footnotetext
+    \directlua{ltd_external_notes.in_minipage()}\fi\fi
+  \directlua{ltd_external_notes.mark_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
 \AddToHook{cmd/@footnotemark/after}{\directlua{ltd_external_notes.mark_end()}}
 % The modules of the notes slot: REVTeX, AASTeX 5, ifacconf notes; ntheorem; paralist.
+\AddToHook{cmd/footnotemark/before}{\directlua{ltd_external_notes.footnotemark()}}
 \ltd@modules{external-notes}
 % An after hook is appended to the definition: it is safe only when \@footnotetext
 % takes its body itself (the kernel's #1). revtex's nofootinbib \@footnotetext hands
@@ -22,6 +30,13 @@
     \AddToHook{cmd/@footnotetext/before}{\ltd@probe@body\directlua{ltd_external_notes.body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
     \AddToHook{cmd/@footnotetext/after}{\directlua{ltd_external_notes.body_end()}}
   }
+% The body of a \footnote in a minipage, set at its foot by a command of its own. In the body of another note it is part of that body.
+\str_if_eq:eeT { \cs_argument_spec:N \@mpfootnotetext } { \c_hash_str 1 }
+  {
+    \directlua{ltd_external_notes.observe_minipages()}
+    \AddToHook{cmd/@mpfootnotetext/before}{\ltd@probe@body\directlua{ltd_external_notes.box_body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}',\ifvoid\@mpfootins true\else false\fi)}}
+    \AddToHook{cmd/@mpfootnotetext/after}{\directlua{ltd_external_notes.box_body_end()}}
+  }
 % hyperref keeps copies of both, taken before these hooks apply, and sets with them the notes
 % of \maketitle (\thanks), \footnotetext[n], \footnotemark[n] and \footref. Their mark is passed as
 % stored, unexpanded: in a title it may hold font commands that do not expand.
@@ -29,7 +44,7 @@
   {
     \cs_if_exist:NT \H@@footnotemark
       {
-        \AddToHook{cmd/H@@footnotemark/before}{\ltd@probe@mark\directlua{ltd_external_notes.mark_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
+        \AddToHook{cmd/H@@footnotemark/before}{\ltd@probe@mark\directlua{ltd_external_notes.mark_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}',true)}}
         \AddToHook{cmd/H@@footnotemark/after}{\directlua{ltd_external_notes.mark_end()}}
       }
     \cs_if_exist:NT \H@@footnotetext
@@ -39,6 +54,15 @@
             \AddToHook{cmd/H@@footnotetext/before}
               {\ltd@probe@body\directlua{ltd_external_notes.copy_body_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}')}}
             \AddToHook{cmd/H@@footnotetext/after}{\directlua{ltd_external_notes.body_end()}}
+          }
+      }
+    \cs_if_exist:NT \H@@mpfootnotetext
+      {
+        \str_if_eq:eeT { \cs_argument_spec:N \H@@mpfootnotetext } { \c_hash_str 1 }
+          {
+            \AddToHook{cmd/H@@mpfootnotetext/before}
+              {\ltd@probe@body\directlua{ltd_external_notes.box_copy_begin('\luaescapestring{\detokenize\expandafter{\@thefnmark}}',\ifvoid\@mpfootins true\else false\fi)}}
+            \AddToHook{cmd/H@@mpfootnotetext/after}{\directlua{ltd_external_notes.box_body_end()}}
           }
       }
   }
@@ -62,6 +86,18 @@
 % \ltd@role{call}{argument}: a role mark call, spelled with no space for expl3 syntax; nothing when roles are off.
 \def\ltd@role#1#2{\directlua{if ltd.roles then ltd.roles.#1(#2) end}}
 \ExplSyntaxOn
+% #1: the optional argument of a \maketitle that has one, with its brackets.
+\cs_new:Npn \__ltd_title:n #1
+  {
+    \directlua{ltd_external_notes.title_begin()}
+    \ltd@role{enter}{'maketitle'}
+    \ltd@role{title_begin}{}
+    \__ltd_maketitle: #1
+    \ltd@role{title_end}{}
+    \ltd@role{leave}{}
+    \directlua{ltd_external_notes.title_end()}
+  }
+\cs_new:Npn \__ltd_title:w [#1] { \__ltd_title:n { [{#1}] } }
 \AddToHook{begindocument/end}[relatex-title-notes]
   {
     \token_if_macro:NTF \maketitle
@@ -69,16 +105,11 @@
         \str_if_eq:eeTF { \cs_argument_spec:N \maketitle } { }
           {
             \cs_set_eq:NN \__ltd_maketitle: \maketitle
-            \cs_set:Npn \maketitle
-              {
-                \directlua{ltd_external_notes.title_begin()}
-                \ltd@role{enter}{'maketitle'}
-                \ltd@role{title_begin}{}
-                \__ltd_maketitle:
-                \ltd@role{title_end}{}
-                \ltd@role{leave}{}
-                \directlua{ltd_external_notes.title_end()}
-              }
+            % KOMA-Script's \maketitle[7] has the number of the title page as its optional argument: it is read here, before
+            % what comes after the title (decision 264). Any other \maketitle leaves a [ behind it in the text.
+            \exp_args:Nee \tl_if_in:nnTF { \cs_replacement_spec:N \maketitle } { \tl_to_str:n { @testopt } }
+              { \cs_set:Npn \maketitle { \kernel@ifnextchar [ { \__ltd_title:w } { \__ltd_title:n { } } } }
+              { \cs_set:Npn \maketitle { \__ltd_title:n { } } }
             \ltd@role{installed}{'maketitle'}
           }
           { \ltd@role{undefined}{'maketitle','(takes-arguments)'} }

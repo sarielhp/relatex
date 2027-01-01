@@ -32,3 +32,38 @@ func TestTargetHrefResolvesTeXEscapes(t *testing.T) {
 		}
 	}
 }
+
+// An address without its scheme was no link on the page (papers3/0567, papers2/0476, papers3/0564).
+func TestCompletedHrefGivesAnAddressItsScheme(t *testing.T) {
+	for given, want := range map[string]string{
+		"www.wolfgang-ehrhardt.de/Polylog.pdf": "http://www.wolfgang-ehrhardt.de/Polylog.pdf",
+		"ann.author@example.org":               "mailto:ann.author@example.org",
+		"10.1103/PhysRevMaterials.7.014201":    "https://doi.org/10.1103/PhysRevMaterials.7.014201",
+		"doi:10.31649/2311-1429-219-2-9-113":   "https://doi.org/10.31649/2311-1429-219-2-9-113",
+		"mailto://bob@example.org":             "mailto:bob@example.org",
+		"http:mattgiguere.github.io/KFME":      "http://mattgiguere.github.io/KFME",
+		"https:/example.org":                   "https://example.org",
+		"mailto://host/path":                   "mailto://host/path",
+		"http:notes":                           "http:notes",
+		"https://www.example.org":              "https://www.example.org",
+		"github.com/x":                         "http://github.com/x",
+		"tensorflow.org":                       "http://tensorflow.org",
+		"cs.ox.ac.uk/people/x.pdf":             "http://cs.ox.ac.uk/people/x.pdf",
+		"code.py":                              "code.py",
+		"figs/plot.pdf":                        "figs/plot.pdf",
+		"../x.org/y":                           "../x.org/y",
+		"numpy.polyfit":                        "numpy.polyfit",
+		"www.pdf":                              "www.pdf",
+		"notes@home":                           "notes@home",
+		"10.5/x":                               "10.5/x",
+		"mailto:a@b.org":                       "mailto:a@b.org",
+	} {
+		got := CompletedHref(given)
+		if got != want {
+			t.Errorf("CompletedHref(%q) = %q, want %q", given, got, want)
+		}
+		if reason, err := SafeHref(got); got != given && (err != nil || reason != "") {
+			t.Errorf("%q is not safe: %q %v", got, reason, err)
+		}
+	}
+}

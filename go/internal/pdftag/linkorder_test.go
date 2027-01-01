@@ -59,21 +59,22 @@ func kidOrder(values pdfArray) []string {
 	return order
 }
 
-// A structure destination reads an MCR's first as a content ordinal and maps it to the layout's
-// paint index before taking the glyph's baseline; an ordinal the layout lacks places nothing.
-func TestPlacementsReadAnMCRsFirstAsAContentOrdinal(t *testing.T) {
-	p := &selem{role: "P", leaf: "p", mcrs: []mcr{{page: 1, mcid: 0, first: 1}, {page: 1, mcid: 1, first: 2}}}
-	root := &selem{role: "Document", kids: []*selem{p}}
+// A structure destination reads the show operators' content ordinals and maps them to the layout's paint indices before
+// taking the glyphs' baselines; an ordinal the layout lacks places nothing.
+func TestPlacesReadContentOrdinals(t *testing.T) {
+	p := &selem{role: "P", leaf: "p"}
 	glyphs := []paintedGlyph{
 		{baseline: [2]float64{10, 42}}, // paint index 0, where content ordinal 2 maps
-		{baseline: [2]float64{10, 99}}, // paint index 1
+		{baseline: [2]float64{10, 99}}, // paint index 1, another leaf's
 		{baseline: [2]float64{10, 55}}, // paint index 2, the ordinal itself
 	}
-	tagger := &tagger{painted: map[int][]paintedGlyph{1: glyphs},
-		prepared: []*prepared{{number: 1, mapper: &glyphMapper{mapping: []int{1, -1, 0}}}}}
-	w := &treeWriter{t: tagger, refs: map[*selem]string{p: "1 0 R"}}
-	placed := w.placements(root)[1]
-	if len(placed) != 1 || placed[0].top != 42 || placed[0].ref != "1 0 R" {
-		t.Fatalf("the P is placed at %v, want its glyph at paint index 0 (top 42)", placed)
+	w := &treeWriter{t: &tagger{painted: map[int][]paintedGlyph{1: glyphs},
+		prepared: []*prepared{{number: 1, items: []item{{kind: kindShow, count: 3, points: 10}},
+			mapper: &glyphMapper{mapping: []int{1, -1, 0}}}},
+		binding: &binding{leafOf: map[glyphRef]string{{1, 0}: "p", {1, 1}: "q", {1, 2}: "p"}},
+		builder: &builder{leaves: map[string]*selem{"p": p}}}}
+	spots := w.places(&selem{role: "Document", kids: []*selem{p}}).spots[1]
+	if len(spots) != 1 || spots[0] != (spot{element: p, box: bounds{10, 36, 10, 42}}) {
+		t.Fatalf("the P is placed at %v, want its glyph at paint index 0 (baseline 42)", spots)
 	}
 }

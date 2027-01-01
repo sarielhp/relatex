@@ -29,6 +29,10 @@ type frameTail struct {
 type ruleFrame struct {
 	first, last int
 	shadow      bool
+	// wide: the frame is as wide as the column, not as its words.
+	wide bool
+	// room: beside and above the one picture that the frame holds; nil for a frame around words.
+	room []float64
 }
 
 func spanDim(ptr *int64, extra map[string]any, key string) float64 {
@@ -177,8 +181,17 @@ func (p *Paper) paragraphContent(id string) []*paperdoc.Span {
 func (p *Paper) ruleFrames(children []string) map[int]ruleFrame {
 	frames := map[int]ruleFrame{}
 	for index := 0; index < len(children); index++ {
+		if p.node(children[index]).Panel != nil {
+			p.hidePanelRules(children[index])
+			continue // its box is drawn around it (panels.go)
+		}
 		if rules, shadow, boxed := boxRules(p.paragraphContent(children[index])); boxed {
-			frames[index] = ruleFrame{first: index, last: index, shadow: shadow}
+			content := p.paragraphContent(children[index])
+			frame := ruleFrame{first: index, last: index, shadow: shadow, wide: isColumnRule(content[rules[0]], p.columnWidths())}
+			if beside, above, ok := pictureRoomIn(content, rules); ok {
+				frame.room = []float64{beside, above}
+			}
+			frames[index] = frame
 			p.cutRules(children[index], rules...)
 			continue
 		}
@@ -242,7 +255,7 @@ func (p *Paper) frameRules(identifier string, content []*paperdoc.Span) []*paper
 	return marked
 }
 
-// frameSides names each frame paragraph's side of the box, "first", "middle" or "last", by index.
+// frameSides names each frame paragraph's side of the box, "first", "middle" or "last", or that it is a "box" by itself, by index.
 // The frame is drawn by borders on the paragraphs themselves, so the page has no wrapper element
 // between a node and its children (the browser check reads the structure back).
 func frameSides(frames map[int]ruleFrame) map[int]string {
@@ -253,9 +266,13 @@ func frameSides(frames map[int]ruleFrame) map[int]string {
 		}
 		sides[frame.first], sides[frame.last] = "first", "last"
 		if frame.first == frame.last {
-			sides[frame.first] = "box"
-			if frame.shadow {
+			switch {
+			case frame.shadow:
 				sides[frame.first] = "shadow"
+			case frame.wide:
+				sides[frame.first] = "box-wide"
+			default:
+				sides[frame.first] = "box"
 			}
 		}
 	}

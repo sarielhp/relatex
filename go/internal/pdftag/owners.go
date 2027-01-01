@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
@@ -169,19 +170,33 @@ func composedLetter(text string) (string, rune) {
 // next ones too (unless the page ends).
 const resumeRun = 3
 
-// matchesRun reports whether the matching can resume at TeX's glyph i and the painted glyph j.
+// matchesRun reports whether the matching can resume at TeX's glyph i and the painted glyph j. A space the page paints
+// where TeX shipped none (LaTeX paints the spaces of a document it tags) is no glyph to compare: between two of them a
+// letter alone ($m$) never had a neighbour that matched, was skipped, and took the leaf of the text around it.
 func (m *ownerMatcher) matchesRun(i, j int) bool {
 	if !m.matches(i, j) {
 		return false
 	}
 	looked := false
-	for d := 1; d < resumeRun && i+d < len(m.page.X) && j+d < len(m.painted); d++ {
-		if m.matches(i+d, j+d) {
+	for d := 1; d < resumeRun && i+d < len(m.page.X); d++ {
+		j++
+		for !blank(m.page.Text[i+d]) && j < len(m.painted) && blank(m.painted[j].text) {
+			j++
+		}
+		if j >= len(m.painted) {
+			break
+		}
+		if m.matches(i+d, j) {
 			return true
 		}
 		looked = true
 	}
 	return !looked
+}
+
+// blank reports whether a glyph's text is white space alone; a glyph without text is not known to be a space.
+func blank(text string) bool {
+	return text != "" && strings.TrimSpace(text) == ""
 }
 
 // skippedRun is the length of a run of paint indices the layout skipped (no text, no position)

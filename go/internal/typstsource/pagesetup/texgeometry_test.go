@@ -107,3 +107,50 @@ func TestHasLayoutClampsOverstatedBottomMarginToTeXTextHeight(t *testing.T) {
 		t.Errorf("mismatched paper Bottom = %.2f, want unchanged 121.97", got.Bottom)
 	}
 }
+
+// TestTeXSidesReplaceAnExtentFarInside: a deck of short frames derives a right margin many times TeX's.
+func TestTeXSidesReplaceAnExtentFarInside(t *testing.T) {
+	beamer, side, width := true, int64(-4018667), int64(22432669)
+	geometry := &paperdoc.PageGeometry{Beamer: &beamer, OddSideMarginSP: &side, TextWidthSP: &width}
+	for _, c := range []struct{ right, want float64 }{{63.78, 10.91}, {20, 20}} {
+		setup := PageSetup{Width: 362.83, Height: 272.13, Left: 9.8, Right: c.right}
+		applyTeXSlideSides(&setup, geometry)
+		if setup.Left != 9.8 || math.Abs(setup.Right-c.want) > 0.05 {
+			t.Errorf("right %v: margins %v %v, want 9.8 %v", c.right, setup.Left, setup.Right, c.want)
+		}
+	}
+}
+
+// A twoside document with equal odd and even margins sets every page's column alike (papers5/1213): only margins
+// that differ make Typst's inside and outside.
+func TestEqualSideMarginsAreOneSided(t *testing.T) {
+	two := true
+	for _, c := range []struct {
+		name      string
+		odd, even *int64
+		want      bool
+	}{
+		{"equal", new(int64(94775)), new(int64(94775)), false},
+		{"differing", new(int64(94775)), new(int64(3000000)), true},
+		{"unrecorded", nil, nil, true},
+	} {
+		setup := PageSetup{}
+		applyColumnAndSideFlags(&setup, &paperdoc.PageGeometry{TwoSide: &two, OddSideMarginSP: c.odd, EvenSideMarginSP: c.even})
+		if setup.TwoSided != c.want {
+			t.Errorf("%s: TwoSided = %v, want %v", c.name, setup.TwoSided, c.want)
+		}
+	}
+}
+
+// The indent TeX recorded counts, not the one measured from the words: that was the indent of a list in every deck and in books.
+func TestTheRecordedParagraphIndentCounts(t *testing.T) {
+	for _, recorded := range []int64{0, 18 * 65536} {
+		setup := applyTeXGeometry(PageSetup{Indent: 30.5}, &paperdoc.PageGeometry{ParIndentSP: &recorded}, true, true)
+		if want := float64(recorded) / 65781.76; math.Abs(setup.Indent-want) > 0.1 {
+			t.Errorf("indent %v, want %v", setup.Indent, want)
+		}
+	}
+	if setup := applyTeXGeometry(PageSetup{Indent: 12}, &paperdoc.PageGeometry{}, true, true); setup.Indent != 12 {
+		t.Errorf("without a record: %v", setup.Indent)
+	}
+}

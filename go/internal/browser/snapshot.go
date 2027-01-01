@@ -28,9 +28,11 @@ func (f field) required() any {
 func (f field) list() []any { return asListVal(f.required()) }
 
 type domSnapshot struct {
-	blocks, structures, math, notes, lists, floats, tables, images                                                  field
-	ids, pageBreaks, brokenLinks, invisible, nativeMath, mathNamespaces, fractions, resources, unsafeNodes, scripts field
-	textStyles, platformFonts, textPaint, citations, frontmatter, pageTotals                                        field
+	blocks, structures, math, notes, lists, floats, tables, images                                        field
+	ids, pageBreaks, citationAnchors, citationBacklinks, brokenLinks                                      field
+	rowLinks, rowDisplays, contentsLinks, contentsTitles, smallFormulas, betweenSizes, closeLines, panels field
+	invisible, nativeMath, mathNamespaces, fractions, strokes, resources, unsafeNodes, scripts            field
+	textStyles, platformFonts, textPaint, citations, frontmatter, pageTotals                              field
 }
 
 func readDOM(record map[string]any) *domSnapshot {
@@ -38,9 +40,13 @@ func readDOM(record map[string]any) *domSnapshot {
 	return &domSnapshot{
 		blocks: read("blocks"), structures: read("structures"), math: read("math"), notes: read("notes"),
 		lists: read("lists"), floats: read("floats"), tables: read("tables"), images: read("images"),
-		ids: read("ids"), pageBreaks: read("pageBreaks"), brokenLinks: read("brokenLinks"),
+		ids: read("ids"), pageBreaks: read("pageBreaks"), citationAnchors: read("citationAnchors"),
+		citationBacklinks: read("citationBacklinks"), brokenLinks: read("brokenLinks"),
+		rowLinks: read("rowLinks"), rowDisplays: read("rowDisplays"),
+		contentsLinks: read("contentsLinks"), contentsTitles: read("contentsTitles"), smallFormulas: read("smallFormulas"), betweenSizes: read("betweenSizes"),
+		closeLines: read("closeLines"), panels: read("panels"),
 		invisible: read("invisible"), nativeMath: read("nativeMath"), mathNamespaces: read("mathNamespaces"),
-		fractions: read("fractions"), resources: read("resources"), unsafeNodes: read("unsafeNodes"),
+		fractions: read("fractions"), strokes: read("strokes"), resources: read("resources"), unsafeNodes: read("unsafeNodes"),
 		scripts:    read("scripts"),
 		textStyles: read("text_styles"), platformFonts: read("platform_fonts"), textPaint: read("text_paint"),
 		citations: read("citations"), frontmatter: read("frontmatter"), pageTotals: read("page_totals"),
@@ -95,7 +101,8 @@ func (r fieldReader) box() boxObservation {
 
 type tableObservation struct {
 	boxObservation
-	id, kind, name, schema, shape, text, parentText, rows, columns field
+	id, kind, name, schema, shape, text, parentText, rem, rows, columns field
+	repeatOf, repeatRow                                                 field
 }
 
 func readTable(raw any) tableObservation {
@@ -103,7 +110,7 @@ func readTable(raw any) tableObservation {
 	return tableObservation{
 		boxObservation: r.box(), id: r("id"), kind: r("kind"), name: r("name"),
 		schema: r("schema"), shape: r("shape"), text: r("text"), parentText: r("parent_text"),
-		rows: r("rows"), columns: r("columns"),
+		rem: r("rem"), rows: r("rows"), columns: r("columns"), repeatOf: r("repeat_of"), repeatRow: r("repeat_row"),
 	}
 }
 
@@ -166,24 +173,24 @@ func readRule(raw any) ruleObservation {
 	}
 }
 
-type cellStyleObservation struct{ metadata, rowspan, colspan, alignment, verticalAlign, wrapping, background, paddingLeft, paddingRight, rules field }
+type cellStyleObservation struct{ metadata, rowspan, colspan, alignment, verticalAlign, wrapping, background, paddingLeft, paddingRight, needs, lead, rules field }
 
 func readCellStyle(raw any) cellStyleObservation {
 	r := fieldsOf(raw)
 	return cellStyleObservation{
 		metadata: r("metadata"), rowspan: r("rowspan"), colspan: r("colspan"), alignment: r("alignment"),
 		verticalAlign: r("vertical_align"), wrapping: r("wrapping"), background: r("background"),
-		paddingLeft: r("padding_left"), paddingRight: r("padding_right"), rules: r("rules"),
+		paddingLeft: r("padding_left"), paddingRight: r("padding_right"), needs: r("needs"), lead: r("lead"), rules: r("rules"),
 	}
 }
 
-type cellTextObservation struct{ attributes, children, visible, alignment, color, runColors, height, lineHeight, fontSize field }
+type cellTextObservation struct{ attributes, children, visible, alignment, color, runColors, height, lineHeight, lead, fontSize field }
 
 func readCellText(raw any) cellTextObservation {
 	r := fieldsOf(raw)
 	return cellTextObservation{
 		attributes: r("attributes"), children: r("children"), visible: r("visible"), alignment: r("alignment"),
-		color: r("color"), runColors: r("run_colors"), height: r("height"), lineHeight: r("line_height"),
+		color: r("color"), runColors: r("run_colors"), height: r("height"), lineHeight: r("line_height"), lead: r("lead"),
 		fontSize: r("font_size"),
 	}
 }
@@ -197,15 +204,15 @@ func (r fieldReader) imageDecoding() imageDecoding {
 type imageObservation struct {
 	boxObservation
 	imageDecoding
-	id, asset, src, inline, style, root, content field
+	id, asset, src, srcset, inline, style, root, rem, content field
 }
 
 func readImage(raw any) imageObservation {
 	r := fieldsOf(raw)
 	return imageObservation{
 		boxObservation: r.box(), imageDecoding: r.imageDecoding(),
-		id: r("id"), asset: r("asset"), src: r("src"), inline: r("inline"),
-		style: r("style"), root: r("root"), content: r("content"),
+		id: r("id"), asset: r("asset"), src: r("src"), srcset: r("srcset"), inline: r("inline"),
+		style: r("style"), root: r("root"), rem: r("rem"), content: r("content"),
 	}
 }
 

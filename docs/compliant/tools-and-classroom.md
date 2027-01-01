@@ -1,6 +1,6 @@
-[Start](README.md) · [Scope](scope.md) · [1. Videos & LMS](videos-and-lms.md) · [2. Office & PDFs](office-and-pdfs.md) · **3. Tools & Classroom**
-
 # Outside `relatex`: Interactive Tools, Notebooks & Live Class
+
+[Start](README.md) · [Scope](scope.md) · [1. Videos & LMS](videos-and-lms.md) · [2. Office & PDFs](office-and-pdfs.md) · **3. Tools & Classroom**
 
 ## Interactive tools, notebooks & code
 

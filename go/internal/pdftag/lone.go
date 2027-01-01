@@ -16,7 +16,8 @@ import (
 
 // lone is how one glyph is written alone.
 type lone struct {
-	actual  string // the document's character, "" to keep the font's
+	actual  string // the document's character
+	spelled bool   // actual applies, else the font's is kept
 	stretch pdffonts.Stretch
 	scaled  bool // stretch applies
 }
@@ -61,7 +62,7 @@ func stretchKern(entry item, code []byte, s pdffonts.Stretch) float64 {
 // inside its /ActualText and between the horizontal scalings that stretch it; a glyph not scaled
 // keeps the kern that undoes its width change (moved).
 func writeLone(out *bytes.Buffer, entry item, code []byte, glyph lone, moved map[int]float64, show func([]byte)) {
-	if glyph.actual != "" {
+	if glyph.spelled {
 		out.WriteString(actualTextBegin(glyph.actual))
 	}
 	kern := compensation(moved, code)
@@ -72,11 +73,11 @@ func writeLone(out *bytes.Buffer, entry item, code []byte, glyph lone, moved map
 			kern = decimal(k) + " "
 		}
 	}
-	show(fmt.Appendf(nil, "[%s %s] TJ", hexString(code), kern))
+	show(fmt.Appendf(nil, "[%s %s] TJ", showString(code, len(code)), kern))
 	if glyph.scaled {
 		fmt.Fprintf(out, "%s Tz\n", decimal(entry.text.scale*100))
 	}
-	if glyph.actual != "" {
+	if glyph.spelled {
 		out.WriteString("EMC\n")
 	}
 }
@@ -91,10 +92,10 @@ func decimal(value float64) string {
 func (t *pageTags) lone(entry item, ordinal int, code []byte, key string) (lone, bool) {
 	var glyph lone
 	if t.spelled != nil && key != artifactKey && key != "" && !t.drawn[entry.font] && spelledRole(t.roleOf(key)) {
-		glyph.actual = t.spelled(ordinal)
+		glyph.actual, glyph.spelled = t.spelled(ordinal)
 	}
 	glyph.stretch, glyph.scaled = stretchOf(t.stretched[entry.font], entry, code)
-	return glyph, glyph.actual != "" || glyph.scaled
+	return glyph, glyph.spelled || glyph.scaled
 }
 
 // anyLone: the operator shows a glyph to be written alone.

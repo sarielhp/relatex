@@ -7,13 +7,19 @@ import (
 	"github.com/sarielhp/relatex/internal/ojson"
 )
 
-// heldIDs are the ids an inventory's page holds: its anchors and its page markers.
+// heldIDs are the ids an inventory's page holds: its anchors, its page markers and its citation
+// link anchors.
 func heldIDs(inventory ojson.Object) map[string]bool {
 	held := map[string]bool{}
 	for _, id := range asList(inventory.Get("ids")) {
 		held[toS(id)] = true
 	}
 	for _, row := range asList(inventory.Get("pageBreaks")) {
+		if object, ok := row.(ojson.Object); ok {
+			held[toS(object.Get("id"))] = true
+		}
+	}
+	for _, row := range asList(inventory.Get("citationAnchors")) {
 		if object, ok := row.(ojson.Object); ok {
 			held[toS(object.Get("id"))] = true
 		}

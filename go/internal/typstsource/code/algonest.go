@@ -39,7 +39,7 @@ func barRule(span *paperdoc.Span) bool {
 
 // tickRule: a drawn, non-fill flat rule narrower than a frame rule (a block's end tick).
 func tickRule(span *paperdoc.Span) bool {
-	return flatRule(span) && contrast.FillOfSpan(span) == "" && *span.WidthSP < frameRuleMinWidthSP
+	return flatRule(span) && *span.WidthSP < frameRuleMinWidthSP
 }
 
 // NestingMark reports a bar or end tick that ends its line: only blanks, breaks, other bars or
@@ -121,11 +121,11 @@ func algorithmLines(ctx *core.Ctx, segments []Segment) []nestLine {
 	return lines
 }
 
-// AlgorithmBlocks are the float's nested blocks in the order their bars open them, nil when it has
+// algorithmBlocks are the float's nested blocks in the order their bars open them, nil when it has
 // no bar or the nesting cannot be read (see above). Where the float records end ticks, the print's
 // blocks must take every tick (a block may have none: an if block an else follows, a Function
 // block, papers4/1086), or the ticks decide.
-func AlgorithmBlocks(ctx *core.Ctx, segments []Segment) []algoBlock {
+func algorithmBlocks(ctx *core.Ctx, segments []Segment) []algoBlock {
 	lines := algorithmLines(ctx, segments)
 	bars, ticks, placed := 0, 0, true
 	for _, line := range lines {

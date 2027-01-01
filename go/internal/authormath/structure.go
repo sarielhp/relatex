@@ -27,10 +27,10 @@ type projected struct {
 // structure, else where they first differ. The structure folds what differs between the
 // paper's fonts and the standard preamble: an mrow of one element is that element, empty mrow
 // and mtext elements (anchors) go, adjacent identifiers of one variant are one (\rm RMS), and
-// an equation number's text is not compared. Both sides read a letter LuaMML wrote as an
-// operator as the identifier the document exports (mathml.LetterIdentifiers).
+// an equation number's text is not compared. Both sides are read in the form the document
+// exports (mathml.Rewrite).
 func difference(original, typeset string) string {
-	return compare(projection(mathml.LetterIdentifiers(original)), projection(mathml.LetterIdentifiers(typeset)), "")
+	return compare(projection(mathml.Rewrite(original)), projection(mathml.Rewrite(typeset)), "")
 }
 
 func projection(mathml string) *projected {

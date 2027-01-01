@@ -104,7 +104,7 @@ func textBox(core []*xmltree.Node) (string, bool) {
 			if previous == "" && piece.Name == "mpadded" && leadingSpace(piece) {
 				builder.WriteByte(' ')
 			}
-			builder.WriteString(textEscape(inner[0].Content()))
+			builder.WriteString(styledText(inner[0]))
 			previous, texts = "text", texts+1
 		case piece.Name == "mpadded" && len(inner) > 0 && allSpaces(inner):
 			// The space after math in text is a piece of its own.

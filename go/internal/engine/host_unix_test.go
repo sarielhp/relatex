@@ -4,6 +4,7 @@ package engine
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ import (
 func TestHostSearchPathKeepsTheAuthorsOrder(t *testing.T) {
 	t.Setenv("TZ", "")
 	home, _ := os.UserHomeDir()
-	host := NewHost("~/styles//:.:../:!!/opt/tex::", "/papers/26/dog")
+	host := SearchHost("~/styles//:.:../:!!/opt/tex::", "/papers/26/dog")
 	want := []string{home + "/styles//", ".", "/papers/26", "!!/opt/tex", "", ""}
 	if !slices.Equal(host.SearchPath, want) {
 		t.Fatalf("search path %q, want %q", host.SearchPath, want)
@@ -23,7 +24,7 @@ func TestHostSearchPathKeepsTheAuthorsOrder(t *testing.T) {
 	if got := host.searchPath("/c"); got != home+"/styles//:.:/papers/26:!!/opt/tex:/c::" {
 		t.Fatalf("TEXINPUTS %q: the collector goes before kpathsea's default path", got)
 	}
-	if got := NewHost("/a:.", "/d").searchPath("/c"); got != "/a:.:/c" {
+	if got := SearchHost("/a:.", "/d").searchPath("/c"); got != "/a:.:/c" {
 		t.Fatalf("TEXINPUTS without a default path %q", got)
 	}
 }
@@ -71,5 +72,31 @@ func TestSearchHostIsTheCallersPath(t *testing.T) {
 	// The sandbox shows no /papers/26/dog: "dog/../styles" would not resolve there.
 	if got := SearchHost("../styles//:../../", "/papers/26/dog").SearchPath; !slices.Equal(got, []string{"/papers/26/styles//", "/papers"}) {
 		t.Fatalf("relative entries %q are made clean", got)
+	}
+}
+
+// An author's shared folder is often a folder of symbolic links; kpathsea and BibTeX read through them.
+func TestFingerprintFollowsSymbolicLinks(t *testing.T) {
+	directory, elsewhere := t.TempDir(), t.TempDir()
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(elsewhere, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("v1.bib", "old")
+	for link, target := range map[string]string{"current.bib": filepath.Join(elsewhere, "v1.bib"), "styles": elsewhere, "loop": directory} {
+		if err := os.Symlink(target, filepath.Join(directory, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host := &Host{SearchPath: []string{directory + "//"}, BibPath: []string{directory}}
+	seen := map[string]bool{host.Fingerprint(): true}
+	for _, change := range []func(){func() { write("v1.bib", "newer") }, func() { write("added.sty", "") }} {
+		change()
+		now := host.Fingerprint()
+		if seen[now] {
+			t.Fatal("a change behind a link goes unseen")
+		}
+		seen[now] = true
 	}
 }

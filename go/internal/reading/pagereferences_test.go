@@ -49,6 +49,25 @@ func TestPageReferenceLinksToTheElementOnThePrintedPage(t *testing.T) {
 	if !unlinked(piece) {
 		t.Errorf("formula piece %+v", piece)
 	}
+	if !page.Page || spanToMap(page)["page"] != "true" || use.Page || spanToMap(use)["page"] != nil {
+		t.Errorf("only the page is marked as one: %+v %+v", spanToMap(page), spanToMap(use))
+	}
+}
+
+// TestPageReferenceToTheEndOfALongElement: a label at the end of a theorem prints the page the theorem ends on; the link leads to its
+// beginning. The pages of a block behind the theorem, or of a theorem the label does not stand in, are not its own.
+func TestPageReferenceToTheEndOfALongElement(t *testing.T) {
+	for printed, inside := range map[string][3]int64{"2": {7, 7, 1}, "3": {7, 7, 0}, "1": {7, 7, 1}, " 2": {7, 0, 0}} {
+		e, _, _, page := pageEvidenceFixture(printed)
+		e.printedPages = map[int64]string{3: "1", 4: "2", 5: "3"}
+		e.blocks[0].Entity = int64(7)
+		e.blocks = append(e.blocks, &Block{ID: "b3", Entity: int64(7), Pages: []any{int64(4)}}, &Block{ID: "b4", Pages: []any{int64(5)}})
+		e.targets[0].record = &LabelRecord{TargetEntity: inside[0], Entity: inside[1]}
+		e.resolveReferences()
+		if linked := page.TargetBlock == "b1"; linked != (inside[2] == 1) {
+			t.Errorf("page %q with the label in %d: linked %v", printed, inside[1], linked)
+		}
+	}
 }
 
 // TestPageReferenceOnAnotherOrUnknownPageIsADiagnostic: a page that is not the element's, the

@@ -14,8 +14,8 @@ import (
 var (
 	groupOpener    = regexp.MustCompile(`<div\b[^>]*\bdata-structure="(?:theorem|proof)"[^>]*>`)
 	groupNamed     = regexp.MustCompile(`\brole="group"[^>]*\baria-label(?:ledby)?="[^"]+"`)
-	skipLinkOpener = regexp.MustCompile(`(?s)<body>\s*<a class="skip-link" href="#` + htmlkit.MainID + `">[^<]+</a>`)
-	headerElement  = regexp.MustCompile(`(?s)<body>\s*<a class="skip-link"[^>]*>[^<]*</a>\s*<header>(.*?)</header>`)
+	skipLinkOpener = regexp.MustCompile(`(?s)<body>\s*<a class="skip-link" href="#` + htmlkit.MainID + `"( lang="en")?>[^<]+</a>`)
+	headerElement  = regexp.MustCompile(`(?s)<body>\s*<a class="skip-link"[^>]*>[^<]*</a>\s*<header( lang="en")?>(.*?)</header>`)
 	contentsNav    = regexp.MustCompile(`<nav id="` + htmlkit.ContentsID + `"`)
 	mainElement    = regexp.MustCompile(`<main id="` + htmlkit.MainID + `"(?: tabindex="-1")?>`)
 	bibliography   = regexp.MustCompile(`<section\b[^>]*\brole="doc-bibliography"[^>]*\baria-labelledby="[^"]+"`)
@@ -51,15 +51,20 @@ func landmarkItems(doc *paperdoc.Document, page []byte, accessible bool) []Item 
 // bannerItems: the skip link and banner's gaps (landmarkItems).
 func bannerItems(text string, accessible bool) []Item {
 	contents := contentsNav.MatchString(text)
-	if !skipLinkOpener.MatchString(text) {
+	skip := skipLinkOpener.FindStringSubmatch(text)
+	if skip == nil {
 		return []Item{{Kind: ItemLandmark, Landmark: "banner"}}
 	}
 	banner := headerElement.FindStringSubmatch(text)
+	// Generated controls either inherit English together or both declare it.
+	if banner != nil && skip[1] != banner[1] {
+		return []Item{{Kind: ItemLandmark, Landmark: "banner"}}
+	}
 	if !accessible {
 		switch {
 		case contents && banner == nil:
 			return []Item{{Kind: ItemLandmark, Landmark: "banner"}}
-		case contents && !strings.Contains(banner[1], `href="#`+htmlkit.ContentsID+`"`):
+		case contents && !strings.Contains(banner[2], `href="#`+htmlkit.ContentsID+`"`):
 			return []Item{{Kind: ItemLandmark, Landmark: "banner", Missing: "contents"}}
 		}
 		return []Item{}
@@ -67,9 +72,9 @@ func bannerItems(text string, accessible bool) []Item {
 	switch {
 	case banner == nil:
 		return []Item{{Kind: ItemLandmark, Landmark: "banner"}}
-	case !strings.Contains(banner[1], `role="status"`):
+	case !strings.Contains(banner[2], `role="status"`):
 		return []Item{{Kind: ItemLandmark, Landmark: "banner", Missing: "status"}}
-	case contents && !strings.Contains(banner[1], `href="#`+htmlkit.ContentsID+`"`):
+	case contents && !strings.Contains(banner[2], `href="#`+htmlkit.ContentsID+`"`):
 		return []Item{{Kind: ItemLandmark, Landmark: "banner", Missing: "contents"}}
 	}
 	return []Item{}

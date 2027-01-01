@@ -11,14 +11,19 @@ import (
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/stagefail"
 	"github.com/sarielhp/relatex/internal/typstsource/bibliography"
+	"github.com/sarielhp/relatex/internal/typstsource/blocks"
 	"github.com/sarielhp/relatex/internal/typstsource/core"
+	"github.com/sarielhp/relatex/internal/typstsource/footnotes"
 	"github.com/sarielhp/relatex/internal/typstsource/front"
+	"github.com/sarielhp/relatex/internal/typstsource/inks"
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
+	"github.com/sarielhp/relatex/internal/typstsource/onecolumn"
 	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
 	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 	"github.com/sarielhp/relatex/internal/typstsource/theorems"
 	"github.com/sarielhp/relatex/internal/typstsource/typstfloats"
 	"github.com/sarielhp/relatex/internal/typstsource/typstheadings"
+	"github.com/sarielhp/relatex/internal/typstsource/typstinline"
 )
 
 // unnamedLabel stands in the writer for the label \label{} sets (the model keeps it under "").
@@ -30,7 +35,7 @@ const (
 	preambleFile   = "prefix.typ"
 	resetStateName = "ltd-reset"
 	// header opens main.typ: how it was made and compiled, then relatex's helpers and rules.
-	header = "// Converted from LaTeX by relatex. Compile with:\n//\n//     typst compile --ignore-system-fonts main.typ\n\n" +
+	header = "// Converted from LaTeX by relatex. Compile with:\n//\n" + ownFontsCommand + "\n" +
 		"#import \"" + preambleFile + "\": *\n#show: relatex-setup"
 )
 
@@ -42,7 +47,11 @@ type Report struct {
 	Losses               int64
 	CollapsedDisplays    int64
 	AnchorLabels         []string
+	TitleBars            []string // the images of title bars left out (theorems.TitleBars)
 	Bibliography         *bibliography.BibReport
+	HeadsLeftOut         *pagesetup.HeadsLeftOut // the heads and feet of LaTeX's pages that Typst does not print
+	OneColumn            *onecolumn.Choice       // set for a two-column paper the export sets in one (decision 211)
+	SystemFont           SystemCharacters        // what Typst's own fonts cannot print
 }
 
 // Loss is one formula the writer could not express in Typst math.
@@ -76,34 +85,59 @@ func writeTyped(document *paperdoc.Document, layout map[string]any, printed *pag
 		stagefail.Fail("%v", err)
 	}
 	data := pagesetup.LayoutPages(layout)
+	data.Printed = printed
 	// The Ctx renders every node through the driver, its Renderer (decision 204).
 	host := driver{}
 	facts := core.DocFacts{Document: document, Nodes: document.Nodes, Directory: directory, Root: root, FirstWords: firstPageWords(data)}
 	ctx := core.New(facts, host)
 	ctx.Page = pagesetup.DerivePageSetup(document, data)
 	ctx.Page.Printed = printed
+	ctx.Page.Ink = inks.Usual(document)
 	installUnits(ctx)
 	indexDocument(ctx)
+	chapters := hasChapters(ctx)
+	if !chapters {
+		ctx.Page.Tail = onecolumn.FindTail(ctx)
+	}
+	choice, narrowed := onecolumn.Choose(ctx)
+	if narrowed {
+		ctx.Page = choice.Apply(ctx.Page)
+		ctx.Page.Note = choice.String()
+	}
 	if mkdirErr := os.MkdirAll(directory, 0o755); mkdirErr != nil {
 		stagefail.Fail("%v", mkdirErr)
 	}
 	bibReport := bibliography.StyleBibliography(ctx, bib)
-	if hasChapters(ctx) {
-		main, files := renderBook(ctx)
-		markup.WriteFile(filepath.Join(directory, "main.typ"), main)
-		for _, file := range files {
-			markup.WriteFile(filepath.Join(directory, file.path), file.content)
-		}
-	} else {
-		main := render(ctx)
-		markup.WriteFile(filepath.Join(directory, "main.typ"), main)
-	}
-	markup.WriteFile(filepath.Join(directory, preambleFile), string(preamble))
+	system := writeSources(ctx, directory, chapters)
+	markup.WriteFile(filepath.Join(directory, preambleFile), ctx.Page.RoomIn(string(preamble)))
 	report := buildReport(ctx)
+	report.SystemFont = system
+	if narrowed {
+		report.OneColumn = &choice
+	}
 	if bibReport != nil {
 		report.Bibliography = bibReport
 	}
 	return report, ctx.Losses.All()
+}
+
+// writeSources writes main.typ and a book's chapters, and gives the characters that Typst's own fonts cannot print.
+func writeSources(ctx *core.Ctx, directory string, chapters bool) SystemCharacters {
+	var main string
+	var files []bookFile
+	if chapters {
+		main, files = renderBook(ctx)
+	} else {
+		main = render(ctx)
+	}
+	sources := []string{main}
+	for _, file := range files {
+		markup.WriteFile(filepath.Join(directory, file.path), file.content)
+		sources = append(sources, file.content)
+	}
+	system := systemCharacters(ctx.Doc.Root, sources...)
+	markup.WriteFile(filepath.Join(directory, "main.typ"), system.withSystemFonts(main))
+	return system
 }
 
 // render is TypstSourceExport#render: main.typ as a string; images are written into the
@@ -131,6 +165,8 @@ func buildReport(ctx *core.Ctx) Report {
 		Losses:               int64(len(ctx.Losses.All())),
 		CollapsedDisplays:    int64(ctx.Losses.Collapsed()),
 		AnchorLabels:         anchorLabels(ctx),
+		TitleBars:            theorems.TitleBars(ctx),
+		HeadsLeftOut:         ctx.Page.LeftOut(),
 	}
 }
 
@@ -171,14 +207,16 @@ func indexDocument(ctx *core.Ctx) {
 		ctx.Labels.Target(target, name)
 	}
 	indexCitations(ctx, used)
-	parents := map[string]string{}
-	for _, id := range ctx.SortedIDs() {
-		for _, child := range ctx.Node(id).Children {
-			parents[child] = id
-		}
+	ids := ctx.SortedIDs()
+	for _, id := range ids {
+		node := ctx.Node(id)
+		node.Content = markup.FoldFrames(node.Content)
 	}
-	ctx.Parents = core.NewParents(parents)
+	ctx.Parents = core.IndexTree(ids, func(id string) []string { return ctx.Node(id).Children })
 	indexTags(ctx)
+	blocks.IndexPictures(ctx)
+	footnotes.PlaceCalls(ctx)
+	footnotes.PlaceMarginNotes(ctx)
 	front.IndexFrontmatter(ctx, decodeFrontmatter(ctx.Doc.Document))
 }
 
@@ -191,7 +229,7 @@ func indexCitations(ctx *core.Ctx, used map[string]bool) {
 			continue
 		}
 		if ctx.Citations.Cited(entry) {
-			ctx.Labels.Define("cite:"+entry.Key, unique(strtext.LabelName(entry.Key), used))
+			ctx.Labels.Define(core.CitationLabel(entry.Key), unique(strtext.LabelName(entry.Key), used))
 		}
 	}
 }
@@ -242,7 +280,7 @@ func tagGroup(ctx *core.Ctx, group []*paperdoc.Node) {
 		}
 		if tag, ok := ctx.TagText(child.Content); ok {
 			ctx.Consume(child.ID)
-			ctx.Tags.Add(display, tag, ctx.Labels.Of(child.ID))
+			ctx.Tags.Add(display, tag, child.Content, ctx.Labels.Of(child.ID))
 		}
 	}
 }
@@ -251,6 +289,7 @@ func tagGroup(ctx *core.Ctx, group []*paperdoc.Node) {
 
 // installUnits puts the units with their own pass state on the Ctx (floats, theorems, headings), before the first pass.
 func installUnits(ctx *core.Ctx) {
+	ctx.Math.Pictures.Markup = func(span *paperdoc.Span) string { return typstinline.InlineImage(ctx, span) }
 	typstfloats.Install(ctx)
 	theorems.Install(ctx)
 	typstheadings.Install(ctx)

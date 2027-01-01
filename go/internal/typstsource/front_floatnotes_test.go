@@ -35,7 +35,7 @@ func TestTwoColumnSectionAbstractDoesNotLeakPageFloatToBodyNote(t *testing.T) {
 	if !strings.Contains(inside, "First abstract paragraph.#footnote(<fn-1>)") || strings.Contains(inside, "An abstract note.") {
 		t.Errorf("the abstract float keeps a reference, not the note body:\n%s", output)
 	}
-	if !strings.HasPrefix(after, "\n#place(hide[#footnote[An abstract note.] <fn-1>])") {
+	if !strings.HasPrefix(after, "\n#place.flush()\n#place(hide[#footnote[An abstract note.] <fn-1>])") {
 		t.Errorf("the abstract note follows the float, hidden and labelled:\n%s", output)
 	}
 	if !strings.Contains(after, "#footnote[A body note after the abstract.]") || strings.Contains(after, "hide[#footnote[A body note") {

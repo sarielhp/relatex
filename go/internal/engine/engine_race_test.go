@@ -139,7 +139,7 @@ func TestHostPathEdgeCases(t *testing.T) {
 	if len(none.mounts()) != 0 || none.clone() != nil || none.Fingerprint() != "" {
 		t.Fatal("a nil host must stay empty")
 	}
-	host := NewHost(command.SearchList("styles//", ".", ""), t.TempDir())
+	host := SearchHost(command.SearchList("styles//", ".", ""), t.TempDir())
 	if len(host.SearchPath) != 3 || !filepath.IsAbs(host.SearchPath[0]) {
 		t.Fatalf("search path = %q", host.SearchPath)
 	}
@@ -153,7 +153,7 @@ func TestConcurrentEngineParsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.Join(raceLogs, "\n")
-	host := NewHost("styles//:.", "/work")
+	host := SearchHost("styles//:.", "/work")
 	source := t.TempDir()
 	var workers sync.WaitGroup
 	for range 12 {

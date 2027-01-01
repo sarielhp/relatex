@@ -57,7 +57,7 @@ func TestDefinitionsCopiesAndEncodesHref(t *testing.T) {
 
 // A target with no scheme is kept and marked with the reason no reader can follow it.
 func TestDefinitionsMarksUnsupportedTargets(t *testing.T) {
-	got := Definitions([]map[string]any{linkRow(1, "github.com/x")})
+	got := Definitions([]map[string]any{linkRow(1, "notes.pdf")})
 	if got[1]["unsupported"] != "Unsupported external link scheme or target" {
 		t.Errorf("unsupported = %v, want the no-scheme reason", got[1]["unsupported"])
 	}

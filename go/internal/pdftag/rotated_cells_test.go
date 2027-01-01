@@ -132,3 +132,18 @@ func TestSequencePlaceKeepsTheBindingsWhenTheMatchIsShort(t *testing.T) {
 		}
 	}
 }
+
+// On a page set sideways the two digits of a cell in a box of its own lie below one another; the same digits stand in another number, read
+// the other way round, and stretched in two rows. The page's direction and the box's own size come first (papers3/0829).
+func TestTwoDigitsOfASidewaysTableKeepTheirDirection(t *testing.T) {
+	points := []ownerPoint{{100, 400, "2"}, {100, 394, "0"}, {100, 388, "0"}, {100, 382, "5"}, {112, 300, "5"}, {112, 294, "0"}}
+	page := newPositionIndex(ownersAt(points...))
+	page.turn = 3
+	at, ok := page.placement([]nativeGlyph{fragmentGlyph(0, 0, "5", "cell", 1), fragmentGlyph(6, 0, "0", "cell", 1)}, nil, nil)
+	if !ok || at.turn != 3 || at.scale != [2]float64{1, 1} {
+		t.Errorf("placed %+v, %v", at, ok)
+	}
+	if found, _ := page.find(fragmentGlyph(0, 0, "5", "cell", 1), at, nil); found != 4 {
+		t.Errorf("the 5 is glyph %d, want 4", found)
+	}
+}

@@ -21,6 +21,8 @@ const (
 	gapSlack = 0.5
 	// spaceGap is the gap (in text sizes) read as a space between words.
 	spaceGap = 0.15
+	// letterMiddle is the height (in text sizes) of the middle of a small letter.
+	letterMiddle = 1.0 / 3
 	// unmappedText marks a label with glyphs that carry no Unicode.
 	unmappedText = "glyphs unmapped"
 )
@@ -43,6 +45,7 @@ type glyph struct {
 	text  string
 	at    Point
 	end   Point
+	mid   Point // of a small letter: halfway along its advance, a third of the size above the baseline
 	dir   Point
 	size  float64
 	color string
@@ -64,7 +67,7 @@ func (r *traceReader) text(e *nativetrace.Node) []*Node {
 		}
 		linear := matrix{trm[0], trm[1], trm[2], trm[3], 0, 0}.then(ctm).then(r.toBox)
 		size := math.Sqrt(math.Abs(linear.determinant()))
-		smallCaps := smallCapsFont(span.Attrs["font"])
+		smallCaps := nativetrace.SmallCapsFont(span.Attrs["font"])
 		for _, g := range span.Named("g") {
 			read := r.readGlyph(g, ctm, linear, size, color)
 			read.smallCaps = smallCaps
@@ -80,6 +83,7 @@ func (r *traceReader) readGlyph(g *nativetrace.Node, ctm, linear matrix, size fl
 	at := ctm.then(r.toBox).apply(traceFloat(g.Attrs["x"]), traceFloat(g.Attrs["y"]))
 	origin := linear.apply(0, 0)
 	step := linear.apply(traceFloat(g.Attrs["adv"]), 0)
+	middle := linear.apply(float64(traceFloat(g.Attrs["adv"])/2), letterMiddle)
 	unit := linear.apply(1, 0)
 	dir := Point{unit[0] - origin[0], unit[1] - origin[1]}
 	if length := math.Hypot(dir[0], dir[1]); length > 0 {
@@ -90,11 +94,16 @@ func (r *traceReader) readGlyph(g *nativetrace.Node, ctm, linear matrix, size fl
 		text = string(utf8.RuneError)
 	}
 	return glyph{text: text, at: at, end: Point{at[0] + step[0] - origin[0], at[1] + step[1] - origin[1]},
-		dir: dir, size: size, color: color}
+		mid: Point{at[0] + middle[0] - origin[0], at[1] + middle[1] - origin[1]}, dir: dir, size: size, color: color}
 }
 
-// glyph adds g to the open label when it continues it, else starts a label (returned).
+// glyph adds g to the open label when it continues it, else starts a label (returned). A letter outside the box (the rest of a label that
+// viewport= cuts, the neighbouring text of a cut page) is not shown: it is left out and ends the label.
 func (r *traceReader) glyph(g glyph) *Node {
+	if !r.inside(g.mid) {
+		r.label = nil
+		return nil
+	}
 	if open := r.label; open != nil && open.continues(g) {
 		gap := float64((g.at[0]-open.end[0])*open.dir[0]) + float64((g.at[1]-open.end[1])*open.dir[1])
 		if gap > spaceGap*open.size && !strings.HasSuffix(open.node.Text, " ") && g.text != " " {
@@ -122,9 +131,6 @@ func (r *traceReader) glyph(g glyph) *Node {
 	r.addText(node, g)
 	node.traceEnd = &g.end
 	r.label = &openLabel{node: node, base: g.at, end: g.end, dir: g.dir, size: g.size, color: g.color}
-	if !r.inside(g.at) {
-		return nil // a label starting outside the box (a cut page's neighbouring text) is left out
-	}
 	return node
 }
 
@@ -144,18 +150,6 @@ func (r *traceReader) addText(node *Node, g glyph) {
 		return
 	}
 	node.Text += g.text
-}
-
-// smallCapsFont reports whether a trace font name (subset prefix "ABCDEF+" aside) names a
-// small-caps font: "SC", "Caps" or "smcp" in it (NimbusRomNo9L-ReguSC, …SmallCaps), CM's
-// "csc" (cmcsc10) or a name ending in "sc" (txfonts' rtxsc, rtxbsc).
-func smallCapsFont(name string) bool {
-	if _, after, found := strings.Cut(name, "+"); found {
-		name = after
-	}
-	lower := strings.TrimRight(strings.ToLower(name), "0123456789")
-	return strings.Contains(name, "SC") || strings.Contains(name, "Caps") || strings.Contains(lower, "smcp") ||
-		strings.Contains(lower, "csc") || strings.HasSuffix(lower, "sc")
 }
 
 // caseNote is the note of a label printed in small caps: the traced (lowercase) text.

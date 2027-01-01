@@ -5,19 +5,26 @@ import (
 	"strings"
 )
 
+// A number is a text without attributes, or with the face TeX set its words in (wordface.go); its style is recorded apart (tag_style).
+
 // trailingTag is an equation's printed number set as the last text of a display formula.
-var trailingTag = regexp.MustCompile(`<mtext>\s*(\([^()<>\s]{1,16}\)|\[[^\[\]<>\s]{1,16}\])\s*</mtext>((?:</[a-z]+>)+)\z`)
+var trailingTag = regexp.MustCompile(`<mtext(?: data-relatex-face="[^"]*")?>\s*(\([^()<>\s]{1,16}\)|\[[^\[\]<>\s]{1,16}\])\s*</mtext>((?:</[a-z]+>)+)\z`)
 
 // positionedTag is the same number laid out in positioned boxes: glyph by glyph, or as one run of
 // text (a text box inside a formula reads as words, relatex-external-boxes.lua). Empty
 // zero-width boxes may follow it: an overfull equation+split sets the number in a cell of its own,
 // and the cell's empty boxes after the number are placeholders (papers2/0262).
-var positionedTag = regexp.MustCompile(`((?:<mpadded [^>]*><mtext>[^<\s]{1,18}</mtext></mpadded>){1,18})` +
+var positionedTag = regexp.MustCompile(`((?:<mpadded [^>]*><mtext(?: data-relatex-face="[^"]*")?>[^<\s]{1,18}</mtext></mpadded>){1,18})` +
 	`(?:<mpadded [^>]*><mspace [^>]*width="0(?:\.0+)?pt"[^>]*/></mpadded>)*((?:</[a-z]+>)+)\z`)
 
+// leadingTag is the number in a box of its own at the head of the line: article with leqno and fleqn sets it in the indent of the
+// formula (papers4/0935).
+var leadingTag = regexp.MustCompile(`\A<math [^>]*>(?:<mpadded [^>]*>|<mrow>|<mstyle [^>]*>|<mspace [^>]*/>)*?` +
+	`((?:<mpadded [^>]*><mtext(?: data-relatex-face="[^"]*")?>[^<\s]{1,18}</mtext></mpadded>){1,18})`)
+
 var (
-	formulaToken = regexp.MustCompile(`<m(?:i|n|o)[ >]|<mtext>`)
-	glyphText    = regexp.MustCompile(`<mtext>([^<]+)</mtext>`)
+	formulaToken = regexp.MustCompile(`<m(?:i|n|o)[ >]|<mtext(?: data-relatex-face="[^"]*")?>`)
+	glyphText    = regexp.MustCompile(`<mtext(?: data-relatex-face="[^"]*")?>([^<]+)</mtext>`)
 	tagText      = regexp.MustCompile(`\A(?:\([^()\s]{1,16}\)|\[[^\[\]\s]{1,16}\])\z`)
 )
 
@@ -39,16 +46,43 @@ func SplitEquationTag(source string, recorded bool) (formula, tag string) {
 	}
 	found := positionedTag.FindStringSubmatchIndex(source)
 	if found == nil {
+		return splitLeadingTag(source)
+	}
+	tag = boxedTag(source[found[2]:found[3]])
+	if tag == "" {
 		return source, ""
 	}
+	return keepRest(source, found[0], source[found[4]:found[5]], tag)
+}
+
+// boxedTag is the number that the boxes print; "" when they print anything else.
+func boxedTag(boxes string) string {
 	var glyphs strings.Builder
-	for _, match := range glyphText.FindAllStringSubmatch(source[found[2]:found[3]], -1) {
+	for _, match := range glyphText.FindAllStringSubmatch(boxes, -1) {
 		glyphs.WriteString(match[1])
 	}
 	if !tagText.MatchString(glyphs.String()) {
+		return ""
+	}
+	return glyphs.String()
+}
+
+func splitLeadingTag(source string) (formula, tag string) {
+	found := leadingTag.FindStringSubmatchIndex(source)
+	if found == nil {
 		return source, ""
 	}
-	return keepRest(source, found[0], source[found[4]:found[5]], glyphs.String())
+	tag = boxedTag(source[found[2]:found[3]])
+	if tag == "" || !formulaToken.MatchString(source[found[3]:]) {
+		return source, ""
+	}
+	return source[:found[2]] + source[found[3]:], tag
+}
+
+// TagLeads reports whether the number that SplitEquationTag separates is printed before the formula.
+func TagLeads(source, tag string) bool {
+	_, leading := splitLeadingTag(source)
+	return tag != "" && leading == tag
 }
 
 // scriptClosers is a closing element that makes the last text a script or a part of a

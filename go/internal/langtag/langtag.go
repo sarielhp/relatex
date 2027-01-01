@@ -65,3 +65,9 @@ func Named(name string) (string, bool) {
 	tag, ok := tags[strings.ToLower(name)]
 	return tag, ok
 }
+
+// English reports whether a tag names English, in any region; "" names no language.
+func English(tag string) bool {
+	primary, _, _ := strings.Cut(strings.ToLower(tag), "-")
+	return primary == "en"
+}

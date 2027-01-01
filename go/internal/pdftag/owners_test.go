@@ -1,6 +1,7 @@
 package pdftag
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/sarielhp/relatex/internal/glyphowner"
@@ -26,6 +27,21 @@ func TestOwnerMatcherSkipsUnsharedGlyphs(t *testing.T) {
 		if pairs[paint] != tex {
 			t.Errorf("paint %d paired with %d, want %d", paint, pairs[paint], tex)
 		}
+	}
+}
+
+// LaTeX paints the spaces of a document it tags, which TeX's owners do not hold ("of $m$ m."): a letter alone between two
+// spaces is paired with its own glyph, not skipped for the text around it.
+func TestOwnerMatcherKeepsALetterBetweenPaintedSpaces(t *testing.T) {
+	page := glyphowner.Page{Number: 1, X: []float64{10, 30, 50, 60}, Y: []float64{100, 100, 100, 100},
+		Text: []string{"f", "m", "m", "."}, Leaf: []int{1, 2, 1, 1}}
+	painted := []paintedGlyph{}
+	for index, text := range []string{"f", " ", "m", " ", "m", "."} {
+		painted = append(painted, paintedGlyph{text: text, baseline: [2]float64{float64(10 + 10*index), 100}})
+	}
+	pairs := (&ownerMatcher{page: page, painted: painted, unknown: map[int]bool{}}).match()
+	if want := map[int]int{0: 0, 2: 1, 4: 2, 5: 3}; !maps.Equal(pairs, want) {
+		t.Errorf("pairs %v, want %v", pairs, want)
 	}
 }
 

@@ -34,6 +34,27 @@ func TestConcurrentValidateSharesSchema(t *testing.T) {
 	wg.Wait()
 }
 
+// TestConcurrentAlternatives: the kind that tells alternatives apart is found once for each list, by whichever reader is first.
+func TestConcurrentAlternatives(t *testing.T) {
+	kind := func(name string) map[string]any {
+		return map[string]any{"required": []any{"kind"}, "properties": map[string]any{"kind": map[string]any{"const": name}}}
+	}
+	shared := map[string]any{"oneOf": []any{kind("a"), kind("b")}}
+	other := map[string]any{"oneOf": []any{kind("c"), kind("d")}}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 100 {
+				value := map[string]any{"kind": "b"}
+				if !Valid(value, shared, "$") || Valid(value, other, "$") {
+					t.Error("alternative not told apart")
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
 // TestMalformedSchemaInputs: truncated JSON and unsupported vocabulary are refused, not panics.
 func TestMalformedSchemaInputs(t *testing.T) {
 	for _, text := range []string{`{"type":`, `{"type":"object"`, `{"type":"object"} trailing`} {

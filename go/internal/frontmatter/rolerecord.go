@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // RoleRecord is the front matter typed from the role marks alone, with no reading of the source.
@@ -17,13 +18,18 @@ type RoleRecord struct {
 	Fields          []string
 	Unobserved      []string
 	UnboundEmails   []string
+	// NoAuthors: the paper names no author (\author{}); nothing is lost.
+	NoAuthors bool
 }
 
 // Record types the front matter from the role reading alone onto Authors.
 func (s RoleFront) Record() RoleRecord {
 	var record RoleRecord
 	record.title(s)
-	record.authors(s)
+	if record.NoAuthors = s.namesNoAuthor(); !record.NoAuthors {
+		record.authors(s)
+	}
+	record.declareLostAddresses(s)
 	if text := strings.TrimSpace(s.Abstract.Text); text != "" {
 		record.AbstractPrinted = true
 		if exportable(s.Abstract) && s.composed(s.Abstract.Text, "abstract") {
@@ -46,6 +52,11 @@ func (s RoleFront) Record() RoleRecord {
 	return record
 }
 
+// namesNoAuthor reports that the author value was empty and nothing else gives an author.
+func (s RoleFront) namesNoAuthor() bool {
+	return len(s.Authors) == 0 && len(s.unnamed) == 0 && s.NamesRunIn == "" && s.roles["authors"].why == emptyValue
+}
+
 func (r *RoleRecord) declare(format string, values ...any) {
 	r.Unobserved = append(r.Unobserved, fmt.Sprintf(format, values...))
 }
@@ -54,7 +65,10 @@ func (r *RoleRecord) declare(format string, values ...any) {
 // typed from its blocks by the caller.
 func (r *RoleRecord) title(s RoleFront) {
 	// A note symbol that ends the title is its note's mark (emulateapj's \altaffilmark{*}, papers6/1382), no title text.
-	text := strings.TrimRight(strings.TrimSpace(s.Title.Text), noteSymbols)
+	text := strings.TrimSpace(s.Title.Text)
+	if !s.TitleSign {
+		text = strings.TrimRight(text, noteSymbols)
+	}
 	if typed := typedTitle(text, trimTypedMark(s.TitleTyped, s.TitleMark)); capitals(strings.ReplaceAll(text, formulaMark, "")) && typed != "" {
 		r.Title = typed // the author's case; the class's capitals are a style
 		return
@@ -88,6 +102,16 @@ func raisedNoteMark(fact RoleFact) bool {
 	return marks > 0 && len(scripts) >= marks && strings.Trim(scripts[len(scripts)-marks:], "^") == ""
 }
 
+// endsInSign: the last of a role's lines, read with its marks, ends with a note symbol that is none of them.
+func endsInSign(spans []roleSpan) bool {
+	spans = slices.DeleteFunc(slices.Clone(spans), func(span roleSpan) bool { return span.footnote })
+	if len(spans) == 0 {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(strings.TrimSpace(spans[len(spans)-1].text))
+	return last != utf8.RuneError && strings.ContainsRune(noteSymbols, last)
+}
+
 // TrimTitleMark drops the note symbols that end a title typed from its blocks (TitleMark).
 func TrimTitleMark(title string) string {
 	return strings.TrimSpace(strings.TrimRight(strings.TrimSpace(title), noteSymbols))
@@ -97,17 +121,7 @@ func TrimTitleMark(title string) string {
 // authors role is not typed; addresses and e-mails are typed only where the marks bind them (marksBind, emailsBind), and
 // a value that is no text TeX set in a role that holds it is left out; each loss is declared.
 func (r *RoleRecord) authors(s RoleFront) {
-	if s.NamesUnproven {
-		r.declare("authors: the %s profile prints one name per author entry and an entry reads as several; no name is typed", s.Profile)
-		return
-	}
-	if s.NamesRunIn != "" {
-		r.declare("authors: the names are set with italic text among them (an affiliation run in) that the reading cannot cut from them; no name is typed%s",
-			PrintedText(s.NamesRunIn))
-		return
-	}
-	if len(s.Authors) == 0 {
-		r.declare("authors: the %s profile's authors role printed no name", s.Profile)
+	if r.declaredNames(s) {
 		return
 	}
 	typedNames := s.ownCaseNames()
@@ -122,6 +136,7 @@ func (r *RoleRecord) authors(s RoleFront) {
 	if state := s.roles["address"]; strings.HasPrefix(state.why, "untapped: ") {
 		r.declare("affiliations: %s, where no role mark reaches them; no address is typed", strings.TrimPrefix(state.why, "untapped: "))
 	}
+	r.UnboundEmails = unownedEmails(s.Authors)
 	if !emailsBound {
 		r.UnboundEmails = printedEmails(s.Authors)
 		r.declare("emails: one author got several e-mails while another got none, or two authors got one e-mail; the page binds them to nobody, none is typed")
@@ -133,6 +148,7 @@ func (r *RoleRecord) authors(s RoleFront) {
 	if long := slices.IndexFunc(s.Authors, func(author RoleAuthor) bool { return len(strings.Fields(author.Name)) > maxNameWords }); long >= 0 {
 		r.declare("authors: %q reads as several names the page sets apart by space alone, or a name with text run in; "+
 			"the names around it are not proven, no name is typed%s", s.Authors[long].Name, PrintedText(s.Authors[long].Name))
+		r.declareAuthorLines(s)
 		return
 	}
 	for index, author := range s.Authors {
@@ -159,6 +175,59 @@ func (r *RoleRecord) authors(s RoleFront) {
 		}
 		r.Authors = append(r.Authors, typed)
 	}
+	if len(r.Authors) == 0 { // the title is typed alone then (jmlr)
+		r.declare("authors: none of the %d entries is proven a name; no name is typed", len(s.Authors))
+		r.declareAuthorLines(s)
+	}
+}
+
+// declaredNames declares the names of an author block in which nothing proves a name, and reports whether it did: no name
+// is typed then.
+func (r *RoleRecord) declaredNames(s RoleFront) bool {
+	switch {
+	case s.NamesUnproven:
+		r.declare("authors: the %s profile prints one name per author entry and an entry reads as several; no name is typed", s.Profile)
+		r.declareAuthorLines(s)
+	case s.NamesHandset:
+		r.declare("authors: the %s profile's author block is rows set by hand, in which nothing proves what is a name; no name is typed", s.Profile)
+		r.declareAuthorLines(s)
+	case s.NamesRunIn != "":
+		r.declare("authors: the names are set with italic text among them (an affiliation run in) that the reading cannot cut from them; no name is typed%s",
+			PrintedText(markText(s.NamesRunIn)))
+	case len(s.Authors) == 0:
+		r.declare("authors: the %s profile's authors role printed no name", s.Profile)
+	default:
+		return false
+	}
+	return true
+}
+
+// declareAuthorLines names each line the authors role printed, where the entry's names could not be told apart: an
+// e-mail or an address set among them is lost with them.
+func (r *RoleRecord) declareAuthorLines(s RoleFront) {
+	var seen []string
+	for _, line := range s.authorLines {
+		if text := markText(line); !slices.Contains(seen, text) {
+			seen = append(seen, text)
+			r.declare("authors: a line of the authors role is printed and not typed%s", PrintedText(text))
+		}
+	}
+}
+
+// declareLostAddresses declares what goes with the authors when no name is typed: the address lines the reading gave
+// them have no author to be typed for, so each is named by its printed text, and their e-mails are bound to nobody.
+func (r *RoleRecord) declareLostAddresses(s RoleFront) {
+	lost := slices.Concat(s.Authors, s.unnamed)
+	if len(r.Authors) > 0 || len(lost) == 0 {
+		return
+	}
+	r.declareUnboundAddresses(lost)
+	for _, author := range lost {
+		for _, line := range author.Unclaimed {
+			r.declare("affiliations: an address line no mark or name binds to an author is printed and the record has no field for it%s", PrintedText(line))
+		}
+	}
+	r.UnboundEmails = printedEmails(lost)
 }
 
 func (r *RoleRecord) declareUnboundAddresses(authors []RoleAuthor) {
@@ -188,15 +257,20 @@ func (r *RoleRecord) values(printed []string, valid func(string) bool, field, tr
 	return typedValues(kept, trim)
 }
 
-// printedEmails are the e-mails the reading gave any author, each once, in order.
+// printedEmails are the e-mails printed with any author's entry, each once, in order.
 func printedEmails(authors []RoleAuthor) []string {
 	var emails []string
 	for _, author := range authors {
-		for _, email := range author.Emails {
-			if !slices.Contains(emails, email) {
-				emails = append(emails, email)
-			}
-		}
+		emails = addNew(emails, author.Emails)
+	}
+	return addNew(emails, unownedEmails(authors))
+}
+
+// unownedEmails are the e-mails printed with an author's entry that are not the author's, each once.
+func unownedEmails(authors []RoleAuthor) []string {
+	var emails []string
+	for _, author := range authors {
+		emails = addNew(emails, author.Unowned)
 	}
 	return emails
 }

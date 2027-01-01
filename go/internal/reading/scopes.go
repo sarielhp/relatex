@@ -30,6 +30,8 @@ type scopes struct {
 	scopes   map[any]*DiagnosticRecord
 	// tree is the floats area's membership (decision 200).
 	tree areas.Floats
+	// beside: the paragraphs that stand beside the text (besidetext.go), nil until asked for.
+	beside map[any]bool
 }
 
 func newScopes(input *StreamInput, tree areas.Floats) (*scopes, error) {

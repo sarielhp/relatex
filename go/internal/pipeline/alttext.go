@@ -30,14 +30,19 @@ func (c *conversion) altTextPath() string {
 }
 
 // reviewFiles are the author files a directory's snapshot leaves out, so writing them reruns only
-// the export, not LuaLaTeX: the figure descriptions, and the AI review verdicts beside them
-// (relatex/judge.toml, decision 202), which no stage reads. None before the input is captured.
+// the export, not LuaLaTeX: the figure descriptions, the AI review verdicts beside them
+// (relatex/judge.toml, decision 202), and the model-drafted math meanings
+// (relatex/math-meanings.toml, decision 207). None before the input is captured.
 func (c *conversion) reviewFiles() []string {
 	sidecar := c.altTextPath()
 	if sidecar == "" {
 		return nil
 	}
-	return []string{sidecar, filepath.Join(filepath.Dir(sidecar), filepath.Base(judgefile.FileName))}
+	files := []string{sidecar, filepath.Join(filepath.Dir(sidecar), filepath.Base(judgefile.FileName))}
+	if meanings := c.mathMeaningsPath(); meanings != "" {
+		files = append(files, meanings)
+	}
+	return files
 }
 
 // applyAltText carries the sidecar's figure descriptions into the document before the formats

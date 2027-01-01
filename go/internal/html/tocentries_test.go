@@ -22,3 +22,27 @@ func TestContentsEntriesAreTight(t *testing.T) {
 		}
 	}
 }
+
+// An entry is set in as deep as the heading it copies, also under a "Contents" that is a heading.
+func TestContentsEntriesAreSetInByTheirLevel(t *testing.T) {
+	nodes, order := map[string]any{}, []any{}
+	add := func(id, kind, counter, value string) {
+		node := map[string]any{"id": id, "type": kind, "content": []any{map[string]any{"type": "text", "text": value}}}
+		if counter != "" {
+			node["semantics"] = map[string]any{"counter": counter}
+		}
+		nodes[id], order = node, append(order, id)
+	}
+	add("c", "heading", "", "Contents")
+	add("e1", "paragraph", "", "1 Sheaves 2")
+	add("e2", "paragraph", "", "1.1 Stalks 5")
+	add("e3", "paragraph", "", "Not a heading 6")
+	add("h1", "heading", "section", "1 Sheaves")
+	add("h2", "heading", "subsection", "1.1 Stalks")
+	paper := testPaper(map[string]any{"main_block_order": order}, nodes)
+	for id, depth := range map[string]string{"e1": "0", "e2": "1", "e3": "1"} {
+		if got := paper.RenderNode(id); !strings.Contains(got, `data-toc-entry="`+depth+`"`) {
+			t.Errorf("%s: want depth %s in %s", id, depth, got)
+		}
+	}
+}

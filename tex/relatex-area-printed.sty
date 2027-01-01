@@ -90,7 +90,16 @@
 % and ntheorem through \item). It is read at para/begin, before the paragraph's own \everypar takes it, and nothing
 % is typeset. No token is added after the head macro: microtype's \leftprotrusion, which \item ends with, looks past
 % the font switch and \ignorespaces after it to the first letter, and any other token stops it (papers6/1388).
-\AddToHook{para/begin}[relatex-theorem-head]{\ifvoid\@labels\else\directlua{ltd.theorem_head(\number\@labels)}\fi}
+% LaTeX's block module prints the head of a theorem that opens with a list in a paragraph that begins in the list: whether
+% it is a block's head or an item's label that waits, its own code for the paragraph says.
+\cs_new:Npn \ltd@head@captioned
+  {
+    \cs_if_exist:NTF \__block_captioned_everypar_std:
+      { \cs_if_eq:NNTF \__block_everypar: \__block_captioned_everypar_std: { true } { false } }
+      { false }
+  }
+\AddToHook{para/begin}[relatex-theorem-head]
+  {\ifvoid\@labels\else\directlua{ltd.theorem_head(\number\@labels,\ltd@head@captioned)}\fi}
 % A body that opens with a list adds the first item's label to the head's box (\@item under \if@inlabel), and the
 % paragraph that takes them begins with both. The head is read before that, at the start of the list's first \@item
 % (ltd.theorem_item). The tokens come before every token of \@item, so nothing scans past them.
@@ -112,7 +121,6 @@
   '\luaescapestring{\detokenize\expandafter{\ltd@partnumber}}')}}}
 % A chapter is numbered when \@chapter stepped its counter: its value as \chapter begins is kept (ltd.chapter_command).
 \AddToHook{begindocument}{%
-  \@ifundefined{chapter}{}{\ltd@ifhookable\chapter{+}{\AddToHook{cmd/chapter/before}[relatex-chapter-number]{\directlua{ltd.chapter_command()}}}{}}%
   \@ifundefined{printchapternum}
     {\@ifundefined{chapterformat}{\def\ltd@chapternumber{\thechapter}}{\def\ltd@chapternumber{\chapterformat}}}
     {\def\ltd@chapternumber{\printchapternum}}%

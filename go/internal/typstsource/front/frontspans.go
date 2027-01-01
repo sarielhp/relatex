@@ -1,6 +1,8 @@
 package front
 
 import (
+	"unicode"
+
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 )
@@ -42,8 +44,19 @@ func gluedField(prev, cur *paperdoc.Span) bool {
 	if strtext.IsSpace(last) || strtext.IsSpace(first) {
 		return false
 	}
-	return strtext.LetterOrNumber(last) && (strtext.LetterOrNumber(first) || first == '©') ||
-		last == '©' && strtext.LetterOrNumber(first)
+	if strtext.LetterOrNumber(last) && strtext.LetterOrNumber(first) {
+		return !styledInitial(prev, cur)
+	}
+	return strtext.LetterOrNumber(last) && first == '©' || last == '©' && strtext.LetterOrNumber(first)
+}
+
+// styledInitial: the first letter of a word, in a font of its own ("\emph{S}ubject", papers4/1095).
+func styledInitial(prev, cur *paperdoc.Span) bool {
+	if len([]rune(strtext.Strip(plainTextOf(prev)))) != 1 || prev.Style == nil || cur.Style == nil {
+		return false
+	}
+	return !unicode.IsUpper([]rune(plainTextOf(cur))[0]) &&
+		(strtext.PtrText(prev.Style.Shape) != strtext.PtrText(cur.Style.Shape) || strtext.PtrText(prev.Style.Series) != strtext.PtrText(cur.Style.Series))
 }
 
 func plainTextOf(span *paperdoc.Span) string {

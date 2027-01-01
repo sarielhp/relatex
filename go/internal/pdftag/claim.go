@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/command"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // The PDF/UA-2 identification only when the checks earn it (decision 112). An author's
@@ -149,7 +150,7 @@ func readQPDF(qpdf, pdf string, inline bool, keys ...string) (qpdfHeader, qpdfOb
 		}
 		arguments = append(arguments, "--json-object="+key)
 	}
-	output, err := exec.Command(qpdf, append(arguments, pdf)...).Output()
+	output, err := overload.Command(qpdf, append(arguments, pdf)...).Output()
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 3) {
 		return qpdfHeader{}, nil, fmt.Errorf("qpdf --json %s: %w", pdf, err)
@@ -173,7 +174,7 @@ func cutObjectKey(key string) (string, bool) {
 
 // runQPDF runs qpdf; exit status 3 (warnings) is success.
 func runQPDF(qpdf string, arguments ...string) (string, error) {
-	message, err := exec.Command(qpdf, arguments...).CombinedOutput()
+	message, err := overload.Command(qpdf, arguments...).CombinedOutput()
 	var exit *exec.ExitError
 	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 3) {
 		return string(bytes.TrimSpace(message)), err

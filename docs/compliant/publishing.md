@@ -1,14 +1,17 @@
-[Walkthrough](walkthrough.md) · [Start](README.md) · **Publishing** · [What is covered](scope.md) · [Reference Manual](../guide/index.md)
-
 # Publishing Accessible Outputs to Students
+
+[All pages for instructors](README.md)
 
 `relatex FILE.tex --accessible` produces three student-facing outputs (inside `./`, or inside `DIR/` if you passed `-o DIR`):
 
 | Output | Path | Best for |
 |---|---|---|
 | **Web reading page** | `html/` folder (`html/index.html`, any chapter/front/appendix/index pages, `figs/`, `fonts/`, `preview.js`) | Screen readers, MathML navigation, mobile screens, high zoom. (`preview.js` adds hover previews; the page works without JavaScript.) |
-| **E-book (EPUB 3)** | `FILE.epub` | E-readers (Thorium, VoiceOver, Apple Books, Readium), offline reading. |
+| **E-book (EPUB 3)** | `FILE.epub` | Reading offline in an e-book program (Thorium, Apple Books). |
 | **Tagged PDF** | `FILE-tagged.pdf` | Students who prefer PDF (replaces your untagged PDF). |
+
+Give students the page [Reading the result](../guide/reading.md) with them. It says which program opens which file, which keys lead through it with a
+screen reader, and what to do when formulas are silent.
 
 ## On a course website (GitHub Pages, department server, static HTML)
 

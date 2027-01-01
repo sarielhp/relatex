@@ -3,9 +3,12 @@ package formulatex
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sarielhp/relatex/internal/mathml"
+	"github.com/sarielhp/relatex/internal/mathtokens"
 	"github.com/sarielhp/relatex/internal/xmltree"
 )
 
@@ -146,7 +149,7 @@ func element(node *xmltree.Node) string {
 	case "mrow":
 		return row(node)
 	case "mtext":
-		return "\\text" + braced(textEscape(node.Content()))
+		return "\\text" + braced(styledText(node))
 	case "mspace":
 		return space(node)
 	case "msub", "msup", "msubsup":
@@ -183,3 +186,30 @@ var textEscapes = strings.NewReplacer(`\`, `\textbackslash{}`, "{", `\{`, "}", `
 	"&", `\&`, "_", `\_`, "^", `\^{}`, "~", `\~{}`)
 
 func textEscape(text string) string { return textEscapes.Replace(text) }
+
+// wordCommands are LaTeX's commands for the words of an mtext's classes, the outer one first.
+var wordCommands = []struct{ class, command string }{{mathml.ItalicClass, `\textit`}, {mathml.MonoClass, `\texttt`}, {mathml.SansClass, `\textsf`}, {mathml.BoldClass, `\textbf`}}
+
+// letterClasses are the classes of a text in a mathematical alphabet (the one bold letter of a \textbf{I}).
+var letterClasses = map[string]string{"bold": mathml.BoldClass, "sans-serif": mathml.SansClass, "monospace": mathml.MonoClass}
+
+// styledText is the text of an mtext in the font of its classes or of its one letter.
+func styledText(node *xmltree.Node) string {
+	content, classes := node.Content(), strings.Fields(node.Attrs["class"])
+	if letter := []rune(content); len(letter) == 1 {
+		base, variant, styled := mathtokens.DecodeAlphabet(letter[0])
+		switch {
+		case styled && letterClasses[variant] == "":
+			fail("text in %s", variant)
+		case styled:
+			content, classes = base, []string{letterClasses[variant]}
+		}
+	}
+	text := textEscape(content)
+	for _, word := range wordCommands {
+		if slices.Contains(classes, word.class) {
+			text = word.command + "{" + text + "}"
+		}
+	}
+	return text
+}

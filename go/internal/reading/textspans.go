@@ -75,7 +75,7 @@ func (e *Evidence) appendText(block *Block, item *FlowItem, paint spanPaint, fal
 		style = fallbackStyle
 	}
 	if last := lastSpan(block); e.canMergeTextSpan(block, last, item, paint, style) {
-		last.Text += text
+		last.Text = withMark(last.Text, text)
 		e.markTagSpan(last, item)
 		return nil
 	}
@@ -90,7 +90,7 @@ func (e *Evidence) appendText(block *Block, item *FlowItem, paint spanPaint, fal
 }
 
 func (e *Evidence) canMergeTextSpan(block *Block, last *Span, item *FlowItem, paint spanPaint, style *StyleValue) bool {
-	if last == nil || last.HasGlyphName || item.HasGlyphName || last.LineBreak || titleEdge(block, item) {
+	if last == nil || last.HasGlyphName || item.HasGlyphName || last.LineBreak || titleEdge(block, item) || e.startsTabPart() {
 		return false
 	}
 	if last.Type != "text" && last.Type != "reference" {

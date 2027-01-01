@@ -3,6 +3,7 @@ package pagesetup
 import (
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/typstsource/text"
@@ -155,22 +156,52 @@ func (s PageSetup) columnLeftsFor(number int) []float64 {
 	if s.Columns > 1 {
 		step := s.ColumnWidthPt() + s.Gutter
 		for index := 1; index < s.Columns; index++ {
-			lefts = append(lefts, left+float64(index)*step)
+			lefts = append(lefts, left+float64(float64(index)*step))
 		}
 	}
 	return lefts
 }
 
-// ParLine is the `#set par` the measured metrics give; "" when none was measured.
-// Leading is the pitch less the line's own height; paragraphs are separated by the leading
-// only when an indent marks them.
+// Leading is the pitch less the line's own height in points, 0 when none was measured.
+func (s PageSetup) Leading() float64 {
+	if s.Pitch <= 0 || s.TextSize <= 0 {
+		return 0
+	}
+	return math.Max(s.Pitch-float64(typstLineAscent*s.TextSize), 0.1*s.TextSize)
+}
+
+// blockRoom defines the room above and below displays, theorems and figures (typst_source_preamble.typ); it is that of lines as far
+// apart as TeX sets them by itself.
+const (
+	blockRoom   = "#let ltd-room = 1.2em"
+	blockRoomEm = 1.2
+	blockSkipEm = 0.65
+)
+
+// RoomIn is the preamble with the room of its blocks in a document with its lines further apart: the leading, and what TeX's skips
+// add to it. With the usual room a formula stood as close to the line above it as the next line (papers5/1415).
+func (s PageSetup) RoomIn(preamble string) string {
+	leading := s.Leading()
+	if leading <= 0 || leading/s.TextSize+blockSkipEm <= blockRoomEm {
+		return preamble
+	}
+	room := strconv.FormatFloat(math.Round(100*(leading/s.TextSize+blockSkipEm))/100, 'f', -1, 64)
+	return strings.Replace(preamble, blockRoom, "#let ltd-room = "+room+"em", 1)
+}
+
+// ParLine is the `#set par` the measured metrics give; "" when none was measured. Paragraphs are separated by the leading and
+// the room TeX adds between them, or, where none is recorded, by the leading only when an indent marks them.
 func (s PageSetup) ParLine() string {
 	args := []string{}
-	if s.Pitch > 0 && s.TextSize > 0 {
-		leading := math.Max(s.Pitch-typstLineAscent*s.TextSize, 0.1*s.TextSize)
+	if leading := s.Leading(); leading > 0 {
 		args = append(args, "leading: "+text.FormatPoints(leading))
+		if s.ParSkip != nil {
+			args = append(args, "spacing: "+text.FormatPoints(leading+*s.ParSkip))
+		} else if s.Indent > 0 {
+			args = append(args, "spacing: "+text.FormatPoints(leading))
+		}
 		if s.Indent > 0 {
-			args = append(args, "spacing: "+text.FormatPoints(leading), "first-line-indent: "+text.FormatPoints(s.Indent))
+			args = append(args, "first-line-indent: "+text.FormatPoints(s.Indent))
 		}
 	}
 	if len(args) == 0 {

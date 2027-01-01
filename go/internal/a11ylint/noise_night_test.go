@@ -87,3 +87,12 @@ func TestHeadingItemsSkipRunInLabels(t *testing.T) {
 		t.Errorf("heading items = %v", got)
 	}
 }
+
+// A tilde in a literal URL is part of the address in the diagnostic.
+func TestLinkAddressKeepsTilde(t *testing.T) {
+	const address = "https://example.org/~lab/results"
+	items := linkItems(newFile("links.tex", `See \href{`+address+`}{`+address+`}.`))
+	if len(items) != 1 || items[0].Message != `the link text "`+address+`" does not say where the link goes` {
+		t.Fatalf("wanted original address in the warning, got %v", items)
+	}
+}

@@ -46,37 +46,58 @@ func TestConformAddsPopupFootnoteSemanticsAndStripsDebugAttrs(t *testing.T) {
 }
 
 func TestEPUBStylesheetRespectsReaderThemes(t *testing.T) {
-	css := `:root { color-scheme: dark; --bg: #1b1d22; --ink: #e9e6df; --link: #8ab4f8; --figure-bg: #fff; font-family: Georgia, serif; color: var(--ink); background: var(--bg); }
-:root[data-theme="light"] { color-scheme: light; --bg: #faf9f6; --ink: rgb(0, 0, 0); --link: #174f86; --figure-bg: transparent; }
+	css := `:root { color-scheme: dark; --bg: #1b1d22; --ink: #e9e6df; --link: #8ab4f8; --theorem: #5b8def; --theorem-bg: #202836; --proof: #6fae5c; --proof-bg: #1f2a21; --figure-bg: #fff; --muted: #a8a59e; --card: #262a31; --target: #3b3310; --focus: #8ab4f8; --ink-ff0000: #ff2b1f; font-family: Georgia, serif; color: var(--ink); background: var(--bg); }
+:root[data-theme="light"] { color-scheme: light; --bg: #faf9f6; --ink: rgb(0, 0, 0); --link: #174f86; --theorem: #2f6fd6; --theorem-bg: #eef3fb; --proof: #4f9a3c; --proof-bg: #eef7ea; --figure-bg: transparent; --muted: #5c5f66; --card: #fff; --target: #fff1bd; --focus: #174f86; }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { color-scheme: light; --bg: #faf9f6; --ink: rgb(0, 0, 0); } }
 body { max-width: 110ch; margin: 1rem auto; padding: 0 1rem 2rem; line-height: 1.65; }
-p > span { color: red; }`
+.theorem, .proof { border-left: .4rem solid var(--theorem); background: var(--theorem-bg); }
+.proof { border-left-color: var(--proof); background: var(--proof-bg); }
+p > span { color: red; }
+.display_math { min-width: 100%; max-width: calc(100% + max(0px, 50vw - 26.5rem)); }
+[data-area-fill] { color: var(--area-dark); }
+:root[data-theme="light"] [data-area-fill] { color: var(--area-light); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) [data-area-fill] { color: var(--area-light); } }
+@media print { [data-area-fill] { color: var(--area-light); } }
+:root { --ink-ff0000: #ff2b1f; }
+:root[data-theme="light"] { --ink-ff0000: #e80000; }`
 	got := epubStylesheet(css)
 	for _, want := range []string{
-		"color-scheme: light dark;",
 		"--bg: transparent;",
 		"--ink: inherit;",
-		"--link: #174f86;",
-		"--figure-bg: transparent;",
+		"--link: currentColor;",
+		"--muted: currentColor;",
+		"--focus: currentColor;",
+		"--card: transparent;",
+		"--target: transparent;",
+		"--theorem: #2f6fd6;",
+		"--theorem-bg: transparent;",
+		"--proof: #4f9a3c;",
+		"--proof-bg: transparent;",
+		"--figure-bg: #fff;",
 		"color: inherit;",
 		"background: transparent;",
-		"@media (prefers-color-scheme: dark) { :root { color-scheme: dark;",
-		"--link: #8ab4f8;",
-		"--figure-bg: #fff;",
 		"margin: 0;",
 		"line-height: 1.65;",
+		".theorem, .proof { border-left: .4rem solid var(--theorem); background: var(--theorem-bg); }",
+		".proof { border-left-color: var(--proof); background: var(--proof-bg); }",
 		"p > span { color: red; }",
+		".display_math { min-width: 100%; max-width: 100%; }",
+		"[data-area-fill] { color: var(--area-light) !important; }",
+		":target { outline: 2px dashed currentColor;",
+		".skip-link, .preview-card { background: Canvas; color: CanvasText; }",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
 	for _, unwanted := range []string{
+		"color-scheme",
 		`:root[data-theme="light"]`,
 		`prefers-color-scheme: light`,
+		"--area-dark",
 		`max-width: 110ch`,
-		`#1b1d22`,
-		`#faf9f6`,
+		"#1b1d22", "#faf9f6", "#202836", "#1f2a21", "#eef3fb", "#eef7ea",
+		"#8ab4f8", "#174f86", "#a8a59e", "#5c5f66", "#3b3310", "#fff1bd", "#262a31",
 	} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("unexpected %q in:\n%s", unwanted, got)
@@ -93,7 +114,7 @@ func TestSectionSplitAssignsLocalFootnotes(t *testing.T) {
 		`<aside id="n1" role="doc-footnote" aria-label="Footnote 1"><p>First note. <a data-note-backref="" href="#c1">↩</a></p></aside>` +
 		`</main></body></html>`
 	p := preparePage(source)
-	docs, reason := splitPage(p)
+	docs, reason := splitPage(p, nil)
 	if reason != "" || len(docs) != 2 {
 		t.Fatalf("split into %d (%q)", len(docs), reason)
 	}
@@ -163,6 +184,21 @@ func TestNestedTableScrollKeepsCellContentsAsName(t *testing.T) {
 	}
 }
 
+// A repeated row's copy of a nested table adds no tab stop, in a cell or outside one.
+func TestTableCopyScrollAddsNoTabStop(t *testing.T) {
+	nested := func(identity string) string {
+		return `<div class="table-scroll"><table ` + identity + `><tr><td>1</td></tr></table></div>`
+	}
+	source := `<html><head><title>t</title></head><body><main><div class="table-scroll"><table><tr><td>` +
+		nested(`id="n"`) + `</td></tr><tr><td>` + nested(`data-repeat-of="n"`) + `</td></tr></table></div></main></body></html>`
+	p := preparePage(source)
+	out := p.xhtml(contentDocument{name: FirstDocument, body: p.body.Children})
+	wellFormed(t, "table copy", out)
+	if strings.Count(out, `tabindex="0"`) != 2 || !strings.Contains(out, `<td><div class="table-scroll"><table`) {
+		t.Fatalf("a table copy took a tab stop:\n%s", out)
+	}
+}
+
 func TestPositionedDisplayUsesPhysicalWidth(t *testing.T) {
 	for _, tc := range []struct {
 		width string
@@ -178,7 +214,7 @@ func TestPositionedDisplayUsesPhysicalWidth(t *testing.T) {
 			`<span data-kind="math"><math display="block"><mpadded width="` + tc.width + `"><mi>x</mi></mpadded></math></span>` +
 			`<span data-kind="text">(7)</span></div></body></html>`)
 		out := p.xhtml(contentDocument{name: FirstDocument, body: p.body.Children})
-		if strings.Contains(out, `tabindex="0"`) != tc.focus || strings.Contains(out, `aria-label="Equation (7), scrollable"`) != tc.focus {
+		if strings.Contains(out, `tabindex="0"`) != tc.focus || strings.Contains(out, `aria-label="Equation (7)"`) != tc.focus {
 			t.Errorf("unexpected scroll control for width %s: %s", tc.width, out)
 		}
 	}
@@ -230,7 +266,7 @@ func TestScrollGroupRecognizesJoinedEquationNumber(t *testing.T) {
 			`<span data-kind="math"><math><mpadded width="340pt"><mi>x</mi></mpadded></math></span>` +
 			`<span data-kind="text">` + text + `</span></span></div></body></html>`)
 		out := p.xhtml(contentDocument{name: FirstDocument, body: p.body.Children})
-		if !strings.Contains(out, `role="group" aria-label="`+name+`, scrollable"`) {
+		if !strings.Contains(out, `role="group" aria-label="`+name+`"`) {
 			t.Errorf("expected %q in %s", name, out)
 		}
 	}
@@ -246,10 +282,10 @@ func TestScrollGroupUsesSingleEquationLabel(t *testing.T) {
 		{`<mtd><mtext>(5)</mtext></mtd>`, "", "Display formula"},
 	} {
 		p := preparePage(`<html><head><title>t</title></head><body><div class="display_math"><span data-kind="math">` +
-			`<math><mtable><mtr><mtd columnspan="4"><mi>x</mi></mtd>` + tc.cells +
+			`<math><mtable><mtr><mtd columnspan="4"><mi>` + strings.Repeat("x", 40) + `</mi></mtd>` + tc.cells +
 			`</mtr></mtable></math></span>` + tc.separate + `</div></body></html>`)
 		out := p.xhtml(contentDocument{name: FirstDocument, body: p.body.Children})
-		if !strings.Contains(out, `role="group" aria-label="`+tc.name+`, scrollable"`) {
+		if !strings.Contains(out, `role="group" aria-label="`+tc.name+`"`) {
 			t.Errorf("expected %q in %s", tc.name, out)
 		}
 	}
@@ -269,21 +305,18 @@ func TestEndnoteRemainsDistinctFromFootnote(t *testing.T) {
 	}
 }
 
-func TestEPUBRowLinksFocusOnlyAnUnambiguousDisplay(t *testing.T) {
-	const row = `<mtr id="one"><mtd><mi>x</mi></mtd></mtr>`
-	const next = `<mtr id="two"><mtd><mi>y</mi></mtd></mtr>`
-	for _, tc := range []struct{ html, rows, href string }{
-		{"", row, "#eq"},
-		{"", row + next, "#one"},
-		{` aria-hidden="true"`, row, "#one"},
-	} {
-		p := preparePage(`<html><head><title>t</title></head><body><a href="#one">Equation 1</a>` +
-			`<a href="another.xhtml#one">Other</a><div class="display_math" id="eq"` + tc.html +
-			`><math><mtable>` + tc.rows + `</mtable></math></div></body></html>`)
-		out := p.xhtml(contentDocument{name: FirstDocument, body: p.body.Children})
-		if !strings.Contains(out, `href="`+tc.href+`">Equation 1`) || !strings.Contains(out, row) ||
-			!strings.Contains(out, `href="another.xhtml#one"`) || strings.Contains(out, `id="eq" tabindex="-1"`) != (tc.href == "#eq") {
-			t.Errorf("wrong equation destination for %s: %s", tc.href, out)
-		}
+// A citation back link is a doc-backlink backlink, like a note's.
+func TestConformMarksCitationBackLinksAsBacklinks(t *testing.T) {
+	source := `<html><head><title>t</title></head><body><main>` +
+		`<div id="root" data-structure="document">` +
+		`<p id="cite-1"><a data-citation-link="1" href="#e1">1</a></p>` +
+		`<section id="bib" role="doc-bibliography"><h2>References</h2>` +
+		`<p>Entry.<span data-citation-backlinks><a data-citation-backref="" role="doc-backlink" href="#cite-1" aria-label="Back to citation">↩</a></span></p>` +
+		`</section></div></main></body></html>`
+	p := preparePage(source)
+	out := p.xhtml(contentDocument{name: FirstDocument, body: p.body.Children})
+	wellFormed(t, "citation-backref", out)
+	if !strings.Contains(out, `data-citation-backref="" role="doc-backlink" href="#cite-1" aria-label="Back to citation" epub:type="backlink"`) {
+		t.Errorf("citation back link without epub:type=backlink:\n%s", out)
 	}
 }

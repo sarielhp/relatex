@@ -46,11 +46,15 @@ const (
 // figuresTable is the table that holds one entry per figure: [figs.NAME].
 const figuresTable = "figs"
 
-// entryKeys are the settings of a figure entry; approvalKeys those of [approval].
+// entryKeys are the settings of a figure entry; approvalKeys those of [approval] and [approval.math].
 var (
-	entryKeys    = []string{"alt", "long", "details", "decorative", "provenance", "model", "sha256", "view", "prompt", "drafted", "rested_on", "reviewed", "judges", "sample"}
+	entryKeys    = []string{"alt", "long", "details", "decorative", "provenance", "model", "sha256", "view", "prompt", "drafted", "rested_on", "reviewed", "judges", "sample", "covers"}
 	approvalKeys = []string{"upload", "approved", "command"}
 )
+
+// legacyMathCommand is the command the previous build recorded in [approval] for math uploads;
+// such an approval counts only for math, never as figure consent.
+const legacyMathCommand = "math draft"
 
 // Entry is one figure's description.
 type Entry struct {
@@ -75,9 +79,12 @@ type Entry struct {
 	// draft and the review sample that closed it.
 	Judges string
 	Sample string
+	// Covers tells that the text describes all the pictures of the figure the picture stands in (decision 256).
+	Covers bool
 }
 
-// Approval is the author's recorded consent to send this paper's figures off the machine.
+// Approval is the author's recorded consent to send one purpose's content off the machine:
+// figures in [approval], formulas in [approval.math].
 type Approval struct {
 	Upload   bool
 	Approved string
@@ -87,26 +94,29 @@ type Approval struct {
 // Sidecar is a read sidecar: its entries and the parsed file, kept so an edit changes only the
 // lines it must and the author's comments and order survive.
 type Sidecar struct {
-	Path     string
-	Entries  map[string]*Entry
-	Approval Approval
-	doc      *document
+	Path         string
+	Entries      map[string]*Entry
+	Approval     Approval
+	MathApproval Approval
+	doc          *document
+	base         *string // the file's content as read or last saved, "" for no file; nil when it was not read from one
 }
 
 // Read reads the sidecar at path; a missing file is an empty sidecar.
 func Read(path string) (*Sidecar, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return &Sidecar{Path: path, Entries: map[string]*Entry{}, doc: &document{}}, nil
+		return &Sidecar{Path: path, Entries: map[string]*Entry{}, doc: &document{}, base: new(string)}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	sidecar, err := Parse(string(data))
+	text := string(data)
+	sidecar, err := Parse(text)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
-	sidecar.Path = path
+	sidecar.Path, sidecar.base = path, &text
 	return sidecar, nil
 }
 
@@ -126,7 +136,9 @@ func Parse(text string) (*Sidecar, error) {
 	for _, table := range doc.sections {
 		switch {
 		case len(table.path) == 1 && table.path[0] == "approval":
-			err = sidecar.readApproval(table)
+			err = sidecar.readApprovalTable(table)
+		case len(table.path) == 2 && table.path[0] == "approval" && table.path[1] == "math":
+			err = readApproval(table, &sidecar.MathApproval, "[approval.math]")
 		case len(table.path) == 2 && table.path[0] == figuresTable:
 			err = sidecar.readEntry(table)
 		default:
@@ -152,6 +164,13 @@ func (s *Sidecar) readEntry(table *section) error {
 				return lineError(value.start, "decorative must be true or false")
 			}
 			entry.Decorative = flag
+			continue
+		}
+		if key == "covers" {
+			if value.value != CoversFigure {
+				return lineError(value.start, `covers must be "figure"`)
+			}
+			entry.Covers = true
 			continue
 		}
 		target, known := targets[key]
@@ -180,10 +199,30 @@ func checkEntry(entry *Entry, table *section) error {
 	if Normalize(entry.Details) != "" && Normalize(entry.Long) == "" {
 		return lineError(table.fields["details"].start, "details extend the short description: an entry with details also has long")
 	}
+	if entry.Covers && entry.Decorative {
+		return lineError(table.fields["covers"].start, "an entry that covers its figure describes it; mark the pictures decorative one by one")
+	}
 	return nil
 }
 
-func (s *Sidecar) readApproval(table *section) error {
+// readApprovalTable reads [approval]: a legacy math approval moves to MathApproval, never figures.
+func (s *Sidecar) readApprovalTable(table *section) error {
+	var approval Approval
+	if err := readApproval(table, &approval, "[approval]"); err != nil {
+		return err
+	}
+	if approval.Command == legacyMathCommand {
+		if s.table("approval", "math") == nil {
+			s.MathApproval = approval
+		}
+		return nil
+	}
+	s.Approval = approval
+	return nil
+}
+
+// readApproval reads one approval table's keys into target; name is the table in errors.
+func readApproval(table *section, target *Approval, name string) error {
 	for _, key := range table.order {
 		value := table.fields[key]
 		switch key {
@@ -192,19 +231,19 @@ func (s *Sidecar) readApproval(table *section) error {
 			if !ok {
 				return lineError(value.start, "upload must be true or false")
 			}
-			s.Approval.Upload = flag
+			target.Upload = flag
 		case "approved", "command":
 			text, ok := value.value.(string)
 			if !ok {
 				return lineError(value.start, quoteString(key)+" must be a string")
 			}
 			if key == "approved" {
-				s.Approval.Approved = text
+				target.Approved = text
 			} else {
-				s.Approval.Command = text
+				target.Command = text
 			}
 		default:
-			return lineError(value.start, "unknown key "+quoteString(key)+"; [approval] takes "+strings.Join(approvalKeys, ", "))
+			return lineError(value.start, "unknown key "+quoteString(key)+"; "+name+" takes "+strings.Join(approvalKeys, ", "))
 		}
 	}
 	return nil

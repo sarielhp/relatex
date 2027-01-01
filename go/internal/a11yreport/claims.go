@@ -46,6 +46,8 @@ type StructuralRow struct {
 	Count    int64
 	Headers  map[string]int
 	Attested []AttestedCaption
+	// Messages are the row's items that say in words what is open (images_of_text).
+	Messages []string
 }
 
 // AttestedCaption is a colour-naming caption attested by the author in relatex/hints.json.
@@ -269,7 +271,8 @@ func tableCounts(web *WebReport) map[string]int {
 				counts["source"] += number
 			case tablemodel.HeaderBooktabs, tablemodel.HeaderRule, tablemodel.HeaderSpan, tablemodel.HeaderBold,
 				tablemodel.HeaderCorner, tablemodel.HeaderNumeric, tablemodel.HeaderInferred, tablemodel.HeaderFirstColumnInferred,
-				tablemodel.HeaderFirstColumnRule, tablemodel.HeaderFirstColumnBold, tablemodel.HeaderFirstColumnSpan:
+				tablemodel.HeaderFirstColumnRule, tablemodel.HeaderFirstColumnBold, tablemodel.HeaderFirstColumnSpan,
+				tablemodel.HeaderFirstColumnCorner, tablemodel.HeaderFirstColumnPairs:
 				counts["inferred"] += number
 			}
 		}

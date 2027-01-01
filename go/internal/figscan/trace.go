@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"time"
 
 	"github.com/sarielhp/relatex/internal/command"
 	"github.com/sarielhp/relatex/internal/nativetrace"
+	"github.com/sarielhp/relatex/internal/overload"
 )
 
 // traceTimeout bounds one mutool trace run.
@@ -58,9 +58,9 @@ func tracePage(pdf []byte, page int) (*nativetrace.Node, error) {
 
 // runMutool runs one mutool command and returns its output.
 func runMutool(tool string, arguments ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), traceTimeout)
+	ctx, cancel := overload.WithRunningTime(context.Background(), traceTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, tool, arguments...)
+	cmd := overload.CommandContext(ctx, tool, arguments...)
 	cmd.Env = command.Environment(nil)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr

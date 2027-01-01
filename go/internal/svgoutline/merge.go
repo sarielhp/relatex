@@ -133,10 +133,10 @@ func direction(matrix, other [6]float64) float64 {
 	if length == 0 || otherLength == 0 {
 		return 0
 	}
-	return (matrix[0]*other[0] + matrix[1]*other[1]) / (length * otherLength)
+	return (float64(matrix[0]*other[0]) + float64(matrix[1]*other[1])) / (length * otherLength)
 }
 
 // expansion is fz_matrix_expansion: the square root of the matrix's area scale.
 func expansion(matrix [6]float64) float64 {
-	return math.Sqrt(math.Abs(matrix[0]*matrix[3] - matrix[1]*matrix[2]))
+	return math.Sqrt(math.Abs(float64(matrix[0]*matrix[3]) - float64(matrix[1]*matrix[2])))
 }

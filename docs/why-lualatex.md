@@ -3,7 +3,7 @@
 reLaTeX converts a LaTeX paper to HTML, EPUB, Markdown and Typst. It builds everything with
 LuaLaTeX and needs a paper that **compiles on LuaLaTeX with no errors**. Most papers written for
 pdfLaTeX or XeLaTeX build there unchanged, or with a small compatibility layer
-([details](guide/engines.md)). A paper whose build reports an error is not supported. This page
+([pdfLaTeX and XeLaTeX](guide/engines.md)). A paper whose build reports an error is not supported. This page
 explains why.
 
 ## LaTeX has no syntax tree
@@ -49,8 +49,7 @@ The callbacks that expose nodes, fonts and math lists to a running program exist
 pdfTeX, XeTeX and classic TeX offer no equivalent, so reLaTeX has nothing to observe there.
 
 Most papers written for another engine still build on LuaLaTeX, some of them through a small
-compatibility layer that reLaTeX adds when the log calls for it ([pdfLaTeX and XeLaTeX
-sources](guide/engines.md)). Some do not. The usual causes are input encodings other than
+compatibility layer that reLaTeX adds when the log calls for it ([pdfLaTeX and XeLaTeX sources](guide/engines.md)). Some do not. The usual causes are input encodings other than
 UTF-8 (the shim converts a single recognised legacy encoding, such as Latin-1), XeTeX-only
 packages such as `xeCJK`, pdfTeX-only primitives the layer does not cover, and font setups that
 differ between engines. For those the fix is in the paper. reLaTeX does not emulate the other
@@ -66,9 +65,8 @@ anything the author wrote or intended.
 reLaTeX works by comparing what it records with the PDF. After an error the PDF is no
 ground truth: there is nothing to say whether a missing formula or a shifted heading is
 correct. The task, already hard, becomes close to impossible. reLaTeX therefore refuses
-rather than guess, and reports the first TeX error with its file and line. The same goes for
-a paper whose builds never settle (references or citations still undefined after the last
-pass), since the numbers in the PDF are not final.
+rather than guess, and reports the first TeX error with its file and line. References and citations that are
+still undefined after the last pass do not stop it: they stay as they are printed, each with a message.
 
 ## What you can do
 

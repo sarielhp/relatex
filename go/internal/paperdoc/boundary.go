@@ -148,13 +148,18 @@ func validateRawImages(data map[string]any, doc *Document) {
 			}
 		}
 	}
+	for _, row := range frontpage.PreviewDecorationRecords(frontpage.DecorationRecords(data)) {
+		for _, image := range row.Images {
+			images = append(images, (&Span{Type: "image", Asset: &image.Asset, Placement: image.Placement}).Map())
+		}
+	}
 	assetData := needMapKey(data, "assets")
 	mediamodel.ValidatePNGAssets(assetData, images)
 	for _, image := range images {
 		if placement, placed := image["placement"].(map[string]any); placed {
 			mediamodel.ValidatePlacement(placement)
 			asset := needMapKey(needMapKey(assetData, "items"), needStrKey(image, "asset"))
-			mediamodel.NewMediaAsset(asset).Representation("html", placement)
+			mediamodel.ValidatedAsset(asset).Representation("html", placement)
 		}
 	}
 }
@@ -255,6 +260,7 @@ func decodeBuildInput(inspection map[string]any, bindings func() BuildInput) Bui
 	input.Semantics = semantics
 	input.FloatFrames, input.Captions, input.Equations = frames, captions, equations
 	input.MathDefinitions = formulaDefinitions(inspection)
+	reading.mathColors = decodeFormulaColors(mapRows(inspection, "math"), typedRows)
 	input.MathOccurrences = decodeMathOccurrences(inspection)
 	input.MathRetention = decodeMathRetention(inspection)
 	input.Citations, input.CitationDegraded, input.HasCitationEvents = citations, citeDegraded, citeEvents
@@ -280,6 +286,7 @@ func decodeFloatRecords(inspection map[string]any) ([]FloatFrameIn, []CaptionIn,
 	widths := map[int64]int64{}
 	heights := map[int64]int64{}
 	placements := map[int64]string{}
+	subs := map[int64]int64{}
 	for _, value := range needListKey(inspection, "typed_records") {
 		row := needMap(value)
 		switch {
@@ -299,9 +306,17 @@ func decodeFloatRecords(inspection map[string]any) ([]FloatFrameIn, []CaptionIn,
 				Seq: needIntKey(row, "seq"), Parent: needKey(row, "parent"),
 				Source: source, Numbered: row["numbered"] == true,
 			})
+		case row["kind"] == "caption" && row["type"] == "panel":
+			key := needIntKey(row, "entity")
+			if _, ok := subs[key]; !ok {
+				subs[key] = needIntKey(row, "sub")
+			}
 		case row["kind"] == "equation" && row["type"] == "context":
 			equations = append(equations, EquationContextIn{Entity: needIntKey(row, "entity")})
 		}
+	}
+	for i := range captions {
+		captions[i].Sub = subs[captions[i].Entity]
 	}
 	attachFloatDimensions(frames, widths, heights, placements)
 	return frames, captions, equations
@@ -402,6 +417,7 @@ func decodeCitations(inspection map[string]any, diagRows []map[string]any) (*Cit
 			w := needMap(v)
 			out.Warnings = append(out.Warnings, CitationWarningIn{
 				Code:         ojson.ToS(needKey(w, "code")),
+				Citation:     intIn(w, "citation"),
 				Key:          ojson.ToS(needKey(w, "key")),
 				Recorded:     ojson.ToS(w["recorded"]),
 				Bibliography: ojson.ToS(w["bibliography"]),
@@ -414,13 +430,14 @@ func decodeCitations(inspection map[string]any, diagRows []map[string]any) (*Cit
 	for _, v := range needListKey(retention, "entries") {
 		e := needMap(v)
 		out.Entries = append(out.Entries, CitationEntry{
-			ID: needIntKey(e, "id"), Key: needStrKey(e, "key"), Number: needStrKey(e, "number"),
+			ID: needIntKey(e, "id"), Key: needStrKey(e, "key"), Number: needStrKey(e, "number"), Section: intIn(e, "section"),
 		})
 	}
 	for _, v := range needListKey(retention, "calls") {
 		c := needMap(v)
 		out.Calls = append(out.Calls, CitationCall{
 			ID: needIntKey(c, "id"), Keys: stringSlice(needListKey(c, "keys")), Targets: intSlice(needListKey(c, "targets")),
+			Section: intIn(c, "section"),
 		})
 	}
 	if links, ok := retention["links"].([]any); ok {
@@ -625,7 +642,7 @@ func decodeNote(note map[string]any) *noteIn {
 
 func decodeTarget(target map[string]any) *targetIn {
 	decoded := &targetIn{grid: strField(target, "grid"), cell: strField(target, "cell"), label: needStrKey(target, "label"), number: needStrKey(target, "number"),
-		block: optional[string](target, "block"), row: optional[string](target, "row"), kind: optional[string](target, "kind"),
+		counter: strField(target, "counter"), block: optional[string](target, "block"), row: optional[string](target, "row"), kind: optional[string](target, "kind"),
 		anchor: optional[string](target, "anchor"), pdfSHA: optional[string](target, "pdf_sha256"), count: optional[int64](target, "count")}
 	if decoded.row == nil && decoded.block == nil && (decoded.kind == nil || *decoded.kind != "document_page_total") {
 		needKey(target, "block")
@@ -664,11 +681,13 @@ func decodeSpan(span map[string]any) *spanIn {
 		decoded.text = new(needStrKey(span, "text"))
 	case "math":
 		decoded.occurrence, decoded.display = needStrKey(span, "occurrence"), span["display"] == true
+		decoded.use = optionalUse(span)
 		if link, ok := span["link"].(map[string]any); ok {
 			decoded.link = &spanIn{target: new(needStrKey(link, "target")), resolved: decodeResolved(link)}
 		}
 	case "reference":
-		decoded.mathTextBox = optional[string](span, "mtext")
+		decoded.mathTextBox, decoded.use = optional[string](span, "mtext"), optionalUse(span)
+		decoded.page = optional[string](span, "page")
 		decoded.text, decoded.resolved, decoded.reference = new(needStrKey(span, "text")), decodeResolved(span), span["reference"]
 		if !decoded.resolved.unresolved() {
 			decoded.target = new(needStrKey(span, "target"))
@@ -779,4 +798,11 @@ func ruleField[T any](row map[string]any, key string, extra *map[string]any) *T 
 		keepField(extra, key, raw)
 	}
 	return nil
+}
+
+func optionalUse(span map[string]any) *int64 {
+	if span["use"] == nil {
+		return nil
+	}
+	return new(needIntKey(span, "use"))
 }

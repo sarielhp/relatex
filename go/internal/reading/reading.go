@@ -74,6 +74,8 @@ type Evidence struct {
 	tabularray map[string]int64
 	// homes: the float paragraph each picture was set in, by graphic id (picturehome.go).
 	homes map[string]int64
+	// titleItems: the flow items (owner, slot) set in the title role, built once (headingjoin.go).
+	titleItems map[[2]int64]bool
 	// marksOutsideTitles: the note marks printed outside a run-in title (dropRunInMark), built once.
 	marksOutsideTitles map[any]bool
 	textStyles         *styleCatalog
@@ -112,9 +114,9 @@ type Evidence struct {
 	// mathSpace is the word space ahead of a captured item an enclosing box reads again (code math_space):
 	// a formula, or the text of a box such as a superscript mark in a table cell.
 	mathSpace map[ruleKey]string
-	// paragraphStarts are the flow items a paragraph starts at inside one owner (slot_fact records of type paragraph_boundary), by owner and slot;
+	// paragraphStarts are the flow items a line opens at inside one owner (rowlines.go: a paragraph's, or one after the author's \\), by owner and slot;
 	// paragraphStart is set while such an item is read, and the first span it makes records it in its table origin.
-	paragraphStarts map[ruleKey]bool
+	paragraphStarts map[ruleKey]lineStart
 	paragraphStart  bool
 	// captionEntities are the numbered caption contexts; captionStart is the one whose paragraph starts at the item being read.
 	captionEntities map[any]bool
@@ -146,7 +148,7 @@ type Evidence struct {
 	cellRows map[int64]*cellRow
 	// callHosts: the block of the formula that holds each footnote call (by note id); the call box's
 	// occurrence (tex/relatex-flow.lua note_owner) is read into that block, not a block of its own.
-	callHosts map[any]*Block
+	callHosts map[any]callHost
 	// mathReferences holds the reference spans each occurrence prints inside its formula.
 	mathReferences []*MathReferenceEntry
 	// enclosingLinks: by occurrence, the formulas set wholly inside one reference's text, with the

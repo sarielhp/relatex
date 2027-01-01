@@ -1,6 +1,6 @@
-[Walkthrough](walkthrough.md) · [Start](README.md) · **Beamer Slides** · [Notes & Homeworks](notes-and-homeworks.md) · [Books](books.md) · [Reference Manual](../guide/index.md)
-
 # Quickstart: Beamer Lecture Slides
+
+[All pages for instructors](README.md)
 
 Official guidance: [CITL Document Accessibility Guides](https://citl.illinois.edu/document-accessibility-guides).
 

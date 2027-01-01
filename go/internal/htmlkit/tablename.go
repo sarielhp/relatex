@@ -3,6 +3,7 @@ package htmlkit
 import (
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/figures"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/tablemodel"
 )
@@ -19,28 +20,53 @@ func MustTableLayout(table *tablemodel.Table, records *tablemodel.TableRecords, 
 	return layout, records
 }
 
-// singleCaptionTable finds a table_float's first float_caption and sole non-presentational table_grid span.
+// singleCaptionTable finds a table_float's sole non-presentational table_grid span and the float_caption over or under it.
 func singleCaptionTable(root string, float *paperdoc.Node, nodes map[string]*paperdoc.Node) (table, caption string, ok bool) {
 	if float == nil || float.Type != "table_float" {
-		return "", "", false
-	}
-	for _, child := range float.Children {
-		if node := nodes[child]; node != nil && node.Type == "float_caption" {
-			caption = child
-			break
-		}
-	}
-	if caption == "" {
 		return "", "", false
 	}
 	spans := topLevelTableSpans(float, nodes)
 	if len(spans) != 1 || spans[0].Grid == nil || tablemodel.PresentationalRecord(root, spans[0].Grid.Map(), gridNodeTypes(spans[0].Grid, nodes)) {
 		return "", "", false
 	}
+	if caption = captionOfTable(float, nodes); caption == "" {
+		return "", "", false
+	}
 	if spans[0].ID == nil {
 		failLookup("id")
 	}
 	return *spans[0].ID, caption, true
+}
+
+// captionOfTable is the caption of the part of the float that holds its table: of two captions in one float the first can be that of a
+// part without a table. Where they do not open or close the parts regularly, it is the one right above the table, as captions of tables
+// stand (papers/0098: a table under its caption over a picture over its own); "" without one.
+func captionOfTable(float *paperdoc.Node, nodes map[string]*paperdoc.Node) string {
+	captions := []string{}
+	isCaption := func(id string) bool { return nodes[id] != nil && nodes[id].Type == "float_caption" }
+	for _, child := range float.Children {
+		if isCaption(child) {
+			captions = append(captions, child)
+		}
+	}
+	if len(captions) < 2 {
+		return strings.Join(captions, "")
+	}
+	groups := figures.CaptionGroups(float.Children, isCaption)
+	for index, child := range float.Children {
+		part := nodes[child]
+		if part == nil || part.Type == "figure_float" || part.Type == "table_float" {
+			continue
+		}
+		if len(topLevelTableSpans(part, nodes)) == 0 {
+			continue
+		}
+		if len(groups) == 0 && index > 0 && isCaption(float.Children[index-1]) {
+			return float.Children[index-1]
+		}
+		return groups[child]
+	}
+	return ""
 }
 
 // TableNameNode is the table_grid a table_float names with its first caption (a11y-804): the ids of
@@ -55,7 +81,7 @@ func TableNameNode(root string, float *paperdoc.Node, nodes map[string]*paperdoc
 }
 
 // ExplicitTableCaptionNode returns a table_float's sole non-presentational table_grid and its caption id
-// when a formula or picture needs its alternative in a plain text name.
+// when a formula, a picture or a link needs a plain text name.
 func ExplicitTableCaptionNode(root string, float *paperdoc.Node, nodes map[string]*paperdoc.Node) (table, caption string, ok bool) {
 	if !explicitCaptionName(float, nodes) {
 		return "", "", false
@@ -122,12 +148,16 @@ func FigureGroupedNode(root string, float *paperdoc.Node, nodes map[string]*pape
 	return named || CaptionHasMathNode(float, nodes)
 }
 
+// namedLink is whether the page names the span's link by more than the words printed: a citation, or a reference within the paper.
+func namedLink(span *paperdoc.Span) bool { return span.CitationLink != nil || span.LinkTarget != nil }
+
 func namedPicture(span *paperdoc.Span) bool {
 	return span.Type == "image" && span.ExternalLink == nil && (span.Decorative == nil || !*span.Decorative) && !UndescribedSpan(span)
 }
 
 // A reference to a whole caption also reads the picture's disclosure
-// controls. Name the table from its printed words and alternatives instead.
+// controls, and to a citation or a reference it reads the link's own name: the entry of the bibliography, "Quality of [3]" with authors, title
+// and year in the middle (papers6/0484). Name the table from its printed words and alternatives instead.
 func explicitCaptionName(float *paperdoc.Node, nodes map[string]*paperdoc.Node) bool {
 	return captionContains(float, nodes, true)
 }
@@ -157,7 +187,7 @@ func holdsAlternative(node *paperdoc.Node, nodes map[string]*paperdoc.Node, pict
 		return false
 	}
 	for _, span := range node.Content {
-		if span != nil && (span.Type == "math" || pictures && namedPicture(span)) {
+		if span != nil && (span.Type == "math" || pictures && (namedPicture(span) || namedLink(span))) {
 			return true
 		}
 	}

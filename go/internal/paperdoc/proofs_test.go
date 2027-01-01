@@ -140,3 +140,29 @@ func TestInferProofsOpensAtARunInProofHeading(t *testing.T) {
 		t.Fatalf("found %d proofs", found)
 	}
 }
+
+// The mark a hand-made proof environment prints behind a display or a list is a paragraph behind the proof.
+func TestAProofTakesTheMarkBehindIt(t *testing.T) {
+	body := face("m", "n")
+	square := map[string]any{"type": "rule", "width_sp": int64(524288), "height_sp": int64(524288), "depth_sp": int64(0)}
+	wide := map[string]any{"type": "rule", "width_sp": int64(5242880), "height_sp": int64(26214), "depth_sp": int64(0)}
+	for name, test := range map[string]struct {
+		last string
+		next map[string]any
+		want bool
+	}{
+		"behind a display":   {"display_math", paragraph(text(" ", body), square), true},
+		"behind a list":      {"unordered_list", paragraph(text("□", body)), true},
+		"behind words":       {"paragraph", paragraph(square), false},
+		"with words":         {"display_math", paragraph(square, text("Next.", body)), false},
+		"a dividing rule":    {"display_math", paragraph(wide), false},
+		"a word":             {"display_math", paragraph(text("Next ∎", body)), false},
+		"another drawn sign": {"display_math", paragraph(map[string]any{"type": "symbol", "name": "checkmark"}), false},
+	} {
+		b := proofDocument(map[string]any{"type": "proof", "children": []any{"end"}}, test.next)
+		b.nodes["end"] = NodeFromMap(map[string]any{"id": "end", "type": test.last, "content": []any{text("words", body)}})
+		if b.inferProofs("root"); (len(b.nodes["s"].Children) == 1) != test.want || (len(b.nodes["pa"].Children) == 2) != test.want {
+			t.Errorf("%s: section %v, proof %v", name, b.nodes["s"].Children, b.nodes["pa"].Children)
+		}
+	}
+}

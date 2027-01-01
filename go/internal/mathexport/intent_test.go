@@ -386,6 +386,7 @@ func TestTransposeByMacroBody(t *testing.T) {
 		{"a nested group", `((A)\tran B)\tran`,
 			fixed("(") + fixed("(") + `<mi>A</mi><msup>` + fixed(")") + `<mi>𝖳</mi></msup><mi>B</mi><msup>` + fixed(")") + `<mi>𝖳</mi></msup>`,
 			"<mrow intent='transpose($a2)'><mo lspace='0' rspace='0' stretchy='false'>(</mo><mrow arg='a2'><mrow intent='transpose($a1)'>"},
+		{"a power of a number", `2\trans`, `<msup><mn>2</mn><mi>𝑇</mi></msup>`, "<msup><mn>2</mn>"},
 		{"macro of the top sign", `(A)\topm`, fixed("(") + `<mi>A</mi><msup>` + fixed(")") + `<mi>⊤</mi></msup>`, "<mrow intent='transpose($a1)'>"},
 	}
 	for _, test := range cases {
@@ -406,5 +407,18 @@ func TestTransposeByMacroBody(t *testing.T) {
 		if got := projectIntent(t, test.tex, test.body, macros); hasConceptIntent(got) {
 			t.Errorf("%s: %s", test.name, got)
 		}
+	}
+}
+
+// "floor of x factorial" is heard as the floor of x!: a group a postfix operator follows keeps its delimiters' reading.
+func TestFloorBeforeAPostfixOperatorHasNoIntent(t *testing.T) {
+	fixed := func(text string) string { return `<mo lspace="0" rspace="0" stretchy="false">` + text + `</mo>` }
+	body := fixed("⌊") + `<mi>x</mi>` + fixed("⌋") + `<mo>!</mo><mo>+</mo>` + fixed("⌊") + `<mi>y</mi>` + fixed("⌋")
+	got := projectIntent(t, `\lfloor x \rfloor! + \lfloor y \rfloor`, body, nil)
+	if count := strings.Count(got, "intent='floor("); count != 1 {
+		t.Errorf("%d floors named, want the second alone: %s", count, got)
+	}
+	if !strings.Contains(got, "<mi>x</mi><mo lspace='0' rspace='0' stretchy='false'>⌋</mo></mrow><mo intent='factorial'>!</mo>") {
+		t.Errorf("the first floor changed: %s", got)
 	}
 }

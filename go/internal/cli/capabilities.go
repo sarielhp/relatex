@@ -52,13 +52,12 @@ func capabilityReaders() ojson.Object {
 func mathSupport() ojson.Object {
 	attributes := ojson.Object{{"math", words("display")},
 		{"mo", words("lspace", "rspace", "stretchy", "fence", "symmetric", "movablelimits", "minsize", "maxsize")},
-		{"mfrac", words("linethickness", "bevelled")}, {"mover", words("accent")}, {"munder", words("accentunder")},
+		{"mi", words("movablelimits")}, {"mrow", words("movablelimits")}, {"mfrac", words("linethickness", "bevelled")}, {"mover", words("accent")}, {"munder", words("accentunder")},
 		{"munderover", words("accent", "accentunder")}, {"mspace", words("width", "height", "depth")},
 		{"mpadded", words("width", "height", "depth", "lspace", "voffset")},
-		{"mtable", words("columnalign", "columnspacing", "rowalign", "rowspacing")},
+		{"mtable", words("columnalign", "columnspacing", "rowalign", "rowspacing", "columnlines", "rowlines", "frame")},
 		{"mtr", words("columnalign", "rowalign")}, {"mtd", words("columnalign", "rowalign", "columnspan", "rowspan")}}
-	defaults := ojson.Object{{"dir", "ltr"}, {"bevelled", "false"}, {"columnspan", "1"}, {"rowspan", "1"}, {"frame", "none"},
-		{"rowlines", "none"}, {"columnlines", "none"}}
+	defaults := ojson.Object{{"dir", "ltr"}, {"bevelled", "false"}, {"columnspan", "1"}, {"rowspan", "1"}}
 	return ojson.Object{{"schema_version", "math-projection-support-1"}, {"retained_elements", words(mathml.PaperElements...)},
 		{"retained_attributes", words(mathml.PaperAttributes...)}, {"native_attributes", attributes},
 		{"styles", words("mathvariant", "displaystyle", "scriptlevel", "mathsize", "mathcolor", "mathbackground", "dir")},

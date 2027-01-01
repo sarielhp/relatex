@@ -4,144 +4,158 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/typstsource/core"
 	"github.com/sarielhp/relatex/internal/typstsource/markup"
 	"github.com/sarielhp/relatex/internal/typstsource/pagesetup"
-	strtext "github.com/sarielhp/relatex/internal/typstsource/text"
 )
 
 // The author block (frontgrid.go, split from front.go): the authors as LaTeX prints them,
 // names with marks and notes, affiliations, and e-mails; per-author blocks in a grid.
 
-// authorBlock: the authors as LaTeX prints them — the names in one centered paragraph, each
-// followed by the marks and notes the model printed there; then the affiliations once, labelled
-// as LaTeX labelled them; then the e-mails no note already prints. Where each author's own
-// affiliation lines follow their name (perAuthor), each author prints with their own block.
+// authorBlock: the authors as LaTeX prints them: rebuilt from the front matter where that prints exactly what the
+// recorded author blocks do, in their order; else those blocks themselves.
 func authorBlock(ctx *core.Ctx, env core.Env) (string, bool) {
 	if len(fm(ctx).authorBlocks) == 0 || len(fm(ctx).authors) == 0 {
 		return "", false
 	}
+	plan := planAuthors(ctx)
+	if plan.readsLayoutMarks() || plan.printsRecorded(ctx) {
+		return plan.render(ctx, env), true
+	}
+	return recordedAuthors(ctx, env), true
+}
+
+// planAuthors: the author block from the front matter — the names in one centered paragraph, each followed by the
+// marks and notes the model printed there; then the affiliations once, labelled as LaTeX labelled them; then the
+// e-mails no note already prints. Where each author's own affiliation lines follow their name (perAuthor), each
+// author prints with their own block, or in the shared list where the page sets the names as one flowing paragraph.
+func planAuthors(ctx *core.Ctx) authorPlan {
+	if between, ok := namesAlone(ctx); ok {
+		return planNameList(ctx, between)
+	}
 	if fm(ctx).perAuthor {
-		if layout, ok := readAuthorLayout(ctx); ok && layout.contiguous() {
-			anyJoined, allJoined := layout.anyJoined()
-			switch {
-			case allJoined:
-				// The page sets the names as one flowing paragraph (papers2/0388, whose
-				// source blocks still separate per author): the shared list below, not
-				// per-author cells. It falls through grouped and line-group readings,
-				// which the same flowing names refuse, to that list.
-			case !anyJoined:
-				parts, _ := perAuthorParts(ctx, env)
-				return authorGridRows(parts, layout.lines), true
-			default:
-				return perAuthorBlock(ctx, env), true
-			}
-		} else {
-			return perAuthorBlock(ctx, env), true
+		if plan, ok := planPerAuthor(ctx); ok {
+			return plan
 		}
 	}
-	if grid, ok := groupedAuthorGrid(ctx, env); ok {
-		return grid, true
+	if plan, ok := groupedAuthorGrid(ctx); ok {
+		return plan
 	}
 	if groups, layout, ok := layoutLineGroups(ctx); ok {
-		return lineGroupBlock(ctx, env, groups, layout), true
+		return planLineGroups(ctx, groups, layout)
 	}
-	names := make([]string, len(fm(ctx).authors))
-	for index, author := range fm(ctx).authors {
-		names[index] = authorName(ctx, env, author)
-	}
-	parts := []string{"#align(center)[" + strings.Join(names, ", ") + "]"}
-	parts = append(parts, affiliationLines(ctx, env)...)
-	parts = append(parts, emailParts(ctx, env)...)
-	return strings.Join(parts, "\n\n"), true
+	return planNameList(ctx, nil)
 }
 
-// perAuthorBlock: each author with their own affiliation lines (and printed addresses) under
-// their name, repeated lines repeated per author as LaTeX prints them. The blocks stand side
-// by side in a grid of columns, as LaTeX sets IEEEtran's \IEEEauthorblockA and acmart's
-// per-author blocks (papers3/0624, papers2/0408): stacked full-width they fill the first page.
-func perAuthorBlock(ctx *core.Ctx, env core.Env) string {
-	parts, plainCells := perAuthorParts(ctx, env)
-	columns := gridColumns(ctx, plainCells)
-	if columns < 2 {
-		return strings.Join(parts, "\n\n")
+// planNameList: the names in one paragraph, with the given text between them (nil: commas), then the affiliations, then the addresses.
+func planNameList(ctx *core.Ctx, between []string) authorPlan {
+	names := authorLine{between: between}
+	for _, author := range fm(ctx).authors {
+		names.pieces = append(names.pieces, authorPiece{kind: "name", author: author})
 	}
-	return authorGrid(parts, columns)
+	plan := authorPlan{entries: []authorEntry{{lines: []authorLine{names}}}, fromPage: fm(ctx).perAuthor}
+	order, labels := affiliationList(ctx)
+	affiliations := []authorLine{}
+	for _, affiliation := range order {
+		affiliations = append(affiliations, affiliationPiece(affiliation, labels[affiliation]))
+	}
+	if len(affiliations) > 0 {
+		plan.entries = append(plan.entries, authorEntry{lines: affiliations})
+	}
+	for _, line := range emailLines(ctx) {
+		plan.entries = append(plan.entries, authorEntry{lines: []authorLine{line}})
+	}
+	return plan
 }
 
-// perAuthorParts: one block per author (name, own affiliation lines, addresses) as Typst
-// source, and the same lines as plain text for measuring a cell (gridColumns).
-func perAuthorParts(ctx *core.Ctx, env core.Env) (parts []string, plainCells [][]string) {
-	parts = []string{}
-	plainCells = [][]string{}
+// planPerAuthor: each author with their own affiliation lines and printed addresses under their name, repeated lines
+// repeated per author as LaTeX prints them. The blocks stand in the rows the page sets them in, or side by side in as
+// many columns as they fit (IEEEtran's \IEEEauthorblockA, acmart's per-author blocks, papers3/0624, papers2/0408):
+// stacked full-width they fill the first page. False where the page sets the names as one flowing paragraph
+// (papers2/0388, whose source blocks still separate per author): the shared list is theirs.
+func planPerAuthor(ctx *core.Ctx) (authorPlan, bool) {
+	if plan, ok := planOwnLines(ctx); ok {
+		return plan, true
+	}
+	entries, plainCells := perAuthorEntries(ctx)
+	if layout, ok := readAuthorLayout(ctx); ok && layout.contiguous() {
+		anyJoined, allJoined := layout.anyJoined()
+		if allJoined {
+			return authorPlan{}, false
+		}
+		if !anyJoined {
+			return authorPlan{entries: entries, rows: layout.lines}, true
+		}
+	}
+	return authorPlan{entries: entries, columns: gridColumns(ctx, plainCells)}, true
+}
+
+// perAuthorEntries: one entry per author (name, own affiliation lines, addresses), and the same lines as plain text
+// for measuring a cell (gridColumns).
+func perAuthorEntries(ctx *core.Ctx) (entries []authorEntry, plainCells [][]string) {
 	_, labels := affiliationList(ctx)
 	for _, author := range fm(ctx).authors {
-		lines := []string{authorName(ctx, env, author)}
+		lines := []authorLine{nameLine(author)}
 		plain := []string{author.Name + marksPlain(authorMarks(author))}
-		for _, affiliation := range author.Affiliations {
-			if !isAuthorName(ctx, affiliation) && printedInAuthorBlocks(ctx, affiliation) {
-				line, plainLine := affiliationLine(ctx, env, affiliation, labels[affiliation])
-				lines = append(lines, line)
-				plain = append(plain, plainLine)
-			}
+		for _, affiliation := range affiliationLinesOf(ctx, author) {
+			lines = append(lines, affiliationPiece(affiliation, labels[affiliation]))
+			plain = append(plain, affiliationPlain(ctx, affiliation, labels[affiliation]))
 		}
 		for _, email := range author.Emails {
-			if line, ok := emailLine(ctx, env, author, email); ok {
-				lines = append(lines, line)
+			if printsEmail(ctx, author, email) {
+				lines = append(lines, authorLine{pieces: []authorPiece{emailPiece(author, email)}})
 				plain = append(plain, marksPlain(fm(ctx).emailMarks[email])+email)
 			}
 		}
-		parts = append(parts, "#align(center)["+strings.Join(lines, ` \ `)+"]")
+		entries = append(entries, authorEntry{lines: lines})
 		plainCells = append(plainCells, plain)
 	}
-	return parts, plainCells
+	return entries, plainCells
 }
 
 // authorGrid: the blocks in a grid of `columns` equal columns, flowing in order.
 func authorGrid(parts []string, columns int) string {
-	sizes := make([]string, columns)
-	for index := range sizes {
-		sizes[index] = "1fr"
-	}
 	cells := make([]string, len(parts))
 	for index, part := range parts {
 		cells[index] = "[" + part + "]"
 	}
-	return "#grid(columns: (" + strings.Join(sizes, ", ") + "), column-gutter: 0.5em, row-gutter: 1em, " +
-		strings.Join(cells, ", ") + ")"
+	return gridOfCells(cells, columns)
 }
 
-// authorGridRows: the blocks in the rows the layout prints them in (rows of indexes into
-// parts), one grid of as many columns as the widest row. A short row stands in the
-// rightmost columns, its missing leading cells empty: centred (or left-standing) short
-// rows make the printed text layer read the opening row's last block after the rows
-// that follow it, against the one model paragraph holding the author blocks, and text
-// coverage falls below its bound (measured on 20261212-typst-layout-front and toy
-// grids of every row pattern; right-standing short rows read back in author order).
-// One column stacks the blocks.
+// authorGridRows: the blocks in the rows the layout prints them in (rows of indexes into parts). Rows of one length are
+// one grid of equal columns. Where a row is shorter than the widest, each row is a grid of its own in the middle of the
+// page (papers/0016), its columns as wide as their blocks: LaTeX sets the blocks of a row side by side at their own
+// width and centres the row. One column stacks the blocks.
 func authorGridRows(parts []string, rows [][]int) string {
-	columns := 0
+	columns, even := 0, true
 	for _, row := range rows {
 		columns = max(columns, len(row))
+		even = even && len(row) == len(rows[0])
 	}
 	if columns < 2 {
 		return strings.Join(parts, "\n\n")
 	}
-	sizes := make([]string, columns)
-	for index := range sizes {
-		sizes[index] = "1fr"
-	}
-	cells := []string{}
+	cells, grids := []string{}, []string{}
 	for _, row := range rows {
-		for pad := len(row); pad < columns; pad++ {
-			cells = append(cells, "[]")
-		}
+		from := len(cells)
 		for _, partIndex := range row {
 			cells = append(cells, "["+parts[partIndex]+"]")
 		}
+		grids = append(grids, "[#align(center)[#grid(columns: "+strconv.Itoa(len(row))+", column-gutter: 1.5em, "+
+			strings.Join(cells[from:], ", ")+")]]")
 	}
+	if even {
+		return gridOfCells(cells, columns)
+	}
+	return gridOfCells(grids, 1)
+}
+
+// gridOfCells: the cells in a grid of equal columns.
+func gridOfCells(cells []string, columns int) string {
+	sizes := slices.Repeat([]string{"1fr"}, columns)
 	return "#grid(columns: (" + strings.Join(sizes, ", ") + "), column-gutter: 0.5em, row-gutter: 1em, " +
 		strings.Join(cells, ", ") + ")"
 }
@@ -246,12 +260,6 @@ func widestSegmentChars(line string) int {
 	return widest
 }
 
-// authorName: the name, then its printed parts (inline images, marks, called notes) in their
-// recorded order.
-func authorName(ctx *core.Ctx, env core.Env, author AuthorInfo) string {
-	return strtext.Escape(author.Name) + renderAuthorParts(ctx, env, author.parts, false)
-}
-
 // groupedAuthorGrid: where the recorded page-1 layout sets the authors in separated columns
 // (papers4/0958: acmart sets each affiliation's authors in one cell of a three-column grid),
 // the authors print in that grid: consecutive authors sharing their affiliations stand in one
@@ -261,14 +269,14 @@ func authorName(ctx *core.Ctx, env core.Env, author AuthorInfo) string {
 // a line set at a space's distance flow (llncs, a shared IEEEtran list), and today's shared
 // list stands. False when the layout gives no such columns, or the cells will not stand in a
 // grid (gridColumns), so the caller keeps the shared list.
-func groupedAuthorGrid(ctx *core.Ctx, env core.Env) (string, bool) {
+func groupedAuthorGrid(ctx *core.Ctx) (authorPlan, bool) {
 	assign, columns, ok := authorLayoutColumns(ctx)
 	if !ok || columns < 2 {
-		return "", false
+		return authorPlan{}, false
 	}
-	parts, plainCells, runs := authorCellParts(ctx, env, assign)
-	if len(parts) < 2 {
-		return "", false
+	entries, plainCells, runs := authorCells(ctx, assign)
+	if len(entries) < 2 {
+		return authorPlan{}, false
 	}
 	lineChars := gridLineChars(ctx)
 	// Where the cells' first names stand in printed rows (their leaders' lines), the cells
@@ -281,20 +289,20 @@ func groupedAuthorGrid(ctx *core.Ctx, env core.Env) (string, bool) {
 			widest = max(widest, len(row))
 		}
 		if widest >= 2 && !(widest > 2 && gridTooWide(plainCells, widest, lineChars)) {
-			return authorGridRows(parts, rows), true
+			return authorPlan{entries: entries, rows: rows, fromPage: true}, true
 		}
 	}
 	// The printed column count, narrowed only where a cell's unbreakable segment (a long
 	// address) will not stand in it; the cells then reflow in fewer columns, still side by
 	// side as printed.
-	count := min(columns, len(parts))
+	count := min(columns, len(entries))
 	for count > 2 && gridTooWide(plainCells, count, lineChars) {
 		count--
 	}
 	if count < 2 {
-		return "", false
+		return authorPlan{}, false
 	}
-	return authorGrid(parts, count), true
+	return authorPlan{entries: entries, columns: count, fromPage: true}, true
 }
 
 // cellRows: the printed rows of grouped cells, read off each run's first author's line:
@@ -328,12 +336,11 @@ func cellRows(ctx *core.Ctx, runs [][]int) ([][]int, bool) {
 	return rows, true
 }
 
-// authorCellParts: one cell per run of consecutive authors the layout sets in one column
+// authorCells: one cell per run of consecutive authors the layout sets in one column
 // sharing their (printed) affiliation lines (a new cell where the column changes, or the
 // affiliations do): each author's name, the run's affiliation lines once, then the run's
 // addresses. assign is the layout column per author (authorLayoutColumns).
-func authorCellParts(ctx *core.Ctx, env core.Env, assign []int) (parts []string, plainCells [][]string, runs [][]int) {
-	parts, plainCells, runs = []string{}, [][]string{}, [][]int{}
+func authorCells(ctx *core.Ctx, assign []int) (entries []authorEntry, plainCells [][]string, runs [][]int) {
 	for start := 0; start < len(fm(ctx).authors); {
 		end := start + 1
 		key := authorAffiliationKey(ctx, fm(ctx).authors[start])
@@ -341,8 +348,8 @@ func authorCellParts(ctx *core.Ctx, env core.Env, assign []int) (parts []string,
 			authorAffiliationKey(ctx, fm(ctx).authors[end]) == key {
 			end++
 		}
-		cell, plain := authorCell(ctx, env, fm(ctx).authors[start:end])
-		parts = append(parts, cell)
+		cell, plain := authorCell(ctx, fm(ctx).authors[start:end])
+		entries = append(entries, cell)
 		plainCells = append(plainCells, plain)
 		run := make([]int, end-start)
 		for index := range run {
@@ -351,15 +358,15 @@ func authorCellParts(ctx *core.Ctx, env core.Env, assign []int) (parts []string,
 		runs = append(runs, run)
 		start = end
 	}
-	return parts, plainCells, runs
+	return entries, plainCells, runs
 }
 
 // authorCell: one grid cell for a run of authors: their names, the run's affiliation lines
 // once, then their addresses.
-func authorCell(ctx *core.Ctx, env core.Env, run []AuthorInfo) (string, []string) {
-	lines, plain := []string{}, []string{}
+func authorCell(ctx *core.Ctx, run []AuthorInfo) (authorEntry, []string) {
+	lines, plain := []authorLine{}, []string{}
 	for _, author := range run {
-		lines = append(lines, authorName(ctx, env, author))
+		lines = append(lines, nameLine(author))
 		plain = append(plain, author.Name+marksPlain(authorMarks(author)))
 	}
 	seen := map[string]bool{}
@@ -367,21 +374,20 @@ func authorCell(ctx *core.Ctx, env core.Env, run []AuthorInfo) (string, []string
 		for _, affiliation := range affiliationLinesOf(ctx, author) {
 			if !seen[affiliation] {
 				seen[affiliation] = true
-				line, _ := affiliationLine(ctx, env, affiliation, nil)
-				lines = append(lines, line)
+				lines = append(lines, affiliationPiece(affiliation, nil))
 				plain = append(plain, affiliationMeasured(affiliation, gridLineChars(ctx))...)
 			}
 		}
 	}
 	for _, author := range run {
 		for _, email := range author.Emails {
-			if line, ok := emailLine(ctx, env, author, email); ok {
-				lines = append(lines, line)
+			if printsEmail(ctx, author, email) {
+				lines = append(lines, authorLine{pieces: []authorPiece{emailPiece(author, email)}})
 				plain = append(plain, marksPlain(fm(ctx).emailMarks[email])+email)
 			}
 		}
 	}
-	return "#align(center)[" + strings.Join(lines, ` \ `) + "]", plain
+	return authorEntry{lines: lines}, plain
 }
 
 // affiliationLinesOf: an author's affiliation lines as the author blocks printed them (the
@@ -435,13 +441,37 @@ type authorLayout struct {
 	roleBoxes [][4]float64
 }
 
-// readAuthorLayout: the layout reading, preferring the collector's passive shipout role_layout
-// boxes when complete for one frontmatter page and falling back to page-1 word-box scraping.
+// readAuthorLayout: the layout reading. The names' own words on page 1 say where each name stands and what is
+// printed between two of them, so they are read first; the collector's role_layout boxes (one whole author entry
+// each, its affiliation lines and any note printed with it included) place the words: a name found outside its
+// author's box is another print of it. The boxes alone stand where the names are not found as words.
 func readAuthorLayout(ctx *core.Ctx) (*authorLayout, bool) {
-	if layout, ok := readRoleLayout(ctx); ok {
-		return layout, true
+	roles, placed := readRoleLayout(ctx)
+	words, found := readWordLayout(ctx, authorNames(ctx))
+	if found && (!placed || words.standsIn(roles)) {
+		return words, true
 	}
-	boxes, words, found := authorNameBoxes(ctx)
+	return roles, placed
+}
+
+// standsIn: every name's first word stands in its author's role box on page 1, the words' page.
+func (layout *authorLayout) standsIn(roles *authorLayout) bool {
+	if roles.rolePage != 1 {
+		return false
+	}
+	for index, box := range layout.boxes {
+		x, y := (box.first[0]+box.first[2])/2, (box.first[1]+box.first[3])/2
+		entry := roles.boxes[index].full
+		if x < entry[0] || x > entry[2] || y < entry[1] || y > entry[3] {
+			return false
+		}
+	}
+	return true
+}
+
+// readWordLayout: the layout read from the page-1 words that print the names.
+func readWordLayout(ctx *core.Ctx, names []string) (*authorLayout, bool) {
+	boxes, words, found := nameBoxes(ctx, names)
 	if !found || len(boxes) < 2 {
 		return nil, false
 	}
@@ -537,7 +567,7 @@ func (layout *authorLayout) joined(previous, next int) bool {
 // word along their printed line, over the words printed between them (marks, commas).
 func (layout *authorLayout) chainStep(previous, next int) float64 {
 	prev, nextBox := layout.boxes[previous], layout.boxes[next]
-	centreY := (prev.first[1] + prev.first[3]) / 2
+	centreY := float64((prev.first[1] + prev.first[3]) / 2)
 	tolerance := max(5, prev.first[3]-prev.first[1])
 	chain := [][4]float64{wordBox(layout.words[prev.end])}
 	for at, word := range layout.words {
@@ -548,7 +578,7 @@ func (layout *authorLayout) chainStep(previous, next int) float64 {
 		if box[2]-box[0] <= 0 {
 			continue
 		}
-		if math.Abs((box[1]+box[3])/2-centreY) > tolerance {
+		if math.Abs(float64((box[1]+box[3])/2)-centreY) > tolerance {
 			continue
 		}
 		if box[0] < prev.full[2]-1 || box[2] > nextBox.full[0]+1 {
@@ -619,16 +649,43 @@ func authorLayoutColumns(ctx *core.Ctx) (assign []int, columns int, ok bool) {
 	return assign, columns, true
 }
 
-// authorNameBoxes: each author's name searched as consecutive layout words on page 1, in
-// author order; false when a name is not found that way (printed with initials, fused, or
+func authorNames(ctx *core.Ctx) []string {
+	names := make([]string, len(fm(ctx).authors))
+	for index, author := range fm(ctx).authors {
+		names[index] = author.Name
+	}
+	return names
+}
+
+// nameBoxes: each name searched as consecutive layout words on page 1, in
+// order; false when a name is not found that way (printed with initials, fused, or
 // absent on page 1). A word reads as its whole text, or as any of its runs of full-size
 // glyphs where a script mark is fused with it (PrintedParts: "D’Onofrioa," reads
 // "D’Onofrio", so the name is found on the author line rather than in the e-mail footnote
 // that prints it again, test/cases/20261215-author-rows).
-func authorNameBoxes(ctx *core.Ctx) ([]authorNameBox, []pagesetup.LayoutWord, bool) {
+func nameBoxes(ctx *core.Ctx, names []string) ([]authorNameBox, []pagesetup.LayoutWord, bool) {
+	words, tokens := readableWords(ctx.Doc.FirstWords)
+	if len(words) == 0 {
+		return nil, nil, false
+	}
+	boxes := make([]authorNameBox, 0, len(names))
+	from := 0
+	for _, name := range names {
+		box, ok := nameBoxAt(words, tokens, name, from)
+		if !ok {
+			return nil, nil, false
+		}
+		boxes = append(boxes, box)
+		from = box.end + 1
+	}
+	return boxes, words, true
+}
+
+// readableWords: the words with a box, and how each reads: its whole text, or a run of its full-size glyphs.
+func readableWords(first []pagesetup.LayoutWord) ([]pagesetup.LayoutWord, [][]string) {
 	words := []pagesetup.LayoutWord{}
 	tokens := [][]string{}
-	for _, word := range ctx.Doc.FirstWords {
+	for _, word := range first {
 		if len(word.Boxes) == 0 {
 			continue
 		}
@@ -639,20 +696,7 @@ func authorNameBoxes(ctx *core.Ctx) ([]authorNameBox, []pagesetup.LayoutWord, bo
 		}
 		tokens = append(tokens, readings)
 	}
-	if len(words) == 0 {
-		return nil, nil, false
-	}
-	boxes := make([]authorNameBox, 0, len(fm(ctx).authors))
-	from := 0
-	for _, author := range fm(ctx).authors {
-		box, ok := nameBoxAt(words, tokens, author.Name, from)
-		if !ok {
-			return nil, nil, false
-		}
-		boxes = append(boxes, box)
-		from = box.end + 1
-	}
-	return boxes, words, true
+	return words, tokens
 }
 
 // nameBoxAt: one author's name box: its tokens searched as consecutive words from `from` on
@@ -705,17 +749,4 @@ func wordBox(word pagesetup.LayoutWord) [4]float64 {
 		}
 	}
 	return box
-}
-
-// affiliationLines: the affiliations once, in one centered paragraph, each with its printed label.
-func affiliationLines(ctx *core.Ctx, env core.Env) []string {
-	order, labels := affiliationList(ctx)
-	if len(order) == 0 {
-		return nil
-	}
-	lines := make([]string, len(order))
-	for index, affiliation := range order {
-		lines[index], _ = affiliationLine(ctx, env, affiliation, labels[affiliation])
-	}
-	return []string{"#align(center)[" + strings.Join(lines, ` \ `) + "]"}
 }

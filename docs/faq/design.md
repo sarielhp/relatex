@@ -54,8 +54,8 @@ images), and the exported reading must account for the PDF's text without losing
 anything. A conversion that compiles but silently drops a paragraph is the failure this guards against.
 
 The same idea reaches the browser: the finished page is loaded in a real browser and its blocks, formulas,
-links and styles are compared with the model they came from. Verification that is optional gets skipped, so it
-is part of every run.
+links and styles are compared with the model they came from. This part needs a browser, so it
+runs with `--accessible` or `--verify-browser`; the accounting for the text is part of every run.
 
 <a id="independent-checks"></a>
 ## D4 Why are the checks independent of the converter?
@@ -100,13 +100,13 @@ files inside encodings.
 
 This shapes every output: only what EPUB 3 readers support is used (MathML, SVG, PNG and JPEG, OpenType,
 TrueType or WOFF fonts, no scripts in the content). The package carries accessibility metadata and a page list
-that follows the PDF's page numbers, and is checked with EPUBCheck and Ace.
+that follows the PDF's page numbers, and is written to pass EPUBCheck and Ace.
 
 <a id="export-directory"></a>
 ## D8 What is in an export, and why?
 
-An export is one self-contained directory: `index.html`, `document.json` and the files they use, with
-relative references, so it can be zipped, served or opened from disk. `document.json` holds structure only;
+An export is one self-contained directory: `index.html` and the files it uses, with
+relative references, so it can be zipped, served or opened from disk. The document model (`--json`) holds structure only;
 figures and fonts are files beside it, and a manifest records a checksum for each.
 
 Figures keep the names of your LaTeX figure files: `figs/plot.pdf` becomes `figs/plot.svg` for display and
@@ -174,7 +174,7 @@ code, but fails for classes and packages it does not cover. reLaTeX instead tags
 from its verified model: it binds each painted glyph to its structure element and checks the position.
 
 A page it cannot prove is reported rather than guessed. The appearance of the pages cannot change, and every
-document reLaTeX can convert can be tagged.
+document reLaTeX can convert with its page layout can be tagged.
 
 <a id="go-and-ruby"></a>
 ## D14 Why Go, and what is Ruby for?

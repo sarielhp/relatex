@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sarielhp/relatex/internal/figdesc"
 	"github.com/sarielhp/relatex/internal/gaplocate"
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/paperdoc"
@@ -15,12 +16,17 @@ import (
 // The structural checks that read the page as written (decision 088): its formulas' alttext and
 // its heading levels, and the tables' header cells by the rule the page follows.
 
+const formulaAttributeText = `\s+([:.\w-]+)\s*=\s*("[^"]*"|'[^']*')`
+
 var (
-	mathElement = regexp.MustCompile(`<math\b[^>]*>`)
-	mathAltText = regexp.MustCompile(`\balttext=(?:"[^"]+"|'[^']+')`)
-	mathID      = regexp.MustCompile(`\bid=(?:"([^"]*)"|'([^']*)')`)
-	// headingOpener: a heading element, or a run-in title's span with role heading (decision 088 amendment 1).
-	headingOpener = regexp.MustCompile(`<h([1-6])\b[^>]*>|<span class="runin-heading" role="heading" aria-level="([1-6])">`)
+	// Read complete quoted values from the opening tag. A comparison sign or a
+	// string like alttext='x' inside another attribute belongs to that value.
+	// The fallback stops malformed input from borrowing a later formula's quote.
+	formulaStart     = regexp.MustCompile(`<math(?:` + formulaAttributeText + `)*\s*/?>|<math\s[^<>]*>`)
+	formulaAttribute = regexp.MustCompile(`^` + formulaAttributeText)
+	mathID           = regexp.MustCompile(`\bid=(?:"([^"]*)"|'([^']*)')`)
+	// headingOpener: a heading element, or a run-in title or the word over the abstract, with role heading (decision 088).
+	headingOpener = regexp.MustCompile(`<h([1-6])\b[^>]*>|<(?:span|p)\b[^>]* role="heading" aria-level="([1-6])"[^>]*>`)
 	titleElement  = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title>`)
 )
 
@@ -33,7 +39,7 @@ func titleItems(doc *paperdoc.Document, page []byte) []Item {
 		return []Item{{Kind: ItemTitle, Problem: "missing"}}
 	}
 	title := strings.Join(strings.Fields(stdhtml.UnescapeString(string(match[1]))), " ")
-	if title == "" {
+	if !figdesc.HasText(title) {
 		return []Item{{Kind: ItemTitle, Problem: "empty"}}
 	}
 	if !htmlkit.HasRealTitle(doc, title) {
@@ -42,9 +48,41 @@ func titleItems(doc *paperdoc.Document, page []byte) []Item {
 	return []Item{}
 }
 
-// formulaItems: the page's <math> elements without a text alternative (alttext).
+// formulaItems reports each formula whose alternative has no readable text.
 func formulaItems(page []byte) []Item {
-	return unmarkedItems(page, mathElement, mathAltText)
+	items := []Item{}
+	for _, tag := range formulaStart.FindAll(page, -1) {
+		id, alt := formulaLabels(tag[len("<math"):])
+		if !figdesc.HasText(stdhtml.UnescapeString(alt)) {
+			items = append(items, Item{Kind: ItemFormula, IDString: id})
+		}
+	}
+	return items
+}
+
+// formulaLabels stops at the first non-attribute, normally the closing angle
+// bracket. Keep the first value even when empty, as the browser does.
+func formulaLabels(rest []byte) (id, alt string) {
+	var haveID, haveAlt bool
+	for !haveID || !haveAlt {
+		match := formulaAttribute.FindSubmatch(rest)
+		if match == nil {
+			break
+		}
+		rest = rest[len(match[0]):]
+		value := match[2][1 : len(match[2])-1]
+		switch strings.ToLower(string(match[1])) {
+		case "id":
+			if !haveID {
+				id, haveID = string(value), true
+			}
+		case "alttext":
+			if !haveAlt {
+				alt, haveAlt = string(value), true
+			}
+		}
+	}
+	return id, alt
 }
 
 // unmarkedItems: the tags opener finds in the page that marked does not match, each with its id.
@@ -184,6 +222,7 @@ func tableItems(tables []*paperdoc.Span, w *walk) (items []Item, headers map[str
 			ID:    copyID(span.ID),
 			Cells: int64(len(span.Grid.Cells)),
 			Place: tablePlace(span, w),
+			Text:  tableHead(span.Grid),
 		})
 	}
 	return items, headers, nil

@@ -1,8 +1,10 @@
 package typsttables
 
 import (
-	"github.com/sarielhp/relatex/internal/tablemodel"
 	"math"
+	"slices"
+
+	"github.com/sarielhp/relatex/internal/tablemodel"
 )
 
 // spanPiece is one piece of a decomposed span: columns [start, end) of an
@@ -109,7 +111,7 @@ func layoutHorizontalRange(layout *tablemodel.Layout, column, colspan int, start
 		}
 		return column + best
 	}
-	return nearest(start * total), nearest(end * total), true
+	return nearest(float64(start * total)), nearest(float64(end * total)), true
 }
 
 // colShiftAtOrBelow is how many inserted columns stand at or before a boundary.
@@ -149,12 +151,13 @@ func (body *tableBody) finalRuleEnd(end int) int {
 // on one boundary: a vertical pair ("||" columns) always, and a horizontal
 // pair (a bottom \hline\hline) where the layout did not merge it into one
 // segment of style double. The lines stand apart by their offsets from the
-// cell edge; the gap between them is apart minus one line's thickness. Two
+// cell edge; the space between them is apart minus the halves of both lines. Two
 // singles on opposite cell edges (the last rule of one fragment and the first
 // of the next, both at the join) are no pair: close together they stay apart
 // (typstTableBody separates them), never doubled. Each line keeps its own
 // thickness (a source double's lines need not match).
 func pairDoubles(rules []tableRule) []tableRule {
+	rules = joinTouching(pairOverlappingVerticals(rules, true))
 	used := make([]bool, len(rules))
 	result := []tableRule{}
 	for index, rule := range rules {
@@ -168,18 +171,20 @@ func pairDoubles(rules []tableRule) []tableRule {
 		}
 		result = append(result, pairWithPartner(rules, used, index))
 	}
-	return pairOverlappingVerticals(result)
+	return pairOverlappingVerticals(result, false)
 }
 
 // pairOverlappingVerticals splits and pairs vertical single rules that stand
 // at the same column boundary as parallel lines of a double rule (||) over
 // different row ranges (for example a single | in a header over || in body
 // rows). Without splitting, pairCandidate rejects them because start/end
-// differ, so both collapse onto one x coordinate.
-func pairOverlappingVerticals(rules []tableRule) []tableRule {
+// differ, so both collapse onto one x coordinate. Lines with nothing between
+// them (touching) are one thick line where both stand; they are joined first, for
+// that line may be one of a double rule.
+func pairOverlappingVerticals(rules []tableRule, touching bool) []tableRule {
 	work := append([]tableRule(nil), rules...)
 	for {
-		first, second, gap, apart, ok := findOverlappingVertical(work)
+		first, second, gap, apart, ok := findOverlappingVertical(work, touching)
 		if !ok {
 			return work
 		}
@@ -195,10 +200,10 @@ func pairOverlappingVerticals(rules []tableRule) []tableRule {
 	}
 }
 
-func findOverlappingVertical(rules []tableRule) (first, second int, gap, apart float64, ok bool) {
+func findOverlappingVertical(rules []tableRule, touching bool) (first, second int, gap, apart float64, ok bool) {
 	for i := range rules {
 		for j := i + 1; j < len(rules); j++ {
-			if g, a, match := overlappingVerticalPair(rules[i], rules[j]); match {
+			if g, a, match := overlappingVerticalPair(rules[i], rules[j]); match && (g <= touchingPT) == touching {
 				return i, j, g, a, true
 			}
 		}
@@ -217,8 +222,8 @@ func overlappingVerticalPair(a, b tableRule) (gap, apart float64, ok bool) {
 		return 0, 0, false
 	}
 	apart = math.Abs(b.offset - a.offset)
-	gap = round2(apart - max(a.thickness, b.thickness))
-	if apart <= 0.05 || !pairsAsDouble(a, b, apart, gap) {
+	gap = round2(apart - float64((a.thickness+b.thickness)/2))
+	if apart <= 0.05 || (gap > touchingPT && !pairsAsDouble(a, b, apart, gap)) {
 		return 0, 0, false
 	}
 	return gap, apart, true
@@ -235,8 +240,14 @@ func splitVerticalDouble(a, b tableRule, apart, gap float64) []tableRule {
 	double.style = "double"
 	double.line, double.line2 = left.thickness, right.thickness
 	double.gap = gap
-	double.thickness = round2(apart + (left.thickness+right.thickness)/2)
+	double.thickness = round2(apart + float64((left.thickness+right.thickness)/2))
 	double.offset = 0
+	touching := gap <= touchingPT
+	if touching {
+		// The | of the column before and the first one of a \multicolumn{2}{|c|}: one thick line in that row.
+		double = joinedLine(left, right)
+		double.start, double.end = lo, hi
+	}
 	pieces := []tableRule{double}
 	appendRemain := func(rule tableRule, atRight bool) {
 		if rule.start < lo {
@@ -253,13 +264,12 @@ func splitVerticalDouble(a, b tableRule, apart, gap float64) []tableRule {
 		}
 	}
 	appendRemain(left, false)
-	appendRemain(right, true)
+	appendRemain(right, !touching)
 	return pieces
 }
 
 // pairWithPartner is rules[index] after meeting the first later rule it pairs
-// with (marked used): the doubled rule, the heavier of two stacked singles,
-// or the rule itself where none pairs.
+// with (marked used): the doubled rule, or the rule itself where none pairs.
 func pairWithPartner(rules []tableRule, used []bool, index int) tableRule {
 	rule := rules[index]
 	for other := index + 1; other < len(rules); other++ {
@@ -268,21 +278,9 @@ func pairWithPartner(rules []tableRule, used []bool, index int) tableRule {
 			continue
 		}
 		apart := math.Abs(candidate.offset - rule.offset)
-		gap := round2(apart - max(rule.thickness, candidate.thickness))
-		if apart <= 0.05 || (gap <= 0.03 && rule.side == candidate.side) {
-			// The lines stand on one edge at one place (two \cmidrule of
-			// different weights stacked on one boundary): the model
-			// reads them as one line of the heavier weight, so the
-			// thinner is covered and prints nothing more. Opposite
-			// edges at a fragment join are no pair (see above): both
-			// lines stand, separated by the collision row.
-			if rule.side == "" || candidate.side == rule.side {
-				used[other] = true
-				rule.thickness = max(rule.thickness, candidate.thickness)
-				return rule
-			}
-			continue
-		}
+		gap := round2(apart - float64((rule.thickness+candidate.thickness)/2))
+		// Lines that touch on opposite edges at a fragment join are no pair
+		// (see above): both stand, separated by the collision row.
 		if !pairsAsDouble(rule, candidate, apart, gap) {
 			continue
 		}
@@ -291,10 +289,73 @@ func pairWithPartner(rules []tableRule, used []bool, index int) tableRule {
 		rule.line = rule.thickness
 		rule.line2 = candidate.thickness
 		rule.gap = gap
-		rule.thickness = round2(apart + (rule.thickness+candidate.thickness)/2)
+		rule.thickness = round2(apart + float64((rule.thickness+candidate.thickness)/2))
 		rule.offset = 0
 		return rule
 	}
+	return rule
+}
+
+// touchingPT is the gap up to which two lines have nothing between them, in points.
+const touchingPT = 0.03
+
+// joinTouching makes one line of the lines on one edge that touch or cover each other. It comes before the pairing, for such a
+// line may be one of a double rule: \hline\hline\hline with no space before the last one.
+func joinTouching(rules []tableRule) []tableRule {
+	joined := []tableRule{}
+	for _, rule := range rules {
+		at := slices.IndexFunc(joined, func(line tableRule) bool { return touch(line, rule) || touch(rule, line) })
+		switch {
+		case at < 0:
+			joined = append(joined, rule)
+		case joined[at].style == "double":
+			joined[at] = thickerDouble(joined[at], rule)
+		case rule.style == "double":
+			joined[at] = thickerDouble(rule, joined[at])
+		default:
+			joined[at] = joinedLine(joined[at], rule)
+		}
+	}
+	return joined
+}
+
+// touch reports a single line with nothing between it and line, a single or a double rule of the same place.
+func touch(line, rule tableRule) bool {
+	if rule.style == "double" || line.trimStart > 0 || line.trimEnd > 0 || (line.side != "" && line.side != rule.side) {
+		return false
+	}
+	apart := math.Abs(rule.offset - line.offset)
+	if line.style == "double" {
+		beside := apart - float64((line.thickness+rule.thickness)/2)
+		line.style, line.thickness = "", doubleLine(line)
+		return pairCandidate(line, rule) && math.Abs(beside) <= touchingPT+0.001
+	}
+	return pairCandidate(line, rule) && apart-float64((line.thickness+rule.thickness)/2) <= touchingPT+0.001
+}
+
+// thickerDouble is a double rule with a line that touches it from outside: that one of its two lines is thicker.
+func thickerDouble(double, rule tableRule) tableRule {
+	first, second := doubleLine(double), double.line2
+	if second == 0 {
+		second = first
+	}
+	if rule.offset < double.offset {
+		first = round2(first + rule.thickness)
+	} else {
+		second = round2(second + rule.thickness)
+	}
+	joined := joinedLine(double, rule)
+	joined.line, joined.line2 = first, second
+	return joined
+}
+
+// joinedLine is the one line two touching lines of a boundary make: \hline\hline with no space between them in a longtable,
+// where each page's foot meets the rule after it.
+func joinedLine(rule, other tableRule) tableRule {
+	upper := min(rule.offset-float64(rule.thickness/2), other.offset-float64(other.thickness/2))
+	lower := max(rule.offset+float64(rule.thickness/2), other.offset+float64(other.thickness/2))
+	rule.thickness = round2(lower - upper)
+	rule.offset = round2(float64((upper + lower) / 2))
 	return rule
 }
 
@@ -310,7 +371,7 @@ func pairCandidate(rule, candidate tableRule) bool {
 // pairsAsDouble reports whether two singles apart by apart, with gap between
 // their lines, are the two lines of one double rule.
 func pairsAsDouble(rule, candidate tableRule, apart, gap float64) bool {
-	if apart > 4.5 || gap <= 0.03 {
+	if apart > 4.5 || gap <= touchingPT {
 		return false
 	}
 	return rule.side == "" || candidate.side == "" || rule.side == candidate.side || apart > 1.2

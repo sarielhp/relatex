@@ -41,7 +41,11 @@ type backdropReader struct {
 	clips [][4]float64
 	path  *pathReader
 	texts map[[2]string]*strings.Builder
-	media [4]float64
+	// unread are the inks with a glyph on a ground of unknown colour.
+	unread map[string]bool
+	media  [4]float64
+	// marks are the boxes painted in another colour than the paper's (marks.go).
+	marks []paintedMark
 }
 
 // pathReader reads the corners of a fill_path or clip_path element.
@@ -51,22 +55,30 @@ type pathReader struct {
 	depth  int
 	matrix []float64
 	points [][2]float64
+	// stroke: a stroked path, width its line's width and segments its lines, each by its end and control points.
+	stroke   bool
+	width    float64
+	segments [][][2]float64
+	start    int
 }
 
 // visit reads one trace element; open are its enclosing elements.
 func (r *backdropReader) visit(name string, attrs map[string]string, open []*node) {
 	if r.path != nil && len(open) >= r.path.depth {
-		r.path.add(attrs)
+		r.path.add(name, attrs)
 		return
 	}
 	r.closePath()
 	switch name {
 	case "page":
-		r.fills, r.clips = nil, nil
+		r.fills, r.clips, r.marks = nil, nil, nil
 		r.media = pageBox(attrs)
-	case "fill_path", "clip_path":
+	case "fill_path", "clip_path", "stroke_path":
 		color, _ := canvasColor(attrs)
-		r.path = &pathReader{clip: name == "clip_path", color: color, depth: len(open) + 1, matrix: numbers(attrs["transform"])}
+		r.path = &pathReader{clip: name == "clip_path", color: color, depth: len(open) + 1, matrix: numbers(attrs["transform"]),
+			stroke: name == "stroke_path", width: number(attrs["linewidth"])}
+	case "tile": // a pattern
+		r.mark(r.media, 0, "")
 	case "fill_image", "fill_image_mask":
 		r.fills = append(r.fills, paintedFill{box: r.clipped(unitBox(numbers(attrs["transform"])))})
 	case "clip_image_mask":
@@ -89,6 +101,10 @@ func (r *backdropReader) closePath() {
 	path := r.path
 	r.path = nil
 	if path == nil || len(path.points) == 0 || len(path.matrix) != 6 {
+		return
+	}
+	if path.stroke {
+		r.strokes(path)
 		return
 	}
 	box := placedBox(path.matrix, path.points)
@@ -116,23 +132,20 @@ func (r *backdropReader) glyph(attrs map[string]string, open []*node) {
 	ink, ok := InkHex(text["colorspace"], strings.Fields(text["color"]))
 	matrix, trm := numbers(text["transform"]), numbers(open[len(open)-1].Attrs["trm"])
 	character := strings.Join(strings.Fields(attrs["unicode"]), "")
-	if !ok || ink == "" || !faint(ink) || len(matrix) != 6 || len(trm) != 4 || character == "" {
+	if len(matrix) != 6 || len(trm) != 4 || character == "" {
+		return
+	}
+	r.markGlyph(matrix, trm, number(attrs["x"]), number(attrs["y"]), number(attrs["adv"]), ink)
+	if !ok || ink == "" || !faint(ink) {
 		return
 	}
 	advance := number(attrs["adv"]) / 2
 	x := number(attrs["x"]) + float64(trm[0]*advance) + float64(trm[2]*glyphRise)
 	y := number(attrs["y"]) + float64(trm[1]*advance) + float64(trm[3]*glyphRise)
 	point := placed(matrix, [2]float64{x, y})
-	fill := ""
-	for _, item := range slices.Backward(r.fills) {
-		box := item.box
-		if box[0] <= point[0] && point[0] <= box[2] && box[1] <= point[1] && point[1] <= box[3] {
-			fill = item.color
-			if fill == "" {
-				return // an image or a shading: its colour is unknown
-			}
-			break
-		}
+	fill, covered := r.ground(point)
+	if covered && fill == "" || r.marked(point, glyphSize(matrix, trm)) || fill == paperWhite && r.overColor(point) {
+		r.groundUnread(ink)
 	}
 	if fill == "" {
 		return
@@ -147,12 +160,34 @@ func (r *backdropReader) glyph(attrs map[string]string, open []*node) {
 	_, _ = r.texts[key].WriteString(character)
 }
 
+// ground is the colour of the last fill painted over a point, "" for one of unknown colour (an image or a shading).
+func (r *backdropReader) ground(point [2]float64) (color string, covered bool) {
+	for _, fill := range slices.Backward(r.fills) {
+		if holdsPoint(fill.box, point) {
+			return fill.color, true
+		}
+	}
+	return "", false
+}
+
 // add reads one corner element of the path: the end and control points of its segments.
-func (p *pathReader) add(attrs map[string]string) {
+func (p *pathReader) add(name string, attrs map[string]string) {
+	from := len(p.points)
 	for _, suffix := range []string{"", "1", "2", "3"} {
 		if x, ok := attrs["x"+suffix]; ok {
 			p.points = append(p.points, [2]float64{number(x), number(attrs["y"+suffix])})
 		}
+	}
+	if !p.stroke {
+		return
+	}
+	switch {
+	case name == "moveto":
+		p.start = from
+	case name == "closepath" && len(p.points) > p.start:
+		p.segments = append(p.segments, [][2]float64{p.points[len(p.points)-1], p.points[p.start]})
+	case from > 0:
+		p.segments = append(p.segments, p.points[from-1:len(p.points):len(p.points)])
 	}
 }
 
@@ -195,8 +230,18 @@ func pageBox(attrs map[string]string) [4]float64 {
 	return [4]float64{math.Min(media[0], media[2]), math.Min(media[1], media[3]), math.Max(media[0], media[2]), math.Max(media[1], media[3])}
 }
 
+func (r *backdropReader) groundUnread(ink string) {
+	if r.unread == nil {
+		r.unread = map[string]bool{}
+	}
+	r.unread[ink] = true
+}
+
 // merge adds a later run of pages' texts.
 func (r *backdropReader) merge(other *backdropReader) {
+	for ink := range other.unread {
+		r.groundUnread(ink)
+	}
 	for key, text := range other.texts {
 		if r.texts == nil {
 			r.texts = map[[2]string]*strings.Builder{}

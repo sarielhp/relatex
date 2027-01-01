@@ -20,7 +20,7 @@ func equationExporter() *testWriter {
 func TestEquationReferencesPrintLatexParentheses(t *testing.T) {
 	e := equationExporter()
 	tag := "(1)"
-	blocks.Equation(e.ctx, core.Env{}, "x", &tag, "eq:a")
+	blocks.Equation(e.ctx, core.Env{}, "x", &blocks.Tag{Text: tag}, "eq:a")
 	e.ctx.Labels.BeginPass()
 	for printed, want := range map[string]string{"1": typstinline.RefMark("eq:a"), "(1)": "(" + typstinline.RefMark("eq:a") + ")"} {
 		got := typstinline.Reference(e.ctx, &paperdoc.Span{Type: "reference", Text: &printed, Label: new("eq:a")})

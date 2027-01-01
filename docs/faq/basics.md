@@ -37,7 +37,8 @@ Details: [Why LuaLaTeX](../why-lualatex.md).
 <a id="licence"></a>
 ## 1.4 Is it free, and under what licence?
 
-Yes. The program is free software under the GPL-3.0 or later. The TeX files it adds to your build (the `tex/`
+Yes. The program is free software under the GPL-3.0 or later. If you let a model service draft figure descriptions, that service
+may charge you; you choose it and bring your own key. The TeX files it adds to your build (the `tex/`
 directory) are under the LaTeX Project Public License 1.3c. Third-party notices are in the repository.
 
 Details: [the project page](https://github.com/sarielhp/relatex).

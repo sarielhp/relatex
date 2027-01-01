@@ -14,6 +14,7 @@ type PrintedPages struct {
 type Glyph struct {
 	Page int
 	X, Y float64
+	Text string
 }
 
 // Picture is a drawn picture's page and box (left, top, right, bottom in bp from the page's
@@ -70,6 +71,23 @@ func (p *PrintedPages) Glyphs(id string) []Glyph {
 		return nil
 	}
 	return p.glyphs[id]
+}
+
+// LastAbove is the lowest baseline above the given one among the glyphs on the page between left and right whose nodes
+// are not skipped; 0 when none is.
+func (p *PrintedPages) LastAbove(page int, left, right, baseline float64, skip func(id string) bool) float64 {
+	last := 0.0
+	if p == nil {
+		return last
+	}
+	for id, glyphs := range p.glyphs {
+		for _, glyph := range glyphs {
+			if glyph.Page == page && glyph.X >= left && glyph.X <= right && glyph.Y < baseline && glyph.Y > last && !skip(id) {
+				last = glyph.Y
+			}
+		}
+	}
+	return last
 }
 
 // Picture is the drawn picture of the image node, with its page and box; false when it has none.

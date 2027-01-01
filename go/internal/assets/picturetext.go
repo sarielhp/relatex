@@ -7,6 +7,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/sarielhp/relatex/internal/nativetrace"
 )
@@ -101,8 +102,13 @@ func textPicture(svg []byte, traced []tracedGlyph, fonts pictureFonts) ([]byte, 
 	}
 	raisePrimes(root, glyphs)
 	byNode := map[*rxNode]*pictureGlyph{}
+	dots := plotDots(glyphs)
 	for index := range glyphs {
-		if !drawingFont(glyphs[index].font) {
+		switch {
+		case drawingFont(glyphs[index].font):
+			// It stays an outline and writes nothing, whatever character its slot has (drawnFigure).
+			glyphs[index].node.setAttribute("data-text", "")
+		case !dots[index]:
 			byNode[glyphs[index].node] = &glyphs[index]
 		}
 	}
@@ -115,6 +121,56 @@ func textPicture(svg []byte, traced []tracedGlyph, fonts pictureFonts) ([]byte, 
 	var out strings.Builder
 	root.write(&out)
 	return []byte(out.String()), nil
+}
+
+// plotRun is how many full stops painted one after another in one font and size show that the picture draws
+// with that stop (PiCTeX's dots, a leader) rather than prints it: an ellipsis has three.
+const plotRun = 4
+
+// plotDots is which glyphs are such dots, by index: every full stop of a drawing face, and, in a picture that has
+// one, a stop that ends no word (tree.sty's corner dots). They stay outlines, so that no text layer reads or copies
+// a drawn line as hundreds of full stops.
+func plotDots(glyphs []pictureGlyph) map[int]bool {
+	drawing := drawingFaces(glyphs)
+	dots := map[int]bool{}
+	for index := range glyphs {
+		if len(drawing) == 0 || glyphs[index].text != "." {
+			continue
+		}
+		if drawing[glyphFace(&glyphs[index])] || !endsWord(glyphs, index) {
+			dots[index] = true
+		}
+	}
+	return dots
+}
+
+// drawingFaces are the faces a run of plotRun full stops is painted in.
+func drawingFaces(glyphs []pictureGlyph) map[string]bool {
+	drawing, run := map[string]bool{}, 0
+	for index := range glyphs {
+		switch {
+		case glyphs[index].text != ".":
+			run = 0
+		case run > 0 && glyphFace(&glyphs[index]) == glyphFace(&glyphs[index-1]):
+			run++
+		default:
+			run = 1
+		}
+		if run == plotRun {
+			drawing[glyphFace(&glyphs[index])] = true
+		}
+	}
+	return drawing
+}
+
+// glyphFace is a glyph's font at its size.
+func glyphFace(glyph *pictureGlyph) string {
+	return glyph.font + " " + formatNumber(glyphSize(glyph.matrix))
+}
+
+// endsWord: the glyph follows one that is no full stop, in its font on its baseline.
+func endsWord(glyphs []pictureGlyph, index int) bool {
+	return index > 0 && glyphs[index-1].text != "." && continues(&glyphs[index-1], &glyphs[index])
 }
 
 // paintedUses is every glyph outline the page paints: <use data-text> outside definitions
@@ -154,9 +210,14 @@ func pairGlyphs(uses []*rxNode, traced []tracedGlyph) ([]pictureGlyph, error) {
 		text, _ := use.attribute("data-text")
 		text = html.UnescapeString(text)
 		trace := traced[index]
-		// The outline carries the glyph's first character; the text is all of the glyph's.
-		if text != trace.first {
+		// The outline carries the glyph's first character (none when it draws, drawnFigure); the text is all of the glyph's.
+		if text != trace.first && (text != "" || !drawingFont(trace.font)) {
 			return nil, fmt.Errorf("glyph %d: the SVG's %q at %g,%g is not the trace's %q", index+1, text, matrix[4], matrix[5], trace.first)
+		}
+		// A glyph mapping to several characters (a ligature) keeps all of its trace text; an outline without a
+		// letter (a drawing piece or punctuation) keeps what its outline carries.
+		if strings.ContainsFunc(text, unicode.IsLetter) {
+			text = trace.text
 		}
 		glyphs[index] = pictureGlyph{node: use, matrix: matrix, text: text, font: trace.font, adv: trace.adv}
 	}

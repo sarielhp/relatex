@@ -48,9 +48,9 @@ func TestRecoveredMalformedLogs(t *testing.T) {
 // TestConcurrentReadOnlyHelpers calls the pure helpers and Environment from many goroutines over
 // read-only inputs: every goroutine must see the same args, variable names and log verdicts.
 func TestConcurrentReadOnlyHelpers(t *testing.T) {
-	old := Workspace
-	t.Cleanup(func() { Workspace = old })
-	Workspace = t.TempDir()
+	old := Workspace()
+	t.Cleanup(func() { SetWorkspace(old) })
+	SetWorkspace(t.TempDir())
 	t.Setenv("BIBINPUTS", "leaked")
 	extra := map[string]string{"EXTRA": "value", "TEXINPUTS": "mine"}
 	wantArgs := []string{"draw", "-q", "-N", "-F", "trace", "paper.pdf"}
@@ -98,9 +98,9 @@ func TestConcurrentReadOnlyHelpers(t *testing.T) {
 // TestScratchTempDirUniquenessConcurrent creates scratch directories from many goroutines: each
 // call under one workspace must return its own existing directory.
 func TestScratchTempDirUniquenessConcurrent(t *testing.T) {
-	old := Workspace
-	t.Cleanup(func() { Workspace = old })
-	Workspace = t.TempDir()
+	old := Workspace()
+	t.Cleanup(func() { SetWorkspace(old) })
+	SetWorkspace(t.TempDir())
 	const workers = 16
 	paths := make([]string, 0, workers*4)
 	var mutex sync.Mutex
@@ -129,4 +129,34 @@ func TestScratchTempDirUniquenessConcurrent(t *testing.T) {
 			t.Errorf("Scratch directory %q lost its prefix", directory)
 		}
 	}
+}
+
+// A program may be started while the run changes to another root (the question about the machine beside a collection):
+// its environment is that of one root.
+func TestEnvironmentWhileTheRootChanges(t *testing.T) {
+	first, second := t.TempDir(), t.TempDir()
+	old := SetWorkspace(first)
+	t.Cleanup(func() { SetWorkspace(old) })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			SetWorkspace(second)
+			SetWorkspace(first)
+		}
+	}()
+	for range 50 {
+		roots := map[string]bool{}
+		for _, entry := range Environment(nil) {
+			for _, root := range []string{first, second} {
+				if strings.Contains(entry, "="+root+string(filepath.Separator)) {
+					roots[root] = true
+				}
+			}
+		}
+		if len(roots) != 1 {
+			t.Fatalf("an environment of %d roots", len(roots))
+		}
+	}
+	<-done
 }

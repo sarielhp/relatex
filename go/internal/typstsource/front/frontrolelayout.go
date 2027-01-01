@@ -1,6 +1,8 @@
 package front
 
 import (
+	"slices"
+
 	"github.com/sarielhp/relatex/internal/frontpage"
 	"github.com/sarielhp/relatex/internal/geometry"
 	"github.com/sarielhp/relatex/internal/typstsource/core"
@@ -117,6 +119,65 @@ func roleBoxesBetweenLines(boxes [][4]float64, aboveBottom, belowTop float64) bo
 		}
 		if centre := (box[1] + box[3]) / 2; centre > aboveBottom && centre < belowTop {
 			return true
+		}
+	}
+	return false
+}
+
+const (
+	sameEdge    = 2 * 65_536  // the first letters of two lines at one edge begin this near to each other
+	otherEnds   = 36 * 65_536 // lines of centred text that begin at one place end at one place
+	withoutNote = 60 * 65_536 // a higher box holds the authors' notes at the foot of the page too
+)
+
+// BlockSide is where the title block stands: at the left when its title and all its authors begin at one edge and end at
+// different ones (LIPIcs, papers4/1021), else in the middle. An author's box with a note at the foot of the page begins at the edge
+// in any case; it tells the side only when it ends before the middle of the page (JHEP, papers5/1352, not IEEEtran, papers6/0238).
+func BlockSide(ctx *core.Ctx) string {
+	const middle, left = "center", "left"
+	doc := ctx.Doc.Document
+	if doc == nil || doc.PageGeometry == nil || doc.PageGeometry.PaperWidthSP == nil {
+		return middle
+	}
+	seen := map[string]bool{}
+	var begin, end []int64
+	for _, page := range doc.RoleLayout {
+		for _, box := range page.Boxes {
+			if box.Role != "title" && box.Role != "authors" {
+				continue
+			}
+			if box.Role == "authors" && box.Y1-box.Y0 > withoutNote && 2*box.X1 >= *doc.PageGeometry.PaperWidthSP {
+				return middle
+			}
+			seen[box.Role] = true
+			begin, end = append(begin, box.X0), append(end, box.X1)
+		}
+	}
+	if len(seen) == 2 && slices.Max(begin)-slices.Min(begin) <= sameEdge && slices.Max(end)-slices.Min(end) >= otherEnds {
+		return left
+	}
+	return middle
+}
+
+// InTitleBlock sets lines where the title block stands; at the left they are no paragraphs with an indent.
+func InTitleBlock(ctx *core.Ctx, lines string) string {
+	side := BlockSide(ctx)
+	if side == "left" {
+		lines = "#set par(first-line-indent: 0pt); " + lines
+	}
+	return "#align(" + side + ")[" + lines + "]"
+}
+
+// AbstractAtEdge reports whether the abstract under a title block at the left begins at the same edge, not set in from it.
+func AbstractAtEdge(ctx *core.Ctx) bool {
+	if BlockSide(ctx) != "left" {
+		return false
+	}
+	for _, page := range ctx.Doc.Document.RoleLayout {
+		title := slices.IndexFunc(page.Boxes, func(box frontpage.RoleLayoutBox) bool { return box.Role == "title" })
+		abstract := slices.IndexFunc(page.Boxes, func(box frontpage.RoleLayoutBox) bool { return box.Role == "abstract" })
+		if title >= 0 && abstract >= 0 {
+			return max(page.Boxes[abstract].X0-page.Boxes[title].X0, page.Boxes[title].X0-page.Boxes[abstract].X0) <= sameEdge
 		}
 	}
 	return false

@@ -1,6 +1,11 @@
 package reading
 
-import "github.com/sarielhp/relatex/internal/mathml"
+import (
+	"slices"
+
+	"github.com/sarielhp/relatex/internal/mathml"
+	"github.com/sarielhp/relatex/internal/printtree"
+)
 
 // cellRow is the row of a cell alignment (an IEEEeqnarray) being read: its display block and
 // the occurrence of its first cell, whose joined MathML holds the row (paperdoc joins the
@@ -22,7 +27,7 @@ func (e *Evidence) cellRowBlock(item *FlowItem, owner *FlowCandidate, page, occu
 		return nil
 	}
 	place, ok := e.formulaTree.Place(asInt(item.Formula))
-	if !ok || !place.Cells || place.Display == 0 {
+	if !ok || !place.Cells || place.Display == 0 || e.intertext(owner, place.Display) {
 		return nil
 	}
 	if e.cellRows == nil {
@@ -36,9 +41,20 @@ func (e *Evidence) cellRowBlock(item *FlowItem, owner *FlowCandidate, page, occu
 			return current.block
 		}
 	}
-	block := e.newBlock("display_math", owner, page)
+	block := e.newBlock("display_math", e.setIn(item.Formula, owner), page)
 	e.cellRows[place.Display] = &cellRow{block: block, lead: occurrence}
 	return block
+}
+
+// intertext: the owner is a paragraph TeX set directly in the display's math list (an \intertext),
+// beside the cells: its formulas are the paragraph's inline ones, no cells.
+func (e *Evidence) intertext(owner *FlowCandidate, display int64) bool {
+	if owner.Group != "paragraph" || !owner.HasBox {
+		return false
+	}
+	return slices.ContainsFunc(e.tree, func(entity printtree.Entity) bool {
+		return entity.ID == owner.BoxEntity && entity.Type == "math" && entity.Parent == display
+	})
 }
 
 // opensCellRow: the item opens a row of its box (a flow_row fact at its slot), as an

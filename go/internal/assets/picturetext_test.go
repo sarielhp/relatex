@@ -2,6 +2,7 @@ package assets
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"os/exec"
@@ -171,11 +172,52 @@ func TestTextPictureRaisesPrimesToTheirBase(t *testing.T) {
 }
 
 // A line font's glyph is a piece of the drawing: it stays an outline, the labels around it convert.
+// A glyph mapping to a ligature keeps every character the trace collected; an outline without a
+// letter (a drawing piece or punctuation) keeps its own outline text.
+func TestPairGlyphsKeepsLigatureCharacters(t *testing.T) {
+	glyph := func(outline string) *rxNode {
+		return &rxNode{kind: "element", name: "use", attrs: [][2]string{{"data-text", outline},
+			{"transform", "matrix(7,0,0,-7,2,10)"}}}
+	}
+	cases := []struct {
+		name    string
+		outline string
+		trace   tracedGlyph
+		want    string
+	}{
+		{"ligature", "f", tracedGlyph{font: "ABCDEF+CMR7", text: "fi", first: "f", adv: 0.5}, "fi"},
+		{"letter", "a", tracedGlyph{font: "ABCDEF+CMR7", text: "a", first: "a", adv: 0.5}, "a"},
+		{"drawing outline", "", tracedGlyph{font: "ABCDEF+LINE10", text: "/", first: "/", adv: 0}, ""},
+		{"punctuation", "/", tracedGlyph{font: "ABCDEF+XYATIP10", text: "//", first: "/", adv: 0}, "/"},
+	}
+	for _, test := range cases {
+		got, err := pairGlyphs([]*rxNode{glyph(test.outline)}, []tracedGlyph{test.trace})
+		if err != nil || len(got) != 1 || got[0].text != test.want {
+			t.Errorf("%s: %+v %v, want text %q", test.name, got, err, test.want)
+		}
+	}
+}
+
+// A ligature's characters stand where its outline stood, each at its share of the glyph's advance.
+func TestTextPictureSplitsALigatureAtItsOutline(t *testing.T) {
+	svg := strings.Replace(pictureSVG, `data-text="a"`, `data-text="f"`, 1)
+	glyphs := pictureGlyphs()
+	glyphs[0].text, glyphs[0].first = "fi", "f"
+	got, err := textPicture([]byte(svg), glyphs, newPictureFonts(repositoryRoot, pictureDocumentFonts()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `<tspan x='2'>f</tspan><tspan x='3.75'>i</tspan><tspan x='5.5'>b</tspan>`
+	if !strings.Contains(string(got), want) {
+		t.Errorf("missing %s in\n%s", want, got)
+	}
+}
+
 func TestTextPictureKeepsDrawingGlyphs(t *testing.T) {
 	glyphs := pictureGlyphs()
 	glyphs[3].font = "ABCDEF+LINE10"
 	svg, err := textPicture([]byte(pictureSVG), glyphs, newPictureFonts(repositoryRoot, pictureDocumentFonts()))
-	if err != nil || !strings.Contains(string(svg), "<use data-text='x'") || !strings.Contains(string(svg), "<tspan x='2'>a</tspan>") {
+	if err != nil || !strings.Contains(string(svg), "<use data-text=''") || !strings.Contains(string(svg), "<tspan x='2'>a</tspan>") {
 		t.Errorf("%v %s", err, svg)
 	}
 	for index := range glyphs {
@@ -205,6 +247,31 @@ func TestPictureFontFaces(t *testing.T) {
 		if !ok || face.family != test.family || face.weight != test.weight || face.style != test.style {
 			t.Errorf("%s: %+v %v", test.font, face, ok)
 		}
+	}
+}
+
+// The glyphs of a small-caps font print capitals for small letters, which no reader's font does.
+func TestSmallCapsHaveNoFace(t *testing.T) {
+	fonts := newPictureFonts(repositoryRoot, pictureDocumentFonts())
+	for _, font := range []string{"ABCDEF+LMRomanCaps10-Regular", "CMCSC10", "NimbusRomNo9L-ReguSC"} {
+		if face, ok := fonts.face(font); ok {
+			t.Errorf("%s: %+v", font, face)
+		}
+	}
+}
+
+// A light green label is not dark; its letters are compared by their colour.
+func TestLightLabelsAreCompared(t *testing.T) {
+	if _, err := exec.LookPath("rsvg-convert"); err != nil {
+		t.Skip("rsvg-convert not installed")
+	}
+	const picture = `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30"><path d="%s" fill="#00ff00"/></svg>`
+	letter, other := fmt.Sprintf(picture, "M5 5H25V9H5Z"), fmt.Sprintf(picture, "M35 5H39V25H35Z")
+	if differ := compareRenderings([]byte(letter), []byte(other)); differ == "" {
+		t.Error("two light pictures count as one")
+	}
+	if differ := compareRenderings([]byte(letter), []byte(letter)); differ != "" {
+		t.Error(differ)
 	}
 }
 

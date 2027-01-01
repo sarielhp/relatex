@@ -22,6 +22,8 @@ import (
 type Options struct {
 	Root  string // the repository root: the collector, schemas, profiles and resources
 	Input string
+	// Origin is the author's own input, a directory or a file, when Input is a collection kept from it.
+	Origin string
 	// Output is the directory the requested formats are written to (decision 191); "" writes none.
 	Output string
 	// Records is the project cache directory that holds, per output root, the list of the entries relatex
@@ -31,9 +33,13 @@ type Options struct {
 	// Product is the directory of the full product: the document, layout, records and every format
 	// (the stage and reuse files the next conversion reads). The project cache by default.
 	Product string
-	Work    string
-	Main    string // "" when not given
-	Engine  string
+	// OutputChecked says what CheckOutput has already checked of the output directory.
+	OutputChecked OutputCheck
+	// Job is the name of the paper's PDF, where the caller knows it before the PDF is there.
+	Job    string
+	Work   string
+	Main   string // "" when not given
+	Engine string
 
 	Formats       []string
 	Jobs          int64
@@ -49,6 +55,7 @@ type Options struct {
 	// WebReport is an earlier conversion's accessibility.json: the web claim when this builds no html.
 	WebReport          string
 	Synctex            string
+	TagOff             bool  // --tag-off: the document's own tagging switched off in every build
 	ProductsOnly       bool  // build the PDF and its SyncTeX file only: no document, exports or output directory
 	Publish            *bool // nil: copy the products beside the main file when the input is a directory
 	SnapshotExclusions []string
@@ -57,7 +64,8 @@ type Options struct {
 	Force              []string
 	AuthorMath         *bool // nil: when Markdown, HTML or EPUB is written (decisions 064, 109)
 	MainIgnore         []string
-	Split              string // chapters: a book as one file per chapter (decision 081); none: one page
+	DescriptionMacros  []string // the author's macros with a picture's description in an argument, NAME=ARGUMENT (decision 277)
+	Split              string   // chapters: a book as one file per chapter (decision 081); none: one page
 	// Host, when given, is the author's own build the engine reproduces: TEXINPUTS and time zone (decision 101).
 	Host *engine.Host
 	// TexInputs is the caller's TEXINPUTS ("" for none, or a hermetic run). A directory input builds with
@@ -122,7 +130,8 @@ type conversion struct {
 	// compatibilityKey identifies the toolchain of this products-only conversion.
 	compatibilityKey string
 	searchHintOnly   bool
-	verified         []string // published files excluded from the directory snapshot
+	state            *PaperState // the paper and its search folders before the run, when they were listed
+	verified         []string    // published files excluded from the directory snapshot
 
 	archive      *input.Archive
 	probe        string
@@ -148,9 +157,8 @@ func Convert(options Options) (report ojson.Object, err error) {
 	if options.Started != nil {
 		options.Started(c.directory)
 	}
-	previous := command.Workspace
-	command.Workspace = c.workspace
-	defer func() { command.Workspace = previous }()
+	previous := command.SetWorkspace(c.workspace)
+	defer command.SetWorkspace(previous)
 	return c.execute(), nil
 }
 
@@ -170,18 +178,7 @@ func newConversion(options Options) *conversion {
 		c.authorMath = *options.AuthorMath
 	}
 	c.input = realPath(options.Input)
-	if options.Output != "" {
-		if c.options.Records == "" {
-			// A caller without a project cache keeps the records in the run's own work directory.
-			c.options.Records = filepath.Join(absolutePath(options.Work), "_records")
-		}
-		c.output = absolutePath(options.Output)
-		c.checkOutputEarly()
-	}
-	if options.Product != "" {
-		c.product = absolutePath(options.Product)
-		checkOutput(c.product)
-	}
+	c.placeOutput()
 	work := absolutePath(options.Work)
 	mkdirAll(work)
 	c.directory = command.MakeShortTemp(work, "c-")
@@ -283,12 +280,10 @@ func (c *conversion) failed() {
 	c.report("failed", ojson.Object{{"error", message}})
 	if !c.options.ProductsOnly {
 		if c.product != "" {
-			setAsideProducts(c.product, message)
+			c.withdrawProduct(message)
 		}
-		if c.output != "" {
-			if owned := c.owned(); len(owned) > 0 && setAsideNames(c.output, c.outputRecords(), owned, message) {
-				message += "\nEarlier results and the failure note: " + c.outputRecords()
-			}
+		if c.output != "" && c.setAsideOwned(message) {
+			message += "\nEarlier results and the failure note: " + c.outputRecords()
 		}
 	}
 	var layer any
@@ -332,17 +327,22 @@ func (c *conversion) host() *engine.Host {
 	if o.Host != nil || (o.TexInputs == "" && o.BibInputs == "" && o.BstInputs == "") || c.archive == nil {
 		return o.Host
 	}
-	texinputs, bibinputs, bstinputs := o.TexInputs, o.BibInputs, o.BstInputs
+	o.Host = c.authorHost(asString(c.archive.Manifest["main"]))
 	o.TexInputs, o.BibInputs, o.BstInputs = "", "", ""
-	if directory := c.inputDirectory(); directory != "" {
-		main := filepath.FromSlash(asString(c.archive.Manifest["main"]))
-		where := filepath.Join(directory, filepath.Dir(main))
-		o.Host = engine.WithBibliography(engine.SearchHost(texinputs, where), bibinputs, bstinputs, where)
-		if o.Host != nil && o.Host.Given != "" && !engine.Quiet {
-			fmt.Fprintf(os.Stderr, "Engine: TEXINPUTS %s (the caller's; --hermetic builds without it)\n", o.Host.Given)
-		}
+	if o.Host != nil && o.Host.Given != "" && !engine.Quiet {
+		fmt.Fprintf(os.Stderr, "Engine: TEXINPUTS %s (the caller's; --hermetic builds without it)\n", o.Host.Given)
 	}
 	return o.Host
+}
+
+// authorHost is the build of the caller's search paths, read from the main file's directory; nil for an archive.
+func (c *conversion) authorHost(main string) *engine.Host {
+	directory := c.inputDirectory()
+	if directory == "" {
+		return nil
+	}
+	o, where := c.options, filepath.Join(directory, filepath.Dir(filepath.FromSlash(main)))
+	return engine.WithBibliography(engine.SearchHost(o.TexInputs, where), o.BibInputs, o.BstInputs, where)
 }
 
 // sourceDate is the build date the engine takes from the environment: SOURCE_DATE_EPOCH, which with
@@ -374,8 +374,18 @@ func (c *conversion) engineStage() {
 		configuration = append(configuration, ojson.Pair{"author_math", true})
 	}
 	options := engine.Options{Archive: c.archive.Directory, Root: c.options.Root, Engine: c.options.Engine, Jobs: c.options.Jobs, AuthorMath: c.authorMath,
-		ExternalOnly: c.options.ProductsOnly, CompatibilityKey: c.compatibilityKey, SearchHintOnly: c.searchHintOnly, Host: c.host(), Origin: c.input}
+		ExternalOnly: c.options.ProductsOnly, CompatibilityKey: c.compatibilityKey, SearchHintOnly: c.searchHintOnly, Host: c.host(), Origin: c.input, TagOff: c.options.TagOff,
+		DescriptionMacros: c.options.DescriptionMacros}
+	if len(options.DescriptionMacros) > 0 {
+		configuration = append(configuration, ojson.Pair{"description_macros", stringList(options.DescriptionMacros)})
+	}
+	if c.options.TagOff {
+		configuration = append(configuration, ojson.Pair{"tag_off", true})
+	}
 	if c.options.ProductsOnly {
+		if date := sourceDate(); len(date) > 0 {
+			options.SourceDate = digest(date)
+		}
 		configuration = append(configuration, ojson.Pair{"external_only", true})
 		if c.compatibilityKey != "" && !c.searchHintOnly {
 			configuration = append(configuration, ojson.Pair{"compatibility_key", c.compatibilityKey})
@@ -390,7 +400,7 @@ func (c *conversion) engineStage() {
 	}
 	if host := c.host(); host != nil && !c.options.ProductsOnly {
 		configuration = append(configuration, ojson.Pair{"host", ojson.Object{{"texinputs", strings.Join(host.SearchPath, ":")},
-			{"files", host.Fingerprint()}}})
+			{"files", host.Fingerprint()}, {"searched", c.searched()}}})
 	}
 	if helpers := c.sandboxHelpers(doctor); helpers != nil {
 		configuration = append(configuration, ojson.Pair{"sandbox_helpers", helpers})
@@ -469,10 +479,8 @@ func checkOutput(output string) {
 	if err != nil {
 		fail("%v", err)
 	}
-	for _, entry := range entries {
-		if entry.Name() == "manifest.json" {
-			return
-		}
+	if holdsPublication(output) {
+		return
 	}
 	for _, entry := range entries {
 		if ownedEntry(entry.Name()) {
@@ -489,15 +497,16 @@ func publishInto(staged, output string) {
 		rename(staged, output)
 		return
 	}
-	clearStale(output)
-	old, err := os.ReadDir(output)
-	if err != nil {
-		fail("%v", err)
-	}
-	for _, entry := range old {
-		if ownedEntry(entry.Name()) {
-			removeAll(filepath.Join(output, entry.Name()))
+	owned := productEntries(output)
+	refuseForeignEntries(staged, output, owned)
+	// The manifest goes last and comes first: whenever the run is cut off, it lists what is there.
+	for _, name := range owned {
+		if name != productManifest {
+			removeAll(filepath.Join(output, name))
 		}
+	}
+	if manifest := filepath.Join(staged, productManifest); isFile(manifest) {
+		rename(manifest, filepath.Join(output, productManifest))
 	}
 	fresh, err := os.ReadDir(staged)
 	if err != nil {
@@ -506,4 +515,5 @@ func publishInto(staged, output string) {
 	for _, entry := range fresh {
 		rename(filepath.Join(staged, entry.Name()), filepath.Join(output, entry.Name()))
 	}
+	clearSetAside(output)
 }

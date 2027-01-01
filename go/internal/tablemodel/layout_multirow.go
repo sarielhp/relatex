@@ -9,22 +9,41 @@ const HeaderFirstColumnSpan = "first_column_span"
 // withLabelRow extends head rows read from a rule (booktabs' \midrule or a ruled head) to the row of
 // column labels under their group headings: the last head row holds a written cell spanning two or more
 // columns but not all, the next row has a cell of its own under every spanned column (a single column,
-// text that is no number), no later row holds a group span, and a body row follows. A \cmidrule under the
-// group headings ends the head there for the rule readers; the labels belong to it all the same. The head
-// stays within maxBooktabsHead rows.
+// text that is no number), no later row holds a group heading, and a body row follows. A \cmidrule under the
+// group headings ends the head there for the rule readers; the labels belong to it all the same. A row of
+// narrower group headings between them belongs to it too (papers4/0999). The head stays within
+// maxBooktabsHead rows.
 func (l *Layout) withLabelRow(rows []int) []int {
-	count := int(l.Model.Data.RowCount)
-	last := rows[len(rows)-1]
-	labels := last + 1
-	if len(rows) >= maxBooktabsHead || labels+1 >= count || !l.groupRow(last) || !l.labelsUnder(labels, labels) || !l.plainLabels(labels) {
-		return rows
-	}
-	for row := labels + 1; row < count; row++ {
-		if l.groupRow(row) {
+	head := slices.Clone(rows)
+	for len(head) < maxBooktabsHead {
+		last := head[len(head)-1]
+		labels := last + 1
+		if labels+1 >= int(l.Model.Data.RowCount) || !l.groupRow(last) || !l.labelsUnder(labels, labels) {
+			return rows
+		}
+		head = append(head, labels)
+		if l.plainLabels(labels) {
+			if l.groupHeadingAfter(labels) {
+				return rows
+			}
+			return head
+		}
+		if !l.groupRow(labels) || slices.ContainsFunc(l.rowCells(labels), numberCell) {
 			return rows
 		}
 	}
-	return append(slices.Clone(rows), labels)
+	return rows
+}
+
+// groupHeadingAfter: a row below labels holds a group heading: words spanning two or more columns, not all. A number
+// that stands for several columns (the p-value of two samples, a sum) heads none, and a copy of the whole head below
+// (repeatedHeads) is none of the body's.
+func (l *Layout) groupHeadingAfter(labels int) bool {
+	columns, copies := l.Model.Data.ColumnCount, l.repeatedHeads(leading(labels+1))
+	return slices.ContainsFunc(l.Model.Data.Cells, func(cell *Cell) bool {
+		copied := slices.ContainsFunc(copies, func(start int) bool { return int(cell.Row) >= start && int(cell.Row) <= start+labels })
+		return !copied && int(cell.Row) > labels && cell.Colspan >= 2 && cell.Colspan < columns && textCell(cell) && !numberCell(cell)
+	})
 }
 
 // plainLabels: under every column a group heading above spans, the label cell spans one column and

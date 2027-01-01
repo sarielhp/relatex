@@ -17,6 +17,8 @@ type page struct {
 	contents    *pagetree.Node // cloned <ol> from <nav id="contents">, captured before spine stripping
 	style       string
 	adjustments Adjustments
+	// chosenInks counts the formulas on an author's fill, whose ink the converter chose.
+	chosenInks int
 }
 
 // StylesheetName is the package's stylesheet, beside the content documents.
@@ -44,8 +46,11 @@ func preparePage(source string) *page {
 	if p.head == nil || p.body == nil {
 		fail("EPUB: the page has no <head> or <body>")
 	}
-	p.style = epubStylesheet(p.takeStyle())
+	sheet := p.takeStyle()
+	p.style = epubStylesheet(sheet)
 	removeScripts(p.html)
+	markGrounds(p.html)
+	p.chosenInks = paintLeaves(p.body, authorColours(sheet))
 	p.adjustments = conform(p.html)
 	declareNamespaces(p.html)
 	p.contents = clonePageContents(p.body)
@@ -71,19 +76,42 @@ var (
 	lightThemeRulePattern = regexp.MustCompile(`(?s):root\[data-theme="light"\]\s*\{([^}]*)\}\s*`)
 	lightMediaRulePattern = regexp.MustCompile(`(?s)@media\s*\(prefers-color-scheme:\s*light\)\s*\{\s*:root:not\(\[data-theme="dark"\]\)\s*\{[^}]*\}\s*\}\s*`)
 	bodyRulePattern       = regexp.MustCompile(`(?s)(^|[\n}])(\s*body\s*\{)([^}]*)(\})`)
+	// The rules that paint an author's area fill in a colour chosen by the OS theme: those inside an at-rule, then the others.
+	areaFillMediaPattern = regexp.MustCompile(`@media[^{}]*\{[^{}]*\[data-area-fill\]\s*\{[^{}]*\}\s*\}\s*`)
+	areaFillRulePattern  = regexp.MustCompile(`(?m)^[^{}\n]*\[data-area-fill\]\s*\{[^{}]*\}\n?`)
+	// The widths that count on the free margin of a window: beside the text of a book there may be its next page.
+	marginWidthPattern = regexp.MustCompile(`max-width: (?:calc|min)\([^;{}]*\d+vw[^;{}]*\)`)
 )
 
-// epubStylesheet keeps reading systems in charge of the canvas, text color, and page measure so
-// content chapters and nav.xhtml both respect light, dark, and sepia modes consistently.
+// epubStylesheet leaves the colours to the reader application: no color-scheme, no dark palette,
+// and text, links and focus in the reader's own colour. An application that paints its own canvas
+// or popup (a footnote dialog) does not follow the page's colour scheme.
 func epubStylesheet(css string) string {
+	colours := authorColours(css).css()
 	css = rewriteRootTheme(css)
 	css = bodyRulePattern.ReplaceAllStringFunc(css, func(match string) string {
 		parts := bodyRulePattern.FindStringSubmatch(match)
 		return parts[1] + parts[2] + readerBodyDecls(parts[3]) + parts[4]
 	})
-	return css
+	css = areaFillMediaPattern.ReplaceAllString(css, "")
+	css = areaFillRulePattern.ReplaceAllString(css, "")
+	css = canvasRulesPattern.ReplaceAllString(css, "")
+	css = marginWidthPattern.ReplaceAllString(css, "max-width: 100%")
+	return css + colours + readerRules
 }
 
+// readerRules end the package's stylesheet. An author's area fill paints in the author's colour, as
+// an outline in a cell with text (outlineAreas); the link's target is outlined in the
+// text colour; a box laid over the text takes the system's ground and text colours together.
+const readerRules = `
+[data-area-fill] { color: var(--area-light) !important; }
+[data-area-outline] { background: transparent !important; border: 2px solid; box-sizing: border-box; }
+:target { outline: 2px dashed currentColor; outline-offset: 4px; }
+.skip-link, .preview-card { background: Canvas; color: CanvasText; }
+`
+
+// rewriteRootTheme replaces the page's two palettes by one that fits any reader page: the light
+// palette's borders (3:1 on white and on near-black), with everything else taken from the reader.
 func rewriteRootTheme(css string) string {
 	lightMatch := lightThemeRulePattern.FindStringSubmatch(css)
 	rootMatch := rootRulePattern.FindStringSubmatch(css)
@@ -93,12 +121,10 @@ func rewriteRootTheme(css string) string {
 	if lightMatch == nil {
 		return rootRulePattern.ReplaceAllString(css, ":root {"+inheritCanvas(rootMatch[1])+"}")
 	}
-	darkVars, otherDecls := splitThemeDecls(rootMatch[1])
+	_, otherDecls := splitThemeDecls(rootMatch[1])
 	lightVars, _ := splitThemeDecls(lightMatch[1])
-	base := " color-scheme: light dark;" + inheritCanvasVars(lightVars) + otherDecls
-	base = inheritCanvas(base)
-	darkMedia := "\n@media (prefers-color-scheme: dark) { :root { color-scheme: dark;" + inheritCanvasVars(darkVars) + " } }"
-	css = rootRulePattern.ReplaceAllString(css, ":root {"+base+"}"+darkMedia)
+	base := inheritCanvas(readerVars(lightVars) + otherDecls)
+	css = rootRulePattern.ReplaceAllString(css, ":root {"+base+"}")
 	css = lightThemeRulePattern.ReplaceAllString(css, "")
 	css = lightMediaRulePattern.ReplaceAllString(css, "")
 	return css
@@ -127,12 +153,21 @@ func splitThemeDecls(decls string) (vars, other string) {
 	return strings.Join(varParts, ""), strings.Join(otherParts, "")
 }
 
-func inheritCanvasVars(decls string) string {
-	return replaceDecls(decls, map[string]string{"--bg": "transparent", "--ink": "inherit"})
+// readerVars turns the palette's text colours into the reader's own and drops its backgrounds:
+// no fixed text colour reads on every page, and a background without its text colour hides text.
+// Figures keep a white ground, since their own ink is fixed.
+func readerVars(decls string) string {
+	return replaceDecls(decls, map[string]string{
+		"--bg": "transparent", "--ink": "inherit",
+		"--link": "currentColor", "--muted": "currentColor", "--focus": "currentColor",
+		"--card": "transparent", "--target": "transparent",
+		"--theorem-bg": "transparent", "--proof-bg": "transparent",
+		"--figure-bg": "#fff",
+	})
 }
 
 func inheritCanvas(decls string) string {
-	return replaceDecls(decls, map[string]string{"background": "transparent", "color": "inherit"})
+	return replaceDecls(decls, map[string]string{"color-scheme": "", "background": "transparent", "color": "inherit"})
 }
 
 func replaceDecls(decls string, overrides map[string]string) string {
@@ -149,7 +184,9 @@ func replaceDecls(decls string, overrides map[string]string) string {
 		}
 		key := strings.TrimSpace(name)
 		if val, override := overrides[key]; override {
-			out = append(out, " "+key+": "+val+";")
+			if val != "" { // an empty override removes the declaration
+				out = append(out, " "+key+": "+val+";")
+			}
 		} else {
 			out = append(out, " "+decl+";")
 		}

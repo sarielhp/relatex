@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // The printed form of the author block (collector step 5): the marks of the role table give the lines of an author
@@ -40,6 +42,10 @@ type printing struct {
 	// gradedMarks are the marks of the formulas that print a raised mark and then an IEEE grade (gradedMark).
 	gradedMarks map[int64]string
 	boxes       map[int64]bool
+	// inner are the owners captured as a box of any kind, no paragraph and no row of a table.
+	inner map[int64]bool
+	// epsilons are the formulas that print the lowered letter of the \LaTeXe logo.
+	epsilons map[int64]string
 	// footnotes are the owners that are a footnote's text (set at the foot of the page, wherever it was typed).
 	footnotes map[int64]bool
 	// italic are the text fonts set in an italic or slanted shape.
@@ -59,7 +65,7 @@ var formulaMarkList = regexp.MustCompile(`\A[^,\s]{1,2}(?:,[^,\s]{1,2})+\z`)
 func printingOfTyped(data StreamData) printing {
 	out := printing{
 		sizes: map[int64]int64{}, formulas: map[int64]string{}, gradedMarks: map[int64]string{},
-		boxes: map[int64]bool{}, footnotes: map[int64]bool{}, italic: map[int64]bool{},
+		boxes: map[int64]bool{}, inner: map[int64]bool{}, epsilons: map[int64]string{}, footnotes: map[int64]bool{}, italic: map[int64]bool{},
 	}
 	for _, font := range data.Fonts {
 		if font.Shape == "it" || font.Shape == "sl" {
@@ -71,14 +77,16 @@ func printingOfTyped(data StreamData) printing {
 	}
 	for _, m := range data.Maths {
 		out.formulas[m.Formula] = html.UnescapeString(mathTag.ReplaceAllString(m.MathML, ""))
+		if match := loweredEpsilon.FindStringSubmatch(m.MathML); match != nil {
+			out.epsilons[m.Formula] = norm.NFKC.String(match[1])
+		}
 		if mark, ok := gradedMark(m.MathML); ok {
 			out.gradedMarks[m.Formula] = mark
 		}
 	}
 	for _, flow := range data.Flows {
-		if flow.Group == "hbox" {
-			out.boxes[flow.Owner] = true
-		}
+		out.boxes[flow.Owner] = flow.Group == "hbox"
+		out.inner[flow.Owner] = strings.HasSuffix(flow.Group, "box")
 		if flow.Role == "footnote" {
 			out.footnotes[flow.Owner] = true
 		}
@@ -211,8 +219,8 @@ func printedParts(items []FlowItem, first, last int64, sizes printing, marked bo
 			}
 		case item.Type == "text":
 			part.text = item.Text
-		case marked && separatorFormula(sizes.markText(item)):
-			part.text = sizes.markText(item)
+		case marked && sizes.formulaLetter(items, slot) != "":
+			part.text = sizes.formulaLetter(items, slot)
 		case marked:
 			part.text, part.mark = sizes.markText(item), true
 		}
@@ -252,7 +260,7 @@ func markRaised(parts []printedPart, glyphSizes []int64, reference int64) {
 		for end < len(parts) && small(end) {
 			end++
 		}
-		if end-start <= longestMark || markList.MatchString(partsText(parts[start:end])) {
+		if !logoLetter(parts, start, end) && (end-start <= longestMark || markList.MatchString(partsText(parts[start:end]))) {
 			for at := start; at < end; at++ {
 				parts[at].mark = true
 			}
@@ -287,7 +295,7 @@ var (
 	markRuns          = regexp.MustCompile(markClose + `\s*` + markOpen)
 	markGroup         = regexp.MustCompile(markOpen + `([^` + markClose + `]*)` + markClose)
 	printedSeparator  = regexp.MustCompile(`\s*,\s*(?:(?:and|AND)\s+)?|\s+(?:and|AND)(?:\s+|\z)|\s*&\s*`)
-	printedEmail      = regexp.MustCompile(`(?:\{[^}]*\}|[\pL\pN._+-]+)@[\pL\pN-]+(?:\.[\pL\pN-]+)+`)
+	printedEmail      = regexp.MustCompile(`(?:\{[^}]*\}|[\pL\pN._+-]+(?:[!'%~][\pL\pN._+-]+)*)@[\pL\pN-]+(?:\.[\pL\pN-]+)+`)
 	printedEmailLabel = regexp.MustCompile(`(?i)\b(?:e[.\-]?mails?\b(?:\s+address(?:es)?)?|electronic\s+(?:mail(?:\s+address(?:es)?)?|address(?:es)?)\b)\s*:?`)
 	printedEmailJoin  = regexp.MustCompile(`\A(?i:and|&)\z`)
 	printedEmptyList  = regexp.MustCompile(`[{(\[][\s,;]*[})\]]`)
@@ -299,8 +307,9 @@ var (
 	// printedContactAt is the at that introduces the address a leading contact label names ("Corresponding author at …").
 	printedContactAt   = regexp.MustCompile(`\A\s+at\s+\p{Lu}`)
 	printedOpenList    = regexp.MustCompile(`(?:,|\s(?:and|AND|&))\s*\z`)
+	printedOpenAnd     = regexp.MustCompile(`\s(?:and|AND)\s*\z`)
 	printedConjunction = regexp.MustCompile(`\A(?:and|AND|And|&)\z`)
-	printedSuffix      = regexp.MustCompile(`\A(?:Jr|Sr|II|III|IV|Ph\.?D)\.?\z`)
+	printedSuffix      = regexp.MustCompile(`\A(?:Jr|JR|Sr|SR|II|III|IV|Ph\.?D)\.?\z`)
 	unknownMarks       = regexp.MustCompile(`\?+`)
 )
 

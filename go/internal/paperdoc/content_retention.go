@@ -52,7 +52,7 @@ func (b *builder) verifyRetentionTyped(math MathRetentionIn) {
 		detail, _ := canonjson.Marshal(b.reading.notesDetail)
 		fail("Paper reading notes must verify before export: %s", detail)
 	}
-	for _, row := range rows {
+	for _, row := range b.declareUncheckedDrawings(rows) {
 		if !plainTableRule(row, rows) {
 			b.degrade(row)
 		}

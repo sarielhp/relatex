@@ -2,6 +2,8 @@ package typstsource
 
 import (
 	"math"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -196,7 +198,7 @@ func TestSlideIsOneColumn(t *testing.T) {
 
 func TestSanityGuard(t *testing.T) {
 	good := pagesetup.PageSetup{Width: 612, Height: 792, Left: 54, Right: 54, Top: 72, Bottom: 72, Columns: 2, Gutter: 12}
-	if got := pagesetup.SanePageSetup(good); got != good {
+	if got := pagesetup.SanePageSetup(good); !reflect.DeepEqual(got, good) {
 		t.Errorf("a sane setup changed: %+v", got)
 	}
 	narrow := good
@@ -226,6 +228,23 @@ func TestLineMetrics(t *testing.T) {
 	setup := pagesetup.PageSetup{Width: 612, Height: 792, Left: 49.1, Right: 48.5, Columns: 2, Gutter: 12, TextSize: 9.96, Pitch: 12, Indent: 10}
 	if line := setup.ParLine(); !strings.HasPrefix(line, "#set par(leading: 5.45pt, spacing: 5.45pt, first-line-indent: 10pt") {
 		t.Errorf("par line = %q", line)
+	}
+	skip := 5.5
+	setup.Indent, setup.ParSkip = 0, &skip
+	if line := setup.ParLine(); line != "#set par(leading: 5.45pt, spacing: 10.95pt)" {
+		t.Errorf("par line with a parskip = %q", line)
+	}
+	preamble, err := os.ReadFile("../../../lib/relatex/typst_source_preamble.typ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	usual := string(preamble)
+	if room := setup.RoomIn(usual); room != usual {
+		t.Error("lines at the usual distance keep the usual room")
+	}
+	setup.Pitch = 18
+	if room := setup.RoomIn(usual); !strings.Contains(room, "#let ltd-room = 1.8em\n") {
+		t.Error("lines further apart leave more room about a display")
 	}
 	if line := (pagesetup.PageSetup{TextSize: 10}).ParLine(); line != "" {
 		t.Errorf("unmeasured setup par line = %q, want none", line)

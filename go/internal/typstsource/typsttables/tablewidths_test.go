@@ -132,7 +132,7 @@ func TestNestedTableGeometry(t *testing.T) {
 		"width_sp":         int64(300 * 65536),
 		"native_preamble":  `p{2em}@{}p{3em}`,
 	}}
-	geometry := tableGeometryFor(grid, cells, 2, true, nil, true)
+	geometry := tableGeometryFor(grid, cells, 2, true, nil)
 	if geometry == nil {
 		t.Fatal("nested wrapping grid got no geometry")
 	}
@@ -147,12 +147,12 @@ func TestNestedTableGeometry(t *testing.T) {
 	if got := geometry.columnsArg(nil); got != "(99.63pt, 199.25pt,)" {
 		t.Errorf("nested columns = %q, want recorded pt widths", got)
 	}
-	if top := tableGeometryFor(grid, cells, 2, false, nil, true); top == nil || top.widths != nil {
+	if top := tableGeometryFor(grid, cells, 2, false, nil); top == nil || top.widths != nil {
 		t.Errorf("top-level grid with no nested table got fixed widths: %+v", top)
 	}
 	nested := mk(1, 6*65536)
 	nested.Content = []*paperdoc.Span{{Type: "table_grid", Grid: grid}}
-	if outer := tableGeometryFor(grid, []*paperdoc.Cell{mk(0, 6*65536), nested}, 2, false, nil, true); outer == nil || outer.widths == nil {
+	if outer := tableGeometryFor(grid, []*paperdoc.Cell{mk(0, 6*65536), nested}, 2, false, nil); outer == nil || outer.widths == nil {
 		t.Error("outer grid directly holding a nested grid got no fixed geometry")
 	}
 }
@@ -168,6 +168,9 @@ func TestSuppressedSidesPreamble(t *testing.T) {
 		ok       bool
 	}{
 		{"*{3}{c}", 3, []bool{false, false, false}, []bool{false, false, false}, true},
+		{"l *{2}c", 3, []bool{false, false, false}, []bool{false, false, false}, true},
+		{"*2c", 2, nil, nil, false},
+		{"*{2}", 2, nil, nil, false},
 		{"@{}c@{}", 1, []bool{true}, []bool{true}, true},
 		{"S[table-format=1.2]", 1, []bool{false}, []bool{false}, true},
 		{"S[table-format=1.2]S[table-format=2]", 2, []bool{false, false}, []bool{false, false}, true},
@@ -175,11 +178,15 @@ func TestSuppressedSidesPreamble(t *testing.T) {
 		{`<{\raggedright}p{2em}`, 1, []bool{false}, []bool{false}, true},
 		{`!{\vrule}c`, 1, []bool{false}, []bool{false}, true},
 		{`@{}p{0pt}@{}p{5em}@{}l`, 3, []bool{true, true, true}, []bool{true, true, false}, true},
+		{"cc@{}cc", 2, []bool{false, false}, []bool{false, true}, true},
 		{"*{x}{c}", 1, nil, nil, false},
 		{"*{2}{c", 2, nil, nil, false},
 		{"@{}c@{", 1, nil, nil, false},
 		{"S[table-format=1.2", 1, nil, nil, false},
 		{">l", 1, nil, nil, false},
+		{"|C{3.5cm}|L|@{}C{1.5cm}|", 3, []bool{false, false, true}, []bool{false, true, false}, true},
+		{"|C{3.5cm}|L|", 3, nil, nil, false},
+		{"C{3.5cm", 1, nil, nil, false},
 	}
 	for _, test := range cases {
 		left, right, ok := suppressedSides(test.preamble, test.columns)
@@ -193,5 +200,32 @@ func TestSuppressedSidesPreamble(t *testing.T) {
 		if !slices.Equal(left, test.left) || !slices.Equal(right, test.right) {
 			t.Errorf("%q: left/right = %v/%v, want %v/%v", test.preamble, left, right, test.left, test.right)
 		}
+	}
+}
+
+// A column that prints nothing keeps its recorded width between columns as wide as their content; a table whose columns
+// all print something keeps the caller's columns.
+func TestBlankColumnsKeepTheirWidth(t *testing.T) {
+	cell := func(column, span int64, content string) *paperdoc.Cell {
+		made := paperdoc.CellFromMap(map[string]any{"id": "c", "row": int64(0), "column": column, "rowspan": int64(1), "colspan": span})
+		if content != "" {
+			made.Content = []*paperdoc.Span{{Type: "text", Text: &content}}
+		}
+		return made
+	}
+	grid := &paperdoc.Grid{Extra: map[string]any{"column_widths_sp": []any{int64(100 * 65536), int64(20 * 65536), int64(50 * 65536)}, "width_sp": int64(170 * 65536)}}
+	head := cell(0, 3, "a head over all three")
+	blank := []*paperdoc.Cell{head, cell(0, 1, "a"), cell(1, 1, ""), cell(2, 1, "b")}
+	if got := blankColumnsArg(grid, blank, 3, nil); got != "(auto, 19.93pt, auto,)" {
+		t.Errorf("blank column: %q", got)
+	}
+	if got := blankColumnsArg(grid, blank, 3, &tableBody{vFake: map[int]float64{2: 1.6}}); got != "(auto, 19.93pt, 1.6pt, auto,)" {
+		t.Errorf("blank column before a double rule: %q", got)
+	}
+	if got := blankColumnsArg(grid, []*paperdoc.Cell{cell(0, 1, "a"), cell(1, 1, "x"), cell(2, 1, "b")}, 3, nil); got != "" {
+		t.Errorf("no blank column: %q", got)
+	}
+	if got := blankColumnsArg(&paperdoc.Grid{Extra: map[string]any{"column_widths_sp": grid.Extra["column_widths_sp"], "width_sp": int64(90 * 65536)}}, blank, 3, nil); got != "" {
+		t.Errorf("widths of another measure: %q", got)
 	}
 }

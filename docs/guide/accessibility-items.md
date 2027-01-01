@@ -4,7 +4,7 @@ Items of `relatex lint --accessibility` (`kind` in `--json`), each at its file a
 
 | Kind | Meaning | Example fix |
 |---|---|---|
-| `language` | no declared document language. The export uses a confident detection or falls back to English (`language.undeclared`) | `\documentclass[english,12pt]{memoir}`; polyglossia: `\setdefaultlanguage{english}`. One line, usually in a shared prefix |
+| `language` | no declared document language. The export uses the language it recognises with certainty (`language.detected`) or falls back to English (`language.undeclared`) | `\documentclass[english,12pt]{memoir}`; polyglossia: `\setdefaultlanguage{english}`. One line, usually in a shared prefix |
 | `table` | a data table without recognised headers. reLaTeX can infer data table headers. Layout tables need none | `\midrule` under the header row and none between the body rows, or a longtable head, or the hint below |
 | `caption` | a missing or uninformative caption | `\caption{Running time against n for both algorithms}` |
 | `colour` | a figure or table caption names colours ("the red line"); colour alone may carry the meaning (WCAG 1.4.1) | say it with a word or pattern: "the dashed line (Algorithm B)". Remove the colour words or attest the caption as described below |
@@ -14,6 +14,7 @@ Items of `relatex lint --accessibility` (`kind` in `--json`), each at its file a
 | `long` | a complex figure (a plot, a rich diagram) with only a short description (advice) | `relatex alt set NAME --long "…"` |
 | `heading` | a paragraph that is only bold text looks like a heading (advice) | `\paragraph{…}` or `\subsection{…}` |
 | `math` (`--math`) | bars that no macro gives a meaning (advice) | one macro per meaning: `\abs{x}`, `\card{S}`, `\norm{v}`; never a list per formula |
+| `hint` (`--math`) | a speech hint for a macro that the paper neither defines nor uses | correct the macro's name, without its backslash, or remove the hint |
 
 **Table header hints.** Where the table's rules are not what you mean, say so once in a comment, keyed
 by the table's `\label` or the number its caption prints:

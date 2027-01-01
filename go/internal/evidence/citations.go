@@ -9,7 +9,10 @@ import (
 	"github.com/sarielhp/relatex/internal/omap"
 )
 
-var citationSources = []string{"natbib-command-hooks", "latex-command-hooks", "biblatex-command-hooks"}
+// biblatexSource is the source of the records biblatex's hooks write.
+const biblatexSource = "biblatex-command-hooks"
+
+var citationSources = []string{"natbib-command-hooks", "latex-command-hooks", biblatexSource}
 
 var bibliographyLabel = regexp.MustCompile(`\A(?:[1-9][0-9]*[a-z]?\.?|\p{L}[\p{L}0-9+.'’-]*(?: [\p{L}0-9+.'’-]*[0-9][\p{L}0-9+.'’-]*)?|\p{L}[^\\{}$^_~#%]*(?:[0-9]{4}[a-z]?|,))\z`)
 
@@ -40,6 +43,7 @@ type CitationEvent struct {
 	CitationLink    int64
 	HasCitationLink bool
 	Bibliography    int64
+	Section         int64 // biblatex's reference section of a call or a list, counted from one; else 0
 	Entry           int64
 	Owner           int64
 	First           int64
@@ -119,15 +123,17 @@ type CitationCallResult struct {
 	ID      int64
 	Keys    []string
 	Targets []int64
+	Section int64 // biblatex's reference section, in a document with lists of several sections; else 0
 	Ranges  []RetainedRange
 }
 
 // BibliographyEntryResult is one retained bibliography entry in the citation report.
 type BibliographyEntryResult struct {
-	ID     int64
-	Key    string
-	Number string
-	Ranges []RetainedRange
+	ID      int64
+	Key     string
+	Number  string
+	Section int64 // see CitationCallResult
+	Ranges  []RetainedRange
 }
 
 // CitationLinkResult is one retained citation link in the citation report.
@@ -162,9 +168,11 @@ type CitationReportResult struct {
 }
 
 type bibTarget struct {
-	entry   int64
-	number  string
-	counter string
+	entry        int64
+	bibliography int64
+	section      int64
+	number       string
+	counter      string
 }
 
 type citationSlot struct {
@@ -185,15 +193,20 @@ type citationEvidence struct {
 	calls       *omap.Map[int64, CitationEvent]
 	callEnds    *omap.Map[int64, CitationEvent]
 	keys        *omap.Map[int64, []string]
+	unsorted    []citedKey // the keys biblatex has no entry for, and aliases
 	entries     *omap.Map[int64, CitationEvent]
 	byKey       map[string]bibTarget
+	sameKey     map[string][]bibTarget // the entries of each key, in their order
 	numbers     map[int64]string
+	bySection   bool              // biblatex's reference sections tell the entries of a key apart
+	unclear     map[citedKey]bool // the keys of which nothing tells the entry: their citations lose the link
 	links       *omap.Map[int64, CitationEvent]
 }
 
 // BuildCitationReport validates citation and bibliography events on typed inputs.
 func BuildCitationReport(in CitationStreamInput) (CitationReportResult, error) {
 	c := &citationEvidence{
+		unclear:     map[citedKey]bool{},
 		in:          in,
 		diagnostics: []CitationDiagnostic{},
 		warnings:    []CitationWarning{},
@@ -444,13 +457,9 @@ func (c *citationEvidence) catalogs() error {
 			return
 		}
 		order, _ := sorted.Get(id)
-		resolved, rErr := citationKeys(order.Keys)
+		resolved, rErr := c.sortedKeys(order, requested)
 		if rErr != nil {
 			callErr = rErr
-			return
-		}
-		if !sameSorted(uniqueStrings(requested), uniqueStrings(resolved)) {
-			callErr = failError("Citation cluster lost or invented keys")
 			return
 		}
 		end, _ := ends.Get(id)
@@ -466,7 +475,44 @@ func (c *citationEvidence) catalogs() error {
 	if err := c.bibliography(); err != nil {
 		return err
 	}
+	for _, cited := range c.unsorted {
+		if _, has := c.byKey[cited.key]; has {
+			c.unclear[cited] = true // only the list of another section has the key
+		}
+	}
 	return c.hyperlinks()
+}
+
+// sortedKeys are the keys a citation prints, in their order: those the source asks for. biblatex sorts without the ones it has no entry for,
+// which print as their names: they stand last here, and may have no item in any list (unsorted). For an alias of an entry (ids = {..}) it
+// has the entry's own key, one for two aliases of an entry.
+func (c *citationEvidence) sortedKeys(order CitationEvent, requested []string) ([]string, error) {
+	resolved := []string{}
+	if order.Source != biblatexSource || order.Keys != "" {
+		var err error
+		if resolved, err = citationKeys(order.Keys); err != nil {
+			return nil, err
+		}
+	}
+	missing, others := without(uniqueStrings(requested), resolved), without(uniqueStrings(resolved), requested)
+	switch {
+	case len(missing) == 0 && len(others) == 0:
+		return resolved, nil
+	case order.Source != biblatexSource || len(others) > len(missing):
+		return nil, failError("Citation cluster lost or invented keys")
+	}
+	for _, key := range missing {
+		c.unsorted = append(c.unsorted, citedKey{order.Citation, key})
+	}
+	if len(others) == 0 {
+		resolved = append(resolved, missing...)
+	}
+	return resolved, nil
+}
+
+// without are the values that are not among the others.
+func without(values, others []string) []string {
+	return slices.DeleteFunc(slices.Clone(values), func(value string) bool { return slices.Contains(others, value) })
 }
 
 func sameSorted[T int64 | string](left, right []T) bool {
