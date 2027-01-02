@@ -76,6 +76,7 @@ func (s *Source) loadAndInspectStream(stage PassStage, pass int, tree []printtre
 		Occurrences:   viewMathOccurrences(read.record.mathRetention.Occurrences),
 		OwnerStream:   owners,
 		PageLabels:    read.input.PrintedPages(),
+		LabelAnchors:  labelAnchors(read.input.Labels),
 		Shadows:       shadows,
 		TitleNotes:    decodeTitleNoteMarks(loaded.Records),
 		RoleTitle:     read.input.RoleFacts("title"),

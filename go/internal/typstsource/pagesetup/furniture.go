@@ -1,6 +1,7 @@
 package pagesetup
 
 import (
+	"maps"
 	"sort"
 	"strings"
 )
@@ -169,18 +170,30 @@ func furnitureFromPagesWithNumbers(pages []LayoutPage, setup PageSetup, recorded
 			}
 		}
 	}
+	// No third page was read: an odd page then prints what the even one does, as one-sided pages are alike.
+	if recorded != nil && len(perPage) == 2 && !setup.TwoSided && furnPageClass(perPage[1], 1) == "even" {
+		pattern.byClass["odd"] = maps.Clone(pattern.byClass["even"])
+	}
 	pattern.byClass["first"] = first
 	if recorded == nil {
 		pattern.byClass["first"] = pattern.firstPageLines(perPage[0])
 	}
-	for _, bands := range pattern.byClass {
+	if !pattern.prints() {
+		return furnPattern{}
+	}
+	return pattern
+}
+
+// prints reports whether a page of any class prints a line.
+func (p furnPattern) prints() bool {
+	for _, bands := range p.byClass {
 		for _, lines := range bands {
 			if len(lines) > 0 {
-				return pattern
+				return true
 			}
 		}
 	}
-	return furnPattern{}
+	return false
 }
 
 // furnPageLines is each sampled page's head and foot lines, read from the record or by the gates, their

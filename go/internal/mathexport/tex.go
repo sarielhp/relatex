@@ -106,6 +106,10 @@ func (t *TeX) subscript(node *Node) string {
 }
 
 func (t *TeX) superscript(node *Node) string {
+	if isCancelTo(node) {
+		parts := []string{t.render(node.Elements()[1]), t.parts(node.Elements()[0], 1)[0]}
+		return "\\cancelto{" + parts[0] + "}{" + parts[1] + "}"
+	}
 	parts := t.parts(node, 2)
 	return "{" + parts[0] + "}^{" + parts[1] + "}"
 }

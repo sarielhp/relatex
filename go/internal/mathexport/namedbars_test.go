@@ -8,6 +8,7 @@ import (
 func TestBarsAreSaidAsWhatTheyAre(t *testing.T) {
 	const norm, dot, bar = `<mo stretchy="false">‖</mo>`, `<mo>⋅</mo>`, `<mo stretchy="false">|</mo>`
 	const large = `<mo minsize="1.2em" maxsize="1.2em" stretchy="true">|</mo>`
+	const boxed = `<mpadded voffset="0pt"><mrow>` + large + `<mspace/></mrow></mpadded>` // \big|
 	const zero, one = `<mrow><mi>𝑥</mi><mo>=</mo><mn>0</mn></mrow>`, `<mrow><mi>𝑥</mi><mo>=</mo><mn>1</mn></mrow>`
 	at := func(body, low string) string { return "<msub><mrow>" + body + large + "</mrow>" + low + "</msub>" }
 	between := func(low, high string) string {
@@ -20,6 +21,8 @@ func TestBarsAreSaidAsWhatTheyAre(t *testing.T) {
 		bar + dot + `<msub>` + bar + `<mrow><mo>−</mo><mn>1</mn></mrow></msub>`: `_(_absolute,_value,_of,_dot,_sub,$low,_end,_sub)`,
 		norm + dot + `<msup>` + norm + `<mn>2</mn></msup>`:                      "",
 		bar + `<mi>𝑎</mi>` + bar + dot + bar + `<mi>𝑏</mi>` + bar:               "",
+		boxed + `<mi>𝑎</mi>` + boxed + dot + bar + `<mi>𝑏</mi>` + bar:           "",
+		boxed + `<mi>𝑎</mi>` + boxed + `<mi>𝑥</mi>` + boxed + dot + boxed:       `_(_absolute,_value,_of,_dot)`,
 		at(`<mfrac><mi>𝑑</mi><mi>𝑥</mi></mfrac><mi>𝑓</mi>`, zero):               `_($body,_evaluated,_at,$low)`,
 		at(`<mi>𝑓</mi>`, `<mrow><mi>𝑈</mi><mo>∩</mo><mi>𝑉</mi></mrow>`):         `_($body,_restricted,_to,$low)`,
 		at(large+`<mi>𝑓</mi>`, `<mi>𝑝</mi>`):                                    "",

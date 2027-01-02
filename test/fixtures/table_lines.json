@@ -1,0 +1,16 @@
+[
+  {"tex": "\\begin{array}{cc|c}", "attributes": {"columnlines": "none solid"}, "borders": [["", "", "L"], ["", "", "L"]], "spoken": true},
+  {"tex": "\\begin{array}{c|c}", "attributes": {"columnlines": "solid"}, "borders": [["", "L"], ["", "L"]], "spoken": true},
+  {"tex": "\\begin{array}{cc|cc}", "attributes": {"columnlines": "none solid none", "rowlines": "none"}, "borders": [["", "", "L", ""], ["", "", "L", ""]], "spoken": true},
+  {"tex": "\\begin{array}{r|r} & \\\\ \\hline", "attributes": {"columnlines": "solid", "rowlines": "solid"}, "borders": [["", "L"], ["T", "TL"]], "spoken": false},
+  {"tex": "\\begin{array}{cc} & \\\\ \\hline", "attributes": {"rowlines": "solid"}, "borders": [["", ""], ["T", "T"]], "spoken": false},
+  {"tex": "\\begin{array}{c|c|c}", "attributes": {"columnlines": "solid"}, "borders": [["", "L", "L"], ["", "L", "L"]], "spoken": false},
+  {"tex": "\\begin{array}{|c|c|c|} \\hline & & \\\\ \\hline & & \\\\ & & \\\\ \\hline", "attributes": {"columnlines": "solid solid", "rowlines": "solid none", "frame": "solid"}, "borders": [["TL", "TL", "TRL"], ["TL", "TL", "TRL"], ["BL", "BL", "RBL"]], "spoken": false},
+  {"tex": "\\boxed of one entry", "attributes": {"frame": "solid"}, "borders": [["TRBL"]], "spoken": false},
+  {"tex": "\\begin{array}{cc}", "attributes": {"columnlines": "none", "rowlines": "none"}, "borders": [["", ""], ["", ""]], "spoken": false},
+  {"tex": "\\begin{array}{|c||c|} \\hline & \\\\ \\hline\\hline & \\\\ \\hline", "attributes": {"columnlines": "double", "rowlines": "double", "frame": "solid"}, "borders": [["TL", "TRl"], ["BLt", "RBtl"]], "spoken": false},
+  {"tex": "\\begin{array}{cc||c}", "attributes": {"columnlines": "none double"}, "borders": [["", "", "l"], ["", "", "l"]], "spoken": true},
+  {"tex": "\\begin{array}{c:c} & \\\\ \\hdashline (arydshln)", "attributes": {"columnlines": "dashed", "rowlines": "dashed"}, "borders": [["", ":L"], [":T", ":T:L"]], "spoken": false},
+  {"tex": "\\begin{array}{cc:c} (arydshln)", "attributes": {"columnlines": "none dashed"}, "borders": [["", "", ":L"], ["", "", ":L"]], "spoken": true},
+  {"tex": "\\begin{array}{:c:} \\hdashline & \\\\ \\hdashline (arydshln)", "attributes": {"frame": "dashed"}, "borders": [[":T:R:B:L"]], "spoken": false}
+]

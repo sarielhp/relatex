@@ -18,17 +18,20 @@ import (
 // \cite) has no retained text in the document: the picture is one drawing, so the link would
 // be lost. The drawing's SVG carries it instead: an <a> around the glyphs the PDF's cite.KEY
 // annotation covers, naming the bibliography entry's block, the target the document's other
-// links to that key use. The citations check counts these <a> elements as document links.
+// links to that key use. The citations check counts these <a> elements as document links. A
+// reference to a label in such a picture (the chapters of a tikzcd diagram, books/0011) is kept the same way.
 
 // pictureCitationLink is one such annotation inside one cropped picture, in the crop's
-// coordinates (bp from its top-left, the display SVG's).
+// coordinates (bp from its top-left, the display SVG's); key is its destination, and printed its rectangle on its page.
 type pictureCitationLink struct {
-	key    string
-	target string
-	rect   [4]float64
+	key     string
+	target  string
+	rect    [4]float64
+	page    int
+	printed [4]float64
 }
 
-// pdfCitation is a cite.KEY link annotation of the ordinary PDF, its rectangle in the page's
+// pdfCitation is a link annotation of the ordinary PDF to a named destination (cite.KEY without biblatex's number), its rectangle in the page's
 // shown coordinates (bp from the page's top-left, as the checker's PdfLinks reads it).
 type pdfCitation struct {
 	page int
@@ -51,12 +54,17 @@ const linkReach = 1.5
 // already declared that the ordinary PDF could not be read. Links that cannot be placed (the
 // annotations unreadable, a display no glyph matches) degrade to a warning diagnostic naming
 // the loss; no conversion fails for them here.
-func addPictureLinks(pdf string, document map[string]any, files map[string][]byte, pictures map[string][]DrawnPicture, diags *diagnostics.Diagnostics) {
+func addPictureLinks(printed PrintedLinks, document map[string]any, files map[string][]byte, pictures map[string][]DrawnPicture, diags *diagnostics.Diagnostics) {
 	defer func() { _ = recover() }()
-	if pdf == "" {
+	if printed.PDF == "" {
 		return
 	}
 	targets := citationEntryTargets(document)
+	for destination, block := range printed.Labels {
+		if _, cited := targets[destination]; !cited {
+			targets[destination] = block
+		}
+	}
 	if len(targets) == 0 {
 		return
 	}
@@ -64,45 +72,47 @@ func addPictureLinks(pdf string, document map[string]any, files map[string][]byt
 	if len(refs) == 0 {
 		return
 	}
-	annotations, ok, reason := readCitationAnnotations(pdf)
+	annotations, ok, reason := readCitationAnnotations(printed.PDF)
 	if !ok {
-		warnPictureLinkLoss(diags, []string{"the PDF's citation annotations could not be read (" + reason + ")"})
+		warnPictureLinkLoss(diags, []string{"the PDF's link annotations could not be read (" + reason + ")"})
 		return
 	}
 	if len(annotations) == 0 {
 		return
 	}
 	failures := []string{}
+	words := &pageWords{pdf: printed.PDF}
 	for _, ref := range refs {
 		byPlacement := pictureLinksByPlacement(ref.sha, pictures, annotations, targets)
 		if len(byPlacement) == 0 {
 			continue
 		}
-		if failure := wrapPictureAssetLinks(ref, byPlacement); failure != "" {
+		if failure := wrapPictureAssetLinks(ref, byPlacement, words); failure != "" {
 			failures = append(failures, ref.sha[:12]+": "+failure)
 		}
 	}
 	warnPictureLinkLoss(diags, failures)
 }
 
-// warnPictureLinkLoss declares picture citations whose links stayed lost, under
+// warnPictureLinkLoss declares the citations and references in pictures whose links stayed lost, under
 // figure.citation_link_lost (warning) in profiles/diagnostics.json, which names this
 // loss exactly (link.unsupported stays for links that wrap a graphic or another link).
 func warnPictureLinkLoss(diags *diagnostics.Diagnostics, failures []string) {
 	if diags == nil || len(failures) == 0 {
 		return
 	}
-	diags.Add("figure.citation_link_lost", fmt.Sprintf("%d picture citation link(s) could not be carried into their drawing's SVG (%s); the citation prints as plain text in the drawing",
+	diags.Add("figure.citation_link_lost", fmt.Sprintf("%d picture link(s) could not be carried into their drawing's SVG (%s); the citation or reference prints as plain text in the drawing",
 		len(failures), strings.Join(failures, "; ")), int64(len(failures)))
 }
 
-// citationEntryTargets is key -> the bibliography entry's first block, for keys exactly one
+// citationEntryTargets is the destination cite.KEY -> the bibliography entry's first block, for keys exactly one
 // entry anchors: two items under one key print one destination, and which entry a link to
 // the key names is the retained record's, not the drawing's to guess.
 func citationEntryTargets(document map[string]any) map[string]string {
+	targets := map[string]string{}
 	graph, ok := document["citations"].(map[string]any)
 	if !ok {
-		return nil
+		return targets
 	}
 	entries, _ := graph["entries"].([]any)
 	counts := map[string]int{}
@@ -124,16 +134,15 @@ func citationEntryTargets(document map[string]any) map[string]string {
 		counts[key]++
 		blocks[key] = block
 	}
-	targets := map[string]string{}
 	for key, count := range counts {
 		if count == 1 {
-			targets[key] = blocks[key]
+			targets["cite."+key] = blocks[key]
 		}
 	}
 	return targets
 }
 
-// readCitationAnnotations is every cite.KEY link annotation of the PDF, read with qpdf as
+// readCitationAnnotations is every link annotation to a named destination of the PDF, read with qpdf as
 // the checker's PdfLinks reads it. ok is false (with the reason) when qpdf is missing, fails
 // to read the PDF, or its JSON cannot be parsed.
 func readCitationAnnotations(pdf string) (annotations []pdfCitation, ok bool, reason string) {
@@ -182,7 +191,7 @@ func parseCitationAnnotations(data []byte) ([]pdfCitation, error) {
 	return annotations, nil
 }
 
-// pageCitationAnnotations is the cite annotations of one qpdf page, in shown coordinates.
+// pageCitationAnnotations is the link annotations of one qpdf page, in shown coordinates.
 func pageCitationAnnotations(raw any, deref func(any) any) []pdfCitation {
 	page, _ := raw.(map[string]any)
 	number := int(pdfpage.Number(page["pageposfrom1"]))
@@ -201,13 +210,13 @@ func pageCitationAnnotations(raw any, deref func(any) any) []pdfCitation {
 	return annotations
 }
 
-// annotationCitation is one annotation as a pdfCitation when it is a cite.KEY link.
+// annotationCitation is one annotation as a pdfCitation when it is a link to a named destination.
 func annotationCitation(ref any, page int, box [4]float64, rotation int, deref func(any) any) (pdfCitation, bool) {
 	annotation := pdfpage.Dict(deref(ref))
 	if annotation == nil || annotation["/Subtype"] != "/Link" {
 		return pdfCitation{}, false
 	}
-	key, found := citationKey(annotation, deref)
+	key, found := linkDestination(annotation, deref)
 	if !found {
 		return pdfCitation{}, false
 	}
@@ -246,21 +255,21 @@ func normalizeRotation(degrees int) int {
 	return rotation
 }
 
-// citationKey is the KEY of an annotation's cite.KEY (or biblatex's cite.0@KEY) destination.
-func citationKey(annotation map[string]any, deref func(any) any) (string, bool) {
+// linkDestination is the name an annotation leads to, biblatex's cite.0@KEY as cite.KEY.
+func linkDestination(annotation map[string]any, deref func(any) any) (string, bool) {
 	dest, _ := deref(annotation["/Dest"]).(string)
 	if dest == "" {
-		if action := pdfpage.Dict(deref(annotation["/A"])); action != nil {
+		// An action of another kind leads out of the document: GoToR to a place of the same name in another file.
+		if action := pdfpage.Dict(deref(annotation["/A"])); action != nil && action["/S"] == "/GoTo" {
 			dest, _ = action["/D"].(string)
 		}
 	}
 	// qpdf marks a text string "u:" (unicode) or "b:" (binary).
 	dest = strings.TrimPrefix(strings.TrimPrefix(dest, "u:"), "b:")
-	match := citationDestination.FindStringSubmatch(dest)
-	if match == nil {
-		return "", false
+	if match := citationDestination.FindStringSubmatch(dest); match != nil {
+		dest = "cite." + match[1]
 	}
-	return match[1], match[1] != ""
+	return dest, dest != ""
 }
 
 // shownRect is a PDF rectangle (bottom-left origin, page's own space) in the shown page's
@@ -334,7 +343,7 @@ func pictureLinksForPlacement(placement DrawnPicture, annotations []pdfCitation,
 		if centreX < box[0] || centreX > box[2] || centreY < box[1] || centreY > box[3] {
 			continue
 		}
-		link := pictureCitationLink{key: annotation.key, target: target, rect: [4]float64{
+		link := pictureCitationLink{key: annotation.key, target: target, page: annotation.page, printed: annotation.rect, rect: [4]float64{
 			annotation.rect[0] - box[0], annotation.rect[1] - box[1], annotation.rect[2] - box[0], annotation.rect[3] - box[1]}}
 		if seen[linkID(link)] {
 			continue
@@ -348,7 +357,7 @@ func pictureLinksForPlacement(placement DrawnPicture, annotations []pdfCitation,
 // wrapPictureAssetLinks puts one <a> per link around its glyphs in each display SVG, with
 // only the links of that display's own placement. It returns why nothing (or not every owed
 // display) could be linked: "" when every display carrying links was linked.
-func wrapPictureAssetLinks(ref pictureAssetRef, byPlacement map[string][]pictureCitationLink) (failure string) {
+func wrapPictureAssetLinks(ref pictureAssetRef, byPlacement map[string][]pictureCitationLink, words *pageWords) (failure string) {
 	defer func() {
 		if recover() != nil {
 			failure = "its display SVG could not be parsed"
@@ -366,6 +375,7 @@ func wrapPictureAssetLinks(ref pictureAssetRef, byPlacement map[string][]picture
 		root := parseREXML(string(display.svg))
 		count := 0
 		wrapLinkedChildren(root, links, &count, identityAffine)
+		count += addLinkAreas(root, links, words)
 		if count == 0 {
 			continue
 		}
@@ -495,7 +505,55 @@ func wrapLinkedChildren(node *rxNode, links []pictureCitationLink, count *int, p
 			index++
 		}
 	}
-	node.children = out
+	node.children = joinedLinks(out)
+}
+
+// joinedLinks puts neighbours that are one link together: its words are texts and its spaces outlines ("Ch. 2"). Such a link says its words,
+// with the spaces, as its name.
+func joinedLinks(children []*rxNode) []*rxNode {
+	out := make([]*rxNode, 0, len(children))
+	last := -1 // the link that only white space follows so far
+	for _, child := range children {
+		switch {
+		case child.kind == "text" && strings.TrimSpace(child.text) == "":
+			out = append(out, child)
+			continue
+		case last >= 0 && linkTarget(child) != "" && linkTarget(child) == linkTarget(out[last]):
+			out[last].children = append(out[last].children, child.children...)
+			out = out[:last+1]
+			out[last].attrs = append(slices.DeleteFunc(out[last].attrs, func(pair [2]string) bool { return pair[0] == "aria-label" }),
+				[2]string{"aria-label", strings.TrimSpace(linkWords(out[last]))})
+			continue
+		}
+		last = -1
+		if linkTarget(child) != "" {
+			last = len(out)
+		}
+		out = append(out, child)
+	}
+	return out
+}
+
+// linkTarget is where a link element leads, "" for anything else.
+func linkTarget(node *rxNode) string {
+	if node.kind != "element" || node.name != "a" {
+		return ""
+	}
+	target, _ := node.attribute("href")
+	return target
+}
+
+// linkWords are the characters a link shows, of its texts and its glyph outlines.
+func linkWords(node *rxNode) string {
+	if node.kind == "text" {
+		return node.text
+	}
+	own, _ := node.attribute("data-text")
+	words := []string{own}
+	for _, child := range node.children {
+		words = append(words, linkWords(child))
+	}
+	return strings.Join(words, "")
 }
 
 // linkedGlyphRun is the run of sibling glyph outlines belonging to link starting at index

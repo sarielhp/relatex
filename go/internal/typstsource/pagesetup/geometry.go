@@ -292,6 +292,7 @@ func SetupFromPages(pages []LayoutPage) (PageSetup, bool) {
 // by a title page, a landscape table or a one-line page). Slide-sized pages are exempt.
 const (
 	minDerivedMarginPt = 30.0
+	minMarginRatio     = 0.05
 	minTextWidthRatio  = 0.45
 	maxTextWidthRatio  = 0.9 // two-column classes on A4 set 0.85-0.88 of the page width
 	maxMarginRatio     = 2.0
@@ -299,6 +300,9 @@ const (
 	// page or a top figure overstates it (a book's recorded 14% top stays).
 	maxVerticalMarginRatio = 0.25
 )
+
+// leastMargin is the smallest margin that is believed: 30pt, and on a small page a twentieth of it (books/0014: 360pt wide, its margins 29.9pt).
+func leastMargin(size float64) float64 { return min(minDerivedMarginPt, minMarginRatio*size) }
 
 // SlideSized is a small landscape page (a Beamer or a hand-made slide): its text block is
 // a few lines, not a body, and its margins are small by design.
@@ -309,10 +313,10 @@ func SlideSized(width, height float64) bool {
 // SanePageSetup applies the sanity guard to a derived setup. A slide-sized page keeps
 // its recorded side margins (a Beamer frame body column is asymmetric), is set in one
 // column and one-sided, and a bottom over a quarter of the page takes the top. Any other
-// page whose margins are under 30pt, whose text width is outside 0.45-0.9 of the page
+// page whose margins are under leastMargin, whose text width is outside 0.45-0.9 of the page
 // width, or whose side margins differ by more than 2x (unless most pages have them:
 // steadySides), falls back to the default margins (the page size, which comes from the page
-// itself, and the columns, which come from the gutter, stay); a single margin under 30pt falls back to the default alone, and so does
+// itself, and the columns, which come from the gutter, stay); a single margin under it falls back to the default alone, and so does
 // a top or bottom margin over a quarter of the page height.
 func SanePageSetup(setup PageSetup) PageSetup {
 	if SlideSized(setup.Width, setup.Height) {
@@ -331,19 +335,19 @@ func SanePageSetup(setup PageSetup) PageSetup {
 		setup.Left, setup.Right = DefaultMarginPt, DefaultMarginPt
 		setup.Fallback = true
 	}
-	if setup.Left < minDerivedMarginPt {
+	if setup.Left < leastMargin(setup.Width) {
 		setup.Left = DefaultMarginPt
 		setup.Fallback = true
 	}
-	if setup.Right < minDerivedMarginPt {
+	if setup.Right < leastMargin(setup.Width) {
 		setup.Right = DefaultMarginPt
 		setup.Fallback = true
 	}
-	if setup.Top < minDerivedMarginPt || setup.Top > maxVerticalMarginRatio*setup.Height {
+	if setup.Top < leastMargin(setup.Height) || setup.Top > maxVerticalMarginRatio*setup.Height {
 		setup.Top = DefaultMarginPt
 		setup.Fallback = true
 	}
-	if setup.Bottom < minDerivedMarginPt || setup.Bottom > maxVerticalMarginRatio*setup.Height {
+	if setup.Bottom < leastMargin(setup.Height) || setup.Bottom > maxVerticalMarginRatio*setup.Height {
 		setup.Bottom = DefaultMarginPt
 		setup.Fallback = true
 	}

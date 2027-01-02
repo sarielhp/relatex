@@ -64,9 +64,25 @@ func (item *itemBoxes) read(flow *reading.FlowCandidate) string {
 	}
 	label := labelOfLine(item.marked, flow.Items)
 	alone := labelOnLine(flow.Items, flow.Items)
+	if item.interrupted && label == alone && onlyFormulas(item.marked) {
+		label = firstFormula(label)
+	}
 	item.measured = label != "" && label == alone && labelOnLine(item.marked[len(item.marked)-1].Items, flow.Items) == alone
 	item.found = label != "" && label != alone
 	return label
+}
+
+func onlyFormulas(marked []*reading.FlowCandidate) bool {
+	return !slices.ContainsFunc(marked, func(box *reading.FlowCandidate) bool { return box.Group != "math" })
+}
+
+// firstFormula is the label of an item whose marks a page's end cut off and whose line has formulas alone: the first of them ("∴" before
+// "T(c) ∧ K(c)", books/0014), as nothing says which are the label's. A single one is the item's text.
+func firstFormula(label string) string {
+	if first := string(labelFormula); label != first {
+		return label[:min(len(label), len(first))]
+	}
+	return ""
 }
 
 // withoutMeasured leaves out the boxes at the end that hold the first letters of the text: two where they begin with a ligature, "fi" and "fil"

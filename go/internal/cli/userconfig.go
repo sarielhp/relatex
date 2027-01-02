@@ -52,6 +52,10 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
   "jobs": 2,
   // Link the paper's own fonts in HTML and Markdown.
   "source_fonts": true,
+  // Fold long derivations in the web page: of A = … ≤ … < … = B it shows A < B, and a click shows every step.
+  "fold_steps": false,
+  // In the web page a button opens a long formula on lines of its own, and a display wider than the window breaks into its steps.
+  "open_formulas": false,
   // Your own macros that take a picture's description as an argument they do not print, each with the
   // number of that argument in the macro's definition (#2 is 2; an optional argument is #1): with
   // {"mypicture": 2}, \mypicture{file}{A red square.} describes its picture as "A red square."
@@ -76,7 +80,7 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
   // ["lumen/qwen3.8-flash"] and "~/.config/auth/litellm_api_key". The API key stays in its own
   // file, yours alone (chmod 600), so this file can be shared; relatex checks that file's mode
   // and never reads it. Global file only: a paper's file may not set it.
-  "alt_text": {"command": null, "uploads": true, "model": null, "timeout_seconds": 120},
+  "alt_text": {"command": null, "uploads": true, "drawings_first": false, "model": null, "timeout_seconds": 120},
   // Math meanings (relatex math draft): the describing service's settings for math, the same keys
   // as alt_text. Each unset key falls back to alt_text's value; "models" defaults to the math model.
   // Global file only: a paper's file may not set it.
@@ -112,9 +116,9 @@ const configTemplate = `// relatex configuration. Global: ~/.config/relatex/conf
 // configDefaults is UserConfig::DEFAULTS, in its order.
 func configDefaults() ojson.Object {
 	return ojson.Object{{"main", ojson.Object{{"ignore", []any{"prefix.tex", "prelim.tex"}}}}, {"formats", []any{"html", "epub", "markdown"}},
-		{"author_math", nil}, {"output", "."}, {"work", "cache"}, {"jobs", int64(2)}, {"source_fonts", true}, {describerSetting, ojson.Object{}},
+		{"author_math", nil}, {"output", "."}, {"work", "cache"}, {"jobs", int64(2)}, {"source_fonts", true}, {"fold_steps", false}, {"open_formulas", false}, {describerSetting, ojson.Object{}},
 		{"browser", ojson.Object{{"endpoint", nil}, {"sessions", nil}, {"token_file", nil}, {"ace_endpoint", nil}}},
-		{"alt_text", ojson.Object{{"command", nil}, {"uploads", true}, {"model", nil}, {"timeout_seconds", int64(120)}}},
+		{"alt_text", ojson.Object{{"command", nil}, {"uploads", true}, {"drawings_first", false}, {"model", nil}, {"timeout_seconds", int64(120)}}},
 		{"math_meanings", ojson.Object{}},
 		{"tools", toolDefaults()}, {"cache", nil}, {"texlive", nil}, {overload.Setting, overloadDefaults()}}
 }
@@ -252,6 +256,8 @@ var configChecks = []struct {
 	{"work", `"cache" or "output"`, func(value any) bool { return value == "cache" || value == "output" }},
 	{"jobs", "a number from 1 to 8", func(value any) bool { number, ok := value.(int64); return ok && number >= 1 && number <= 8 }},
 	{"source_fonts", "true or false", func(value any) bool { return value == true || value == false }},
+	{"fold_steps", "true or false", func(value any) bool { return value == true || value == false }},
+	{"open_formulas", "true or false", func(value any) bool { return value == true || value == false }},
 	{describerSetting, describerExpected, validDescriptionMacros},
 }
 

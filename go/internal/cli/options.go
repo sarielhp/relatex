@@ -20,6 +20,8 @@ type convertOptions struct {
 	layout        *bool
 	synchronize   *bool
 	sourceFonts   *bool
+	foldSteps     *bool // the setting fold_steps
+	openFormulas  *bool // the setting open_formulas
 	compileTypst  *bool
 	verifyBrowser *bool
 	layoutViewer  *bool
@@ -136,7 +138,18 @@ func (dst *convertOptions) overlayStrings(src *convertOptions) {
 	}
 }
 
+// overlayPage takes the options of the delivered web page.
+func (dst *convertOptions) overlayPage(src *convertOptions) {
+	if src.foldSteps != nil {
+		dst.foldSteps = copyPtr(src.foldSteps)
+	}
+	if src.openFormulas != nil {
+		dst.openFormulas = copyPtr(src.openFormulas)
+	}
+}
+
 func (dst *convertOptions) overlayBools(src *convertOptions) {
+	dst.overlayPage(src)
 	if src.layout != nil {
 		dst.layout = copyPtr(src.layout)
 	}

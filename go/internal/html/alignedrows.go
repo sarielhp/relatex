@@ -92,7 +92,12 @@ func (p *Paper) rowOfEquation(identifier string) (widths rowWidths, entity int64
 	if node == nil || node.Type != "display_math" || node.Semantics == nil || node.Semantics.Entity == nil {
 		return widths, -1, false
 	}
-	formula, before, beside := p.formulaAndNumber(node.Content)
+	content := node.Content
+	if p.labelLine(node) {
+		// The label has its own line; the row is its formula.
+		content = content[len(content)-1:]
+	}
+	formula, before, beside := p.formulaAndNumber(content)
 	if formula == nil || !strings.Contains(*formula, "<mtable") {
 		return widths, -1, false
 	}
@@ -222,6 +227,9 @@ func (p *Paper) alignedRowMark(identifier string, node *paperdoc.Node) string {
 	}
 	if p.labelApart(p.contentWithoutFormulaPictures(node.Content)) {
 		row += ` data-label-apart`
+	}
+	if p.labelLine(node) {
+		row += ` data-label-line`
 	}
 	widths, ok := p.alignedRows()[identifier]
 	row += p.notedMark(node.Content, ok)

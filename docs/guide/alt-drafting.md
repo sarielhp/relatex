@@ -154,6 +154,29 @@ Any program that prints a description works: a script calling a model on your ow
 your department's server (an OpenAI-compatible endpoint, `llama.cpp`, Ollama). If the figures
 never leave machines you trust, set `"uploads": false`, and reLaTeX will not ask for approval.
 
+## Diagrams without a model
+
+`relatex alt draft --drawings` describes diagrams without a model: commutative diagrams (`tikz-cd`,
+`xy-pic`) and TikZ pictures whose named nodes are joined by arrows or lines. reLaTeX runs LaTeX
+on a copy of the paper as you last converted it, with a small module of its own, which reports each object, arrow and label of
+these pictures. From this report it writes sentences:
+
+> A diagram of 3 objects, joined by 2 arrows and 2 lines: a; b; γ.
+
+The longer text names every arrow, with its label, its ends, and its colour or line where these tell
+arrows apart. Each text is a draft for your review, like a model's; its `model` is `relatex (no AI)`.
+Read it on the review page, correct it where needed (the text says what is drawn, not why), and
+accept it before you convert again. Nothing is sent anywhere, and no command or approval is needed.
+
+Only a picture that is understood completely gets a draft. Every other figure is listed as
+`not described` with the reason: an image file, a plot, a picture drawn from plain coordinates, a
+node that holds another picture, several pictures in one figure. After an edit, convert the paper
+again first: the descriptions are of the converted paper. The module runs only with this command;
+conversions do not load it.
+
+To combine both ways, set `alt_text.drawings_first` to `true` in your configuration: `relatex alt
+draft` then describes the diagrams itself and sends only the other figures to your command.
+
 ## Approval: sending figures off your machine
 
 Sending a figure to a model service publishes it to that service: an unpublished result, a

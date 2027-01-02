@@ -213,7 +213,7 @@ of you. They are in the registry only.
 | `math.nothing_visible` | warning | A formula has no visible nodes the reading could verify (its box holds a paragraph); it prints from its MathML. |
 | `math.color_unread` | warning | A part of a formula has a colour the collector could not read (a spot colour, a word or glyph in several colours, a \colorbox ground); that part is shown in the text's colour, the others keep theirs. |
 | `math.color_unpainted` | warning | A formula has a colour in which the PDF paints no character (a coloured rule alone); that part is shown in the text's colour. |
-| `math.stroke_unread` | warning | A formula has a line drawn with LaTeX's line fonts that is no \cancel, \bcancel or \xcancel over a part of it (the arrow of \cancelto, a word struck out in text, a \line of the author's own); the line is not shown or read, the rest of the formula is. |
+| `math.stroke_unread` | warning | A formula has a line drawn with LaTeX's line fonts that is no \cancel, \bcancel, \xcancel or \cancelto over a part of it (a word struck out in text, a \line of the author's own); the line is not shown or read, the rest of the formula is. |
 | `math.source_differs` | whatever | The author's TeX, typeset again with standard packages and the kept macros, gives a different formula; Markdown keeps the TeX derived from its MathML. |
 | `math.source_missing` | whatever | A formula has no recorded source position (math a class or bibliography typeset); Markdown keeps the TeX derived from its MathML. |
 | `math.source_outside_paper` | whatever | A formula was read from a file outside the paper (a class or package); Markdown keeps the TeX derived from its MathML. |
@@ -305,6 +305,7 @@ of you. They are in the registry only.
 | `structure.context_unclosed` | warning | An environment's end was never observed; blocks after it may be nested inside it. |
 | `structure.heading_in_block` | warning | A heading set inside an open list or block (a `\subsection` in an `itemize`) stays text of it, outside the outline and the contents. |
 | `structure.displaced_block` | warning | A block printed inside another section than the one that owns it (a page-1 affiliation note, a later section's rule) belongs to the section where it is printed. |
+| `structure.list_items_unrecorded` | warning | A list holds a list or a theorem outside its recorded items, for example when an environment of another name runs the `\item` (`\newenvironment{hint}[1]{\item[#1]}{}`). The material stays in order, beside or inside the items. |
 | `structure.proof_inferred` | whatever | Proofs written without an environment, a paragraph opened by a styled Proof heading and a later paragraph of the same section ending in a QED mark, are marked as proofs. |
 
 ## `synchronization`

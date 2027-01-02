@@ -145,6 +145,11 @@ local MARKS = {OT1 = {[32] = true}, T1 = {[24] = true}}
 -- The letter-ligature glyph slots of the encodings that fix them (T1 0x1B-0x1F, OT1 0x0B-0x0F: ff, fi, fl,
 -- ffi, ffl). Set alone, where a font has no ligature nodes (\url text, verbatim-like groups), the slot is a
 -- single character: it reads as its letters, only in a font whose live encoding is T1 or OT1.
+-- The Latin ligatures Unicode keeps as one character, which some fonts name so (uniFB00): their letters, as those of the others.
+local PRESENTATION = {[0xFB00]='ff',[0xFB01]='fi',[0xFB02]='fl',[0xFB03]='ffi',[0xFB04]='ffl',[0xFB05]='st',[0xFB06]='st'}
+local function spelled(text)
+  return text and #text == 3 and PRESENTATION[utf8.codepoint(text)] or text
+end
 local LIGATURE_SLOTS = {T1 = {[27]='ff',[28]='fi',[29]='fl',[30]='ffi',[31]='ffl'},
   OT1 = {[11]='ff',[12]='fi',[13]='fl',[14]='ffi',[15]='ffl'}}
 -- A spacing accent a font maps itself, as the combining mark \accent makes of it.
@@ -317,7 +322,7 @@ function M.decode(n)
       -- Only a name spelled as other letters overrides them: one read as a presentation form (a stix T1 font's "fi" is
       -- U+FB01, papers3:0549's heading «Deﬁnitions») is the encoding's letters, and so is a small-caps virtual font's
       -- ligature set from capitals (ptmrc8t's ff is F F), as a small-caps letter reads as its slot (M.named).
-      local named = M.named(n)
+      local named = spelled(M.named(n))
       if named and named:match('^%a+$') and named:lower() ~= letters then
         return named, {source='type1-glyph-name',encoding=encodings[n.font],font=n.font,char=n.char,text=named,
           binding='glyph-name'}
@@ -327,6 +332,13 @@ function M.decode(n)
     end
     local marks = MARKS[encodings[n.font]]
     if marks and marks[n.char] and not typewriters[n.font] then
+      -- The T1 fonts autoinst makes keep a ligature there, one more than fits at 27-31: Baskervaldx sets its ffi at 24, its
+      -- italic the ff, its bold the fi (books:0014, "oce" for office). A name of two letters or more is the glyph painted.
+      local named = spelled(M.named(n))
+      if named and named:match('^%a%a+$') then
+        return named, {source='type1-glyph-name',encoding=encodings[n.font],font=n.font,char=n.char,text=named,
+          binding='glyph-name'}
+      end
       return '', {source='latex-encoding-mark',encoding=encodings[n.font],font=n.font,char=n.char,text='',
         binding='font-selection'}
     end

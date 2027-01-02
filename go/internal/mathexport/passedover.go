@@ -211,7 +211,11 @@ func isModulus(node *Node) bool {
 
 // partSpacedLetters puts U+2062 after a letter that a thin space parts from the next one (𝑢 d𝑢, d𝑞 d𝜈): MathCAT does not see the space and
 // joins them into a word it cannot speak. Letters side by side have the sign already (separateIdentifiers).
+// Only in a row: in an element with a fixed number of parts (msubsup) another one would break it.
 func partSpacedLetters(row *Node) bool {
+	if !slices.Contains(speechRows, row.Name) {
+		return false
+	}
 	children := row.Elements()
 	result := make([]*Node, 0, len(children))
 	for index, child := range children {

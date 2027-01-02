@@ -52,7 +52,7 @@ func (s *session) specs() []commandSpec {
 	convert := s.convert.spec(false)
 	return []commandSpec{convert, s.convert.replaySpec(), s.withReport(collectSpec(s.root)), s.withReport(exportSpec(s.root, "export")), s.withReport(exportSpec(s.root, "reconstruct")),
 		s.withReport(validateSpec(s.root)), s.withReport(inspectSpec(s.root)), s.withReport(syncSpec(s.root)), s.withReport(capabilitiesSpec(s.root)),
-		s.withReport(layersSpec()), s.withReport(configSpec()), s.withReport(altSpec(s.root)), s.withReport(mathSpec(s.root)), reviewSpec(s.root), lintSpec(s.root), synctexSpec(s.root), s.withReport(demoSyncSpec()),
+		s.withReport(layersSpec()), s.withReport(configSpec()), s.withReport(altSpec(s.root)), s.withReport(mathSpec(s.root)), reviewSpec(s.root), lintSpec(s.root), macrosSpec(s.root), demacroSpec(s.root), synctexSpec(s.root), s.withReport(demoSyncSpec()),
 		s.withReport(tagPDFSpec(s.root)), verifySpec(), doctorSpec(s.root), bibcleanSpec(), uiSpec()}
 }
 

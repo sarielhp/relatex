@@ -190,6 +190,9 @@ func (m altMode) node(node *Node) string {
 		return m.tokenText(node)
 	}
 	children := node.Elements()
+	if isCancelTo(node) {
+		return m.node(children[0]) + m.text(" goes to ") + m.group(children[1])
+	}
 	if text, ok := m.accentIntent(node, children); ok {
 		return text
 	}

@@ -157,6 +157,9 @@ func styleFormula(node *paperdoc.Node, printed []mathml.PrintedLetter) []string 
 	if upright && mathml.ItalicLetters(root, printed) {
 		changed = true
 	}
+	if mathml.SeparateScriptLetters(root) {
+		changed = true
+	}
 	marked, unmarked := mathml.MarkRoundhand(root, printed)
 	lost = append(lost, unmarked...)
 	if changed || marked {

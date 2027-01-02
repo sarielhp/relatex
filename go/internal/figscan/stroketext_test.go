@@ -79,6 +79,7 @@ func TestTextStyles(t *testing.T) {
 // legend, the tick labels and the axis titles, the strokes under them go, and the data's error
 // bars (purple, a thin pen) stay.
 func TestStrokeTextIDL(t *testing.T) {
+	t.Parallel()
 	if command.Resolve("tesseract") == "" || command.Resolve("mutool") == "" {
 		t.Skip("tesseract or mutool missing")
 	}
@@ -123,6 +124,7 @@ func TestMarkerShapes(t *testing.T) {
 }
 
 func TestStrokeTextCroppedIDL(t *testing.T) {
+	t.Parallel()
 	if command.Resolve("tesseract") == "" || command.Resolve("mutool") == "" {
 		t.Skip("tesseract or mutool missing")
 	}

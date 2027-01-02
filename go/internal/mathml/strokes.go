@@ -12,7 +12,7 @@ import (
 // if x stood there alone. Where TeX's own geometry proves the construction, the document writes MathML's element for
 // it: <menclose notation="updiagonalstrike">.
 
-// The notations of a stroke: \cancel rises to the right, \bcancel falls, \xcancel has both.
+// The notations of a stroke: \cancel rises to the right, \bcancel falls, \xcancel has both (\cancelto: arrowstrokes.go).
 const (
 	StrikeElement = "menclose"
 	StrikeUp      = "updiagonalstrike"
@@ -22,7 +22,8 @@ const (
 // StrikeCSS draws the strokes where the browser does not. Chromium lays menclose out as a row and draws nothing;
 // Firefox and WebKit draw it themselves and are left out by a property only they know. The stroke is a gradient from corner to corner in the
 // element's own colour, so it follows the dark theme, and it is printed although backgrounds are not. Forced colours remove every
-// gradient, so a struck part opts out of them and takes their text colour itself. The
+// gradient, so a struck part opts out of them and takes their text colour itself. The arrow of \cancelto has a
+// triangle in its upper right corner for a head. The
 // padding is TeX's: a stroke passes above and below a low letter.
 const StrikeCSS = "@supports not ((-moz-appearance:none) or (font:-apple-system-body)){" +
 	"menclose{padding-block:.15em;-webkit-print-color-adjust:exact;print-color-adjust:exact;" +
@@ -31,13 +32,17 @@ const StrikeCSS = "@supports not ((-moz-appearance:none) or (font:-apple-system-
 	"menclose[notation=\"" + StrikeUp + "\"]{background-image:var(--rise)}" +
 	"menclose[notation=\"" + StrikeDown + "\"]{background-image:var(--fall)}" +
 	"menclose[notation=\"" + StrikeUp + " " + StrikeDown + "\"]{background-image:var(--rise),var(--fall)}" +
+	"menclose[notation=\"" + StrikeArrow + "\"]{background-image:linear-gradient(to bottom left,currentColor 50%,transparent 50%),var(--rise);" +
+	"background-size:.4em .4em,100% 100%;background-position:right top,left top;background-repeat:no-repeat}" +
 	"@media (forced-colors:active){menclose,menclose *{forced-color-adjust:none;color:CanvasText!important}}}"
 
 // LineGlyph is a glyph of LaTeX's line fonts that TeX shipped in a formula: a piece of a slanted line in the box
-// Width by Height whose lower left corner is at X, Y, in big points, Y growing upwards. Up is whether it rises.
+// Width by Height whose lower left corner is at X, Y, in big points, Y growing upwards. Up is whether it rises, and
+// Code is its place in the font.
 type LineGlyph struct {
 	X, Y, Width, Height float64
 	Up                  bool
+	Code                int64
 }
 
 // Strike is a struck part of a rewritten formula with the glyphs of its strokes, by their place in the list.
@@ -53,7 +58,7 @@ const (
 
 // ReadStrikes writes the struck parts of a formula as menclose, in place, and lists them in document order. Each
 // stroke must be drawn by the glyphs TeX shipped, from the first not yet read on, and stand in the middle of what it strikes. all
-// is whether every glyph belongs to a struck part: a \cancelto arrow, for one, does not.
+// is whether every glyph belongs to a struck part: the line of the author's own, for one, does not.
 func ReadStrikes(root *Node, glyphs []LineGlyph) (strikes []Strike, all bool) {
 	reader := &strikeReader{glyphs: glyphs}
 	reader.read(root)
@@ -76,6 +81,11 @@ func (r *strikeReader) read(node *Node) {
 		if glyphs := r.shipped(box.strokes); glyphs != nil {
 			box.write(node)
 			r.strikes = append(r.strikes, Strike{Element: node, Glyphs: glyphs})
+		}
+	}
+	if box, ok := readArrowBox(node); ok {
+		if glyphs := r.shipped([]stroke{box.line}); glyphs != nil {
+			r.strikes = append(r.strikes, Strike{Element: box.write(node), Glyphs: glyphs})
 		}
 	}
 	for _, child := range shippedChildren(node) {
@@ -125,6 +135,9 @@ func (r *strikeReader) shipped(strokes []stroke) []int {
 type stroke struct {
 	pieces []LineGlyph
 	up     bool
+	// arrow is a line with a head, which begins back before the struck part (arrowstrokes.go).
+	arrow bool
+	back  float64
 }
 
 // drawnBy is whether the first glyphs are the pieces of this line: the same sizes and direction, one after the other
@@ -140,7 +153,7 @@ func (s stroke) drawnBy(glyphs []LineGlyph) bool {
 			return false
 		}
 	}
-	return true
+	return !s.arrow || arrowShaped(glyphs[:len(s.pieces)], s.back)
 }
 
 func near(left, right float64) bool { return math.Abs(left-right) <= strokeTolerance }
@@ -179,7 +192,8 @@ func readStrikeBox(node *Node) (strikeBox, bool) {
 		return strikeBox{}, false
 	}
 	parts := row.Elements()
-	struck, ok := readStruck(parts[len(parts)-1], width)
+	struck, ok := readStruck(parts[len(parts)-1])
+	ok = ok && near(float64(2*struck.left)+struck.own, width)
 	// The part's own box is lowered by as much as the outer box is raised.
 	if !ok || !near(raised, struck.height-struck.boxHeight) {
 		return strikeBox{}, false
@@ -197,22 +211,24 @@ func readStrikeBox(node *Node) (strikeBox, bool) {
 	return box, valid && drawsText(struck.content)
 }
 
-// struckPart is what a stroke strikes: its content and its size, and the height of the box it is centred in.
+// struckPart is what a stroke strikes: its content and its size, the height of the box it is centred in, where its
+// box begins in the row and how wide it is.
 type struckPart struct {
 	content                  []*Node
 	height, depth, boxHeight float64
+	left, own                float64
 }
 
-// readStruck reads the box that holds the struck part, centred in width: boxes of the part's own size around its elements.
-func readStruck(place *Node, width float64) (struckPart, bool) {
+// readStruck reads the box that holds the struck part: boxes of the part's own size around its elements.
+func readStruck(place *Node) (struckPart, bool) {
 	centred, own := placed(place), 0.0
 	if centred != nil {
 		own = length(centred, "width")
 	}
-	if own <= 0 || !near(length(place, "voffset"), 0) || !near(float64(2*length(place, "lspace"))+own, width) {
+	if own <= 0 || !near(length(place, "voffset"), 0) {
 		return struckPart{}, false
 	}
-	part := struckPart{boxHeight: length(centred, "height")}
+	part := struckPart{boxHeight: length(centred, "height"), left: length(place, "lspace"), own: own}
 	natural := onlyChild(rowOf(onlyChild(centred)))
 	if natural == nil || natural.Name != "mpadded" || !near(length(natural, "width"), own) {
 		return struckPart{}, false

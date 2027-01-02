@@ -107,6 +107,7 @@ func TestDoubledRepeatsEachPixel(t *testing.T) {
 // TestScanPictureReadsTheLabelsOfARenderedFigure renders a gnuplot figure (tick numbers and an
 // axis title) to a PNG and reads it back by OCR.
 func TestScanPictureReadsTheLabelsOfARenderedFigure(t *testing.T) {
+	t.Parallel()
 	if command.Resolve("tesseract") == "" || command.Resolve("pdftocairo") == "" {
 		t.Skip("tesseract or pdftocairo missing")
 	}
@@ -235,6 +236,7 @@ func labelsPDF() []byte {
 // A title set top to bottom (a right-hand axis) is read by the counterclockwise pass, beside the
 // horizontal title and the one set bottom to top, each once (decision 138).
 func TestScanPictureReadsTextSetTopToBottom(t *testing.T) {
+	t.Parallel()
 	if command.Resolve("tesseract") == "" || command.Resolve("pdftocairo") == "" {
 		t.Skip("tesseract or pdftocairo missing")
 	}

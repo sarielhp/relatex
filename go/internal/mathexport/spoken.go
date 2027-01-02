@@ -32,6 +32,12 @@ var spokenMarks = map[string]string{"⊤": "top", "⊺": "intercal", "⊥": "per
 	"∞": "infinity", "∂": "partial", "∇": "nabla", "∆": "capital delta", "∑": "sum", "∏": "product", "∫": "integral",
 	"⊕": "circled plus", "⊗": "circled times", "⊙": "circled dot", "…": "dots", "⋯": "dots", "⋮": "vertical dots", "⋱": "diagonal dots", "ℏ": "h bar", "✓": "check mark"}
 
+// SignWord is the name a symbol is read by, for a text that is no formula; false when it has none.
+func SignWord(sign string) (string, bool) {
+	word, known := spokenMarks[sign]
+	return word, known
+}
+
 // spokenGreek are the names of the small Greek letters. The variants are TeX's: \phi is ϕ and \varphi φ.
 var spokenGreek = map[string]string{"α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "variant epsilon", "ϵ": "epsilon", "ζ": "zeta",
 	"η": "eta", "θ": "theta", "ϑ": "variant theta", "ι": "iota", "κ": "kappa", "ϰ": "variant kappa", "λ": "lambda", "μ": "mu", "µ": "micro", "ν": "nu", "ξ": "xi",
@@ -142,6 +148,9 @@ func (s *speaker) fail() { s.failed = true }
 func (s *speaker) speak(node *Node) speech {
 	if node.Name == mathml.StrikeElement && len(node.Elements()) == 1 {
 		return s.strike(node)
+	}
+	if isCancelTo(node) {
+		return s.cancelTo(node)
 	}
 	if meant, ok := s.meaning(node); ok {
 		return meant

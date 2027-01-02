@@ -198,10 +198,10 @@ func formulaCharacters(root *Node) []formulaCharacter {
 }
 
 // hangs is whether an operator may stand off the line it is set on: TeX centres delimiters and large operators on the axis, and packages the
-// colon of a definition (mathtools' \vcentcolon, books/0007).
+// colon of a definition (mathtools' \vcentcolon, books/0007). A large operator in \operatorname is written as a letter (papers6/0519).
 func hangs(node *Node, text string) bool {
 	if node.Name != "mo" {
-		return false
+		return node.Name == "mi" && strings.ContainsFunc(text, isLargeOperator)
 	}
 	delimiter := node.Attr("fence") == "true" || node.Attr("stretchy") != "false" && strings.Contains(delimiters, text)
 	return delimiter || text == ":" || node.Attr("movablelimits") != "" || strings.ContainsFunc(text, isLargeOperator)
@@ -237,7 +237,8 @@ func printedText(text string) string {
 }
 
 // matchCharacters gives each character the index of its glyph, -1 for none: the longest common sequence of the two. A ligature is the glyph of
-// each of its letters, the fl of \mathsf{refl} (books/0007).
+// each of its letters, the fl of \mathsf{refl} (books/0007). A character without a glyph passes none over: behind the ‖ that is printed as ∥
+// the formula's full stop was taken for that of its number (books/0010).
 func matchCharacters(characters []formulaCharacter, glyphs []PrintedGlyph) []int {
 	texts, places := make([]string, 0, len(glyphs)), make([]int, 0, len(glyphs))
 	for index, glyph := range glyphs {
@@ -259,11 +260,12 @@ func matchCharacters(characters []formulaCharacter, glyphs []PrintedGlyph) []int
 	matched := make([]int, len(characters))
 	for i, j := 0, 0; i < len(characters); i++ {
 		matched[i] = -1
-		for j < len(texts) && texts[j] != characters[i].text && common[i*width+j+1] >= common[(i+1)*width+j] {
-			j++
+		at := j
+		for at < len(texts) && texts[at] != characters[i].text && common[i*width+at+1] >= common[(i+1)*width+at] {
+			at++
 		}
-		if j < len(texts) && texts[j] == characters[i].text {
-			matched[i], j = places[j], j+1
+		if at < len(texts) && texts[at] == characters[i].text {
+			matched[i], j = places[at], at+1
 		}
 	}
 	return matched
@@ -275,6 +277,8 @@ type printedRow struct {
 	y, height, depth, size float64
 	// first and last are the glyphs of the row; last is -1 for a row without a character on its line.
 	first, last int
+	// stretched is whether a bracket in the row was stretched to what it holds.
+	stretched bool
 }
 
 // arrayReader reads the arrays of one formula from its printed glyphs; matched is the glyph of each character.
@@ -320,6 +324,7 @@ func (r *arrayReader) read(array *Node) {
 	for index, row := range rows {
 		height, depth := r.boxReach(row, printed[index])
 		printed[index].height, printed[index].depth = max(printed[index].height, height), max(printed[index].depth, depth)
+		printed[index].stretched = stretches(row)
 	}
 	heights, depths := rowRooms(printed)
 	beside := r.closeSides(array, printed)
@@ -417,8 +422,32 @@ func (r *arrayReader) inked(row printedRow, first, last int) printedRow {
 	return row
 }
 
+// stretchedSize is how high, in em, a bracket is that is more than one of a line: that one has the same size in every font (papers4/0877).
+const stretchedSize = 1.3
+
+// stretches is whether a row has a stretched bracket, in an array of its own none: that one has its own rows.
+func stretches(node *Node) bool {
+	if node.Name == "mo" {
+		height, err := strconv.ParseFloat(node.Attr("data-relatex-height"), 64)
+		return err == nil && height > stretchedSize
+	}
+	return node.Name != "mtable" && slices.ContainsFunc(node.Elements(), stretches)
+}
+
+// lowerShare is the part of the free space between two rows that the lower one has: half, or more for the one with a stretched bracket. A
+// reader's font has other steps of a bracket than TeX's, 3.0 em where 2.55 was printed (books/0010).
+func lowerShare(above, below printedRow) float64 {
+	switch {
+	case above.stretched == below.stretched:
+		return 0.5
+	case below.stretched:
+		return 0.75
+	}
+	return 0.25
+}
+
 // rowRooms are the height and depth of each row: those of LaTeX's strut above the first and below the last at least, and between
-// two rows the printed distance, whose free space the two rows share: a reader's font may set either of them larger.
+// two rows the printed distance, whose free space the two rows share (lowerShare): a reader's font may set either of them larger.
 func rowRooms(rows []printedRow) (heights, depths []float64) {
 	line, last := math.Inf(1), len(rows)-1
 	for index, row := range rows {
@@ -433,7 +462,7 @@ func rowRooms(rows []printedRow) (heights, depths []float64) {
 		above, row := rows[index-1], rows[index]
 		distance := row.y - above.y
 		free := distance - above.depth - row.height
-		heights[index] = min(max(row.height, 0)+float64(max(free, 0)/2), distance)
+		heights[index] = min(max(row.height, 0)+float64(max(free, 0)*lowerShare(above, row)), distance)
 		depths[index-1] = distance - heights[index]
 	}
 	return heights, depths

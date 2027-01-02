@@ -197,6 +197,7 @@ type StreamInspection struct {
 	Occurrences   []MathOccurrence
 	OwnerStream   []OwnerStreamRecord
 	PageLabels    map[int64]string
+	LabelAnchors  map[string]string // the destination in the PDF of each label
 	Shadows       []PrintedShadowReport
 	TitleNotes    []string
 	RoleTitle     []*reading.DiagnosticRecord

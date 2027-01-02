@@ -168,6 +168,10 @@ func (f *convertFlags) contentOptions() []clihelp.Option {
 	return []clihelp.Option{
 		toggleFlag("--[no-]source-fonts", "Link the paper's own fonts in HTML and Markdown (default); --no-source-fonts uses browser fonts",
 			func(value bool) { f.given.sourceFonts = new(value) }),
+		toggleFlag("--[no-]fold-steps", "Fold long derivations in the web page: of A = … ≤ … < … = B it shows A < B, and a click shows the steps",
+			func(value bool) { f.given.foldSteps = new(value) }),
+		toggleFlag("--[no-]open-formulas", "Web page: a button opens a long formula on lines of its own, and a display wider than the window breaks into steps",
+			func(value bool) { f.given.openFormulas = new(value) }),
 		// Decision 064: on by default when Markdown, HTML or EPUB is written.
 		toggleFlag("--[no-]author-math", "The author's TeX in Markdown math", func(value bool) { f.given.authorMath = new(value) }),
 		choiceFlag("--allow-fallback <mode>", "image: Markdown and Typst show a formula they cannot express as a picture "+

@@ -79,7 +79,7 @@ func (e *Evidence) boxedCaptionBlocks(label *LabelRecord) []*Block {
 func (e *Evidence) unownedLabelBlocks(label *LabelRecord) []*Block {
 	for _, find := range []func(*LabelRecord) []*Block{e.countedCellBlocks, e.richCaptionBlocks, e.followingCaptionBlocks, e.printedTagBlocks, e.precedingFormulaBlocks,
 		e.ownSubfigureBlocks, e.ownCaptionLineBlocks, e.unobservedItemBlocks, e.algorithmicLineBlocks,
-		e.pageAnchorBlocks} {
+		e.pageAnchorBlocks, e.countedParagraphBlocks} {
 		if blocks := find(label); len(blocks) > 0 {
 			return blocks
 		}
@@ -225,6 +225,10 @@ func namesCounter(word, counter string) bool {
 	return strings.EqualFold(word, counter) || len(word) >= 4 && strings.Contains(strings.ToLower(counter), strings.ToLower(word))
 }
 
+func isHeading(block *Block) bool {
+	return block.Type == "heading" || block.Type == "section"
+}
+
 // captionWord is the name a caption line opens with ("Remark" of "Remark 1.").
 var captionWord = regexp.MustCompile(`\A` + rubySpace + `*(\p{L}+)`)
 
@@ -233,7 +237,9 @@ func namedByCounter(blocks []*Block, label *LabelRecord) []*Block {
 	counter := label.Counter
 	named := []*Block{}
 	for _, block := range blocks {
-		if word := captionWord.FindStringSubmatch(captionText(block)); word != nil && namesCounter(word[1], counter) {
+		word := captionWord.FindStringSubmatch(captionText(block))
+		// A heading is named by the whole counter only: part I of an exercise (ProbPart) is not "PART I" of the book (books/0014).
+		if word != nil && namesCounter(word[1], counter) && (!isHeading(block) || strings.EqualFold(word[1], counter)) {
 			named = append(named, block)
 		}
 	}

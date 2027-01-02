@@ -33,7 +33,7 @@ func recordHeadPages() ([]LayoutPage, []frontpage.Decoration) {
 
 // A recorded two-page document (a short article of two sparse pages) keeps its recorded
 // decoration rows: the folio offset reads from both pages and each page class prints its
-// recorded foot, first page and even page alike. Without recorded rows two pages still
+// recorded foot, first page and even page alike, and so does an odd page, which the document has none of. Without recorded rows two pages still
 // read no pattern.
 func TestRecordedTwoPageFurniture(t *testing.T) {
 	pages := []LayoutPage{}
@@ -46,8 +46,7 @@ func TestRecordedTwoPageFurniture(t *testing.T) {
 	}
 	record := furnRecordOf(rows)
 	pattern := furnitureFromPages(pages, furnSetup(), furnRecordedPages(pages, record, nil), furnRecordLastPage(record))
-	want := "context if here().page() == 1 { align(center)[#context counter(page).display()] }" +
-		" else if calc.odd(here().page()) { none } else { align(center)[#context counter(page).display()] }"
+	want := "align(center)[#context counter(page).display()]"
 	if got := pattern.bandExpr("foot"); got != want {
 		t.Errorf("foot expr = %q, want %q", got, want)
 	}

@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/sarielhp/relatex/internal/command"
-	"github.com/sarielhp/relatex/internal/split"
 )
 
 // deliveredMarker was the hidden file of the output directory that recorded which entries relatex
@@ -84,17 +83,6 @@ func copyDeliverable(from, to string, top bool) {
 		if !top || !stageRecord(entry.Name()) {
 			copyDeliverable(filepath.Join(from, entry.Name()), filepath.Join(to, entry.Name()), false)
 		}
-	}
-}
-
-// htmlDelivery adds what belongs beside the reading page: a split book's contents page and chapter
-// files over the whole page, and the accessibility report.
-func htmlDelivery(product, staged string) {
-	if contents := filepath.Join(product, SplitDirectory, split.ContentsName); isFile(contents) {
-		publishSplit(filepath.Join(product, SplitDirectory), staged)
-	}
-	if report := filepath.Join(product, "accessibility.html"); isFile(report) {
-		copyFile(report, filepath.Join(staged, "accessibility.html"), 0o644)
 	}
 }
 
@@ -203,7 +191,7 @@ func (c *conversion) deliver() []string {
 	for _, item := range list {
 		copyDeliverable(item.source, filepath.Join(staged, item.name), true)
 		if item.name == "html" {
-			htmlDelivery(c.product, filepath.Join(staged, item.name))
+			c.htmlDelivery(c.product, filepath.Join(staged, item.name))
 		}
 	}
 	if !c.holdsInput() {

@@ -95,6 +95,7 @@ func TestTurnARealPlot(t *testing.T) {
 }
 
 func TestTurnRefitsMarkers(t *testing.T) {
+	t.Parallel()
 	f := scanCase(t, "ghostscript-quadratic", 1)
 	f.Turn(1)
 	for _, n := range flatten(f.Nodes) {

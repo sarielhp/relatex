@@ -128,6 +128,8 @@ type ExportOptions struct {
 	Jobs          int64
 	Layout        bool
 	LayoutViewer  bool
+	FoldSteps     bool
+	OpenFormulas  bool
 	Synchronize   bool
 	SourceFonts   bool
 	AllowFallback string
@@ -350,6 +352,7 @@ func exportPipelineOptions(b *collectbundle.Bundle, options ExportOptions) Optio
 	pipeOpts.Engine = ""
 	pipeOpts.Layout = options.Layout
 	pipeOpts.LayoutViewer = options.LayoutViewer
+	pipeOpts.FoldSteps, pipeOpts.OpenFormulas = options.FoldSteps, options.OpenFormulas
 	pipeOpts.Synchronize = options.Synchronize
 	pipeOpts.SourceFonts = options.SourceFonts
 	pipeOpts.AllowFallback = options.AllowFallback

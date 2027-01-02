@@ -46,6 +46,7 @@ type textCleaner struct {
 
 func cleanFieldText(env *macroEnv, field, raw string, hook *mathHook) (string, []Reason) {
 	collapsed := collapseBibWhitespace(raw)
+	env.expanded = 0
 	c := &textCleaner{
 		env:      env,
 		field:    field,
@@ -158,6 +159,10 @@ func (c *textCleaner) consumePlainToken(src string, pos *int, buf *strings.Build
 		c.reasons = append(c.reasons, Reason{Kind: "text_alignment", Field: c.field, Detail: "& outside a table"})
 		buf.WriteByte('&')
 		*pos++
+	case rest[0] == '}':
+		// TeX reports it and goes on without it; kept, it would end the field early.
+		c.strayBrace()
+		*pos++
 	case strings.HasPrefix(rest, "..."):
 		// TeX prints three periods; Typst's ... is an ellipsis shorthand.
 		buf.WriteString(`.\\..`)
@@ -194,6 +199,10 @@ func isCommentStart(src string, pos int) bool {
 	// a title (Https://...) would turn the rest into a comment; LaTeX prints such an address as text.
 	next := src[pos+1]
 	return next == '/' || next == '*'
+}
+
+func (c *textCleaner) strayBrace() {
+	c.reasons = append(c.reasons, Reason{Kind: "unbalanced_braces", Field: c.field, Detail: "unbalanced '}'"})
 }
 
 func (c *textCleaner) consumeBraceGroup(src string, pos *int) []textPiece {
@@ -583,81 +592,6 @@ func (c *textCleaner) readAccentBase(src string, pos *int) (string, bool) {
 	return string(r), true
 }
 
-func (c *textCleaner) expandPreambleMacro(src string, start int, macro preambleMacro, pos *int) []textPiece {
-	name := `\` + macro.name
-	if !macro.expandable() {
-		c.reasons = append(c.reasons, Reason{
-			Kind:   "macro_with_args",
-			Name:   name,
-			Field:  c.field,
-			Detail: fmt.Sprintf("@preamble macro %s takes an optional or delimited argument", name),
-		})
-		return []textPiece{{text: src[start:*pos], raw: true}}
-	}
-	if c.active[macro.name] {
-		c.reasons = append(c.reasons, Reason{
-			Kind:   "non_plain_macro",
-			Name:   name,
-			Field:  c.field,
-			Detail: "recursive @preamble macro " + name,
-		})
-		return []textPiece{{text: src[start:*pos], raw: true}}
-	}
-	body, ok := macroBody(src, pos, macro)
-	if !ok {
-		c.reasons = append(c.reasons, Reason{
-			Kind:   "macro_with_args",
-			Name:   name,
-			Field:  c.field,
-			Detail: fmt.Sprintf("@preamble macro %s is missing a braced argument", name),
-		})
-		return []textPiece{{text: src[start:*pos], raw: true}}
-	}
-	nextActive := maps.Clone(c.active)
-	nextActive[macro.name] = true
-	sub := &textCleaner{env: c.env, field: c.field, verbatim: c.verbatim, active: nextActive, math: c.math}
-	pieces := expandPreambleSub(sub, body)
-	if macro.args == 0 && (c.verbatim || len(sub.reasons) > 0) {
-		consumeCommandTrailer(src, pos)
-	}
-	if len(sub.reasons) > 0 {
-		c.reasons = append(c.reasons, Reason{
-			Kind:   "non_plain_macro",
-			Name:   name,
-			Field:  c.field,
-			Detail: summarizeReasons(name, sub.reasons),
-		})
-		return []textPiece{{text: src[start:*pos], raw: true}}
-	}
-	return pieces
-}
-
-func expandPreambleSub(sub *textCleaner, body string) []textPiece {
-	if sub.verbatim {
-		return []textPiece{{text: sub.cleanVerbatim(body), raw: true}}
-	}
-	return sub.cleanSequence(body)
-}
-
-func summarizeReasons(macro string, reasons []Reason) string {
-	parts := make([]string, 0, len(reasons))
-	seen := map[string]bool{}
-	for _, r := range reasons {
-		item := r.Name
-		if item == "" {
-			item = r.Detail
-		}
-		if item != "" && !seen[item] {
-			seen[item] = true
-			parts = append(parts, item)
-		}
-	}
-	if len(parts) == 0 {
-		return fmt.Sprintf("@preamble macro %s is not plain text", macro)
-	}
-	return fmt.Sprintf("@preamble macro %s uses %s", macro, strings.Join(parts, ", "))
-}
-
 func (c *textCleaner) cleanVerbatim(src string) string {
 	trimmed := strings.TrimSpace(src)
 	if strings.HasPrefix(trimmed, `\url{`) && strings.HasSuffix(trimmed, "}") {
@@ -684,6 +618,9 @@ func (c *textCleaner) cleanVerbatim(src string) string {
 			b.WriteString(c.cleanVerbatimInner(inner))
 		case '\\':
 			b.WriteString(c.cleanVerbatimCommand(trimmed, &pos))
+		case '}':
+			c.strayBrace()
+			pos++
 		default:
 			b.WriteByte(ch)
 			pos++

@@ -51,7 +51,7 @@ const mergedTagMath = `:is(mtd[intent=":equation-label"], mtd[data-intent=":equa
 // weight while preserving author mtext/colour overrides and math inside .tag-formula. The formula of a tag that also has words stands in the
 // cell without a wrapper of its own (\tag{for $r=1/2$}; books/0004): its letters and signs stand beside the words.
 func (p *Paper) equationNumberCSS() string {
-	return formulaRoomCSS + leftSetCSS + linkedLabelCSS + labelApartCSS + `mtd[intent=":equation-label"], mtd[data-intent=":equation-label"] { font-family: ` + p.bodyTextFont() + `; font-size: 1rem; font-weight: 400; font-style: normal; font-kerning: normal; }` + "\n" +
+	return formulaRoomCSS + leftSetCSS + linkedLabelCSS + labelApartCSS + p.labelLineStyle() + `mtd[intent=":equation-label"], mtd[data-intent=":equation-label"] { font-family: ` + p.bodyTextFont() + `; font-size: 1rem; font-weight: 400; font-style: normal; font-kerning: normal; }` + "\n" +
 		`mtd[intent=":equation-label"] .tag-formula, mtd[data-intent=":equation-label"] .tag-formula, ` + mergedTagMath + ` { font-family: ` + mathexport.MathFontFamily + `; }` + "\n" + p.leftNumberCSS()
 }
 

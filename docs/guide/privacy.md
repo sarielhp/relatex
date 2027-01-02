@@ -8,7 +8,7 @@ These are the cases where something does go over the network:
 | What you do | What goes where |
 |---|---|
 | You run the installer | It downloads reLaTeX from GitHub, and TeX Live from a CTAN mirror if you agree. |
-| You set up a model and run [`relatex alt draft`](alt-drafting.md) | The figure, its caption and the text around it go to the service you chose. reLaTeX refuses until you allow it for that paper. With a model on your own computer nothing leaves it. |
+| You set up a model and run [`relatex alt draft`](alt-drafting.md) | The figure, its caption and the text around it go to the service you chose. reLaTeX refuses until you allow it for that paper. With a model on your own computer nothing leaves it. `relatex alt draft --drawings` describes diagrams without a model and sends nothing. |
 | You ask a model to [rank or judge descriptions](alt-review.md#which-figures-need-attention-first), or to draft the meaning of formula parts | The same: only with a model you configured, and only what the page on that command says. |
 | You set a browser on another computer in the [settings](configuration.md) | The finished page is opened by that browser. |
 | You run `try_arxiv` | It downloads the source of the paper you name from arXiv. |

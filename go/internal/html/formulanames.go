@@ -31,6 +31,7 @@ func (p *Paper) formulaName(content string, spans []*paperdoc.Span) string {
 		return ""
 	}
 	tree, english, words := pagetree.Parse(content), p.headerEnglish(spans), false
+	dropOrnaments(tree, new(string))
 	tree.Walk(func(node *pagetree.Node) {
 		node.Children = slices.DeleteFunc(node.Children, passedOver)
 		if node.Name == "math" {
@@ -45,7 +46,26 @@ func (p *Paper) formulaName(content string, spans []*paperdoc.Span) string {
 	if !words {
 		return ""
 	}
-	return ` aria-label="` + htmlkit.Escape(apartFromWords(tree.HeadingText())) + `"`
+	return ` aria-label="` + htmlkit.Escape(paperdoc.HeadingAloud(apartFromWords(tree.HeadingText()))) + `"`
+}
+
+// dropOrnaments takes the formulas that are the ornament behind a heading's number out of it; before is the text read so far.
+func dropOrnaments(node *pagetree.Node, before *string) {
+	node.Children = slices.DeleteFunc(node.Children, func(child *pagetree.Node) bool {
+		switch child.Name {
+		case "":
+			*before += child.Text
+		case "math":
+			if text := child.HeadingText(); !paperdoc.IsOrnament(*before, text) {
+				*before += text
+				return false
+			}
+			return true
+		default:
+			dropOrnaments(child, before)
+		}
+		return false
+	})
 }
 
 // formulasInWords are the contents of a link in which every formula says its words, clipped beside it as a tag set in math does (formulaLink):

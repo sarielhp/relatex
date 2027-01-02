@@ -6,13 +6,18 @@
 -- QED marks and symbol-box handling extracted from relatex-flow.lua (kernel slimdown, Step 5).
 -- Always loaded (tex/relatex-modules.json, slot lua).
 local Q = {}
-local glyph, rule, hlist, vlist = node.id('glyph'), node.id('rule'), node.id('hlist'), node.id('vlist')
-local math_max = _G.math.max
+local glyph, rule, hlist, vlist, unset = node.id('glyph'), node.id('rule'), node.id('hlist'), node.id('vlist'), node.id('unset')
 
 local math_modes = {}
+local vertical_modes, horizontal_modes = {}, {}
 for value, name in pairs(tex.getmodevalues and tex.getmodevalues() or {}) do
   if name == 'math' then math_modes[value], math_modes[-value] = true, true end
+  if name == 'vertical' then vertical_modes[value], vertical_modes[-value] = true, true end
+  if name == 'horizontal' then horizontal_modes[value], horizontal_modes[-value] = true, true end
 end
+
+-- What the attribute of a table cell reads as where none is being set: less than any cell's number.
+local NO_CELL = -2147483647
 
 local qed_spacing = {}
 for _, name in ipairs({'glue', 'kern', 'penalty', 'whatsit', 'math', 'dir', 'local_par', 'boundary', 'margin_kern'}) do
@@ -26,7 +31,7 @@ function Q.install(M)
   local K = F.qed_api
   local symbol_attr, symbol_stack, qed_ids = K.symbol_attr, K.symbol_stack, K.qed_ids
   local qed_symbol_wrapped = false
-  local qed_frames, qed_depth, ending = {}, 0, 0
+  local qed_frames, qed_depth, ending = {}, 0, {}
 
   function F.qed_symbol_wrapped() qed_symbol_wrapped = true end
 
@@ -139,13 +144,52 @@ function Q.install(M)
     qed_accept(box, id)
   end
 
-  function F.proof_ending(on)
-    ending = math_max(0, ending + (on and 1 or -1))
+  -- The table cell being set, or none.
+  local function current_cell()
+    local cell = luatexbase.attributes['relatex.table.cell']
+    return cell and tex.getattribute(cell) or NO_CELL
   end
 
+  -- The innermost alignment whose cell is being set, and how many of its rows and of this row's cells are finished: a list of rows
+  -- (internal vertical mode) with a row and a cell on it (both restricted horizontal mode). An array outside a formula (fitch.sty)
+  -- and one in a formula have no counted cells. Level 0 outside one.
+  local function alignment()
+    for level = tex.nest.ptr - 2, 1, -1 do
+      local row, cell = tex.nest[level + 1].mode, tex.nest[level + 2].mode
+      if tex.nest[level].mode < 0 and vertical_modes[tex.nest[level].mode] and row < 0 and horizontal_modes[row]
+        and cell < 0 and horizontal_modes[cell] then
+        local finished = 0
+        for above = level, level + 1 do
+          local head = tex.nest[above].head
+          for _ in node.traverse_id(unset, head and head.next) do finished = finished + 1 end
+        end
+        return level, finished
+      end
+    end
+    return 0, 0
+  end
+
+  local function place()
+    local level, finished = alignment()
+    return {cell = current_cell(), level = level, finished = finished}
+  end
+
+  -- Whether what is set now stands in a table cell that began after `from` was noted. A table closed since leaves the mark behind it alone.
+  local function in_later_cell(from)
+    local now = place()
+    return now.cell > from.cell or now.level > from.level or (now.level > 0 and now.level == from.level and now.finished > from.finished)
+  end
+
+  function F.proof_ending(on)
+    if on then ending[#ending + 1] = place() else table.remove(ending) end
+  end
+
+  -- Whether a formula of one sign is the mark of the proof whose end code runs: a cell that code itself begins holds none. The
+  -- fitch package sets the last row of its table there (books/0014: the ∧ of the reason "∧I 8, 15").
+
   function F.ending_mark(head)
-    if not K.emit() or ending == 0 or qed_depth > 0 or not head or head.next then return false end
-    if status.output_active then return false end
+    if not K.emit() or #ending == 0 or qed_depth > 0 or not head or head.next then return false end
+    if status.output_active or in_later_cell(ending[#ending]) then return false end
     if head.id ~= node.id('noad') or head.sub or head.sup then return false end
     local nucleus = head.nucleus
     return nucleus ~= nil and nucleus.id == node.id('math_char')

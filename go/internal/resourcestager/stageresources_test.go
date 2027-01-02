@@ -26,6 +26,7 @@ func TestResourceFilesSelection(t *testing.T) {
 	write(t, root, "tex/.dot", "c")
 	write(t, root, "schemas/s.json", "s")
 	write(t, root, "profiles/p/q.json", "p")
+	write(t, root, "extensions/drawings/d.sty", "d")
 	write(t, root, "lib/relatex/x.rb", "ruby")
 	write(t, root, "lib/relatex/axe/axe.js", "js")
 	if err := os.Symlink("a.sty", filepath.Join(root, "tex", "link.sty")); err != nil {
@@ -35,7 +36,7 @@ func TestResourceFilesSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"VERSION", "lib/relatex/axe/axe.js", "profiles/p/q.json", "schemas/s.json", "tex/a.sty"}
+	want := []string{"VERSION", "extensions/drawings/d.sty", "lib/relatex/axe/axe.js", "profiles/p/q.json", "schemas/s.json", "tex/a.sty"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("resourceFiles = %v, want %v", got, want)
 	}

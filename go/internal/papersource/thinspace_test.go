@@ -113,3 +113,17 @@ func TestThinSpaceNeedsAnUnwarpedShippedNeighbour(t *testing.T) {
 		})
 	}
 }
+
+// A line broken at a thin space parts the two texts; a glyph inside a line, one whose neighbour stands on the same
+// baseline or one followed by another slot does not.
+func TestBrokenAfter(t *testing.T) {
+	page := &glyphMapPage{}
+	g := &page.Glyphs
+	g.Owner, g.Slot = []int64{1, 1, 1, 1, 1}, []int64{1, 2, 3, 4, 6}
+	g.Flags, g.DY = []int64{lineEnd, 0, lineEnd, lineEnd, 0}, []int64{0, 900000, 0, 0, 900000}
+	for at, want := range []bool{true, false, false, false, false} {
+		if got := page.brokenAfter(at); got != want {
+			t.Errorf("brokenAfter(%d) = %v, want %v", at, got, want)
+		}
+	}
+}

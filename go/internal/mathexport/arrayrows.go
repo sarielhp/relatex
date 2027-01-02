@@ -73,7 +73,7 @@ func roomForRows(root *Node) {
 // between its lines, and a fraction under it reaches into its room in print (papers6/1455).
 func joinBlankRows(rows []*Node) {
 	for at, row := range rows {
-		if at+1 == len(rows) || row.room == nil || rows[at+1].room == nil || !blankRow(row) || lined(row) || lined(rows[at+1]) {
+		if at+1 == len(rows) || row.room == nil || rows[at+1].room == nil || !blankRow(row) || ruledBetween(row, rows[at+1]) {
 			continue
 		}
 		above, first := ems(row.room.Height, row.room.Depth)
@@ -104,9 +104,13 @@ func blankRow(row *Node) bool {
 	return true
 }
 
-// lined reports a row with a line at one of its cells, which marks where the row ends.
-func lined(row *Node) bool {
-	return slices.ContainsFunc(row.Elements(), func(cell *Node) bool { return strings.Contains(cell.Get("style"), "border") })
+// ruledBetween reports a line between two rows, which marks where the upper one ends. A line above the upper row stays where it is when
+// that row gives its room away, and so do lines at its sides (papers3/0697); a double one has its room taken from its own row (belowLines).
+func ruledBetween(upper, lower *Node) bool {
+	styled := func(row *Node, line string) bool {
+		return slices.ContainsFunc(row.Elements(), func(cell *Node) bool { return strings.Contains(cell.Get("style"), line) })
+	}
+	return styled(upper, "border-bottom") || styled(upper, "border-top:"+doubleBorder) || styled(lower, "border-top")
 }
 
 // ems is the sum of lengths in em.

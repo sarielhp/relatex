@@ -447,12 +447,14 @@ if (type === 'image') return {type, id: sourceImageID(element), asset: element.d
     const [a, b] = [...e.children].map(c => c.getBoundingClientRect());
     return !!a && !!b && a.top < b.top && a.bottom <= b.top + 2;
   });
-  // The stroke of \cancel is a gradient from corner to corner, in the struck part's own colour.
+  // The stroke of \cancel is a gradient from corner to corner, in the struck part's own colour; the arrow of \cancelto
+  // has before it the triangle of its head in the upper right corner.
   const strokes = [...document.querySelectorAll('main menclose')].map(e => {
     const [style, box] = [getComputedStyle(e), e.getBoundingClientRect()], stroke = n => e.getAttribute('notation').split(' ').includes(n);
-    const lines = style.backgroundImage.split('linear-gradient(').slice(1).map(l => l.startsWith('to right bottom,') ? 'rise' : l.startsWith('to right top,') ? 'fall' : '');
-    const wanted = [...(stroke('updiagonalstrike') ? ['rise'] : []), ...(stroke('downdiagonalstrike') ? ['fall'] : [])];
-    return wanted.length > 0 && lines.join() === wanted.join() && style.backgroundImage.includes(style.color) && style.printColorAdjust === 'exact' &&
+    const lines = style.backgroundImage.split('linear-gradient(').slice(1).map(l => l.startsWith('to right bottom,') ? 'rise' : l.startsWith('to right top,') ? 'fall' : l.startsWith('to left bottom,') ? 'head' : '');
+    const arrow = stroke('northeastarrow'), head = style.backgroundPosition.startsWith('100% 0%') && parseFloat(style.backgroundSize) > 0;
+    const wanted = [...(arrow ? ['head', 'rise'] : []), ...(stroke('updiagonalstrike') ? ['rise'] : []), ...(stroke('downdiagonalstrike') ? ['fall'] : [])];
+    return wanted.length > 0 && lines.join() === wanted.join() && (!arrow || head) && style.backgroundImage.includes(style.color) && style.printColorAdjust === 'exact' &&
       box.width > 0 && box.height > 0;
   });
   const rowLinks = [...document.querySelectorAll('a[data-row-target]')].map(a => ({row: a.dataset.rowTarget, href: a.getAttribute('href')}));

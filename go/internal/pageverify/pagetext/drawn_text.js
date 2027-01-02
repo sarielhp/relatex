@@ -241,7 +241,7 @@
   // Boxes that draw a slanted line: an SVG line, a sloping gradient or a struck formula.
   const slopes = style => /linear-gradient\(to (top|bottom|left|right) (top|bottom|left|right)/.test(style.backgroundImage);
   // The line of a table's corner cell is drawn before one of its labels.
-  const diagonals = () => [...root.querySelectorAll('main *')].filter(element => element.matches('line, menclose[notation*="diagonalstrike"]') ||
+  const diagonals = () => [...root.querySelectorAll('main *')].filter(element => element.matches('line, menclose[notation*="diagonalstrike"], menclose[notation="northeastarrow"]') ||
     slopes(styleOf(element)) || (element.closest('td, th') && slopes(getComputedStyle(element, '::before')))).length;
   // The links with what stands where they lead. A link the page adds on purpose is marked (additions.rb). The link after a formula stands for the one printed in it.
   const links = () => {

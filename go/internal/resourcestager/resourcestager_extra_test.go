@@ -40,6 +40,7 @@ func fakeRepo(t *testing.T) string {
 	write(t, root, "tex/.hidden/x.sty", "hidden")
 	write(t, root, "schemas/s.json", "{}")
 	write(t, root, "profiles/p.json", "{}")
+	write(t, root, "extensions/drawings/d.sty", "d")
 	write(t, root, "lib/relatex/x.rb", "ruby")
 	write(t, root, "lib/relatex/axe/axe.js", "js")
 	write(t, root, "go/go.mod", "module github.com/sarielhp/relatex\n\ngo 1.21\n")
@@ -64,8 +65,8 @@ func TestStageFakeRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count != 5 {
-		t.Fatalf("Stage copied %d files, want 5", count)
+	if count != 6 {
+		t.Fatalf("Stage copied %d files, want 6", count)
 	}
 	target := filepath.Join(root, dataDir)
 	data, err := os.ReadFile(filepath.Join(target, "tex", "main.sty"))

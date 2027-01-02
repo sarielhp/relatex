@@ -1,0 +1,37 @@
+\documentclass{article}
+\usepackage{tikz,tikz-cd,xcolor}\usepackage{relatex-drawings}
+\usetikzlibrary{arrows.meta,automata,backgrounds,positioning}
+\newcommand\three{\node(a) at (0,0){A};\node(b) at (2,0){B};\node(c) at (4,0){C};}
+\begin{document}
+{\tikzset{>={Stealth[reversed]}}\begin{tikzcd}[arrow style=tikz] A \arrow[r] & B \end{tikzcd}}
+
+\begin{tikzpicture}\node(a) at (0,0){A};\node[minimum width=1cm](b) at (2,0){B};\node[minimum width=1cm](c) at (4,0){C};\draw[-{Stealth[sep=2cm]}](a)--(c);\draw(b)--(c);\end{tikzpicture}
+
+\begin{tikzcd} A \arrow[r,""{name=arr-1-2,pos=.75}] & B \arrow[d,from=arr-1-2,Rightarrow] \\ & C \end{tikzcd}
+
+\begin{tikzpicture}[every node/.style={scale=.4}]\node(a) at (0,8pt){A};\node(b) at (2,8pt){B};\node(c) at (0,0){C};\node(d) at (2,0){D};\draw[->,transform canvas={yshift=-8pt}](a)--(b);\draw(a)--(c) (b)--(d);\end{tikzpicture}
+
+{\color{black}\begin{tikzpicture}\three\draw[draw=red,black,->](a)--(b);\draw[draw=blue,->](b)--(c);\end{tikzpicture}}
+
+\begin{tikzpicture}\node[scale=.01](a) at (7,0){A};\node(b) at (0,0){B};\end{tikzpicture}
+
+\begin{tikzpicture}[every node/.style={circle,fill=yellow}]\three\node(d) at (2,2){D};\begin{scope}[on background layer]\draw(a.center)--(b.center)--(c.center);\draw(b.center)--(d.center);\end{scope}\end{tikzpicture}
+
+\begin{tikzpicture}\node(a) at (0,0){A};\node(b) at (2,0){B};\draw[->](a)--(b);\draw[->,opacity=0](b) to[bend left] (a);\end{tikzpicture}
+
+\begin{tikzpicture}\node(a) at (-2,0){A};\node(b) at (2,0){B};\node(c) at (-1,-1){C};\node(d) at (1,1){D};\draw[->] (a)--(b) (c)--node[midway,above,sloped]{$f$}(d);\end{tikzpicture}
+
+\begin{tikzcd} A \arrow[r,/pgf/tips=never] & B \end{tikzcd}
+
+\begin{tikzpicture}\node(a) at (0,0){A};\node(b) at (2,0){B};\draw[>={Circle[open]},->](a)--(b);\end{tikzpicture}
+
+\begin{tikzpicture}\node[state,xscale=2](a){A};\node[state,accepting](b) at (3,0){B};\draw[->](a)--(b);\end{tikzpicture}
+
+\begin{tikzpicture}\node(a) at (0,0){A};\node(b) at (2,0){B};\node(c) at (4,0){C};\draw[-{Stealth[sep=1pt]}](a)--(b);\draw[-{Latex}](b)--(c);\end{tikzpicture}
+
+\begin{tikzpicture}\three\draw[color=red,->](a)--(b);\draw[->,blue](b)--(c);\end{tikzpicture}
+
+\begin{tikzpicture}\node(a) at (0,0){A};\node[opacity=0](b) at (2,0){B};\draw[->](a)--(b);\end{tikzpicture}
+
+\begin{tikzcd}[arrow style=tikz] A \arrow[r] & B \arrow[l, shift left=2] \end{tikzcd}
+\end{document}

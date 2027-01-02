@@ -44,6 +44,8 @@ type Options struct {
 	Formats       []string
 	Jobs          int64
 	Layout        bool
+	FoldSteps     bool // fold the long derivations of the delivered web page (decision 296)
+	OpenFormulas  bool // prepare its long formulas to open on lines of their own (decision 297)
 	LayoutViewer  bool // write layout.html, the page graphics with a button per word, and its scripts
 	Synchronize   bool
 	SourceFonts   bool

@@ -126,7 +126,7 @@ func buildTyped(input BuildInput) *Document {
 	b.buildMathTyped(input.MathDefinitions, input.MathOccurrences)
 	b.buildDocumentPageTotals()
 	projectFloats(input.FloatFrames, input.Captions, input.Equations, input.Floats, b)
-	b.openSectionsWithHeadings()
+	b.settleOwnership()
 	doc := b.assemble()
 	b.applyHintsTyped(doc, input.Hints)
 	b.runPostPasses(doc)

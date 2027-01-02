@@ -17,6 +17,7 @@ const pausedRun = "RELATEX_TEST_PAUSED_RUN"
 // A helper program is not said to have taken too long because relatex was stopped while it ran. The program still runs when relatex goes on:
 // its end must not race with the limit's.
 func TestAPauseUsesUpNoLimit(t *testing.T) {
+	t.Parallel()
 	if log := os.Getenv(pausedRun); log != "" {
 		receipt, err := RunReceipt([]string{"sleep", "2.1"}, filepath.Dir(log), log, time.Second, nil)
 		if err != nil || receipt.Timeout || receipt.Exit != 0 {

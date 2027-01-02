@@ -1,0 +1,32 @@
+\RequirePackage[pdftex]{relatex-compat}
+\documentclass{article}
+\usepackage{tikz,tikz-cd}\usetikzlibrary{arrows.meta,shapes.multipart}
+\usepackage[matrix,arrow,curve]{xy}
+\usepackage{relatex-drawings}
+\newcommand\two{\node (a) {A}; \node (b) at (2,0) {B};}
+\begin{document}
+\begin{tikzpicture}\two \draw[>={Stealth[reversed]},->] (a)--(b);\end{tikzpicture}
+
+\begin{tikzpicture}\node(a){A}; \node[font=\tiny,inner sep=0pt,minimum width=5pt] (b) at (2,0){B}; \node[font=\tiny,inner sep=0pt,minimum width=5pt] (c) at ([xshift=8pt]b.center){C};
+\draw[->,shorten >=8pt](a)--(c); \draw(b)--(c);\end{tikzpicture}
+
+\begin{tikzpicture}\two \path[preaction={draw}](a)--(b); \draw[->](a) to[bend left] (b);\end{tikzpicture}
+
+\begin{tikzpicture}\two \draw[->](a)--node[above,draw,rectangle split,rectangle split parts=2]{f\nodepart{two}g}(b);\end{tikzpicture}
+
+{\color{red}\begin{tikzpicture}\two \draw[color=black,->](a)--(b); \draw[draw=blue,->](b) to[bend left] (a);\end{tikzpicture}}
+
+\begin{tikzpicture}\node[scale=.01] (a) {A}; \node[xscale=.01] (b) at (2,0) {B}; \draw[->](a)--(b);\end{tikzpicture}
+
+\begin{tikzpicture}\two \draw[->,transform canvas={xscale=-1}](a)--(b);\end{tikzpicture}
+
+\begin{tikzcd} A \arrow[r,""{name=U,pos=.75}] & B \arrow[d,from=U,Rightarrow] \\ & C \end{tikzcd}
+
+\xymatrix{
+ A\ar[r] & B\save ;[r] **\dir{-}\restore & C
+}
+
+\begin{tikzpicture}\two \draw[>=Stealth,->] (a)--(b); \draw[>=latex,->] (b) to[bend left] (a);\end{tikzpicture}
+
+\begin{tikzpicture}\two \draw[->,transform canvas={yshift=2pt}](a)--(b); \draw[<-,shorten >=2pt,shorten <=2pt](a) to[bend left] (b);\end{tikzpicture}
+\end{document}

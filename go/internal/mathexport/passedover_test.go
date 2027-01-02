@@ -84,3 +84,12 @@ func TestABoldDecimalIsOneNumber(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// A base with an index and an exponent has three parts: a times sign between them would be a fourth.
+func TestNoSignIsPutIntoAnElementOfFixedParts(t *testing.T) {
+	root := ParseRaw(`<math><msubsup><mi>x</mi><mspace width="0.167em"/><mi>y</mi></msubsup></math>`)
+	heardWhole(root)
+	if parts := root.Elements()[0].Elements(); len(parts) != 3 {
+		t.Errorf("%d parts", len(parts))
+	}
+}

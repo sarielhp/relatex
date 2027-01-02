@@ -180,7 +180,7 @@ end
 -- mark's drawing; so is a one-symbol inline formula (no script) set by a proof environment's end code, between
 -- its end and after hooks (\hfill$\Box$). A proof environment is `proof` or one whose name says proof (not a
 -- derivation tree, prooftree), as the document knows them; this recorder finds them on its own.
-local qed_frames, qed_depth, proof_ending = {}, 0, 0
+local qed_frames, qed_depth, proof_ending = {}, 0, {}
 local PROOF_WORDS = {"proof", "beweis", "preuve", "dimostrazione", "demostracion", "demostraci\195\179n"}
 local QED_COMMANDS = {"IEEEQED", "IEEEQEDclosed", "IEEEQEDopen", "IEEEQEDhere", "squareforqed", "qedsymbol"}
 
@@ -246,8 +246,19 @@ function M.cite_print(open)
   end
 end
 
+-- The finished cells and rows of the alignments being built (their boxes are unset until the alignment ends).
+local function cells_set()
+  local unset, count = node.id("unset"), 0
+  for level = 1, tex.nest.ptr do
+    local head = tex.nest[level].head
+    for _ in node.traverse_id(unset, head and head.next) do count = count + 1 end
+  end
+  return count
+end
+
 function M.proof_ending(open)
-  proof_ending = math.max(0, proof_ending + (open and 1 or -1))
+  if not open then table.remove(proof_ending) return end
+  proof_ending[#proof_ending + 1] = {level = tex.nest.ptr, cells = cells_set()}
 end
 
 local function proof_environment(name)
@@ -290,12 +301,29 @@ function M.qed_hooks()
   tex.sprint(luatexbase.registernumber("catcodetable@atletter"), table.concat(hooks))
 end
 
+-- Whether the formula being set stands in a cell the end code began: in a later cell of a table that was open (one closed since
+-- took its cells with it, and the mark stands behind it), or in a table begun since, which shows as a list of rows with a row and
+-- a cell on it. A \tag set in a formula is in no table.
+local function in_new_cell(from)
+  if cells_set() > from.cells then return true end
+  local names = tex.getmodevalues()
+  local function inner(level, name)
+    local mode = tex.nest[level].mode
+    return mode < 0 and names[-mode] == name
+  end
+  for level = from.level + 1, tex.nest.ptr - 2 do
+    if inner(level, "vertical") and inner(level + 1, "horizontal") and inner(level + 2, "horizontal") then return true end
+  end
+  return false
+end
+
 -- Whether a list is a QED mark: built inside a mark command, or the one-symbol formula of a proof's end code.
 local function qed_mark(head, style)
   if qed_depth > 0 then qed_math_seen = true; return true end
-  if proof_ending == 0 or style == "display" or style == "crampeddisplay" or not head or head.next then return false end
+  if #proof_ending == 0 or style == "display" or style == "crampeddisplay" or not head or head.next then return false end
   if head.id ~= node.id("noad") or head.sub or head.sup then return false end
-  return head.nucleus ~= nil and head.nucleus.id == node.id("math_char")
+  if head.nucleus == nil or head.nucleus.id ~= node.id("math_char") then return false end
+  return not in_new_cell(proof_ending[#proof_ending])
 end
 
 -- A display's tag is typeset by amsmath's \maketag@@@ (every form: \tag, \tag*, an automatic

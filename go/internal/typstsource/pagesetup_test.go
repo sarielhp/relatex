@@ -216,6 +216,10 @@ func TestSanityGuard(t *testing.T) {
 	if got := pagesetup.SanePageSetup(thin); !got.Fallback || got.Right != pagesetup.DefaultMarginPt || got.Left != 54 {
 		t.Errorf("thin right margin = %+v, want only that side replaced", got)
 	}
+	small := pagesetup.PageSetup{Width: 360, Height: 576, Left: 31.17, Right: 29.9, Top: 46.69, Bottom: 47.62, Columns: 1}
+	if got := pagesetup.SanePageSetup(small); !reflect.DeepEqual(got, small) {
+		t.Errorf("the margins of a small page (books/0014) changed: %+v", got)
+	}
 }
 
 // The body pitch and the paragraph indent are read off the word boxes.

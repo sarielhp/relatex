@@ -37,8 +37,8 @@ func diagonalDots(row *Node) {
 	if row.Name != "mrow" {
 		return
 	}
-	for index := 0; index+5 <= len(row.Elements()); index++ {
-		parts := row.Elements()
+	parts := row.Elements()
+	for index := 0; index+5 <= len(parts); index++ {
 		pieces := [3]textPiece{}
 		found := gapWidth(parts[index+1]) != "" && gapWidth(parts[index+1]) == gapWidth(parts[index+3])
 		for number := range pieces {
@@ -62,6 +62,7 @@ func diagonalDots(row *Node) {
 		kept := append([]*Node{}, parts[:index]...)
 		kept = append(kept, parts[index+1], box, parts[index+3])
 		row.setElements(append(kept, parts[index+5:]...))
+		parts = row.Elements()
 	}
 }
 

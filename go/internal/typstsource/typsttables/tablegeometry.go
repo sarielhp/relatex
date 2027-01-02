@@ -42,6 +42,8 @@ type tableGeometry struct {
 	places        map[int64]string        // where the text of a cell of several rows, or a turned one, stands down them (recordedPlaces)
 	aligns        []string                // each column's alignment (tableAlignments)
 	paint         *tablePaint             // the coloured boxes of the cells (paintOf)
+	bars          map[int64][]innerBar    // the bars an author drew in the cells (takeInnerBars)
+	sides         map[string]sideInset    // the space LaTeX left beside the text of the cells (printedSides)
 }
 
 // cellInset is one cell's insets in points, rounded to hundredths: the horizontal padding, and above and below its text
@@ -56,8 +58,7 @@ func tableGeometryFor(grid *paperdoc.Grid, cells []*paperdoc.Cell, columns int, 
 	if columns <= 0 {
 		return nil
 	}
-	preamble, _ := grid.Extra["native_preamble"].(string)
-	left, right, ok := suppressedSides(preamble, columns)
+	left, right, ok := suppressedSides(preambleOf(grid), columns)
 	if !ok {
 		return nil
 	}
@@ -82,6 +83,11 @@ func tableGeometryFor(grid *paperdoc.Grid, cells []*paperdoc.Cell, columns int, 
 	geometry.aligns = tableAlignments(cells, columns)
 	geometry.setInsetAndStrut(cells, nested)
 	return geometry
+}
+
+func preambleOf(grid *paperdoc.Grid) string {
+	preamble, _ := grid.Extra["native_preamble"].(string)
+	return preamble
 }
 
 // setWidths records a wrapped grid's fixed column widths when it is nested or
@@ -387,22 +393,28 @@ func (geometry *tableGeometry) cellInset(cell *paperdoc.Cell) cellInset {
 	if geometry == nil || cell == nil {
 		return cellInset{}
 	}
-	pad := cellPaddingPT(cell, geometry.defaultPadPT) * geometry.scale
-	left, right := pad, pad
-	if pad <= 0 {
-		left, right = 0, 0
-	} else {
-		column := ReqInt(cell.Column, "column")
-		if column >= 0 && column < len(geometry.suppressLeft) && geometry.suppressLeft[column] {
-			left = 0
-		}
-		last := column + ReqInt(cell.Colspan, "colspan") - 1
-		if last >= 0 && last < len(geometry.suppressRight) && geometry.suppressRight[last] {
-			right = 0
-		}
+	side, known := geometry.sides[text.PtrText(cell.ID)]
+	if !known {
+		side = geometry.padding(cell)
 	}
 	top, bottom := geometry.verticalInset(cell)
-	return cellInset{left: round2(left), right: round2(right), top: round2(top * geometry.scale), bottom: round2(bottom * geometry.scale)}
+	return cellInset{left: round2(side.left * geometry.scale), right: round2(side.right * geometry.scale),
+		top: round2(top * geometry.scale), bottom: round2(bottom * geometry.scale)}
+}
+
+// padding is the recorded \tabcolsep on each side of a cell that the preamble leaves it.
+func (geometry *tableGeometry) padding(cell *paperdoc.Cell) sideInset {
+	pad := max(cellPaddingPT(cell, geometry.defaultPadPT), 0)
+	side := sideInset{pad, pad}
+	first := ReqInt(cell.Column, "column")
+	last := first + ReqInt(cell.Colspan, "colspan") - 1
+	if first >= 0 && first < len(geometry.suppressLeft) && geometry.suppressLeft[first] {
+		side.left = 0
+	}
+	if last >= 0 && last < len(geometry.suppressRight) && geometry.suppressRight[last] {
+		side.right = 0
+	}
+	return side
 }
 
 // verticalInset is the space above and below a cell's text beyond its line box: what LaTeX left round the rows it

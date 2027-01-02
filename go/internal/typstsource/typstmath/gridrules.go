@@ -281,12 +281,7 @@ func (m *MathWriter) framed(stack *xmltree.Node) (string, bool) {
 	if len(inside) != 1 && !framedLine(inside, sides) {
 		return "", false
 	}
-	body := m.sized(min(m.size, textSize), func() string { return m.sequence(inside) })
-	if m.size == displaySize {
-		body = "display(" + argument(body) + ")"
-	}
-	return "#box(stroke: " + drawnLength(ruleStroke) + ", inset: " + drawnLength(frameInset) +
-		")[#set par(leading: 0pt);$" + body + "$]\"\"", true
+	return m.frameBox(func() string { return m.sequence(inside) }), true
 }
 
 // framedLine reports whether the pieces inside the two sides are a line of words (\fbox{one \textit{two} three}): on one

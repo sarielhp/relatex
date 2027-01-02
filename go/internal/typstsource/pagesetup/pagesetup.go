@@ -88,6 +88,8 @@ type PageSetup struct {
 	footerExpr       string        // the footer expression, likewise
 	FolioOffset      int           // the printed page number less the page's place in the document, as the head or foot prints it
 	MainHeading      string        // the heading that opens the page numbered 1 behind a front matter, "" for none (mainmatter.go)
+	restartBlock     string        // the block that opens the pages numbered under a prefix, "" for none (restart.go)
+	restartPrefix    string        // that prefix
 	headsLeft        *HeadsLeftOut // the recorded heads and feet that the two do not print (furnleft.go)
 	Heads            *HeadNames    // the names of headings that the heads print and their header and footer (furnheads.go), nil for none
 	Pitch            float64       // the body text's baseline pitch in points, 0 when not measured
@@ -188,7 +190,7 @@ func addRecordedFurniture(setup *PageSetup, data LayoutData, pages []LayoutPage,
 	document *paperdoc.Document, pageNumbers map[int64]string) {
 	rows, headings := documentDecorations(document), furnHeadings(document, data.Printed)
 	record, styles := furnRecordOf(rows), furnStylesOf(rows)
-	furnPages := furniturePages(data.First, pages, mainStart, record != nil)
+	furnPages := beforeRestart(furniturePages(data.First, pages, mainStart, record != nil), document, data.Printed, pageNumbers)
 	read := func(furnPages []LayoutPage, mark func([]LayoutPage, []map[string][]furnLine)) furnPattern {
 		furniture := furnitureFromPagesWithNumbers(furnPages, *setup, furnRecordedPages(furnPages, record, styles), furnRecordLastPage(record), pageNumbers, mark)
 		if record != nil {
@@ -199,7 +201,10 @@ func addRecordedFurniture(setup *PageSetup, data LayoutData, pages []LayoutPage,
 	furniture := read(furnPages, nil)
 	setup.headerExpr, setup.footerExpr = furniture.bandExpr("head"), furniture.bandExpr("foot")
 	setup.FolioOffset = furniture.offset
-	defer func() { countFromMain(setup, document, data.Printed) }()
+	defer func() {
+		countFromMain(setup, document, data.Printed)
+		countFromRestart(setup, document, data.Printed)
+	}()
 	if record == nil {
 		return
 	}

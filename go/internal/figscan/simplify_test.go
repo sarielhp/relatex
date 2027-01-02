@@ -56,6 +56,7 @@ func TestSimplifyClosedKeepsCorners(t *testing.T) {
 
 // A long path that runs between the same three points has as many corners as points; it is given up at once.
 func TestSimplifyAPathThatComesBack(t *testing.T) {
+	t.Parallel()
 	corners := []Point{{10, 10}, {90, 10}, {50, 90}}
 	points := make([]Point, 0, 100_000)
 	for index := range cap(points) {

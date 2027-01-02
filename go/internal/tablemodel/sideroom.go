@@ -120,7 +120,7 @@ func (r *TableRecords) SideSpace(cell map[string]any) (left, right float64) {
 // one for text that stands out of its cell, or for a paragraph of its own width in it.
 func (r *TableRecords) RecordedSpace(cell map[string]any) (left, right float64) {
 	left, right = r.SideSpace(cell)
-	if left < 0 || truthy(fetchOr(cell, "wrap", true)) {
+	if left < 0 || truthy(fetchOr(cell, "wrap", true)) || withoutRoom(cell) {
 		recorded := number(fetchOr(cell, "padding_sp", int64(0)))
 		return recorded, recorded
 	}
@@ -134,9 +134,13 @@ func (r *TableRecords) RecordedSpace(cell map[string]any) (left, right float64) 
 // lines with less room at both sides are none: a \shortstack in a \makecell stands between two @{} (papers3/0829).
 func (spaces sideSpaces) of(cell map[string]any) (left, right float64) {
 	recorded := number(fetchOr(cell, "padding_sp", int64(0)))
+	whole := recorded
+	if withoutRoom(cell) {
+		whole = 0
+	}
 	room, printed := spaces[cell["source_cell"]]
 	if !printed || !textAlone(cell) {
-		return recorded, recorded
+		return whole, whole
 	}
 	narrow, wraps := math.Min(room.left, room.right), truthy(fetchOr(cell, "wrap", true))
 	if math.Max(room.left, room.right) < -sideRoomSlack || wraps && ownWidth(cell, room, recorded) {
@@ -144,7 +148,7 @@ func (spaces sideSpaces) of(cell map[string]any) (left, right float64) {
 	}
 	centred := slices.Contains([]any{"c", "center"}, fetchOr(cell, "alignment", "l"))
 	if wraps && !(centred && math.Max(room.left, room.right) <= recorded-sideRoomSlack) || narrow < -sideRoomSlack || narrow > recorded-sideRoomSlack {
-		return recorded, recorded
+		return whole, whole
 	}
 	left, right = math.Max(room.left, 0), math.Max(room.right, 0)
 	if !centred {
@@ -156,6 +160,13 @@ func (spaces sideSpaces) of(cell map[string]any) (left, right float64) {
 		return wide, narrow
 	}
 	return narrow, wide
+}
+
+// withoutRoom is whether a cell is narrower than two times its recorded space, which is then not there: an empty cell between two @{}, or
+// one with an italic letter that leans out of it, made its column wider than the print's (the truth tables of books/0014).
+func withoutRoom(cell map[string]any) bool {
+	width := number(fetchOr(cell, "width_sp", int64(0)))
+	return width > 0 && width < 2*number(fetchOr(cell, "padding_sp", int64(0)))
 }
 
 // textAlone is whether a cell holds only what the ink is read of: text, formulas and tables.

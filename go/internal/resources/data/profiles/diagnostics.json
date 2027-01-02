@@ -352,6 +352,10 @@
       "level": "warning",
       "summary": "A block printed inside another section than the one that owns it (a page-1 affiliation note, a later section's rule) belongs to the section where it is printed."
     },
+    "structure.list_items_unrecorded": {
+      "level": "warning",
+      "summary": "A list holds a list or a theorem outside its recorded items (for example an environment of another name runs the \\item (\\newenvironment{hint}[1]{\\item[#1]}{})); the material stays in order, beside or inside the items."
+    },
     "structure.proof_inferred": {
       "level": "whatever",
       "summary": "Proofs written without an environment, a paragraph opened by a styled Proof heading and a later paragraph of the same section ending in a QED mark, are marked as proofs (decision 177)."
@@ -486,7 +490,7 @@
     },
     "math.stroke_unread": {
       "level": "warning",
-      "summary": "A formula has a line drawn with LaTeX's line fonts that is no \\cancel, \\bcancel or \\xcancel over a part of it (the arrow of \\cancelto, a word struck out in text, a \\line of the author's own); the line is not shown or read, the rest of the formula is."
+      "summary": "A formula has a line drawn with LaTeX's line fonts that is no \\cancel, \\bcancel, \\xcancel or \\cancelto over a part of it (a word struck out in text, a \\line of the author's own); the line is not shown or read, the rest of the formula is."
     },
     "table.span_flattened": {
       "level": "warning",
@@ -586,7 +590,7 @@
     },
     "figure.citation_link_lost": {
       "level": "warning",
-      "summary": "A citation TeX set inside a picture could not be carried into its drawing's SVG; the citation prints as plain text in the drawing."
+      "summary": "A citation or reference TeX set inside a picture could not be carried into its drawing's SVG; it prints as plain text in the drawing."
     },
     "citation.unlinked_in_math": {
       "level": "alert",

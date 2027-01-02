@@ -25,6 +25,8 @@ func TestAltTextSectionIsValidated(t *testing.T) {
 		`{"alt_text": {"model": ""}}`:                    `"alt_text.model" must be null or a name`,
 		`{"alt_text": {"timeout_seconds": 3601}}`:        `"alt_text.timeout_seconds" must be`,
 		`{"alt_text": {"command": ["a", 3]}}`:            `"alt_text.command" must be`,
+		`{"alt_text": {"drawings_first": "yes"}}`:        `"alt_text.drawings_first" must be true or false`,
+		`{"alt_text": {"drawings_first": true}}`:         "",
 		`{"alt_text": {"uploads": true}, "x": 1}`:        `unknown setting "x"`,
 		`{"alt_text": {"model": null, "uploads": true}}`: "",
 	}
@@ -64,8 +66,12 @@ func TestAltTextSettingsFromConfig(t *testing.T) {
 	if !got.uploads || got.model != "describe" || got.command[0] != filepath.Join(home, "bin/describe") || got.command[1] != "-q" {
 		t.Errorf("settings %+v", got)
 	}
-	if defaults := altTextSettings(configDefaults()); len(defaults.command) != 0 || !defaults.uploads {
-		t.Errorf("defaults %+v: no command, uploads assumed", defaults)
+	if defaults := altTextSettings(configDefaults()); len(defaults.command) != 0 || !defaults.uploads || defaults.drawingsFirst {
+		t.Errorf("defaults %+v: no command, uploads assumed, drawings not first", defaults)
+	}
+	first := altTextSettings(mergeSettings(configDefaults(), readConfig(writeConfig(t, `{"alt_text": {"drawings_first": true}}`))))
+	if !first.drawingsFirst {
+		t.Errorf("drawings_first was not read: %+v", first)
 	}
 }
 

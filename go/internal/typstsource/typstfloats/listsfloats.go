@@ -39,7 +39,11 @@ func List(ctx *core.Ctx, env core.Env, node *paperdoc.Node) string {
 	items := []renderedItem{}
 	ctx.Scope.NestedList(func() []string {
 		for _, item := range ctx.ChildNodes(node) {
-			body, label, labelText, mathMarker, mathLabel := listItem(ctx, env, item, ordered, node.Type == "unordered_list")
+			outer := 0
+			if parts := ctx.ChildNodes(item); node.Type == "unordered_list" && len(items) == 0 && len(parts) > 0 {
+				outer = outerBulletSkip(ctx, node, parts[0])
+			}
+			body, label, labelText, mathMarker, mathLabel := listItem(ctx, env, item, ordered, node.Type == "unordered_list", outer)
 			items = append(items, renderedItem{body, label, labelText, mathMarker, mathLabel})
 		}
 		return nil
@@ -248,7 +252,7 @@ func explicitListLabel(form *itemLabelForm) bool {
 // unordered item may carry an explicit label of its own (explicitListLabel) or print the
 // list's marker as a formula span: either is the item's label, not its text. A math
 // label ($(i=1)$ …) stays in the body: it is the item's label, so no bullet prints.
-func listItem(ctx *core.Ctx, env core.Env, item *paperdoc.Node, ordered, explicit bool) (string, *itemLabelForm, string, string, bool) {
+func listItem(ctx *core.Ctx, env core.Env, item *paperdoc.Node, ordered, explicit bool, outer int) (string, *itemLabelForm, string, string, bool) {
 	parts := ctx.ChildNodes(item)
 	if len(parts) == 0 || parts[0].Type != "paragraph" {
 		return ctx.Renderer().RenderNodes(ctx, item.Children, env), nil, "", "", false
@@ -256,7 +260,7 @@ func listItem(ctx *core.Ctx, env core.Env, item *paperdoc.Node, ordered, explici
 	first, rest := parts[0], parts[1:]
 	text := markup.Marked(first)
 	// A theorem's head opening this item is not part of the item's own text.
-	base := ctx.Theorems.HeadSkip(first.ID)
+	base := ctx.Theorems.HeadSkip(first.ID) + outer
 	if base > 0 {
 		text = string([]rune(text)[base:])
 	}

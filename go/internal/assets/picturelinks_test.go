@@ -60,6 +60,19 @@ func TestLinkedGlyphOutlinesBecomeOneLink(t *testing.T) {
 	}
 }
 
+// The words of a link are texts and its spaces outlines: one link, which says both.
+func TestPiecesOfOneLinkAreJoined(t *testing.T) {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" width="60pt" height="20pt" viewBox="0 0 60 20">` +
+		`<text font-size='10' y='15'><tspan x='2'>C</tspan></text>` + "\n" + `<use data-text=" " transform="matrix(7,0,0,-7,9,15)"/>` + "\n" +
+		`<text font-size='10' y='15'><tspan x='13'>2</tspan></text>` +
+		`<text font-size='10' y='15'><tspan x='40'>C</tspan></text></svg>`
+	got := wrapLinksIn(t, svg, []pictureCitationLink{{key: "chapter.2", target: "n-two", rect: [4]float64{1, 5, 22, 17}},
+		{key: "chapter.3", target: "n-three", rect: [4]float64{38, 5, 50, 17}}})
+	if strings.Count(got, "<a ") != 2 || !strings.Contains(got, `aria-label='C 2'`) || strings.Count(got, "aria-label") != 1 {
+		t.Errorf("want one link named \"C 2\" and another one: %s", got)
+	}
+}
+
 func TestCitationAnnotationsReadFromQpdfJSON(t *testing.T) {
 	data := []byte(`{"pages":[{"object":"3 0 R","pageposfrom1":1}],` +
 		`"qpdf":["0",{"obj:3 0 R":{"value":{"/Annots":["5 0 R"],"/MediaBox":[0,0,612,792]}},` +
@@ -73,7 +86,7 @@ func TestCitationAnnotationsReadFromQpdfJSON(t *testing.T) {
 		t.Fatalf("want one annotation, got %v", got)
 	}
 	want := [4]float64{268.518, 792 - 636.971, 275.492, 792 - 628.344}
-	if got[0].page != 1 || got[0].key != "pickey" {
+	if got[0].page != 1 || got[0].key != "cite.pickey" {
 		t.Fatalf("want page 1 cite.pickey, got %+v", got[0])
 	}
 	for index := range want {
@@ -90,11 +103,11 @@ func TestCitationEntryTargetsSkipAKeyTwoEntriesAnchor(t *testing.T) {
 		map[string]any{"key": "twice", "blocks": []any{"n-3"}},
 	}}}
 	targets := citationEntryTargets(document)
-	if targets["once"] != "n-1" {
-		t.Errorf("once: %q", targets["once"])
+	if targets["cite.once"] != "n-1" {
+		t.Errorf("once: %q", targets["cite.once"])
 	}
-	if _, found := targets["twice"]; found {
-		t.Errorf("twice (two entries) got target %q", targets["twice"])
+	if _, found := targets["cite.twice"]; found {
+		t.Errorf("twice (two entries) got target %q", targets["cite.twice"])
 	}
 }
 
@@ -191,7 +204,7 @@ func TestPictureLinksMatchPerPlacement(t *testing.T) {
 	if len(byPlacement["p2"]) != 1 || byPlacement["p2"][0].key != "otherkey" {
 		t.Fatalf("p2 links = %+v", byPlacement["p2"])
 	}
-	if failure := wrapPictureAssetLinks(ref, byPlacement); failure != "" {
+	if failure := wrapPictureAssetLinks(ref, byPlacement, &pageWords{}); failure != "" {
 		t.Fatalf("wrap failed: %s", failure)
 	}
 	_, displays := ref.readDisplays()
@@ -223,7 +236,7 @@ func TestPictureLinkLossWarnsWhenNoGlyphMatches(t *testing.T) {
 		`<text font-size='10' y='15'><tspan x='2'>L</tspan></text></svg>`
 	ref := pictureAssetRef{sha: sha, raw: pictureAssetForTest(map[string]string{"p1": far})}
 	byPlacement := map[string][]pictureCitationLink{"p1": {{key: "pickey", target: "n-pick", rect: [4]float64{11, 5, 22, 17}}}}
-	failure := wrapPictureAssetLinks(ref, byPlacement)
+	failure := wrapPictureAssetLinks(ref, byPlacement, &pageWords{})
 	if !strings.Contains(failure, "no glyph") {
 		t.Fatalf("want a no-glyph failure, got %q", failure)
 	}
@@ -252,7 +265,7 @@ func TestPictureLinkLossWarnsWhenAnnotationsUnreadable(t *testing.T) {
 	}
 	pictures := map[string][]DrawnPicture{"rendered/" + sha + ".pdf": {{Page: 1, Box: [4]float64{0, 0, 60, 20}, PlacementID: "p1"}}}
 	diags := pictureLinkDiagnostics(t)
-	addPictureLinks(filepath.Join(t.TempDir(), "missing.pdf"), document,
+	addPictureLinks(PrintedLinks{PDF: filepath.Join(t.TempDir(), "missing.pdf")}, document,
 		map[string][]byte{"rendered/" + sha + ".pdf": crop}, pictures, diags)
 	entries := diags.Entries()
 	if len(entries) != 1 {
@@ -261,5 +274,15 @@ func TestPictureLinkLossWarnsWhenAnnotationsUnreadable(t *testing.T) {
 	message := entries[0].(map[string]any)["message"].(string)
 	if !strings.Contains(message, "could not be read") || !strings.Contains(message, "qpdf") {
 		t.Fatalf("diagnostic does not name the unreadable PDF: %s", message)
+	}
+}
+
+// A place of another file is none of this document, whatever its name.
+func TestALinkToAnotherFileHasNoDestinationHere(t *testing.T) {
+	same := func(value any) any { return value }
+	for kind, want := range map[string]bool{"/GoTo": true, "/GoToR": false} {
+		if got, ok := linkDestination(map[string]any{"/A": map[string]any{"/S": kind, "/D": "u:section.1"}}, same); ok != want {
+			t.Errorf("%s: %q %v", kind, got, ok)
+		}
 	}
 }

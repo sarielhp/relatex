@@ -15,6 +15,7 @@ const pausedStage = "RELATEX_TEST_PAUSED_STAGE"
 
 // A browser stage is not said to have taken too long because relatex was stopped (the load control) for longer than the stage's limit.
 func TestAPauseUsesUpNoStage(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(pausedStage) != "" {
 		dog := startWatchdog(newStagePlan(0, func() float64 { return 0 }))
 		defer dog.halt()

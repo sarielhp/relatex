@@ -1,8 +1,6 @@
 package html
 
 import (
-	"regexp"
-
 	"github.com/sarielhp/relatex/internal/htmlkit"
 	"github.com/sarielhp/relatex/internal/paperdoc"
 	"github.com/sarielhp/relatex/internal/rubynum"
@@ -132,9 +130,6 @@ func (p *Paper) cellPart(id string) (kind string, start int64) {
 	return node.Type, int64(first)
 }
 
-// startSpace is a space or a phantom that begins a formula: the page has it already.
-var startSpace = regexp.MustCompile(`^(?:<math\b[^>]*>|<semantics>|<mrow>|<mstyle\b[^>]*>|<mpadded\b[^>]*>)*<(?:mspace|mphantom)\b`)
-
 // cellIndent is the style of the space an author set beside the text of a rich cell (tablemodel.CellIndent). The space a formula
 // begins or ends with is in the formula.
 func (p *Paper) cellIndent(records *tablemodel.TableRecords, cell map[string]any, typed *paperdoc.Cell) string {
@@ -144,13 +139,13 @@ func (p *Paper) cellIndent(records *tablemodel.TableRecords, cell map[string]any
 	indent, scale := records.Indent(cell), p.tableScale()
 	first, last := p.cellFormula(typed.Content[0]), p.cellFormula(typed.Content[len(typed.Content)-1])
 	switch {
-	case startSpace.MatchString(first):
+	case tablemodel.SpaceBefore(first):
 		return ""
 	case records.StandsOut(cell):
 		return movedText(scale, indent, cell)
 	case indent.Left > 0:
 		return ";box-sizing:border-box;padding-left:" + scale.Length(indent.Left)
-	case indent.Right > 0 && !endSpace.MatchString(last):
+	case indent.Right > 0 && !tablemodel.SpaceAfter(last):
 		return ";box-sizing:border-box;padding-right:" + scale.Length(indent.Right)
 	case indent.First > 0 && len(typed.Children) == 0:
 		return ";text-indent:" + scale.Length(indent.First)

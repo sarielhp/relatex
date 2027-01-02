@@ -2,6 +2,7 @@ package tablemodel
 
 import (
 	"math"
+	"regexp"
 	"slices"
 )
 
@@ -33,6 +34,27 @@ func (r *TableRecords) Indent(cell map[string]any) CellIndent {
 		return CellIndent{Left: beyondSlack(shift), Right: beyondSlack(-shift)}
 	}
 	return CellIndent{}
+}
+
+var startSpace = regexp.MustCompile(`^(?:<math\b[^>]*>|<semantics>|<mrow>|<mstyle\b[^>]*>|<mpadded\b[^>]*>)*<(?:mspace|mphantom)\b`)
+
+// SpaceBefore is whether a formula begins with a space or a phantom, which it has in every output already.
+func SpaceBefore(mathml string) bool { return startSpace.MatchString(mathml) }
+
+var endSpace = regexp.MustCompile(`(?:<mspace\b[^>]*>(?:</mspace>)?|</mphantom>|<mtext>(?:\x{a0}|&#xA0;|&nbsp;)</mtext>)(?:</(?:mrow|mstyle|mpadded)>)*(?:<annotation|</semantics>|</math>)`)
+
+// SpaceAfter is whether a formula ends with one.
+func SpaceAfter(mathml string) bool { return endSpace.MatchString(mathml) }
+
+// PrintedRoom is the space in sp between the text of a cell of one line and the two sides of the cell; ok is false where the text is not
+// all that the cell prints, or stands out of it.
+func (r *TableRecords) PrintedRoom(cell map[string]any) (left, right float64, ok bool) {
+	r.SideSpace(cell)
+	room, printed := r.sides[cell["source_cell"]]
+	if !printed || !wordsAlone(cell) || truthy(fetchOr(cell, "wrap", true)) || math.Min(room.left, room.right) < 0 || r.TurnOf(cell).Turned() {
+		return 0, 0, false
+	}
+	return room.left, room.right, true
 }
 
 // beyondSlack is a space that is more than the inaccuracy of a printed place, else none.

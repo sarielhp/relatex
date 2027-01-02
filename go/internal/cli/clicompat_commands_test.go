@@ -46,6 +46,7 @@ func commandCases() []commandCase {
 			[]string{"out"}},
 		{"alt draft", []string{"alt", "draft", "--output", "D", "--allow-upload", "--limit", "3", "--redraft", "P"},
 			[]string{"alt", "draft"}, []string{"P"}},
+		{"alt draft drawings", []string{"alt", "draft", "--drawings", "P"}, []string{"alt", "draft"}, []string{"P"}},
 		{"alt review", []string{"alt", "review", "P", "-o", "D"}, []string{"alt", "review"}, []string{"P"}},
 		{"alt accept", []string{"alt", "accept", "a", "b", "--paper", "P"}, []string{"alt", "accept"}, []string{"a", "b"}},
 		{"alt import", []string{"alt", "import", "saved.toml", "P"}, []string{"alt", "import"}, []string{"saved.toml", "P"}},

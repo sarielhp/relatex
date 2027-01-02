@@ -170,7 +170,7 @@ func addCaptionHeadsTyped(found SemanticReportResult, printedEnabled bool, facts
 	}
 }
 
-// HeadingNumberText is a printed heading number without its spaces around and its trailing period.
+// HeadingNumberText is a printed heading number without its spaces around, its ornament and its trailing period.
 func HeadingNumberText(text string) string {
-	return strings.TrimSuffix(strings.TrimSpace(text), ".")
+	return strings.TrimSuffix(strings.TrimSpace(paperdoc.NumberAlone(text)), ".")
 }

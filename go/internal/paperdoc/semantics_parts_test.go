@@ -77,6 +77,23 @@ func TestParseHeadingParts(t *testing.T) {
 			printed: new("A"),
 			want:    HeadingParts{Number: "A", Title: "Survey"},
 		},
+		{
+			name:    "a word in capitals that the number's letter opens (books/0014)",
+			text:    "APPENDIX A Symbolic notation",
+			printed: new("A"),
+			want:    HeadingParts{Number: "A", Title: "APPENDIX A Symbolic notation"},
+		},
+		{
+			name: "a title in capitals",
+			text: "ACKNOWLEDGMENTS",
+			want: HeadingParts{Title: "ACKNOWLEDGMENTS"},
+		},
+		{
+			name:    "a number set against its title",
+			text:    "AProofs",
+			printed: new("A"),
+			want:    HeadingParts{Number: "A", Title: "Proofs"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

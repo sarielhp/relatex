@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage{tikz,tikz-cd}\usetikzlibrary{arrows.meta,decorations.markings,shapes.multipart}
+\usepackage{relatex-drawings}
+\newcommand\three{\node (a) {A}; \node (b) at (2,0) {B}; \node (c) at (4,0) {C};}
+\begin{document}
+\begin{tikzpicture}\three \draw[->,shorten >=2cm] (a)--(c); \draw[->] (b)--(c);\end{tikzpicture}
+
+\begin{tikzpicture}\three \draw[-{Stealth[reversed]}] (a)--(b); \draw (b)--(c);\end{tikzpicture}
+
+\begin{tikzcd} A \arrow[r,crossing over,"f"] & B \end{tikzcd}
+
+\begin{tikzpicture}\node[draw,rectangle split,rectangle split parts=2] (a) {Input\nodepart{two}Output}; \node (b) at (3,0) {B}; \draw[->] (a)--(b);\end{tikzpicture}
+
+{\color{red}\begin{tikzpicture}\three \draw[draw=black,->] (a)--(b); \draw[draw=blue,->] (b)--(c); \draw[->] (a) to[bend left] (c);\end{tikzpicture}}
+
+\begin{tikzpicture}\node[scale=.05] (a) {A}; \node (b) at (2,0) {B}; \draw[->] (a)--(b);\end{tikzpicture}
+
+\begin{tikzpicture}[mid/.style={postaction={decorate},decoration={markings,mark=at position .5 with {\arrow{<}}}}]\three \draw[mid] (a)--(b); \draw (b)--(c);\end{tikzpicture}
+
+\begin{tikzpicture}\three \draw[draw=blue,->,shorten >=2pt,red] (a)--(b); \draw[->] (b)--(c);\end{tikzpicture}
+
+\begin{tikzpicture}\node (a) {Section \ref{none}}; \node (b) at (4,0) {B}; \draw[->] (a)--(b);\end{tikzpicture}
+\end{document}

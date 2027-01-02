@@ -45,10 +45,10 @@ func outline(object ojson.Object, indent string, depth int) string {
 			if depth > 0 {
 				out.WriteString(indent + key + ":\n" + outline(value, indent+"  ", depth-1))
 			} else {
-				fmt.Fprintf(&out, "%s%s: %s\n", indent, key, countOf(len(value), "field"))
+				fmt.Fprintf(&out, "%s%s: %s\n", indent, key, countText(len(value), "field"))
 			}
 		case map[string]any:
-			fmt.Fprintf(&out, "%s%s: %s\n", indent, key, countOf(len(value), "field"))
+			fmt.Fprintf(&out, "%s%s: %s\n", indent, key, countText(len(value), "field"))
 		case []any:
 			out.WriteString(indent + key + ": " + listText(value) + "\n")
 		default:
@@ -56,14 +56,6 @@ func outline(object ojson.Object, indent string, depth int) string {
 		}
 	}
 	return out.String()
-}
-
-// countOf is "1 field", "3 fields".
-func countOf(count int, noun string) string {
-	if count == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", count, noun)
 }
 
 // scalarText is a scalar as a person reads it, long text shortened.
@@ -84,12 +76,12 @@ func listText(list []any) string {
 		return "none"
 	}
 	if len(list) > listedItems {
-		return countOf(len(list), "item")
+		return countText(len(list), "item")
 	}
 	parts := make([]string, len(list))
 	for index, item := range list {
 		if _, scalar := item.(ojson.Object); scalar {
-			return countOf(len(list), "entry")
+			return countText(len(list), "entry")
 		}
 		parts[index] = scalarText(item)
 	}
@@ -131,7 +123,7 @@ func problemLines(label string, list []any) string {
 	if len(list) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("  %s: %s\n%s", label, countOf(len(list), "entry"), entries(list, "    "))
+	return fmt.Sprintf("  %s: %s\n%s", label, countText(len(list), "entry"), entries(list, "    "))
 }
 
 // exportHuman is what an export or reconstruct did: the format, where the directory is, the losses.
@@ -170,7 +162,7 @@ func inspectHuman(result ojson.Object) string {
 // syncHuman is the words a query found, one line each.
 func syncHuman(result ojson.Object) string {
 	matches, _ := result.Get("matches").([]any)
-	text := fmt.Sprintf("%s for the %s query\n", countOf(len(matches), "match"), toString(result.Get("direction")))
+	text := fmt.Sprintf("%s for the %s query\n", countText(len(matches), "match"), toString(result.Get("direction")))
 	text += entries(matches, "  ")
 	if editor, ok := result.Get("editor").(ojson.Object); ok {
 		text += "  editor: " + inline(editor) + "\n"
@@ -189,7 +181,7 @@ func layersHuman(result ojson.Object) string {
 	if !ok {
 		return outline(result, "", outlineDepth)
 	}
-	return outline(withoutList(result, "stages"), "", 0) + countOf(len(stages), "stage") + ":\n" + entries(stages, "  ")
+	return outline(withoutList(result, "stages"), "", 0) + countText(len(stages), "stage") + ":\n" + entries(stages, "  ")
 }
 
 // withoutList is the object without one field.

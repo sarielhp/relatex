@@ -221,7 +221,7 @@ func matchHeadingChain(runes []rune, start, levels int) (HeadingMatch, bool) {
 		}
 		separators = append(separators, end)
 		for _, after := range separators {
-			if after < len(runes) && !isASCIISpace(runes[after]) && !unicode.IsUpper(runes[after]) {
+			if after < len(runes) && !isASCIISpace(runes[after]) && !unicode.IsUpper(runes[after]) || after == end && opensCapitals(runes, end) {
 				continue
 			}
 			final := after
@@ -236,6 +236,11 @@ func matchHeadingChain(runes []rune, start, levels int) (HeadingMatch, bool) {
 		}
 	}
 	return HeadingMatch{}, false
+}
+
+// opensCapitals: a number that ends in a letter is the first letter of a word in capitals, the A of "APPENDIX A" (books/0014).
+func opensCapitals(runes []rune, end int) bool {
+	return end+1 < len(runes) && unicode.IsLetter(runes[end-1]) && unicode.IsUpper(runes[end]) && unicode.IsUpper(runes[end+1])
 }
 
 func headingChainEnds(runes []rune, start, parts, levels int) []int {

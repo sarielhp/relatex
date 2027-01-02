@@ -18,15 +18,21 @@ func ReadCrops(reading map[string]any, pdf string, glyphs PageGlyphs, diags *dia
 	return Crops{Files: files, Pictures: pictures}, nil
 }
 
+// PrintedLinks is what the links in a picture are read from: the ordinary PDF ("" when the caller already declared it unreadable), and
+// the block each destination of a label names.
+type PrintedLinks struct {
+	PDF    string
+	Labels map[string]string
+}
+
 // AddPictureText replaces outlined labels in the document's cropped pictures when possible,
-// then carries citations TeX set inside such a picture (an Inkscape pdf_tex label) into the
-// picture's display SVGs as <a> elements, read from the ordinary PDF's annotations (pdf; ""
-// means the caller already declared the PDF unreadable). Unplaceable links degrade to a
+// then carries the links TeX set inside such a picture (a citation in an Inkscape pdf_tex label, the
+// \ref of a tikzcd diagram) into the picture's display SVGs as <a> elements, read from the ordinary PDF's annotations. Unplaceable links degrade to a
 // warning diagnostic; they never fail the conversion.
-func AddPictureText(root string, document map[string]any, crops map[string][]byte, pictures map[string][]DrawnPicture, pdf string, diags *diagnostics.Diagnostics) (err error) {
+func AddPictureText(root string, document map[string]any, crops map[string][]byte, pictures map[string][]DrawnPicture, links PrintedLinks, diags *diagnostics.Diagnostics) (err error) {
 	defer stagefail.Recover(&err)
 	recordPrintedCuts(document, crops, pictures)
 	TextPictures(root, document, crops, diags)
-	addPictureLinks(pdf, document, crops, pictures, diags)
+	addPictureLinks(links, document, crops, pictures, diags)
 	return nil
 }

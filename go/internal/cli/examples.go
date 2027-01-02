@@ -129,6 +129,7 @@ func commandExamples() map[string][]clihelp.Example {
 			example("lint --accessibility paper/ --annotate review/ --review-page page/", "A marked copy of the source and an HTML review page"),
 			example("lint --accessibility paper/ --strict --json", "JSON items, exit status 1 when anything is listed"),
 		},
+		"macros": {example("macros paper/", "The author's macros: unused, defined twice, how hard to remove"), example("macros paper.zip --main main.tex --json", "The same with every definition, as JSON")},
 		"synctex": {
 			example("synctex paper/ --main main.tex --for paper.pdf", "Give the PDF another tool built relatex's word-level SyncTeX file"),
 			example("synctex paper/ --main main.tex --for paper.pdf --replace-pdf", "Replace a preview built by another engine with relatex's pair"),

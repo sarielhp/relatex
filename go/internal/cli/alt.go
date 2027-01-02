@@ -18,7 +18,7 @@ import (
 
 // altLong is the alt command's help (decision 086).
 const altLong = "Figure descriptions in DIRECTORY/" + figdesc.FileName + ", read by the next conversion:\n" +
-	"  relatex alt draft [DIRECTORY]     draft the missing ones with the configured command (alt_text.command)\n" +
+	"  relatex alt draft [DIRECTORY]     draft the missing ones with the configured command (alt_text.command); --drawings without a model\n" +
 	"  relatex alt rank [DIRECTORY]      prioritize figures to fix, optionally using a vision model\n" +
 	"  relatex alt review [DIRECTORY]    write " + alttext.ReviewName + " in the output directory: each figure with its description, each drafted math meaning\n" +
 	"  relatex alt accept NAME...|--all [DIRECTORY]  mark drafts reviewed: their text becomes yours and is never replaced\n" +
@@ -115,9 +115,9 @@ func (p altPlace) bundle() map[string]any {
 
 // altDraftRequest is what an alt draft command line asked for.
 type altDraftRequest struct {
-	output               string
-	allowUpload, redraft bool
-	limit                int64
+	output                         string
+	allowUpload, redraft, drawings bool
+	limit                          int64
 }
 
 func altSubSpec(name, description, long, usage string, options []clihelp.Option,
@@ -138,17 +138,22 @@ func altDraftSpec(root string) commandSpec {
 		integerFlag("--limit <n>", "Send at most N figures in this run; the rest wait for the next", func(value int64) { request.limit = value }),
 		switchFlag("--redraft", "Draft again figures whose draft is current (never an entry you wrote or accepted)",
 			func() { request.redraft = true }),
+		switchFlag("--drawings", "Draft the diagrams that LaTeX explains (tikz-cd, xy-pic, TikZ graphs); nothing is sent and no model is asked",
+			func() { request.drawings = true }),
 	}
 	return altSubSpec("draft",
 		"Draft a description for each figure of the last conversion that has none",
-		"Drafts a description for each figure of the last conversion that has none, with alt_text.command",
+		"Drafts a description for each figure of the last conversion that has none, with alt_text.command; --drawings describes diagrams without a model",
 		"draft [DIRECTORY] [options]", options, clihelp.MaximumNArgs(1),
 		func(rest []string) ojson.Object { return altDraft(root, rest, request) })
 }
 
 func altDraft(root string, rest []string, request altDraftRequest) ojson.Object {
-	output, allowUpload, limit, redraft := request.output, request.allowUpload, int(request.limit), request.redraft
-	place := newAltPlace(root, rest, output)
+	place := newAltPlace(root, rest, request.output)
+	if request.drawings {
+		return altDraftDrawings(root, place, request)
+	}
+	allowUpload, limit, redraft := request.allowUpload, int(request.limit), request.redraft
 	settings := altTextSettings(place.settings)
 	settings.command = defaultDescribeCommand(settings)
 	if len(settings.command) == 0 {
@@ -164,7 +169,11 @@ func altDraft(root string, rest []string, request altDraftRequest) ojson.Object 
 	approve(sidecar, settings, allowUpload)
 	drafter := &alttext.Drafter{Root: root, Product: place.output, Command: settings.command, Model: settings.model, Timeout: settings.timeout, Today: today(),
 		Env:   settings.environment(),
-		Limit: limit, Redraft: redraft, Notify: func(key, outcome string) { warn(messages, "figure "+key+": "+outcome) }}
+		Limit: limit, Redraft: redraft,
+		Notify: func(key, outcome string) { warn(messages, "figure "+key+": "+outcome) }}
+	if settings.drawingsFirst {
+		drafter.Drawings = place.drawer(document)
+	}
 	outcome, err := drafter.Run(document, sidecar)
 	if err != nil {
 		failRuntime("%v", err)
@@ -176,6 +185,11 @@ func altDraft(root string, rest []string, request altDraftRequest) ojson.Object 
 	for _, key := range outcome.TooLong {
 		warn(messages, "alt.too_long: figure "+key+": the draft is over the length limits after asking again; shorten it in review")
 	}
+	return draftReport(sidecar, outcome, status)
+}
+
+// draftReport is the report of an alt draft run.
+func draftReport(sidecar *figdesc.Sidecar, outcome alttext.Outcome, status string) ojson.Object {
 	return ojson.Object{{"status", status}, {"sidecar", sidecar.Path}, {"drafted", names(outcome.Drafted)},
 		{"reused", names(outcome.Reused)}, {"cached", names(outcome.Cached)}, {"kept", names(outcome.Kept)},
 		{"stale", names(outcome.Stale)}, {"waiting", names(outcome.Waiting)}, {"failed", anyList(outcome.Failed)}, {"too_long", names(outcome.TooLong)},
@@ -575,10 +589,11 @@ func nonNil(list []any) []any {
 
 // altSettings is the alt_text section of the global configuration.
 type altSettings struct {
-	command []string
-	uploads bool
-	model   string
-	timeout time.Duration
+	command       []string
+	uploads       bool
+	drawingsFirst bool
+	model         string
+	timeout       time.Duration
 	describerSettings
 }
 
@@ -604,6 +619,9 @@ func altTextSettings(settings ojson.Object) altSettings {
 	if seconds, ok := section.Get("timeout_seconds").(int64); ok {
 		result.timeout = time.Duration(seconds) * time.Second
 	}
+	if drawingsFirst, ok := section.Get("drawings_first").(bool); ok {
+		result.drawingsFirst = drawingsFirst
+	}
 	return result
 }
 
@@ -628,6 +646,8 @@ func validateAltText(value any, path string) {
 			valid = pair.Value() == nil || stringList(pair.Value())
 		case "uploads":
 			valid = pair.Value() == true || pair.Value() == false
+		case "drawings_first":
+			valid = pair.Value() == true || pair.Value() == false
 		case "model":
 			text, isString := pair.Value().(string)
 			valid = pair.Value() == nil || isString && text != ""
@@ -647,7 +667,7 @@ func validateAltText(value any, path string) {
 }
 
 var altExpected = map[string]string{"command": "null or a list of strings (the program, then its arguments)",
-	"uploads": "true or false", "model": "null or a name", "timeout_seconds": "a number of seconds from 1 to 3600",
+	"uploads": "true or false", "drawings_first": "true or false", "model": "null or a name", "timeout_seconds": "a number of seconds from 1 to 3600",
 	"endpoint": "an http:// or https:// address", "models": "a non-empty list of model names",
 	"key_file": "a file name (the file holding the API key, mode 600)"}
 

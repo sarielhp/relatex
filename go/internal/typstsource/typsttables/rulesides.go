@@ -83,7 +83,7 @@ func afterCells(rules []tableRule, grid *paperdoc.Grid, cells []*paperdoc.Cell, 
 	widths := contentWidths(grid)
 	for index := range rules {
 		rule := &rules[index]
-		if rule.axis != "vertical" || rule.side != "left" || rule.offset <= 0 {
+		if rule.axis != "vertical" || rule.side != "left" || rule.offset <= 0 || rule.bars != nil {
 			continue
 		}
 		at := slices.IndexFunc(cells, func(cell *paperdoc.Cell) bool {

@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -48,16 +50,32 @@ const aloneScript = `(() => {
 
 const pictureZoom = 8
 
-// drawnAndPixels reads a page of the formulas, and the ink of its elements of class pixel in their order as
-// left, top, right and bottom.
-func drawnAndPixels(t *testing.T, bodies []string) (map[string]pageverify.DrawnFormula, [][4]float64) {
+// needsBrowser skips a test that starts a browser in the short run, and where RELATEX_CHROMIUM or the system has none.
+func needsBrowser(t *testing.T) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("starts local Chromium; runs in full gate")
 	}
-	if _, err := os.Stat(browser.DefaultBrowser()); err != nil {
+	if _, err := exec.LookPath(cmp.Or(os.Getenv("RELATEX_CHROMIUM"), browser.DefaultBrowser())); err != nil {
 		t.Skip("no Chromium")
 	}
+}
+
+// needsBrowserAndFont skips a test that draws formulas in a browser with TeX Live's font where one of them is missing, as on
+// the public repository's machine.
+func needsBrowserAndFont(t *testing.T) {
+	t.Helper()
+	needsBrowser(t)
+	if _, err := os.Stat(command.TeXLiveProgram("kpsewhich")); err != nil {
+		t.Skip("no TeX Live")
+	}
+}
+
+// drawnAndPixels reads a page of the formulas, and the ink of its elements of class pixel in their order as
+// left, top, right and bottom.
+func drawnAndPixels(t *testing.T, bodies []string) (map[string]pageverify.DrawnFormula, [][4]float64) {
+	t.Helper()
+	needsBrowserAndFont(t)
 	t.Setenv(browser.EndpointVariable, "")
 	font := strings.TrimSpace(command.Capture(command.TeXLiveProgram("kpsewhich"), "latinmodern-math.otf"))
 	face := func(name string) string {

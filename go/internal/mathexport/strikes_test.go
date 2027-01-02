@@ -47,3 +47,29 @@ func TestStrikeCommands(t *testing.T) {
 		}
 	}
 }
+
+// \cancelto: the msup says where the struck part goes, and TeX writes it back.
+func TestCancelTo(t *testing.T) {
+	formula := mathOf(`<msup>` + struckMath(mathml.StrikeArrow, sumXY) + `<mn>0</mn></msup>`)
+	if got, want := Spoken(ParsePaper(formula)), "crossed out x plus y, end crossed out goes to 0"; got != want {
+		t.Errorf("spoken %q, want %q", got, want)
+	}
+	root := ParsePaper(formula)
+	nameStrikes(root, &strikeNames{})
+	written := strings.ReplaceAll(root.String(), "'", `"`)
+	for _, want := range []string{
+		`intent="_goes-to:infix($speech-g1,$speech-t1)"`, `arg="speech-g1"`, `arg="speech-t1"`,
+		`intent="_end-crossed-out:postfix(_crossed-out:prefix($speech-s1))"`,
+	} {
+		if !strings.Contains(written, want) {
+			t.Errorf("no %s in %s", want, written)
+		}
+	}
+	root = ParsePaper(formula)
+	if got, want := AltText(root), "cancel(x + y) goes to 0"; got != want {
+		t.Errorf("alttext %q, want %q", got, want)
+	}
+	if got := NewTeX("tex").Convert(formula); !strings.HasPrefix(got, `\cancelto{0}{`) {
+		t.Errorf("TeX %q", got)
+	}
+}

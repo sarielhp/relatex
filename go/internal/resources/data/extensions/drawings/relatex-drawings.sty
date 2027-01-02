@@ -1,0 +1,95 @@
+% This file is part of relatex (https://github.com/sarielhp/relatex).
+% SPDX-License-Identifier: LPPL-1.3c
+% It may be distributed and/or modified under the conditions of the LaTeX Project Public License, either
+% version 1.3c of this license or (at your option) any later version (https://www.latex-project.org/lppl.txt).
+% This work has the LPPL maintenance status "author-maintained"; its current maintainer is the relatex author.
+\ProvidesPackage{relatex-drawings}[2027/01/01 What a drawing says: its objects, arrows and labels]
+% What TeX knows of a drawing while it sets it: every node of a pgf picture (TikZ, tikz-cd) with its name, its words, its shape and
+% its place, and every path with its ends, its arrow tips and its dashes. relatex-drawings.lua writes them to \jobname.drawings.jsonl,
+% one picture after another. The module stands by itself: it needs nothing of relatex, it changes nothing that is typeset, and it is
+% loaded only where a user asks for descriptions of drawings.
+\RequirePackage{iftex}\RequireLuaTeX
+\directlua{relatex_drawings = require('relatex-drawings')}
+\newcommand\rlxd@lua[1]{\directlua{relatex_drawings.#1}}
+% The dashes that are set, as far as the group of them reaches.
+\let\rlxd@dash\@empty
+% A point of the picture, as "x y" in points.
+\def\rlxd@point#1{\begingroup\pgf@process{\pgfpointtransformed{#1}}\xdef\rlxd@at{\pgf@sys@tonumber\pgf@x\space\pgf@sys@tonumber\pgf@y}\endgroup}
+\AddToHook{begindocument}{\@ifpackageloaded{pgf}{\rlxd@install}{}\ifdefined\PATHsegment@@\rlxd@xy\fi}
+\def\rlxd@install{%
+  \AddToHook{cmd/pgfpicture/before}{\rlxd@begin}%
+  \AddToHook{cmd/endpgfpicture/before}{\rlxd@end}%
+  \AddToHookWithArguments{cmd/pgfmultipartnode/before}{\rlxd@node{##1}{##3}}%
+  \AddToHook{cmd/pgfmultipartnode/after}{\rlxd@lua{node_done()}}%
+  \AddToHookWithArguments{cmd/pgfusepath/before}{\rlxd@path{##1}}%
+  \AddToHookWithArguments{cmd/pgfsys@setdash/before}{\edef\rlxd@dash{##1}}%
+  \AddToHook{cmd/pgfusepath/after}{\rlxd@lua{path_done()}}%
+  \AddToHook{cmd/pgfsetstrokecolor/after}{\let\rlxd@own@stroke\current@color}%
+  \AddToHook{cmd/pgfsetfillcolor/after}{\let\rlxd@own@fill\current@color}%
+  \AddToHook{cmd/pgfsetcolor/after}{\let\rlxd@own@stroke\current@color\let\rlxd@own@fill\current@color}%
+  \AddToHook{cmd/set@color/after}{\let\rlxd@own@stroke\relax\let\rlxd@own@fill\relax}%
+  \AddToHookWithArguments{cmd/pgfsys@stroke@opacity/before}{\edef\rlxd@seen@stroke{##1}}%
+  \AddToHookWithArguments{cmd/pgfsys@fill@opacity/before}{\edef\rlxd@seen@fill{##1}}%
+  \AddToHook{cmd/pgflowlevelsynccm/before}{\rlxd@lua{canvas('\pgf@pt@aa','\pgf@pt@ab','\pgf@pt@ba','\pgf@pt@bb','\the\pgf@pt@x','\the\pgf@pt@y')}}%
+  \ifdefined\tikz@extra@preaction
+    \let\rlxd@preaction\tikz@extra@preaction
+    \def\tikz@extra@preaction##1{\begingroup\def\rlxd@extra{pre}\rlxd@preaction{##1}\endgroup}%
+    \let\rlxd@postaction\tikz@extra@postaction
+    \def\tikz@extra@postaction##1{\begingroup\def\rlxd@extra{post}\rlxd@lua{posted()}\rlxd@postaction{##1}\endgroup}%
+  \fi}
+% A path that is painted once more, below itself (crossing over) or above (a mark on it).
+\let\rlxd@extra\@empty
+% How far what is painted can be seen: 1 is opaque.
+\def\rlxd@seen@stroke{1}\def\rlxd@seen@fill{1}
+\def\rlxd@begin{\rlxd@lua{picture(\the\inputlineno)}}
+\def\rlxd@end{\rlxd@lua{finish()}}
+% The reference point of a node stands on the path that the node labels, wherever its words are drawn.
+\def\rlxd@node#1#2{\begingroup\edef\rlxd@name{#2}\edef\rlxd@shape{#1}\rlxd@point{\pgfpointorigin}%
+  \rlxd@lua{node('\luaescapestring{\rlxd@name}','\luaescapestring{\rlxd@shape}','\rlxd@at',
+    '\rlxd@seen@fill','\ifdefined\tikz@textopacity\tikz@textopacity\fi')}%
+  \ifcsname pgf@sh@boxes@\rlxd@shape\endcsname
+    \edef\rlxd@parts{\csname pgf@sh@boxes@\rlxd@shape\endcsname}%
+    \expandafter\@for\expandafter\rlxd@one\expandafter:\expandafter=\rlxd@parts\do{\expandafter\rlxd@part\expandafter{\rlxd@one}}%
+  \fi\endgroup}
+% The box of a part of a node, before it is set.
+\def\rlxd@part#1{\ifcsname pgfnodepart#1box\endcsname\directlua{relatex_drawings.part(\number\csname pgfnodepart#1box\endcsname)}\fi}
+% The colours a path is painted with, as pgf keeps them: of the line and of the area. "own" where no colour of the text was set since.
+\def\rlxd@own#1{\ifcsname rlxd@own@#1\endcsname\expandafter\ifx\csname rlxd@own@#1\endcsname\current@color own\fi\fi}
+\def\rlxd@ink#1{\ifcsname\string\color@pgf#1color\endcsname
+  \luaescapestring{\detokenize\expandafter\expandafter\expandafter{\csname\string\color@pgf#1color\endcsname}}\fi}
+\def\rlxd@path#1{\begingroup\pgfsyssoftpath@getcurrentpath\rlxd@soft
+  \edef\rlxd@how{#1}%
+  \rlxd@lua{path('\luaescapestring{\detokenize\expandafter{\rlxd@soft}}','\luaescapestring{\detokenize\expandafter{\rlxd@how}}',
+    '\luaescapestring{\detokenize\expandafter{\pgf@start@tip@sequence}}','\luaescapestring{\detokenize\expandafter{\pgf@end@tip@sequence}}',
+    '\the\pgflinewidth','\rlxd@dash','\pgfinnerlinewidth','\rlxd@ink{stroke}','\rlxd@ink{fill}',
+    '\ifdefined\current@color\luaescapestring{\detokenize\expandafter{\current@color}}\fi','\rlxd@own{stroke}','\rlxd@own{fill}',
+    '\rlxd@extra','\the\pgf@shorten@start@additional','\the\pgf@shorten@end@additional',
+    '\rlxd@seen@stroke','\ifdefined\pgf@tips@mode\pgf@tips@mode\fi')}\endgroup}
+% The border of a named node, asked for when the picture is complete: only then a matrix has its place. The point it is asked towards lies
+% outside of any node; for a node scaled down it is nearer, as pgf scales it up again and TeX knows no dimension above 16383 pt. pgf does
+% so with the place of the node too: where that would be too far, the node is not asked (0).
+\def\rlxd@reach#1#2#3#4#5#6{\directlua{tex.sprint(relatex_drawings.reach(#1,#2,#3,#4,'#5','#6'))}}
+\def\rlxd@border#1{\begingroup\rlxd@point{\pgfpointanchor{#1}{center}}\let\rlxd@centre\rlxd@at
+  \rlxd@lua{centre('\rlxd@centre')}%
+  \pgfextractx\pgf@xc{\pgfpointanchor{#1}{center}}\pgfextracty\pgf@yc{\pgfpointanchor{#1}{center}}%
+  \edef\rlxd@far{\expandafter\expandafter\expandafter\rlxd@reach\csname pgf@sh@nt@#1\endcsname}%
+  \count@\ifdim\rlxd@far pt=\z@ 360 \else\z@\fi\loop\ifnum\count@<360
+    \rlxd@point{\pgfpointshapeborder{#1}{\pgfpointadd{\pgfqpoint{\pgf@xc}{\pgf@yc}}{\pgfpointpolar{\count@}{\rlxd@far pt}}}}%
+    \rlxd@lua{border('\rlxd@at')}\advance\count@ 15 \repeat
+  \endgroup}
+% xy-pic keeps a matrix as a list of things to do, run when the sizes of the cells are known: what is asked for here joins that list
+% (\xy@@) and is answered when its turn comes. An entry, a stretch of an arrow and a label each go through one command.
+\def\rlxd@xy{%
+  \AddToHook{cmd/xy/before}{\rlxd@lua{xy_begin(\the\inputlineno)}}%
+  \AddToHook{cmd/endxy/after}{\rlxd@lua{xy_end(\the\inputlineno)}}%
+  \AddToHook{cmd/ar@x/before}{\rlxd@arrow}%
+  \AddToHook{cmd/PATHsegment@@/before}{\xy@@{\rlxd@lua{xy_segment('\the\X@p','\the\Y@p','\the\X@c','\the\Y@c')}}}%
+  \AddToHook{cmd/droplabel@/before}{\xy@@{\rlxd@lua{xy_expect('label')}}}%
+  \AddToHook{cmd/PATHlabelbreak@/before}{\xy@@{\rlxd@lua{xy_expect('on')}}}%
+  \AddToHook{cmd/dropentry@/before}{\rlxd@lua{xy_expect('entry')}}%
+  \AddToHook{cmd/drop@/before}{\rlxd@lua{xy_drop()}}%
+  \AddToHook{cmd/drop@/after}{\rlxd@lua{xy_dropped('\the\X@c','\the\Y@c','\the\L@c','\the\R@c','\the\D@c','\the\U@c')}}}
+\def\rlxd@arrow{\begingroup\edef\next{\endgroup\noexpand\xy@@{\noexpand\rlxd@lua{xy_arrow(
+  '\noexpand\luaescapestring{\detokenize\expandafter{\artail@@}}','\noexpand\luaescapestring{\detokenize\expandafter{\arstem@@}}',
+  '\noexpand\luaescapestring{\detokenize\expandafter{\arhead@@}}')}}}\next}
+\endinput

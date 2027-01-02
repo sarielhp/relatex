@@ -1459,6 +1459,75 @@ circleright;25CB 2192
 circleleft;2190 25CB
 circledotright;2299 2192
 circledotleft;2190 2299
+# newtxmath and newpxmath: the italic fonts name the triangle that points right (\triangleright, slot "2E) uni22B2 and the one that points
+# left uni22B3, each by the other's code, and the symbol fonts name the open heart and diamond as the black ones (books/0014).
+tfm:NewTXMI/uni22B2;25B7
+tfm:NewTXMI/uni22B3;25C1
+tfm:NewTXMI5/uni22B2;25B7
+tfm:NewTXMI5/uni22B3;25C1
+tfm:NewTXMI7/uni22B2;25B7
+tfm:NewTXMI7/uni22B3;25C1
+tfm:NewTXBMI/uni22B2;25B7
+tfm:NewTXBMI/uni22B3;25C1
+tfm:NewTXBMI5/uni22B2;25B7
+tfm:NewTXBMI5/uni22B3;25C1
+tfm:NewTXBMI7/uni22B2;25B7
+tfm:NewTXBMI7/uni22B3;25C1
+tfm:NewPXMI_gnu/uni22B2;25B7
+tfm:NewPXMI_gnu/uni22B3;25C1
+tfm:NewPXBMI_gnu/uni22B2;25B7
+tfm:NewPXBMI_gnu/uni22B3;25C1
+tfm:XCharterMathMI/uni22B2;25B7
+tfm:XCharterMathMI/uni22B3;25C1
+tfm:XCharterMathBMI/uni22B2;25B7
+tfm:XCharterMathBMI/uni22B3;25C1
+tfm:NewPXMI/uni22B2;25B7
+tfm:NewPXMI/uni22B3;25C1
+tfm:NewPXBMI/uni22B2;25B7
+tfm:NewPXBMI/uni22B3;25C1
+tfm:txsys/heart;2661
+tfm:txsys/diamond;2662
+tfm:txbsys/heart;2661
+tfm:txbsys/diamond;2662
+tfm:zplsy/heart;2661
+tfm:zplsy/diamond;2662
+tfm:zplbsy/heart;2661
+tfm:zplbsy/diamond;2662
+# The ligature that InriaSans and some others have at a slot of T1 ("software").
+ft;0066 0074
+# The glyph of \diagup and \diagdown is named upslope and downslope, which the kernel spells as the big solidus (books/0011).
+tfm:msbm5/upslope;27CB
+tfm:msbm5/downslope;27CD
+tfm:msbm6/upslope;27CB
+tfm:msbm6/downslope;27CD
+tfm:msbm7/upslope;27CB
+tfm:msbm7/downslope;27CD
+tfm:msbm8/upslope;27CB
+tfm:msbm8/downslope;27CD
+tfm:msbm9/upslope;27CB
+tfm:msbm9/downslope;27CD
+tfm:msbm10/upslope;27CB
+tfm:msbm10/downslope;27CD
+tfm:zplsym/upslope;27CB
+tfm:zplsym/downslope;27CD
+tfm:zplbsym/upslope;27CB
+tfm:zplbsym/downslope;27CD
+tfm:ntxsym/upslope;27CB
+tfm:ntxsym/downslope;27CD
+tfm:ntxbsym/upslope;27CB
+tfm:ntxbsym/downslope;27CD
+tfm:txsyb/upslope;27CB
+tfm:txsyb/downslope;27CD
+tfm:txbsyb/upslope;27CB
+tfm:txbsyb/downslope;27CD
+tfm:pxsyb/upslope;27CB
+tfm:pxsyb/downslope;27CD
+tfm:pxbsyb/upslope;27CB
+tfm:pxbsyb/downslope;27CD
+font:txsym=ntxsym
+font:txbsym=ntxbsym
+font:pxsys=zplsy
+font:pxbsys=zplbsy
 tfm:txmia/phi;03D5
 tfm:txmia/phi1;03C6
 mapsfrom;21A4

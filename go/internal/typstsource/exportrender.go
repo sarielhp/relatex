@@ -286,7 +286,8 @@ func renderNode(ctx *core.Ctx, env core.Env, id string) string {
 	waited, end := ctx.Descriptions.Block()
 	written := renderNodeOnly(ctx, env, id)
 	output := markup.JoinPresent("\n\n", written, strings.Join(append(waited, end(captionAfter(ctx, next))...), "\n\n"))
-	return blocks.StickyLeadIn(ctx, env, output, id, next)
+	// The page break of a restarted count stands ahead of a lead-in's block: Typst breaks no page inside one.
+	return ctx.Page.AtRestart(id, blocks.StickyLeadIn(ctx, env, output, id, next))
 }
 
 // captionAfter reports whether the next block is the caption of a picture outside a float (\captionof): a paragraph that the label of a

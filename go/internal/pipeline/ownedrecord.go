@@ -181,11 +181,12 @@ func confirmed(file string, digests []string) []string {
 }
 
 // deliveredInventory is the ownership of the staged entries. The publication has just listed the digests of the
-// product they were copied from; a file it does not list is read.
+// product they were copied from; a file it does not list is read, and so is a page that may have been changed on the way.
 func (c *conversion) deliveredInventory(staged string, names []string) ownership {
 	files := manifestFiles(c.product)
 	return inventory(staged, names, func(name, relative, file string) []string {
-		if digests := productDigests(files, name, relative); len(digests) > 0 {
+		changed := (c.options.FoldSteps || c.options.OpenFormulas) && strings.HasSuffix(file, ".html")
+		if digests := productDigests(files, name, relative); len(digests) > 0 && !changed {
 			return digests
 		}
 		return []string{digestOf(file)}

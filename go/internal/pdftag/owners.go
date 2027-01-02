@@ -23,10 +23,12 @@ import (
 // at its tables).
 
 // Owner matching bounds: how far, in bp, TeX's baseline origin may lie from the layout's, and how
+// far across when both spell the same (newpx draws its large brackets 1bp beside the place TeX knows, books/0011), and how
 // many glyphs either side may skip to find the next match (a form's glyphs TeX never saw; glyphs of a
 // picture the layout leaves out).
 const (
 	ownerTolerance = 0.5
+	ownerReach     = 1.5
 	paintSkip      = 600
 	texSkip        = 80
 )
@@ -81,7 +83,11 @@ func (m *ownerMatcher) matches(i, j int) bool {
 		return true
 	}
 	x, y := m.frame.tex(glyph.baseline[0], glyph.baseline[1])
-	return math.Abs(x-m.page.X[i]) <= ownerTolerance && math.Abs(y-m.page.Y[i]) <= ownerTolerance
+	if math.Abs(y-m.page.Y[i]) > ownerTolerance {
+		return false
+	}
+	off := math.Abs(x - m.page.X[i])
+	return off <= ownerTolerance || off <= ownerReach && glyph.text != "" && slices.Equal(ownerText(glyph.text), ownerText(m.page.Text[i]))
 }
 
 // ownerText is a glyph's text as the owners compare it where TeX does not know the position: the

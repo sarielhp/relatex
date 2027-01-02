@@ -3,6 +3,29 @@
 The newest changes first, in words for users. Every release with its files is on [GitHub](https://github.com/sarielhp/relatex/releases).
 [How to update](guide/update-remove.md).
 
+## 0.3.131
+
+**New**
+
+- **Long derivations can fold.** With `--fold-steps` the web page shows where a chain of steps starts and ends, joined by the relation that holds overall:
+  A ≤ … = … < B becomes A < B. A click shows every step.
+- **Long formulas can open.** With `--open-formulas` a button in the text shows a long formula on lines of its own.
+- **Diagrams described without a model.** `relatex alt draft --drawings` drafts descriptions of TikZ and xy-pic diagrams from what LaTeX knows of them. It describes a
+  diagram completely or leaves it out. Review the drafts like any other.
+- `relatex demacro` writes a copy of a paper without its simple and unused macros, and builds both to show that the PDF is the same. `relatex macros` reports the macros a paper
+  defines.
+
+All are described among the [features](guide/features.md) and in the [command reference](guide/command-reference.md).
+
+**Repaired**
+
+- A list whose items come from an environment of their own, as the `answers` package writes them, could stop the conversion.
+- In the tagged PDF, a citation could lead to the wrong list when two bibliographies on one page have the same entry.
+- Some fonts lost or swapped joined letters such as “ft” and “ffi”. Some triangles were read the wrong way round, and the arrow of `\cancelto` was missing.
+- Links inside diagrams work, also where a package paints their words as shapes. A reference to a page leads to the place it means.
+- Logic deductions keep their bars, and numbers stand beside the rows they belong to.
+- Typst: page numbers with a prefix, nested lists, and the rows of aligned formulas.
+
 ## 0.3.129
 
 *For everybody who has an older version: update. This release repairs faults that could stop a conversion or lose work.*

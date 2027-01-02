@@ -37,7 +37,7 @@ func (t *tagger) bindLinks() {
 			t.linkElements[link.ref] = last
 			continue
 		}
-		element := t.bindLink(link.page, link.rects)
+		element := t.bindLink(link.page, link.rects, t.pastMargin(links[index:])...)
 		if element == nil {
 			element = t.bindInnerLink(link.page, link.rects, link.annot, bound)
 		}
@@ -131,8 +131,8 @@ func (t *tagger) goesOn(pieces []linkAnnot, last *selem) bool {
 }
 
 // bindLink makes the Link element of an annotation whose rectangles hold the glyphs of one text
-// leaf, or returns nil when it holds none.
-func (t *tagger) bindLink(number int, rects []bounds) *selem {
+// leaf, or returns nil when it holds none. past are glyphs of the link outside the rectangles.
+func (t *tagger) bindLink(number int, rects []bounds, past ...int) *selem {
 	held := t.linkGlyphs(number, rects)
 	host := t.linkHost(held)
 	if host == nil {
@@ -142,7 +142,11 @@ func (t *tagger) bindLink(number int, rects []bounds) *selem {
 	if host == nil {
 		return nil
 	}
-	run := t.withRaised(number, rects, t.linkRun(number, host.leaf, held[host.leaf]))
+	ordinals := held[host.leaf]
+	if len(past) > 0 && past[0] == ordinals[len(ordinals)-1]+1 {
+		ordinals = append(ordinals, past...)
+	}
+	run := t.withRaised(number, rects, t.linkRun(number, host.leaf, ordinals))
 	return t.newLink(host, number, t.withoutBrackets(number, host.leaf, run))
 }
 

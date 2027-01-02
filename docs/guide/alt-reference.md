@@ -20,7 +20,7 @@ An entry of `relatex/alt.toml` ([the descriptions file](alt-in-latex.md#the-desc
 
 | Command | Effect |
 |---|---|
-| `relatex alt draft [DIR] [--output DIR] [--allow-upload] [--limit N] [--redraft]` | draft missing descriptions with `alt_text.command` |
+| `relatex alt draft [DIR] [--output DIR] [--allow-upload] [--limit N] [--redraft] [--drawings]` | draft missing descriptions with `alt_text.command`; `--drawings` describes diagrams without a model ([how](alt-drafting.md#diagrams-without-a-model)) |
 | `relatex alt rank [DIR] [--html] [--output DIR] [--figure NAME] [--model NAME] [--allow-upload] [--limit N] [--start-at N] [--report]` | [prioritize figure descriptions to check](alt-review.md#which-figures-need-attention-first), using local results unless you request new reviews |
 | `relatex alt review [DIR] [--output DIR] [--priorities [--model NAME]]` | write `alt-review.html` and print the counts. Add `--priorities` to link local checks and cached assessments to the forms offline |
 | `relatex alt review [DIR] [--output DIR] --confirm-view TOKEN` | confirm the description of one stale figure after [checking its current view](alt-review.md#confirming-one-figure) |
@@ -31,6 +31,7 @@ An entry of `relatex/alt.toml` ([the descriptions file](alt-in-latex.md#the-desc
 | Setting (global configuration only) | Default | Meaning |
 |---|---|---|
 | `alt_text.command` | `null` | the describing program and its arguments, as a list |
+| `alt_text.drawings_first` | `false` | `alt draft` describes diagrams itself and sends only the other figures to the command |
 | `alt_text.uploads` | `true` | the command sends figures off the machine: approval needed per paper |
 | `alt_text.model` | the first of `models`, else the program's name | the name drafts record in `model` |
 | `alt_text.endpoint` | `null` | the service's address, passed as `RELATEX_DESCRIBER_ENDPOINT` |

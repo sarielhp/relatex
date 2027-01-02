@@ -44,7 +44,7 @@ func enclosingMatchesStarredRow(label *LabelRecord, blocks []*Block) bool {
 		return false
 	}
 	for _, block := range blocks {
-		if block.Type == "heading" || block.Type == "section" || titleSpans(block) > 0 {
+		if isHeading(block) || titleSpans(block) > 0 {
 			return true
 		}
 	}

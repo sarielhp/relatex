@@ -50,4 +50,4 @@ the [FAQ](docs/faq/index.md), and [GitHub issues](https://github.com/sarielhp/re
 
 ## License
 
-GPL-3.0+; the `tex/` files are LPPL-1.3c. Details are in `REUSE.toml` and `LICENSES/`.
+GPL-3.0+; the files in `tex/` and `extensions/` are LPPL-1.3c. Details are in `REUSE.toml` and `LICENSES/`.

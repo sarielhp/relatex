@@ -11,6 +11,8 @@ For how it works inside, see [How it works](how-it-works.md).
 - **Tagged PDF** (PDF/UA-2) from the same model, the pages unchanged ([tagged PDF](tagged-pdf.md)).
 - **A JSON document model**, the structure for other tools, with `validate`, `inspect` and `export`
   ([document model](document-model.md)).
+- **Long derivations** fold on request: the page shows the start and the end, and a click shows every step (`--fold-steps`, [configuration](configuration.md)).
+- **Long formulas** open on request: a button in the text shows one on lines of its own, and a display wider than the window breaks into its steps (`--open-formulas`, [configuration](configuration.md)).
 - **Books** split into chapters, and **Beamer decks** as one section per frame ([books](books.md), [slides](slides.md)).
 - Only the formats you ask for are written, in the directory you run reLaTeX in or under `-o DIR`; nothing else lands
   there ([what reLaTeX writes](outputs.md)).
@@ -38,6 +40,13 @@ reconstruction is a development aid and loses text search.
   at its file and line ([accessibility](accessibility.md#2-lint-what-is-open-in-your-source)).
 - `relatex alt` drafts figure descriptions for your review and keeps the accepted ones in `alt.toml`
   ([figure descriptions](figure-descriptions.md)).
+
+## Your macros
+
+- `relatex macros` lists the macros a paper defines: where, how often each is used, and which nothing uses
+  ([command reference](command-reference.md)).
+- `relatex demacro` writes a copy of the paper without its simple and unused macros (with `--one-version`, also without the versions behind a switch that you do not build), and builds both to show that the PDF is the same
+  ([command reference](command-reference.md)).
 
 ## SyncTeX and building
 

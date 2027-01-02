@@ -62,23 +62,28 @@ func (s *Source) bindCodeIndents(input *reading.StreamInput, records []map[strin
 	input.CodeIndents = map[reading.SlotKey]int64{}
 	columns := newTextColumns(records, input.PageNumbers)
 	widths := listingColumns(records)
-	runs, lines := []*tabbingRun{}, map[*tabbingLine]*codeLine{}
+	sets, pages := [][]*codeLine{}, []int64{}
 	_, err := s.eachGlyphPage(func(page glyphMapPage) (bool, error) {
 		for _, set := range codeRuns(codeLines(page, owners, behind)) {
-			run := &tabbingRun{page: int64(page.Page)}
-			for _, line := range measuredCode(set, widths) {
-				run.lines = append(run.lines, &line.tabbingLine)
-				lines[&line.tabbingLine] = line
-			}
-			if len(run.lines) > 0 {
-				columns.place(run)
-				runs = append(runs, run)
-			}
+			sets, pages = append(sets, set), append(pages, int64(page.Page))
 		}
 		return true, nil
 	})
 	if err != nil {
 		return err
+	}
+	runs, lines := []*tabbingRun{}, map[*tabbingLine]*codeLine{}
+	numbered := numberedListings(sets)
+	for at, set := range sets {
+		run := &tabbingRun{page: pages[at]}
+		for _, line := range measuredCode(set, numbered[set[0].group], widths) {
+			run.lines = append(run.lines, &line.tabbingLine)
+			lines[&line.tabbingLine] = line
+		}
+		if len(run.lines) > 0 {
+			columns.place(run)
+			runs = append(runs, run)
+		}
 	}
 	indentCode(joinRuns(runs), lines, widths, input.CodeIndents)
 	return nil
@@ -220,8 +225,7 @@ func codeRuns(lines []*codeLine) [][]*codeLine {
 
 // measuredCode are the run's lines that hold code, each starting where the column of its code does. Digits that are no line numbers
 // are code, and the line starts with them.
-func measuredCode(run []*codeLine, widths map[int64]int64) []*codeLine {
-	numbered := numberedCode(run)
+func measuredCode(run []*codeLine, numbered bool, widths map[int64]int64) []*codeLine {
 	measured := []*codeLine{}
 	for _, line := range run {
 		if line.number != nil && !numbered {
@@ -237,6 +241,36 @@ func measuredCode(run []*codeLine, widths map[int64]int64) []*codeLine {
 		}
 	}
 	return measured
+}
+
+// numberedListings are the listings, by their group, whose lines start with their numbers on every page and in every column they go down.
+// A table of counts that a page breaks has one line of them on one page (1 9148) and rows that read as numbered ones on the next
+// (2 1862, 3 120; books/0013).
+func numberedListings(runs [][]*codeLine) map[int]bool {
+	numbered, whole, bare := map[int]bool{}, map[int]bool{}, map[int]bool{}
+	for _, run := range runs {
+		group, numbers, coded := run[0].group, 0, 0
+		for _, line := range run {
+			if line.number != nil {
+				numbers++
+			}
+			if line.coded {
+				coded++
+			}
+		}
+		if numbers == 0 {
+			bare[group] = bare[group] || coded > 0
+			continue
+		}
+		before, known := numbered[group]
+		numbered[group] = (before || !known) && numberedCode(run)
+		whole[group] = whole[group] || numbers == len(run)
+	}
+	for group := range numbered {
+		// Where every line has its number, lines without one tell that the digits are code.
+		numbered[group] = numbered[group] && !(whole[group] && bare[group])
+	}
+	return numbered
 }
 
 // numberedCode tells whether the digits at the start of the run's lines are the numbers of a numbered listing: they grow

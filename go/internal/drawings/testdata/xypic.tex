@@ -1,0 +1,10 @@
+\RequirePackage[pdftex]{relatex-compat}
+\documentclass{article}
+\usepackage{amsmath,amssymb}
+\usepackage[matrix,arrow,curve,tips]{xy}
+\usepackage{relatex-drawings}
+\begin{document}
+\[\xymatrix{ A \ar[r]^{f} \ar@{^{(}->}[d]_{\iota_1} & B^\vee \ar@{-->>}[d]^g \\ C\times_S D \ar@<1ex>[r]^{a} \ar@<-1ex>[r]_{b} & \text{Bun}_G \ar@{=}[r] & 0 }\]
+\[\xymatrix@1{ X \ar@/^1pc/[r]^u \ar@/_1pc/[r]_v \ar@(ul,ur)[]^{h} & Y \ar@{.>}[r]|{k} & Z}\]
+\[\xy (0,0)*{P}="p"; (20,0)*{Q}="q"; {\ar^t "p";"q"} \endxy\]
+\end{document}

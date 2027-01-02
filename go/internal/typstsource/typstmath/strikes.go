@@ -9,7 +9,9 @@ import (
 
 // strikeArguments are what Typst's cancel needs for a notation: its line rises to the right, as \cancel's does.
 var strikeArguments = map[string]string{mathml.StrikeUp: "", mathml.StrikeDown: ", inverted: #true",
-	mathml.StrikeUp + " " + mathml.StrikeDown: ", cross: #true"}
+	mathml.StrikeUp + " " + mathml.StrikeDown: ", cross: #true",
+	// \cancelto: Typst's cancel has no arrow head, so a struck part whose superscript is the target.
+	mathml.StrikeArrow: ""}
 
 // struck writes a part of a formula with a stroke through it (the cancel package).
 func (m *MathWriter) struck(element *xmltree.Node) string {

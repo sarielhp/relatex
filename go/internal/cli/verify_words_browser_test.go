@@ -67,12 +67,7 @@ func plantedPage(t *testing.T, font string, first, second, after string) []strin
 }
 
 func TestFaultsPlantedInAPageOfWords(t *testing.T) {
-	if testing.Short() {
-		t.Skip("starts local Chromium; runs in full gate")
-	}
-	if _, err := os.Stat(browser.DefaultBrowser()); err != nil {
-		t.Skip("no Chromium")
-	}
+	needsBrowserAndFont(t)
 	t.Setenv(browser.EndpointVariable, "")
 	font := strings.TrimSpace(command.Capture(command.TeXLiveProgram("kpsewhich"), "latinmodern-math.otf"))
 	wrap := func(open, shut string) string {
@@ -104,12 +99,7 @@ func TestFaultsPlantedInAPageOfWords(t *testing.T) {
 // wordsOfPage reads what the words script reads of a page besides its words.
 func wordsOfPage(t *testing.T, body string) pagetext.Page {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("starts local Chromium; runs in full gate")
-	}
-	if _, err := os.Stat(browser.DefaultBrowser()); err != nil {
-		t.Skip("no Chromium")
-	}
+	needsBrowser(t)
 	t.Setenv(browser.EndpointVariable, "")
 	const style = `<style>body{margin:0;width:800px}.scroll{overflow-x:auto;width:200px}td,.display_math{white-space:nowrap}` +
 		`.display_math{overflow-x:auto;width:300px}img{display:inline-block;width:100px;height:80px}` +

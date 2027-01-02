@@ -69,6 +69,7 @@ func stopped(path string) bool {
 // A timeout kills the program Run started together with the program it started in turn: a
 // process group on Unix, a job object on Windows.
 func TestRunTimeoutKillsTheWholeGroup(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	heartbeat := filepath.Join(directory, "beat")
 	environment := map[string]string{helperRole: "parent", "RELATEX_HELPER_BEAT": heartbeat}

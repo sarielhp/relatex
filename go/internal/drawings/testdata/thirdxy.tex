@@ -1,0 +1,20 @@
+\RequirePackage[pdftex]{relatex-compat}
+\documentclass{article}
+\usepackage[all]{xy}\usepackage{relatex-drawings}
+\newcommand{\joinright}{\save ;[r] **\dir{-}\restore}
+\newcommand{\Hom}{\mathrm{Hom}}
+\begin{document}
+\xymatrix{A\ar[r] & B\joinright & C}
+
+\xymatrix{A\ar@{-}[r]|@{>} & B}
+
+\xymatrix@C=1pt{A\ar[d] & B\ar[d]\\ C & \rule{4pt}{4pt}}
+
+\xymatrix{A\ar[r]|\hole & B}
+
+\xymatrix{\Hom(A,B)\ar[r]^{\Hom(f,1)} & B}
+
+\xymatrix{A\ar[r]|f & B}
+
+\xymatrix{A\ar@{-}[r]|-{\dir{|}} & B}
+\end{document}

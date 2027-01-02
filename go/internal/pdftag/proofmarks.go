@@ -106,7 +106,7 @@ func (t *tagger) bindProofSigns() {
 		}
 	}
 	if byLeaf != nil {
-		t.leafText = leafExpectations(t.builder.pieces())
+		t.leafText = leafExpectations(append(t.builder.pieces(), t.builder.notices...)) // notices are in no node
 	}
 }
 

@@ -33,16 +33,39 @@ func TestRowsHaveTheirPrintedRoom(t *testing.T) {
 	}
 }
 
-// A row of nothing but a space gives its room to the row below, whose fraction reaches into it in print; not where a line says where it ends.
+// A row of nothing but a space gives its room to the row below, whose fraction reaches into it in print; a line above the
+// blank row stays where it is (papers3/0697), one between the two says where the blank one ends.
 func TestABlankRowLeavesItsRoomToTheNext(t *testing.T) {
 	source := `<mtable%s><mtr><mtd><mi>a</mi></mtd></mtr><mtr><mtd><mspace width="90pt"/></mtd></mtr><mtr><mtd><mi>b</mi></mtd></mtr></mtable>`
 	rooms := []mathml.ArrayRow{}
 	for at, height := range []string{"1em", "0.3em", "1.2em"} {
 		rooms = append(rooms, mathml.ArrayRow{Path: fmt.Sprintf("/math/mtable[1]/mtr[%d]", at+1), Height: height, Depth: "0em"})
 	}
-	for lines, want := range map[string]string{"": "<mspace depth='0em' height='1.5000em'/><mi>b</mi>", ` rowlines="solid none"`: "<mspace depth='0em' height='1.2em'/><mi>b</mi>"} {
+	for lines, want := range map[string]string{"": "<mspace depth='0em' height='1.5000em'/><mi>b</mi>", ` rowlines="solid none"`: "<mspace depth='0em' height='1.5000em'/><mi>b</mi>",
+		` rowlines="none solid"`: "<mspace depth='0em' height='1.2em'/><mi>b</mi>"} {
 		if page := pageRows(fmt.Sprintf(source, lines), rooms); !strings.Contains(page, want) {
 			t.Errorf("%q: no %s in %s", lines, want, page)
+		}
+	}
+}
+
+func TestALineBetweenTwoRows(t *testing.T) {
+	row := func(style string) *Node {
+		row := parseRaw("<mtr><mtd/></mtr>")
+		row.Elements()[0].SetAttribute("style", style)
+		return row
+	}
+	for _, test := range []struct {
+		upper, lower string
+		between      bool
+	}{
+		{"border-top:0.4pt solid;border-inline-start:0.4pt solid", "border-inline-start:0.4pt solid", false},
+		{"border-bottom:0.4pt solid", "", true},
+		{"", "border-top:0.4pt dashed", true},
+		{"border-top:" + doubleBorder, "", true}, // its room is taken from the blank row itself (belowLines)
+	} {
+		if between := ruledBetween(row(test.upper), row(test.lower)); between != test.between {
+			t.Errorf("%q over %q: %v", test.upper, test.lower, between)
 		}
 	}
 }

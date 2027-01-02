@@ -1,0 +1,21 @@
+\documentclass{article}
+\usepackage{amsmath,amssymb,tikz-cd}
+\usetikzlibrary{decorations.pathmorphing}
+\usepackage{relatex-drawings}
+\begin{document}
+\begin{tikzcd}
+\widetilde{A} \arrow[r, "f"] \arrow[d, hook, "\iota_1"'] & B^{\vee} \arrow[d, dashed, two heads, "g"] \\
+C\times_S D \arrow[r, "{\mathrm{act}_M}"', shift left] & \operatorname{Bun}_G
+\end{tikzcd}
+
+\begin{tikzcd}
+0 \arrow[r] & \mathcal{M} \arrow[r, "u"] \arrow[d, equal] & M \arrow[r, "\binom{1}{0}"] \arrow[d, mapsto] & 0 \arrow[d, dotted] \\
+0 \arrow[r] & \mathcal{M} \arrow[r, squiggly] \arrow[loop below, "h"] & X_{n+1}' \arrow[r, leftrightarrow] & 0.
+\end{tikzcd}
+
+\begin{tikzcd} A \arrow[r, ""{name=U}] & B \arrow[d, from=U, Rightarrow] \\ & C \end{tikzcd}
+
+\begin{tikzpicture}[every node/.style={circle,draw}]
+\node (a) {$a$}; \node (b) at (2,0) {$b$}; \draw (a) -- (b);
+\end{tikzpicture}
+\end{document}

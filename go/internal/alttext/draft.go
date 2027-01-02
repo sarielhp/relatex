@@ -85,16 +85,17 @@ const describerOutputLimit = 64 * 1024
 
 // Drafter runs the author's describing command over the figures that need a draft.
 type Drafter struct {
-	Root    string        // repository root where schemas/ lives
-	Product string        // the conversion's directory, whose PDF shows a figure described as a whole
-	Command []string      // the program and its arguments; the figure file is appended
-	Model   string        // the name the drafts record
-	Timeout time.Duration // per figure
-	Today   string        // the date drafts record, YYYY-MM-DD
-	Limit   int           // the most figures sent in one run; 0 sends all
-	Redraft bool          // send figures whose draft is current again
-	Notify  func(key, outcome string)
-	Env     []string // extra NAME=VALUE variables for the command (the describer's settings)
+	Root     string        // repository root where schemas/ lives
+	Product  string        // the conversion's directory, whose PDF shows a figure described as a whole
+	Command  []string      // the program and its arguments; the figure file is appended
+	Model    string        // the name the drafts record
+	Timeout  time.Duration // per figure
+	Today    string        // the date drafts record, YYYY-MM-DD
+	Limit    int           // the most figures sent in one run; 0 sends all
+	Redraft  bool          // send figures whose draft is current again
+	Drawings Drawer        // describes drawings without the describer; nil: every figure is sent
+	Notify   func(key, outcome string)
+	Env      []string // extra NAME=VALUE variables for the command (the describer's settings)
 
 	scans map[string]Geometry // figure geometry by identity and scanner version, for this run
 	temp  string              // the run's own temporary directory, made by Run and removed after it
@@ -102,14 +103,15 @@ type Drafter struct {
 
 // Outcome lists the figures by what drafting did with them.
 type Outcome struct {
-	Drafted []string // sent and described
-	Reused  []string // described by an entry for the same bytes under another name
-	Cached  []string // a draft for these bytes was there already
-	Kept    []string // the author's or a reviewed entry, never replaced
-	Stale   []string // kept, but written for other bytes than the figure has now
-	Waiting []string // beyond the limit; the next run sends them
-	TooLong []string // drafted, but over the length limits after asking again (alt.too_long)
-	Failed  []map[string]any
+	Drafted     []string         // sent and described
+	Undescribed []map[string]any // figures TeX did not explain (RunDrawings)
+	Reused      []string         // described by an entry for the same bytes under another name
+	Cached      []string         // a draft for these bytes was there already
+	Kept        []string         // the author's or a reviewed entry, never replaced
+	Stale       []string         // kept, but written for other bytes than the figure has now
+	Waiting     []string         // beyond the limit; the next run sends them
+	TooLong     []string         // drafted, but over the length limits after asking again (alt.too_long)
+	Failed      []map[string]any
 }
 
 // preexisting keeps the figures the sidecar already settles (from the source, from another provenance, or
@@ -156,13 +158,16 @@ func (d *Drafter) Run(document map[string]any, sidecar *figdesc.Sidecar) (Outcom
 			continue
 		}
 		if other := sidecar.BySHA(identity, figure.Key, ambiguous); other != nil && !d.Redraft {
-			draft := figdesc.Entry{Key: figure.Key, Alt: other.Alt, Long: other.Long, Details: other.Details, Model: other.Model, SHA256: identity,
-				Prompt: other.Prompt, Drafted: other.Drafted, RestedOn: other.RestedOn, Covers: figure.Whole()}
-			if err := d.save(sidecar, draft); err != nil {
+			if err := d.reuseDraft(sidecar, figure, other, &outcome); err != nil {
 				return outcome, err
 			}
-			outcome.Reused = append(outcome.Reused, figure.Key)
-			d.notify(figure.Key, "reused: "+draft.Alt)
+			continue
+		}
+		described, err := d.drawFirst(figure, sidecar, identity, &outcome)
+		if err != nil {
+			return outcome, err
+		}
+		if described {
 			continue
 		}
 		if d.Limit > 0 && sent >= d.Limit {
@@ -189,6 +194,18 @@ func (d *Drafter) Run(document map[string]any, sidecar *figdesc.Sidecar) (Outcom
 		d.notify(figure.Key, draftedNotice(draft))
 	}
 	return outcome, nil
+}
+
+// reuseDraft copies a draft of the same bytes under this figure's name, as a draft to review again.
+func (d *Drafter) reuseDraft(sidecar *figdesc.Sidecar, figure *figdesc.Figure, other *figdesc.Entry, outcome *Outcome) error {
+	draft := figdesc.Entry{Key: figure.Key, Alt: other.Alt, Long: other.Long, Details: other.Details, Model: other.Model,
+		SHA256: figure.Identity(), Prompt: other.Prompt, Drafted: other.Drafted, RestedOn: other.RestedOn, Covers: figure.Whole()}
+	if err := d.save(sidecar, draft); err != nil {
+		return err
+	}
+	outcome.Reused = append(outcome.Reused, figure.Key)
+	d.notify(figure.Key, "reused: "+draft.Alt)
+	return nil
 }
 
 func draftedNotice(draft figdesc.Entry) string {

@@ -129,3 +129,15 @@ func TestANoteFollowsItsAuthor(t *testing.T) {
 		t.Errorf("place %+v", got)
 	}
 }
+
+// The sentence ends with the formula (papers6/1440): the call is the paragraph behind it.
+func TestANoteFollowsItsCallBehindAFormula(t *testing.T) {
+	display := node{ID: "f", Type: "display_math", Children: []string{"m"}, Content: []contentItem{{Type: "math", Node: "m"}, {Type: "note_reference", Text: "1", Target: "n"}}}
+	got := placed(t, []string{"n"}, []string{"a", "f", "b", "x"},
+		node{ID: "d", Type: "document", Children: []string{"a", "f", "b"}}, text("a", "The sum is"), display,
+		node{ID: "m", Type: "math", MathML: "<math><mi>c</mi></math>"}, text("b", "Another sentence."),
+		node{ID: "n", Type: "note", Children: []string{"x"}}, text("x", "For all."))
+	if want := "Document(a m f#c1 FENote(x) b)"; got != want {
+		t.Errorf("tree %s, want %s", got, want)
+	}
+}

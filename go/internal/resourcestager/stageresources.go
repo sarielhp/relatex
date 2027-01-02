@@ -17,7 +17,7 @@ const dataDir = "go/internal/resources/data"
 
 const keep = "README.md"
 
-var trees = []string{"tex", "schemas", "profiles"}
+var trees = []string{"tex", "extensions", "schemas", "profiles"}
 
 // hookRegistry is tex/relatex-hooks.json, the development tools' list of the collector's hooks (tools/hook_inventory):
 // no TeX run reads it, so it is not embedded.

@@ -87,9 +87,11 @@ func TestCodeIndents(t *testing.T) {
 			widths[7] = test.width * codePt
 		}
 		indents, lines, runs := map[reading.SlotKey]int64{}, map[*tabbingLine]*codeLine{}, []*tabbingRun{}
-		for _, set := range codeRuns(codeLines(page, owners, nil)) {
+		sets := codeRuns(codeLines(page, owners, nil))
+		numbered := numberedListings(sets)
+		for _, set := range sets {
 			run := &tabbingRun{page: 1}
-			for _, line := range measuredCode(set, widths) {
+			for _, line := range measuredCode(set, numbered[set[0].group], widths) {
 				run.lines, lines[&line.tabbingLine] = append(run.lines, &line.tabbingLine), line
 			}
 			runs = append(runs, run)
@@ -119,5 +121,30 @@ func TestCodeOwnersAreLinesOfAListing(t *testing.T) {
 	got := codeOwners(candidates, tree)
 	if len(got) != 2 || got[1] == nil || got[4] == nil {
 		t.Errorf("owners = %v, want 1 and 4", got)
+	}
+}
+
+func TestNumberedListings(t *testing.T) {
+	counts := []setLine{{20, []setRun{{100, "2    1862"}}}, {30, []setRun{{100, "3     120"}}}}
+	numbered := []setLine{{20, []setRun{{80, "2"}, {100, "if x"}}}, {30, []setRun{{80, "3"}, {100, "y"}}}}
+	for name, test := range map[string]struct {
+		pages [][]setLine
+		want  bool
+	}{
+		"rows that read as numbered lines":                {[][]setLine{counts}, true},
+		"the page before has a command and the first row": {[][]setLine{{{10, []setRun{{100, ">>> count"}}}, {20, []setRun{{100, "1    9148"}}}}, counts}, false},
+		"the page before has only the command":            {[][]setLine{{{10, []setRun{{100, ">>> count"}}}}, counts}, false},
+		"numbers on both pages":                           {[][]setLine{{{10, []setRun{{80, "1"}, {100, "def f"}}}}, numbered}, true},
+		"every second line has its number": {[][]setLine{{{10, []setRun{{100, "a"}}}},
+			{{10, []setRun{{80, "2"}, {100, "b"}}}, {20, []setRun{{100, "c"}}}, {30, []setRun{{80, "4"}, {100, "d"}}}}}, true},
+	} {
+		sets := [][]*codeLine{}
+		for _, lines := range test.pages {
+			page, candidates := codePage(t, lines)
+			sets = append(sets, codeRuns(codeLines(page, codeOwners(candidates, []printtree.Entity{{ID: 7, Type: "listing"}}), nil))...)
+		}
+		if got := numberedListings(sets)[1]; got != test.want {
+			t.Errorf("%s: %v, want %v", name, got, test.want)
+		}
 	}
 }

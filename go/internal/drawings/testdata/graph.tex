@@ -1,0 +1,25 @@
+\documentclass{article}
+\usepackage{amsmath,tikz}
+\usepackage{relatex-drawings}
+\begin{document}
+\begin{tikzpicture}[every node/.style={circle,draw}]
+\node (a) {$a$}; \node[fill=blue!20] (b) at (2,0) {$b$}; \node[double,red] (c) at (4,0) {$\gamma$};
+\draw (a) -- (b); \draw[->,red,very thick] (b) -- (c); \draw[->] (a) to[bend left] node[draw=none,above] {$\mu$} (c);
+\draw (a) -- (2,-1) -- (c);
+\end{tikzpicture}
+
+\begin{tikzpicture}
+\node (a) {$a$}; \node (b) at (2,0) {$b$}; \node (c) at (7,0) {a sign between two pictures}; \draw (a) -- (b);
+\end{tikzpicture}
+
+\begin{tikzpicture}
+\node[draw,minimum size=4cm] (a) at (0,0) {$a$}; \node (b) at (0,1) {$b$}; \draw (a.east) -- (b);
+\end{tikzpicture}
+
+\begin{tikzpicture}
+\node[text width=2cm] (a) {a multilingual representation of incomprehensibility}; \node (b) at (4,0) {$b$}; \draw[<->] (a) -- (b);
+\end{tikzpicture}
+\begin{tikzpicture}
+\node (a) {$\operatorname{mod}\operatorname{End}_R P$}; \node (b) at (4,0) {$\dim M+\sin(x)$}; \draw[->] (a) -- (b);
+\end{tikzpicture}
+\end{document}

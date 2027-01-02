@@ -218,15 +218,16 @@ func applyUserConfig(options *convertOptions, input string) {
 	if !options.productsOnly { // rlx's own files hold no description
 		options.descriptionMacros = descriptionMacros(settings, input)
 	}
-	if options.authorMath == nil {
-		if value, isBool := settings.Get("author_math").(bool); isBool {
-			options.authorMath = new(value)
-		}
-	}
-	if options.sourceFonts == nil {
-		if value, isBool := settings.Get("source_fonts").(bool); isBool {
-			options.sourceFonts = new(value)
-		}
+	boolSetting(&options.authorMath, settings, "author_math")
+	boolSetting(&options.sourceFonts, settings, "source_fonts")
+	boolSetting(&options.foldSteps, settings, "fold_steps")
+	boolSetting(&options.openFormulas, settings, "open_formulas")
+}
+
+// boolSetting takes an option the command line does not name from the configuration.
+func boolSetting(option **bool, settings ojson.Object, key string) {
+	if value, isBool := settings.Get(key).(bool); isBool && *option == nil {
+		*option = new(value)
 	}
 }
 
@@ -445,6 +446,8 @@ func conversionOptions(resourceRoot string, options *convertOptions, input, outp
 	assignBool(options.compileTypst, &o.CompileTypst)
 	assignBool(options.verifyBrowser, &o.VerifyBrowser)
 	assignBool(options.layoutViewer, &o.LayoutViewer)
+	assignBool(options.foldSteps, &o.FoldSteps)
+	assignBool(options.openFormulas, &o.OpenFormulas)
 	assignBool(options.accessible, &o.Accessible)
 	o.TagOff = taggingOff(options)
 	// The word SyncTeX comes from TeX's glyph map and the source map; the layout (mutool's traces and

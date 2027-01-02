@@ -17,8 +17,8 @@ func nameEmptyNorm(row *Node) bool {
 	for _, open := range slices.Clone(row.Elements()) {
 		at := slices.Index(row.Elements(), open)
 		said := emptyNorms[barOf(open)]
-		if at < 0 || said == "" || row.Has("intent") {
-			continue // in a row made just now, or no bar
+		if at < 0 || said == "" || row.Has("intent") || closesLength(row.Elements()[:at], barOf(open)) {
+			continue // in a row made just now, or no bar, or the second one of |a| ⋅ |b|
 		}
 		three := slices.DeleteFunc(slices.Clone(row.Elements()[at:]), func(node *Node) bool { return node.Name == "mspace" })
 		if len(three) < 3 || !among(signOf(three[1]), "⋅·") || isThreeDots(three[1]) || !isPlaceholder(three[1]) {
@@ -38,6 +38,18 @@ func nameEmptyNorm(row *Node) bool {
 		changed = true
 	}
 	return changed
+}
+
+// closesLength tells that a bar behind these elements ends a length that one of them opens: an odd number of such bars, with a script or
+// without, stands before it (papers2/0511, \big|a\big| ⋅ |b|).
+func closesLength(before []*Node, bar string) bool {
+	bars := 0
+	for _, node := range before {
+		if barOf(scriptCore(node)) == bar {
+			bars++
+		}
+	}
+	return bars%2 == 1
 }
 
 // barOf is the one sign that the rows and boxes of an element hold, "" for one with a script.

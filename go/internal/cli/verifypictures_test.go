@@ -47,12 +47,7 @@ func TestTheListOfPicturesNamesEachIssue(t *testing.T) {
 }
 
 func TestThePlaceOnTheWebPageIsPhotographed(t *testing.T) {
-	if testing.Short() {
-		t.Skip("starts local Chromium; runs in full gate")
-	}
-	if _, err := os.Stat(browser.DefaultBrowser()); err != nil {
-		t.Skip("no Chromium")
-	}
+	needsBrowser(t)
 	t.Setenv(browser.EndpointVariable, "")
 	root := t.TempDir()
 	page := `<!DOCTYPE html><meta charset=utf-8><main><p style="margin-top:3000px"><b id="m" style="display:inline-block;width:40px;height:20px;background:#f00"></b></p></main>`

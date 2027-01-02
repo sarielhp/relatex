@@ -1,6 +1,9 @@
 package reading
 
-import "slices"
+import (
+	"regexp"
+	"slices"
+)
 
 // pageAnchorBlocks: a label on a user counter that only \pageref uses (the HoTT book's \symlabel,
 // \refstepcounter{symindex}\label{..}, for its index of symbols, books/0007) marks a place in the
@@ -26,6 +29,17 @@ func (e *Evidence) followingParagraphBlocks(label *LabelRecord) []*Block {
 		}
 	}
 	return []*Block{}
+}
+
+// countedParagraphBlocks: a label on a counter of the author's own whose number opens the paragraph it stands in, alone or behind
+// one word (\refstepcounter{part}\textbf{\Alph{part}. }\label{..}, "B. Here are ...", "Exercise 3. Show ..."): the paragraph. It was
+// named by nothing, and a reference to it printed its letter without a link (books/0014).
+func (e *Evidence) countedParagraphBlocks(label *LabelRecord) []*Block {
+	if label.Counter == "" || standardCounters[label.Counter] || label.Number == "" {
+		return nil
+	}
+	opening := regexp.MustCompile(`\A\s*(?:\pL+\s+)?` + regexp.QuoteMeta(label.Number) + `[.)]?(?:\s|\z)`)
+	return slices.DeleteFunc(e.followingParagraphBlocks(label), func(block *Block) bool { return !opening.MatchString(leadingText(block)) })
 }
 
 // documentEndBlocks: a label used only by \pageref that no paragraph follows (jmlr's `\label{jmlrend}\null` at the end

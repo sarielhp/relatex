@@ -136,10 +136,13 @@ func reportFile(attempt string) string {
 	return ""
 }
 
-// countText is "1 error", "2 errors".
+// countText is "1 error", "2 errors", "3 entries".
 func countText(count int, noun string) string {
 	if count == 1 {
 		return "1 " + noun
+	}
+	if stem, found := strings.CutSuffix(noun, "y"); found {
+		return fmt.Sprintf("%d %sies", count, stem)
 	}
 	return fmt.Sprintf("%d %ss", count, noun)
 }

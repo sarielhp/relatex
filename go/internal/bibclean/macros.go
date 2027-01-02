@@ -38,6 +38,7 @@ func (m preambleMacro) expandable() bool {
 
 type macroEnv struct {
 	strings  map[string]string
+	expanded int // how many macros the field being read has expanded
 	preamble map[string]preambleMacro
 	document DocumentMacros
 }
@@ -71,7 +72,9 @@ func (m *macroEnv) expandParts(parts []ValuePart, field string) (string, []Reaso
 				b.WriteString(val)
 				continue
 			}
-			b.WriteString(part.Value)
+			if field != "" {
+				b.WriteString(part.Value)
+			} // BibTeX warns and takes nothing for an unknown name inside @string and @preamble.
 			reasons = append(reasons, Reason{
 				Kind:   "undefined_string",
 				Name:   part.Value,

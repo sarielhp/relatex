@@ -34,6 +34,8 @@ type knownTarget struct {
 	element *selem
 	certain bool
 	numbers func(*selem) bool // whether another element has the number too, nil for an entry
+	page    bool              // whether the link prints the page, not the element's number
+	same    []*selem          // the entries with the key where a document has several lists of references
 }
 
 // knownTargets finds the element that a link annotation marks, by its reference or by the key of its destination.
@@ -52,10 +54,9 @@ func (t *tagger) knownTargets() func(annot, key string) knownTarget {
 				numbers = t.shows(reference.number)
 				shown[reference.number] = numbers
 			}
-			return knownTarget{element, element != nil && numbers(element), numbers}
+			return knownTarget{element: element, certain: element != nil && numbers(element), numbers: numbers, page: reference.page}
 		}
-		entry, only := t.builder.entryOf(key)
-		return knownTarget{element: t.builder.elementOf(entry), certain: only}
+		return t.builder.knownEntry(t.builder.entriesOf(key))
 	}
 }
 
@@ -99,8 +100,11 @@ func (item contentItem) leads() string {
 	return item.Target
 }
 
-// linkReference is where the reference in a link's text leads, and the number it prints.
-type linkReference struct{ node, number string }
+// linkReference is where the reference in a link's text leads, the number it prints, and whether that is a page.
+type linkReference struct {
+	node, number string
+	page         bool
+}
 
 // linkTargets are the references in the links' text, by the leaf of the Link; a link with references to several nodes has none.
 // A reference is that link's own: two figures in one float may have one place, and a theorem without a place of its own has
@@ -108,7 +112,7 @@ type linkReference struct{ node, number string }
 func (t *tagger) linkTargets() map[string]linkReference {
 	references := map[string]linkReference{}
 	t.eachReference(func(link string, call noteCall) {
-		reference := linkReference{call.target, string(normalized(call.text))}
+		reference := linkReference{call.target, string(normalized(call.text)), call.page}
 		if known, ok := references[link]; ok && known.node != reference.node {
 			reference = linkReference{}
 		}
@@ -147,24 +151,34 @@ func (t *tagger) linksOf(refs []glyphRef) []string {
 	return links
 }
 
-// entryOf is the node of the bibliography's entry that a destination is named after ("cite.KEY", biblatex's "cite.0@KEY"),
-// and whether no other entry has the key.
-func (b *builder) entryOf(key string) (string, bool) {
+// knownEntry is the target of a citation by the entries that have its key: certain where there is one.
+func (b *builder) knownEntry(entries []string) knownTarget {
+	known := knownTarget{certain: len(entries) == 1}
+	for _, entry := range entries {
+		if element := b.elementOf(entry); element != nil {
+			known.element = cmp.Or(known.element, element)
+			known.same = append(known.same, element)
+		}
+	}
+	return known
+}
+
+// entriesOf are the nodes of the bibliography's entries that a destination is named after ("cite.KEY", biblatex's "cite.0@KEY").
+func (b *builder) entriesOf(key string) []string {
 	name, cited := strings.CutPrefix(key, "cite.")
 	if !cited {
-		return "", false
+		return nil
 	}
 	if section, after, sectioned := strings.Cut(name, "@"); sectioned && strings.Trim(section, "0123456789") == "" {
 		name = after // a key may have an @ of its own, team@x
 	}
-	found, count := "", 0
+	var found []string
 	for _, entry := range b.doc.Citations.Entries {
 		if entry.Key == name && len(entry.Blocks) > 0 {
-			found = cmp.Or(found, entry.Blocks[0])
-			count++
+			found = append(found, entry.Blocks[0])
 		}
 	}
-	return found, count == 1
+	return found
 }
 
 // elementOf is the first element of a node, a formula's for a row of it; nil for one without any.
@@ -191,6 +205,10 @@ func (p *elementPlaces) marked(known knownTarget, where place) (marked *selem, a
 	if known.element == nil {
 		return shown, false
 	}
+	// The entry of one of several lists that the place stands at (a bibliography per section, decision 267).
+	if at := slices.IndexFunc(known.same, func(entry *selem) bool { return p.inside(shown, p.holder(entry)) }); at >= 0 {
+		known.element = known.same[at]
+	}
 	element := p.holder(p.numberOf(known.element))
 	switch here := p.stands(known.element, where.page); {
 	case !here && (!known.certain || known.numbers != nil && shown != nil && known.numbers(p.numbered(shown))):
@@ -199,6 +217,8 @@ func (p *elementPlaces) marked(known knownTarget, where place) (marked *selem, a
 		return element, !here
 	case p.inside(shown, element) || p.begins(shown, element):
 		return shown, false
+	case here && known.page && shown != nil && p.leftBehind(element, where):
+		return shown, false // \pageref to a label behind a list: it has the number of its section and the place of the last item (books/0014)
 	case here && !known.certain && known.numbers != nil && p.unnumbered(element) && shown != nil && shown.role != "Formula":
 		return shown, false
 	case here && !known.certain && known.numbers != nil && shown != nil && p.openedBy(p.next(element), shown):
@@ -207,6 +227,13 @@ func (p *elementPlaces) marked(known knownTarget, where place) (marked *selem, a
 		return element, false
 	}
 	return p.opening(element), true
+}
+
+// leftBehind is whether an element is a heading that ends above a place on its page.
+func (p *elementPlaces) leftBehind(element *selem, where place) bool {
+	return headingLevel.MatchString(element.role) && !slices.ContainsFunc(p.spots[where.page], func(s spot) bool {
+		return p.inside(s.element, element) && s.box[3] >= where.top
+	})
 }
 
 // openedBy is whether an element is a display, a list or an item of one, and what is shown.
@@ -265,6 +292,9 @@ func (p *elementPlaces) top(element *selem) (place, bool) {
 	}
 	return place{}, false
 }
+
+// headingLevel is the role of a heading.
+var headingLevel = regexp.MustCompile(`^H\d$`)
 
 // equationNumber is a number at the beginning or the end of a formula's text.
 var equationNumber = regexp.MustCompile(`^\([\p{L}\d.]{1,9}\)(?:\s|$)|\([\p{L}\d.]{1,9}\)$`)

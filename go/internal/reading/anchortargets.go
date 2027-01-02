@@ -231,7 +231,7 @@ func (e *Evidence) treeHeadingBlocks(label *LabelRecord) []*Block {
 func (e *Evidence) headingTitleBlock(context int64) []*Block {
 	blocks := e.entityBlocks(context)
 	if displayed := one(blocksWhere(blocks, func(block *Block) bool {
-		return block.Type == "heading" || block.Type == "section"
+		return isHeading(block)
 	})); len(displayed) == 1 {
 		return displayed
 	}

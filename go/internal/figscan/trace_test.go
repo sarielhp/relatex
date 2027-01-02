@@ -27,6 +27,7 @@ var traceCases = []struct {
 // TestTraceGolden compares the trace fallback's text and JSON forms with the checked outputs
 // (checked by eye against pdftocairo renders). FIGSCAN_UPDATE=1 rewrites them.
 func TestTraceGolden(t *testing.T) {
+	t.Parallel()
 	for _, c := range traceCases {
 		figure := scanCase(t, c.file, 1)
 		if figure.Source != c.source {
@@ -40,6 +41,7 @@ func TestTraceGolden(t *testing.T) {
 
 // TestTraceDeterministic scans each traced figure twice: the same bytes both times.
 func TestTraceDeterministic(t *testing.T) {
+	t.Parallel()
 	for _, c := range traceCases {
 		first, second := scanCase(t, c.file, 1), scanCase(t, c.file, 1)
 		if !bytes.Equal(first.JSON(), second.JSON()) || first.Text() != second.Text() {

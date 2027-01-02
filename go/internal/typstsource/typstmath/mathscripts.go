@@ -34,12 +34,12 @@ func operator(text string) string {
 	return mathEscape(text)
 }
 
-// multiLetterWord reports whether text is two or more letters: Typst math reads an
-// unquoted one as variables or a symbol name (diag fails, in is ∈), never as a word.
+// multiLetterWord reports whether text is two or more letters, or a letter and digits behind it (the operator H2): Typst math
+// reads an unquoted one as variables or a symbol name (diag fails, in is ∈), never as a word.
 func multiLetterWord(text string) bool {
 	count := 0
 	for _, char := range text {
-		if !unicode.IsLetter(char) {
+		if !unicode.IsLetter(char) && (count == 0 || !unicode.IsDigit(char)) {
 			return false
 		}
 		count++

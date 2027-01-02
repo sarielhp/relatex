@@ -33,7 +33,7 @@ func TestDocumentAssemblyRefusesMissingReadingAndInvalidDocument(t *testing.T) {
 func TestCropsAndPictureTextReturnMalformedEvidence(t *testing.T) {
 	_, err := assets.ReadCrops(nil, "", nil, nil)
 	exactRefusal(t, err, `key not found: "blocks"`, true)
-	err = assets.AddPictureText("", nil, nil, nil, "", nil)
+	err = assets.AddPictureText("", nil, nil, nil, assets.PrintedLinks{}, nil)
 	exactRefusal(t, err, `key not found: "assets"`, true)
 }
 

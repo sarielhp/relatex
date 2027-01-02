@@ -236,3 +236,23 @@ func TestFillCopiesGivesTheCopyItsOriginalsLeaf(t *testing.T) {
 		}
 	}
 }
+
+// A bracket drawn 1bp beside the place TeX records (newpx, books/0011) is still that bracket: it may not take the same sign of a later formula
+// whose place TeX does not know, which left all the words between the two without an owner.
+func TestALetterBesideItsPlaceIsNotALaterOne(t *testing.T) {
+	page := glyphowner.Page{Number: 1, X: []float64{10, 20, 30, 40, 50, 60, 70}, Y: make([]float64, 7), Text: []string{"n", "(", "q", "a", "b", "(", "q"}}
+	painted := []paintedGlyph{}
+	for index, text := range []string{"n", "(\uFE01", "q", "a", "b", "(\uFE01", "q"} {
+		glyph := paintedGlyph{text: text, baseline: [2]float64{page.X[index], 0}}
+		if text == "(\uFE01" {
+			glyph.baseline[0]++
+		}
+		painted = append(painted, glyph)
+	}
+	pairs := (&ownerMatcher{page: page, painted: painted, unknown: map[int]bool{5: true, 6: true}}).match()
+	for index := range painted {
+		if at, ok := pairs[index]; !ok || at != index {
+			t.Errorf("painted glyph %d is TeX's glyph %d (%v), want %d", index, at, ok, index)
+		}
+	}
+}

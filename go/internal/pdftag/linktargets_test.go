@@ -2,6 +2,7 @@ package pdftag
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -129,6 +130,44 @@ func TestALabelRightBeforeAListOrAnItem(t *testing.T) {
 	}
 }
 
+// A key in the lists of two sections on one page: the entry that the citation's place stands at.
+func TestTheEntryOfTheListACitationMeans(t *testing.T) {
+	var items, texts, labels []*selem
+	lines := map[*selem][]bounds{}
+	for at := range 2 {
+		label, text := &selem{role: "Lbl"}, &selem{role: "P"}
+		items = append(items, &selem{role: "LI", kids: []*selem{label, {role: "LBody", kids: []*selem{text}}}})
+		labels, texts = append(labels, label), append(texts, text)
+		base := float64(200 * (at + 1))
+		lines[label], lines[text] = []bounds{lineAt(50, 80, base)}, []bounds{lineAt(95, 300, base)}
+	}
+	places := pageOf(&selem{role: "Document", kids: []*selem{{role: "L", kids: items[:1]}, {role: "L", kids: items[1:]}}}, lines)
+	for at, label := range labels {
+		if got, away := places.marked(knownTarget{element: texts[0], same: texts}, place{1, 50, float64(200*(at+1)) - 15}); got != label || away {
+			t.Errorf("list %d: %+v, away %v", at+1, got, away)
+		}
+	}
+}
+
+// The page of a label behind a list, which has its section's number: the place shows more than the heading far above it (books/0014).
+func TestThePageOfALabelBehindAList(t *testing.T) {
+	head, text := &selem{role: "H2"}, &selem{role: "P"}
+	places := pageOf(&selem{role: "Document", kids: []*selem{head, text}}, map[*selem][]bounds{
+		head: {lineAt(50, 300, 100)}, text: {lineAt(50, 300, 300)}})
+	no := func(*selem) bool { return false }
+	for name, test := range map[string]struct {
+		page bool
+		top  float64
+		want *selem
+	}{
+		"the page": {true, 285, text}, "the number": {false, 285, head}, "the page of the heading itself": {true, 85, head},
+	} {
+		if got, away := places.marked(knownTarget{element: head, numbers: no, page: test.page}, place{1, 50, test.top}); got != test.want || away {
+			t.Errorf("%s: %+v, away %v", name, got, away)
+		}
+	}
+}
+
 // TestTheNodesLinksLeadTo: each link has the node of the reference in its text; one with two references, or none, has no node.
 func TestTheNodesLinksLeadTo(t *testing.T) {
 	text := func(from string) contentItem { return contentItem{Type: "text", Text: from} }
@@ -146,7 +185,7 @@ func TestTheNodesLinksLeadTo(t *testing.T) {
 	}
 	one, two, none := tagger.newLink(b.leaves["p"], 1, []int{3}), tagger.newLink(b.leaves["p"], 1, []int{5, 6, 7}), tagger.newLink(b.leaves["p"], 1, []int{8})
 	references := tagger.linkTargets()
-	if references[one.leaf] != (linkReference{"x", "3"}) || references[two.leaf].node != "" || references[none.leaf].node != "" {
+	if references[one.leaf] != (linkReference{node: "x", number: "3"}) || references[two.leaf].node != "" || references[none.leaf].node != "" {
 		t.Errorf("%v", references)
 	}
 }
@@ -197,9 +236,9 @@ func TestTheKeyOfAnEntry(t *testing.T) {
 	for _, entry := range [][2]string{{"Best_2003", "n"}, {"Twice", "o"}, {"Twice", "q"}, {"x", "r"}, {"team@x", "n"}} {
 		b.doc.Citations.Entries = append(b.doc.Citations.Entries, citedEntry{Key: entry[0], Blocks: []string{entry[1]}})
 	}
-	for key, want := range map[string]string{"cite.Best_2003": "n", "cite.0@Best_2003": "n", "cite.team@x": "n", "cite.12@team@x": "n", "cite.Twice": "o", "cite.Best": "", "Best_2003": ""} {
-		if got, only := b.entryOf(key); got != want || only != (want == "n") {
-			t.Errorf("%s: %q, the only one: %v", key, got, only)
+	for key, want := range map[string]string{"cite.Best_2003": "n", "cite.0@Best_2003": "n", "cite.team@x": "n", "cite.12@team@x": "n", "cite.Twice": "o q", "cite.Best": "", "Best_2003": ""} {
+		if got := strings.Join(b.entriesOf(key), " "); got != want {
+			t.Errorf("%s: %q", key, got)
 		}
 	}
 }

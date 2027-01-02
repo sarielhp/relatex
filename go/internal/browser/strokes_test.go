@@ -26,3 +26,23 @@ func TestTheInventorySeesEachStroke(t *testing.T) {
 		}
 	}
 }
+
+// The arrow of \cancelto has its line and its head: without either the page does not show it.
+func TestTheInventorySeesTheArrow(t *testing.T) {
+	const formula = `<p><math xmlns="http://www.w3.org/1998/Math/MathML"><msup><menclose notation="northeastarrow"><mrow><mi>x</mi></mrow></menclose><mn>0</mn></msup></math></p>`
+	for name, test := range map[string]struct {
+		style string
+		want  bool
+	}{
+		"drawn":          {mathml.StrikeCSS, true},
+		"not drawn":      {"", false},
+		"no head":        {mathml.StrikeCSS + "menclose{background-image:var(--rise)!important}", false},
+		"head elsewhere": {mathml.StrikeCSS + "menclose{background-position:left bottom,left top!important}", false},
+	} {
+		results := longPage(t, `<style>`+test.style+`</style>`+formula, script(repositoryRoot(t), "browser_inventory.js"))
+		strokes := asListVal(asMap(results[0])["strokes"])
+		if len(strokes) != 1 || truthy(strokes[0]) != test.want {
+			t.Errorf("%s: %v", name, strokes)
+		}
+	}
+}

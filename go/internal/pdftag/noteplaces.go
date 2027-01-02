@@ -1,6 +1,7 @@
 package pdftag
 
 import (
+	"cmp"
 	"html"
 	"regexp"
 	"slices"
@@ -66,9 +67,7 @@ func (b *builder) noteCallers() map[string]*selem {
 		for index, part := range runs {
 			element := b.leaves[runID(b.doc.Nodes[id], len(runs), index)]
 			if index == len(runs)-1 && slices.ContainsFunc(part.items, func(item contentItem) bool { return item.Type == "note_reference" }) {
-				if last := b.lastPart(id); last != id {
-					element = b.ends[last]
-				}
+				element = cmp.Or(b.ends[b.lastPart(id)], element) // behind a displayed formula its call is a paragraph of its own
 			}
 			if part.grid != nil {
 				b.gridCallers(part.grid, callers)

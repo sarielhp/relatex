@@ -1,8 +1,8 @@
 # Licence map, REUSE 3.x format (https://reuse.software). relatex is GPL-3.0-or-later, except
-# tex/ (the TeX/LuaTeX collector), which is under the LaTeX Project Public License 1.3c, and the
+# tex/ and extensions/ (the LaTeX side), which are under the LaTeX Project Public License 1.3c, and the
 # third-party files below, which keep their own licences. Later annotations override earlier ones.
 # The licence texts are in LICENSES/. Source files do not carry per-file SPDX headers, except the
-# files of tex/ (the LPPL asks for the notice in each file).
+# files of tex/ and extensions/ (the LPPL asks for the notice in each file).
 version = 1
 SPDX-PackageName = "relatex"
 SPDX-PackageDownloadLocation = "https://github.com/sarielhp/relatex"
@@ -14,7 +14,7 @@ SPDX-FileCopyrightText = "relatex authors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
-path = "tex/**"
+path = ["tex/**", "extensions/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "relatex authors"
 SPDX-License-Identifier = "LPPL-1.3c"

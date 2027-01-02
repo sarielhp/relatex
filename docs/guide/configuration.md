@@ -51,6 +51,8 @@ paper.
 | `work` | `"cache"` | where attempts and the stage cache go: `"cache"` keeps them under `~/.cache/relatex/p/<8-hex>/` (`w/` for attempts, `c/` for the stage cache), so the output holds only results; `"output"` keeps attempts in `_work/`, the stage cache in `_cache/stages/`, and the full product in `_product/` of an output directory given with `-o` (never in the paper's own directory, which keeps using the cache) |
 | `jobs` | `2` | parallel LaTeX builds, 1 to 8 (`--jobs`) |
 | `source_fonts` | `true` | link the paper's own fonts in HTML and Markdown (`--[no-]source-fonts`) |
+| `fold_steps` | `false` | fold long derivations in the web page: of `A = … ≤ … < … = B` it shows `A < B`, and a click shows every step (`--[no-]fold-steps`) |
+| `open_formulas` | `false` | in the web page a button opens a long formula of the text on lines of its own, one for each step, and a display wider than the window breaks into its steps (`--[no-]open-formulas`; adds the script `formulas.js`) |
 | `description_macros` | `{}` | your own macros that take a picture's description as an argument they do not print, each with the number of that argument: see [description_macros](#description_macros) |
 | `browser` | see below | the browser for `--verify-browser` |
 | `alt_text` | see below | the command that drafts figure descriptions (global file only) |
@@ -136,6 +138,7 @@ choose a program to run. See [Drafting figure descriptions](alt-drafting.md).
 | Setting | Default | Meaning |
 |---|---|---|
 | `alt_text.command` | `null` | the program and its arguments, as a list (`["~/bin/describe-figure"]`); reLaTeX appends the figure file and writes the prompt on its standard input |
+| `alt_text.drawings_first` | `false` | `relatex alt draft` describes diagrams itself and sends only the other figures to the command |
 | `alt_text.uploads` | `true` | the command sends figures off this machine; each paper then needs your approval once (`relatex alt draft --allow-upload`). `false` for a local model |
 | `alt_text.model` | `null` | the name drafts record (default: the first of `alt_text.models`, otherwise the program's file name) |
 | `alt_text.timeout_seconds` | `120` | per figure, 1 to 3600 |

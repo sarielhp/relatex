@@ -35,6 +35,28 @@ func scriptCapitals(letters []styledLetter) []scriptCapital {
 	return capitals
 }
 
+// SeparateScriptLetters sets script letters side by side each in an element of its own, as the bold and the italic ones are: \mathcal{AB} and
+// \mathcal{x}\mathcal{A} are products, and a voice passes over "𝓍𝒜" as a word it does not know (books/0014). The element becomes their row, so that a
+// script on it and its colour stay.
+func SeparateScriptLetters(root *Node) bool {
+	changed := false
+	for _, token := range rowTokens(root, true) {
+		characters := []rune(token.string())
+		letters := readLetters(token.string(), LetterStyle{})
+		if token.Name != "mi" || len(characters) < 2 || len(letters) != len(characters) ||
+			slices.ContainsFunc(letters, func(letter styledLetter) bool { return letter.style.Alphabet != "script" }) {
+			continue
+		}
+		row := make([]*Node, len(characters))
+		for index, character := range characters {
+			row[index] = &Node{Name: "mi", Prefix: token.Prefix, Namespace: token.Namespace, Attrs: slices.Clone(token.Attrs),
+				Children: []*Node{{Text: string(character), text: true}}}
+		}
+		token.Name, token.Attrs, token.Children, changed = "mrow", nil, row, true
+	}
+	return changed
+}
+
 // MarkRoundhand gives the script capitals of a formula their class. It comes after StyleLetters, which writes the capitals. lost are
 // the letters TeX printed in both shapes where the formula and the page have different script capitals, and those of a token in both.
 func MarkRoundhand(root *Node, printed []PrintedLetter) (changed bool, lost []string) {

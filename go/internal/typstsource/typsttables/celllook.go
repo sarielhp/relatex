@@ -1,7 +1,6 @@
 package typsttables
 
 import (
-	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -130,12 +129,16 @@ func (geometry *tableGeometry) dressed(cell *paperdoc.Cell, content string) stri
 	if geometry == nil {
 		return content
 	}
+	content = geometry.drawnBars(cell) + content
 	if !cellHasContent(cell) {
 		if top, bottom, ok := geometry.cellTextEdges(cell); ok && geometry.holdsBar(cell) {
 			// A frame is wider than its column by a line: on a line of its own it stood under the height of its row.
 			return "#ltd-line[#box(height: " + insetLength(top+bottom) + ", baseline: " + insetLength(bottom) + ")" + content + "]"
 		}
-		return cmp.Or(geometry.rowBox(ReqInt(cell.Row, "row")), content)
+		if box := geometry.rowBox(ReqInt(cell.Row, "row")); box != "" {
+			return geometry.drawnBars(cell) + box
+		}
+		return content
 	}
 	if turn := geometry.turn(cell); turn != 0 {
 		return turnedText(content, turn) // its row is as high as the text is long, which is no measure of its line

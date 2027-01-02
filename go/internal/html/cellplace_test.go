@@ -86,7 +86,7 @@ func TestACellKeepsTheSpaceSetBeforeItsText(t *testing.T) {
 		`<math id="a"><mrow><mphantom><mn>0</mn></mphantom><mn>4</mn></mrow></math>`:               true,
 		`<math id="a"><mrow><mi>x</mi><mspace width="12pt"/></mrow></math>`:                        false,
 	} {
-		if startSpace.MatchString(mathml) != want {
+		if tablemodel.SpaceBefore(mathml) != want {
 			t.Errorf("a formula that begins with a space, %v: %s", want, mathml)
 		}
 	}

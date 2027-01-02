@@ -430,6 +430,9 @@ func (m *MathWriter) padded(element *xmltree.Node) string {
 	if frame, ok := m.framed(element); ok {
 		return frame
 	}
+	if frames, ok := m.framesWithin(element); ok {
+		return frames
+	}
 	if lines, ok := m.linesFromTop(element); ok {
 		return lines
 	}
@@ -476,7 +479,7 @@ func (m *MathWriter) node(element *xmltree.Node) string {
 	case "mspace":
 		return space(element)
 	case "mphantom":
-		return "#hide($" + m.sequence(element.Elements()) + "$)" // white on the bare page (decision 208): its room is printed
+		return "#hide($" + balance(m.sequence(element.Elements())) + "$)" // white on the bare page (decision 208): its room is printed
 	case "none":
 		return ""
 	case pictureElement:

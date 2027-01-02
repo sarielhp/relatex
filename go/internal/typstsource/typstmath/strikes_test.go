@@ -14,6 +14,14 @@ func TestStruckPart(t *testing.T) {
 	}
 }
 
+// The part under the arrow of \cancelto is struck, and its msup carries the target.
+func TestCancelledTo(t *testing.T) {
+	formula := `<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><menclose notation="northeastarrow"><mrow><mi>x</mi></mrow></menclose><mn>0</mn></msup></math>`
+	if got := (&MathWriter{}).Convert(formula); got != "cancel(x)^0" {
+		t.Errorf("%q", got)
+	}
+}
+
 // The bar MnSymbol sets as an accent goes through its letter (\hbar, papers6/1008), not above it.
 func TestBarredLetter(t *testing.T) {
 	barred := func(letter string) string {

@@ -9,7 +9,8 @@ import (
 )
 
 // The flow reports positive user kerns only. A later negative kern can cancel
-// one, so require the recorded distance between the two shipped text glyphs.
+// one, so require the recorded distance between the two shipped text glyphs,
+// or a line broken between two texts at the space, which parts them on the page.
 func (s *Source) bindThinSpaces(candidates map[reading.KernSlot]reading.ThinSpaceCandidate) error {
 	if _, ok := s.manifest[s.streamPath+".glyphs.jsonl"]; !ok || len(candidates) == 0 {
 		return nil
@@ -24,7 +25,8 @@ func (s *Source) bindThinSpaces(candidates map[reading.KernSlot]reading.ThinSpac
 			key := reading.KernSlot{Owner: owner, Slot: g.Slot[at]}
 			if candidate, known := candidates[key]; known && !page.sameItem(at) {
 				gap, measured := page.gapAfter(at, candidate.Formula)
-				match := measured && (gap == candidate.Width || candidate.Formula && gap > candidate.Width && gap < 3*candidate.Width)
+				match := measured && (gap == candidate.Width || candidate.Formula && gap > candidate.Width && gap < 3*candidate.Width) ||
+					!candidate.Formula && page.brokenAfter(at)
 				prior, seen := proved[key]
 				proved[key] = match && (!seen || prior) // each shipped copy must agree
 			}
@@ -46,6 +48,14 @@ func (s *Source) bindThinSpaces(candidates map[reading.KernSlot]reading.ThinSpac
 func (p *glyphMapPage) sameItem(at int) bool {
 	g, next := &p.Glyphs, at+1
 	return next < min(len(g.Owner), len(g.Slot)) && g.Owner[next] == g.Owner[at] && g.Slot[next] == g.Slot[at]
+}
+
+// brokenAfter reports whether the glyph at ends its line and the next flow item's glyph, of the same owner, stands on
+// another one.
+func (p *glyphMapPage) brokenAfter(at int) bool {
+	g, next := &p.Glyphs, at+1
+	return next < min(len(g.DY), len(g.Owner), len(g.Slot), len(g.Flags)) && g.Flags[at]&lineEnd != 0 && g.DY[next] != 0 &&
+		g.Owner[next] == g.Owner[at] && g.Slot[next] == g.Slot[at]+1
 }
 
 // gapAfter is the distance, in sp, from the glyph at to the next flow item's

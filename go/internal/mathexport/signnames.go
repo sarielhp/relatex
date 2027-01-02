@@ -34,7 +34,7 @@ const (
 func nameSigns(root *Node) bool {
 	changed := false
 	for _, node := range withSelf(root) {
-		if node.Name != "mo" && !letterSign(node) || node.Has("intent") || len(node.Elements()) != 0 {
+		if node.Name != "mo" && !letterSign(node) || node.Has("intent") || len(node.Elements()) != 0 || unseen(node) {
 			continue
 		}
 		if name := signName(node); name != "" {
@@ -43,6 +43,16 @@ func nameSigns(root *Node) bool {
 		}
 	}
 	return changed
+}
+
+// unseen tells that a sign only keeps room open (\phantom): nobody hears it (papers3/0582).
+func unseen(node *Node) bool {
+	for ; node != nil; node = node.Parent {
+		if node.Name == "mphantom" {
+			return true
+		}
+	}
+	return false
 }
 
 func signName(node *Node) string {

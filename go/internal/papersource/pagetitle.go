@@ -94,7 +94,7 @@ func firstHeading(document *paperdoc.Document) string {
 		for _, span := range slices.DeleteFunc(slices.Clone(node.Content), func(s *paperdoc.Span) bool { return s == nil }) {
 			text.WriteString(headingSpanText(document, span))
 		}
-		words := headingNumber.ReplaceAllString(strings.Join(strings.Fields(text.String()), " "), "")
+		words := headingNumber.ReplaceAllString(paperdoc.HeadingAloud(strings.Join(strings.Fields(text.String()), " ")), "")
 		if words != "" && !genericHeading.MatchString(words) {
 			return words
 		}

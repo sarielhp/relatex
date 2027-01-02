@@ -359,6 +359,8 @@ func runChainedConversion(resourceRoot string, hermetic bool, input string, o pi
 		Jobs:          o.Jobs,
 		Layout:        o.Layout,
 		LayoutViewer:  o.LayoutViewer,
+		FoldSteps:     o.FoldSteps,
+		OpenFormulas:  o.OpenFormulas,
 		Synchronize:   o.Synchronize,
 		SourceFonts:   o.SourceFonts,
 		AllowFallback: o.AllowFallback,

@@ -53,6 +53,8 @@ type tableRule struct {
 	lvl2 int
 	// inRow marks a trimmed piece drawn as a line in its boundary's row of pieces.
 	inRow bool
+	// bars are the bar of an author within a cell that the rule stands for, and the lines at it (innerbars.go).
+	bars *cellBars
 	// atRight places a single vertical rule remainder on the right track of a
 	// double-rule gap column (vFake) at its boundary so it stays flush with
 	// the right line of the double rule beside it.
@@ -169,6 +171,7 @@ func plainTable(ctx *core.Ctx, env core.Env, grid *paperdoc.Grid, cells []*paper
 	header := len(headerRows)
 	defaults := tableRuleDefaultsFor(ctx, grid)
 	geometry := tableGeometryFor(grid, cells, columns, env.TableDepth > 1, fit, defaults.paddingPT())
+	geometry.keepSides(ctx, grid, cells)
 	geometry.keepStacks(ctx, cells)
 	paint := geometry.keepPaint(grid, cells)
 	columnsArg, stroke := tableColumns(geometry, fit, grid, cells, columns, nil, strconv.Itoa(columns))
@@ -195,6 +198,10 @@ func plainTable(ctx *core.Ctx, env core.Env, grid *paperdoc.Grid, cells []*paper
 // spacer row, renumbering what stands below it (the caller's cells and header
 // follow the drop).
 func ruledTable(ctx *core.Ctx, env core.Env, grid *paperdoc.Grid, cells *[]*paperdoc.Cell, rules []tableRule, columns int, headerRows []int, fit *tableFitResult, repeatHeader, scaledStrokes bool) (string, []string) {
+	bars := map[int64][]innerBar{}
+	if _, _, known := suppressedSides(preambleOf(grid), columns); known { // without the table's geometry a bar stays a line of its column
+		rules, bars = takeInnerBars(rules)
+	}
 	dropped := -1
 	if env.TableDepth == 1 {
 		var gap float64
@@ -210,6 +217,8 @@ func ruledTable(ctx *core.Ctx, env core.Env, grid *paperdoc.Grid, cells *[]*pape
 	}
 	defaults := tableRuleDefaultsFor(ctx, grid)
 	geometry := tableGeometryFor(grid, *cells, columns, env.TableDepth > 1, fit, defaults.paddingPT())
+	geometry.keepBars(bars)
+	geometry.keepSides(ctx, grid, *cells)
 	geometry.keepStacks(ctx, *cells)
 	paint := geometry.keepPaint(grid, *cells)
 	geometry.dropRow(dropped, *cells)
@@ -297,7 +306,7 @@ func gridRules(ctx *core.Ctx, grid *paperdoc.Grid, cells []*paperdoc.Cell, colum
 	}()
 	if layout := tableLayout(ctx, grid); layout != nil {
 		defaults := tableRuleDefaultsFor(ctx, grid)
-		if layoutRules := layoutRules(layout, cells, defaults.paddingPT()); len(layoutRules) > 0 {
+		if layoutRules := markInnerBars(layoutRules(layout, cells, defaults.paddingPT()), grid, layout); len(layoutRules) > 0 {
 			return afterCells(onUpperRow(layoutRules, rowGaps(grid)), grid, cells, layout), true
 		}
 	}

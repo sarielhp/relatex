@@ -17,8 +17,8 @@ import (
 
 // Struck parts of formulas (the cancel package): TeX draws the stroke with glyphs of LaTeX's line fonts, which have no
 // character, so the collector's MathML holds empty boxes for them. The glyph map says which glyphs TeX shipped in which
-// formula, and their slope; mathml.ReadStrikes needs both to agree. A line in a formula that is no such stroke (the arrow of
-// \cancelto, a \line of the author's own) is declared as lost.
+// formula, and their slope; mathml.ReadStrikes needs both to agree. A line in a formula that is no such stroke (a \line of
+// the author's own) is declared as lost.
 
 // fallingLines is the first code of the falling lines in a line font: LaTeX's \@linechar adds it for a negative slope.
 const fallingLines = 64
@@ -72,7 +72,7 @@ func (r *lineRuns) addPage(page glyphMapPage) {
 		_, transformed := page.Matrices[strconv.Itoa(at+1)]
 		if len(size) == 3 && !transformed && g.Flags[at]&unknownPosition == 0 { // else it stays without a size, and no stroke is read of it
 			line.LineGlyph = mathml.LineGlyph{X: geometry.SPToBP(float64(x)), Y: -geometry.SPToBP(float64(y)),
-				Width: geometry.SPToBP(float64(size[0])), Height: geometry.SPToBP(float64(size[1])), Up: g.Char[at] < fallingLines}
+				Width: geometry.SPToBP(float64(size[0])), Height: geometry.SPToBP(float64(size[1])), Up: g.Char[at] < fallingLines, Code: g.Char[at]}
 		}
 		r.formulas[g.Formula[at]] = append(r.formulas[g.Formula[at]], line)
 	}
@@ -128,8 +128,8 @@ func (s *Source) declareUnreadStroke(struck *struckFormula) {
 		first := slices.MinFunc(struck.nodes, func(a, b *paperdoc.Node) int { return cmp.Compare(a.ID, b.ID) })
 		name = "the formula «" + mathml.FormulaText(*first.MathML) + "»"
 	}
-	s.diagnostics.Add("math.stroke_unread", fmt.Sprintf("a line TeX draws in %s (%s) is no \\cancel, \\bcancel or \\xcancel over a part of it "+
-		"(the arrow of \\cancelto, a word struck out in text, a \\line); the line is not shown", name, s.ownerHints.mathPlaces[struck.formula]), nil)
+	s.diagnostics.Add("math.stroke_unread", fmt.Sprintf("a line TeX draws in %s (%s) is no \\cancel, \\bcancel, \\xcancel or \\cancelto over a part of it "+
+		"(a word struck out in text, a \\line); the line is not shown", name, s.ownerHints.mathPlaces[struck.formula]), nil)
 }
 
 // struckFormula is a formula with line glyphs, its number and the document's nodes of it, none when the document does not have it.
